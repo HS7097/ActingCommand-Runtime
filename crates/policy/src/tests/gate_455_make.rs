@@ -379,8 +379,11 @@ fn make_t7_a_maker_whose_input_reads_below_one_run_is_held_by_the_hard_line() {
 
 // Test 8, who is a maker (fix round 1, rulings 1 and 7). The host asks the evaluation's own function
 // (`NeedsProjection::has_maker`): the maker that consumes `low` and produces `top` is one for the
-// `from` pools `low` alone and `coin` and `low` (the second of two names it), not for `coin` alone,
-// whose consumer is the buyer; the buyer and the farm are none; nor is the maker scoped to another
+// `from` pools `low` alone and `coin` and `low` (the second of two names it). The rule reads the
+// `from` pools it is given and nothing else: asked with `coin` alone, the rule that pays `coin` for
+// `top` is the maker (the fixture's buyer; a recipe names its currency as a `cost`, not a `from`, so
+// the host never asks so), and with a pool no producer of `top` consumes there is none. Without the
+// maker the buyer and the farm are none for `low`; nor is the maker scoped to another
 // instance, nor the maker an instance override disables on `instance-a`, so the host makes nothing
 // there. Given a made part anyway, the evaluation passes it over on those two catalogues: every
 // decision as with `Covered` 4.
@@ -392,7 +395,8 @@ fn make_t8_a_rule_out_of_the_instance_s_scope_or_disabled_on_it_is_no_maker() {
     );
     assert!(all.has_maker(TOP, &[LOW]));
     assert!(all.has_maker(TOP, &[COIN, LOW]));
-    assert!(!all.has_maker(TOP, &[COIN]));
+    assert!(all.has_maker(TOP, &[COIN]));
+    assert!(!all.has_maker(TOP, &[TOP]));
     let others = World::new(catalog(top_pool(), vec![buyer(3_000), farm(2_000)]), 8);
     assert!(!others.has_maker(TOP, &[LOW]));
     for (case, unmade) in [
