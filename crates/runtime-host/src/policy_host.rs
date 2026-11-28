@@ -2338,6 +2338,17 @@ struct NotedListReader {
     source_snapshot_id: String,
 }
 
+/// #455 RR3e fix round 1 (register §1.560, ruling 5): what a scheduled run's note of a list's
+/// reader replaced, which a refused publication of the list puts back
+/// ([`PolicyHost::restore_list_reader`]).
+#[derive(Debug)]
+pub(crate) struct ListReaderNote {
+    /// The list's instance alias and key.
+    list: (String, String),
+    /// The note the list had before, if any.
+    previous: Option<NotedListReader>,
+}
+
 /// SCHED-C1d (register §1.299 SC1-11): what the host recorded of the capped episodes as
 /// `host.capped_episodes`, so that a cycle that changed none records nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -4456,23 +4467,37 @@ impl PolicyHost {
     /// the instance `instance_alias` as the record whose `source_snapshot_id` is
     /// `source_snapshot_id`: the dispatch's task, as the journal holds it, is noted, in memory, as
     /// that list's reader while the list's record in force is that one. A dispatch the journal no
-    /// longer holds notes nothing.
+    /// longer holds notes nothing. Fix round 1 (ruling 5): what the note replaced, for a refused
+    /// publication to put back; `None` when nothing was noted.
     pub(crate) fn note_list_reader(
         &mut self,
         decision_id: &str,
         instance_alias: &str,
         fact_key: &str,
         source_snapshot_id: &str,
-    ) {
-        let Some(dispatch) = self.seen_dispatches.get(decision_id) else {
-            return;
-        };
+    ) -> Option<ListReaderNote> {
+        let dispatch = self.seen_dispatches.get(decision_id)?;
         let noted = NotedListReader {
             task_id: dispatch.data.task_id.clone(),
             source_snapshot_id: source_snapshot_id.to_owned(),
         };
-        self.list_readers
-            .insert((instance_alias.to_owned(), fact_key.to_owned()), noted);
+        let list = (instance_alias.to_owned(), fact_key.to_owned());
+        let previous = self.list_readers.insert(list.clone(), noted);
+        Some(ListReaderNote { list, previous })
+    }
+
+    /// #455 RR3e fix round 1 (register §1.560, ruling 5): a publication of the list that `note`'s
+    /// note was made for was refused: the list has the note it had before it again (none, if it had
+    /// none), so the record still in force keeps the reader it had.
+    pub(crate) fn restore_list_reader(&mut self, note: ListReaderNote) {
+        match note.previous {
+            Some(previous) => {
+                self.list_readers.insert(note.list, previous);
+            }
+            None => {
+                self.list_readers.remove(&note.list);
+            }
+        }
     }
 
     /// #455 RR3e ruling 2: the reader of the list `fact_key` of the instance `instance_alias`

@@ -18,6 +18,15 @@
 // owe one reading, not one each (test 9); a reader the failure pacing holds waits for the pacing's
 // end (test 10).
 //
+// Fix round 1 (the coordinator's rulings of 11-29 on review-1947): a reading is never owed to the
+// run that left the pool unread nor to a reader that waits on the list itself (test 11); a bound
+// round that owes nothing is the unbound round, whole (test 12); an owed round's capped episodes
+// are those of one judgement with the reader triggered (test 13); a reader its own trigger makes
+// due, or its cooldown holds (test 5), is judged once and carries the reason (test 14); on an
+// instance the idle action closed a producer held as not positive starts no reading (test 15); a
+// consumer the pools' lines or its reserve hold on a pool a run left unread, read from rows of a
+// list, owes the list one reading (test 16).
+//
 // The fixture is RR3c's (`gate_455_rr3c`): the instance `instance-a` of one game; the capped pool
 // `pool.neutral` (valued 1000 milli a unit at the step 1, no regeneration, its capacity read from
 // its fact, 1000, its stop line 40 below and its hard line 900 below it); `pool.tiered`, read from
@@ -28,7 +37,8 @@
 // run's end. A recognition maintenance package of `instance-a` marks `pool.tiered`'s key, and the
 // fact refresh is on. Ruling 2's tests add `task_r`, the list's reader, due by its own trigger never
 // (it reads `pool.tiered`, held 0, against 1 000 000), and, in test 6, `task_w`, which reads
-// `pool.listed` against 1 000 000. Names are made up; no clock is read.
+// `pool.listed` against 1 000 000. Test 16 adds `pool.swept`, valued and read from rows of a list of
+// its own, and its consumer `task_s`. Names are made up; no clock is read.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -68,6 +78,9 @@ const TIERED_KEY: &str = "resource.tiered";
 /// The pool of `instance-a` read from rows of the list `LIST_KEY`.
 const LISTED: &str = "pool.listed";
 const LIST_KEY: &str = "inventory.list.example_kind_a";
+/// Test 16's pool of `instance-a`, valued, read from rows of the list `SWEPT_LIST_KEY`.
+const SWEPT: &str = "pool.swept";
+const SWEPT_LIST_KEY: &str = "inventory.list.example_kind_b";
 /// `S` and `I`: the defaults of every goal on the two pools without a valuation.
 const DEFAULTS: (u64, u64) = (10, 1000);
 /// `I_n` and `C`: their `goal_tiers`.
@@ -238,10 +251,13 @@ fn rr3e_t4_the_reader_of_a_list_is_owed_its_reading_once_while_a_candidate_waits
     }
 }
 
-// Test 5 (the study's third R3b test). `task_r` of a cooldown of an hour, dispatched ten minutes
-// before NOW (its run noted before `task_t`'s, ended a minute later): on the second round it is owed
-// the reading and treated as triggered, but its cooldown holds it, its last reason
-// `task_cooldown_active`, waking at the cooldown's end; nothing is dispatched.
+// Test 5 (the study's third R3b test; fix round 1, ruling 3, which changed its expectation).
+// `task_r` of a cooldown of an hour, dispatched ten minutes before NOW (its run noted before
+// `task_t`'s, ended a minute later): on the second round it is owed the reading while its cooldown
+// holds it, so the round is not judged again: its decision is its first judgement's, its trigger
+// false (`trigger_false` its last reason, no `task_cooldown_active`), with `list_reading_owed` before
+// it and waking at the cooldown's end; nothing is dispatched. At the cooldown's end it is treated as
+// triggered and dispatched, still owed the reading.
 #[test]
 fn rr3e_t5_the_readers_cooldown_holds_the_owed_reading_with_its_own_reason() {
     let dispatched_at = NOW - 10 * MINUTE_MS;
@@ -260,14 +276,26 @@ fn rr3e_t5_the_readers_cooldown_holds_the_owed_reading_with_its_own_reason() {
 
     let owed = world.evaluate();
     assert!(dispatched(&owed).is_empty(), "{owed:#?}");
-    let reader = decision(&owed, "task_r");
-    assert!(has(reader, PolicyCode::ListReadingOwed), "{reader:#?}");
+    let cooling = decision(&owed, "task_r");
+    assert!(has(cooling, PolicyCode::ListReadingOwed), "{cooling:#?}");
     assert!(
-        last(reader).outcome.is(PolicyCode::TaskCooldownActive),
-        "{reader:#?}"
+        last(cooling).outcome.is(PolicyCode::TriggerFalse),
+        "{cooling:#?}"
     );
-    assert_eq!(reader.state, SchedulingDecisionState::Deferred);
-    assert_eq!(reader.next_wake_unix_ms, Some(dispatched_at + HOUR_MS));
+    assert!(
+        !has(cooling, PolicyCode::TaskCooldownActive),
+        "{cooling:#?}"
+    );
+    assert_eq!(cooling.state, SchedulingDecisionState::Blocked);
+    assert_eq!(cooling.next_wake_unix_ms, Some(dispatched_at + HOUR_MS));
+
+    world.now = dispatched_at + HOUR_MS;
+    let cooled = world.evaluate();
+    assert_eq!(dispatched(&cooled), [("task_r", A)], "{cooled:#?}");
+    assert!(has(
+        decision(&cooled, "task_r"),
+        PolicyCode::ListReadingOwed
+    ));
 }
 
 // Test 6 (the study's fourth R3b test). `task_t` of `V` 10 000, which passes on its own value, and
@@ -417,6 +445,350 @@ fn rr3e_t10_a_reader_the_failure_pacing_holds_waits_for_the_pacings_end() {
     let ended = world.evaluate();
     assert_eq!(dispatched(&ended), [("task_r", A)], "{ended:#?}");
     assert!(has(decision(&ended, "task_r"), PolicyCode::ListReadingOwed));
+}
+
+// Test 11 (fix round 1, ruling 1; review-1947's F1). A reading is never owed to the run that left the
+// pool unread, nor to a reader that waits on the list itself: in each case the round with the list
+// bound to its reader is the round with no reader, whole, its capped episodes too, and no decision
+// carries `list_reading_owed`. Sequence A: `task_t`, held as not positive after its run closed the
+// gap on `pool.listed`, reads that list itself (it waits on it and its own dispatch left the pool
+// unread). Sequence B: `task_w` consumes `pool.listed` under a `run_cap` and its trigger reads it, so
+// its own run left the pool unread and its undecided trigger waits on the list. Then each rule alone:
+// `task_w`, whose trigger waits on the list, reads it, never dispatched while `task_t`'s run left the
+// pool unread; and `task_r`, waiting on nothing, whose own run under a `run_cap` left the pool
+// unread, while `task_w` waits on it.
+#[test]
+fn rr3e_t11_a_reading_is_owed_neither_to_the_run_that_left_the_pool_unread_nor_to_a_waiter() {
+    owes_nothing("sequence A", "task_t", |bound_to| {
+        let mut world = World::new(catalog(vec![producer(900, LISTED)])).with_needs(LISTED, 2);
+        world.reader = bound_to;
+        world.read(READING_KEY, 500, NOW - MINUTE_MS);
+        world.read_list(0, NOW - MINUTE_MS);
+        let sent = world.evaluate();
+        assert_eq!(dispatched(&sent), [("task_t", A)], "{sent:#?}");
+        world.run(&sent, "task_t");
+        world.read(READING_KEY, 499, NOW + RUN_MS + 1_000);
+        let after = world.evaluate();
+        assert!(has(
+            decision(&after, "task_t"),
+            PolicyCode::PolicyBenefitNonpositive
+        ));
+        (world, after)
+    });
+    owes_nothing("sequence B", "task_w", |bound_to| {
+        let mut world = World::new(catalog(vec![sweeping_watcher()]));
+        world.reader = bound_to;
+        world.read_list(0, NOW - HOUR_MS);
+        world.told("task_w", NOW - 30 * MINUTE_MS);
+        let after = world.evaluate();
+        assert!(has(decision(&after, "task_w"), PolicyCode::TriggerUnknown));
+        (world, after)
+    });
+    owes_nothing("a reader that waits on the list", "task_w", |bound_to| {
+        let mut world =
+            World::new(catalog(vec![producer(900, LISTED), watcher(LISTED)])).with_needs(LISTED, 2);
+        world.reader = bound_to;
+        world.read(READING_KEY, 500, NOW - MINUTE_MS);
+        world.read_list(0, NOW - MINUTE_MS);
+        let sent = world.evaluate();
+        assert_eq!(dispatched(&sent), [("task_t", A)], "{sent:#?}");
+        world.run(&sent, "task_t");
+        world.read(READING_KEY, 499, NOW + RUN_MS + 1_000);
+        let after = world.evaluate();
+        assert!(has(decision(&after, "task_w"), PolicyCode::TriggerUnknown));
+        (world, after)
+    });
+    owes_nothing(
+        "a reader whose own run left the pool unread",
+        "task_r",
+        |bound_to| {
+            let mut sweeping_reader = reader(1_000);
+            sweeping_reader["consumes"] = json!([effect(LISTED, "consume", 1)]);
+            let mut world = World::new(catalog(vec![sweeping_reader, watcher(LISTED)]));
+            world.reader = bound_to;
+            world.read(TIERED_KEY, 0, NOW - HOUR_MS);
+            world.read_list(0, NOW - HOUR_MS);
+            world.told("task_r", NOW - 30 * MINUTE_MS);
+            let after = world.evaluate();
+            assert!(has(decision(&after, "task_w"), PolicyCode::TriggerUnknown));
+            assert!(has(decision(&after, "task_r"), PolicyCode::TriggerFalse));
+            (world, after)
+        },
+    );
+}
+
+// Test 12 (fix round 1, ruling 7; review-1947's F9). A round in which the list is bound to its reader
+// but nothing is owed is the round with no reader, whole, its capped episodes too: test 4's first
+// round, the pool read; and its second round with a producer that passes on its own value (`V`
+// 10 000), the pool unread but no candidate waiting on it.
+#[test]
+fn rr3e_t12_a_bound_round_that_owes_nothing_is_the_round_without_a_reader() {
+    owes_nothing("the pool read", "task_r", |bound_to| {
+        let mut world =
+            World::new(catalog(vec![producer(900, LISTED), reader(1_000)])).with_needs(LISTED, 2);
+        world.reader = bound_to;
+        world.read(READING_KEY, 500, NOW - MINUTE_MS);
+        world.read(TIERED_KEY, 0, NOW - MINUTE_MS);
+        world.read_list(0, NOW - MINUTE_MS);
+        let first = world.evaluate();
+        assert_eq!(dispatched(&first), [("task_t", A)], "{first:#?}");
+        (world, first)
+    });
+    owes_nothing("the pool unread, nothing waiting", "task_r", |bound_to| {
+        let mut world = World::new(catalog(vec![producer(10_000, LISTED), reader(1_000)]))
+            .with_needs(LISTED, 2);
+        world.reader = bound_to;
+        world.read(READING_KEY, 500, NOW - MINUTE_MS);
+        world.read(TIERED_KEY, 0, NOW - MINUTE_MS);
+        world.read_list(0, NOW - MINUTE_MS);
+        let sent = world.evaluate();
+        world.run(&sent, "task_t");
+        world.read(READING_KEY, 499, NOW + RUN_MS + 1_000);
+        let second = world.evaluate();
+        assert_eq!(dispatched(&second), [("task_t", A)], "{second:#?}");
+        (world, second)
+    });
+}
+
+// Test 13 (fix round 1, ruling 7; review-1947's F9). An owed round's capped episodes are those of
+// one judgement with the reader triggered. `task_r` consumes 1 of the capped pool, judged with a
+// fixed value of 900 as `task_t` is; the capped pool read at its capacity, so an episode begins in
+// the round; `task_w` waits on `pool.listed`, which two dispatches of `task_t` left unread. With
+// `pool.tiered` held 0, `task_r`'s own trigger is false and it is owed the reading: the round is
+// judged twice, the first judgement's episode (begun without `task_r`) dropped. With `pool.tiered`
+// at its capacity its own trigger is true: one judgement, `task_r` a candidate from the start. The
+// two rounds leave the same capped memory, which holds the episode.
+#[test]
+fn rr3e_t13_an_owed_rounds_capped_episodes_are_one_judgements_with_the_reader_triggered() {
+    let capped_round = |tiered: i64| {
+        let mut world = World::new(catalog(vec![
+            producer(900, LISTED),
+            watcher(LISTED),
+            consuming_reader(),
+        ]))
+        .with_needs(LISTED, 2)
+        .read_by("task_r");
+        world.read(READING_KEY, CAPACITY, NOW - 20 * MINUTE_MS);
+        world.read(TIERED_KEY, tiered, NOW - HOUR_MS);
+        world.read_list(0, NOW - HOUR_MS);
+        world.told("task_t", NOW - 50 * MINUTE_MS);
+        world.told("task_t", NOW - 40 * MINUTE_MS);
+        let round = world.evaluate();
+        assert!(
+            has(decision(&round, "task_r"), PolicyCode::ListReadingOwed),
+            "{round:#?}"
+        );
+        (world, round)
+    };
+    let (twice, owed) = capped_round(0);
+    let (once, triggered) = capped_round(1_000_000);
+    assert!(!twice.memory.is_empty(), "{owed:#?}");
+    assert_eq!(twice.memory, once.memory);
+    assert_eq!(dispatched(&owed), dispatched(&triggered));
+}
+
+// Test 14 (fix round 1, ruling 3). Test 4's rounds with `pool.tiered` read at its capacity before the
+// second, so `task_r`'s own trigger is true while it is owed the reading: the round is judged once,
+// `task_r` dispatched by its own trigger, its decision carrying `list_reading_owed` before its last
+// reason. Without that one reason (on the decision and in its reason chain) the round is the round
+// with no reader, whole, its capped episodes too.
+#[test]
+fn rr3e_t14_a_reader_its_own_trigger_makes_due_is_judged_once_and_carries_the_reason() {
+    let round = |bound_to: Option<&'static str>| {
+        let mut world =
+            World::new(catalog(vec![producer(900, LISTED), reader(1_000)])).with_needs(LISTED, 2);
+        world.reader = bound_to;
+        world.read(READING_KEY, 500, NOW - MINUTE_MS);
+        world.read(TIERED_KEY, 0, NOW - MINUTE_MS);
+        world.read_list(0, NOW - MINUTE_MS);
+        let sent = world.evaluate();
+        assert_eq!(dispatched(&sent), [("task_t", A)], "{sent:#?}");
+        world.run(&sent, "task_t");
+        world.read(READING_KEY, 499, NOW + RUN_MS + 1_000);
+        world.read(TIERED_KEY, 1_000_000, NOW + RUN_MS + 2_000);
+        let second = world.evaluate();
+        (world, second)
+    };
+    let (bound_world, bound) = round(Some("task_r"));
+    let (unbound_world, unbound) = round(None);
+    assert_eq!(dispatched(&bound), [("task_r", A)], "{bound:#?}");
+    let reader_decision = decision(&bound, "task_r");
+    let owed = reader_decision
+        .reasons
+        .iter()
+        .filter(|given| given.outcome.is(PolicyCode::ListReadingOwed))
+        .count();
+    assert_eq!(owed, 1, "{reader_decision:#?}");
+    assert!(
+        !last(reader_decision)
+            .outcome
+            .is(PolicyCode::ListReadingOwed),
+        "{reader_decision:#?}"
+    );
+    assert_eq!(without_owed_readings(bound), unbound);
+    assert_eq!(bound_world.memory, unbound_world.memory);
+}
+
+// Test 15 (fix round 1, ruling 2; review-1947's F3). On an instance the idle action closed as the
+// cycle starts, a producer held as not positive while it waits for a reading starts nothing. Test
+// 1's rounds (a pool read from a fact): the producer asks for the pool, but the recognition
+// maintenance package waits under the idle action's reason and is not dispatched, the producer's
+// last reason `fact_refresh_pending` naming that gate. Test 4's rounds (a pool read from rows of a
+// list): awake, `task_r` is owed the reading and dispatched; closed, nothing waiting on the list is
+// due, so nothing is owed and nothing dispatched.
+#[test]
+fn rr3e_t15_on_an_instance_the_idle_action_closed_a_producer_held_not_positive_starts_nothing() {
+    let mut world = World::new(catalog(vec![producer(900, TIERED)])).with_needs(TIERED, 2);
+    world.read(READING_KEY, 500, NOW - MINUTE_MS);
+    world.read(TIERED_KEY, 0, NOW - MINUTE_MS);
+    let sent = world.evaluate();
+    assert_eq!(dispatched(&sent), [("task_t", A)], "{sent:#?}");
+    world.run(&sent, "task_t");
+    world.read(READING_KEY, 499, NOW + RUN_MS + 1_000);
+    world.closed = true;
+    let asked = world.evaluate();
+    assert!(dispatched(&asked).is_empty(), "{asked:#?}");
+    let waits = decision(&asked, "task_t");
+    assert!(
+        has(waits, PolicyCode::PolicyBenefitNonpositive),
+        "{waits:#?}"
+    );
+    let pending = last(waits);
+    assert!(
+        pending.outcome.is(PolicyCode::FactRefreshPending),
+        "{waits:#?}"
+    );
+    assert_eq!(pending.outcome.value("gate_code"), Some(&json!(IDLE)));
+    let refresh = decision(&asked, FACT_REFRESH_TASK_ID);
+    assert_eq!(refresh.state, SchedulingDecisionState::Deferred);
+    assert_eq!(last(refresh).outcome.code().as_str(), IDLE, "{refresh:#?}");
+
+    for closed in [false, true] {
+        let mut world = World::new(catalog(vec![producer(900, LISTED), reader(1_000)]))
+            .with_needs(LISTED, 2)
+            .read_by("task_r");
+        world.read(READING_KEY, 500, NOW - MINUTE_MS);
+        world.read(TIERED_KEY, 0, NOW - MINUTE_MS);
+        world.read_list(0, NOW - MINUTE_MS);
+        let sent = world.evaluate();
+        assert_eq!(dispatched(&sent), [("task_t", A)], "{sent:#?}");
+        world.run(&sent, "task_t");
+        world.read(READING_KEY, 499, NOW + RUN_MS + 1_000);
+        world.closed = closed;
+        let second = world.evaluate();
+        let owed = has(decision(&second, "task_r"), PolicyCode::ListReadingOwed);
+        assert_eq!(owed, !closed, "closed {closed}: {second:#?}");
+        let expected: &[(&str, &str)] = if closed { &[] } else { &[("task_r", A)] };
+        assert_eq!(
+            dispatched(&second),
+            expected,
+            "closed {closed}: {second:#?}"
+        );
+    }
+}
+
+// Test 16 (fix round 1, ruling 4; review-1947's F5). A capped sweep of a pool read from rows of a list
+// owes the list one reading. `task_s`, judged with a fixed value of 10 000, consumes 1 of
+// `pool.swept`, valued and read from rows of its own list (10, read an hour before NOW, the list
+// bound to `task_r`); its dispatch under a `run_cap`, ended half an hour before NOW, left the pool
+// unread. Its candidate passes on its value and is held because the pool's amount is unknown: by
+// the pool's written lines (`pool_line_held`, `capped_cap_unknown`), or, without lines, by its
+// reserve on the pool (`resource_reserve_insufficient` without `amount_after`). Either hold waits
+// on the list (not due), so
+// `task_r`, the list's reader, is owed the reading (`pool_id` the swept pool) and dispatched; once
+// a dispatch of `task_r` is noted after the sweep's, nothing is owed.
+#[test]
+fn rr3e_t16_a_capped_sweep_of_a_pool_read_from_rows_of_a_list_owes_its_list_one_reading() {
+    for reserved in [false, true] {
+        let mut world = World::new(catalog_with(
+            vec![sweeper(reserved), reader(1_000)],
+            swept_pools(!reserved),
+        ))
+        .read_by("task_r");
+        world.read(TIERED_KEY, 0, NOW - HOUR_MS);
+        world.listed.give(
+            SWEPT,
+            GivenPoolReading {
+                instance_id: A.to_owned(),
+                fact_key: SWEPT_LIST_KEY.to_owned(),
+                state: GivenReadingState::Read {
+                    value: 10,
+                    observed_at_unix_ms: NOW - HOUR_MS,
+                    expires_at_unix_ms: Some(NOW - HOUR_MS + DAY_MS),
+                },
+            },
+        );
+        world.told("task_s", NOW - 30 * MINUTE_MS);
+        let swept = world.evaluate();
+        let held_by = if reserved {
+            PolicyCode::ResourceReserveInsufficient
+        } else {
+            PolicyCode::PoolLineHeld
+        };
+        let sweeping = decision(&swept, "task_s");
+        assert!(
+            last(sweeping).outcome.is(held_by),
+            "reserved {reserved}: {sweeping:#?}"
+        );
+        assert_eq!(
+            dispatched(&swept),
+            [("task_r", A)],
+            "reserved {reserved}: {swept:#?}"
+        );
+        let reading = reason(decision(&swept, "task_r"), PolicyCode::ListReadingOwed);
+        assert_eq!(
+            reading.outcome.value("fact_key"),
+            Some(&json!(SWEPT_LIST_KEY))
+        );
+        assert_eq!(reading.outcome.value("pool_id"), Some(&json!(SWEPT)));
+
+        world.note("task_r", None);
+        world.now += MINUTE_MS;
+        let after = world.evaluate();
+        assert!(
+            dispatched(&after).is_empty(),
+            "reserved {reserved}: {after:#?}"
+        );
+        assert!(!has(
+            decision(&after, "task_r"),
+            PolicyCode::ListReadingOwed
+        ));
+    }
+}
+
+/// The round `round` gives with the list bound to `reader_task` is the one it gives with no reader,
+/// whole, the capped memory after it too, and no decision of it carries `list_reading_owed`.
+fn owes_nothing(
+    case: &str,
+    reader_task: &'static str,
+    round: impl Fn(Option<&'static str>) -> (World, PolicyEvaluation),
+) {
+    let (bound_world, bound) = round(Some(reader_task));
+    let (unbound_world, unbound) = round(None);
+    assert!(
+        bound
+            .decisions
+            .iter()
+            .all(|entry| !has(entry, PolicyCode::ListReadingOwed)),
+        "{case}: {bound:#?}"
+    );
+    assert_eq!(bound, unbound, "{case}");
+    assert_eq!(bound_world.memory, unbound_world.memory, "{case}");
+}
+
+/// `evaluation` without its `list_reading_owed` reasons, on the decisions and in the reason chains.
+fn without_owed_readings(mut evaluation: PolicyEvaluation) -> PolicyEvaluation {
+    for entry in &mut evaluation.decisions {
+        entry
+            .reasons
+            .retain(|given| !given.outcome.is(PolicyCode::ListReadingOwed));
+    }
+    for chain in &mut evaluation.reason_chains {
+        chain
+            .reasons
+            .retain(|given| !given.outcome.is(PolicyCode::ListReadingOwed));
+    }
+    evaluation
 }
 
 /// Test 4's world after its two rounds: `task_t` of `V` `value` producing `pool.listed`, `task_r`
@@ -944,6 +1316,65 @@ fn watcher(pool: &str) -> Value {
     reading_task("task_w", pool, 1_000)
 }
 
+/// Test 11's `task_w` of sequence B: [`watcher`] of `pool.listed` that consumes 1 of it a run too.
+fn sweeping_watcher() -> Value {
+    let mut task = watcher(LISTED);
+    task["consumes"] = json!([effect(LISTED, "consume", 1)]);
+    task
+}
+
+/// Test 13's `task_r`: [`reader`] judged by net benefit, of the fixed value 900, consuming 1 of the
+/// capped pool a run.
+fn consuming_reader() -> Value {
+    let mut task = reader(1_000);
+    task["consumes"] = json!([effect(POOL, "consume", 1)]);
+    task["benefit_judged"] = json!(true);
+    task["benefit_fixed_value_milli"] = json!(900);
+    task
+}
+
+/// Test 16's `task_s`: judged by net benefit, of the fixed value 10 000, hourly, consuming 1 of
+/// [`SWEPT`] a run and producing nothing; with `reserved`, reserving 1 of it.
+fn sweeper(reserved: bool) -> Value {
+    let mut task = producer(10_000, TIERED);
+    task["id"] = json!("task_s");
+    task["procedure_ref"] = json!("procedure.task_s");
+    task["feedback_stop"]["task_id"] = json!("task_s");
+    task["consumes"] = json!([effect(SWEPT, "consume", 1)]);
+    task["produces"] = json!([]);
+    if reserved {
+        task["reserves"] = json!([{"pool_id": SWEPT, "at_least": 1}]);
+    }
+    task
+}
+
+/// The fixture's pools and [`SWEPT`], valued as the capped pool is and read from rows of
+/// [`SWEPT_LIST_KEY`]; with `lines`, writing its lines (stop 500 000, hard 0).
+fn swept_pools(lines: bool) -> Value {
+    let mut swept = declared_pool(
+        SWEPT,
+        json!({
+            "kind": "list_rows",
+            "fact_key": SWEPT_LIST_KEY,
+            "key_column": "id",
+            "value_column": "count",
+            "rows": [{"key": "item_b", "factor": 1}]
+        }),
+    );
+    swept["valuation"] =
+        json!({"name": "Fixture", "unit": "unit", "scale": 1, "base_weight_milli": 1000});
+    if lines {
+        swept["stop_line"] = json!(500_000);
+        swept["hard_line"] = json!(0);
+    }
+    let mut entries = pools();
+    entries
+        .as_array_mut()
+        .expect("the fixture's pools")
+        .push(swept);
+    entries
+}
+
 /// A pool of `instance-a` that does not regenerate, of capacity 1 000 000, observed by
 /// `observation`.
 fn declared_pool(id: &str, observation: Value) -> Value {
@@ -995,6 +1426,11 @@ fn pools() -> Value {
 }
 
 fn catalog(tasks: Vec<Value>) -> CompiledCatalog {
+    catalog_with(tasks, pools())
+}
+
+/// The fixture's catalog of `tasks` over the pools `pool_entries`.
+fn catalog_with(tasks: Vec<Value>, pool_entries: Value) -> CompiledCatalog {
     let header = json!({
         "catalog_id": "fixture.455-rr3e",
         "catalog_version": 1,
@@ -1034,7 +1470,7 @@ fn catalog(tasks: Vec<Value>) -> CompiledCatalog {
     });
     compile_catalog(&CatalogSources {
         tasks: source("tasks", &document("tasks", Value::Array(tasks))),
-        pools: source("pools", &document("pools", pools())),
+        pools: source("pools", &document("pools", pool_entries)),
         activity: source("activity", &document("profiles", json!([profile]))),
         timeline: source("timeline", &document("events", json!([]))),
         selection: None,

@@ -95,13 +95,14 @@
 //!   such a pool the gate reads the sums with every term and says nothing of it.
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_selection_policy::UnknownReason;
 
 use super::capped::{self, CappedMemory, Disposition, TriggerAt};
 use super::fact_refresh::{self, AffectedCandidate};
+use super::list_reading::ListWaits;
 use super::{
     DecisionReason, DetectionSuggestion, EvaluationFacts, InstanceSnapshot, PlacementCandidate,
     PlacementContext, PolicyEvaluationError, PolicyEvaluationResult, SchedulingDecisionState,
@@ -826,7 +827,11 @@ pub(super) fn expected_duration_ms(candidate: &PlacementCandidate) -> u64 {
 /// unknown reading does; a pool read from rows of a list is left out there, so nothing is asked for
 /// it. A candidate that passes asks nothing. Ruling 2: every reading such a candidate, or one whose
 /// net benefit is unknown, waits for is added to `waits` by its instance and key, refreshing or
-/// not, so the owed reading of a list sees the candidates that wait on it.
+/// not, so the owed reading of a list sees the candidates that wait on it. Fix round 1 (ruling 2):
+/// a wait of one held as not positive is not due, so on an instance the idle action closed it
+/// starts nothing, neither the fact refresh's reader nor a list's; one whose net benefit is unknown
+/// is due, as before. Ruling 4: the lines' plan adds the waits of the consumers it holds on a pool
+/// read from rows of a list that the runs left unread (`capped::plan`).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn gate(
     context: &PlacementContext<'_>,
@@ -838,7 +843,7 @@ pub(super) fn gate(
     refreshing: bool,
     affected: &mut Vec<AffectedCandidate>,
     memory: &mut CappedMemory,
-    waits: &mut BTreeSet<(String, String)>,
+    waits: &mut ListWaits,
 ) -> PolicyEvaluationResult<Vec<PlacementCandidate>> {
     // Phase 1: judge every judged candidate.
     let mut judged = Vec::with_capacity(ranked.len());
@@ -898,17 +903,24 @@ pub(super) fn gate(
                 _ => None,
             })
             .collect::<Vec<_>>();
-        capped::plan(context, facts, &ranked, &known, work, memory)?
+        capped::plan(context, facts, &ranked, &known, work, memory, waits)?
     };
     // Phase 3: decide. A candidate that waits for readings asks the fact refresh for them, lending
     // the reader its catalog rank before the score stage, with its manual offset (D2 model §3.4);
-    // #455 RR3e ruling 2: and the readings are noted as waited for on its instance.
+    // #455 RR3e ruling 2: and the readings are noted as waited for on its instance; fix round 1
+    // (ruling 2): `due` whether the candidate is due, false for one held as not positive.
     let mut ask = |candidate: &PlacementCandidate,
                    task_work: &TaskWork,
                    instance: &InstanceSnapshot,
-                   suggestions: &[DetectionSuggestion]| {
+                   suggestions: &[DetectionSuggestion],
+                   due: bool| {
         for suggestion in suggestions {
-            waits.insert((instance.instance_id.clone(), suggestion.fact_key.clone()));
+            waits.note(
+                &instance.instance_id,
+                &suggestion.fact_key,
+                &candidate.task_id,
+                due,
+            );
         }
         if !refreshing {
             return;
@@ -927,6 +939,7 @@ pub(super) fn gate(
             rank: offset_rank(&rank, facts, &candidate.task_id, &candidate.instance_id),
             keys,
             predicate: false,
+            held_not_positive: !due,
         });
     };
     let mut kept = Vec::with_capacity(ranked.len());
@@ -1113,14 +1126,14 @@ pub(super) fn gate(
                             resource_suggestion(pool, facts, context.pool_values, context.time)
                         })
                         .collect::<Vec<_>>();
-                    ask(&candidate, task_work, instance, &suggestions);
+                    ask(&candidate, task_work, instance, &suggestions, false);
                 }
             }
             Judgement::Unknown { gap, suggestions } => {
                 task_work.state = SchedulingDecisionState::Deferred;
                 task_work.reasons.push(unknown_reason(&gap));
                 if !suggestions.is_empty() {
-                    ask(&candidate, task_work, instance, &suggestions);
+                    ask(&candidate, task_work, instance, &suggestions, true);
                 }
             }
         }

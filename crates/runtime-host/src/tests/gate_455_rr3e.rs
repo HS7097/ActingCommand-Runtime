@@ -18,6 +18,7 @@
 
 use super::*;
 use crate::PolicyTrigger;
+use crate::codes::HostCode;
 use actingcommand_contract::FactScalar;
 use actingcommand_policy::{GivenPoolReadings, PolicyEvaluation};
 use serde_json::{Value, json};
@@ -261,6 +262,67 @@ fn rr3e_h1_a_list_a_scheduled_run_publishes_is_bound_to_its_task() {
     ))
     .expect("a list a direct run read since");
     assert_eq!(reader(&host), None, "a list a direct run published since");
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close the host");
+}
+
+// h4 (fix round 1, ruling 5; review-1947's F7). The task's scheduled run publishes the list before
+// its settlement, which binds the list to the task; a second publication by the same run of a list
+// observed before that one is refused (`fact_observation_not_newer`), and the list keeps its binding:
+// the note the refused publication made is put back, so the record still in force keeps its reader.
+#[test]
+fn rr3e_h4_a_refused_list_publication_leaves_the_binding_noted_before_it() {
+    let state = TempDir::new().expect("tempdir");
+    let clock = Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0));
+    let host = open(&state, instance_id(), &clock);
+    host.activate_policy_catalog(&sources())
+        .expect("activate the fixture catalog");
+    evaluate_at(&host, &clock, POLICY_NOW_UNIX_MS);
+    host.publish_list_reading_for_test(list_read_at(READ_AT, "snapshot:rr3e-direct"))
+        .expect("the list a direct run read");
+    let evaluation = evaluate_at(&host, &clock, POLICY_NOW_UNIX_MS);
+    let intent = evaluation
+        .dispatch_intents
+        .iter()
+        .find(|dispatch| dispatch.task_id == TASK && dispatch.instance_id == ALIAS)
+        .unwrap_or_else(|| panic!("the task is due: {evaluation:#?}"))
+        .clone();
+    let reasons = evaluation
+        .reason_chains
+        .iter()
+        .find(|chain| chain.id == intent.reason_chain_id)
+        .expect("the intent's reason chain")
+        .clone();
+    record_policy_approval(&host, &intent);
+    let PolicyDispatchAdmission::Granted { context } = host
+        .admit_policy_dispatch(&intent, &reasons, &policy_context(&host, &intent))
+        .expect("admit the task")
+    else {
+        panic!("the task is granted");
+    };
+    clock.advance(RUN_MS);
+    host.publish_scheduled_list_reading_for_test(
+        &context,
+        list_read_at(RUN_LIST_AT, "snapshot:rr3e-run"),
+    )
+    .expect("the list the scheduled run read");
+    assert_eq!(reader(&host).as_deref(), Some(TASK));
+    let refused = host
+        .publish_scheduled_list_reading_for_test(
+            &context,
+            list_read_at(RUN_LIST_AT - 1, "snapshot:rr3e-refused"),
+        )
+        .expect_err("a list observed before the one in force is refused");
+    assert_eq!(refused.code(), HostCode::FactObservationNotNewer.as_str());
+    assert_eq!(
+        reader(&host).as_deref(),
+        Some(TASK),
+        "a refused publication leaves the binding"
+    );
+    host.record_policy_dispatch_outcome(&intent.decision_id, &PolicyExecutionInput::Succeeded)
+        .expect("the settlement");
+    host.release_policy_dispatch_lease_for_test(&context)
+        .expect("end the dispatch's lease");
     assert!(host.fatal_error().expect("runtime health").is_none());
     host.close().expect("close the host");
 }

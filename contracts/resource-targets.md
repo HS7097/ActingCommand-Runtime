@@ -1134,7 +1134,13 @@ nothing for it. A pool read from rows of a list is not asked of the fact refresh
 reads a list: the task whose scheduled run published the list is owed a run instead, treated as
 triggered once in the pool's unread episode (`list_reading_owed`) and held by every gate a
 candidate meets, its own cooldown and limits included ("A pool read from rows of a list", "The
-list's reader" there); a list no such task is bound to waits for its own rule, as before. Before
+list's reader" there); a list no such task is bound to waits for its own rule, as before. Fix round
+1 (the coordinator's rulings of 11-29 on its review): such a producer is not due, so on an instance
+the idle action closed neither its fact refresh nor its list's reading is given until the instance
+is awake for another reason, and the host's idle plan holds its decision as one that ends in
+`policy_benefit_nonpositive`; a producer that reads its own list is owed nothing, nor is a reader
+whose own dispatch left the pool unread: such a list waits for its own rule, or for another run's
+reading. Before
 0.12.104 the pending goal asked for nothing, a pool read from a fact was read again only when a
 trigger or a regenerating pool's cost term happened to ask for its key, and one read from rows of a
 list only when the list's own rule came round.

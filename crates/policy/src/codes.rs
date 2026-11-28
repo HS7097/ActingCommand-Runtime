@@ -387,7 +387,8 @@ actingcommand_contract::outcome_codes! {
         /// triggered once on the instance: runs left the pool `pool_id`, read from rows of that
         /// list, unread, and a candidate there waits on it. It passes no gate (not promoted, not
         /// past its cooldown); its own limits, window and budget and the Runtime's gates decide
-        /// when it runs (keys `fact_key`, `pool_id`).
+        /// when it runs (keys `fact_key`, `pool_id`). Fix round 1: where its own trigger is true
+        /// already, or its cooldown holds it, its decision only carries this reason.
         ListReadingOwed => "list_reading_owed": info / none,
         // ---- #455 RR3e: end ----
         // ---- Workflow #455 RR3 (register §1.538; `contracts/resource-targets.md`, "Needs

@@ -12842,17 +12842,13 @@ impl HostShared {
                         ));
                     };
                     // #455 RR3e ruling 2 (register §1.560): a scheduled run notes its task as the
-                    // list's reader for this record before it is published.
-                    self.note_scheduled_list_reader(*draft.run_id.transport(), &record)
-                        .map_err(RequestFailure::poison_without_terminal)?;
-                    match self.publish_facts(
-                        actingcommand_contract::FactObservation {
-                            records: vec![record],
-                        },
-                        None,
-                        FactPublicationPurpose::ListReading,
-                    ) {
-                        Ok(_) => {}
+                    // list's reader for this record before it is published; fix round 1 (ruling
+                    // 5): a refused publication puts back the note the list had.
+                    match self
+                        .publish_run_list_reading(*draft.run_id.transport(), record)
+                        .map_err(RequestFailure::poison_without_terminal)?
+                    {
+                        Ok(()) => {}
                         Err(error) if error.is_fatal() => {
                             return Err(RequestFailure::poison_without_terminal(error));
                         }
@@ -12946,24 +12942,56 @@ impl HostShared {
     /// settlement is still to come, [`Self::entry_settling_dispatch`]) notes its dispatch's task, in
     /// memory, as the list's reader while the list's record in force is this one. A run that is no
     /// scheduled run (a client's or the Lab's) notes nothing, so a list it publishes has no reader.
-    pub(super) fn note_scheduled_list_reader(
+    /// Fix round 1 (ruling 5): what the note replaced, `None` when nothing was noted.
+    fn note_scheduled_list_reader(
         &self,
         run_id: RunId,
         record: &FactRecord,
-    ) -> RuntimeHostResult<()> {
+    ) -> RuntimeHostResult<Option<crate::policy_host::ListReaderNote>> {
         let Some(decision_id) = self.entry_settling_dispatch(run_id)? else {
-            return Ok(());
+            return Ok(None);
         };
         let FactScope::Instance { instance_id } = &record.scope else {
-            return Ok(());
+            return Ok(None);
         };
-        lock(self.policy()?, HostLocation::AppendContainedTaskTerminal)?.note_list_reader(
-            &decision_id,
-            instance_id,
-            &record.key,
-            &record.source_snapshot_id,
-        );
-        Ok(())
+        Ok(
+            lock(self.policy()?, HostLocation::AppendContainedTaskTerminal)?.note_list_reader(
+                &decision_id,
+                instance_id,
+                &record.key,
+                &record.source_snapshot_id,
+            ),
+        )
+    }
+
+    /// #455 RR3e ruling 2 and fix round 1 (register §1.560, ruling 5): the run `run_id` publishes
+    /// the list `record` it read, with the list reading's purpose. A scheduled run notes its task as
+    /// the list's reader before ([`Self::note_scheduled_list_reader`]); a publication the store
+    /// refuses puts back the note the list had before it, so the record still in force keeps its
+    /// reader. A fatal refusal halts the Runtime and is answered as before. The outer result fails
+    /// only when the note cannot be made or put back; the inner one is the publication's.
+    pub(super) fn publish_run_list_reading(
+        &self,
+        run_id: RunId,
+        record: FactRecord,
+    ) -> RuntimeHostResult<RuntimeHostResult<()>> {
+        let noted = self.note_scheduled_list_reader(run_id, &record)?;
+        let published = self
+            .publish_facts(
+                actingcommand_contract::FactObservation {
+                    records: vec![record],
+                },
+                None,
+                FactPublicationPurpose::ListReading,
+            )
+            .map(|_| ());
+        if let (Err(error), Some(note)) = (&published, noted)
+            && !error.is_fatal()
+        {
+            lock(self.policy()?, HostLocation::AppendContainedTaskTerminal)?
+                .restore_list_reader(note);
+        }
+        Ok(published)
     }
 }
 
@@ -13004,9 +13032,10 @@ impl HostShared {
 impl RuntimeHost {
     /// The scheduled run of `context` publishes the list `record`: it is registered as a run whose
     /// settlement is to come, as the scheduled path registers it when it starts
-    /// (`register_scheduled_resolution`), its task is noted as the list's reader for the record
-    /// ([`HostShared::note_scheduled_list_reader`]), and the record is published with the list
-    /// reading's purpose.
+    /// (`register_scheduled_resolution`), and the record is published by the call the run's end
+    /// makes ([`HostShared::publish_run_list_reading`]: its task noted as the list's reader for the
+    /// record, the record published with the list reading's purpose, and, fix round 1, the note put
+    /// back when the publication is refused); the publication's own refusal is answered.
     pub(crate) fn publish_scheduled_list_reading_for_test(
         &self,
         context: &PolicyRunContext,
@@ -13018,16 +13047,7 @@ impl RuntimeHost {
             context.decision_id(),
             context.lease_token().instance_id(),
         )?;
-        shared.note_scheduled_list_reader(context.run_id(), &record)?;
-        shared
-            .publish_facts(
-                actingcommand_contract::FactObservation {
-                    records: vec![record],
-                },
-                None,
-                FactPublicationPurpose::ListReading,
-            )
-            .map(|_| ())
+        shared.publish_run_list_reading(context.run_id(), record)?
     }
 }
 

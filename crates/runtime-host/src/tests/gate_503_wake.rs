@@ -1236,6 +1236,51 @@ fn wake_h3_three_answers_only_a_change_lets_through_are_held_and_the_others_stay
     }
 }
 
+// #455 RR3e fix round 1 (0.12.104; register §1.560, the coordinator's ruling 2 on review-1947's F4),
+// beside h3's set: a decision held as not positive (`policy_benefit_nonpositive` among its reasons)
+// whose last reason is one of the fact refresh's waits for a reading (`fact_refresh_pending`,
+// `fact_refresh_exhausted`, `fact_refresh_unresolved`) is held as one that ends in
+// `policy_benefit_nonpositive` is: its plan is that one's, on an instance that can sleep (not due, no
+// wake) and on any other; the same last reason without `policy_benefit_nonpositive` stays due.
+#[test]
+fn rr3e_h3_a_wait_for_a_reading_after_a_not_positive_hold_is_held_as_that_hold() {
+    let steps = BTreeSet::new();
+    let wake = AT + 10 * MINUTE_MS;
+    let not_positive = || Outcome::new(PolicyCode::PolicyBenefitNonpositive);
+    let held = deferred(not_positive(), Some(wake));
+    let waits = [
+        Outcome::new(PolicyCode::FactRefreshPending)
+            .instance_id(NODE)
+            .fact_key("resource.neutral"),
+        Outcome::new(PolicyCode::FactRefreshExhausted)
+            .instance_id(NODE)
+            .fact_key("resource.neutral"),
+        Outcome::new(PolicyCode::FactRefreshUnresolved)
+            .instance_id(NODE)
+            .fact_key("resource.neutral"),
+    ];
+    for last in waits {
+        let code = last.code().as_str().to_owned();
+        let asking = TaskDecision {
+            reasons: vec![reason_of(not_positive()), reason_of(last.clone())],
+            ..held.clone()
+        };
+        for pool_steps in [Some(&steps), None] {
+            let plan = plan_of(vec![asking.clone(), idle_task()], AT, pool_steps);
+            assert!(!plan.due_now, "{code}: {plan:?}");
+            assert_eq!(
+                plan,
+                plan_of(vec![held.clone(), idle_task()], AT, pool_steps),
+                "{code}"
+            );
+        }
+        let plan = plan_of(vec![asking, idle_task()], AT, Some(&steps));
+        assert_eq!(plan.next_wake_unix_ms, None, "{code}: {plan:?}");
+        let plan = plan_of(vec![deferred(last, None), idle_task()], AT, Some(&steps));
+        assert!(plan.due_now, "{code}: {plan:?}");
+    }
+}
+
 // ---- h6 (fix round 2, review F1)
 
 #[test]

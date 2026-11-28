@@ -85,7 +85,7 @@ pub use fact_refresh::{
     FACT_REFRESH_TASK_ID, FactRefreshInputs, FactRefreshReader, FactRefreshSettings, IdleClosed,
     InstanceHold, fact_refresh_task,
 };
-use list_reading::OwedListReadings;
+use list_reading::{ListWaits, OwedListReadings};
 use no_progress::Decision as NoProgressDecision;
 pub use no_progress::{
     BasisReading, MAX_NO_PROGRESS_BASIS_KEYS, NoProgressBasis, NoProgressGuard, NoProgressGuards,
@@ -2742,6 +2742,10 @@ enum Round {
 /// is judged again from the same inputs with that reader treated as triggered, and the first
 /// judgement is dropped with the capped episodes it changed. Otherwise the first judgement is the
 /// evaluation, byte for byte as without the binding; without a bound list there is one judgement.
+/// Fix round 1 (rulings 3 and 6): the round is judged again only for a reader the override can
+/// change the dispatch of (one whose trigger is undecided or false, and that its own cooldown does
+/// not hold); and the no-progress guards' released pairs are restored with the capped episodes,
+/// so nothing of the first judgement is seen after the second.
 #[allow(clippy::too_many_arguments)]
 fn evaluate_scheduling<E: From<PolicyEvaluationError>>(
     catalog: &CompiledCatalog,
@@ -2764,7 +2768,7 @@ fn evaluate_scheduling<E: From<PolicyEvaluationError>>(
     mut eligibility: impl FnMut(&DispatchIntent) -> Result<CandidateEligibility, E>,
 ) -> Result<PolicyEvaluation, E> {
     let probing = left_out.pool_readings().has_readers();
-    let kept = probing.then(|| capped.clone());
+    let kept = probing.then(|| (capped.clone(), no_progress.released_pairs()));
     let first = evaluate_round(
         catalog,
         facts,
@@ -2793,8 +2797,10 @@ fn evaluate_scheduling<E: From<PolicyEvaluationError>>(
         Round::Evaluated(evaluation) => return Ok(evaluation),
         Round::Owed(owed) => owed,
     };
-    if let Some(kept) = kept {
-        *capped = kept;
+    // Fix round 1 (ruling 6, review F8): the second judgement starts from what the first found.
+    if let Some((kept_capped, kept_released)) = kept {
+        *capped = kept_capped;
+        no_progress.restore_released(kept_released);
     }
     match evaluate_round(
         catalog,
@@ -2828,6 +2834,8 @@ fn evaluate_scheduling<E: From<PolicyEvaluationError>>(
 /// One judgement of a round. #455 RR3e ruling 2 (register §1.560): each pair of `owed_readings`
 /// is treated as triggered, with its reason (`list_reading_owed`); with `probing`, the judgement
 /// stops before the fact refresh and the allocation when it finds a reading owed, and gives it.
+/// Fix round 1 (ruling 3): a reading owed to a pair the override changes nothing for is no stop;
+/// the pair's decision carries the reason, in either judgement, at the same place.
 #[allow(clippy::too_many_arguments)]
 fn evaluate_round<E: From<PolicyEvaluationError>>(
     catalog: &CompiledCatalog,
@@ -3009,6 +3017,10 @@ fn evaluate_round<E: From<PolicyEvaluationError>>(
     let mut candidates = Vec::new();
     // Workflow #384 D2-S4: the candidates deferred for unknown realistic keys they read.
     let mut affected = Vec::new();
+    // #455 RR3e fix round 1 (register §1.560, ruling 3): with `probing`, the pairs whose trigger is
+    // true here, the Runtime's own overrides included: an owed reading changes nothing for them but
+    // a reason.
+    let mut triggered = BTreeSet::new();
 
     for task in &catalog_bundle.tasks.tasks {
         let referenced_outcome_keys = catalog.referenced_outcome_keys(&task.id);
@@ -3087,6 +3099,9 @@ fn evaluate_round<E: From<PolicyEvaluationError>>(
                 trigger.truth = PredicateTruth::True;
                 trigger.suggestions.clear();
                 task_work.reasons.push(owed_rerun.reason.clone());
+            }
+            if probing && matches!(trigger.truth, PredicateTruth::True) {
+                triggered.insert((task.id.clone(), instance.instance_id.clone()));
             }
             // #455 RR3e ruling 2 (register §1.560): the reader of a list owed its reading is
             // treated as triggered too, with the Runtime's reason (`list_reading_owed`), but not
@@ -3360,8 +3375,9 @@ fn evaluate_round<E: From<PolicyEvaluationError>>(
     }
 
     // #455 RR3e ruling 2 (register §1.560): the readings the benefit gate's held candidates wait
-    // for, by instance and key.
-    let mut list_waits = BTreeSet::new();
+    // for, by instance and key; fix round 1 (ruling 4): and those the pools' lines and the reserve
+    // gate hold.
+    let mut list_waits = ListWaits::default();
     let (mut candidates, scored_affected, spends) = apply_priority_selection(
         catalog,
         facts,
@@ -3405,6 +3421,8 @@ fn evaluate_round<E: From<PolicyEvaluationError>>(
     // to its reader looks, before the fact refresh and the allocation, for a candidate held by a
     // pool read from rows of the list that the runs left unread, whose reader is owed its reading
     // in the pool's unread episode; with one, the round is judged again (`evaluate_scheduling`).
+    // Fix round 1 (ruling 3): only for a reader the override can change the dispatch of; a reading
+    // owed to any other is noted on its decision here, in the first judgement or the second.
     if probing {
         let owed = list_reading::owed(
             &list_reading::Probe {
@@ -3415,13 +3433,19 @@ fn evaluate_round<E: From<PolicyEvaluationError>>(
                 bindings: left_out.pool_readings(),
                 handed: &left_out.handed_runs,
                 idle_closed: refresh_inputs.map(|inputs| &inputs.idle_closed),
+                triggered: &triggered,
+                task_states: &task_states,
+                now_unix_ms: time.unix_ms,
             },
             &work,
-            &list_waits,
+            list_waits,
         );
-        if !owed.is_empty() {
+        if owed.judges_again() {
             return Ok(Round::Owed(owed));
         }
+        owed.note(&mut work);
+    } else {
+        owed_readings.note(&mut work);
     }
     // Workflow #384 D2-S4: every instance's recognition maintenance package joins the allocation
     // for the keys its affected candidates read, unless its own gates hold it back.
@@ -5578,7 +5602,9 @@ impl LeftOutWhy {
 /// a goal that covers it waits for a reading the production told under the goal's gap left
 /// unread, and a candidate it holds as not positive asks the fact refresh for them. #455 RR3e
 /// ruling 2: the gate adds to `waits` the readings, by instance and key, that each candidate it
-/// holds waits for (a reading its unknown net benefit needs, or one of those pools).
+/// holds waits for (a reading its unknown net benefit needs, or one of those pools); fix round 1
+/// (ruling 4): so do the pools' lines and the reserve gate for a list whose pool the runs left
+/// unread.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn apply_priority_selection(
     catalog: &CompiledCatalog,
@@ -5589,7 +5615,7 @@ fn apply_priority_selection(
     target_policies: &BTreeMap<String, InstanceTargetPolicy>,
     refreshing: bool,
     memory: &mut CappedMemory,
-    waits: &mut BTreeSet<(String, String)>,
+    waits: &mut ListWaits,
 ) -> PolicyEvaluationResult<(
     Vec<PlacementCandidate>,
     Vec<AffectedCandidate>,
@@ -5806,6 +5832,7 @@ fn apply_priority_selection(
                         ),
                         keys,
                         predicate: false,
+                        held_not_positive: false,
                     });
                 } else {
                     task_work.reasons.extend(keys.iter().map(|key| {
@@ -6236,7 +6263,7 @@ fn apply_priority_selection(
         crate::resource_targets::UnshownConsumption::new()
     };
     if reserves_declared {
-        ranked = apply_reserves(catalog, context, ranked, work, &reserves, &unshown)?;
+        ranked = apply_reserves(catalog, context, ranked, work, &reserves, &unshown, waits)?;
     }
     // SS-6: the spend values of the candidates the gate admitted, from the same reserve views and
     // pending consumption (the gate's own available amount, at the same instant) and each
@@ -6419,6 +6446,10 @@ fn reserve_unshown<'a>(
 /// (`crate::resource_targets::hold_reserves`), in allocation order. A held candidate is deferred
 /// with its `resource_reserve_insufficient` reason, and wakes at the next step of a regenerating
 /// pool; it takes no part in the allocation. `unshown` is [`reserve_unshown`]'s.
+///
+/// #455 RR3e fix round 1 (register §1.560, ruling 4): a held candidate one of whose reserved pools
+/// has no known amount because the runs left it unread, read from rows of a list, waits on that
+/// list (`waits`, not due).
 fn apply_reserves(
     catalog: &CompiledCatalog,
     context: &PlacementContext<'_>,
@@ -6426,6 +6457,7 @@ fn apply_reserves(
     work: &mut [TaskWork],
     reserves: &BTreeMap<usize, Vec<crate::resource_targets::ReserveView>>,
     unshown: &crate::resource_targets::UnshownConsumption<'_>,
+    waits: &mut ListWaits,
 ) -> PolicyEvaluationResult<Vec<PlacementCandidate>> {
     // The allocation order (the round's own sort), without moving the candidates; SS-2h: a capped
     // block at its lead's place.
@@ -6477,6 +6509,21 @@ fn apply_reserves(
             .filter(|wake| *wake > context.time.unix_ms)
         {
             task_work.next_wake_unix_ms = min_wake(task_work.next_wake_unix_ms, Some(wake));
+        }
+        for view in reserves
+            .get(&candidate.work_index)
+            .into_iter()
+            .flatten()
+            .filter(|view| view.after.is_none())
+        {
+            if let Some(list) = context
+                .pool_specs
+                .get(view.pool_id.as_str())
+                .copied()
+                .and_then(|pool| list_reading::unread_list(pool, context.pool_values))
+            {
+                waits.note(&candidate.instance_id, list, &candidate.task_id, false);
+            }
         }
     }
     Ok(admitted)
@@ -6899,6 +6946,7 @@ fn predicate_refresh(
         keys,
         rank: offset_rank(&rank, facts, &task.id, &instance.instance_id),
         predicate: true,
+        held_not_positive: false,
     }))
 }
 

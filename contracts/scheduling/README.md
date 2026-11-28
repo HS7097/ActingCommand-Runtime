@@ -932,7 +932,11 @@ read it, and the candidate waits.
   (`fact_stale` for a current reading), as a `resource_projection` on the pool
   would; one that passes raises none and is not deferred. A pool read from
   rows of a list raises none; its list's reader is owed a run instead ("A
-  pool read from rows of a list", "The list's reader").
+  pool read from rows of a list", "The list's reader"). Fix round 1: on an
+  instance the idle action closed such a candidate is not due (IDLE-1P below),
+  and in the host's idle plan its decision, ending in the refresh's reason, is
+  held as one that ends in `policy_benefit_nonpositive` is: not due, and no
+  wake on an instance that can sleep.
   Workflow #411 6438574534 follow-up 2 (since 0.12.26): a task's own placement
   never holds back the demand its undecided trigger or feedback stop raises.
   Whether the reading can be placed is R_I's own gates' to decide (below): an
@@ -1010,7 +1014,11 @@ read it, and the candidate waits.
   wake unless a candidate it reads for is due (its trigger true): its decision
   carries `instance_idle_action` and the candidates `fact_refresh_pending` with
   that `gate_code` (for now), so a reading alone never brings a closed game back
-  ([runtime-config.md](../runtime-config.md), "The `idle` section"). When one
+  ([runtime-config.md](../runtime-config.md), "The `idle` section"). #455 RR3e
+  fix round 1 (since 0.12.104; register §1.560): a candidate the net-benefit
+  gate holds as not positive is not due there, though its trigger is true: its
+  demand ("Demand" above) lets R_I go on only once the instance is awake for
+  another reason. When one
   of the gates above holds R_I there too, its decision keeps that gate's
   reasons and wake and adds `instance_idle_action`, and the candidates keep
   the row that gate gives them (its `gate_code`, or `fact_refresh_exhausted`)
@@ -2827,11 +2835,24 @@ its inventory is read from rows of that list ([v2/README.md](v2/README.md);
     whose record in force is the one so noted is bound to that task (by its id in the catalog in
     force, else the task that continues it). A list a client or the Lab published, or whose record
     in force a scheduled run published before the host's start, has no reader: it waits for its own
-    rule, as before. Nothing is stored and no catalog member names the reader.
+    rule, as before. Nothing is stored and no catalog member names the reader. A publication the
+    store refuses (not newer, a version conflict, the store's capacity) puts back the note the list
+    had before it, so the record still in force keeps its reader (fix round 1); a fatal refusal halts
+    the Runtime as before.
   - *Who waits on the list.* On an instance, a candidate whose undecided trigger or feedback stop
     suggests the list's key, a judged candidate whose net benefit is unknown on a pool read from the
-    list, and a judged producer held as not positive while a goal that covers it waits on such a
-    pool ("Fact Refresh", "Demand").
+    list, a judged producer held as not positive while a goal that covers it waits on such a pool
+    ("Fact Refresh", "Demand"), and (fix round 1) a judged consumer that the pools' lines hold
+    (`pool_line_held` `capped_cap_unknown`) or the reserve gate holds (`resource_reserve_insufficient`
+    without `amount_after`) because such a pool's amount is unknown after the runs left it unread:
+    a capped sweep of a pool read from rows of a list owes its list one reading, as a closing
+    dispatch of the produced side does. Each wait says whether its candidate is due: one whose
+    trigger or feedback stop is undecided is due as its eligibility says, one whose net benefit is
+    unknown is due, and one held as not positive, or by the lines or the reserve gate, is not.
+  - *Who is never owed it* (fix round 1). A reader pair that is itself among the candidates that
+    wait on the list, and a reader whose own latest dispatch is among those that leave the pool
+    unread: that dispatch was the episode's reading. Such a list waits for its own rule, or for
+    another run's reading, as before 0.12.104.
   - *The owed reading.* Where such a list has a reader and a pool read from it is unread, the
     reader's (task, instance) pair is treated as triggered, with the info reason
     `list_reading_owed` (`fact_key` the list's key, `pool_id` the first such pool by id): a
@@ -2840,28 +2861,45 @@ its inventory is read from rows of that list ([v2/README.md](v2/README.md);
     from the no-progress guard; its run limits, its activity window and budget, placement, the
     pauses, one winner per instance, its pair's failure pacing and the asleep rules apply, and on an
     instance the idle action closed as the cycle starts it is owed only while a candidate that waits
-    on the list is due (its trigger true and its feedback stop false): a reading alone never wakes a
-    closed game, as for the fact refresh's reader (IDLE-1P).
+    on the list is due: a reading alone never wakes a closed game, as for the fact refresh's reader
+    (IDLE-1P), and a producer held as not positive never makes it due there (fix round 1). It is
+    given when the instance is awake for another reason.
   - *Once in an unread episode.* An unread episode of the pool is what the dispatches that leave it
     unread make: for the produced side every dispatch the sum counts once it reaches the gap (#455
     RR3d), for the consumed side each pair LF-1 reads; it lasts until a reading observed at or after
-    their end. While the reader's pair has a dispatch admitted after the latest of those dispatches
-    (in the order the host notes them, their admission's), its run open or ended, nothing is owed:
-    one reading for an episode, however many dispatches made it together. A dispatch of the reader
+    their end. The reading is owed only while the reader pair's latest dispatch was admitted
+    strictly before the latest of those dispatches (in the order the host notes them, their
+    admission's); once one is admitted at or after it, its run open or ended, nothing is owed: one
+    reading for an episode, however many dispatches made it together. A dispatch of the reader
     that failed at its entry is not noted, so the reading is owed again; its pair's own backoff and
     pacing then decide.
   - *How the evaluation finds it.* While a list is bound to a reader, the round is judged first as
-    before; where that judgement finds a reading owed, the round is judged again from the same
-    inputs with the reader treated as triggered, the first judgement dropped with the capped
-    episodes it changed. Without one, the first judgement is the evaluation, byte for byte as
-    without the binding; without a bound list there is one judgement.
+    before; where that judgement finds a reading owed to a reader the override can change the
+    dispatch of, the round is judged again from the same inputs with the reader treated as
+    triggered, the first judgement dropped with the capped episodes it changed and the no-progress
+    guards' released pairs it noted (fix round 1): nothing of it is seen after the second.
+    *Judged once* (fix round 1): a reader whose trigger the first judgement read as true (the
+    override would change nothing but a reason), and one its own cooldown holds at the evaluation's
+    time, as its task snapshot and the task's `cooldown_ms` say, are not treated as triggered; their
+    first judgement's decision carries `list_reading_owed` before its last reason, which stays the
+    deciding one, and a cooled one wakes no later than its cooldown's end, so the evaluation that can
+    dispatch it happens. Without a reading owed, the first judgement is the evaluation, byte for byte
+    as without the binding; without a bound list there is one judgement.
   - *Known limits.* A producer that reads its own list at its end publishes a reading observed
-    before its own settlement, which does not release the pool: the reading is owed, and read, once
-    more. After a start no list has a reader until a scheduled run publishes it again. The
-    dispatches that leave the pool unread are those the handed runs judge (a task's production is
-    matched by its id across instances, §1.543 ruling 6); a forward projection reads no owed
-    reading. A list read too rarely for the rules that wait on it is the resource root's:
-    the reader's cooldown and limits are its own, and the Runtime does not step over them.
+    before its own settlement, which does not release the pool: such a list waits for its own rule,
+    or for another run's reading, as before 0.12.104. After a start no list has a reader until a
+    scheduled run publishes it again. The dispatches that leave the pool unread are those the handed
+    runs judge (a task's production is matched by its id across instances, §1.543 ruling 6); a
+    forward projection reads no owed reading. The waits are kept by list, not by pool: a candidate
+    that waits on one row's pool of a list (its row missing, say) makes the list owed for another of
+    its pools a run left unread. Every hold of the reader other than its trigger and its cooldown
+    (its run limits, a closed window, a pause, an entry block, the failure pacing, a run that holds
+    the instance) is met in the second judgement, so while it lasts each evaluation is judged twice
+    (one more evaluator pass of the round, under the policy lock), to be measured on production with
+    the cycle's timing lines. No host test drives a real scheduled run that publishes a list: the
+    binding's tests publish through the call the run's end makes. A list read too rarely for the
+    rules that wait on it is the resource root's: the reader's cooldown and limits are its own, and
+    the Runtime does not step over them.
 - **Wakes.** The reading's expiry wakes the evaluation a millisecond after it, as a fact reading's
   does; a list's publication wakes it as every fact publication does.
 - **In 0.12.78** (P1) no host computed the reading: every reader met the pool as a `ledger_fact`

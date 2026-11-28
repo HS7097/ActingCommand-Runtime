@@ -1043,7 +1043,11 @@ the run the same way.
   reader"). The fact refresh still never reads a list. Which task that is, the host notes in memory
   when the run publishes the list; a list a client or the Lab published, and every list after a
   start until a scheduled run publishes it again, has no reader and waits for its own rule, as
-  before.
+  before. Fix round 1: a publication the store refuses leaves the list the reader it had; the
+  reading is never owed to a reader that waits on the list itself, nor to one whose own dispatch
+  left the pool unread (that list waits for its own rule, or another run's reading); a consumer the
+  pool's lines or its reserve hold on the unknown amount waits on the list too; and a candidate held
+  as not positive never makes it owed on an instance the idle action closed.
 
 ### Capacity and reserved keys
 

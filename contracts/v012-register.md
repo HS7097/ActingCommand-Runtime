@@ -54065,9 +54065,10 @@ Refresh", the bullet "Demand"; "Net benefit within a tier", the bullet "Not posi
 the bullet "Trigger override and promotion"; "A pool read from rows of a list", the bullet "No
 refresh is asked for it" and a new bullet "The list's reader"; "Pool lines", the bullet "At each
 evaluation", RR3c's paragraph), [resource-targets.md](resource-targets.md) ("A pool a run was told
-enough to close the gap on", a new paragraph "Who asks for the reading") and
-[resource-readings.md](resource-readings.md) ("Staleness", "Nothing refreshes a list on demand") are
-the contract. One policy outcome code is new, `list_reading_owed` (info; keys `fact_key`, `pool_id`,
+enough to close the gap on", a new paragraph "Who asks for the reading"),
+[resource-readings.md](resource-readings.md) ("Staleness", "Nothing refreshes a list on demand") and,
+from fix round 1, [runtime-config.md](runtime-config.md) ("What wakes an idle instance", the three
+answers of #503 WAKE's ruling 3) are the contract. One policy outcome code is new, `list_reading_owed` (info; keys `fact_key`, `pool_id`,
 both existing keys in the meaning other policy codes give them), in the policy fragment, with
 `policy` added to the owners of the code domain `list_` in the catalog's header (the index
 regenerated). No `package`, `ledger`, `runtime-client` or `actingd-config` revision moves, no
@@ -54148,7 +54149,8 @@ instance waited on a reading nobody requested.
   that round's first judgement. *The task's own cooldown and limits*, and every other gate (below).
 - *4, known limits, changed by nothing here.* A producer that reads its own list at its end
   publishes a reading observed before its own settlement, which does not release the pool (the
-  span's rule): the reading is owed, and read, once more. A list with no reader waits for its own
+  span's rule): such a list waits for its own rule, or for another run's reading, as before this
+  slice (fix round 1, below). A list with no reader waits for its own
   rule, as today; so does every list after a start until a scheduled run publishes it again (the
   binding is memory only). A pool whose scope is not one instance raises no refresh demand
   (`predicate_keys` reads exactly the instance's scope), so it waits too. A dispatch of the reader
@@ -54220,10 +54222,10 @@ The reason a suggestion carries is the pool values' own (`resource_suggestion`),
 reading has also expired asks with `fact_expired`, as a trigger on it would. The v1 policy is read as
 `goal_gap` reads it, by its pending effect's key. For ruling 2: a candidate whose feedback stop,
 not only its trigger, is undecided on the list waits on it too; the pool the reason names is the
-first unread one of the list by id; a reader its own trigger makes due while a reading is owed is
-judged again too, and carries the reason beside its own, which changes nothing else (the owed
-reading names no state of the reader's own trigger); the binding is noted before the publication,
-so a refused publication leaves a note no record in force names, which binds nothing.
+first unread one of the list by id; a reader its own trigger makes due while a reading is owed
+carries the reason beside its own, which changes nothing else (the owed reading names no state of
+the reader's own trigger; fix round 1: that round is judged once); the binding is noted before the
+publication (fix round 1: a refused publication puts the note before it back).
 
 **Tests** (incident `#455 RR3e`: `crates/policy/src/tests/gate_455_rr3e.rs`, policy gate map, two
 rows; `crates/runtime-host/src/tests/gate_455_rr3e.rs`, host gate map; RR3c's fixture with a list's
@@ -54235,7 +54237,7 @@ reader, and RR3d's host fixture; no clock read).
 | `rr3e_t2_a_producer_that_passes_on_its_own_value_asks_for_nothing` (1, the second) | a producer of `V` 10 000, the same rounds: `B` 9000 with its goal pending, dispatched, no `fact_refresh_*` reason, no decision of the reader |
 | `rr3e_t3_a_pool_read_from_rows_of_a_list_is_not_asked_of_the_fact_refresh` (1, the third) | the first test's rounds on a pool read from rows of a list: held not positive with its goal pending, no `fact_refresh_*` reason, no decision of the reader, nothing dispatched |
 | `rr3e_t4_the_reader_of_a_list_is_owed_its_reading_once_while_a_candidate_waits_on_it` (2, 3, the study's first and second R3b tests) | t3's rounds with the list bound to `task_r`, never due by its own trigger: on the second round `list_reading_owed` (the list's key, the pool) and `task_r` dispatched, the producer held not positive; with a dispatch of `task_r` noted after the producer's, its run open or ended, owed no more, `trigger_false`, nothing dispatched |
-| `rr3e_t5_the_readers_cooldown_holds_the_owed_reading_with_its_own_reason` (2, the third) | `task_r` of a cooldown of an hour dispatched ten minutes before: owed and treated as triggered, last reason `task_cooldown_active`, waking at the cooldown's end, nothing dispatched |
+| `rr3e_t5_the_readers_cooldown_holds_the_owed_reading_with_its_own_reason` (2, the third; fix round 1, ruling 3 changed it) | `task_r` of a cooldown of an hour dispatched ten minutes before: owed while its cooldown holds it, so judged once, `trigger_false` last with `list_reading_owed` before it and no `task_cooldown_active`, waking at the cooldown's end, nothing dispatched; at that end treated as triggered and dispatched, still owed |
 | `rr3e_t6_on_an_instance_the_idle_action_closed_a_reading_alone_waits` (2, the fourth) | a producer that passes and a watcher whose trigger reads the pool, the only one waiting (not due): awake, owed and `task_r` dispatched ahead of the producer; closed by the idle action, nothing owed and the producer dispatched |
 | `rr3e_t7_a_list_without_a_reader_is_owed_nothing` (2, the fifth) | no reader bound: nothing owed, `trigger_false`, nothing dispatched |
 | `rr3e_t8_a_list_read_after_the_runs_end_releases_the_pool_and_owes_nothing` (2, the sixth) | after the owed round, a list read after the producer's end showing the need met: the goal satisfied, nothing owed |
@@ -54243,6 +54245,14 @@ reader, and RR3d's host fixture; no clock read).
 | `rr3e_t10_a_reader_the_failure_pacing_holds_waits_for_the_pacings_end` (2, the work order's second addition) | the admission holding `task_r` as its pair's failure pacing does (`instance_task_failure_waiting`) for five minutes: owed, deferred with that reason, waking then; then dispatched, still owed |
 | `rr3e_h1_a_list_a_scheduled_run_publishes_is_bound_to_its_task` (2, host, the study's first R3b host test) | a list a direct run published has no reader; the one the task's scheduled run publishes before its settlement is bound to the task, and stays so once it is settled; a list a direct run publishes afterwards has none |
 | `rr3e_h2_after_a_start_the_list_has_no_reader_until_a_scheduled_run_publishes_it_again` (2, host, the second, as form (b) answers it) | after a start on the same state root the run's list is read as before and has no reader |
+| `rr3e_t11_a_reading_is_owed_neither_to_the_run_that_left_the_pool_unread_nor_to_a_waiter` (fix round 1, ruling 1, the review's F1) | the review's sequences A (the producer reads its own list) and B (a consumer under a `run_cap` whose trigger reads the list), a waiter that reads the list, a reader whose own run left the pool unread: each bound round is the unbound one, whole, its capped memory too, no `list_reading_owed` |
+| `rr3e_t12_a_bound_round_that_owes_nothing_is_the_round_without_a_reader` (fix round 1, ruling 7, F9) | the pool read; the pool unread with nothing waiting: the bound round is the unbound one, whole |
+| `rr3e_t13_an_owed_rounds_capped_episodes_are_one_judgements_with_the_reader_triggered` (fix round 1, ruling 7, F9) | the reader a consumer of the capped pool, an episode begun in the round: the round judged twice leaves the capped memory of one judgement with the reader triggered by its own trigger, the episode held |
+| `rr3e_t14_a_reader_its_own_trigger_makes_due_is_judged_once_and_carries_the_reason` (fix round 1, ruling 3) | its own trigger true while owed: dispatched, `list_reading_owed` once and not last; without it the round is the unbound one, whole |
+| `rr3e_t15_on_an_instance_the_idle_action_closed_a_producer_held_not_positive_starts_nothing` (fix round 1, ruling 2, F3) | idle-closed: a fact pool's reader waits under the idle reason, the producer `fact_refresh_pending` naming that gate, nothing dispatched; a list pool owes nothing there, while awake `task_r` is owed and dispatched |
+| `rr3e_t16_a_capped_sweep_of_a_pool_read_from_rows_of_a_list_owes_its_list_one_reading` (fix round 1, ruling 4, F5) | a consumer held by the pool's written lines (`pool_line_held`) or by its reserve (no `amount_after`) on a valued pool read from rows of a list its run under a `run_cap` left unread: the list's reader owed one reading (`pool_id` that pool) and dispatched, none after its dispatch |
+| `rr3e_h3_a_wait_for_a_reading_after_a_not_positive_hold_is_held_as_that_hold` (fix round 1, ruling 2, F4; host, in `gate_503_wake.rs` beside WAKE's h3) | `policy_benefit_nonpositive` among the reasons and `fact_refresh_pending`, `_exhausted` or `_unresolved` last: the idle plan of one that ends in `policy_benefit_nonpositive`, sleeper or not; the same last reason alone stays due |
+| `rr3e_h4_a_refused_list_publication_leaves_the_binding_noted_before_it` (fix round 1, ruling 5, F7; host) | the scheduled run's second publication of an older list is refused `fact_observation_not_newer`, and the list keeps the reader its first publication bound |
 
 The gates that pin today's behaviour pass as read, none edited: `rr3c_t1` to `rr3c_t8`; of them `rr3c_t3`
 pins no reason list of a held candidate (its producer passes), and `rr3c_t4` pins its held
@@ -54289,6 +54299,51 @@ candidates differ only where a second judgement's reader on another instance tak
 or moves the score stage's thresholds across instances, as any other candidate does. The fact
 refresh still never reads a list. The journal keeps what it kept; `completed_run` is filled as
 before.
+
+**Fix round 1** (the coordinator's rulings of 11-29 on the independent review `review-1947`, work
+order `rd-1123/brief-455-rr3e-fix1.md`; no interface range, record, setting or code moves). *F1,
+acted on* (`list_reading::owed`): the reading is owed only while the reader pair's latest noted
+dispatch lies strictly before the latest of the dispatches that leave the pool unread (a dispatch
+of the reader among them was that episode's reading), and never to a reader pair that is itself
+among the first judgement's candidates that wait on the list (the waits keep the waiting tasks,
+`ListWaits`); known limit 1 above is rewritten so. *F3 and F4, acted on*: each wait says whether
+its candidate is due, the benefit gate's unknown branch's as before and its not-positive branch's
+not (`ask`'s `due`); on an instance the idle action closed the owed reading is given only for a
+due wait, and the fact refresh's idle gate no longer counts a planned candidate held as not
+positive due (`AffectedCandidate::held_not_positive`, `idle_gate`'s `not_due`), so neither ruling 1
+nor ruling 2 starts a closed game for a producer held so; the host's idle plan (`IdleDraft::add`,
+its benefit-held set, nothing else of it changed) holds a decision with `policy_benefit_nonpositive`
+among its reasons whose last reason is `fact_refresh_pending`, `fact_refresh_exhausted` or
+`fact_refresh_unresolved` as one that ends in `policy_benefit_nonpositive` (not due, no wake on an
+instance that can sleep). *F2, acted on in part*: the round is judged again only for a reader the
+override can change the dispatch of, not for one whose first-judgement trigger is true (the
+immediate rerun's, a remedy's and the owed rerun's overrides included), nor for one its own
+cooldown holds at the evaluation's time (its task snapshot's latest dispatch and its task's
+`cooldown_ms`, read as the cooldown check reads them), nor for one with no decision on the
+instance; the first two carry `list_reading_owed` before their decision's last reason, and a cooled
+one wakes no later than its cooldown's end (`OwedListReadings::note`). Its run limits are not read
+there: the evaluation's task snapshots hold no run counts (the daily and window counts are the
+admission's), so a reader its limits hold, like one a closed window, a pause, an entry block, the
+failure pacing or a run on the instance holds, is judged twice while that lasts: one more evaluator
+pass of the round, a known limit, to be measured on production with the cycle's timing lines
+(§1.528). *F5, acted on*: a consumer the lines' plan holds with `capped_cap_unknown` on a pool read
+from rows of a list that the runs left unread (`capped::plan`: an episode under way, or written
+lines with none), and one the reserve gate holds there with no known amount (`apply_reserves`),
+hand on the pool's list as a wait that is not due, so a capped sweep owes its list one reading.
+*F7, acted on*: a publication the store refuses puts back the note the list had before it
+(`PolicyHost::restore_list_reader`, through `HostShared::publish_run_list_reading`, the one call the
+run's end and the test seam make); a fatal refusal halts the Runtime as before. *F8, acted on*: the
+no-progress guards' released pairs are restored with the capped episodes before the second
+judgement (`NoProgressGuards::released_pairs`, `restore_released`). *F9, acted on*: tests 11 to 16,
+h3 and h4 above; t5's expectation changed by ruling 3. *Left*, written into the contract's known
+limits: F6 (the waits are kept by list, not by pool, so a candidate waiting on one row's pool of a
+list makes the list owed for another of its pools a run left unread); a host test through a real
+scheduled run that publishes a list (the seam publishes through the run's own call but runs no
+package); what F2 leaves judged twice. Not settled by reading: that t13's capped episode begins in
+the round and freezes both consumers in the second judgement as in the single one; that t14's
+decision records are equal once the one reason is taken out (the record's room is one reason
+shorter); that t16's pools, two read from rows of different lists, one valued with constant lines,
+compile beside the fixture's.
 
 **At deploy.** Nothing to configure and nothing to migrate: the demand and the owed reading are
 computed in each evaluation from memory. On production, a need-lifted rule held

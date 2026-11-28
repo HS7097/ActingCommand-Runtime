@@ -241,6 +241,11 @@ pub(super) struct AffectedCandidate {
     /// It read the keys through a catalog predicate, so it never reached the closure: on a held
     /// instance it keeps its state and gains the hold's reason after its own (ruling 77 A).
     pub(super) predicate: bool,
+    /// #455 RR3e fix round 1 (register §1.560, ruling 2): the net-benefit gate held it as not
+    /// positive (`policy_benefit_nonpositive`) while a goal that covers it waits on a pool a run
+    /// left unread. It is not due, though its trigger is true and its feedback stop false: on an
+    /// instance the idle action closed it lets R_I go on no more than an undecided predicate does.
+    pub(super) held_not_positive: bool,
 }
 
 /// What kept R_I from a dispatch this round, by the class the table of model §3.7 reads.
@@ -460,11 +465,25 @@ pub(super) fn plan(
             entry.reasons.push(requested_reason(&instance_id, key));
         }
         let keys = requested.keys().copied().collect::<Vec<_>>();
+        // #455 RR3e fix round 1 (register §1.560, ruling 2): the planned candidates held as not
+        // positive, which are not due.
+        let not_due = affected
+            .iter()
+            .filter(|candidate| candidate.held_not_positive)
+            .map(|candidate| candidate.work_index)
+            .collect::<BTreeSet<_>>();
         // IDLE-1P (#405, review M-1): the idle hold is decided whatever R_I's own gates say, so
         // a minimum interval, a failure backoff or a limit keeps its reasons and its wake on R_I
         // alone and never becomes a wake of the candidates on a closed instance.
         let own = own_gate(context, instance, reader, state, &keys, &mut entry)?;
-        let held = idle_gate(context.inputs, &instance_id, &planned, work, &mut entry);
+        let held = idle_gate(
+            context.inputs,
+            &instance_id,
+            &planned,
+            &not_due,
+            work,
+            &mut entry,
+        );
         let idle_held = held.is_some();
         let gate = own.or(held);
         match gate {
@@ -627,19 +646,21 @@ fn own_gate(
 /// limit), that gate stays the one named and keeps its wake on R_I alone. Either way the plan is
 /// idle-held: its candidates take no wake from R_I (`finish`). A due candidate (its trigger
 /// true, its feedback stop false) needs the reading now: R_I goes on, and the idle check wakes
-/// the instance for that candidate before R_I's dispatch is admitted.
+/// the instance for that candidate before R_I's dispatch is admitted. #455 RR3e fix round 1
+/// (register §1.560, ruling 2): one the net-benefit gate held as not positive (`not_due`, by work
+/// index) is not due: a reading alone never brings a closed game back for it.
 fn idle_gate(
     inputs: &FactRefreshInputs,
     instance_id: &str,
     planned: &[(usize, Vec<RefreshKey>)],
+    not_due: &BTreeSet<usize>,
     work: &[TaskWork],
     entry: &mut TaskWork,
 ) -> Option<RefreshGate> {
     let closed = inputs.idle_closed.get(instance_id)?;
-    if planned
-        .iter()
-        .any(|(work_index, _)| work[*work_index].eligibility == EligibilityState::True)
-    {
+    if planned.iter().any(|(work_index, _)| {
+        work[*work_index].eligibility == EligibilityState::True && !not_due.contains(work_index)
+    }) {
         return None;
     }
     entry.reasons.push(closed.reason.clone());

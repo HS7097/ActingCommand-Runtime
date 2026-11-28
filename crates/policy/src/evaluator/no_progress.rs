@@ -136,6 +136,17 @@ impl NoProgressGuards {
         self.guards.len()
     }
 
+    /// #455 RR3e fix round 1 (register §1.560, ruling 6): the pairs noted as released so far, which
+    /// a round judged twice puts back before its second judgement ([`Self::restore_released`]).
+    pub(super) fn released_pairs(&self) -> BTreeSet<(String, String)> {
+        self.released.borrow().clone()
+    }
+
+    /// #455 RR3e fix round 1: the pairs noted as released, as [`Self::released_pairs`] gave them.
+    pub(super) fn restore_released(&self, pairs: BTreeSet<(String, String)>) {
+        *self.released.borrow_mut() = pairs;
+    }
+
     /// The reason `task` on `instance_id` is held, when its guard holds it: the guard's catalog
     /// generation is `catalog_hash`, the pair's latest run (`decision.task_state`, its own last
     /// result, which no reset clears) is the guarded dispatch and succeeded, no basis key of
