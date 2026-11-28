@@ -4705,7 +4705,9 @@ pub(crate) struct SpendValues {
     /// projected amount is known: the gate's available amount (that projection less the other
     /// tasks' consumption the reading does not show yet) less the pool's floor (the reserve's
     /// `at_least`, the hard line, or the larger of the two where both are), at least 0. In
-    /// `consumes` order.
+    /// `consumes` order. #455 SL3 (register §1.559): on a reserved pool whose spending a line in
+    /// effect governs, at most the line's [`LineAllowance`] where `run_cap` has a term; a line
+    /// gives no entry of its own.
     pub(crate) spend_allowances: Vec<(usize, u64)>,
     /// `(j, gap)` for each entry `j` of the task's `produces` whose pool an active goal covering
     /// the task holds with a known gap (0 when met). In `produces` order.
@@ -4893,15 +4895,18 @@ pub(crate) struct LineAllowance {
 
 /// `spend_values_with` with, by pool, the [`LineAllowance`] of each pool the task consumes on net
 /// whose spending a line in effect on the candidate's instance governs (`lines_in_effect`; #455
-/// SL3, register §1.559, the coordinator's rulings of 11-29 as corrected at 04:34). The line's
-/// turns are a term **only among other terms**: where `run_cap` has at least one term without the
-/// line, as before (a reserved pool, a valued pool whose lines take part: [`pool_runs`]), such a
-/// pool gives it one more, the line's turns `⌊allowance ÷ c⌋` (`⌊(r − L) ÷ c⌋` when that is at least
-/// 1, so the last turn told still leaves the pool at or above the line, else 1), and the least is
-/// taken; its entries of `consumes` then take its allowance, the less of it and the reserve's where
-/// the task also reserves the pool. Where `run_cap` has no other term the line adds nothing: no
-/// `run_cap`, no `spend_allowance`; such a run is one turn, and the amount's reading counts its one
-/// consumption. With no such pool every value is `spend_values_with`'s of before, byte for byte.
+/// SL3, register §1.559, the coordinator's rulings of 11-29 as corrected at 04:34, and of the fix
+/// round after the review). The line adds a turns' term **and nothing else**, and only among other
+/// terms: where `run_cap` has at least one term without the line, as before (a reserved pool, a
+/// valued pool whose lines take part: [`pool_runs`]), such a pool gives it one more, the line's
+/// turns `⌊allowance ÷ c⌋` (`⌊(r − L) ÷ c⌋` when that is at least 1, so the last turn told still
+/// leaves the pool at or above the line, else 1), and the least is taken; such a pool some entry of
+/// which declares no integer amount (SS-2g: by expectation) takes `run_cap` away, as a reserved
+/// one does ([`line_runs`]). A pool the task does not reserve gets no `spend_allowance` from its
+/// line; one it reserves keeps the reserve's, lowered to the line's allowance where that is less.
+/// Where `run_cap` has no other term the line adds nothing: no `run_cap`, no `spend_allowance`;
+/// such a run is one turn, and the amount's reading counts its one consumption. With no such pool
+/// every value is `spend_values_with`'s of before, byte for byte.
 pub(crate) fn spend_values_with_lines(
     task: &TaskSpec,
     views: Option<&[ReserveView]>,
@@ -4919,22 +4924,21 @@ pub(crate) fn spend_values_with_lines(
         }
         pool_spend(view, line, pending(pool_id))
     };
-    // #455 SL3: the terms without the line, as before; the line joins them only.
+    // #455 SL3: the terms without the line, as before; the line joins them only. An allowance
+    // only where one is of before (the fix round: a pool the task does not reserve gets none).
     let pooled = pool_runs(task, &spend);
     let line_allowance = |pool_id: &str| pooled.and_then(|_| lines_in_effect(pool_id));
     let spend_allowances = task
         .consumes
         .iter()
         .enumerate()
-        .filter_map(|(index, effect)| {
-            let above = line_allowance(effect.pool_id.as_str()).map(|line| line.allowance);
-            match spend(effect.pool_id.as_str()) {
-                PoolSpend::Known { allowance, .. } => {
-                    Some((index, above.map_or(allowance, |line| allowance.min(line))))
-                }
-                PoolSpend::Apart => above.map(|above| (index, above)),
-                PoolSpend::Unknown => None,
-            }
+        .filter_map(|(index, effect)| match spend(effect.pool_id.as_str()) {
+            PoolSpend::Known { allowance, .. } => Some((
+                index,
+                line_allowance(effect.pool_id.as_str())
+                    .map_or(allowance, |line| allowance.min(line.allowance)),
+            )),
+            PoolSpend::Apart | PoolSpend::Unknown => None,
         })
         .collect();
     let gaps_remaining = task
@@ -5016,7 +5020,8 @@ fn run_amount(task: &TaskSpec, pool_id: &str, consumes: u64) -> Option<u64> {
 /// so an amount read from a fact gives a `run_cap`. `pooled` is that spend term ([`pool_runs`]).
 /// #455 SL3 (register §1.559, as corrected on 11-29): where it is a term, each pool whose spending a
 /// line in effect governs and that the task consumes on net adds the line's turns ([`line_runs`])
-/// beside it, the least taken; where it is none, nothing, as before.
+/// beside it, the least taken, and one such pool without an integer per-run amount takes it away;
+/// where it is none, nothing, as before.
 fn run_cap(
     task: &TaskSpec,
     pooled: Option<u64>,
@@ -5024,8 +5029,7 @@ fn run_cap(
     pools: &[PoolSpec],
     gap: &impl Fn(&str) -> Option<u64>,
 ) -> Option<u64> {
-    let pooled = pooled?;
-    let runs = line_runs(task, line_allowance).map_or(pooled, |lined| pooled.min(lined));
+    let runs = line_runs(task, pooled?, line_allowance)?;
     let cap = match goal_runs(task, pools, gap) {
         Some(needed) => runs.min(needed),
         None => runs,
@@ -5062,21 +5066,31 @@ fn pool_runs(task: &TaskSpec, spend: &impl Fn(&str) -> PoolSpend) -> Option<u64>
 }
 
 /// #455 SL3 (register §1.559; `contracts/scheduling/README.md`, "A pool whose spending a line
-/// governs", "The turns"): the least, over the pools of the task's `consumes` whose spending a line
-/// in effect governs and that it consumes on net (`line_allowance`), of the line's turns
-/// `⌊allowance ÷ c⌋`, each pool once; `None` without such a pool.
+/// governs", "The turns"): the spend term `pooled` lowered to the least, over the pools of the
+/// task's `consumes` whose spending a line in effect governs and that it consumes on net
+/// (`line_allowance`), of the line's turns `⌊allowance ÷ c⌋`, each pool once; `pooled` itself
+/// without such a pool. The fix round after the review (as [`pool_runs`] reads a pool that takes
+/// part, SS-2g): `None`, no `run_cap`, when such a pool has an entry that declares no integer
+/// per-run amount ([`run_amount`]: an `expected_amount_milli` or a pending one), since one run may
+/// spend more than its expectation.
 fn line_runs(
     task: &TaskSpec,
+    pooled: u64,
     line_allowance: &impl Fn(&str) -> Option<LineAllowance>,
 ) -> Option<u64> {
     let mut seen = BTreeSet::new();
-    task.consumes
-        .iter()
-        .filter(|effect| seen.insert(effect.pool_id.as_str()))
-        .filter_map(|effect| line_allowance(effect.pool_id.as_str()))
-        .filter(|line| line.consumes > 0)
-        .map(|line| line.allowance / line.consumes)
-        .min()
+    let mut least = pooled;
+    for effect in &task.consumes {
+        if !seen.insert(effect.pool_id.as_str()) {
+            continue;
+        }
+        let Some(line) = line_allowance(effect.pool_id.as_str()) else {
+            continue;
+        };
+        let per_run = run_amount(task, &effect.pool_id, line.consumes)?;
+        least = least.min(line.allowance / per_run);
+    }
+    Some(least)
 }
 
 /// SS-6: the goal term of `run_cap`, the runs the task's goals still need. Only when no pool of

@@ -47,7 +47,8 @@
 //!   `a = r − c` `a ≥ L` adds nothing, as before; otherwise, `d = L − a`, the pressing
 //!   `P = price_milli · min(d, scale) · min(c, d) ÷ scale²` in milli (the pool's `spend_line`) is
 //!   subtracted from `S` exactly, adds no share of `ε` and no consumed term, its item is
-//!   `<pool>:-⌊P⌋`, and the decision carries `spend_line_pressed` where `benefit_fixed_value` is
+//!   `<pool>:-⌈P⌉` (never `-0`: `P` is above 0), and the decision carries `spend_line_pressed`
+//!   (`pressing_milli` ⌊P⌋, the exact `P` in its text) where `benefit_fixed_value` is
 //!   placed. The codes that decide stay the others. The price rises with the shortfall, so the
 //!   task with the least return for each unit stops first. The turns a dispatch is told are held
 //!   to the line by the spend values (`crate::resource_targets::LineAllowance`).
@@ -618,7 +619,7 @@ fn goal_tiers_pool(
 /// without a valuation `Γ` is the whole weight, as before. #455 SL1 (register §1.540): a consumed
 /// pool that writes `spend_line` needs no valuation and adds no term, no share of `ε` and no
 /// consumed term, only its item `<pool>:-0`. #455 SL3 (register §1.559): below a line in effect on
-/// it, the term `−P` and its item `<pool>:-⌊P⌋` (module doc, "Below a line").
+/// it, the term `−P` and its item `<pool>:-⌈P⌉` (module doc, "Below a line").
 fn judge(
     task: &TaskSpec,
     instance: &InstanceSnapshot,
@@ -772,7 +773,7 @@ fn judge(
         // consumption `c` of the pool above 0 ([`line_read`]) its amount `r` is read as the pools'
         // lines read it; unknown, `B` is unknown as for a regenerating pool's reading; below the
         // line the consumption is pressed by an exact term `P`, no share of `ε`, its item
-        // `<pool>:-⌊P⌋`, its reason `spend_line_pressed`; at or above the line nothing is added.
+        // `<pool>:-⌈P⌉`, its reason `spend_line_pressed`; at or above the line nothing is added.
         if let Some(pool) = spend_line_pool(&effect.pool_id, instance, context) {
             match line_read(task, instance, context, facts, pool)? {
                 LineRead::Free => items.push(format!("{}:-0", effect.pool_id)),
@@ -787,10 +788,12 @@ fn judge(
                     Some(charged) => {
                         let (numerator, denominator) = charged.cost;
                         sum.add(numerator, denominator, true).ok_or_else(overflow)?;
+                        // The fix round after the review: rounded up, as a valued consumption's
+                        // item is, so a pressing (always above 0) never reads `-0`; `S` is exact.
                         items.push(format!(
                             "{}:-{}",
                             effect.pool_id,
-                            numerator / denominator.max(1)
+                            numerator.div_ceil(denominator.max(1))
                         ));
                         pressed.push(pressed_reason(
                             &effect.pool_id,

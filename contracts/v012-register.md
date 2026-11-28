@@ -54075,7 +54075,8 @@ No interface revision, `requires` name, setting, record shape or stored member m
 is stored. The coordinator's rulings of 11-29 on the first build's report (ruling 7 decided, the
 net of ruling 6) are built in the same pull request, a second commit, and the coordinator's
 correction of ruling 7 at 04:34 the same day (the line's turns a term only among other terms) a
-third.
+third; the coordinator's answer to the independent review's first finding a fourth, and the fix
+round on its other findings a fifth ("The fix round after the review", below).
 
 **The problem.** Since §1.540 a pool without a valuation may declare `spend_line`: a currency an
 account saves for something, whose spenders write their true consumption, which costs nothing
@@ -54115,13 +54116,16 @@ the farther below the line, the harder the pressing. This slice makes the line p
   `d = L − a`, `below = min(c, d)` and `P = price_milli · min(d, scale) · below ÷ scale²` in milli,
   an exact reduced ratio subtracted from `S` with the sum's own checked arithmetic (an overflow is
   the evaluation's overflow error); it adds no share to `ε` (it rounds nothing) and no consumed term
-  of the capped order (the pool has no valuation); the item is `<pool>:-⌊P⌋`. With a fixed value
-  `B = V + … − P`. Several such pools: each its own `P`, in the consumption's declaration order.
+  of the capped order (the pool has no valuation); the item is `<pool>:-⌈P⌉`, rounded up to a
+  whole milli so a pressing never reads `-0` (the first build wrote `⌊P⌋`; the fix round). With a
+  fixed value `B = V + … − P`. Several such pools: each its own `P`, in the consumption's
+  declaration order.
 - *4, what a decision says* (`pressed_reason`, `note_pressed`). Whenever `P > 0` the decision
   carries `spend_line_pressed` (info; `pool_id`; `line_at_least` `L`, new; `pool_reading` `r`, the
   existing key of the reading the lines are checked against, the same meaning; `consumption` `c`,
-  the existing key of one run's consumption in whole units at the evaluation, the same meaning;
-  `line_shortfall` `d`, new; `pressing_milli` ⌊P⌋, new; its text gives `P` as an exact fraction),
+  the existing key, here the net consumption (one run's consumption less its production of the
+  pool, in whole units at the evaluation); `line_shortfall` `d`, new; `pressing_milli` ⌊P⌋, new;
+  its text gives `P` as an exact fraction),
   inserted where `benefit_fixed_value` is (after the leading `consumption_fact_unusable` warnings,
   `benefit_fixed_value` first), in every branch that places that reason: a capped hold, a capped
   member, and the normal judgement. The codes that decide are the existing ones: a sum not positive
@@ -54153,11 +54157,13 @@ the farther below the line, the harder the pressing. This slice makes the line p
   is consumed on net adds the line's turns `⌊max(r − L, c) ÷ c⌋`: `⌊(r − L) ÷ c⌋` when at least 1
   (the last turn told leaves the pool at or above the line, none of them pressed), else 1 (the one
   turn the gate judged, with its pressing); the least of the terms is taken, then the goal term and
-  the ceiling of 1000. What a person sees then: on `policy_dispatch_parameters`, beside `run_cap`,
-  the entry's `spend_allowance` (existing values), `max(r − L, c)` for a pool a line governs, the
-  less of it and the reserve's where the task also reserves the pool; where the line's term is the
-  least, `run_cap` is `⌊spend_allowance ÷ c⌋`. Where `run_cap` has no term without the line it has
-  none now either: no `run_cap`, no `spend_allowance`, no dispatch parameters and nothing unread
+  the ceiling of 1000. What a person sees then: `run_cap` on `policy_dispatch_parameters`, the
+  least of the terms; the line gives no `spend_allowance` of its own, and where the task also
+  reserves the pool that entry's allowance is the less of the reserve's and `max(r − L, c)` (the
+  fix round below; the build before it gave every entry on such a pool `max(r − L, c)`). A
+  consumption of such a pool declared by `expected_amount_milli` takes `run_cap` away, as a
+  reserved pool declared so does (the fix round). Where `run_cap` has no term without the line it
+  has none now either: no `run_cap`, no `spend_allowance`, no dispatch parameters and nothing unread
   because of the line, and the score stage's shortcut that computes no spend values without a
   valuation, a reserve or a goal is as before. Such a consumer runs once for its dispatch, and its
   one consumption is counted by the amount's reading (the consumption dispatched since the
@@ -54186,8 +54192,47 @@ the line too weak or too strong. A line on a pool nothing reads holds its spende
 reader is bound or the line is cleared. A pool that writes `spend_line` and regenerates is read at
 the next evaluation; its rise schedules no wake of its own for a pressed spender. The net reads a
 production by its catalogue expectation, so a run that produces less than declared spends a little
-more of the currency than its net said, until the pool is read again. The goal page does not yet
-say which tasks a line presses.
+more of the currency than its net said, until the pool is read again. The amount counts the
+dispatches of a pair since the reading once (by its latest dispatch), at their gross consumption,
+and counts no production since the reading (inherited with the lines' reading, ruling 2): a pair
+dispatched twice on one reading, where the no-progress guard does not hold the second, reads the
+pool too high by one run until it is read again, and an income task run since the reading leaves
+the spenders pressed harder than due, the careful side. A package told no `run_cap` that stops on
+another pool's `spend_allowance` alone is not stopped on a pool a line governs, which no allowance
+names. An info reason counts as settling a decision for the check that every decision not selected
+ends with a reason (`settle_decisions_left_without_reason`), as `benefit_fixed_value` did before,
+so a programming error that left a pressed decision with no deciding reason would not be reported
+as `decision_reason_missing`. The goal page does not yet say which tasks a line presses.
+
+**The fix round after the review** (the independent review of the pull request at its third
+commit, `rd-1123/review-1949.md`, findings F1 to F11; the coordinator's rulings of 11-29 05:07 on
+them). Acted on: *F1*, the spend values' form without lines had lost its only caller outside the
+tests and fails the workspace's dead-code lint: it is the tests' alone (`#[cfg(test)]`, the
+coordinator's own commit, before this round's). *F2*, a pool the task does not reserve got the
+`spend_allowance` `max(r − L, c)` from its line wherever `run_cap` had another term, even where the
+line's term was not the least, so the dispatch's parameters differed from a build without the slice
+though nothing was limited: the line adds a turns' term and nothing else (the allowance the
+`Apart` arm of `spend_values_with_lines` gave is gone), so such a dispatch differs only in
+`run_cap`, and only where the line's term is the least; a pool the task reserves keeps the less of
+the reserve's allowance and the line's. *F11*, which follows from F2: a consumption of such a pool that an entry declares by
+`expected_amount_milli` gave `⌊(r − L) ÷ ⌈E/1000⌉⌋` turns, which a run spending more than its
+expectation could cross; it is now read as the turns' computation reads such a declaration on a
+reserved pool (SS-2g: `run_amount` gives no per-run amount, so `pool_runs` gives no term), in
+`line_runs`: it takes `run_cap` away. Such a dispatch is told no `run_cap` and the values of before
+for its other pools (a reserved pool's allowance, a goal's gap), none for the pool the line governs
+but its reserve's, as before, where the task reserves it.
+*F6*, a pressing below one milli read `-0` in its item, as an unpressed spend does: the item is
+`-⌈P⌉`; `S` and the reason's values are exact as before (`pressing_milli` ⌊P⌋, the fraction in the
+text). *F3*, SL2's third test kept its line of 10 and lost the open gap that showed a line weighs
+nothing: the line of 800 over the reading of 500 is back in a v3 record, in a v2 document and as a
+target with its own terms stored earlier, each comparing the producers' decisions with the
+evaluation without a record and finding no `resource_targets` reason (the consumers, pressed below
+it, are left out there). *F4*, the catalogue's text of `line_shortfall` read as `L − r − c`: it says
+the line less what the run leaves, the reading less the run's net consumption, at least 1. *F5*,
+ruling 4 above said that `consumption` keeps its meaning: it is the existing key, here the net
+consumption. Left: *F7* and *F10*, written into the known limits above; the review's test gaps,
+listed with the tests below; *F8* and *F9*, which concern slices built beside this one, for the
+coordinator at their merges. No code, key, word or record shape is added by the round.
 
 **A worked example** (neutral names). `pool.currency` writes `spend_line` `{100 000, 100, 0}`: a unit
 at most 1000 milli. A line of 400; read at 500. A rule of `V` 50 000 spending 100 a run leaves 400:
@@ -54233,6 +54278,9 @@ policy tests: the currency (`spend_line` 100 000 milli of 100 units), a second s
 | `sl3_t12_one_turn_from_the_line_and_below_it_one_turn_is_told` (7, b) | 100 reserving 10 at 500: told 100 and 1, not pressed; at 450: told 100 and 1, pressed 25 000, dispatched `B` 25 000 |
 | `sl3_t13_a_consumer_without_another_term_is_told_no_turns_and_the_reading_counts_its_run` (7, c, as corrected) | two spenders of 150 reserving nothing at 600 under 400: the evaluation equals, whole, the one without the line, the first dispatched told nothing; after its run the pool stays read, its amount 450 (its one consumption since the reading), the other pressed 100 000 at `d` 100, `policy_benefit_nonpositive` −60 000, not `benefit_unknown` |
 | `sl3_t14_without_a_line_in_effect_no_turns_are_added` (7, d) | a spender reserving 100 told its reserve's 900 and 9, a plain one nothing; with a lapsed line each evaluation equals, whole, the one without |
+| `sl3_t15_an_unreserved_line_pool_beside_a_reserved_valued_pool_adds_a_term_of_run_cap_alone` (fix round, F2) | a spender of 100 of the currency, not reserved, and of 10 of the valued pool reserving 4970 (three turns): at 5000 under 400 told the reserve's 30 on entry 1 alone and `run_cap` 3, the evaluation equal, whole, to the one without the line; at 450 told 30 alone and `run_cap` 1, pressed 25 000, `B` 15 000, where without the line `run_cap` is 3 |
+| `sl3_t16_a_line_pool_consumed_by_expectation_takes_run_cap_away_as_a_reserved_one_does` (fix round, F11) | the same with the currency consumed by `expected_amount_milli` 100 000: under the line told the reserve's 30 alone and no `run_cap`, not pressed; without the line 30 and 3 |
+| `sl3_t17_a_pressing_below_one_milli_shows_its_item_rounded_up` (fix round, F6) | the currency priced 6000 of 100, a run of 101 from 500 one unit below 400: `P` 3/5; `V` 50 000 dispatched `B` 49 999; `V` 1 `policy_benefit_nonpositive` `B` 0 with `pool.currency:-1`, `pressing_milli` 0 and `pressing=3/5` in its reason |
 | `sl3_h1_a_stored_line_presses_the_spender_until_a_higher_reading` (host 1) | catalog-a's task judged `V` 500 spending 120 of a `spend_line` pool (6000 of 100): the line of 400 stored by `ApplyResourceTargets` (v2), a package reading of 450 published: not dispatched, last reason `policy_benefit_nonpositive` −2440, the pressing 2940 with `d` 70; a reading of 600: dispatched, no pressing, and with no other term of `run_cap` no `policy_dispatch_parameters` |
 | `sl3_h2_an_instance_that_can_sleep_is_not_woken_for_a_pressed_spender` (host 2) | the pressed spender deferred `policy_benefit_nonpositive` beside a quiet task: not due, no wake, the instance closed and not woken; pressed and selected, due |
 
@@ -54245,7 +54293,16 @@ show that a line weighs nothing (its line past its own lifetime keeps 800); its 
 correction of 04:34 does not bring back the first build's 380: `task_spend` reserves 10 of the
 pool, so its `run_cap` has a term without the line (the reserve's 4), and at 380 the line's
 `⌊max(120, 120) ÷ 120⌋ = 1` would be the least (told 120 and 1, not 490 and 4); `task_lone`, with
-no other term, would be as without the line at 380 too. Relied on as they stand:
+no other term, would be as without the line at 380 too. The fix round (F3) adds the open gap back
+in the same test: the line of 800 in a v3 record, in a v2 document and as a target with its own
+terms stored earlier, the producers' decisions (`task_earn`, `task_neutral`) each equal to the one
+without a record and no decision carrying `resource_targets`. Not pinned by a test, the review's
+list, left to a later slice: `spend_line_pressed` placed in a capped hold or a capped member's
+decision; a pressing on the path of a fixed value judged without its goal terms below a trigger
+line; a pressed sum within its rounding error or in the zero tier; the order beside leading
+`consumption_fact_unusable` warnings; a line over a stale or expired reading; a pool read from rows
+of a list under a line; a line of one instance beside another instance's spender; an overflow of
+the pressing. Relied on as they stand:
 SL1's and SL2's other gates, `gate_ss2h`, `gate_sched_c1c`, `gate_sched_c1e`, `gate_477_lf1` (the
 lines' reading and the spend values, its direct calls of `spend_values_with` unchanged),
 `gate_ss6` (the spend values), `gate_ss2b`, `gate_ss2d`, `gate_sched_c1a`, `gate_503_fixv` (the
@@ -54255,7 +54312,9 @@ the evaluation reads the stored record or the pool's value), t13's second evalua
 reading of the amount counts the fixture's dispatch after the reading and that no `run_cap` leaves
 the pool unread), and in h1 that the host's projection feeds the published reading to the pool's
 value as `gate_503_wake` relies on and that a dispatch with no spend values carries no
-`policy_dispatch_parameters`; CI is the first build.
+`policy_dispatch_parameters`; of the fix round, t15's whole equality at 5000, that the valued
+pool's lines (the defaults, none written) hold none of t15 and t16's runs, and SL2's t3's producers'
+decisions under the line of 800; CI is the first build.
 
 **What is not changed.** Every evaluation with no line in effect, byte for byte; a candidate whose
 run stays at or above its line is judged as before, and told its line's turns only where its
@@ -54270,7 +54329,7 @@ code.
 whose root declares `spend_line` and whose spenders declare their `consumes`; then the spenders of
 that instance are pressed below the line, and their decisions say so. In the release notes'
 language:
-写了 `spend_line` 的池子设了线以后，花这个池子的规则在一次花费会让池子落到线下时会被“压低”：落到线下的那几个单位按价格计入它的净收益，离线越远单价越高（满价是 `spend_line` 的 `price_milli` 除以 `scale`，缺口到 `scale` 时达到满价）；剩下的收益仍为正就照常派发，否则像其他收益不为正的规则一样等。决定里会多一条 `spend_line_pressed`，写明线、读数、这次花费、缺口和压低的值。花费按一趟的净消耗算（消耗减去同一趟产出的这个池子）；只产出、或产出不少于消耗的规则不压。花完仍在线上的规则判定和以前一样；原来就有 `run_cap` 的规则派发时还会被告知最多做几轮：做完最后一轮也不落到线下的轮数，落到线下时只给被判定过（并已压低）的那一轮，取它和原有限制中较小的一个，记在 `policy_dispatch_parameters` 的 `run_cap` 和这个池子的 `spend_allowance` 上。原来没有 `run_cap` 的规则不因线带上它，只跑一轮，由读数计入这次消耗。设了线却还没有读数时，这些规则等读数。
+写了 `spend_line` 的池子设了线以后，花这个池子的规则在一次花费会让池子落到线下时会被“压低”：落到线下的那几个单位按价格计入它的净收益，离线越远单价越高（满价是 `spend_line` 的 `price_milli` 除以 `scale`，缺口到 `scale` 时达到满价）；剩下的收益仍为正就照常派发，否则像其他收益不为正的规则一样等。决定里会多一条 `spend_line_pressed`，写明线、读数、这次花费、缺口和压低的值。花费按一趟的净消耗算（消耗减去同一趟产出的这个池子）；只产出、或产出不少于消耗的规则不压。花完仍在线上的规则判定和以前一样；原来就有 `run_cap` 的规则派发时还会被告知最多做几轮：做完最后一轮也不落到线下的轮数，落到线下时只给被判定过（并已压低）的那一轮，取它和原有限制中较小的一个，只记在 `policy_dispatch_parameters` 的 `run_cap` 上；线不给这个池子单独的 `spend_allowance`，规则本来就预留了这个池子时，它的额度取预留给的和线允许的较小者；这个池子的消耗按期望值声明时，这样的派发不带 `run_cap`。原来没有 `run_cap` 的规则不因线带上它，只跑一轮，由读数计入这次消耗。压低在明细项里向上取整到整毫，真被压低时不会显示 `-0`。设了线却还没有读数时，这些规则等读数。
 
 **Rollback.** Nothing is stored: an older build (0.12.101 to 0.12.103) keeps and shows the line,
 weighs nothing with it and presses nothing; its spenders are judged with the consumption costing

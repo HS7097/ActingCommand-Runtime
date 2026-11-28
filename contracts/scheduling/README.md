@@ -319,7 +319,9 @@ without one; [../resource-targets.md](../resource-targets.md), "A pool's line"),
   shortfall and reaches 1 at `d = scale`. `P` is an exact ratio subtracted as a consumed term is
   (an overflow is the evaluation's overflow error), adds no share to `ε` (it rounds nothing) and no
   consumed term of the capped spending order (the pool has no valuation), and its item is
-  `<pool>:-⌊P⌋`. With a fixed value, `B = V + … − P`. Several such pools: each its own `P`.
+  `<pool>:-⌈P⌉`, rounded up to a whole milli as a valued consumption's item is, so a pressing
+  (always above 0) never reads `-0` and `-0` is an unpressed spend only; `S` and the reason's
+  values stay exact. With a fixed value, `B = V + … − P`. Several such pools: each its own `P`.
 - **What the decision says.** Whenever `P > 0` the decision carries `spend_line_pressed` (info;
   `pool_id`, `line_at_least` `L`, `pool_reading` `r`, `consumption` `c`, `line_shortfall` `d`,
   `pressing_milli` ⌊P⌋; its text gives `P` as an exact fraction), one for each such pool in the
@@ -336,24 +338,33 @@ without one; [../resource-targets.md](../resource-targets.md), "A pool's line"),
   reading. A currency under a line is not spent blind. With no line in effect the pool's value is
   not read.
 - **The turns** (ruling 7, as decided and corrected on 11-29: a run told turns never crosses the
-  line unjudged, and the line's turns are a term **only among other terms**). Where a candidate's
-  `run_cap` has at least one term without the line, as before this rule (a reserve on a pool it
-  consumes, the lines of a valued pool it consumes; [../remedies.md](../remedies.md), section 4,
-  "Spend values"), each such pool adds one more term, the line's turns: `⌊(r − L) ÷ c⌋` when that
-  is at least 1, so the last turn told still leaves the pool at or above the line and none of them
-  is pressed, else 1, the one turn the gate judged with its pressing; the least of the terms is
-  taken (then the goal term and the ceiling of 1000, as before). What a person sees then: on the
-  same `policy_dispatch_parameters`, for each entry of the task's `consumes` on such a pool, a
-  `spend_allowance` of `max(r − L, c)` (what the line lets the run spend: what the pool holds above
-  it, or the one judged run; the less of it and the reserve's where the task also reserves the
-  pool), beside `run_cap`; where the line's term is the least, `run_cap = ⌊spend_allowance ÷ c⌋`.
-  Where `run_cap` has no other term it has none now either: no `run_cap`, no `spend_allowance`, no
-  dispatch parameters and nothing left unread because of the line. Such a dispatch runs once, and
-  its one consumption is counted by the amount's reading (the consumption dispatched since the
-  reading, "The amount and the net" above), which the next judgement of any spender of the pool
-  reads. The pressing of the one turn judged is the same in both cases. With no line in effect, or
-  a net of 0, no term and no allowance: the values of before, byte for byte. A package that ignores
-  the turns it is told is the package's matter.
+  line unjudged, and the line adds a turns' term **and nothing else**, only among other terms).
+  Where a candidate's `run_cap` has at least one term without the line, as before this rule (a
+  reserve on a pool it consumes, the lines of a valued pool it consumes;
+  [../remedies.md](../remedies.md), section 4, "Spend values"), each such pool adds one more term,
+  the line's turns: `⌊(r − L) ÷ c⌋` when that is at least 1, so the last turn told still leaves the
+  pool at or above the line and none of them is pressed, else 1, the one turn the gate judged with
+  its pressing; the least of the terms is taken (then the goal term and the ceiling of 1000, as
+  before). The line gives no `spend_allowance` of its own: on a pool the task does not reserve,
+  the dispatch's `policy_dispatch_parameters` differ from those of a build without this rule only
+  in `run_cap`, and only where the line's term is the least. Where the task also reserves the pool,
+  that entry's `spend_allowance` is the less of the reserve's and `max(r − L, c)` (what the pool
+  holds above the line, or the one judged run). A consumption of such a pool that some entry
+  declares by `expected_amount_milli` (not an integer amount) is treated as the same declaration on
+  a reserved pool is ("Expected quantities (v2)", SS-6): one run may spend more than its
+  expectation, so it gives no term but takes `run_cap` away. Such a dispatch is told no `run_cap`,
+  and the other values of before (a reserved pool's `spend_allowance`, a goal's `gap_remaining`),
+  none for the pool the line governs but its reserve's, as before, where the task reserves it (a
+  reserved pool so declared gives no term of its own, SS-2g); a package that reads `run_cap` as
+  its cap ends before any input, as without the value ([../remedies.md](../remedies.md), section
+  4), and one that stops on another pool's allowance alone is in "Limits" below. Where `run_cap`
+  has no other term it has none now either: no `run_cap`, no `spend_allowance`, no dispatch
+  parameters and nothing left unread because of the line. Such a dispatch runs once, and its one
+  consumption is counted by the amount's reading (the consumption dispatched since the reading,
+  "The amount and the net" above), which the next judgement of any spender of the pool reads. The
+  pressing of the one turn judged is the same in every case. With no line in effect, or a net of
+  0, no term and no allowance: the values of before, byte for byte. A package that ignores the
+  turns it is told is the package's matter.
 - **Never pressed:** a production (a line never weighs what produces its pool; a task that also
   consumes the pool is pressed on its net); whatever the gate does not judge (a manual request, a
   chain's successor that rides with its chain, the Runtime's own tasks); and the capped order, the
@@ -367,7 +378,13 @@ without one; [../resource-targets.md](../resource-targets.md), "A pool's line"),
   The price and its slope are the resource side's, and a wrong one makes the line too weak or too
   strong. A line on a pool nothing reads holds its spenders until a reader is bound or the line is
   cleared. A pool that regenerates is read again at the next evaluation; its rise wakes none of its
-  own. The goal page does not yet say which tasks a line presses.
+  own. The amount counts the dispatches of a pair since the reading once (by its latest dispatch),
+  each at its gross consumption, and counts no production since the reading: a pair dispatched
+  twice on one reading (where the no-progress guard does not hold the second) reads the pool too
+  high by one run until it is read again, and an income task run since the reading leaves the
+  spenders pressed harder than due (the careful side). A package that stops on another pool's
+  `spend_allowance` alone, told no `run_cap`, is not stopped by the line on this pool, which no
+  allowance names. The goal page does not yet say which tasks a line presses.
 
 The line is judged by the amount alone: no date, no income and no list of exempt tasks; the
 member's `income_floor_milli_per_day` is not read and nothing dated is stored.
@@ -470,7 +487,10 @@ thousandths over its `consumes` entries for the pool (a pending `amount` adds no
   `task.consumes.<pool>`. The example above reads 3.
 - **SS-6.** A task that reserves a pool it consumes by expectation gets no `run_cap`; its
   `spend_allowance` is unchanged and is what stops the spend, since one run may spend more than
-  the expectation ([../remedies.md](../remedies.md), section 4, "Spend values"). Until #455 B1
+  the expectation ([../remedies.md](../remedies.md), section 4, "Spend values"). #455 SL3 (since
+  0.12.104): so does a task that consumes by expectation a pool whose spending a line in effect
+  governs, where its `run_cap` has another term ("A pool whose spending a line governs", "The
+  turns"). Until #455 B1
   (0.12.82) a goal-driven production declared by expectation gave none either; since ruling 10 a
   goal never takes `run_cap` away: such a production bounds it by ⌈gap·1000 ÷ the expected yield
   per run in thousandths⌉, at least 1 ([../resource-targets.md](../resource-targets.md), "A goal
@@ -1375,7 +1395,7 @@ key and no per-instance mode: a deployed Runtime judges every marked task.
   (its consumption less its production, a run's) the pool's amount is read, and a consumption
   whose run stays at or above the line is the same 0, the
   item `<pool>:-0`; one that would leave the pool below it is charged the exact term `−P`, no share
-  of `ε`, the item `<pool>:-⌊P⌋`, the reason `spend_line_pressed` ("A pool whose spending a line
+  of `ε`, the item `<pool>:-⌈P⌉`, the reason `spend_line_pressed` ("A pool whose spending a line
   governs", "Below a line"). Without a line in effect its reading is not read for
   the cost, and the pool takes no part in the pools' lines (below). An entry on it whose `amount`
   is the pending marker stays `entry_pending`; a task that produces it is judged as with any pool

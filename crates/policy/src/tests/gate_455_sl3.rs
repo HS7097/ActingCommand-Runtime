@@ -24,6 +24,11 @@
 //   a reserve's term (t11); one turn from the line and below it, one (t12); a consumer with no
 //   other term is told none, its pool stays read after its run and the reading counts its one
 //   consumption (t13); no line, no term (t14).
+// - the fix round after the review (the coordinator's rulings 1 to 3 of 11-29 05:07): beside a
+//   reserved valued pool, an unreserved line pool gets no `spend_allowance` and only a term of
+//   `run_cap` (t15); a line pool consumed by expectation takes `run_cap` away, as a reserved pool
+//   declared so does (t16); a pressing below one milli reads `-1` in its item, and a `B` of 1 so
+//   pressed is not positive with that item (t17).
 //
 // The fixture: one instance, the window open all day, judged tasks on an hourly clock; the currency
 // (`pool.currency`, no valuation, capacity 100 000, `spend_line` 100 000 milli of 100 units: 1000
@@ -643,6 +648,138 @@ fn sl3_t14_without_a_line_in_effect_no_turns_are_added() {
     );
 }
 
+// t15 (the fix round, the coordinator's ruling 1 on the review's F2: the line adds a turns' term and
+// nothing else). `task_spend` (`V` 50 000) consumes 100 of the currency a run, its entry 0, which it
+// does not reserve, and 10 of the valued pool, its entry 1, of which it reserves 4970: the valued
+// pool read at 5000, the reserve lets it spend 30, three turns. Under the line of 400, the currency
+// read at 5000 (4600 above the line, 46 turns): told the reserve's allowance on entry 1 alone and
+// `run_cap` 3, and the evaluation equals, whole, the one without the line. Read at 450 (a run leaves
+// 350: one turn, the one judged, pressed 25 000, `B` 15 000): told the same allowance alone and
+// `run_cap` 1, where without the line it is told `run_cap` 3; no allowance for entry 0 either way.
+#[test]
+fn sl3_t15_an_unreserved_line_pool_beside_a_reserved_valued_pool_adds_a_term_of_run_cap_alone() {
+    let world = |reading| {
+        World::new(
+            vec![beside_valued("task_spend", consume(CURRENCY, 100))],
+            Some(reading),
+        )
+    };
+    let reserved = json!([{"effect_index": 1, "spend_allowance": 30}]);
+    let far = world(5_000)
+        .with_lines(&[("line", CURRENCY, LINE)])
+        .evaluate();
+    assert_eq!(dispatched(&far), ["task_spend"], "{far:#?}");
+    assert_eq!(
+        parameters(&far, "task_spend"),
+        (Some(&reserved), Some(&json!(3)))
+    );
+    assert_eq!(far, world(5_000).evaluate());
+
+    let near = world(450)
+        .with_lines(&[("line", CURRENCY, LINE)])
+        .evaluate();
+    assert_eq!(dispatched(&near), ["task_spend"], "{near:#?}");
+    assert_eq!(
+        parameters(&near, "task_spend"),
+        (Some(&reserved), Some(&json!(1)))
+    );
+    let spend = decision(&near, "task_spend");
+    assert_pressed(
+        reason(spend, PolicyCode::SpendLinePressed),
+        CURRENCY,
+        (LINE, 450, 100, 50, 25_000),
+    );
+    assert_eq!(
+        spend.reasons[0].outcome.value("benefit_milli"),
+        Some(&json!(15_000))
+    );
+    let without = world(450).evaluate();
+    assert_eq!(
+        parameters(&without, "task_spend"),
+        (Some(&reserved), Some(&json!(3)))
+    );
+}
+
+// t16 (the fix round, ruling 2 on the review's F11). The task of t15 with its consumption of the
+// currency declared by expectation, 100 000 thousandths a run (the 100 units the line counts): one
+// run may spend more than that, so, as a reserved pool declared so gives no `run_cap` (SS-2g), the
+// line takes it away. Under the line of 400 at 5000 (not pressed) the dispatch is told the reserve's
+// allowance on entry 1 alone and no `run_cap`; without the line, the same allowance and `run_cap` 3.
+#[test]
+fn sl3_t16_a_line_pool_consumed_by_expectation_takes_run_cap_away_as_a_reserved_one_does() {
+    let world = || {
+        World::new(
+            vec![beside_valued(
+                "task_spend",
+                by_expectation(CURRENCY, 100_000),
+            )],
+            Some(5_000),
+        )
+    };
+    let reserved = json!([{"effect_index": 1, "spend_allowance": 30}]);
+    let lined = world().with_lines(&[("line", CURRENCY, LINE)]).evaluate();
+    assert_eq!(dispatched(&lined), ["task_spend"], "{lined:#?}");
+    assert_eq!(parameters(&lined, "task_spend"), (Some(&reserved), None));
+    assert!(
+        decision(&lined, "task_spend")
+            .reasons
+            .iter()
+            .all(|given| !given.outcome.is(PolicyCode::SpendLinePressed)),
+        "{lined:#?}"
+    );
+    let without = world().evaluate();
+    assert_eq!(
+        parameters(&without, "task_spend"),
+        (Some(&reserved), Some(&json!(3)))
+    );
+}
+
+// t17 (the fix round, ruling 3 on the review's F6). The currency priced at 6000 milli of 100 units.
+// A run of 101 from 500 leaves 399, one unit below the line of 400 at a hundredth of the full price:
+// `P = 6000 · 1 · 1 ÷ 100² = 3/5` milli. `task_spend` (`V` 50 000) is dispatched with
+// `B = ⌊50 000 − 3/5⌋ = 49 999`; `task_thin` (`V` 1) is `B = ⌊2/5⌋ = 0`, `policy_benefit_nonpositive`
+// with the item `pool.currency:-1`, never `-0`; its reason keeps `pressing_milli` 0 and the exact
+// `3/5` in its text.
+#[test]
+fn sl3_t17_a_pressing_below_one_milli_shows_its_item_rounded_up() {
+    let evaluation = World::priced(
+        vec![
+            spender("task_spend", 50_000, 101),
+            spender("task_thin", 1, 101),
+        ],
+        Some(500),
+        6_000,
+        100,
+    )
+    .with_lines(&[("line", CURRENCY, LINE)])
+    .evaluate();
+    assert_eq!(dispatched(&evaluation), ["task_spend"], "{evaluation:#?}");
+    let spend = decision(&evaluation, "task_spend");
+    assert_eq!(code_at(spend, 0), "benefit_fixed_value", "{spend:#?}");
+    assert_eq!(
+        spend.reasons[0].outcome.value("benefit_milli"),
+        Some(&json!(49_999))
+    );
+    assert_pressed(&spend.reasons[1], CURRENCY, (LINE, 500, 101, 1, 0));
+
+    let thin = decision(&evaluation, "task_thin");
+    assert_pressed(&thin.reasons[1], CURRENCY, (LINE, 500, 101, 1, 0));
+    assert_eq!(
+        thin.reasons[1].detail,
+        "pool_id=pool.currency line_at_least=400 pool_reading=500 consumption=101 \
+         line_shortfall=1 pressing_milli=0 pressing=3/5"
+    );
+    assert_eq!(
+        last(thin).detail,
+        "benefit_milli=0 expected_duration_ms=60000 items=pool.currency:-1",
+        "{thin:#?}"
+    );
+    assert_eq!(
+        code_at(thin, thin.reasons.len() - 1),
+        "policy_benefit_nonpositive"
+    );
+}
+
 // ---- The world a test drives ----
 
 /// The catalog, the readings, the instance's stored goal record, its task snapshots, the runs
@@ -668,8 +805,21 @@ struct World {
 impl World {
     /// The catalog of `task_list` with the currency read at `currency`, no record, no snapshot.
     fn new(task_list: Vec<Value>, currency: Option<i64>) -> Self {
+        Self::of(catalog(task_list, pools()), currency)
+    }
+
+    /// [`World::new`] with the currency's `spend_line` of `price_milli` and `scale`.
+    fn priced(task_list: Vec<Value>, currency: Option<i64>, price_milli: u64, scale: u64) -> Self {
+        Self::of(
+            catalog(task_list, pools_priced(price_milli, scale)),
+            currency,
+        )
+    }
+
+    /// The catalog `compiled` with the currency read at `currency`, no record, no snapshot.
+    fn of(compiled: CompiledCatalog, currency: Option<i64>) -> Self {
         Self {
-            catalog: catalog(task_list),
+            catalog: compiled,
             currency,
             second: None,
             read_at: NOW - MINUTE_MS,
@@ -985,6 +1135,20 @@ fn assert_told(evaluation: &PolicyEvaluation, task_id: &str, allowance: u64, tur
     );
 }
 
+/// The `spend_allowances` and `run_cap` of `task_id`'s `policy_dispatch_parameters`, each `None`
+/// when the reason does not carry it.
+fn parameters<'a>(
+    evaluation: &'a PolicyEvaluation,
+    task_id: &str,
+) -> (Option<&'a Value>, Option<&'a Value>) {
+    let told = &reason(
+        decision(evaluation, task_id),
+        PolicyCode::PolicyDispatchParameters,
+    )
+    .outcome;
+    (told.value("spend_allowances"), told.value("run_cap"))
+}
+
 /// The values of a `spend_line_pressed`: `(line_at_least, pool_reading, consumption,
 /// line_shortfall, pressing_milli)`.
 type Pressed = (u64, i64, u64, u64, i64);
@@ -1044,6 +1208,18 @@ fn consume(pool: &str, amount: u64) -> Value {
 
 fn produce(pool: &str, amount: u64) -> Value {
     effect(pool, "produce", amount)
+}
+
+/// A consumption of `milli` thousandths of a unit of `pool` a run declared by its expectation
+/// (SS-2g): no integer `amount`.
+fn by_expectation(pool: &str, milli: u64) -> Value {
+    json!({
+        "pool_id": pool,
+        "direction": "consume",
+        "expected_amount_milli": milli,
+        "observation_source": "scan_verified",
+        "confidence_milli": 1000
+    })
 }
 
 /// A judged task of the game on an hourly clock with `consumes` and `produces`, of priority 100.
@@ -1111,6 +1287,18 @@ fn reserving(id: &str, consumed: u64, at_least: u64) -> Value {
     task
 }
 
+/// A judged task of `V` 50 000 whose entry 0 consumes the currency as `currency` declares it, not
+/// reserved, and whose entry 1 consumes 10 of the valued pool a run, of which it reserves 4970:
+/// the valued pool read at 5000, its reserve lets it spend 30, three turns.
+fn beside_valued(id: &str, currency: Value) -> Value {
+    let mut task = fixed(
+        judged(id, json!([currency, consume(VALUED, 10)]), json!([])),
+        50_000,
+    );
+    task["reserves"] = json!([{"pool_id": VALUED, "at_least": 4_970}]);
+    task
+}
+
 /// A pool of the instance that does not regenerate, read from `resource.<the id without
 /// "pool.">`, of constant `capacity`, without a valuation.
 fn declared_pool(id: &str, capacity: u64) -> Value {
@@ -1127,9 +1315,14 @@ fn declared_pool(id: &str, capacity: u64) -> Value {
 
 /// The currency and the second pool, each writing its `spend_line`, and the valued pool.
 fn pools() -> Value {
+    pools_priced(100_000, 100)
+}
+
+/// [`pools`] with the currency's `spend_line` of `price_milli` and `scale`.
+fn pools_priced(price_milli: u64, scale: u64) -> Value {
     let mut currency = declared_pool(CURRENCY, 100_000);
     currency["spend_line"] =
-        json!({"price_milli": 100_000, "scale": 100, "income_floor_milli_per_day": 0});
+        json!({"price_milli": price_milli, "scale": scale, "income_floor_milli_per_day": 0});
     let mut second = declared_pool(SECOND, 10_000);
     second["spend_line"] =
         json!({"price_milli": 50_000, "scale": 50, "income_floor_milli_per_day": 0});
@@ -1139,7 +1332,7 @@ fn pools() -> Value {
     json!([currency, second, valued])
 }
 
-fn catalog(task_list: Vec<Value>) -> CompiledCatalog {
+fn catalog(task_list: Vec<Value>, pool_list: Value) -> CompiledCatalog {
     let header = json!({
         "catalog_id": "fixture.455-sl3",
         "catalog_version": 1,
@@ -1185,7 +1378,7 @@ fn catalog(task_list: Vec<Value>) -> CompiledCatalog {
     };
     compile_catalog(&CatalogSources {
         tasks: source("tasks", &document("tasks", Value::Array(task_list))),
-        pools: source("pools", &document("pools", pools())),
+        pools: source("pools", &document("pools", pool_list)),
         activity: source("activity", &document("profiles", json!([profile]))),
         timeline: source("timeline", &document("events", json!([]))),
         selection: None,
