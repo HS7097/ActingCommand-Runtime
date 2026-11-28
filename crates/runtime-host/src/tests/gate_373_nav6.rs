@@ -605,9 +605,15 @@ pub(super) fn run(host: &RuntimeHost, temp: &TempDir, name: &str, target: &[u8])
 
 /// The direct run of the package at `path` (a zip or a source package directory).
 pub(super) fn run_at(host: &RuntimeHost, path: &Path) -> Run {
-    let task_request = ContainedTaskRequest::new(path.display().to_string()).expect("task request");
-    let mut client = TestClient::connect(host);
+    let client = TestClient::connect(host);
     client.set_receipt_read_timeout();
+    run_on(client, host, path)
+}
+
+/// [`run_at`] on `client`, connected to `host` with its receipt read timeout set (#71 FLK-18:
+/// N6-7's run of seventeen handlings sets a longer one).
+fn run_on(mut client: TestClient, host: &RuntimeHost, path: &Path) -> Run {
+    let task_request = ContainedTaskRequest::new(path.display().to_string()).expect("task request");
     let correlation = client.ids.mint_correlation_id().expect("correlation");
     let correlation_id = *correlation.transport();
     let request = client.request_with_correlation(
@@ -1006,9 +1012,14 @@ fn n6_6_a_page_the_package_declares_itself_is_not_intercepted() {
     assert_eq!(state.input_count.load(Ordering::Acquire), 0);
 }
 
+/// #71 FLK-18: how long N6-7's client waits for the receipt of the run of seventeen handlings,
+/// many times what the slowest runner took.
+const N6_7_RECEIPT_WAIT: Duration = Duration::from_secs(300);
+
 /// N6-7: a page seen once more than its `max_per_run` ends the run with
 /// `contained_task_interrupt_limit_reached`, and so does the 17th handling of a run whatever
-/// the pages; nothing is input after either.
+/// the pages; nothing is input after either. #71 FLK-18: the run of seventeen handlings runs on
+/// a manual Runtime clock, so its time limits cannot come before its seventeenth handling.
 #[test]
 fn n6_7_handling_beyond_max_per_run_or_sixteen_in_a_run_ends_the_run() {
     let state = Arc::new(FakeState::default());
@@ -1063,8 +1074,25 @@ fn n6_7_handling_beyond_max_per_run_or_sixteen_in_a_run_ends_the_run() {
         1 => Overlay::Alert,
         _ => Overlay::Banner,
     });
-    let host = start(&temp, &state, Some(&root));
-    let total = run(&host, &temp, "total", &away_to_home());
+    // #71 FLK-18: the run's task timeout (8 s), its step's timeout and its response deadline
+    // read the Runtime clock. On the system clock a slow runner spent the 8 s on the seventeen
+    // handlings' real work (each a handler layer's run, its input and its records) before the
+    // seventeenth came. On this manual clock only the kernel's own waits move it, and those the
+    // script fixes, so the seventeenth handling comes at the same Runtime time on any machine;
+    // the client's wait for the receipt, the one bound left in real time, is `N6_7_RECEIPT_WAIT`.
+    let host = start_with(
+        config(&temp).with_runtime_clock(Arc::new(ManualRuntimeClock::new(1_000, 0))),
+        &state,
+        Some(&root),
+    );
+    let path = temp.path().join("total.zip");
+    fs::write(&path, away_to_home()).expect("write run package");
+    let client = TestClient::connect(&host);
+    client
+        .stream
+        .set_read_timeout(Some(N6_7_RECEIPT_WAIT))
+        .expect("receipt wait");
+    let total = run_on(client, &host, &path);
     host.close().expect("close runtime host");
 
     assert_eq!(total.receipt.state(), RuntimeReceiptState::Failed);

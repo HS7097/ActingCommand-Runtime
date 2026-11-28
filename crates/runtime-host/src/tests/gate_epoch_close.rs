@@ -294,6 +294,27 @@ pub(super) fn crash_mid_run_without_anchor() -> CrashedRun {
     crash_mid_run_child(0, false)
 }
 
+/// #71 FLK-17: how many of the crash child's last error lines the parent's panic carries.
+const CHILD_ERROR_LINES: usize = 40;
+
+/// #71 FLK-17: the crash child's error output for the parent's panic: how many lines it wrote
+/// and its last [`CHILD_ERROR_LINES`], decoded with each byte that is not UTF-8 replaced, and the
+/// read's failure when the output could not be read to its end.
+fn child_error_tail(bytes: &[u8], read_failure: Option<&std::io::Error>) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    let lines = text.lines().collect::<Vec<_>>();
+    let last = &lines[lines.len().saturating_sub(CHILD_ERROR_LINES)..];
+    let unread = read_failure.map_or_else(String::new, |failure| {
+        format!(" (read only in part: {failure})")
+    });
+    format!(
+        "{} lines{unread}, the last {}:\n{}",
+        lines.len(),
+        last.len(),
+        last.join("\n")
+    )
+}
+
 /// The crash child with `filler` client actions before its run; `anchored` is false when its
 /// start records no `host.contained_settlement`.
 fn crash_mid_run_child(filler: usize, anchored: bool) -> CrashedRun {
@@ -321,12 +342,14 @@ fn crash_mid_run_child(filler: usize, anchored: bool) -> CrashedRun {
         .expect("spawn the crash child");
     // The child's error output (its panic, if it fails before its crash point) is read to its end
     // beside it, so a child that exits early names why (#437 G1 train, fix round 1: the job's log
-    // showed only the exit code).
-    let errors = child.stderr.take().expect("the crash child's error output");
+    // showed only the exit code). #71 FLK-17 (a65_a's child exited early once and its message held
+    // nothing of what it said): the output is read as bytes, which a byte that is not UTF-8 or a
+    // failed read no longer empties without a word, and its last lines go into the panic.
+    let mut errors = child.stderr.take().expect("the crash child's error output");
     let error_text = thread::spawn(move || {
-        let mut text = String::new();
-        let _ = BufReader::new(errors).read_to_string(&mut text);
-        text
+        let mut bytes = Vec::new();
+        let read = errors.read_to_end(&mut bytes);
+        (bytes, read.err())
     });
     // The child's output is read to its end; the crash point is signalled the moment its line
     // arrives, and the end of the output before it means the child exited early.
@@ -346,7 +369,10 @@ fn crash_mid_run_child(filler: usize, anchored: bool) -> CrashedRun {
         Ok(()) => {}
         Err(mpsc::RecvTimeoutError::Disconnected) => {
             let status = child.wait().expect("the crash child's exit status");
-            let errors = error_text.join().unwrap_or_default();
+            let errors = error_text.join().map_or_else(
+                |_| "unread: the thread reading it panicked".to_owned(),
+                |(bytes, read_failure)| child_error_tail(&bytes, read_failure.as_ref()),
+            );
             panic!("the crash child exited before its crash point: {status}; its errors: {errors}");
         }
         Err(mpsc::RecvTimeoutError::Timeout) => {

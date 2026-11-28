@@ -28,6 +28,24 @@ pub(super) fn wait_until(what: &str, mut ready: impl FnMut() -> bool) {
     }
 }
 
+/// #71 FLK-20: [`wait_until`] whose timeout also says what `standing` reads of the state the wait
+/// is for when it gives up (where each ladder stands, say), so that the failure names its cause.
+pub(super) fn wait_until_or(
+    what: &str,
+    mut ready: impl FnMut() -> bool,
+    mut standing: impl FnMut() -> String,
+) {
+    let deadline = Instant::now() + WAIT;
+    while !ready() {
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for {what}; {}",
+            standing()
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
 pub(super) fn all_events(host: &RuntimeHost) -> Vec<PersistedEvent> {
     host.query_persisted_events_for_test(EventQuery::default())
         .expect("ledger events")
