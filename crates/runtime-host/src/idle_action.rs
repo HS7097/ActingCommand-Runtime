@@ -249,6 +249,18 @@ impl IdleView {
         };
         tier as u8 <= self.auto_cap() as u8
     }
+
+    /// #503 MEM-R (register §1.561): whether the idle action `action` in effect may stop the
+    /// instance's emulator, by the planner's own rules: `stop_emulator` when the instance can be
+    /// brought back after it ([`Self::missing`]), `auto` when it allows that tier
+    /// ([`Self::auto_allows`]); never `none` or `close_app`.
+    pub(crate) const fn may_stop_emulator(&self, action: IdleAction) -> bool {
+        match action {
+            IdleAction::StopEmulator => self.missing(action).is_none(),
+            IdleAction::Auto(_) => self.auto_allows(IdleAction::StopEmulator),
+            IdleAction::None | IdleAction::CloseApp => false,
+        }
+    }
 }
 
 /// IDLE-2: the tiers of `auto`, lowest first.
@@ -693,6 +705,12 @@ impl UnansweredWake {
     fn hold_passed(&self, now_unix_ms: u64) -> bool {
         self.hold_until_unix_ms
             .is_some_and(|until| now_unix_ms > until)
+    }
+
+    /// Whether the wake withholds the stop of the instance's emulator at `now_unix_ms`: it started
+    /// it and its hold has not passed (`withhold_stop`; #503 MEM-R: relief reads the same).
+    fn withholds_stop(&self, now_unix_ms: u64) -> bool {
+        self.started && !self.hold_passed(now_unix_ms)
     }
 
     /// A check at `now_unix_ms` withholds the action: the first time, the one warning is due and
@@ -1149,6 +1167,77 @@ impl IdlePlanner {
             .is_some_and(|entry| entry.readings_apart)
     }
 
+    /// #503 MEM-R (register §1.561; `contracts/emulator-control.md`, "Relief below the start
+    /// gate"): whether relief may take the idle plan's stop on `alias` at `now_unix_ms`, with its
+    /// idle keys in effect `config`, what it shows `view` and the scheduler's latest plan `plan`.
+    /// The idle plan may stop its emulator ([`IdleView::may_stop_emulator`]); its emulator runs;
+    /// nothing runs or is held on it (no lease, no queued request, no keyless work, no pause or
+    /// blackout, no automatic start held, a plan that counts the end of every run the policy
+    /// dispatched on it, made after the last check that found it in use); it is active or rested
+    /// (no action, rest or wake of its own under way, not idle already, not failed); and no
+    /// unanswered wake withholds the stop of its emulator. The gap to its next work is not asked:
+    /// that is what relief overrides.
+    pub(crate) fn may_relieve(
+        &self,
+        alias: &str,
+        config: &IdleConfig,
+        view: IdleView,
+        plan: Option<IdlePlan>,
+        now_unix_ms: u64,
+    ) -> bool {
+        if !view.may_stop_emulator(config.action)
+            || view.in_use()
+            || view.paused
+            || view.start_held
+            || !view.emulator_on
+            || view.run_uncounted
+        {
+            return false;
+        }
+        let Some(plan) = plan else {
+            return false;
+        };
+        self.instances.get(alias).is_none_or(|entry| {
+            matches!(entry.phase, Phase::Active | Phase::Rested)
+                && entry
+                    .in_use_at_unix_ms
+                    .is_none_or(|at| plan.evaluated_at_unix_ms >= at)
+                && !entry
+                    .unanswered
+                    .as_ref()
+                    .is_some_and(|wake| wake.withholds_stop(now_unix_ms))
+        })
+    }
+
+    /// #503 MEM-R: relief takes the idle plan's stop on `alias`, which [`Self::may_relieve`]
+    /// allowed: the instance is acting on `stop_emulator`, its wake `wake_at_unix_ms`, as after
+    /// an action the check decided; the host reports the end as for one ([`Self::finished`],
+    /// [`Self::abandoned`]). Whether it was taken (an instance acting, resting or idle already is
+    /// not).
+    pub(crate) fn relieve(&mut self, alias: &str, wake_at_unix_ms: Option<u64>) -> bool {
+        let entry = self
+            .instances
+            .entry(alias.to_owned())
+            .or_insert_with(|| InstanceIdle::new(Phase::Active, false));
+        if !matches!(entry.phase, Phase::Active | Phase::Rested) {
+            return false;
+        }
+        entry.phase = Phase::Acting {
+            action: IdleAction::StopEmulator,
+            wake_at_unix_ms,
+        };
+        entry.readings_apart = false;
+        true
+    }
+
+    /// #503 MEM-R: whether an action the planner asked for on `alias` (relief's stop among them)
+    /// has not ended yet.
+    pub(crate) fn acting(&self, alias: &str) -> bool {
+        self.instances
+            .get(alias)
+            .is_some_and(|entry| matches!(entry.phase, Phase::Acting { .. }))
+    }
+
     /// IDLE-1P (#405): the instances the idle action closed or is closing, by alias, each with
     /// its action and its wake in effect: what the Runtime keeps across a start. #405 O-2: a
     /// woken instance whose startup package has not run is still closed, `woken`, its wake the
@@ -1432,7 +1521,7 @@ fn withhold_stop(entry: &mut InstanceIdle, now_unix_ms: u64) -> bool {
     let Some(wake) = entry
         .unanswered
         .as_mut()
-        .filter(|wake| wake.started && !wake.hold_passed(now_unix_ms))
+        .filter(|wake| wake.withholds_stop(now_unix_ms))
     else {
         return false;
     };

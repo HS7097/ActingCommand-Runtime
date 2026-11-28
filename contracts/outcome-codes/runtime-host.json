@@ -23223,6 +23223,78 @@
       "common_causes": "The operating system's memory status query failed, or the platform has none.",
       "handling": "Nothing is needed for the start itself. While the reads fail the Runtime cannot hold starts for memory; watch the host's memory, or set emulator_control.start_commit_reserve_bytes to 0 to stop the reads."
     },
+    "emulator_stopped_commit_short": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "commit_available_bytes": "required",
+        "commit_limit_bytes": "required",
+        "commit_relief_bytes": "required",
+        "relief_cause": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.105",
+      "description": "The result (#503 MEM-R): the host's available commit (commit_available_bytes, of the commit limit commit_limit_bytes) stayed below the relief line in effect (commit_relief_bytes: the lesser of emulator_control.relief_commit_bytes and emulator_control.start_commit_reserve_bytes) at every sample of the performance monitor for emulator_control.relief_confirm_ms, and the Runtime stopped the emulator of the instance alias, which ran nothing: no run, no dispatch in flight, no lease, no queued request, no keyless work, no scheduling pause (a person's, the Lab's or a recording's hold) and no fence on it, and an idle action in effect that may stop its emulator (stop_emulator, or auto where it may take that tier, with its startup package and its configured emulator start). relief_cause says why this one: entry_blocked (a scheduled run's failure at its entry blocked it; the longest-blocked first) before idle (the one whose next wake is farthest first). The stop is the idle action's stop_emulator on the instance's emulator-control claim (its instance_idle_action record comes before this one), so the instance sleeps and owes its wake. One emulator at a time: a second is stopped only if the commit is still below the line for another confirm time after this stop. A run in progress, a dispatch, a recording, a lease, a person's or the Lab's hold, the Runtime itself and any other program are never stopped. A runtime.failed record under the instance's links and its report line.",
+      "common_causes": "Another program on the host grew while emulators ran nothing: blocked at their entry after a failed run, or idle between wakes a few minutes apart.",
+      "handling": "The operation: nothing is needed. The instance starts again by its idle wake when a task is due, and that wake is an automatic start, which the start gate holds until the available commit is back at emulator_control.start_commit_reserve_bytes. A person may start an emulator by hand at any time; that start is not held. To give the host room, free memory on it or raise its commit limit. The line is emulator_control.relief_commit_bytes (0 turns relief off) and the confirm time emulator_control.relief_confirm_ms."
+    },
+    "emulator_relief_unavailable": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "commit_available_bytes": "required",
+        "commit_limit_bytes": "required",
+        "commit_relief_bytes": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.105",
+      "description": "The result (#503 MEM-R): the host's available commit (commit_available_bytes, of the commit limit commit_limit_bytes) stayed below the relief line in effect (commit_relief_bytes) for emulator_control.relief_confirm_ms, and the Runtime could stop no emulator: each one on runs or is held (a run, a dispatch, a lease, a queued request, keyless work, a scheduling pause, a fence), or its idle action may not stop it. Nothing was stopped; a run in progress is never stopped. Written once per episode, from the first sample below the line until a sample at or above it, as a runtime.failed record under the system links and its report line; relief goes on looking at every sample and stops an emulator once one is free.",
+      "common_causes": "Every emulator on is busy or held while another program on the host holds most of the commit.",
+      "handling": "The operation: free memory on the host, or raise its commit limit; a person may stop an emulator by hand. The Runtime starts automatic emulators again only when the available commit is back at emulator_control.start_commit_reserve_bytes; a person may start one by hand at any time. The line is emulator_control.relief_commit_bytes (0 turns relief off) and the confirm time emulator_control.relief_confirm_ms."
+    },
+    "emulator_relief_ended": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "elapsed_ms": "required",
+        "commit_available_bytes": "required",
+        "commit_limit_bytes": "required",
+        "commit_relief_bytes": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.105",
+      "description": "The result (#503 MEM-R): a sample read the host's available commit (commit_available_bytes, of commit_limit_bytes) back at or above the relief line in effect (commit_relief_bytes), and the episode that told a person (an emulator_stopped_commit_short or an emulator_relief_unavailable) ends; elapsed_ms is how long it lasted. Once per episode, a runtime.failed record under the system links and its report line. An emulator relief stopped stays stopped until its idle wake, which the start gate holds until the commit is back at the reserve.",
+      "common_causes": "An emulator relief stopped released its memory, or another program freed memory.",
+      "handling": "The operation: nothing to do."
+    },
     "emulator_autostart_started": {
       "category": "info",
       "ladder_class": "none",
@@ -23946,7 +24018,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.13",
-      "description": "IDLE-1 (Alice's ruling 41 of 10-24 and her ruling of 10-25): an instance with no task soon. With operation run_idle_action, its idle action ran: close_app stopped the game's application inside the emulator (application_id, the one the game's standard pack root applications.json declares for the instance's server, which is the instance's assigned application), or stop_emulator closed the instance's sessions and stopped its emulator through the emulator-control path. It ran only with no lease, no queued request and no keyless work on the instance, no scheduling pause holding it, its emulator running and the scheduler's next due time for it (next_occurrence_unix_ms, absent when the latest evaluation gave none) at least idle.min_gap_ms away. With operation queue_idle_wake, the instance's wake was queued: at_unix_ms or earlier when a due task arrived earlier (the startup package; after stop_emulator the configured emulator start first, whose emulator_autostart_queued record follows). at_unix_ms is the planned wake (the next due time minus the action's wake lead), absent when none was planned. idle_action names the action. A device_state_observed record under the instance and the same report line. #405 IDLE-1P: without operation, the reason of a scheduling decision of the instance's fact refresh reading (its recognition maintenance package) held back because the idle action closed the instance (at_unix_ms its planned wake, when there is one), and the gate_code of the waiting candidates' fact_refresh_pending: the reading waits for the instance's next wake unless a task that needs it is due. IDLE-2 (0.12.54): under idle.action auto, idle_action names the tier the gap to the next task took (close_app or stop_emulator, as above, never auto), and with operation run_idle_action and idle_action return_home the instance rested at home: the return-home package its game's standard pack declares for its server ran once as a host run on the idle action's claim, the instance stays open, and no wake follows (no at_unix_ms). #484 IDLE-W2 (0.12.75): with operation queue_idle_wake, idle_wake_cause says why the wake was queued, the first that holds of task_due (with the due task's task_id, a catalog task's id), action_changed, owed_at_start and planned_time_reached; a task is due only when it can be dispatched now, so one that a pause or a held key defers while a later gate of the order of the deferrals (a spent budget, a backoff, the activity interval among them) would hold it back wakes nothing, and moves the wake only to that gate's release less the lead.",
+      "description": "IDLE-1 (Alice's ruling 41 of 10-24 and her ruling of 10-25): an instance with no task soon. With operation run_idle_action, its idle action ran: close_app stopped the game's application inside the emulator (application_id, the one the game's standard pack root applications.json declares for the instance's server, which is the instance's assigned application), or stop_emulator closed the instance's sessions and stopped its emulator through the emulator-control path. It ran only with no lease, no queued request and no keyless work on the instance, no scheduling pause holding it, its emulator running and the scheduler's next due time for it (next_occurrence_unix_ms, absent when the latest evaluation gave none) at least idle.min_gap_ms away. With operation queue_idle_wake, the instance's wake was queued: at_unix_ms or earlier when a due task arrived earlier (the startup package; after stop_emulator the configured emulator start first, whose emulator_autostart_queued record follows). at_unix_ms is the planned wake (the next due time minus the action's wake lead), absent when none was planned. idle_action names the action. A device_state_observed record under the instance and the same report line. #405 IDLE-1P: without operation, the reason of a scheduling decision of the instance's fact refresh reading (its recognition maintenance package) held back because the idle action closed the instance (at_unix_ms its planned wake, when there is one), and the gate_code of the waiting candidates' fact_refresh_pending: the reading waits for the instance's next wake unless a task that needs it is due. IDLE-2 (0.12.54): under idle.action auto, idle_action names the tier the gap to the next task took (close_app or stop_emulator, as above, never auto), and with operation run_idle_action and idle_action return_home the instance rested at home: the return-home package its game's standard pack declares for its server ran once as a host run on the idle action's claim, the instance stays open, and no wake follows (no at_unix_ms). #484 IDLE-W2 (0.12.75): with operation queue_idle_wake, idle_wake_cause says why the wake was queued, the first that holds of task_due (with the due task's task_id, a catalog task's id), action_changed, owed_at_start and planned_time_reached; a task is due only when it can be dispatched now, so one that a pause or a held key defers while a later gate of the order of the deferrals (a spent budget, a backoff, the activity interval among them) would hold it back wakes nothing, and moves the wake only to that gate's release less the lead. #503 MEM-R (since 0.12.105): with operation run_idle_action and idle_action stop_emulator, the stop may also be relief's, taken whatever the next due time when the host's available commit stayed below the relief line for its confirm time; emulator_stopped_commit_short follows it under the instance, and the wake is the plan's next due time less the wake lead, at once when that has passed.",
       "common_causes": "The instance has no task within idle.min_gap_ms, or its wake is due. Under auto: the gap to its next task reached idle.return_home_min_gap_ms (a rest), idle.min_gap_ms (close_app) or idle.stop_emulator_min_gap_ms (stop_emulator).",
       "handling": "None needed. Set idle.action (or instance.<id>.idle.action) to none to keep the instance running, or to close_app or stop_emulator to choose the action, or to auto to have the gap choose it; idle.min_gap_ms, idle.return_home_min_gap_ms, idle.stop_emulator_min_gap_ms and the wake leads set when it acts and when it comes back."
     },

@@ -5211,3 +5211,17 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_455_rr3e::rr3e_h4_a_refused_list_publication_leaves_the_binding_noted_before_it",
 ]
 incident = ["#455 RR3e"]
+
+# #503 MEM-R (0.12.105; register §1.561; brief rd-1123/brief-503-memr.md, rulings 1 to 7; contracts/emulator-control.md, "Relief below the start gate"; contracts/runtime-config.md, "The emulator_control section"), on #503 MEM's commit seam (the value a test sets, each read counted), the Runtime's manual clock and the scripted emulators, relief judged where a test asks as at a sample of the performance monitor, with given plans; no clock read. An entry-blocked and an idle instance, the commit at 4 GiB: below the default 6 GiB line for 1 ms less than the 30 s confirm time nothing is stopped or told; at the confirm time exactly one emulator, the entry-blocked one, with emulator_stopped_commit_short under it (available, limit, line, relief_cause entry_blocked); the idle one only after another whole confirm time, as idle (1); an instance held by a pause and one whose idle action is close_app are never stopped, emulator_relief_unavailable is recorded once under no instance with its values, and once the pause is lifted relief stops that instance at the next sample (2); the stopped instance's wake is an automatic start the start gate holds (emulator_autostart_commit_short, idle_action stop_emulator), the commit back at 10 GiB ends the episode with one emulator_relief_ended (elapsed_ms, values) while the gate still holds, and the start goes on at the reserve with emulator_autostart_commit_ready (3); relief_commit_bytes 0 and start_commit_reserve_bytes 0 read, stop and tell nothing, and a file naming neither key acts at the defaults: nothing at 6 GiB, a stop at 6 GiB less a byte after 30 s and not sooner (4); a relief line of 32 GiB acts at the 16 GiB reserve (5); both keys set by ConfigureSettings take effect at the next sample (6); the planner lets relief take the stop only where the idle plan may stop the emulator and nothing runs or is held, and never twice (7)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_503_memr::memr_1_one_emulator_at_the_confirm_time_the_entry_blocked_first_a_second_only_after_another",
+    "actingcommand-runtime-host::lib::tests::gate_503_memr::memr_2_a_held_emulator_or_one_its_idle_plan_may_not_stop_is_never_stopped_unavailable_once",
+    "actingcommand-runtime-host::lib::tests::gate_503_memr::memr_3_the_stopped_instances_wake_waits_at_the_start_gate_until_the_reserve_the_end_told_once",
+    "actingcommand-runtime-host::lib::tests::gate_503_memr::memr_4_relief_off_and_the_gate_off_change_nothing_a_file_without_the_keys_has_the_defaults",
+    "actingcommand-runtime-host::lib::tests::gate_503_memr::memr_5_a_relief_line_above_the_reserve_acts_at_the_reserve",
+    "actingcommand-runtime-host::lib::tests::gate_503_memr::memr_6_both_keys_set_by_an_instruction_take_effect_at_the_next_sample",
+    "actingcommand-runtime-host::lib::tests::gate_503_memr::memr_7_the_planner_lets_relief_stop_only_a_free_emulator_its_idle_plan_may_stop",
+]
+incident = ["#503 MEM-R"]

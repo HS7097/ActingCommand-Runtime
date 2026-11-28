@@ -189,6 +189,24 @@ actingcommand_contract::outcome_codes! {
         /// links and its report line.
         EmulatorAutostartCommitUnknown => "emulator_autostart_commit_unknown": warning / none,
         // #503 MEM end
+        // #503 MEM-R begin: relief below the start gate (register §1.561).
+        /// Warning (#503 MEM-R). The host's available commit stayed below the relief line in
+        /// effect for the confirm time, and the Runtime stopped the emulator of an instance that
+        /// ran nothing, by the idle plan's stop (keys `alias`, `commit_available_bytes`,
+        /// `commit_limit_bytes`, `commit_relief_bytes`, `relief_cause`). A `runtime.failed` record
+        /// under the instance's links and its report line, after the stop.
+        EmulatorStoppedCommitShort => "emulator_stopped_commit_short": warning / none,
+        /// Warning (#503 MEM-R). The host's available commit stayed below the relief line in
+        /// effect for the confirm time and no emulator could be stopped: each one on runs or is
+        /// held (keys `commit_available_bytes`, `commit_limit_bytes`, `commit_relief_bytes`).
+        /// Once per episode, a `runtime.failed` record under the system links and its report line.
+        EmulatorReliefUnavailable => "emulator_relief_unavailable": warning / none,
+        /// Info (#503 MEM-R). The available commit is back at or above the relief line: the
+        /// episode that told a person ends (keys `elapsed_ms` since the episode began,
+        /// `commit_available_bytes`, `commit_limit_bytes`, `commit_relief_bytes`). Once per
+        /// episode, a `runtime.failed` record under the system links and its report line.
+        EmulatorReliefEnded => "emulator_relief_ended": info / none,
+        // #503 MEM-R end
         /// Info. A configured start was performed and the connection preparation after it passed
         /// (Workflow #369 S6c; keys `alias`). A report line.
         EmulatorAutostartStarted => "emulator_autostart_started": info / none,
@@ -4044,3 +4062,18 @@ actingcommand_contract::outcome_vocabulary! {
     }
 }
 // ---- Workflow #503 SD-1: end ----
+
+// ---- #503 MEM-R (register §1.561): begin ----
+actingcommand_contract::outcome_vocabulary! {
+    /// Why relief chose the instance whose emulator it stopped (vocabulary `relief_cause`, since
+    /// 0.12.105): the value of `emulator_stopped_commit_short`, in the order relief chooses.
+    pub enum ReliefCause: "relief_cause" {
+        /// A scheduled run's failure at its entry blocked the instance (`instance_entry_blocked`);
+        /// the longest-blocked is chosen first.
+        EntryBlocked => "entry_blocked",
+        /// The instance ran nothing between its tasks; the one whose next wake is farthest (none
+        /// counts as farthest) is chosen first.
+        Idle => "idle",
+    }
+}
+// ---- #503 MEM-R: end ----

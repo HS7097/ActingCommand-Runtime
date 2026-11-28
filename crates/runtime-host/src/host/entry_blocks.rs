@@ -1793,6 +1793,33 @@ impl HostShared {
         Ok(true)
     }
 
+    /// #503 MEM-R, test only: blocks `instance_id` at its entry with `gate`, as a scheduled run's
+    /// failure at its entry blocks it, with no recovery held and no stretch.
+    #[cfg(test)]
+    pub(super) fn block_instance_entry_for_test(
+        &self,
+        instance_id: InstanceId,
+        gate: EntryBlockGate,
+    ) -> RuntimeHostResult<()> {
+        lock(&self.entry_blocks, HostLocation::InstanceEntryBlock)?
+            .blocked
+            .insert(
+                instance_id,
+                EntryBlock {
+                    gate,
+                    recovery_failed: false,
+                    setters: BTreeSet::new(),
+                    held: None,
+                    recoveries: BTreeSet::new(),
+                    restarts: false,
+                    panicked: false,
+                    refusals: 0,
+                    refused: None,
+                },
+            );
+        Ok(())
+    }
+
     /// Test only: the entry block of `instance_id`, if it has one.
     #[cfg(test)]
     pub(super) fn entry_block_for_test(
