@@ -1170,8 +1170,39 @@ records"). The evaluator stacks it on the instance's stored record for that eval
 - **A pool without one**, on which a need lands (the pool of an item without a recipe), is judged
   as if it held a goal of `need`, adjusting every producing candidate, with the pool's own step and
   importance ("Who gives a goal its step and importance"); its `resource_targets` item names it
-  `goal_records@<pool>`. The pool of an item with a recipe gains no goal of its own: its need is the
-  part its holding covers, which only stacks on a stored goal there.
+  `goal_records@<pool>`. The pool of an item with a recipe gains no goal of its own while its need
+  is the part its holding covers alone, which only stacks on a stored goal there. #455 MAKE (since
+  0.12.104; register §1.558): when the items in hand make part of what the holding does not cover
+  ([standard-pack-goal-tables.md](standard-pack-goal-tables.md), "What is computed", "The made
+  part"), its need is the holding and the made part, `held + made`, and the made part is asked of
+  its makers: it gains the goal `goal_records@<pool>` of that need with the pool's own step and
+  importance, but that goal **covers only the pool's makers**, the candidates whose task can run
+  on the instance (its scope covers it and no instance override disables it), that produce the
+  pool (one run's production at least 1) and whose `consumes` names the pool one of the recipe's
+  `from` items names for the instance (a target's pool, "A target's pool"). The tasks'
+  declarations, scopes and overrides decide it, never a run state; a task an override disables
+  has no candidate, so which makers are disabled moves no weight of another task. A rule that buys
+  or farms the item ready-made is not a maker and is not lifted by the need, as before; nor is a
+  rule that declares none of the `from` items' pools among its `consumes`. **On an instance with
+  no maker nothing is made**: the host asks the same test of a maker, on the same catalog and
+  instance, before it reads the recipe's items, so the pool's need is the holding's part and the
+  set, its identity, its freshness and everything that follows are as before; the evaluation
+  passes such a goal over as well (no `resource_targets` item, no `goal_records_need`, no
+  `resource_target_tasks_unevaluable`), and it never lands on a pool that writes `spend_line`
+  ("A pool's line"). A maker is told the made part as its gap by the members that tell any goal's
+  gap (`gap_remaining`, the goal term of `run_cap`; on a pool that writes `goal_tiers`, the need's
+  part), and a run told enough to close it leaves the pool unread as any goal's ("A pool a run was
+  told enough to close the gap on"). **A stored goal on such a pool stacks the holding's part
+  alone**, `stock + held`, as on a pool whose items make nothing: its `at_least`, its gap, its
+  tiers, the gap it tells, its coverage and its `goal_records_need` are as before the slice, and
+  the made part is asked only where no stored goal names the pool, by the makers' goal; a person
+  who wants the makers asked removes the stored goal. Why the
+  made part and not all the part not covered: that part would ask the same units of the makers and
+  of the producers of the recipe's items at once, tell a maker more makings than its items in hand
+  pay for (so that it is sent again and again on one reading), and lift the rules that buy the item
+  ready-made, among them those that pay in a currency whose spending costs nothing while no line
+  presses it; the made part asks a maker exactly when it can work and for no more than it can do,
+  and the items' own gaps ask exactly what cannot be made yet.
 - **No stored goal at all.** An instance with records and no stored record (or a record of entries
   alone) is evaluated for goals all the same: it reads as an active v2 policy of the computed goals
   alone, whose `resource_weights` names it `goal-records:<identity>` at the time its records were
@@ -1188,7 +1219,9 @@ records"). The evaluator stacks it on the instance's stored record for that eval
   `goal_records_need` (info, `pool_id`) for each such pool: what the characters need, the stock, the
   holding, how much of it goes to the characters, the gap and the tables' sha256, in its text, as
   the existing reasons' numbers are; the holding and what follows from it read `pending` while the
-  evaluation does not know it. Then every candidate of the instance carries the notes of the
+  evaluation does not know it; #455 MAKE: on a pool whose need holds a made part and that no
+  stored goal names, ` made=<n>` last, there only. Then every candidate of the instance carries the
+  notes of the
   computed set, one reason for each code and value: `goal_records_not_applied` (warning,
   `goal_problem`), `goal_records_not_held`, `goal_records_progress_unknown` (`fact_key`,
   `unknown_reason`), `goal_records_row_missing` (`fact_key`; fix round 1, apart from the next),
@@ -1286,18 +1319,31 @@ in one place of the policy crate (`line_pool`), and nowhere copied.
   the records lands on it ([standard-pack-goal-tables.md](standard-pack-goal-tables.md), the row of
   `table_pool_unvalued`).
 - **It never weighs.** The evaluation reads each stored record without its lines
-  (`weighed_target_policies`, before the needs computed from the records are stacked): a line adds
-  nothing to any task's benefit, order, run count or reasons. It covers no producer in the resource
-  weights (no `Γ`, no `resource_targets` item, no override), gives no `gap_remaining` and no goal
-  term of `run_cap`, leaves no pool unread after a run, takes no part in the two tiers (`goal_tiers`
-  is never written beside `spend_line`) and takes no stacked need; a line past a v3 target's own
-  lifetime says no expiry either. So a task that produces the pool is judged exactly as with no
-  target on it, a task that consumes it exactly as in 0.12.99 (the consumption costs nothing, its
-  item `<pool>:-0`), and a record of lines alone is read as a record that holds no target. The
-  pressing of the spenders below the line is a later slice's, which reads the lines from the same
-  records where this one leaves them out.
+  (`weighed_policies_and_lines`, before the needs computed from the records are stacked): a line
+  adds nothing to the weighing of any task. It covers no producer in the resource weights (no `Γ`,
+  no `resource_targets` item, no override), gives no `gap_remaining` and no goal term of `run_cap`,
+  leaves no pool unread after a run, takes no part in the two tiers (`goal_tiers` is never written
+  beside `spend_line`) and takes no stacked need; a line past a v3 target's own lifetime says no
+  expiry either. So a task that produces the pool is judged exactly as with no target on it, and a
+  record of lines alone is read as a record that holds no target (no policy).
+- **It presses the spenders below it** (#455 SL3, since 0.12.104; register §1.559). The same walk
+  over the same records is a partition: its other half, the lines **in effect**, goes to the benefit
+  gate through the evaluation's one context. A line is in effect on its record's instance while the
+  record, read whole by its own reader, is an active policy with the line among the targets it
+  weighs: a v1 or v2 document within its lifetime, a v3 target within its own lifetime or without
+  one. Its `at_least` is the line `L` on the catalogue pool its `resource` names for the instance
+  ("A target's pool"). A judged candidate that consumes the pool on net (its consumption less its
+  production of it, a run's) is judged against it by the pool's amount and that net
+  ([scheduling/README.md](scheduling/README.md), "A pool whose spending a line governs", "Below a
+  line"): at or above the line its judgement is unchanged (its item `<pool>:-0`, as in 0.12.99),
+  below it its net benefit is charged for the units it takes from below the line and its decision
+  carries `spend_line_pressed`; with a line in effect and the pool's amount not known its benefit is
+  unknown (`reading_unknown`). A dispatch told turns by another term (a reserve, a valued pool's
+  lines) is told at most the turns that keep the pool at or above the line, or the one turn judged;
+  one told none runs once, and the reading counts its consumption ("The turns" there). A line on an
+  instance's pool presses nothing on another instance.
 - **No end of its own.** Nothing gives a line a date. A document's own validity and a v3 target's
-  own lifetime apply to it as to every row.
+  own lifetime apply to it as to every row: past them it is not in effect and presses nothing.
 - **Shown as a goal is shown.** `ResourceTargetView`'s `active` lists it as stored, with its
   condition, and the goal page lists the entry with its `{at_least}`, who set it, the pool's
   reading and the gap, how far the holding is below the line, by the code that shows any resource

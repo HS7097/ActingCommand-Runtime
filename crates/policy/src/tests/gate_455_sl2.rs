@@ -147,11 +147,20 @@ fn sl2_t2_a_stored_line_carries_at_least_alone_and_needs_no_producer() {
 // `task_spend` heads the round with `run_cap` 4 (⌊(500 − 10) / 120⌋), `task_earn` is `B = 800`,
 // `task_lone` is `policy_benefit_nonpositive` with the item `pool.currency:-0` (0.12.99's
 // judgement), and no decision carries a `resource_targets` reason. Each of these records equals
-// that evaluation whole: the line of 800 in a v3 record, the same with its own lifetime past
-// before NOW, the line in a v2 document of a day's lifetime, and a target with its own `scale` 10
-// and `importance_milli` 1000 on the pool, as an earlier build stored it (read as the line now).
-// With the needs computed from the records (30 covered on the currency, 3 landing on the valued
-// pool) the line record and no record evaluate alike too.
+// that evaluation whole: the line of 10 in a v3 record, the line of 800 with its own lifetime past
+// before NOW, the line of 10 in a v2 document of a day's lifetime, and a target with its own
+// `scale` 10 and `importance_milli` 1000 on the pool at least 10, as an earlier build stored it
+// (read as the line now). With the needs computed from the records (30 covered on the currency, 3
+// landing on the valued pool) the line record and no record evaluate alike too. #455 SL3 (register
+// §1.559) changes on purpose what this test pinned for a line in effect: below it the consumers are
+// pressed, and a dispatch told turns by another term (`task_spend` reserves the pool) is told at
+// most the turns that keep the pool at or above it, so the lines in effect here are 10, the
+// reserve's own floor: each run of 120 from 500 stays above the line and nothing is pressed, and
+// the line's turns ⌊(500 − 10) ÷ 120⌋ = 4 and its allowance 490 are the reserve's, so
+// `task_spend`'s spend values are the ones without the line (they were 800; at 380 the line's one
+// turn would be the least). The fix round after the review brings the open gap back: under a line
+// of 800 (v3, v2, and the target with its own terms stored earlier, at 800) the producers'
+// decisions equal those without a record and no decision says `resource_targets`.
 #[test]
 fn sl2_t3_a_line_weighs_nothing_and_its_consumers_are_judged_as_before() {
     let lined = || catalog(tasks(true), pools(true));
@@ -199,17 +208,17 @@ fn sl2_t3_a_line_weighs_nothing_and_its_consumers_are_judged_as_before() {
     lapsing["valid_until_unix_ms"] = json!(NOW - MINUTE_MS);
     let earlier = goal_record(
         &catalog(tasks(true), pools(false)),
-        &v3(vec![own_terms("own", 800)]),
+        &v3(vec![own_terms("own", 10)]),
     );
     for (label, record) in [
         (
             "v3",
-            goal_record(&lined(), &v3(vec![line_target("line", 800)])),
+            goal_record(&lined(), &v3(vec![line_target("line", 10)])),
         ),
         ("v3 lapsed", goal_record(&lined(), &v3(vec![lapsing]))),
         (
             "v2",
-            goal_record(&lined(), &v2(vec![line_target("line", 800)])),
+            goal_record(&lined(), &v2(vec![line_target("line", 10)])),
         ),
         ("own terms stored earlier", earlier),
     ] {
@@ -220,7 +229,44 @@ fn sl2_t3_a_line_weighs_nothing_and_its_consumers_are_judged_as_before() {
         );
     }
 
-    let line = goal_record(&lined(), &v3(vec![line_target("line", 800)]));
+    // #455 SL3, the fix round after the review: a line with an open gap weighs nothing either. The
+    // line of 800 over the reading of 500, in a v3 record, in a v2 document, and as a target with
+    // its own terms stored earlier: the producers' decisions (`task_earn`, `task_neutral`) equal,
+    // whole, those without a record, and no decision carries a `resource_targets` reason; the
+    // consumers are left out, since below that line they are pressed.
+    let open_earlier = goal_record(
+        &catalog(tasks(true), pools(false)),
+        &v3(vec![own_terms("own", 800)]),
+    );
+    for (label, record) in [
+        (
+            "v3 at 800",
+            goal_record(&lined(), &v3(vec![line_target("line", 800)])),
+        ),
+        (
+            "v2 at 800",
+            goal_record(&lined(), &v2(vec![line_target("line", 800)])),
+        ),
+        ("own terms at 800 stored earlier", open_earlier),
+    ] {
+        let open = World::new(lined()).with_record(record).evaluate();
+        for task_id in ["task_earn", "task_neutral"] {
+            assert_eq!(
+                decision(&open, task_id),
+                decision(&without, task_id),
+                "{label}: {task_id}"
+            );
+        }
+        assert!(
+            open.decisions
+                .iter()
+                .flat_map(|entry| &entry.reasons)
+                .all(|given| !given.outcome.is(PolicyCode::ResourceTargets)),
+            "{label}: {open:#?}"
+        );
+    }
+
+    let line = goal_record(&lined(), &v3(vec![line_target("line", 10)]));
     assert_eq!(
         World::new(lined())
             .with_record(line)
