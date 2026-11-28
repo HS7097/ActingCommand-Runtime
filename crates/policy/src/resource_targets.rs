@@ -4864,7 +4864,9 @@ pub(crate) fn spend_values(
 /// `pools` are the catalog's pools, for their base weight;
 /// `gap` answers the active goal's gap on a pool for the task ([`InstanceTargets::goal_gap`]).
 /// Integer arithmetic only, saturating: nothing panics or wraps. No pool's line in effect takes
-/// part ([`spend_values_with_lines`]).
+/// part ([`spend_values_with_lines`], which the evaluation calls; this form is what the gate tests
+/// of LF-1 and SS-6 read).
+#[cfg(test)]
 pub(crate) fn spend_values_with(
     task: &TaskSpec,
     views: Option<&[ReserveView]>,
@@ -4889,7 +4891,7 @@ pub(crate) struct LineAllowance {
     pub(crate) consumes: u64,
 }
 
-/// [`spend_values_with`] with, by pool, the [`LineAllowance`] of each pool the task consumes on net
+/// `spend_values_with` with, by pool, the [`LineAllowance`] of each pool the task consumes on net
 /// whose spending a line in effect on the candidate's instance governs (`lines_in_effect`; #455
 /// SL3, register §1.559, the coordinator's rulings of 11-29 as corrected at 04:34). The line's
 /// turns are a term **only among other terms**: where `run_cap` has at least one term without the
@@ -4899,7 +4901,7 @@ pub(crate) struct LineAllowance {
 /// taken; its entries of `consumes` then take its allowance, the less of it and the reserve's where
 /// the task also reserves the pool. Where `run_cap` has no other term the line adds nothing: no
 /// `run_cap`, no `spend_allowance`; such a run is one turn, and the amount's reading counts its one
-/// consumption. With no such pool every value is [`spend_values_with`]'s of before, byte for byte.
+/// consumption. With no such pool every value is `spend_values_with`'s of before, byte for byte.
 pub(crate) fn spend_values_with_lines(
     task: &TaskSpec,
     views: Option<&[ReserveView]>,
