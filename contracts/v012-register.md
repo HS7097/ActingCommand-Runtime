@@ -55289,6 +55289,133 @@ read again only as a trigger, a cost term or the list's own rule brings it. In t
 language:
 目标缺口派出去的一趟把产出的池子读数用旧之后，那个目标挂起期间，被它推的任务如果自己的净收益不为正被压住，就去向识别维护包要这个池子的新读数（池子的键，`fact_stale`），走现有的读数刷新、它自己的间隔和上限；自己净收益为正、照常派出的任务什么也不要。按列表行读的池子不向读数刷新要，而是欠读这个列表的任务一趟：一趟定时运行在结束时发布了列表，运行时就在内存里记下这趟运行的任务；之后池子被别的运行用旧、又有任务在等它时，这个任务被当作已触发一次（`list_reading_owed`），它自己的冷却、次数上限、时段、暂停、失败退避都照常管它，同一段未读期间只欠一次。重启后要等它再发布一次列表才重新记上。没有要配置的东西。
 
+### 1.563 Slice #503 FACT-P (0.12.105): an instance's facts can be read in pages, a read whose answer passes the frame is refused with a code instead of a dropped connection, and the two remedy reads ask for the one key they need (board #503; the rulings are the coordinator's of 11-29, after a read-only study of the goal page and of reads in pages, its part on facts in pages; coordinator work order `rd-1123/brief-503-fact-p.md`; on main `7653e9c9`, which holds §1.545 to §1.560; §1.561 and §1.562 are slices of the same release)
+
+It ships in 0.12.105 and takes `runtime-client` 16, written over row 15 of §1.557; another slice of
+the same release writes revision 16 too, and this section describes this slice's part of it.
+[instance-fact-store.md](instance-fact-store.md) ("The frame bound with long lists", its "Pages"),
+[runtime-interface.md](runtime-interface.md) ("New request kinds", the row of
+`InstanceFactSnapshot`; "A batch larger than one frame"; "An answer larger than one frame"),
+[component-interfaces.md](component-interfaces.md) (the `runtime-client` row 16),
+`lab-operations.json` (the rows `facts`, `remedy`, `remedy lift`) and the catalogue's entry
+`runtime_read_too_large_for_frame` are the contract.
+
+**The problem.** One frame carries 1 MiB on both ends. An instance's view holds at most 256 records,
+one record at most an observation's 512 KiB, a list at most 1024 rows; by §1.309's measure all of an
+instance's records hold about 6,000 list rows of a key and three short columns (about five full
+lists) before its whole read passes the frame. Lists of hundreds of rows are published as facts now:
+an instance that holds a few long lists passes it, its read without a prefix is refused whole, and
+`remedy get` and `remedy lift`, which read the whole view for one key, fail with it. A subscription
+batch was counted (up to 256 events) and never measured: a batch of payloads past the frame failed
+the frame write, the connection ended, one connection failure was recorded and the client got no
+receipt. And every read that does not measure its own answer was, past the frame, reported by a
+client that reads through its unsupported-kind check as `runtime_operation_unsupported`, which
+sends a person looking in the wrong place.
+
+**The reads at their bound, before and after.**
+
+| Read | Before | After |
+|---|---|---|
+| `InstanceFactSnapshot` without `page` | the whole receipt measured: Denied `instance_fact_snapshot_too_large_for_frame` | byte for byte as before, the refusal included |
+| `InstanceFactSnapshot` with `page` | no such member | the records after the cursor, cut by their bytes at 768 KiB (three quarters of a smaller frame), at least one; `page {view_records, next?}`; one record and the answer past the frame: the same refusal |
+| `RuntimeFactSnapshot`, `ScheduleExplanation`, `FactRefreshStatus` | measured by the read, each its own code | unchanged |
+| `ProjectInterface` | 768 KiB, decisions popped, `project_interface_response_too_large` | unchanged |
+| `QueryEvents` | 256 events and 768 KiB a page, a cursor | unchanged (only a frame lowered below its page meets the guard) |
+| `SubscribeEvents` | counted only; past the frame the connection ended | a batch past the frame is cut through its `next_cursor`; one whose first event alone passes it: the new code |
+| every other read that records nothing (`GoalView`, `GoalPageView`, `ResourceTargetView`, `PackScheduleView`, `Status`, …) | not measured; past the frame the connection ended, reported unsupported | Denied `runtime_read_too_large_for_frame`, the connection goes on |
+| instructions, operations, reads that record | not measured | unchanged: past the frame the connection ends as before |
+
+**The rulings, as built.**
+- *1, pages of the instance fact read* (`crates/actingcommand-contract/src/fact.rs`:
+  `InstanceFactPage {after?}`, `InstanceFactCursor {key, scope}`, `InstanceFactPageAnswer
+  {view_records, next?}`, `MAX_INSTANCE_FACT_PAGE_BYTES`; `runtime.rs`: the request member `page`,
+  the answer member `page` and its check; `crates/runtime-host/src/host/instance_fact_read.rs`,
+  `page_of`). The view's order is one comparison, `InstanceFactCursor::precedes` (key, then scope),
+  which the host cuts by and the client checks by. A page takes, after the prefix, the records the
+  cursor precedes, serializing each once more while the page fills, up to the record that would pass
+  the bound with its separator, at least one. Keyset, no snapshot: each page reads the store as it
+  is then; a reader that needs one instant reads without pages (the contract says what a reader of
+  pages sees when the store changes between them). Without the member the read takes the same path,
+  the same records, the same measure and the same refusal, and the answer has no member.
+- *2, subscription batches cut by bytes* (`crates/runtime-host/src/host/requests.rs`,
+  `batch_within_frame`), through the batch's own cursor, no member added. **Decided here: at the
+  frame, not at 768 KiB.** The study's 768 KiB would have cut batches of 768 KiB to 1 MiB, which
+  fit the frame and are answered whole today; ruling 5 keeps every answer that fits byte for byte.
+  The cut: from the batch's end, each event left out subtracts its bytes and its separator from the
+  receipt's length (in compact JSON exactly, and the cursor's sequence only grows shorter) until the
+  receipt fits; `next_cursor` is the sequence before the first event left out, so every event kept
+  is at or before it and the next request from it reads that event first. None is lost or answered
+  twice; `timed_out` stays false.
+- *3, a guard for every read* (`requests.rs`, `receipt_within_frame`, `read_too_large_receipt`;
+  `crates/runtime-host/src/ipc.rs`, `encode_frame_body`). Every receipt is encoded once before
+  anything is written, as `write_frame` encoded it, so a read that fits pays no second
+  serialization; only a body past the frame pays the cut or the refusal's small one. A request of
+  class read that the ledger does not copy, its body past the frame, is cut (a batch) or replaced by
+  a Denied receipt `runtime_read_too_large_for_frame` (`actual_bytes`, `limit_bytes`), tagged with
+  the original receipt's channel, in its request's detail; nothing is recorded. **Decided here:**
+  the reads that record (frames, discovery, the authoring reads that record) are left as
+  instructions are, since their record already says they were answered and "nothing was changed"
+  would not hold. The reads that measure their own answer keep their codes.
+- *4, the Lab* (`crates/runtime-client/src/client.rs`, `instance_fact_snapshot_page`,
+  `instance_fact_snapshot_pages`; `crates/lab-ops/src/facts.rs`, `remedy.rs`). `facts` of an
+  instance (the CLI's and `ac_facts`') reads every page, after each page's `next` with the same
+  prefix, and answers the whole view as before: the records in order under the first page's
+  instance, server and game, `records_total` and `records_kept` as before, the read's time the last
+  page's; a page of another server or game is an unexpected result. `remedy get` and `remedy lift`
+  ask the prefix `session.remedy.choices` (revision 7) and keep the key's records as before. The
+  page read goes through the unsupported-kind check, so a Runtime that cannot decode the member is
+  `runtime_operation_unsupported`.
+- *5, unchanged*: every request a client of 15 sends and its answer when it fits the frame; the
+  store; every record; `ledger`, `package`, `actingd-config`, `runtime-outcomes`.
+- *6, not this slice*: pages of `RuntimeFactSnapshot` and of the project interface; the goal page.
+
+**The code.**
+
+| Code | Situation | Refuses or warns | Exit |
+|---|---|---|---|
+| `runtime_read_too_large_for_frame` (host) | a read that records nothing answered with more bytes than one frame carries, and no cut of a batch brings it within: nothing of the answer is sent, nothing is changed or recorded; ask for less (a prefix or a page of the instance fact read, an event page's cursor, the goal page's parts, a narrower subscription) | refuses (Denied, `invalid_request`) | a Lab line that relays it exits non-zero, as for any refused request |
+
+**What a reader of pages sees when the store changes between them.** A record that stays in the store
+while the pages are read comes exactly once; one changed meanwhile comes as the page that covered its
+place read it; one added at a place already read is not answered, one removed after its page is;
+none comes twice, because the places strictly increase and the view names a place once. The Lab's
+whole answer can so mix the store of two instants for records that changed during the read, each
+with its own observation time; it never drops a record that was in the store throughout.
+
+**Tests** (host gate map row "#503 FACT-P", contract gate map row "#503 FACT-P", apps gate map row
+"#503 FACT-P"; no clock read in a gate file). What reading could not verify is said beside each.
+
+| Test | What it shows |
+|---|---|
+| runtime-host `gate_503_factp::factp_h1_an_instance_over_the_frame_is_answered_in_pages_that_make_its_view` | on a frame of 8 KiB, the read without `page` refused as before; in pages each page answered with the view's count and its last record as `next` but the last, the pages together the store's view in its order; with a prefix the prefix's records and `records_total`; a cursor at the last record answers nothing (not run: the record and envelope sizes against the frame are estimated by hand) |
+| `…::factp_h2_a_subscription_batch_past_the_frame_is_cut_and_every_event_comes_once` | on a frame of 16 KiB, the fact publications with their payloads read from before the padding in more than one batch, each within the frame, its events at or before its cursor, together every publication once, in order (not run: that 256 receives a batch take every replayed event, so only the bytes cut) |
+| `…::factp_h3_a_read_past_the_frame_is_refused_with_its_code_and_the_connection_goes_on` | an event page past the frame Denied with the code, `actual_bytes`, `limit_bytes`, `operation`, no result; the next page on the same connection answered |
+| actingcommand-contract `fact::gate_503_factp::factp_c1_the_request_names_its_page_only_when_asked_and_its_cursor_is_a_place` | `page {}` and `page {after}` on the wire, round-trip, validation; a cursor of no fact key `invalid_fact_key`; the order by key, then scope |
+| `…::factp_c2_a_page_answer_is_valid_only_when_it_ends_at_its_own_last_record` | the answer's `page` on the wire; a view smaller than its records, larger than the records before the prefix, or a `next` that is not the last record refused `invalid_fact_snapshot` |
+| runtime-client `gate_503_factp::factp_c1_a_page_is_asked_with_its_member_and_answered_as_the_runtime_answers_it` | the page read's wire, first and next, and its answer |
+| `…::factp_c2_an_older_runtime_is_unsupported_and_an_answer_without_its_page_unexpected` | a Runtime that drops the member gives `runtime_operation_unsupported`, settled; an answer without `page` is unexpected |
+| `…::factp_c3_the_whole_read_reads_every_page_in_order` | the whole read's two pages with the prefix, the records in order, the last page's source and total |
+| actinglab `tests::gate_503_factp::factp_l1_facts_reads_every_page_and_the_remedy_reads_ask_their_key_alone` | on a host whose frame is 16 KiB and an instance past it: the whole read refused; the Lab's `facts` answers the host's view whole; `remedy get` and `remedy lift` answer over the prefix (not run: that the status of the fake instance fits the frame) |
+
+Stays green unchanged in what it asserts (the refusal without `page`): `gate_428_s168_lb1a`'s
+LB1-6, whose literal, as those of `gate_389_mcp4`, `gate_455_gr2a`, `gate_455_rr2`, the contract's
+`gate_428_s168_lb1a` (LB1-6 still asserts that a request and an answer without the member serialize
+as before) and actinglab's `gate_392_da5cd`, names `page: None`. Adapted, the requirement raising the
+range: the rescue module's `gate_429_r0b_pairing` and `gate_480_pg2e`, their first tests renamed
+for [12, 16] (retirements in `ci/retired-gates.toml`), and actinglab-architecture's
+`component_interfaces` ([12, 16]). The host's `write_frame` is test builds only now. No golden is
+re-recorded.
+
+**At deploy.** Nothing to configure. Nothing changes for a reader of today until it asks for a page:
+the installed console sends no page and every answer that fits the frame is byte for byte as before;
+an answer that does not fit is a refusal with its code where it was a dropped connection. The Lab
+of the same build reads pages. The installer's edges pass both ways ([12, 15] and [12, 16] meet).
+
+**Rollback.** Nothing is stored, so nothing is undone. An older Runtime cannot decode `page`: it
+ends the connection, and a client of 16 reports `runtime_operation_unsupported` (the Tools of the
+build rolled back to read without pages); its batches and reads past the frame end the connection
+as before. In the release notes' language: 单个实例的事实可以分页读（`InstanceFactSnapshot` 新增可选的 `page`，`runtime-client` 升到 16）：按键再按范围的顺序，每页最多 768 KiB、至少一条，回答里带视图总数和下一页的起点；不带 `page` 的读取一字节不变，超帧照旧拒绝。Lab 的 `facts --instance` 和 `ac_facts` 会把每一页读完、照旧给出整份；`remedy get` 和 `remedy lift` 只读 `session.remedy.choices` 这一个键，实例别的事实再多也能答。订阅一批事件超过一帧时按字节截断，从它自己的游标接着读，不丢不重。任何只读请求的回答超过一帧时，改为拒绝并给出 `runtime_read_too_large_for_frame`（带实际字节数和上限），连接不再被断开，也不再被误报成不支持的操作。
+
 ## 2 Removals and changes of option 丙 (M-PKG §4.3, §4.4)
 
 Deleted outright, no old-version reader (M-PKG §7). The slice named deletes the field and its

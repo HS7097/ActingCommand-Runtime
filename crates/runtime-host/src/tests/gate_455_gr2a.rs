@@ -351,6 +351,7 @@ impl Fixture {
         let request = client.request(RuntimeOperation::InstanceFactSnapshot {
             instance: ALIAS.to_owned(),
             key_prefix: Some(RESOURCE_TARGETS_FACT_KEY.to_owned()),
+            page: None,
         });
         let receipt = client.send(&request);
         let Some(RuntimeResult::InstanceFactSnapshot { snapshot, .. }) = receipt.result() else {

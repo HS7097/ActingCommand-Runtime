@@ -471,6 +471,16 @@ pub struct InstanceFactRead {
     pub records_total: Option<u32>,
 }
 
+/// The result of `instance_fact_snapshot_page` (Workflow #503 FACT-P, `runtime-client` 16): the
+/// page as an `InstanceFactRead` of its records, how many records the view held when the page was
+/// read (after the key prefix), and the next page's cursor, `None` on the last page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstanceFactPageRead {
+    pub read: InstanceFactRead,
+    pub view_records: u32,
+    pub next: Option<actingcommand_contract::InstanceFactCursor>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RuntimeOfficialOcrFieldsProjection {
@@ -1237,12 +1247,14 @@ impl RuntimeClient {
             RuntimeOperation::InstanceFactSnapshot {
                 instance: instance_alias.to_owned(),
                 key_prefix: key_prefix.map(str::to_owned),
+                page: None,
             },
         )? {
             RuntimeResult::InstanceFactSnapshot {
                 snapshot,
                 source,
                 records_total,
+                page: None,
             } if snapshot.instance_alias == instance_alias
                 && records_total.is_some() == key_prefix.is_some() =>
             {
@@ -1254,6 +1266,91 @@ impl RuntimeClient {
             }
             _ => Err(self.unexpected_result(OPERATION)),
         }
+    }
+
+    /// Workflow #503 FACT-P (since 0.12.105, `runtime-client` 16; `contracts/instance-fact-store.md`,
+    /// "The frame bound with long lists"): one page of `instance_fact_snapshot_by_prefix`: the
+    /// records of the view's order (key, then scope) after `after` (`None`: from the first), as
+    /// many as one page holds and at least one while any remain, with how many records the view
+    /// held and the next page's cursor, absent on the last page. Each page reads the store as it is
+    /// then. An answer for another instance, without its page, or with a record that does not come
+    /// after `after` is an unexpected result. A Runtime that does not know the member drops the
+    /// connection, which this call reports as `runtime_operation_unsupported`, as `goal_page_view`
+    /// does.
+    pub fn instance_fact_snapshot_page(
+        &self,
+        instance_alias: &str,
+        key_prefix: Option<&str>,
+        after: Option<actingcommand_contract::InstanceFactCursor>,
+    ) -> RuntimeClientResult<InstanceFactPageRead> {
+        const OPERATION: Location = ClientLocation::RuntimeInstanceFactSnapshot.location();
+        let operation = RuntimeOperation::InstanceFactSnapshot {
+            instance: instance_alias.to_owned(),
+            key_prefix: key_prefix.map(str::to_owned),
+            page: Some(actingcommand_contract::InstanceFactPage {
+                after: after.clone(),
+            }),
+        };
+        match self.send_or_dropped(OPERATION, operation)? {
+            SentOutcome::Answered(result) => match *result {
+                RuntimeResult::InstanceFactSnapshot {
+                    snapshot,
+                    source,
+                    records_total,
+                    page: Some(page),
+                } if snapshot.instance_alias == instance_alias
+                    && records_total.is_some() == key_prefix.is_some()
+                    && snapshot.records.iter().all(|record| {
+                        after.as_ref().is_none_or(|after| after.precedes(record))
+                    }) =>
+                {
+                    let page = *page;
+                    Ok(InstanceFactPageRead {
+                        read: InstanceFactRead {
+                            snapshot: *snapshot,
+                            source,
+                            records_total,
+                        },
+                        view_records: page.view_records,
+                        next: page.next,
+                    })
+                }
+                _ => Err(self.unexpected_result(OPERATION)),
+            },
+            SentOutcome::Dropped(error) => Err(self.unsupported_after_drop(OPERATION, error)),
+        }
+    }
+
+    /// Workflow #503 FACT-P (`runtime-client` 16): `instance_fact_snapshot_by_prefix` read whole in
+    /// pages ([`Self::instance_fact_snapshot_page`]) from the first to the last, so that an
+    /// instance whose view is larger than one frame is answered whole: the pages' records in their
+    /// order under the first page's instance, server and game, with the last page's state source
+    /// and `records_total`. Each page reads the store as it is then: a record that stays in the
+    /// store while the pages are read is answered once, a record changed meanwhile is answered as
+    /// its page read it, and none is answered twice; a reader that needs one instant reads without
+    /// pages. A page of another server or game is an unexpected result.
+    pub fn instance_fact_snapshot_pages(
+        &self,
+        instance_alias: &str,
+        key_prefix: Option<&str>,
+    ) -> RuntimeClientResult<InstanceFactRead> {
+        const OPERATION: Location = ClientLocation::RuntimeInstanceFactSnapshot.location();
+        let first = self.instance_fact_snapshot_page(instance_alias, key_prefix, None)?;
+        let mut whole = first.read;
+        let mut next = first.next;
+        while let Some(after) = next {
+            let page = self.instance_fact_snapshot_page(instance_alias, key_prefix, Some(after))?;
+            if page.read.snapshot.server_id != whole.snapshot.server_id
+                || page.read.snapshot.game_id != whole.snapshot.game_id
+            {
+                return Err(self.unexpected_result(OPERATION));
+            }
+            whole.snapshot.records.extend(page.read.snapshot.records);
+            whole.source = page.read.source;
+            whole.records_total = page.read.records_total;
+            next = page.next;
+        }
+        Ok(whole)
     }
 
     pub fn publish_fact(&self, record: FactRecord) -> RuntimeClientResult<EventId> {

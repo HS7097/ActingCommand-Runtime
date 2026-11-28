@@ -112,7 +112,8 @@
       "requests": ["RuntimeFactSnapshot", "InstanceFactSnapshot", "Status"],
       "source": ["actingctl facts", "actingctl status --config", "MCP ac_facts", "actinglab session instance registry (its backend column)"],
       "slice": "LAB-1",
-      "status": "planned"
+      "status": "planned",
+      "notes": "#503 FACT-P (0.12.105; contracts/instance-fact-store.md, The frame bound with long lists): with instance, InstanceFactSnapshot is read in pages (its member page, runtime-client 16), every page from the first to the last after the page before's next cursor, with the prefix when one is given, and the whole view is answered as before: the pages' records in their order, records_total and records_kept as before, read_at_unix_ms the last page's; an instance whose view passes one frame is answered; each page reads the store as it is then, so a reader that needs one instant reads it without pages; a Runtime before 0.12.105 answers runtime_operation_unsupported"
     },
     {
       "name": "schedule",
@@ -398,7 +399,8 @@
       "requests": ["InstanceFactSnapshot", "Status"],
       "source": ["actingctl remedy get", "MCP ac_remedy_get"],
       "slice": "LAB-1",
-      "status": "planned"
+      "status": "planned",
+      "notes": "#503 FACT-P (0.12.105): the InstanceFactSnapshot asks the key_prefix session.remedy.choices (runtime-client 7) and keeps that key's records, so an instance whose other facts pass one frame is answered"
     },
     {
       "name": "remedy set",
@@ -436,7 +438,7 @@
       "source": ["actingctl remedy lift"],
       "slice": "LAB-1",
       "status": "planned",
-      "notes": "MCP gains it (ac_remedy_set has no lift today)"
+      "notes": "MCP gains it (ac_remedy_set has no lift today). #503 FACT-P (0.12.105): the InstanceFactSnapshot asks the key_prefix session.remedy.choices (runtime-client 7) and keeps the instance's own record of that key, so an instance whose other facts pass one frame is lifted"
     },
     {
       "name": "frame",

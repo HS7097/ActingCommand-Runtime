@@ -139,14 +139,23 @@ pub(crate) fn read_started_frame(
     }
 }
 
+/// Test builds only since Workflow #503 FACT-P: the host's connections encode each receipt with
+/// [`encode_frame_body`] before they write it.
+#[cfg(test)]
 pub(crate) fn write_frame<T: Serialize>(
     stream: &mut TcpStream,
     value: &T,
     maximum_frame_bytes: usize,
 ) -> RuntimeHostResult<()> {
-    let body = serde_json::to_vec(value)
-        .map_err(|_| protocol_error(HostCode::RuntimeFrameEncodeFailed))?;
+    let body = encode_frame_body(value)?;
     write_encoded_frame(stream, &body, maximum_frame_bytes)
+}
+
+/// The body of the frame that carries `value`: its JSON, or `runtime_frame_encode_failed`.
+/// Workflow #503 FACT-P: a connection encodes its receipt once, measures it and writes these
+/// bytes ([`write_encoded_frame`]).
+pub(crate) fn encode_frame_body<T: Serialize>(value: &T) -> RuntimeHostResult<Vec<u8>> {
+    serde_json::to_vec(value).map_err(|_| protocol_error(HostCode::RuntimeFrameEncodeFailed))
 }
 
 pub(crate) fn write_encoded_frame(

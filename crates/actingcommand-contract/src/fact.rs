@@ -846,6 +846,65 @@ impl InstanceFactView {
     }
 }
 
+/// Workflow #503 FACT-P (since 0.12.105, `runtime-client` 16; `contracts/instance-fact-store.md`,
+/// "The frame bound with long lists"): the serialized bytes of the records one page of the instance
+/// fact read holds at most, the bound of an event page; a page holds at least one record however
+/// large (a record is at most an observation's 512 KiB). The host takes three quarters of its frame
+/// when that is less (never on a frame of 1 MiB).
+pub const MAX_INSTANCE_FACT_PAGE_BYTES: usize = 768 * 1024;
+
+/// Workflow #503 FACT-P: a record's place in the order of an [`InstanceFactView`], by key, then by
+/// scope (instance, server, game): the cursor of the instance fact read in pages. A page answers
+/// the records after it; the next page's cursor is the page's last record.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InstanceFactCursor {
+    pub key: String,
+    pub scope: FactScope,
+}
+
+impl InstanceFactCursor {
+    /// The place of `record`.
+    pub fn of(record: &FactRecord) -> Self {
+        Self {
+            key: record.key.clone(),
+            scope: record.scope.clone(),
+        }
+    }
+
+    /// Whether `record` comes after this place in a view's order: its key, or at the same key its
+    /// scope, is greater. The one order every page is cut and checked by.
+    pub fn precedes(&self, record: &FactRecord) -> bool {
+        (self.key.as_str(), &self.scope) < (record.key.as_str(), &record.scope)
+    }
+
+    /// Validates the place: an instance fact key and a scope.
+    pub fn validate(&self) -> Result<(), SanitizationError> {
+        self.scope.validate()?;
+        validate_fact_key(&self.key)
+    }
+}
+
+/// Workflow #503 FACT-P: the request member of `InstanceFactSnapshot` that asks for one page: the
+/// records after `after` (absent: from the first record).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InstanceFactPage {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<InstanceFactCursor>,
+}
+
+/// Workflow #503 FACT-P: what one page answers beside its records, only to a request that asked for
+/// a page: how many records the view held when the page was read (after the key prefix, before
+/// the page), and where the next page starts, absent on the last page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InstanceFactPageAnswer {
+    pub view_records: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<InstanceFactCursor>,
+}
+
 pub(crate) fn validate_fact_invalidation(
     data: &FactInvalidationEventData,
 ) -> Result<(), SanitizationError> {
@@ -946,6 +1005,11 @@ fn path_safe_string(value: &str) -> bool {
 #[cfg(test)]
 #[path = "fact/gate_428_s168_lb1a.rs"]
 mod gate_428_s168_lb1a;
+
+// Workflow #503 FACT-P (register §1.563): the instance fact read in pages, its members' shapes.
+#[cfg(test)]
+#[path = "fact/gate_503_factp.rs"]
+mod gate_503_factp;
 
 #[cfg(test)]
 mod tests {

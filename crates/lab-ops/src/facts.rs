@@ -8,7 +8,8 @@
 //! result, exported whole past the output budget (§2.2; Workflow #434 LAB-5D: [`within_budget`],
 //! with the budget MCP passes). No read records anything in the
 //! ledger: `RuntimeFactSnapshot` for program and config, `InstanceFactSnapshot` for one instance,
-//! whose selector one status read resolves (§2.5).
+//! whose selector one status read resolves (§2.5), read in pages since Workflow #503 FACT-P and
+//! answered whole as before.
 
 use crate::budget::{self, Budget, Fitted};
 use crate::instance_selector::{self, SelectorMiss};
@@ -163,9 +164,11 @@ pub fn read(client: &RuntimeClient, request: &FactsRequest) -> Result<Value, Fai
                 .to_owned();
             // Workflow #428 S168-LB1a (`runtime-client` 7): the Runtime keeps the prefix's records
             // before it builds and measures the view, and answers the instance's records before
-            // the filter as `records_total`.
+            // the filter as `records_total`. Workflow #503 FACT-P (`runtime-client` 16): read in
+            // pages, every page, so that an instance larger than one frame is answered whole; the
+            // read's time is the last page's.
             let read = client
-                .instance_fact_snapshot_by_prefix(&alias, key_prefix.as_deref())
+                .instance_fact_snapshot_pages(&alias, key_prefix.as_deref())
                 .map_err(Failure::Runtime)?;
             let mut snapshot = read.snapshot;
             let total = read.records_total.map_or(snapshot.records.len(), |total| {

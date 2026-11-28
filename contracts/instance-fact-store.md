@@ -927,8 +927,9 @@ the records whose key starts with it.
 
 **The frame bound with long lists (Workflow #428 S168-LB1a, since 0.12.55;
 [v012-register.md](v012-register.md) §1.309; the coordinator's ruling 3 of 11-11, not Alice's
-words).** No paging: the read answers one instance whole in one frame, and keeps its explicit
-refusal past it (`instance_fact_snapshot_too_large_for_frame`). What fits, by the read-only
+words).** A read without the request member `page` answers one instance whole in one frame, and
+keeps its explicit refusal past it (`instance_fact_snapshot_too_large_for_frame`); since Workflow
+#503 FACT-P (0.12.105) the read also answers in pages, below. What fits, by the read-only
 survey's measurement of the serialized records (register §1.309): all of an instance's records
 together hold about 6,000 list rows of the key and 3 short columns (about 5 lists of 1024 rows) or
 about 2,900 of the key and 8 (about 2 such lists), less what its other records take; a row of the
@@ -948,8 +949,45 @@ whose key starts with it, then builds and measures the view, and the answer carr
 `key_prefix` send it. A request without the member answers and serializes as before, and its
 answer carries no `records_total`. Both are `runtime-client` 7 shapes
 ([component-interfaces.md](component-interfaces.md), the `runtime-client` row 7). `actinglab replay --facts` still needs the answer read
-without a prefix, so an instance over the frame cannot be replayed with its facts until a later
-slice pages the read.
+without a prefix; since FACT-P the answer `facts --instance` prints is read in pages, so it holds
+an instance over the frame too.
+
+**Pages (Workflow #503 FACT-P, since 0.12.105, `runtime-client` 16;
+[v012-register.md](v012-register.md) §1.563; [component-interfaces.md](component-interfaces.md),
+the `runtime-client` row 16; the coordinator's rulings, not the owner's words).** The request member
+`page: {after?: {key, scope}}` asks for one page of the view, the records after `key_prefix` kept
+them: those of the view's order (key, then scope: instance, server, game) after the cursor
+`after` (absent: from the first record), up to the record that would make their serialized bytes,
+each with its separator, pass 768 KiB (`MAX_INSTANCE_FACT_PAGE_BYTES`; three quarters of the host's
+frame where that is less, never with the frame of 1 MiB), and at least one record while any remain
+(a record is at most an observation's 512 KiB, so a page fits the frame). The answer then carries
+`page: {view_records, next?}`: how many records the view held when the page was read, and the
+place of the page's last record when records are left after it, the next page's `after`; `next`
+is absent on the last page, and a cursor at or after the view's last record answers no record.
+`records_total` keeps its meaning (the instance's records before the prefix, with a prefix only).
+A page past the frame all the same (one record and the answer's own members) is refused
+`instance_fact_snapshot_too_large_for_frame`, as the whole read is.
+
+- **Keyset, no snapshot.** Each page reads the store as it is when that page is read, under the
+  fact write gate, after the store caught up with the ledger; each record keeps its own
+  `observed_at_unix_ms` and expiry. A record that stays in the store while a reader reads the
+  pages comes exactly once; one changed meanwhile comes as the page that covered its place read it
+  (a change at a place already read is not seen again); one added at a place already read, or
+  removed after its page, is answered as the store was at that page. No record comes twice: the
+  places strictly increase and the view names a place once. **A reader that needs one instant
+  reads without `page`.**
+- **Without the member** the request serializes and is answered byte for byte as before, its
+  refusal included: a client of 15 neither sends nor receives anything new.
+- **A cursor** names an instance fact key and a scope; one of another form is refused at the
+  request's validation (`invalid_fact_key`, `invalid_fact_token`). A cursor is a place, not a
+  version: a record removed or added at it does not refuse it.
+- **Readers.** The Lab's `facts` of an instance (CLI and MCP `ac_facts` with scope instance) reads
+  every page and answers the whole view as before, its time the last page's; `remedy get` and
+  `remedy lift` (CLI, `ac_remedy_get`, `ac_remedy_set` with `lift`) ask the prefix
+  `session.remedy.choices` and keep the key's records, so an instance whose other facts pass the
+  frame is answered; record hold's display read asks its one key already.
+- **An older Runtime** (before 0.12.105) cannot decode the member: it ends the connection, and the
+  client reports `runtime_operation_unsupported`.
 
 ## Capacity ledger (Workflow #383 AO-0; a bound per scope since Workflow #498 FACT-CAP, 0.12.76)
 
