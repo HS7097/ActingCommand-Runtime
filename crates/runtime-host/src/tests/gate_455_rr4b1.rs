@@ -90,6 +90,11 @@ impl NeedsSources for Sources {
     fn holding(&self, _pool_id: &str) -> NeedHolding {
         NeedHolding::Unknown(None)
     }
+
+    // #455 MAKE: no maker, so nothing is made.
+    fn has_maker(&self, _pool_id: &str, _from: &[String]) -> bool {
+        false
+    }
 }
 
 fn sources(lists: Vec<FactRecord>) -> Sources {

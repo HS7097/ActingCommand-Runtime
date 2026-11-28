@@ -355,6 +355,10 @@ mod gate_503_wake;
 // #455 RR4b-1 (0.12.104; register §1.557): the goal page's records with their positions, a table's
 // options and a ladder's positions, read in pages from the walk the needs take.
 mod gate_455_rr4b1;
+
+// #455 MAKE (0.12.104; register §1.558): the pool of an item with a recipe asks the part its items
+// in hand make now, as the needs take it apart, and nothing else changes.
+mod gate_455_make;
 // SS-2d (0.12.35, register §1.235): a decision within its rounding error is neither due nor a
 // wake of the idle plan.
 mod gate_ss2d;
