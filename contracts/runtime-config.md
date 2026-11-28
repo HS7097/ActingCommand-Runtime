@@ -1550,7 +1550,11 @@ without `amount_after` (its amount unknown: a reading may be what is missing), t
 waits (`heavy_scene_budget_deferred`, `policy_concurrent_runs_deferred`), `instance_already_selected`,
 `device_group_waiting` and `policy_chain_handover_waiting` (each ends with another run within
 minutes), and the fact refresh's waits for a reading (IDLE-1: a task waiting for a reading wakes the
-instance for it).
+instance for it). #455 RR3e fix round 1 (since 0.12.104; register §1.560): but a producer held as
+not positive (`policy_benefit_nonpositive` among its reasons) that waits for a reading of a pool a
+run left unread wakes nothing: its decision counts as one that ends in `policy_benefit_nonpositive`,
+and on an instance the idle action closed neither its fact refresh nor the reading of a list it
+waits on is given until the instance is awake for another reason.
 
 A Runtime start keeps an asleep instance asleep (#486 ASLEEP-1 fix round 1, ruling 5). The start
 restores the instance stopped with its wake (IDLE-1P above), withdraws its availability as for every

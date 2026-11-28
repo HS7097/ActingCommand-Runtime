@@ -98,6 +98,7 @@ use super::benefit::{
     ConsumedTerm, ExactSum, KnownBenefit, compare_ratios, expected_duration_ms, manual_request,
     ratio, saturating_milli,
 };
+use super::list_reading::{ListWaits, unread_list};
 use super::tie_break::TieKey;
 use super::{
     Amounts, ConsumptionAmounts, DecisionReason, EvaluationFacts, InstanceSnapshot,
@@ -648,6 +649,10 @@ enum LinesProblem {
 /// (module doc). `ranked` are the gate's candidates and `known` their judgements, aligned; the
 /// answer is aligned with them. Reasons for the pools' consumers that are no candidates are added
 /// to `work`; `memory` is updated.
+///
+/// #455 RR3e fix round 1 (register §1.560, ruling 4): a candidate held with `capped_cap_unknown`
+/// because its pool, read from rows of a list, has no amount after the runs left it unread waits on
+/// that list (`waits`, not due), so a capped sweep of such a pool owes its list one reading.
 pub(super) fn plan(
     context: &PlacementContext<'_>,
     facts: &EvaluationFacts,
@@ -655,6 +660,7 @@ pub(super) fn plan(
     known: &[Option<Known<'_>>],
     work: &mut [TaskWork],
     memory: &mut CappedMemory,
+    waits: &mut ListWaits,
 ) -> PolicyEvaluationResult<Vec<Disposition>> {
     let mut decided = (0..ranked.len())
         .map(|_| Decided::default())
@@ -731,13 +737,26 @@ pub(super) fn plan(
                     ..
                 }) if memory.episodes.contains_key(&key) => {
                     let hold = unknown_lines_reason(&pool.id, fact_key.as_deref(), unknown_reason);
+                    let list = waited_list(context, pool, fact_key.as_deref());
                     for (&task_id, (index, _, _)) in &candidates {
                         decided[*index].held(for_task(task_id, hold.clone()));
+                        if let Some(list) = list {
+                            waits.note(&instance.instance_id, list, task_id, false);
+                        }
                     }
                     continue;
                 }
                 Err(problem) => {
                     memory.episodes.remove(&key);
+                    // #455 RR3e fix round 1 (ruling 4): the list the written lines' hold waits on.
+                    let list = match &problem {
+                        LinesProblem::Unknown {
+                            written: true,
+                            fact_key,
+                            ..
+                        } => waited_list(context, pool, fact_key.as_deref()),
+                        LinesProblem::Unknown { .. } | LinesProblem::Invalid { .. } => None,
+                    };
                     let hold = match problem {
                         LinesProblem::Unknown { written: false, .. } => None,
                         LinesProblem::Unknown {
@@ -768,6 +787,9 @@ pub(super) fn plan(
                         decided[*index].below_trigger |= regenerates;
                         if let Some(hold) = &hold {
                             decided[*index].normal_hold(&for_task(task_id, hold.clone()));
+                        }
+                        if let Some(list) = list {
+                            waits.note(&instance.instance_id, list, task_id, false);
                         }
                     }
                     continue;
@@ -1889,6 +1911,17 @@ fn hard_line_reason(pool_id: &str, lines: Lines, after: i128) -> DecisionReason 
             lines.source.as_str()
         ),
     )
+}
+
+/// #455 RR3e fix round 1 (register §1.560, ruling 4): the list a `capped_cap_unknown` hold of
+/// `pool` waits on: the one the pool is read from rows of, when the key whose value the lines miss
+/// (`fact_key`) is that list's and the runs left the pool unread; `None` otherwise.
+fn waited_list<'p>(
+    context: &PlacementContext<'_>,
+    pool: &'p PoolSpec,
+    fact_key: Option<&str>,
+) -> Option<&'p str> {
+    unread_list(pool, context.pool_values).filter(|list| fact_key == Some(*list))
 }
 
 /// `pool_line_held` `capped_cap_unknown`.

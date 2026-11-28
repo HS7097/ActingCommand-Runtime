@@ -1859,3 +1859,40 @@ tests = [
     "actingcommand-policy::lib::tests::gate_455_sl3::sl3_t17_a_pressing_below_one_milli_shows_its_item_rounded_up",
 ]
 incident = ["#455 SL3"]
+
+# #455 RR3e (0.12.104; register §1.560; brief rd-1123/brief-455-rr3e.md after the read-only study rd-1123/study-rr3c-gaps-1128.md; contracts/scheduling/README.md, "Fact Refresh", "Pool lines"; contracts/resource-targets.md, "A pool a run was told enough to close the gap on"), ruling 1: a judged producer the net-benefit gate holds as not positive while a goal that covers it waits on a pool the production told under its gap left unread asks the fact refresh for that pool's reading, no clock read; RR3c's fixture, the records needing 2 of the producer's pool, the fact refresh on with a reader marking the fact pool's key. A producer of V 900 sent once with B 1900 and told 2 at run_cap 2, then on the old reading B −100 policy_benefit_nonpositive with its goal pending: the reader requested for the pool's key with fact_stale (fact_refresh_requested) and dispatched, the producer fact_refresh_pending; with a reading after the run's end showing the need met, not positive again and nothing asked (t1). A producer of V 10 000 on the same rounds passes with B 9000 while its goal is pending, dispatched, no fact_refresh_* reason and no decision of the reader (t2). On a pool read from rows of a list the producer held not positive with its goal pending asks nothing: no fact_refresh_* reason, no decision of the reader, nothing dispatched (t3).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-policy::lib::tests::gate_455_rr3e::rr3e_t1_a_producer_held_not_positive_asks_for_the_pool_its_pending_goal_is_on",
+    "actingcommand-policy::lib::tests::gate_455_rr3e::rr3e_t2_a_producer_that_passes_on_its_own_value_asks_for_nothing",
+    "actingcommand-policy::lib::tests::gate_455_rr3e::rr3e_t3_a_pool_read_from_rows_of_a_list_is_not_asked_of_the_fact_refresh",
+]
+incident = ["#455 RR3e"]
+
+# #455 RR3e ruling 2, the policy's half (0.12.104; register §1.560; the coordinator's ruling of 11-29 on the binding; contracts/scheduling/README.md, "The list's reader"): the task whose scheduled run published a list, bound to it beside the reading, is treated as triggered once (list_reading_owed, fact_key and pool_id) while a candidate waits on a pool read from the list that the runs left unread, and passes no gate, no clock read; t1's fixture with task_r, never due by its own trigger, producing pool.listed. Owed and dispatched while the producer is held not positive; owed no more once a dispatch of task_r is noted after the producer's, its run open or ended, trigger_false again (t4); its cooldown of an hour holds it, so (fix round 1, ruling 3) the round is judged once: trigger_false last, list_reading_owed before it, no task_cooldown_active, waking at the cooldown's end, and dispatched at that end, still owed (t5); a producer that passes and a watcher whose trigger reads the pool: owed and dispatched ahead of the producer on an awake instance, nothing owed on one the idle action closed (t6); no reader bound: nothing owed (t7); a list read after the run's end showing the need met releases the pool, the goal satisfied, nothing owed (t8); two dispatches told the gap 2 at run_cap 1 each: read after the first, nothing owed, unread after the second, one reading owed, none after task_r's dispatch noted after both (t9); the admission holding task_r as its failure pacing does (instance_task_failure_waiting) until five minutes on: deferred with that reason, waking then, and dispatched then, still owed (t10).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-policy::lib::tests::gate_455_rr3e::rr3e_t4_the_reader_of_a_list_is_owed_its_reading_once_while_a_candidate_waits_on_it",
+    "actingcommand-policy::lib::tests::gate_455_rr3e::rr3e_t5_the_readers_cooldown_holds_the_owed_reading_with_its_own_reason",
+    "actingcommand-policy::lib::tests::gate_455_rr3e::rr3e_t6_on_an_instance_the_idle_action_closed_a_reading_alone_waits",
+    "actingcommand-policy::lib::tests::gate_455_rr3e::rr3e_t7_a_list_without_a_reader_is_owed_nothing",
+    "actingcommand-policy::lib::tests::gate_455_rr3e::rr3e_t8_a_list_read_after_the_runs_end_releases_the_pool_and_owes_nothing",
+    "actingcommand-policy::lib::tests::gate_455_rr3e::rr3e_t9_two_dispatches_that_together_leave_the_pool_unread_owe_one_reading",
+    "actingcommand-policy::lib::tests::gate_455_rr3e::rr3e_t10_a_reader_the_failure_pacing_holds_waits_for_the_pacings_end",
+]
+incident = ["#455 RR3e"]
+
+# #455 RR3e fix round 1 (0.12.104; register §1.560; the coordinator's rulings of 11-29 on review-1947, brief rd-1123/brief-455-rr3e-fix1.md; contracts/scheduling/README.md, "The list's reader"), no clock read; RR3c's fixture as above. A reading is owed neither to the run that left the pool unread nor to a reader that waits on the list: the producer reading its own list (sequence A), a consumer under a run_cap whose trigger reads the list (sequence B), a waiter that reads the list, a reader whose own run left the pool unread; each round with the binding is the round without it, whole, its capped memory too, and no list_reading_owed (t11). A bound round that owes nothing is the unbound round, whole: the pool read; the pool unread with nothing waiting (t12). An owed round judged twice leaves the capped memory of one judgement with the reader triggered by its own trigger, the episode begun in the round held (t13). A reader its own trigger makes due while owed is judged once, dispatched, list_reading_owed once and not last; without that reason the round is the unbound one, whole (t14). On an instance the idle action closed a producer held not positive starts nothing: with a fact pool the reader waits under the idle reason, the producer fact_refresh_pending naming that gate, nothing dispatched; with a pool read from rows of a list nothing is owed, while awake task_r is owed and dispatched (t15). A consumer held by a pool's written lines (pool_line_held) or by its reserve (resource_reserve_insufficient without amount_after) on a valued pool read from rows of a list that its run under a run_cap left unread owes the list's reader one reading (pool_id the swept pool), none after the reader's dispatch is noted (t16).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-policy::lib::tests::gate_455_rr3e::rr3e_t11_a_reading_is_owed_neither_to_the_run_that_left_the_pool_unread_nor_to_a_waiter",
+    "actingcommand-policy::lib::tests::gate_455_rr3e::rr3e_t12_a_bound_round_that_owes_nothing_is_the_round_without_a_reader",
+    "actingcommand-policy::lib::tests::gate_455_rr3e::rr3e_t13_an_owed_rounds_capped_episodes_are_one_judgements_with_the_reader_triggered",
+    "actingcommand-policy::lib::tests::gate_455_rr3e::rr3e_t14_a_reader_its_own_trigger_makes_due_is_judged_once_and_carries_the_reason",
+    "actingcommand-policy::lib::tests::gate_455_rr3e::rr3e_t15_on_an_instance_the_idle_action_closed_a_producer_held_not_positive_starts_nothing",
+    "actingcommand-policy::lib::tests::gate_455_rr3e::rr3e_t16_a_capped_sweep_of_a_pool_read_from_rows_of_a_list_owes_its_list_one_reading",
+]
+incident = ["#455 RR3e"]

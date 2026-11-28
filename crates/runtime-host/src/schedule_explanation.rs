@@ -292,6 +292,11 @@ impl IdleDraft {
         // known, a reading may be what is missing, and the candidate stays due as before). The
         // set stays a closed list: the run-slot, device-group and chain waits end with another run
         // and stay due, and so do the fact refresh's waits for a reading (IDLE-1).
+        // #455 RR3e fix round 1 (0.12.104; register §1.560, ruling 2): but not those of a decision
+        // held as not positive (`policy_benefit_nonpositive` among its reasons) whose last reason is
+        // one of them (`fact_refresh_pending`, `_exhausted`, `_unresolved`): it asks for a pool a
+        // run left unread while it is held, and is held as one that ends in
+        // `policy_benefit_nonpositive` is.
         let benefit_held = decision.reasons.last().is_some_and(|reason| {
             reason.outcome.is(PolicyCode::BenefitUnknown)
                 || reason.outcome.is(PolicyCode::PolicyBenefitNonpositive)
@@ -302,6 +307,13 @@ impl IdleDraft {
                 || reason.outcome.is(PolicyCode::SelectionInputUnknown)
                 || (reason.outcome.is(PolicyCode::ResourceReserveInsufficient)
                     && reason.outcome.value("amount_after").is_some())
+                || ((reason.outcome.is(PolicyCode::FactRefreshPending)
+                    || reason.outcome.is(PolicyCode::FactRefreshExhausted)
+                    || reason.outcome.is(PolicyCode::FactRefreshUnresolved))
+                    && decision
+                        .reasons
+                        .iter()
+                        .any(|given| given.outcome.is(PolicyCode::PolicyBenefitNonpositive)))
         });
         // #503 WAKE (register §1.549, ruling 2): a consumer an asleep instance holds below its
         // pool's trigger line (`instance_asleep_below_trigger_line`) is not due, and its wake is

@@ -5193,3 +5193,21 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_455_sl3::sl3_h2_an_instance_that_can_sleep_is_not_woken_for_a_pressed_spender",
 ]
 incident = ["#455 SL3"]
+
+# #455 RR3e (0.12.104; register §1.560; brief rd-1123/brief-455-rr3e.md and the coordinator's ruling of 11-29 on the binding, form (b); contracts/scheduling/README.md, "The list's reader"), the host's half of ruling 2: a list a scheduled run published is bound to the run's task beside the reading the evaluation is given, from the host's note in memory made when the run published it, no clock read. catalog-a's task due while a pool read from rows of a list holds 1000: the list a direct run published has no reader; the list the task's scheduled run publishes before its settlement is bound to the task and stays bound once it is settled; a list a direct run publishes afterwards has none (h1). After a start on the same state root the list the scheduled run published has no reader, its reading computed as before (h2).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_455_rr3e::rr3e_h1_a_list_a_scheduled_run_publishes_is_bound_to_its_task",
+    "actingcommand-runtime-host::lib::tests::gate_455_rr3e::rr3e_h2_after_a_start_the_list_has_no_reader_until_a_scheduled_run_publishes_it_again",
+]
+incident = ["#455 RR3e"]
+
+# #455 RR3e fix round 1 (0.12.104; register §1.560; the coordinator's rulings 2 and 5 of 11-29 on review-1947, brief rd-1123/brief-455-rr3e-fix1.md), no clock read. Beside #503 WAKE's h3 set: a decision with policy_benefit_nonpositive among its reasons whose last reason is fact_refresh_pending, fact_refresh_exhausted or fact_refresh_unresolved plans as one that ends in policy_benefit_nonpositive, on an instance that can sleep (not due, no wake) and on any other; the same last reason alone stays due (h3, in gate_503_wake). A second publication by the scheduled run of a list observed before the one in force is refused (fact_observation_not_newer) and the list keeps the reader the run's first publication bound (h4).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_503_wake::rr3e_h3_a_wait_for_a_reading_after_a_not_positive_hold_is_held_as_that_hold",
+    "actingcommand-runtime-host::lib::tests::gate_455_rr3e::rr3e_h4_a_refused_list_publication_leaves_the_binding_noted_before_it",
+]
+incident = ["#455 RR3e"]
