@@ -1441,10 +1441,14 @@ impl HostShared {
             lock(&self.scheduler, IdleLocation::Action)?.queued_count(pending.instance_id) > 0;
         // IDLE-3 (#447): the latest plan read again, by the rule the step was decided by. #503
         // MEM-R: relief's stop is not held to the plan's gap, which it overrides; it is held to the
-        // runs the policy dispatched on the instance, as relief chose it.
-        let outdated = match pending.relief {
-            Some(_) => !self.relief_stands_on_key(pending)?,
-            None => !self.idle_step_stands(pending)?,
+        // runs the policy dispatched on the instance, as relief chose it, and (fix round 1, ruling
+        // 4) to the commit read once more here, whose reading its warning then carries.
+        let (outdated, relief) = match pending.relief {
+            Some(_) => {
+                let relief = self.relief_stands_on_key(pending)?;
+                (relief.is_none(), relief)
+            }
+            None => (!self.idle_step_stands(pending)?, None),
         };
         // IDLE-2: the planner asks only for a tier, never for `auto` itself.
         let no_tier = matches!(action, IdleAction::None | IdleAction::Auto(_));
@@ -1523,8 +1527,9 @@ impl HostShared {
             None => outcome,
         };
         self.record_idle(links, outcome)?;
-        // #503 MEM-R: relief's stop is told after the stop's own records.
-        match pending.relief {
+        // #503 MEM-R: relief's stop is told after the stop's own records, with the reading taken on
+        // its key (fix round 1, ruling 4).
+        match relief {
             Some(relief) => self.record_relief_stop(pending.instance_id, alias, relief),
             None => Ok(()),
         }
@@ -1765,15 +1770,44 @@ impl HostShared {
         ))
     }
 
-    /// #503 MEM-R (register §1.561): whether relief's stop still stands on its claim's key: the
-    /// scheduler's latest plan counts the end of every run the policy dispatched on the instance
-    /// (`PolicyHost::idle_runs_counted`; no plan, no evaluated cycle since the start, leaves it as
-    /// it was chosen, as [`crate::idle_action::stands_on_key`] does). A pause, a queued request
-    /// and a shutdown are read beside it as for every action.
-    fn relief_stands_on_key(&self, pending: &PendingIdleAction) -> RuntimeHostResult<bool> {
+    /// #503 MEM-R (register §1.561): whether relief's stop still stands on its claim's key, and
+    /// with what it is told: the scheduler's latest plan counts the end of every run the policy
+    /// dispatched on the instance (`PolicyHost::idle_runs_counted`; no plan, no evaluated cycle
+    /// since the start, leaves it as it was chosen, as [`crate::idle_action::stands_on_key`]
+    /// does); then (fix round 1, ruling 4) the host's commit, read once more with the gate's own
+    /// read (`read_commit`), is still below the line in effect now. The stop then goes on, told
+    /// with that reading, that line and the cause relief chose it for. At or above the line, with
+    /// relief off by now, or when the read fails (a guard that cannot see stops nothing), it does
+    /// not stand: the caller abandons it as every action abandoned on its key, and nothing of
+    /// relief is told for it. A pause, a queued request and a shutdown are read beside it as for
+    /// every action.
+    fn relief_stands_on_key(
+        &self,
+        pending: &PendingIdleAction,
+    ) -> RuntimeHostResult<Option<super::emulator_relief::ReliefStop>> {
+        let Some(chosen) = pending.relief else {
+            return Ok(None);
+        };
         let alias = pending.instance_alias.as_str();
-        let policy = lock(self.policy()?, IdleLocation::Action)?;
-        Ok(policy.idle_plan(alias).is_none() || policy.idle_runs_counted(alias))
+        let counted = {
+            let policy = lock(self.policy()?, IdleLocation::Action)?;
+            policy.idle_plan(alias).is_none() || policy.idle_runs_counted(alias)
+        };
+        if !counted {
+            return Ok(None);
+        }
+        let Some(line_bytes) = self.emulator_start_gate_settings()?.relief_line_bytes() else {
+            return Ok(None);
+        };
+        Ok(self
+            .read_commit()
+            .ok()
+            .filter(|sample| sample.available_bytes < line_bytes)
+            .map(|sample| super::emulator_relief::ReliefStop {
+                sample,
+                line_bytes,
+                cause: chosen.cause,
+            }))
     }
 
     /// #503 MEM-R (register §1.561; `contracts/emulator-control.md`, "Relief below the start
@@ -1789,6 +1823,8 @@ impl HostShared {
     /// the start gate holds. `plans`, when given (tests), stand for the scheduler's latest plan of
     /// the instances they name, each counting the end of every run; otherwise they are read under
     /// the policy guard without waiting, and a busy policy leaves the choice to the next sample.
+    /// Fix round 1 (ruling 5): with no emulator of such an instance on, nothing is chosen and
+    /// nothing is told (`NoneOn`); `Unavailable` is for emulators on of which none may be stopped.
     /// Each lock is taken as the idle check takes it. A failure to queue the claim is this
     /// instance's (#419); only a failure the Runtime does not survive is the error.
     pub(super) fn relief_pick(
@@ -1817,8 +1853,10 @@ impl HostShared {
                 configured.push((instance_id, alias, config));
             }
         }
+        // Fix round 1 (ruling 5): with no emulator of an instance the idle check plans for on,
+        // there is nothing to stop and nothing to tell.
         if configured.is_empty() {
-            return Ok(ReliefPick::Unavailable);
+            return Ok(ReliefPick::NoneOn);
         }
         let blocked = self.entry_block_gates()?;
         let latest = match plans {

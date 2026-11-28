@@ -14,20 +14,26 @@
 //! judged where a test asks (`relieve_commit_for_test`, as at a sample of the performance monitor),
 //! with the plans the test gives. An entry block is set as a scheduled run's failure at its entry
 //! sets one (`block_entry_for_test`). Every wait returns as soon as what it waits for has happened;
-//! `GATE_WAIT` only bounds a broken run. No clock is read in this file.
+//! `GATE_WAIT` only bounds a broken run, and a wait for report lines that runs out names the lines
+//! it saw. No clock is read in this file.
+//!
+//! Fix round 1 (rd-1123/brief-503-memr-fix1.md): relief's stop reads the commit once more on its
+//! claim's key (ruling 4), so a seam may script its reads in order (`commit_scripted`); with no
+//! emulator on nothing is told (ruling 5); the planner's shared conditions (ruling 3).
 
+use super::emulator_controller::stopped_state;
 use super::gate_369_s6c::{GATE_WAIT, connectivity, instance_scope, pause, resume, send};
 use super::gate_idle1p::{emulator_starts, stops, x_state};
 use super::instance_workers::wait_until;
 use super::*;
 use crate::codes::HostCode;
 use crate::host::{CommitReadForTest, CommitSampleForTest};
-use crate::idle_action::{IdleEnd, IdlePlan, IdlePlanner, IdleView};
+use crate::idle_action::{IdleEnd, IdlePlan, IdlePlanner, IdleStep, IdleView};
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
     ConfigSettingChange, InstanceStuckRecovery, RuntimeConfigManifest, RuntimePayload,
 };
-use actingcommand_host_metrics::{CommitSample, NetworkConnectivity};
+use actingcommand_host_metrics::{CommitSample, HostMetricsCode, NetworkConnectivity};
 use actingcommand_runtime_config::emulator_control::{RELIEF_COMMIT_BYTES, RELIEF_CONFIRM_MS};
 use actingcommand_runtime_config::{
     AutoGaps, DefaultsFile, IdleAction, IdleConfig, annotate_settable, mechanism_rows,
@@ -61,7 +67,8 @@ const RELIEF_CODES: [HostCode; 3] = [
     HostCode::EmulatorReliefEnded,
 ];
 
-/// The commit seam: every read answers `available` of `LIMIT`, and is counted in `reads`.
+/// The commit seam: every read answers `available` of `LIMIT` (once a script, if any, is spent),
+/// and is counted in `reads`.
 struct Commit {
     available: Arc<AtomicU64>,
     reads: Arc<AtomicUsize>,
@@ -69,15 +76,33 @@ struct Commit {
 }
 
 fn commit_at(bytes: u64) -> Commit {
-    let available = Arc::new(AtomicU64::new(bytes));
+    commit_scripted(Vec::new(), bytes)
+}
+
+/// Fix round 1: a seam whose first reads answer `script` in order (`Some` an available commit of
+/// `LIMIT`, `None` a failed read, `performance_memory_status_failed`), then `then` as
+/// `commit_at`'s. Relief's reads come one after another (a sample's read, then the read on the
+/// stop's key, then the next sample's once the test has seen the stop end), so the script follows
+/// them whatever thread takes each.
+fn commit_scripted(script: Vec<Option<u64>>, then: u64) -> Commit {
+    let available = Arc::new(AtomicU64::new(then));
     let reads = Arc::new(AtomicUsize::new(0));
+    let script = std::sync::Mutex::new(VecDeque::from(script));
     let (now, counted) = (Arc::clone(&available), Arc::clone(&reads));
     let seam: CommitSampleForTest = Arc::new(move || -> CommitReadForTest {
         counted.fetch_add(1, Ordering::AcqRel);
-        Ok(CommitSample {
-            limit_bytes: LIMIT,
-            available_bytes: now.load(Ordering::Acquire),
-        })
+        let scripted = script.lock().expect("commit script").pop_front();
+        match scripted {
+            Some(None) => Err(HostMetricsCode::PerformanceMemoryStatusFailed.code()),
+            Some(Some(bytes)) => Ok(CommitSample {
+                limit_bytes: LIMIT,
+                available_bytes: bytes,
+            }),
+            None => Ok(CommitSample {
+                limit_bytes: LIMIT,
+                available_bytes: now.load(Ordering::Acquire),
+            }),
+        }
     });
     Commit {
         available,
@@ -301,11 +326,27 @@ fn assert_stop_told(
     assert_eq!(outcome.value("relief_cause"), Some(&json!(cause)));
 }
 
-/// The report lines once `done` holds for them (none is taken).
-fn await_lines(host: &RuntimeHost, done: impl Fn(&[Outcome]) -> bool) -> Vec<Outcome> {
-    host.emulator_autostart_reports()
-        .await_lines_for_test(done, GATE_WAIT)
-        .expect("the awaited report lines")
+/// The report lines once `done` holds for them (none is taken). Fix round 1 (ruling 1): when they
+/// do not in time, the panic names the wait (`what`) and every line it saw, each by its code and
+/// its instance (`alias`), so that a red names its cause.
+fn await_lines(host: &RuntimeHost, what: &str, done: impl Fn(&[Outcome]) -> bool) -> Vec<Outcome> {
+    let reports = host.emulator_autostart_reports();
+    if let Some(lines) = reports.await_lines_for_test(done, GATE_WAIT) {
+        return lines;
+    }
+    let seen = reports
+        .await_lines_for_test(|_| true, GATE_WAIT)
+        .unwrap_or_default()
+        .iter()
+        .map(|line| {
+            format!(
+                "{}@{}",
+                line.code().as_str(),
+                line.value("alias").and_then(Value::as_str).unwrap_or("-")
+            )
+        })
+        .collect::<Vec<_>>();
+    panic!("{what}: not reported in time; the lines seen: {seen:?}");
 }
 
 fn of_alias(line: &Outcome, code: HostCode, alias: &str) -> bool {
@@ -445,6 +486,14 @@ fn memr_2_a_held_emulator_or_one_its_idle_plan_may_not_stop_is_never_stopped_una
 // stop_emulator). The commit back at 10 GiB, at and above the line but below the reserve, ends the
 // episode, told once with emulator_relief_ended, while the gate still holds B's start at its next
 // read; at the reserve B starts, with emulator_autostart_commit_ready.
+//
+// Fix round 1 (ruling 1): the first CI round's red was this test's second wait, for the started
+// line. A wake's claim is the watch's kind (`request_watch_autostart`, `watch`): once the gate lets
+// it go it reads the emulator's status once more just before its Start
+// (`watch_start_unneeded`), and the scripted controller answers a status read only from its script,
+// failing one with none left. The test gave none, so the claim ended there
+// (emulator_autostart_failed) after the gate's ready line, and no Start came. The stopped status is
+// now scripted before the wake, as the asleep gates script it for theirs.
 #[test]
 fn memr_3_the_stopped_instances_wake_waits_at_the_start_gate_until_the_reserve_the_end_told_once() {
     let root = TempDir::new().expect("tempdir");
@@ -461,10 +510,12 @@ fn memr_3_the_stopped_instances_wake_waits_at_the_start_gate_until_the_reserve_t
     assert_eq!(stops(&b_state), 1);
     assert_stop_told(&host, B, b, 4 * GIB, RELIEF, "idle");
 
-    // B's wake is due: its configured start waits at the gate.
+    // B's wake is due: its configured start waits at the gate. Its claim's one status read, just
+    // before its Start, finds the emulator stopped.
+    b_state.emulator.script_read(stopped_state());
     host.check_idle_instances_for_test(&plans(&[(B, due_plan(NOW + CONFIRM_MS))]))
         .expect("the idle check");
-    let lines = await_lines(&host, |lines| {
+    let lines = await_lines(&host, "the gate's short line of B's wake", |lines| {
         lines
             .iter()
             .any(|line| of_alias(line, HostCode::EmulatorAutostartCommitShort, B))
@@ -506,7 +557,7 @@ fn memr_3_the_stopped_instances_wake_waits_at_the_start_gate_until_the_reserve_t
     // At the reserve the start goes on.
     commit.available.store(RESERVE, Ordering::Release);
     clock.advance(GATE_READ_MS);
-    let lines = await_lines(&host, |lines| {
+    let lines = await_lines(&host, "B's start at the reserve", |lines| {
         lines
             .iter()
             .any(|line| of_alias(line, HostCode::EmulatorAutostartStarted, B))
@@ -764,6 +815,63 @@ fn memr_7_the_planner_lets_relief_stop_only_a_free_emulator_its_idle_plan_may_st
         );
     }
 
+    // Fix round 1 (ruling 3): the conditions relief shares with the idle check's own action
+    // (`settled`, one function for both). A check that found the instance in use leaves a plan
+    // made before it unread by both, and one made at or after it read.
+    assert_eq!(
+        planner.check(
+            "x",
+            &stop,
+            IdleView {
+                leased: true,
+                ..free
+            },
+            plan,
+            at
+        ),
+        None,
+        "in use: the check takes nothing"
+    );
+    assert!(
+        !planner.may_relieve("x", &stop, free, Some(idle_plan(at - 1)), at),
+        "a plan made before the check that found it in use"
+    );
+    assert!(
+        planner.may_relieve("x", &stop, free, Some(idle_plan(at)), at),
+        "a plan made at that check"
+    );
+    // A wake that started the instance's emulator and that no run answered withholds its stop
+    // from both: the idle check, under a gap that would not stop it anyway, takes nothing, and
+    // relief does not take it either.
+    assert!(planner.relieve("y", Some(at)));
+    planner.finished("y", IdleEnd::Done);
+    assert!(
+        matches!(
+            planner.check(
+                "y",
+                &stop,
+                IdleView {
+                    emulator_on: false,
+                    ..free
+                },
+                Some(due_plan(at)),
+                at
+            ),
+            Some(IdleStep::Wake { .. })
+        ),
+        "the due task wakes it"
+    );
+    planner.wake_started_emulator("y");
+    assert_eq!(
+        planner.check("y", &stop, free, Some(idle_plan(at + 1)), at + 1),
+        None,
+        "awake, the gap keeps it"
+    );
+    assert!(
+        !planner.may_relieve("y", &stop, free, Some(idle_plan(at + 1)), at + 1),
+        "the unanswered wake withholds relief's stop"
+    );
+
     assert!(planner.relieve("x", Some(at)));
     assert!(planner.acting("x"), "acting on its stop");
     assert!(
@@ -779,4 +887,98 @@ fn memr_7_the_planner_lets_relief_stop_only_a_free_emulator_its_idle_plan_may_st
         !planner.may_relieve("x", &stop, free, plan, at),
         "not while idle"
     );
+}
+
+// Fix round 1 (ruling 4): once relief's stop holds the instance's key, just before the stop, the
+// commit is read once more with the gate's read. Back at the line there (6 GiB), or with that read
+// failing, the stop is abandoned as an idle action abandoned on its key: nothing is stopped and
+// nothing of relief is told. The instance is free again, so relief, the samples still below the
+// line, stops it after another whole confirm time, told with the reading taken on that stop's key
+// (5 GiB), not the sample's (4 GiB). Each read follows the one before it: the stop's read on its
+// key comes after the sample that chose it, and the next sample's after the test saw that stop end.
+#[test]
+fn memr_8_relief_reads_the_commit_again_on_the_key_and_back_at_the_line_or_unread_stops_nothing() {
+    for (what, on_key) in [
+        ("back at the line", Some(RELIEF)),
+        ("the read failing", None),
+    ] {
+        let root = TempDir::new().expect("tempdir");
+        let a = instance_id();
+        let a_state = x_state();
+        let clock = Arc::new(ManualRuntimeClock::new(NOW, 0));
+        // Two samples, the first stop's read on its key; two samples, the second stop's.
+        let commit = commit_scripted(
+            vec![
+                Some(4 * GIB),
+                Some(4 * GIB),
+                on_key,
+                Some(4 * GIB),
+                Some(4 * GIB),
+                Some(5 * GIB),
+            ],
+            4 * GIB,
+        );
+        let host = relief_host(&root, &clock, &commit, &[(A, a, &a_state, STOP)], json!({}));
+        relieve(&host, &plans(&[(A, idle_plan(NOW))]));
+        clock.advance(CONFIRM_MS);
+        relieve(&host, &plans(&[(A, idle_plan(NOW + CONFIRM_MS))]));
+        assert_eq!(
+            host.await_idle_action_ends_for_test(1, GATE_WAIT),
+            Some(1),
+            "{what}: the stop's claim ended"
+        );
+        assert_eq!(reads(&commit), 3, "{what}: read once more on the key");
+        assert_eq!(stops(&a_state), 0, "{what}: nothing stopped");
+        assert_eq!(relief_count(&host), 0, "{what}: nothing told");
+
+        relieve(&host, &plans(&[(A, idle_plan(NOW + CONFIRM_MS))]));
+        clock.advance(CONFIRM_MS);
+        relieve(&host, &plans(&[(A, idle_plan(NOW + 2 * CONFIRM_MS))]));
+        assert_eq!(
+            host.await_idle_action_ends_for_test(2, GATE_WAIT),
+            Some(2),
+            "{what}: the second stop's claim ended"
+        );
+        assert_eq!(reads(&commit), 6, "{what}: the second stop read on its key");
+        assert_eq!(
+            stops(&a_state),
+            1,
+            "{what}: free again, stopped after another confirm time"
+        );
+        assert_stop_told(&host, A, a, 5 * GIB, RELIEF, "idle");
+        assert_eq!(relief_count(&host), 1, "{what}: that stop alone told");
+    }
+}
+
+// Fix round 1 (ruling 5): with no emulator on of an instance the idle check plans for (a person
+// stopped A's by hand), the commit below the line for two confirm times tells nothing:
+// emulator_relief_unavailable means that emulators are on and none can be stopped. The episode,
+// which told nothing, ends at a sample at or above the line without emulator_relief_ended.
+#[test]
+fn memr_9_with_no_emulator_on_nothing_is_told_and_the_episode_ends_without_a_word() {
+    let root = TempDir::new().expect("tempdir");
+    let a = instance_id();
+    let a_state = x_state();
+    let clock = Arc::new(ManualRuntimeClock::new(NOW, 0));
+    let commit = commit_at(4 * GIB);
+    let host = relief_host(&root, &clock, &commit, &[(A, a, &a_state, STOP)], json!({}));
+    // The stop a second after the start, as a person's comes.
+    clock.advance(1_000);
+    let at = NOW + 1_000;
+    super::gate_369_s6c::stop(&host, A, 6_901);
+    assert_eq!(stops(&a_state), 1, "A's emulator stopped by hand");
+
+    relieve(&host, &plans(&[(A, idle_plan(at))]));
+    clock.advance(CONFIRM_MS);
+    relieve(&host, &plans(&[(A, idle_plan(at + CONFIRM_MS))]));
+    clock.advance(CONFIRM_MS);
+    relieve(&host, &plans(&[(A, idle_plan(at + 2 * CONFIRM_MS))]));
+    assert_eq!(reads(&commit), 3, "relief judged every sample");
+    assert_eq!(stops(&a_state), 1, "nothing more stopped");
+    assert_eq!(relief_count(&host), 0, "nothing told below the line");
+
+    commit.available.store(10 * GIB, Ordering::Release);
+    relieve(&host, &plans(&[(A, idle_plan(at + 2 * CONFIRM_MS))]));
+    assert_eq!(reads(&commit), 4);
+    assert_eq!(relief_count(&host), 0, "the episode ends without a word");
 }

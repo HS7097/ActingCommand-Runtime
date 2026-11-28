@@ -20,13 +20,20 @@
 //!   is back at the reserve: stopped below the line, started at or above the reserve. While the
 //!   stop is under way, and after it, the confirm time starts again, so a second emulator is
 //!   stopped only if the commit is still below the line for another confirm time.
-//! - **Told.** Each stop is `emulator_stopped_commit_short` after the stop's own records; a
-//!   confirmed episode in which no emulator can be stopped is `emulator_relief_unavailable` once;
-//!   the end of an episode that told either is `emulator_relief_ended` once. Each is a
+//! - **Read again on the key** (fix round 1, ruling 4). Once the stop's claim holds the
+//!   instance's key, just before the stop, the commit is read once more with the same read: at or
+//!   above the line in effect, or when that read fails, the stop is abandoned as an idle action is
+//!   on its key and nothing of relief is told for it.
+//! - **Told.** Each stop is `emulator_stopped_commit_short` after the stop's own records, with the
+//!   reading taken on its key; a confirmed episode in which emulators are on and none can be
+//!   stopped is `emulator_relief_unavailable` once (fix round 1, ruling 5: with none on, nothing is
+//!   told); the end of an episode that told either is `emulator_relief_ended` once. Each is a
 //!   `runtime.failed` record (its severity the code's category) and the same report line, which
 //!   actingd writes as a daemon line, as the start gate's wait is told.
 //! - **Never.** A run, a dispatch, a recording, a lease, a person's or the Lab's hold, an emulator
-//!   the idle plan may not stop, the Runtime itself, any other program.
+//!   the idle plan may not stop, the Runtime itself, any other program. An emulator a person
+//!   started by hand is not exempt (fix round 1, ruling 2): relief follows the idle plan's own
+//!   rule, and a person keeps one on by pausing its instance.
 //!
 //! Memory only, kept with the start gate's (`AutostartTurn`). A test build judges relief only when
 //! a test asks (`RuntimeHost::relieve_commit_for_test`), on the Runtime's manual clock.
@@ -38,7 +45,9 @@ use actingcommand_contract::outcome::Outcome;
 use actingcommand_host_metrics::CommitSample;
 
 /// #503 MEM-R: what relief's stop carries to the idle action's claim: the sample it was decided
-/// on, the line in effect and why the instance was chosen.
+/// on, the line in effect and why the instance was chosen. Fix round 1 (ruling 4): on the claim's
+/// key the commit is read once more (`HostShared::relief_stands_on_key`), and the stop carried out
+/// is told with that reading and the line then in effect.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct ReliefStop {
     pub(super) sample: CommitSample,
@@ -51,7 +60,11 @@ pub(super) enum ReliefPick {
     /// The policy was busy, or the Runtime drains or stops: nothing chosen, the next sample asks
     /// again.
     Busy,
-    /// No emulator on may be stopped: each runs or is held, or its idle action may not stop it.
+    /// Fix round 1 (ruling 5): no emulator of an instance the idle check plans for is on: nothing
+    /// to stop and nothing told; the next sample asks again.
+    NoneOn,
+    /// Emulators of such instances are on and none may be stopped: each runs or is held, or its
+    /// idle action may not stop it.
     Unavailable,
     /// The stop of this instance's emulator was asked for (or its claim failed to queue, which
     /// was recorded as the instance's failure).
@@ -194,7 +207,7 @@ impl HostShared {
             return Ok(());
         }
         match self.relief_pick(sample, line_bytes, plans)? {
-            ReliefPick::Busy => Ok(()),
+            ReliefPick::Busy | ReliefPick::NoneOn => Ok(()),
             ReliefPick::Stopping(alias) => self.relief_memory(|memory| memory.stop_asked(alias)),
             ReliefPick::Unavailable => {
                 if !self.relief_memory(ReliefMemory::unavailable)? {
@@ -214,8 +227,9 @@ impl HostShared {
 
     /// #503 MEM-R: relief's stop of `alias`'s emulator was carried out (the idle action's claim,
     /// `carry_out_idle_action`, after its own records): `emulator_stopped_commit_short` under the
-    /// instance, with the sample it was decided on, the line in effect and why the instance was
-    /// chosen; the episode has told a person.
+    /// instance, with the reading taken on the claim's key just before the stop and the line then
+    /// in effect (fix round 1, ruling 4) and why the instance was chosen; the episode has told a
+    /// person.
     pub(super) fn record_relief_stop(
         &self,
         instance_id: InstanceId,

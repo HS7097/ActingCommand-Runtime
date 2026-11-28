@@ -1066,7 +1066,10 @@ emulator that runs nothing by the idle action's `stop_emulator`, and a second on
 confirm time still below the line. Relief needs the gate: with `start_commit_reserve_bytes` `0`
 relief is off whatever `relief_commit_bytes` says, and with both set the line in effect is the
 lesser of the two, so a line above the reserve acts at the reserve; without the gate an emulator
-relief stopped would be started again at once. Both keys are settable and read at every sample,
+relief stopped would be started again at once. A relief line closer to the reserve than one
+emulator's commit lets the gate's next start push the headroom below the line, so that another
+instance's idle emulator is then stopped; the defaults leave about ten gibibytes between them.
+Both keys are settable and read at every sample,
 so an instruction applies at the next sample without a restart; no per-instance form; no cross-key
 rule refuses a value (the lesser of the two is taken). The keys are `hidden` in the console's
 tiers, as the gate's: a person sets them with `actingctl config set`, MCP `ac_config_set` or the
