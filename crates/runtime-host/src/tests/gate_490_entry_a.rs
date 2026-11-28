@@ -174,6 +174,7 @@ use super::gate_480_pg2b::hold_next_rung_step;
 use super::instance_workers::{
     admit_ladder_run, all_events, ladder_end_code, ladder_finished, ladder_setup_with_package,
     ladder_setup_with_packages, phases, rung_outcomes, wait_for_ladder_end, wait_until,
+    wait_until_or,
 };
 use super::*;
 use crate::codes::HostCode;
@@ -3467,21 +3468,29 @@ fn finished_ladders(host: &RuntimeHost) -> Vec<RecoveryLadderOutcome> {
         .collect()
 }
 
-/// `count` ladders finished and nothing holds the policy instance's key any more.
+/// `count` ladders finished and nothing holds the policy instance's key any more. #71 FLK-20: a
+/// wait that gives up says where the instance's climbs stand ([`ladders_standing`]).
 fn wait_for_ladders_finished(host: &RuntimeHost, count: usize) {
-    wait_until("the ladders' ends and their releases", || {
-        finished_ladders(host).len() >= count
-            && host
-                .instance_claims_for_test(POLICY_INSTANCE_ALIAS)
-                .expect("instance claims")
-                .0
-                .is_none()
-    });
+    wait_until_or(
+        "the ladders' ends and their releases",
+        || ladders_ended(host, count),
+        || ladders_standing(host, count, None),
+    );
+}
+
+/// `count` ladders finished and nothing holds the policy instance's key.
+fn ladders_ended(host: &RuntimeHost, count: usize) -> bool {
+    finished_ladders(host).len() >= count
+        && host
+            .instance_claims_for_test(POLICY_INSTANCE_ALIAS)
+            .expect("instance claims")
+            .0
+            .is_none()
 }
 
 /// Fix round 7 (M4): how far the manual clock moves at each look of
-/// [`wait_for_ladders_finished_moving`]: a second, fifty seconds of the Runtime's clock for each
-/// second of the test's twenty-millisecond looks.
+/// [`wait_for_ladders_finished_moving`] that finds the climb in its readiness wait: a second,
+/// fifty seconds of the Runtime's clock for each second of the test's twenty-millisecond looks.
 const CLIMB_CLOCK_STEP_MS: u64 = 1_000;
 
 /// Fix round 7 (M4; CI on fix round 6's head): [`wait_for_ladders_finished`] while the manual
@@ -3493,18 +3502,196 @@ const CLIMB_CLOCK_STEP_MS: u64 = 1_000;
 /// nothing moves that clock while the ladder sleeps (the kernel's waits move it, the ladder's
 /// sleeps do not), so once an attempt does not pass at once the rung can never end. Called once
 /// the rung's Start ran: the rungs before it renew their keys to bounds the moving clock could
-/// outrun.
+/// outrun. #71 FLK-20 (CI: this wait ran out once, no fatal error latched): the clock moves only
+/// while the `count`-th climb is in that wait ([`awaits_readiness`]), which is why it moves, not
+/// at every look. Before, it went on moving fifty times as fast as real time through the rest of
+/// the climb, whose startup package then ran on the key with its deadline and its lease 60 s of
+/// the Runtime clock ahead, a little over a second of real time at that pace, so the climb's end
+/// raced a slow runner's real work. After that wait the climb runs on the clock its kernel's own
+/// waits move, as the stretch's first two climbs run to their ends. A wait that gives up says
+/// where the climbs stand ([`ladders_standing`]).
 fn wait_for_ladders_finished_moving(host: &RuntimeHost, clock: &ManualRuntimeClock, count: usize) {
-    wait_until("the ladders' ends, the clock moving", || {
-        assert_runtime_alive(host);
-        clock.advance(CLIMB_CLOCK_STEP_MS);
-        finished_ladders(host).len() >= count
-            && host
-                .instance_claims_for_test(POLICY_INSTANCE_ALIAS)
-                .expect("instance claims")
-                .0
-                .is_none()
-    });
+    wait_until_or(
+        "the ladders' ends, the clock moving while the climb awaits readiness",
+        || {
+            assert_runtime_alive(host);
+            if awaits_readiness(host, count) {
+                clock.advance(CLIMB_CLOCK_STEP_MS);
+            }
+            ladders_ended(host, count)
+        },
+        || ladders_standing(host, count, Some(clock)),
+    );
+}
+
+/// #71 FLK-20: whether the `count`-th climb is in its emulator rung between the Start and the end
+/// of the readiness wait (asked once that Start ran): it has started, and neither its
+/// `recovery_environment_ready`, nor its emulator rung's `recovery_rung_finished`, nor its
+/// `recovery_ladder_finished` is recorded. That wait is the one step of the climb after its Start
+/// that reads the Runtime clock while it sleeps in real time.
+fn awaits_readiness(host: &RuntimeHost, count: usize) -> bool {
+    let events = all_events(host);
+    let mut started = 0_usize;
+    let mut waiting = false;
+    for (_, phase) in phases(&events) {
+        match phase {
+            RuntimeLifecyclePhase::RecoveryLadderStarted { .. } => {
+                started += 1;
+                waiting = started == count;
+            }
+            RuntimeLifecyclePhase::RecoveryEnvironmentReady { .. }
+            | RuntimeLifecyclePhase::RecoveryLadderFinished { .. }
+            | RuntimeLifecyclePhase::RecoveryRungFinished {
+                rung: RecoveryRung::EmulatorRestart,
+                ..
+            } => waiting = false,
+            _ => {}
+        }
+    }
+    waiting
+}
+
+/// #71 FLK-20: how many of the ledger's last records [`ladders_standing`] names.
+const STANDING_RECORDS: usize = 16;
+
+/// #71 FLK-20: one climb of the policy instance as [`ladders_standing`] reads it from the ledger.
+struct ClimbStanding {
+    plan: Vec<RecoveryRungPlan>,
+    finished: Vec<RecoveryRung>,
+    records: Vec<String>,
+    ended: bool,
+}
+
+/// #71 FLK-20: where the policy instance's climbs stand, for a wait for `count` of them that gives
+/// up: the instance's key (the holder's kind, the kinds queued behind it), its stretch, the Runtime
+/// clock when it is the manual one and the fatal error latched; then each climb in ledger order,
+/// with the rung it is at (the first pending rung of its plan it has not finished) or its end, and
+/// every lifecycle record since its start ([`lifecycle_words`]); then the ledger's last records.
+fn ladders_standing(
+    host: &RuntimeHost,
+    count: usize,
+    clock: Option<&ManualRuntimeClock>,
+) -> String {
+    let events = all_events(host);
+    let mut climbs: Vec<ClimbStanding> = Vec::new();
+    for (_, phase) in phases(&events) {
+        if let RuntimeLifecyclePhase::RecoveryLadderStarted { rungs, .. } = &phase {
+            climbs.push(ClimbStanding {
+                plan: rungs.clone(),
+                finished: Vec::new(),
+                records: Vec::new(),
+                ended: false,
+            });
+            continue;
+        }
+        let Some(climb) = climbs.last_mut().filter(|climb| !climb.ended) else {
+            continue;
+        };
+        match &phase {
+            RuntimeLifecyclePhase::RecoveryRungFinished { rung, .. } => climb.finished.push(*rung),
+            RuntimeLifecyclePhase::RecoveryLadderFinished { .. } => climb.ended = true,
+            _ => {}
+        }
+        climb.records.push(lifecycle_words(&phase));
+    }
+    let described = climbs
+        .iter()
+        .enumerate()
+        .map(|(index, climb)| {
+            let at = if climb.ended {
+                "ended".to_owned()
+            } else {
+                climb
+                    .plan
+                    .iter()
+                    .find(|plan| {
+                        plan.state == RecoveryRungState::Pending
+                            && !climb.finished.contains(&plan.rung)
+                    })
+                    .map_or_else(
+                        || "past its last rung".to_owned(),
+                        |plan| format!("at {:?}", plan.rung),
+                    )
+            };
+            format!(
+                "climb {} ({at}; plan {:?}): {}",
+                index + 1,
+                climb
+                    .plan
+                    .iter()
+                    .map(|plan| (plan.rung, plan.state))
+                    .collect::<Vec<_>>(),
+                climb.records.join(", ")
+            )
+        })
+        .collect::<Vec<_>>();
+    let last = events[events.len().saturating_sub(STANDING_RECORDS)..]
+        .iter()
+        .map(|event| match event.payload() {
+            EventPayload::Runtime(RuntimePayload::LifecycleObserved(value)) => {
+                lifecycle_words(&value.phase())
+            }
+            _ => format!("{:?}", event.event_type()),
+        })
+        .collect::<Vec<_>>();
+    let clock_reading = clock.map_or_else(
+        || "the system clock".to_owned(),
+        |manual| {
+            format!(
+                "the manual clock at {} ms after {} readings",
+                manual.monotonic_ms(),
+                manual.samples()
+            )
+        },
+    );
+    format!(
+        "instance {POLICY_INSTANCE_ALIAS}: its key (holder, queued) {:?}; its stretch {:?}; {} \
+         climbs started, {} ended, {count} awaited; {clock_reading}; fatal {:?}; {}; the last \
+         records: {}",
+        host.instance_claims_for_test(POLICY_INSTANCE_ALIAS),
+        host.entry_climbs_for_test(POLICY_INSTANCE_ALIAS),
+        climbs.len(),
+        climbs.iter().filter(|climb| climb.ended).count(),
+        host.fatal_error(),
+        described.join("; "),
+        last.join(", "),
+    )
+}
+
+/// #71 FLK-20: a lifecycle record in a few words: its kind, and the rung, its result and the code
+/// of its outcome where the record carries them.
+fn lifecycle_words(phase: &RuntimeLifecyclePhase) -> String {
+    let kind = serde_json::to_value(phase)
+        .ok()
+        .and_then(|value| value["kind"].as_str().map(str::to_owned))
+        .unwrap_or_else(|| "unnamed".to_owned());
+    let code = |outcome: Option<&Outcome>| {
+        outcome.map_or_else(
+            || "none".to_owned(),
+            |outcome| outcome.code().as_str().to_owned(),
+        )
+    };
+    match phase {
+        RuntimeLifecyclePhase::RecoveryRungFinished {
+            rung,
+            rung_result,
+            outcome,
+            ..
+        } => format!("{kind} {rung:?} {rung_result:?} {}", code(outcome.as_ref())),
+        RuntimeLifecyclePhase::RecoveryLadderFinished {
+            ladder_result,
+            rungs_tried,
+            outcome,
+            ..
+        } => format!(
+            "{kind} {ladder_result:?} after {rungs_tried} rungs {}",
+            code(outcome.as_ref())
+        ),
+        RuntimeLifecyclePhase::InstancePreparationFinished { outcome, .. } => {
+            format!("{kind} {}", code(outcome.as_ref()))
+        }
+        _ => kind,
+    }
 }
 
 /// Fix round 8 (M4, whose third climb's stop was not found): the Runtime latched no fatal error;
@@ -4590,6 +4777,9 @@ fn emulator_actions(state: &FakeState) -> Vec<actingcommand_contract::EmulatorIn
 /// readiness wait reads the Runtime clock while it sleeps in real time. Fix round 8 (ruling 3):
 /// where the third climb stopped was not found (register §1.494, "Fix round 8", item 3); both
 /// waits of the third climb now fail at once, with the Runtime's fatal error, if one is latched.
+/// #71 FLK-20 (CI: the third climb's end ran out once, nothing latched): the manual clock moves
+/// only while the third climb is in its readiness wait, and every wait of the third climb that
+/// gives up says where each climb stands ([`ladders_standing`]).
 #[test]
 fn entry_m4_the_emulator_is_restarted_once_in_a_stretch_and_again_in_the_next() {
     use actingcommand_contract::EmulatorInstanceAction::{Start, Stop};
@@ -4723,9 +4913,12 @@ fn entry_m4_the_emulator_is_restarted_once_in_a_stretch_and_again_in_the_next() 
     );
     replay.fail_at_entry_of(&third);
     assert_settled_at_entry(&replay.execution_of(third.decision_id()));
-    wait_until("the new stretch's first climb", || {
-        started_plans(&replay.host).len() == 3
-    });
+    // #71 FLK-20: each wait of the third climb that gives up says where the climbs stand.
+    wait_until_or(
+        "the new stretch's first climb",
+        || started_plans(&replay.host).len() == 3,
+        || ladders_standing(&replay.host, 3, Some(replay.manual_clock())),
+    );
     let plans = started_plans(&replay.host);
     let (trigger, plan) = &plans[2];
     assert_eq!(trigger.run_id, Some(third.run_id()));
@@ -4742,10 +4935,14 @@ fn entry_m4_the_emulator_is_restarted_once_in_a_stretch_and_again_in_the_next() 
     // Fix round 7 (CI on fix round 6's head: the two earlier climbs ended within seconds, the
     // clock's two moves printed, and this climb's wait ran out its 120 seconds): the rung's
     // second Stop and Start, then its end while the clock moves.
-    wait_until("the new stretch's emulator restart", || {
-        assert_runtime_alive(&replay.host);
-        emulator_actions(&replay.state) == [Stop, Start, Stop, Start]
-    });
+    wait_until_or(
+        "the new stretch's emulator restart",
+        || {
+            assert_runtime_alive(&replay.host);
+            emulator_actions(&replay.state) == [Stop, Start, Stop, Start]
+        },
+        || ladders_standing(&replay.host, 3, Some(replay.manual_clock())),
+    );
     wait_for_ladders_finished_moving(&replay.host, replay.manual_clock(), 3);
     assert_eq!(emulator_actions(&replay.state), [Stop, Start, Stop, Start]);
     replay.close();
