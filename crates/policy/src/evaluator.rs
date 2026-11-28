@@ -2130,6 +2130,7 @@ pub(crate) fn evaluate_with_given_readings(
         &InstancePoolLines::default(),
         left_out,
         &DeviceGroups::default(),
+        &mut crate::EvaluatedNeeds::default(),
         |_| Ok(CandidateEligibility::Eligible),
     )
 }
@@ -2214,6 +2215,7 @@ pub fn evaluate_with_immediate_retries<E: From<PolicyEvaluationError>>(
         &InstancePoolLines::default(),
         &LeftOutFacts::default(),
         &DeviceGroups::default(),
+        &mut crate::EvaluatedNeeds::default(),
         eligibility,
     )
 }
@@ -2253,6 +2255,7 @@ pub fn evaluate_with_fact_refresh<E: From<PolicyEvaluationError>>(
         &InstancePoolLines::default(),
         &LeftOutFacts::default(),
         &DeviceGroups::default(),
+        &mut crate::EvaluatedNeeds::default(),
         eligibility,
     )
 }
@@ -2298,6 +2301,7 @@ pub fn evaluate_with_remedies<E: From<PolicyEvaluationError>>(
         &InstancePoolLines::default(),
         &LeftOutFacts::default(),
         &DeviceGroups::default(),
+        &mut crate::EvaluatedNeeds::default(),
         eligibility,
     )
 }
@@ -2700,11 +2704,65 @@ pub fn evaluate_with_device_groups<E: From<PolicyEvaluationError>>(
     instance_lines: &InstancePoolLines,
     left_out: &LeftOutFacts,
     device_groups: &DeviceGroups,
-    mut entry_holds: impl FnMut(&TaskSpec, &str, &str) -> Result<bool, E>,
+    entry_holds: impl FnMut(&TaskSpec, &str, &str) -> Result<bool, E>,
     eligibility: impl FnMut(&DispatchIntent) -> Result<CandidateEligibility, E>,
 ) -> Result<PolicyEvaluation, E> {
+    evaluate_with_goal_needs(
+        catalog,
+        facts,
+        resources,
+        time,
+        seed,
+        immediate_retries,
+        fact_refresh,
+        remedies,
+        chain_handover,
+        run_slots,
+        owed_reruns,
+        instance_holds,
+        no_progress,
+        capped,
+        instance_lines,
+        left_out,
+        device_groups,
+        entry_holds,
+        eligibility,
+    )
+    .map(|(evaluation, _)| evaluation)
+}
+
+/// #455 RR4b-2 (register §1.562; `contracts/runtime-interface.md`, "The goal page's needs and
+/// lines"): `evaluate_with_device_groups` with what it gave of the needs of the instances' stored
+/// records ([`crate::EvaluatedNeeds`]): for each instance whose set it stacked, the set and the
+/// numbers of each goal's `goal_records_need` with the tasks whose term carried it, as the
+/// resolution of the instance's goals computed them for its decisions. The evaluation is the one
+/// `evaluate_with_device_groups` gives, byte for byte; nothing more is computed for what is handed
+/// out, which the host keeps for the goal page's parts `needs` and `items`.
+#[allow(clippy::too_many_arguments)]
+pub fn evaluate_with_goal_needs<E: From<PolicyEvaluationError>>(
+    catalog: &CompiledCatalog,
+    facts: &EvaluationFacts,
+    resources: &EvaluationResources,
+    time: EvaluationTime,
+    seed: u64,
+    immediate_retries: &BTreeSet<(String, String)>,
+    fact_refresh: &FactRefreshInputs,
+    remedies: &RemedyPlan,
+    chain_handover: &ChainHandoverInputs,
+    run_slots: &RunSlots,
+    owed_reruns: &OwedReruns,
+    instance_holds: &InstanceHolds,
+    no_progress: &NoProgressGuards,
+    capped: &mut CappedMemory,
+    instance_lines: &InstancePoolLines,
+    left_out: &LeftOutFacts,
+    device_groups: &DeviceGroups,
+    mut entry_holds: impl FnMut(&TaskSpec, &str, &str) -> Result<bool, E>,
+    eligibility: impl FnMut(&DispatchIntent) -> Result<CandidateEligibility, E>,
+) -> Result<(PolicyEvaluation, crate::EvaluatedNeeds), E> {
     let entry_holds: &mut ChainEntryHolds<'_, E> = &mut entry_holds;
-    evaluate_scheduling(
+    let mut taken = crate::EvaluatedNeeds::default();
+    let evaluation = evaluate_scheduling(
         catalog,
         facts,
         resources,
@@ -2722,8 +2780,10 @@ pub fn evaluate_with_device_groups<E: From<PolicyEvaluationError>>(
         instance_lines,
         left_out,
         device_groups,
+        &mut taken,
         eligibility,
-    )
+    )?;
+    Ok((evaluation, taken))
 }
 
 /// #455 RR3e ruling 2 (register §1.560; `contracts/scheduling/README.md`, "The list's reader"):
@@ -2745,7 +2805,9 @@ enum Round {
 /// Fix round 1 (rulings 3 and 6): the round is judged again only for a reader the override can
 /// change the dispatch of (one whose trigger is undecided or false, and that its own cooldown does
 /// not hold); and the no-progress guards' released pairs are restored with the capped episodes,
-/// so nothing of the first judgement is seen after the second.
+/// so nothing of the first judgement is seen after the second. #455 RR4b-2 (register §1.562):
+/// `taken` holds what the judgement that is the evaluation gave of the needs (the second one's,
+/// when the round is judged again).
 #[allow(clippy::too_many_arguments)]
 fn evaluate_scheduling<E: From<PolicyEvaluationError>>(
     catalog: &CompiledCatalog,
@@ -2765,6 +2827,7 @@ fn evaluate_scheduling<E: From<PolicyEvaluationError>>(
     instance_lines: &InstancePoolLines,
     left_out: &LeftOutFacts,
     device_groups: &DeviceGroups,
+    taken: &mut crate::EvaluatedNeeds,
     mut eligibility: impl FnMut(&DispatchIntent) -> Result<CandidateEligibility, E>,
 ) -> Result<PolicyEvaluation, E> {
     let probing = left_out.pool_readings().has_readers();
@@ -2791,6 +2854,7 @@ fn evaluate_scheduling<E: From<PolicyEvaluationError>>(
         device_groups,
         &OwedListReadings::default(),
         probing,
+        taken,
         &mut eligibility,
     )?;
     let owed = match first {
@@ -2802,6 +2866,8 @@ fn evaluate_scheduling<E: From<PolicyEvaluationError>>(
         *capped = kept_capped;
         no_progress.restore_released(kept_released);
     }
+    // #455 RR4b-2: nothing of the first judgement is handed out either.
+    *taken = crate::EvaluatedNeeds::default();
     match evaluate_round(
         catalog,
         facts,
@@ -2822,6 +2888,7 @@ fn evaluate_scheduling<E: From<PolicyEvaluationError>>(
         device_groups,
         &owed,
         false,
+        taken,
         eligibility,
     )? {
         Round::Evaluated(evaluation) => Ok(evaluation),
@@ -2857,6 +2924,7 @@ fn evaluate_round<E: From<PolicyEvaluationError>>(
     device_groups: &DeviceGroups,
     owed_readings: &OwedListReadings,
     probing: bool,
+    taken: &mut crate::EvaluatedNeeds,
     mut eligibility: impl FnMut(&DispatchIntent) -> Result<CandidateEligibility, E>,
 ) -> Result<Round, E> {
     validate_inputs(catalog, facts, resources, time)?;
@@ -3392,6 +3460,7 @@ fn evaluate_round<E: From<PolicyEvaluationError>>(
         refresh_inputs.is_some(),
         &mut *capped,
         &mut list_waits,
+        taken,
     )?;
     affected.extend(scored_affected);
     // Workflow #411 B15 R2: a remedy request or retry ranks among the promoted candidates.
@@ -5614,6 +5683,10 @@ impl LeftOutWhy {
 /// holds waits for (a reading its unknown net benefit needs, or one of those pools); fix round 1
 /// (ruling 4): so do the pools' lines and the reserve gate for a list whose pool the runs left
 /// unread.
+///
+/// #455 RR4b-2 (register §1.562): `taken` is given, for each instance whose needs were stacked,
+/// its set and what its goals' resolution gave each `goal_records_need` (its numbers and the tasks
+/// whose term carried it), as resolved here for the candidates; nothing more is computed for it.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn apply_priority_selection(
     catalog: &CompiledCatalog,
@@ -5625,6 +5698,7 @@ fn apply_priority_selection(
     refreshing: bool,
     memory: &mut CappedMemory,
     waits: &mut ListWaits,
+    taken: &mut crate::EvaluatedNeeds,
 ) -> PolicyEvaluationResult<(
     Vec<PlacementCandidate>,
     Vec<AffectedCandidate>,
@@ -5715,6 +5789,25 @@ fn apply_priority_selection(
         )
         .map_err(PolicyEvaluationError::invalid)?;
         instance_targets.insert(instance_id.as_str(), resolved);
+    }
+    // #455 RR4b-2 (register §1.562): what each instance's stacked needs gave, handed out as the
+    // resolution above computed it.
+    for (instance_id, target_policy) in target_policies {
+        let Some(stacked) = target_policy.needs.as_deref() else {
+            continue;
+        };
+        let goals = instance_targets
+            .get(instance_id.as_str())
+            .map(crate::resource_targets::InstanceTargets::taken_needs)
+            .unwrap_or_default()
+            .to_vec();
+        taken.give(
+            instance_id,
+            crate::InstanceNeedsTaken {
+                set: stacked.needs.clone(),
+                goals,
+            },
+        );
     }
     // Workflow #455 G-R2s round 2 (register §1.369; `contracts/resource-targets.md`, "A game
     // whose root cannot be composed"): every candidate of an instance whose game's root the

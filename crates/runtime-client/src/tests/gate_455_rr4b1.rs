@@ -96,6 +96,8 @@ fn page(instance_alias: &str) -> GoalPageView {
         rows_total: 3,
         cut: Some(actingcommand_contract::GoalPageCut::Count),
         next: Some(cursor(2)),
+        evaluated_at_unix_ms: None,
+        kept_state: None,
     }
 }
 
@@ -107,6 +109,7 @@ fn cursor(after: u32) -> GoalPageCursor {
         entries_sha256: format!("sha256:{}", "b".repeat(64)),
         part_sha256: options().digest(),
         after,
+        set_sha256: None,
     }
 }
 

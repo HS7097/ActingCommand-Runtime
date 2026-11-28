@@ -22292,6 +22292,27 @@
       "common_causes": "Between two pages a new bundle was placed, another catalog activated or the procedure manifest changed, until the next evaluation reads the bound packages again; or the Runtime started again, until its first check of the game root.",
       "handling": "Keep what was kept under the tables' sha256, and read the part again from its first page (no cursor) once a first page or GoalView says the declaration is in memory: for not_checked_yet after the Runtime's next check; for root_failing once the game root is repaired; for no_schedule once the game root holds schedule.json."
     },
+    "goal_page_view_set_replaced": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "current_version": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.105",
+      "description": "Workflow #455 RR4b-2 with RR4b-L (contracts/runtime-interface.md, \"The goal page's needs and lines\"; runtime-client 16): the cursor of a GoalPageView of the part needs, items or lines was cut from rows that have been replaced since that page: for needs and items, the set of the application's records the latest evaluation kept has another identity than the cursor's set_sha256, or there is none any more (a restart, or the records cleared); for lines, the stored targets that are lines (their ids, pools, entries and amounts) changed. The pages would mix two sets, so none is answered. A later evaluation that keeps a set of the same identity is not this: its page is answered, with its own evaluated_at_unix_ms and lifted tasks. current_version is the goal page's version now. Result: Denied, nothing is answered and nothing is recorded.",
+      "common_causes": "An evaluation between two pages of needs or items that computed another set (a records edit, a new reading of a progress list or of a holding, a new tables file); a start between two pages; an EditGoal of a line between two pages of lines.",
+      "handling": "Read the part again from its first page (no cursor)."
+    },
     "goal_value_package_unreadable": {
       "category": "warning",
       "ladder_class": "none",

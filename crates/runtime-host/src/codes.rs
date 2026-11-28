@@ -3790,6 +3790,13 @@ actingcommand_contract::outcome_codes! {
         /// nothing answered: keep what was kept under the tables' sha256 and read the part again
         /// from its first page once a first page says the declaration is in memory.
         DeclarationAbsent => "goal_page_view_declaration_absent": error / none,
+        /// Error (since 0.12.105, Workflow #455 RR4b-2). The cursor of a `GoalPageView` of the
+        /// part `needs`, `items` or `lines` was cut from rows that were replaced since: the set
+        /// the last evaluation kept of the instance's records has another identity, or none
+        /// (`needs`, `items`), or the stored lines changed (`lines`) (`current_version` the goal
+        /// page's version now). A later evaluation that keeps a set of the same identity is not
+        /// this. Denied, nothing answered: read the part again from its first page.
+        SetReplaced => "goal_page_view_set_replaced": error / none,
     }
 }
 

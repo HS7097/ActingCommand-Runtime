@@ -1347,7 +1347,17 @@ in one place of the policy crate (`line_pool`), and nowhere copied.
 - **Shown as a goal is shown.** `ResourceTargetView`'s `active` lists it as stored, with its
   condition, and the goal page lists the entry with its `{at_least}`, who set it, the pool's
   reading and the gap, how far the holding is below the line, by the code that shows any resource
-  entry. No wire member is new.
+  entry. No wire member of `GoalView` is new.
+- **The mark** (#455 RR4b-L, since 0.12.105; register §1.562; `runtime-client` 16). What tells a
+  line from a stock goal on the page is the part `lines` of `GoalPageView`
+  ([runtime-interface.md](runtime-interface.md), "The goal page's needs and lines"): one row
+  `{target_id, pool, entry?, at_least}` for each stored target whose pool, as the record's instance
+  resolves it in the catalogue in force, writes `spend_line`, read through the policy crate's one
+  public reading of the check (`line_pool_of`, around `line_pool`), which the evaluation's walk
+  leaves lines out by too; `entry` the `resource` entry of `goals.json` that shows it. Every other
+  stored target is a stock goal, whose gap is what is still to produce. The mark says nothing of
+  whether the line is in effect, of the amount the benefit gate read or of the spenders it pressed
+  (known only inside the gate's judgement of each candidate; a later slice's).
 - **A target with its own terms stored before.** The builds of 0.12.97 to 0.12.100 took a target
   with its own `scale` and `importance_milli` on such a pool, which then weighed its producers. A
   stored record is never checked again, so this build loads such a record as it is, reads that

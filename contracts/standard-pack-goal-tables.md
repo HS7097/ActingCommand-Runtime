@@ -470,7 +470,13 @@ Every reader calls the two functions above; none has a copy.
   both call over the same inputs; a key's row is found by an index of its list built once per read.
   A position is said by `say_goal_position` only, in every language its segment writes; what the
   file names nothing has no name there. The read changes nothing the computation gives: its sets
-  and their identities are byte for byte those of before.
+  and their identities are byte for byte those of before. Workflow #455 RR4b-2 (since 0.12.105;
+  `runtime-client` 16; "The goal page's needs and lines" there): its part `needs` answers the last
+  evaluation's set itself ("The set", "What the run says"), each pool with the numbers its goal's
+  `goal_records_need` said in that evaluation and the tasks it lifted, which the evaluation hands
+  out and the host keeps until the next one; nothing is computed again for it. Its part `items`
+  names, from the tables in force, the items those rows refer to, with their pools and whether each
+  has a recipe.
 
 ## What is computed
 

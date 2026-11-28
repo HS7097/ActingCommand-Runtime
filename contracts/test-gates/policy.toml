@@ -1896,3 +1896,11 @@ tests = [
     "actingcommand-policy::lib::tests::gate_455_rr3e::rr3e_t16_a_capped_sweep_of_a_pool_read_from_rows_of_a_list_owes_its_list_one_reading",
 ]
 incident = ["#455 RR3e"]
+
+# #455 RR4b-2 (0.12.105; register §1.562; brief rd-1123/brief-455-rr4b2.md; contracts/runtime-interface.md, "The goal page's needs and lines"), the policy's half: what the evaluation hands out of the needs it was given, on #455 MAKE's world (gate_455_make), no clock read. For a made part of 2 of 6 (the makers' goal), a landing 6, a covered 4 under a stored 50, an unsplit 10 under it and the covered 4 with the item's pool not read: the round of evaluate_with_goal_needs equals, whole, the round of evaluate_with_left_out_facts; it hands out the set it was given and one goal on the item's pool with the case's numbers (needed, made, stock, held, to_characters and gap, or the holding pending missing) and its lifted tasks in catalogue order (the maker alone, or the three producers); those tasks are exactly the decisions that carry goal_records_need for the pool, each saying those numbers; without records nothing is handed out and the round is the same (t1).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-policy::lib::tests::gate_455_make::rr4b2_t1_the_evaluation_hands_out_the_numbers_its_need_reasons_say_and_the_tasks_they_lifted",
+]
+incident = ["#455 RR4b-2"]

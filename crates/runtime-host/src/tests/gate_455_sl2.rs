@@ -537,3 +537,132 @@ fn catalogue() -> CompiledCatalog {
     })
     .unwrap_or_else(|failure| panic!("the catalogue compiles: {:?}", failure.diagnostics()))
 }
+
+// ---- #455 RR4b-L (0.12.105; register §1.562; contracts/resource-targets.md, "A pool's line",
+// "The mark"; contracts/runtime-interface.md, "The goal page's needs and lines"): the part `lines`
+// of `GoalPageView` marks which stored target is a pool's line, on this file's catalogue. ----
+
+/// The head of a page of `lines` on the instance: version 7, both files accepted.
+fn lines_head() -> actingcommand_contract::GoalPageView {
+    crate::goal_page::page_head(
+        INSTANCE,
+        GAME,
+        7,
+        actingcommand_contract::GoalDeclarationState {
+            state: actingcommand_contract::GoalDeclarationRead::Accepted,
+            sha256: None,
+            standard_pack_problem: None,
+            json_pointer: None,
+            path: None,
+            io_kind: None,
+        },
+        actingcommand_contract::GoalPageTables {
+            state: actingcommand_contract::GoalTablesRead::Absent,
+            sha256: None,
+            standard_pack_problem: None,
+            json_pointer: None,
+        },
+        AT,
+    )
+}
+
+// RR4b-L test 1 (ruling 4). The stored record holds a line on the currency (set on its entry, 40)
+// and a stock goal on the valued pool (40): `lines` holds one row, the line, with its id, its pool,
+// the entry that shows it and its amount, and none for the stock goal; without `goals.json` the
+// same row without an entry. The page holds it with no `next`; a cursor cut from these lines is
+// answered, and once the line's amount is set again (50) the same cursor is `SetReplaced`, while a
+// first page answers the new amount.
+#[test]
+fn rr4b2_l1_the_lines_part_marks_a_stored_line_and_no_stock_goal() {
+    use crate::goal_page_needs::{KeptRows, KeptState, line_rows, read_kept_part};
+    use actingcommand_contract::{GoalPageCursor, GoalPagePart};
+    let compiled = catalogue();
+    let goals = goal_page(listed(&compiled, &readings()));
+    let line = set(&goals, "currency", "{\"at_least\":40}").expect("the line is taken");
+    let with_line = written(None, &line);
+    let stock = set(&goals, "points", "{\"at_least\":40}").expect("the goal is taken");
+    let rows = written(Some(&with_line), &stock);
+    let stored = stored_goal_record(Some(rows.as_slice()), None, INSTANCE);
+    let declared = declaration();
+    let lines = line_rows(&compiled, &instance(), &stored, Some(&declared));
+    let as_json = |rows: &[actingcommand_contract::GoalPageRow]| {
+        rows.iter()
+            .map(|row| serde_json::to_value(row).expect("a row as JSON"))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        as_json(&lines),
+        [
+            json!({"row": "line", "target_id": "currency", "pool": CURRENCY,
+                "entry": "currency", "at_least": 40})
+        ]
+    );
+    assert_eq!(
+        as_json(&line_rows(&compiled, &instance(), &stored, None)),
+        [json!({"row": "line", "target_id": "currency", "pool": CURRENCY, "at_least": 40})]
+    );
+
+    let state = KeptState {
+        tables_sha256: None,
+        entries_sha256: format!("sha256:{}", "b".repeat(64)),
+    };
+    let page = read_kept_part(
+        lines_head(),
+        &state,
+        KeptRows::of_lines(lines.clone()),
+        &GoalPagePart::Lines,
+        None,
+        None,
+    )
+    .expect("the lines page");
+    assert_eq!(
+        (
+            as_json(&page.rows),
+            page.next.as_ref(),
+            page.evaluated_at_unix_ms
+        ),
+        (as_json(&lines), None, None)
+    );
+    let cursor = GoalPageCursor {
+        records_version: None,
+        tables_sha256: None,
+        entries_sha256: state.entries_sha256.clone(),
+        part_sha256: GoalPagePart::Lines.digest(),
+        after: 0,
+        set_sha256: KeptRows::of_lines(lines.clone()).set_sha256,
+    };
+    assert!(
+        read_kept_part(
+            lines_head(),
+            &state,
+            KeptRows::of_lines(lines),
+            &GoalPagePart::Lines,
+            Some(&cursor),
+            None,
+        )
+        .is_ok(),
+        "the cursor of these lines"
+    );
+    let raised = set(&goals, "currency", "{\"at_least\":50}").expect("the line is taken");
+    let rows = written(Some(&rows), &raised);
+    let stored = stored_goal_record(Some(rows.as_slice()), None, INSTANCE);
+    let moved = line_rows(&compiled, &instance(), &stored, Some(&declared));
+    assert_eq!(
+        read_kept_part(
+            lines_head(),
+            &state,
+            KeptRows::of_lines(moved.clone()),
+            &GoalPagePart::Lines,
+            Some(&cursor),
+            None,
+        ),
+        Err(crate::goal_page::PageFailure::SetReplaced)
+    );
+    assert_eq!(
+        as_json(&moved),
+        [
+            json!({"row": "line", "target_id": "currency", "pool": CURRENCY,
+                "entry": "currency", "at_least": 50})
+        ]
+    );
+}

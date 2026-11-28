@@ -20,6 +20,14 @@
 //! page answers `GoalView`'s word (`not_checked_yet`, `root_failing` or `no_schedule`) and no row;
 //! fix round 1: a request with a cursor is then refused `goal_page_view_declaration_absent`, with
 //! the word and the page's version. It records nothing and stores nothing.
+//!
+//! Workflow #455 RR4b-2 with RR4b-L (register §1.562; `runtime-client` 16): the parts `needs`,
+//! `items` and `lines` take none of those gates, make no projection and compute no need. They read
+//! the same memory before the policy, then under the policy's lock alone the catalogue in force,
+//! the remedy table and what the policy host keeps of the last evaluation, then under the fact
+//! store's lock alone the instance's two goal records (the page's version, when the records were
+//! set, the stored targets), and answer `crate::goal_page_needs::read_kept_part`; a page not in
+//! memory is answered as above.
 
 use super::goals::{
     StoredRecord, goal_declaration, kept_remedy_table, page_sources, page_version, unchecked_state,
@@ -30,19 +38,22 @@ use super::standard_pack_schedule::records_root;
 use super::*;
 use crate::codes::{GoalPageCode, HostCode, HostLocation};
 use crate::goal_page::{PageFailure, PageRead, PageState, entries_digest, page_head, read_part};
+use crate::goal_page_needs::{KeptRows, KeptState, line_rows, read_kept_part};
 use crate::goal_records::StoredGoalRecords;
 use actingcommand_contract::codes::RuntimeContractCode;
 use actingcommand_contract::{
     GOAL_RECORDS_FACT_KEY, GoalPageCursor, GoalPagePart, GoalPageTables, GoalPageView,
     GoalTablesRead, RESOURCE_TARGETS_FACT_KEY,
 };
-use actingcommand_policy::NeedsProjection;
+use actingcommand_policy::{InstanceSnapshot, NeedsProjection, stored_goal_record};
 
 const OPERATION: HostLocation = HostLocation::GoalPageView;
 
 impl HostShared {
     /// `GoalPageView` (Workflow #455 RR4b-1): see the module's description. An alias no instance
-    /// has is Denied `instance_unknown`; every refusal is Denied and records nothing.
+    /// has is Denied `instance_unknown`; every refusal is Denied and records nothing. Workflow
+    /// #455 RR4b-2: the parts `needs`, `items` and `lines` are read apart
+    /// ([`Self::goal_page_kept_read`]).
     pub(super) fn goal_page_view(
         &self,
         instance_alias: &str,
@@ -51,16 +62,151 @@ impl HostShared {
         limit: Option<u32>,
     ) -> Result<OperationSuccess, RequestFailure> {
         self.resolve_instance(instance_alias)?;
-        self.goal_page_view_read(instance_alias, part, cursor, limit)
-            .map(|page| OperationSuccess {
-                state: RuntimeReceiptState::Completed,
-                terminal: None,
-                result: RuntimeResult::GoalPageViewed {
-                    page: Box::new(page),
-                },
-                failure_outcome: None,
+        let read = if part.pages_set() {
+            self.goal_page_kept_read(instance_alias, part, cursor, limit)
+        } else {
+            self.goal_page_view_read(instance_alias, part, cursor, limit)
+        };
+        read.map(|page| OperationSuccess {
+            state: RuntimeReceiptState::Completed,
+            terminal: None,
+            result: RuntimeResult::GoalPageViewed {
+                page: Box::new(page),
+            },
+            failure_outcome: None,
+        })
+        .map_err(planning_request_failure)
+    }
+
+    /// Workflow #455 RR4b-2 with RR4b-L (register §1.562; module doc): one page of `needs`,
+    /// `items` or `lines`. Before the policy, as `records` reads them: the instance as the policy
+    /// inputs configure it (an alias they do not configure is
+    /// `resource_target_view_instance_unconfigured`, as for every part), what the workbench keeps
+    /// of its game root and the procedure manifest's digest. Then the policy's lock alone, then the
+    /// fact store's lock alone, one after the other; no gate, no projection, no need computed.
+    fn goal_page_kept_read(
+        &self,
+        instance_alias: &str,
+        part: &GoalPagePart,
+        cursor: Option<&GoalPageCursor>,
+        limit: Option<u32>,
+    ) -> RuntimeHostResult<GoalPageView> {
+        let sample = self.runtime_clock_sample()?;
+        let instance = self.page_instance(instance_alias)?;
+        let goal_roots = self.standard_pack_goal_roots()?;
+        let manifest_digest = lock(&self.procedure_manifest, OPERATION)?
+            .as_ref()
+            .map(|manifest| manifest.digest());
+        let root = goal_roots
+            .as_ref()
+            .and_then(|roots| roots.roots.get(&instance.game_id));
+        let needs_root = root.map(records_root);
+        let tables = page_tables(root);
+        let scope = FactScope::Instance {
+            instance_id: instance_alias.to_owned(),
+        };
+        // The catalogue in force, the remedy table (whether the page is in memory) and the copy of
+        // what the last evaluation handed out, under the policy's lock alone.
+        let (catalog, table, kept) = {
+            let policy = lock(self.policy()?, OPERATION)?;
+            (
+                policy.active_loaded(),
+                policy.built_table(),
+                policy.kept_goal_needs(instance_alias),
+            )
+        };
+        // The two goal records, under the fact store's lock alone.
+        let (record, records, records_set_at_unix_ms) = {
+            let store = lock(&self.facts, OPERATION)?;
+            (
+                StoredRecord::of(&store, &scope, RESOURCE_TARGETS_FACT_KEY),
+                StoredRecord::of(&store, &scope, GOAL_RECORDS_FACT_KEY),
+                store
+                    .active_record(&scope, GOAL_RECORDS_FACT_KEY)
+                    .map(|stored| stored.observed_at_unix_ms),
+            )
+        };
+        let version = page_version(&record, &records).1;
+        let table = kept_remedy_table(table, catalog.as_ref(), manifest_digest.as_deref());
+        let Some(sources) =
+            page_sources(catalog, table.as_ref(), goal_roots.as_ref(), root.is_some())
+        else {
+            let unread = goal_roots
+                .as_ref()
+                .and_then(|roots| roots.unread.get(&instance.game_id));
+            let (problem, declaration) = unchecked_state(unread);
+            if cursor.is_some() {
+                return Err(self.page_refused(PageFailure::DeclarationAbsent { problem }, version));
+            }
+            return Ok(page_head(
+                instance_alias,
+                &instance.game_id,
+                version,
+                declaration,
+                tables,
+                sample.unix_ms,
+            ));
+        };
+        let (declaration, accepted) = goal_declaration(root.map(|root| &root.goals));
+        let needs_tables = needs_root.as_ref().and_then(|root| root.tables.as_ref());
+        let now = KeptState {
+            tables_sha256: needs_tables.map(|(_, sha256)| sha256.clone()),
+            entries_sha256: entries_digest(accepted.as_ref()),
+        };
+        let rows = if matches!(part, GoalPagePart::Lines) {
+            let stored = stored_goal_record(
+                record.rows.as_deref(),
+                record.expires_at_unix_ms,
+                instance_alias,
+            );
+            KeptRows::of_lines(line_rows(
+                sources.catalog.compiled(),
+                &instance,
+                &stored,
+                accepted.as_ref(),
+            ))
+        } else {
+            KeptRows::of_needs(
+                &kept,
+                matches!(part, GoalPagePart::Items),
+                records_set_at_unix_ms,
+                needs_tables.map(|(tables, _)| tables.as_ref()),
+                now.tables_sha256.as_deref(),
+            )
+        };
+        let head = page_head(
+            instance_alias,
+            &instance.game_id,
+            version,
+            declaration,
+            tables,
+            sample.unix_ms,
+        );
+        read_kept_part(head, &now, rows, part, cursor, limit)
+            .map_err(|failure| self.page_refused(failure, version))
+    }
+
+    /// Workflow #455 RR4b-L: the instance `instance_alias` as the policy inputs configure it, which
+    /// the goal page's game is read from too (`page_game`): the scope a stored target's pool is
+    /// resolved by.
+    fn page_instance(&self, instance_alias: &str) -> RuntimeHostResult<InstanceSnapshot> {
+        lock(&self.policy_inputs, OPERATION)?
+            .as_ref()
+            .and_then(|inputs| {
+                inputs
+                    .facts()
+                    .instances
+                    .iter()
+                    .find(|instance| instance.instance_id == instance_alias)
+                    .cloned()
             })
-            .map_err(planning_request_failure)
+            .ok_or_else(|| {
+                RuntimeHostError::request(
+                    HostCode::ResourceTargetViewInstanceUnconfigured,
+                    OPERATION,
+                    RuntimeErrorCode::InstanceUnknown,
+                )
+            })
     }
 
     fn goal_page_view_read(
@@ -185,8 +331,9 @@ impl HostShared {
     /// in memory `goal_page_view_declaration_absent` with its state's word (`goal_problem`) and
     /// `current_version` (fix round 1); a stored row the reader took that gives back no setter or
     /// target `goal_records_record_invalid` (its daemon line written, as a composed record not read
-    /// back is); a page that does not serialize `runtime_frame_encode_failed`. Each is Denied and
-    /// records nothing.
+    /// back is); a page that does not serialize `runtime_frame_encode_failed`. Workflow #455
+    /// RR4b-2: a cursor of `needs`, `items` or `lines` cut from rows replaced since
+    /// `goal_page_view_set_replaced` with `current_version`. Each is Denied and records nothing.
     fn page_refused(&self, failure: PageFailure, version: u64) -> RuntimeHostError {
         let refused = |code: GoalPageCode| {
             RuntimeHostError::request(code, OPERATION, RuntimeErrorCode::InvalidRequest)
@@ -209,6 +356,8 @@ impl HostShared {
                 .with_outcome_values(move |outcome| {
                     outcome.goal_problem(problem).current_version(version)
                 }),
+            PageFailure::SetReplaced => refused(GoalPageCode::SetReplaced)
+                .with_outcome_values(move |outcome| outcome.current_version(version)),
             PageFailure::RecordUnread => {
                 let refusal = RuntimeHostError::request(
                     HostCode::GoalRecordsRecordInvalid,

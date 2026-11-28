@@ -19,7 +19,9 @@
 //! - **What the evaluator does with it**: it stacks it on the stored goals
 //!   (`crate::resource_targets::stack_record_needs`), says it in the candidates' reasons
 //!   ([`InstanceRecordNeeds::note_reasons`], [`need_reason`]), and hashes its identity into each
-//!   candidate's decision identity.
+//!   candidate's decision identity. #455 RR4b-2 (register §1.562): it hands out, beside the
+//!   evaluation, the set and each goal's `goal_records_need` numbers with the tasks whose term
+//!   carried them ([`EvaluatedNeeds`]), which the host keeps for the goal page.
 //!
 //! Nothing here reads a clock, a file, a lock or the ledger.
 
@@ -266,6 +268,27 @@ impl IdentityWriter {
 }
 
 impl RecordNeedsNote {
+    /// #455 RR4b-2 (register §1.562): the token of `unknown_reason` the note's reason carries, as
+    /// [`InstanceRecordNeeds::note_reasons`] says it: of a progress list that gives no reading, and
+    /// of a holding not known (its observation's; none when the id names no pool) or unread
+    /// (`fact_stale`); none for every other note. The goal page's `note` rows read it here.
+    pub fn reason_token(&self) -> Option<&'static str> {
+        match self {
+            Self::ProgressUnknown { reason, .. } => Some(reason.token()),
+            Self::HoldingUnknown { reason, .. } => {
+                reason.map(|pending| unknown_token(pending_unknown(pending)))
+            }
+            Self::HoldingUnread { .. } => Some(unknown_token(UnknownReason::FactStale)),
+            Self::NotApplied { .. }
+            | Self::NotHeld { .. }
+            | Self::RowMissing { .. }
+            | Self::ReadingMissing { .. }
+            | Self::PositionUnknown { .. }
+            | Self::ItemUnweighed { .. }
+            | Self::Condition { .. } => None,
+        }
+    }
+
     /// Writes the note into an identity.
     fn write(&self, writer: &mut IdentityWriter) {
         match self {
@@ -631,37 +654,141 @@ const fn pending_unknown(reason: ResourceTargetPendingReason) -> UnknownReason {
     }
 }
 
+/// #455 RR4b-2 (register §1.562): why the evaluation does not know the holding of a goal's pool, so
+/// that its `goal_records_need` says `pending`: the pool's observation is pending, with its reason,
+/// or the goal's step or importance does not resolve (its `resource_targets` item says which).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NeedPending {
+    Observation(ResourceTargetPendingReason),
+    Unresolved,
+}
+
+/// #455 RR4b-2 (register §1.562): the holding of a goal's pool as `goal_records_need` says it: what
+/// is held, how much of it goes to the characters (the lesser of the holding and what they need)
+/// and the gap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NeedHeld {
+    pub held: u64,
+    pub to_characters: u64,
+    pub gap: u64,
+}
+
+/// #455 RR4b-2 (register §1.562; `contracts/runtime-interface.md`, "The goal page's needs and
+/// lines"): the numbers the `goal_records_need` of one goal says, computed once for the goal by the
+/// evaluation and handed out of it as they are: what the characters need of its pool as stacked on
+/// the goal (`needed`; #455 MAKE: `made`, the made part, on a goal of a pool of the kind
+/// [`PoolNeedKind::Making`]), the stock its stored goal asks (0 without one), and the holding with
+/// its parts while the evaluation knows it, else why not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NeedNumbers {
+    pub needed: u64,
+    pub made: Option<u64>,
+    pub stock: u64,
+    pub held: Result<NeedHeld, NeedPending>,
+}
+
+impl NeedNumbers {
+    /// The numbers of the need `need` stacked on a goal whose stored goal asks `stock`, its pool
+    /// held as `holding` says (`(held, gap)`) or not known.
+    pub(crate) fn new(
+        need: PoolNeed,
+        stock: u64,
+        holding: Result<(u64, u64), NeedPending>,
+    ) -> Self {
+        Self {
+            needed: need.need,
+            made: match need.kind {
+                PoolNeedKind::Making { made } => Some(made),
+                PoolNeedKind::Lands | PoolNeedKind::Covered | PoolNeedKind::Unsplit => None,
+            },
+            stock,
+            held: holding.map(|(held, gap)| NeedHeld {
+                held,
+                to_characters: held.min(need.need),
+                gap,
+            }),
+        }
+    }
+}
+
+/// #455 RR4b-2 (register §1.562): one goal's `goal_records_need` as an evaluation gave it: the
+/// goal's pool, by the id the root's files write it, the reason's numbers, and the catalogue tasks
+/// of the instance whose resource term carried it, in catalogue order (the tasks the goal covers).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GoalNeedTaken {
+    pub pool_id: String,
+    pub numbers: NeedNumbers,
+    pub lifted: Vec<String>,
+}
+
+/// #455 RR4b-2 (register §1.562): what one evaluation gave of an instance's needs: the set it was
+/// given, and the `goal_records_need` of each goal the set was stacked on, in the goals' order, with
+/// the tasks it lifted. A v1 or unreadable stored record stacks nothing, so its goals are none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstanceNeedsTaken {
+    pub set: InstanceRecordNeeds,
+    pub goals: Vec<GoalNeedTaken>,
+}
+
+/// #455 RR4b-2 (register §1.562; `contracts/runtime-interface.md`, "The goal page's needs and
+/// lines"): what an evaluation hands out of the needs it was given (`evaluate_with_goal_needs`), by
+/// instance alias, for every instance whose set it stacked: nothing of it is computed for the page
+/// that the evaluation does not compute for its decisions, nothing of it changes a decision, and
+/// nothing of it is stored.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EvaluatedNeeds {
+    instances: BTreeMap<String, InstanceNeedsTaken>,
+}
+
+impl EvaluatedNeeds {
+    /// The instance `instance_id` was given `taken`; a later one replaces it.
+    pub(crate) fn give(&mut self, instance_id: &str, taken: InstanceNeedsTaken) {
+        self.instances.insert(instance_id.to_owned(), taken);
+    }
+
+    /// What the evaluation gave of the instance `instance_id`'s needs.
+    pub fn get(&self, instance_id: &str) -> Option<&InstanceNeedsTaken> {
+        self.instances.get(instance_id)
+    }
+
+    /// Every instance's, by alias.
+    pub fn into_instances(self) -> BTreeMap<String, InstanceNeedsTaken> {
+        self.instances
+    }
+}
+
 /// `goal_records_need` (info) of the pool `pool_id` on a candidate its stacked goal covers: what
 /// the characters need of it (`needed`), the stock its stored goal asks (`stock`, 0 without one),
 /// its holding (`held`), how much of the holding goes to the characters (`to_characters`, the
 /// lesser of the two), the gap (`max(0, needed + stock - held)`) and the tables' sha256; the holding
 /// and what follows from it `pending` while the evaluation does not know it. #455 MAKE (register
 /// §1.558): on a pool of the kind [`PoolNeedKind::Making`], then `made`, the made part, there only.
+/// #455 RR4b-2 (register §1.562): the numbers are the goal's [`NeedNumbers`], the ones the
+/// evaluation hands out; the text is as before.
 pub(crate) fn need_reason(
     pool_id: &str,
-    need: PoolNeed,
-    stock: u64,
-    held_and_gap: Option<(u64, u64)>,
+    numbers: &NeedNumbers,
     tables_sha256: Option<&str>,
 ) -> DecisionReason {
-    let (held, to_characters, gap) = match held_and_gap {
-        Some((held, gap)) => (
-            held.to_string(),
-            held.min(need.need).to_string(),
-            gap.to_string(),
+    let (held, to_characters, gap) = match numbers.held {
+        Ok(known) => (
+            known.held.to_string(),
+            known.to_characters.to_string(),
+            known.gap.to_string(),
         ),
-        None => (
+        Err(_) => (
             "pending".to_owned(),
             "pending".to_owned(),
             "pending".to_owned(),
         ),
     };
     let mut detail = format!(
-        "needed={} stock={stock} held={held} to_characters={to_characters} gap={gap} tables={}",
-        need.need,
+        "needed={} stock={} held={held} to_characters={to_characters} gap={gap} tables={}",
+        numbers.needed,
+        numbers.stock,
         tables_sha256.unwrap_or("none")
     );
-    if let PoolNeedKind::Making { made } = need.kind {
+    if let Some(made) = numbers.made {
         detail.push_str(&format!(" made={made}"));
     }
     DecisionReason {

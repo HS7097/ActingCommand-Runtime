@@ -60,7 +60,7 @@ use actingcommand_policy::{
     MAX_TASK_FAILURE_STREAK, MAX_TASK_LAST_DURATION_MS, NoProgressMemory, PolicyEvaluation,
     REMEDY_JOURNAL_MAX_RUNS, RemedyInputs, RemedyJournal, RemedyPlan, RemedyRun, RemedySettlement,
     RunSlots, SchedulingDecisionState, ScopeSelector, TaskDecision, TaskRuntimeSnapshot,
-    TaskTerminalState, activity_window_at, compile_catalog, evaluate_with_device_groups,
+    TaskTerminalState, activity_window_at, compile_catalog, evaluate_with_goal_needs,
     instance_valued_pool_ids, plan_remedies,
 };
 use actingcommand_runtime_state::{PlanningQuotaUsage as DetectionQuotaUsage, RuntimeStateStore};
@@ -2328,6 +2328,11 @@ pub(crate) struct PolicyHost {
     /// `source_snapshot_id` ([`Self::note_list_reader`]). Memory only, nothing on disk: after a
     /// start a list has no reader until a scheduled run publishes it again.
     list_readers: BTreeMap<(String, String), NotedListReader>,
+    /// #455 RR4b-2 (register §1.562; `contracts/runtime-interface.md`, "The goal page's needs and
+    /// lines"): what the latest evaluated cycle's evaluation handed out of the needs it was given,
+    /// replaced with its explanation ([`Self::kept_goal_needs`]). Memory only; a host starts with
+    /// none.
+    goal_needs: Option<crate::goal_page_needs::KeptGoalNeeds>,
 }
 
 /// #455 RR3e ruling 2: the task a scheduled run of which published a list record, and that
@@ -2941,6 +2946,7 @@ impl PolicyHost {
             resolved_parameters: BTreeMap::new(),
             remedy_window_ends: Mutex::new(BTreeMap::new()),
             list_readers: BTreeMap::new(),
+            goal_needs: None,
         };
         match tagged {
             // Workflow #422 LN-4 (§11.6): no record counts as written, so the start's
@@ -4576,6 +4582,13 @@ impl PolicyHost {
         )
     }
 
+    /// #455 RR4b-2 (register §1.562; `contracts/runtime-interface.md`, "The goal page's needs and
+    /// lines"): what the latest evaluated cycle handed out of `instance_id`'s needs, for the goal
+    /// page's parts `needs` and `items`: a copy, read under the policy's lock alone.
+    pub(crate) fn kept_goal_needs(&self, instance_id: &str) -> crate::goal_page_needs::KeptNeeds {
+        crate::goal_page_needs::KeptNeeds::of(self.goal_needs.as_ref(), instance_id)
+    }
+
     /// Workflow #386 SR-6b, MCP-19a (register §1.143): the latest evaluated cycle's not-run
     /// explanation for `instance` (every instance when absent), with the selected decision's
     /// dispatch state as the dispatch projection holds it now: `pending` before its intent is
@@ -5103,8 +5116,8 @@ impl PolicyHost {
             }
         };
         // Workflow #437 MAPP-1: with one pick per device, each member of a group of several
-        // keyed by its device.
-        let evaluation = evaluate_with_device_groups::<RuntimeHostError>(
+        // keyed by its device. #455 RR4b-2 (register §1.562): with what it gives of the needs.
+        let evaluation = evaluate_with_goal_needs::<RuntimeHostError>(
             &active.compiled,
             facts,
             resources,
@@ -5406,7 +5419,7 @@ impl PolicyHost {
         // #484 IDLE-W2 fix round 1: the look ahead's failures are kept for the cycle whatever the
         // evaluation's result, so none is lost behind a failed evaluation.
         self.idle_look_ahead_failures.extend(look_ahead_failures);
-        let mut evaluation = evaluation?;
+        let (mut evaluation, taken_needs) = evaluation?;
         procedure_manifest.bind_evaluation(&mut evaluation)?;
         // Workflow #411 B15 R4 (model-b15 §7.5 to §7.7): the stops, lifts and expiries the plan
         // and the evaluation decided, each checked against the planning-signal projection before
@@ -5794,6 +5807,12 @@ impl PolicyHost {
         // IDLE-3 (#447, register §1.332): what this evaluation's inputs counted of the policy's own
         // dispatches, replaced with the explanation it belongs to.
         self.idle_read = Some(dispatches_read);
+        // #455 RR4b-2 (register §1.562): what this evaluation handed out of the needs it was given,
+        // replaced likewise; the goal page's parts `needs` and `items` read it.
+        self.goal_needs = Some(crate::goal_page_needs::KeptGoalNeeds {
+            evaluated_at_unix_ms: time.unix_ms,
+            instances: taken_needs.into_instances(),
+        });
         // Workflow #438 HELD-1 (register §1.322 HELD-R6; `scheduling/README.md`, "Held records"):
         // after the evaluation and its explanation, the ends of the holds it found ended, then the
         // held records of the rows held past the threshold, each checked against the

@@ -78,7 +78,7 @@ const GOAL_RECORDS_FACT_SCHEMA: &str = "fact.v1";
 /// and its version (`0` without a record).
 pub(super) struct StoredRecord {
     pub(super) rows: Option<Vec<BTreeMap<String, FactScalar>>>,
-    expires_at_unix_ms: Option<u64>,
+    pub(super) expires_at_unix_ms: Option<u64>,
     pub(super) version: u64,
 }
 
