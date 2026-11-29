@@ -105,6 +105,7 @@ one operation is at fault; an existing check keeps its existing code.
 | the key-step rules of "Key steps" below (Workflow #463 KP-1, since 0.12.69) | `key_unknown`, `key_retry`, `any_requires_application` |
 | the list-reading rules of "List reading steps" below (Workflow #428 S168-LK, since 0.12.78) | `read_list_before_optional`, `read_list_last`, `any_requires_application`, `when` |
 | the loop rules of "A bounded loop" below (Workflow #506 S1, since 0.12.106): once every operation and the runs of optional steps are admitted, before the rules that read the whole plan (the loading pages' second check, the scheduling outcome's and the endings'); then (fix round 1) `loop_continue` where the task's targets are checked, and `loop_select_fact` among the select steps' rules; (Workflow #506 S2, since 0.12.107) the rules of `reads` after `loop_first_retry` | `loop_bounds`, `loop_page`, `loop_last`, `loop_rounds`, `loop_round_ms`, `loop_condition`, `loop_member`, `loop_optional`, `loop_select_on_empty`, `loop_first_retry`, `loop_reads_first`, `loop_reads_duplicate`, `loop_reads_mark`, `loop_reads_agreement`, `loop_continue`, `loop_select_fact` |
+| (Workflow #506 S4, since 0.12.108) a press of the maximum is written `{"maximum": true}`, where the step's operation is admitted ("The maximum" below; the declaration gate refuses `false` first) | `presses_maximum` |
 
 Every operation still passes the existing operation checks (guard or trusted coordinate, click
 shape, retry fields, `post_delay_ms`); operation ids are unique (`contained_task_program_invalid`).
@@ -1220,6 +1221,88 @@ A task without a loop is admitted, run and recorded byte for byte as before; so 
 `reads`, but that `loop_select_fact` now holds every select step of its body, not `first` alone, to
 the dispatch's values.
 
+## The maximum
+
+Workflow #506 S4 (since 0.12.108, [v012-register.md](v012-register.md) §1.572; the coordinator's
+rulings 1 to 9 in the work order of board #506, not the owner's words). Many purchase dialogs have
+a control that sets the quantity to the most that can be bought. For a currency nothing else wants,
+all of it is spent in one confirmation; where the evaluation holds part of that currency back, the
+same press would spend through the bound. So a press step may press that control, and a run presses
+it only where the evaluation said that nothing bounds its spending, or where nobody dispatched it.
+
+**The form.** A third form of a press step's `presses` ("Pressing on one page"),
+`{"maximum": true}`: one press of the step's control. Every rule of a press step holds for it: a
+click of a kind that presses once, on a step that stays on its page, after a step that leads into
+that page from another page, with no retry, refused in a page-graph task (`presses requires
+linear_steps`). The member is written only to ask for the maximum. The declaration gate refuses, at
+their pointers (`resource_declaration_invalid`):
+
+| Rule | Pointer | Reason |
+|---|---|---|
+| the object that writes `maximum` writes no other member (`fact_key`, `minus` or another) | `/operations/<i>/presses/<the other member>` | `UnknownField` |
+| `maximum` is a Boolean | `/operations/<i>/presses/maximum` | `InvalidType` |
+| `maximum` is `true` | `/operations/<i>/presses/maximum` | `InvalidValue` |
+
+Admission takes the step into the plan as a press step of one press; a `false` that reached it past
+the gate is `contained_task_linear_invalid`, `reason=presses_maximum operation=<id>`. A press of the
+maximum may stand inside a loop's body (`loop_member` refuses only a press step whose count reads a
+fact).
+
+**Where it is pressed** (rulings 2 and 3). What the run was told of the bound of its spending is
+read once, after its start is recorded and before its first capture, by the loop's own reading
+("The rounds in effect": `run_cap` and `spend_bounded` from the run's snapshot, for a policy
+dispatch only), and judged by the loop's one rule of the rounds' source, with or without a loop: a
+package without one has no rounds but the same source. The maximum is pressed where that source is
+`unbounded` (a policy dispatch told `spend_bounded` false and no `run_cap`) or `requested` (a run
+without a dispatch: the Lab's `run start`, a standard pack's trial, the offline simulation). Every
+other run ends there with `contained_task_spend_unbounded_refused` (class `declaration_error`),
+detail `operation=<step>`, values `pack_operation_id` (the package's first step that presses the
+maximum) and `rounds_source` (the source found):
+
+| Run | `rounds_source` | The maximum |
+|---|---|---|
+| a policy dispatch told `run_cap` | `run_cap` | refused |
+| a policy dispatch told `spend_bounded` true and no `run_cap` | `one_run` | refused |
+| a policy dispatch told neither (a task that does not opt in with `dispatch_parameters`) | `one_run` | refused |
+| a policy dispatch told `spend_bounded` false and no `run_cap` | `unbounded` | pressed |
+| a run without a dispatch | `requested` | pressed |
+
+Nothing of the package runs, the steps before the press included: the Runtime asks before anything
+touches the device, once the run's lease is held and its initial configuration recorded, before a
+store's foreground check, a handset's start gate, an entry gate's first capture and every
+prerequisite, return-home or navigation layer; the kernel asks again before its own first capture,
+beside the key steps' refusal, with the same answer (the dispatch's values are the run's overlay,
+which does not change). No effect is intended, so no record calls one indeterminate. A
+`run_cap` or `spend_bounded` held and unreadable ends the run at the same place with
+`contained_task_designated_effect_cap_unresolved`, naming the step that presses the maximum. A
+package without such a step asks nothing and reads nothing.
+
+**Why a refusal.** A package that would spend through a bound must not look as if it ran: ending it
+quietly, or pressing one unit instead, would report a purchase the package was not written to make
+and hide that its rule can never do what it is for. The refusal is a failure of the run, rerun only
+([policy-suspension.md](policy-suspension.md), "Which failures accumulate"); `actinglab standard-pack
+check` and the workbench warn of the one case the files settle ([standard-pack-schedule.md](standard-pack-schedule.md),
+"A maximum press and the opt-in").
+
+**In a loop** (ruling 5) a round that holds the maximum is a round as any other: the rounds in
+effect are the loop's ("The rounds in effect"), `at_most` under `unbounded` and `requested`, and
+the first round's maximum usually leaves the condition unmet for the second. A run whose source is
+`run_cap` or `one_run` is refused before its first round.
+
+**Accounting** (ruling 6) is unchanged: no amount is computed from the press; the pools the task
+consumes are read after the run as for any run ([scheduling/README.md](scheduling/README.md)). The
+quantity the dialog shows is not read.
+
+**Not here** (ruling 9): adding the step to an existing recording (a tool slice that follows), a
+quantity typed as a number, a slider, reading the quantity the dialog then shows.
+
+**Older builds.** Every Runtime before 0.12.108 refuses the member at its declaration gate
+(`UnknownField` at `/operations/<i>/presses/maximum`) before `PackageAdmitted`; a pack that writes
+it takes `package` 36 ([resource-verify.md](resource-verify.md), "The `package` revision"), and an
+installer whose range ends below 36 refuses its bundle at the `package` edge.
+
+A task without the form is admitted, run and recorded byte for byte as before.
+
 ## Loading pages
 
 Workflow #407 LOAD-4 (since 0.12.38, [v012-register.md](v012-register.md) §1.262; design
@@ -1755,6 +1838,8 @@ dispatched from. A `fresh_frame` recheck's refusal is the guard's own and carrie
 | Workflow #477 LR-1 fix round 1: with a step gap, the fresh frame before a press shows no page of the step | `contained_task_page_unknown`, before that press | none |
 | Workflow #506 S1 (since 0.12.106): a loop's `run_cap` or `spend_bounded` held in the snapshot and unreadable ("A bounded loop", "The rounds in effect") | `contained_task_designated_effect_cap_unresolved`, `pack_operation_id` the loop's `first`, after `RunStarted` and before any capture, input or effect intent | none |
 | Workflow #506 S1: a round's `continue` that its frame did not decide ("A bounded loop", "A round") | `contained_task_loop_condition_unresolved` (class `none`), detail `operation=<first>`, values `pack_operation_id`, `page_id`, `count`, `limit_count`, `rounds_source` and, where known, `failure_code`, before the round's first input | none |
+| Workflow #506 S4 (since 0.12.108): a press of a dialog's maximum in a run whose rounds' source is neither `unbounded` nor `requested` ("The maximum") | `contained_task_spend_unbounded_refused` (class `declaration_error`), detail `operation=<step>`, values `pack_operation_id` (the package's first such step) and `rounds_source` (the source found), after the run's start is recorded and before any capture, input or effect intent | none |
+| Workflow #506 S4: a policy dispatch's `run_cap` or `spend_bounded` held in the snapshot and unreadable, in a package with a press of the maximum ("The maximum") | `contained_task_designated_effect_cap_unresolved`, `pack_operation_id` the step that presses the maximum, at the same place | none |
 | The adb command of an application effect fails | `application_backend_operation_failed` | none |
 | A guard refusal | `contained_task_guard_refused`, its outcome naming `page_id` (the page of the frame the guard judged on) and `artifact_id` (that frame, the run's `GuardRejection` pin) on the terminal and the receipt (#411 A30), and (Workflow #469 K2) why, `guard_problem` `page_mismatch` or `target_not_passed` with the target's reason as `failure_code` (above) | none |
 | A select step's attempt fails (Workflow #463 K1, "Select steps") | the select step's codes ([selection-graph.md](selection-graph.md), "Execution", "Record per path"), with their own ladder classes | as there |
@@ -2046,6 +2131,14 @@ refuses `/loop` itself. A bundle whose packs declare one declares `package` [34,
 ([component-interfaces.md](component-interfaces.md), the `package` row 34); `standard-pack build`
 computes that 34 for a bundle it builds (its revision table counts a loop's `reads` in a
 `linear_steps` pack as 34, [resource-verify.md](resource-verify.md), "The `package` revision").
+A build before Workflow #506 S4 (below 0.12.108) refuses a press step's `{"maximum": true}` before
+`PackageAdmitted`: its declaration gate takes a press count's object of `fact_key` and `minus` alone
+(`resource_declaration_invalid`, `UnknownField` at `/operations/<i>/presses/maximum`), whatever it
+holds, at every run, loudly. A bundle whose packs declare one declares `package` [36, 36], which the
+`package` edge of an earlier installer refuses before it places anything
+([component-interfaces.md](component-interfaces.md), the `package` row 36); `standard-pack build`
+computes that 36 (its revision table counts `maximum` under a press step's `presses` in a
+`linear_steps` pack as 36). Row 35 is another slice's.
 
 ## Tools
 

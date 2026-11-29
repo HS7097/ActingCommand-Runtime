@@ -86,6 +86,9 @@
 //!   reads it, a row of [`ROWS`].
 //! - **The readings of a loop's round**, 34 (Workflow #506 S2, register §1.570): the member `reads`
 //!   of a task file's `loop`, whatever it holds, in a `linear_steps` pack, a row of [`ROWS`].
+//! - **A press of a dialog's maximum**, 36 (Workflow #506 S4, register §1.572): the member
+//!   `maximum` of an operation's `presses`, whatever it holds, in a `linear_steps` pack, a row of
+//!   [`ROWS`].
 //!
 //! Any other file needs nothing here, and so does a JSON file that does not read (the format step
 //! refuses it). A feature that adds a `package` revision adds its row here, in its own slice.
@@ -191,6 +194,9 @@ const LOOP_REVISION: u64 = 33;
 /// Revision 34: the readings a loop's round reads for the selects of its body (Workflow #506 S2),
 /// the member `reads` of a task file's `loop` (a row of [`ROWS`]).
 const LOOP_READS_REVISION: u64 = 34;
+/// Revision 36: a press step that presses a dialog's maximum (Workflow #506 S4), the member
+/// `maximum` of an operation's `presses` (a row of [`ROWS`]).
+const MAXIMUM_PRESS_REVISION: u64 = 36;
 const VARIABLES: &str = "variables";
 const PROVIDES: &str = "provides";
 const IRREVERSIBLE: &str = "irreversible";
@@ -321,11 +327,11 @@ const fn when(
 /// The members of the bundle's files that the `package` rows 4 to 11, 13, 14, 17, (Workflow #463
 /// INT-1) 19, (Workflow #463 SEL-GRID G2) 21, (Workflow #428 S168-LK) 22, (Workflow #477 LR-1) 25,
 /// (Workflow #455 TK-1) 26, (Workflow #503 LIST-A) 27, (Workflow #503 LIST-B) 29, (Workflow #503
-/// LIST-C) 30, (Workflow #503 LIST-D) 31, (Workflow #506 S1) 33 and (Workflow #506 S2) 34 and the
-/// register sections they cite, and the B train's sections, put into a revision: each with its
-/// file, its place, what it holds, its condition and its revision
+/// LIST-C) 30, (Workflow #503 LIST-D) 31, (Workflow #506 S1) 33, (Workflow #506 S2) 34 and
+/// (Workflow #506 S4) 36 and the register sections they cite, and the B train's sections, put into
+/// a revision: each with its file, its place, what it holds, its condition and its revision
 /// (`contracts/resource-verify.md`, "The `package` revision", lists them with their sources).
-const ROWS: [Row; 59] = [
+const ROWS: [Row; 60] = [
     // 4, Workflow #411 B15 (register §1.110 B15-10, §1.111): a `scheduling_outcome` mapping's
     // `remedy`, `control.json`'s `provides`.
     row(TASK, "remedy", Place::Under("mappings"), 4),
@@ -658,6 +664,20 @@ const ROWS: [Row; 59] = [
         Place::Under("loop"),
         Condition::LinearSteps,
         LOOP_READS_REVISION,
+    ),
+    // 36, Workflow #506 S4 (§1.572; contracts/linear-steps.md, "The maximum"): a press step's
+    // `maximum`, the member of the object an operation's `presses` holds, whatever it holds, in a
+    // pack whose control's `execution_mode` is `linear_steps`: every Runtime before it refuses the
+    // member's name at its declaration gate (`UnknownField` at `/operations/<i>/presses/maximum`),
+    // whatever it holds, and its kernel reader does too. A page-graph task's `presses` is refused
+    // by this build (`presses requires linear_steps`), so it needs nothing here. Row 35 is another
+    // slice's.
+    when(
+        TASK,
+        "maximum",
+        Place::Under("presses"),
+        Condition::LinearSteps,
+        MAXIMUM_PRESS_REVISION,
     ),
 ];
 

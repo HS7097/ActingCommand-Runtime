@@ -3209,3 +3209,12 @@ tests = [
     "actingcommand-lab-rescue::lib::install::gate_503_spc1::spc1_l4_a_pack_whose_declaration_cannot_be_read_is_refused_in_the_plan",
 ]
 incident = ["#503 SPC-1"]
+
+# Workflow #506 S4 (0.12.108; register §1.572; brief rd-1123/brief-506-s4.md, ruling 4; contracts/standard-pack-schedule.md, "A maximum press and the opt-in"), the resource tools' half, on a game root on disk of three linear_steps source packages (two whose press step presses the maximum, one of them held, and one pressing a constant 3), no clock read: the check's step over the policy crate's one comparison and the Runtime's metadata reader warns standard_pack_rule_maximum_not_opted_in for each rule whose package presses the maximum and that does not opt in to its dispatch's values, held or not, in file order, naming game, schedule.json, the rule's pointer, the rule, its package and the step (r1); the same rules opted in (dispatch_parameters true) get none, and the rule of the package that presses a constant never does (r2).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-resource-tooling::lib::gate_506_s4::s4_r1_the_check_warns_of_each_rule_whose_package_presses_the_maximum_and_does_not_opt_in",
+    "actingcommand-resource-tooling::lib::gate_506_s4::s4_r2_a_rule_that_opts_in_gets_no_warning",
+]
+incident = ["#506 S4"]

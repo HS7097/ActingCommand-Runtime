@@ -538,6 +538,13 @@ crate::outcome_codes! {
         // reference (keys `game`, `path`, `standard_pack_problem`, `json_pointer`). The Runtime's
         // root reader and check-config report it; the resource tools share the same check.
         StandardPackRootInvalid => "standard_pack_root_invalid": error / declaration_error,
+        // Workflow #506 S4 (register §1.572): a rule of a game root's `schedule.json` (held or
+        // not) does not opt in to the schedule values of its dispatch (`dispatch_parameters`) while
+        // its package's entry task presses a dialog's maximum (keys `game`, `path`, `json_pointer`
+        // the rule, `task_id` the rule, `package_id` its package, `pack_operation_id` the step):
+        // every scheduled run of it would be refused before it touches the device.
+        // `standard-pack check` warns, the workbench records it once per rule at activation.
+        StandardPackRuleMaximumNotOptedIn => "standard_pack_rule_maximum_not_opted_in": warning / declaration_error,
         // #503 SPC-1 (register §1.567): a member of a game root's `schedule.json` (a rule's
         // `trigger` or `feedback_stop`, a pool's `observation`, an activity goal's `metric`)
         // names an outcome key of a rule (held or not) that the rule's package does not declare

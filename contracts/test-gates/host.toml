@@ -5295,3 +5295,12 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_506_loop::loop_h_s2_a_round_judges_by_its_own_balance_and_the_end_publishes_the_last_reading",
 ]
 incident = ["#506 S2"]
+
+# Workflow #506 S4 (0.12.108; register §1.572; brief rd-1123/brief-506-s4.md, rulings 2 and 3; contracts/linear-steps.md, "The maximum"), the host's half, on S1's host fixtures, no clock read. A 2 x 1 linear_steps package (open shop to reward, max a press of the dialog's maximum on reward, leave reward to done): a direct run through the host presses it once, Completed on done after three steps and three taps, no row of the phase loop. Through the host's own path of a scheduled contained task on the policy instance (S1's policy run with this package): the task opted in to its dispatch's values, which nothing bounds, is told spend_bounded false and no run_cap, and its run completes with three taps and three effect intents on the ledger, no failed terminal; the task not opted in (told neither) and the capped task (told run_cap 3) each end with the failed terminal contained_task_spend_unbounded_refused, the run returning its failure, with no capture, no tap and no effect intent on the ledger. Adapted, the reader's struct gaining a member: gate_411_b15p_host (maximum_press None)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_506_loop::s4_h_a_direct_run_presses_the_maximum_once",
+    "actingcommand-runtime-host::lib::tests::gate_506_loop::s4_h_a_scheduled_run_presses_the_maximum_only_where_it_is_told_nothing_bounds_it",
+]
+incident = ["#506 S4"]

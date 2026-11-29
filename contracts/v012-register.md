@@ -57053,6 +57053,178 @@ diagnostic shows a `contained_task_loop_round_read` row per judged frame before 
 compare its value with the judged frame. **Rollback** to 0.12.106 is as above; the rows already
 written stay in their runs' diagnostic streams. In the release notes' language: 带 `reads` 的循环每一轮判读完、选择之前，先在这次运行的任务诊断里写一行 `contained_task_loop_round_read`（第几轮、每个标记发布的键、读到的值和置信度或未知的原因、采帧时刻），运行后来失败这一行也留着；`reads: null` 当作没写；策略读这些键时，门写「未知算通过」或项写「未知取替代值」的，准入拒绝（`loop_reads_substitute`）。
 
+### 1.572 Slice #506 S4 (0.12.108): a press step may press the control that sets a dialog's quantity to its maximum, and a run presses it only where nothing bounds its spending; every other run is refused before it touches the device (board #506, an approved feature; the rulings are the coordinator's of 11-29, which adopt the design study's B3.3 with their own decisions, not the owner's words; coordinator work order `rd-1123/brief-506-s4.md`; on slice S2's head `3c2d0b53`, which holds main `907112d5`; slices built beside it write §1.571 and take `package` 35)
+
+It ships in 0.12.108 and takes `package` 36 (35 is another slice's). [linear-steps.md](linear-steps.md)
+("The maximum"; the admission row `presses_maximum`; the rows of "Failure codes"; "Older builds"),
+[standard-pack-schedule.md](standard-pack-schedule.md) ("A maximum press and the opt-in"),
+[remedies.md](remedies.md) (section 4, the row `spend_bounded`) and
+[scheduling/v2/README.md](scheduling/v2/README.md) (`dispatch_parameters`) for what a maximum press
+reads of `spend_bounded`, [resource-verify.md](resource-verify.md) (the revision table's row 36),
+[component-interfaces.md](component-interfaces.md) (`package` 36) and the catalogue's entries
+`contained_task_spend_unbounded_refused` and `standard_pack_rule_maximum_not_opted_in` are the
+contract.
+
+**The problem.** Many purchase dialogs have a control that sets the quantity to the most that can be
+bought, the least of what the balance pays for and the shop's limit, by the game's own rule.
+Recordings so far buy one unit. For a currency nothing else wants (a token of an event that expires,
+a free daily allowance) the owner wants all of it spent in one confirmation instead of one unit a run
+or a round. The danger is the same control pressed where the evaluation holds part of that currency
+back (a reserve, a spend line, a goal it serves): the maximum would spend through the bound. So the
+press exists only where the evaluation said that nothing bounds the spending, or where a person ran
+the package directly.
+
+**The rulings, as built.**
+- *1, the form* (`crates/execution-kernel/src/contained_task/linear.rs`: `TaskPresses::Maximum`,
+  `TaskPressesMaximum`, `LinearPresses::Maximum`; `crates/pack-containment/src/source/declarations.rs`:
+  `Declaration::presses`). A third form of `presses`, `{"maximum": true}`, one press of the step's
+  control. Every rule of a press step holds for it (a press click, a step that stays on its page,
+  entered from another page, no retry, refused in a page-graph task). The declaration gate refuses
+  another member beside `maximum` (`UnknownField` at that member), a `maximum` that is no Boolean
+  (`InvalidType`) and `false` (`InvalidValue`); admission refuses a `false` that reached it
+  (`contained_task_linear_invalid`, `reason=presses_maximum`). Its count is one press
+  (`linear_press_counts`), run by the press step's own execution, `run_linear_presses`, unchanged.
+  Inside a loop's body it is admitted (`loop_member` refuses only a count that reads a fact).
+- *2, where it is pressed* (`crates/execution-kernel/src/contained_task/linear_loop.rs`: `RunTold`,
+  `RunTold::rounds_source`, `PreparedContainedTask::run_told`, `rounds_in_effect`,
+  `PreparedContainedTask::refuse_maximum_press`). S1's reading of what the run was told (a policy
+  dispatch's `run_cap` and `spend_bounded`, from its snapshot; nothing for a run without a dispatch)
+  is now one function, `run_told`, which the loop's rounds and the maximum both call, and S1's rule
+  of the rounds' source is now one function, `RunTold::rounds_source`, which `rounds_in_effect`
+  calls for the source it counts rounds by and the maximum calls for whether it may press: the
+  same table, judged once per caller, never a second rule. A package without a loop has no rounds
+  but the same source. The maximum is pressed where the source is `unbounded` or `requested`.
+- *3, everywhere else the run is refused before it touches the device*: told `run_cap` (`run_cap`),
+  told `spend_bounded` true or told neither (`one_run`), the run ends with the new code
+  `contained_task_spend_unbounded_refused` (error, `declaration_error`), detail
+  `operation=<step>`, values `pack_operation_id` (the package's first step that presses the
+  maximum) and `rounds_source` (the source found). The host asks it in its run of a contained task
+  once the run's start is recorded (the lease held, `begin_diagnostic` and the initial
+  configuration recorded) and before the store's foreground check, a handset's start gate, the
+  variable check, the prerequisite gate, the navigation and the home entry preflight
+  (`crates/runtime-host/src/host/contained_task.rs`); the kernel asks it again in its own run of a
+  `linear_steps` package, after the key steps' refusal and before the press counts, the loop's
+  rounds and the first capture (`run_with_collector`). Nothing of the package runs, the steps before
+  the press included; no effect intent, so nothing is called indeterminate.
+- *4, told before it is placed* (`crates/policy/src/compose.rs`: `standard_pack_maximum_not_opted_in`,
+  `StandardPackMaximumNotOptedIn`; `crates/resource-tooling/src/standard_pack_check.rs`:
+  `maximum_rules_not_opted_in`; `crates/runtime-host/src/host/standard_pack_schedule.rs`:
+  `report_maximum_not_opted_in`; `RemedyDeclarations::maximum_press`). A rule, held or not, whose
+  `dispatch_parameters` is not `true` and whose package's entry task presses the maximum can never
+  run under the scheduler. One comparison of the policy crate judges it, rule by rule in file
+  order; the check runs it after the comparison of the outcome keys of #503 SPC-1 (§1.567), the
+  place that slice put its comparison of rules with packages, and lists one warning per rule,
+  `standard_pack_rule_maximum_not_opted_in` (warning, `declaration_error`; `game`, `path`,
+  `json_pointer` the rule, `task_id`, `package_id`, `pack_operation_id` the step); the workbench
+  records it once per rule at activation, as SPC-1's code is recorded, and again only after a
+  composition without it. A warning, not a refusal.
+- *5, in a loop* a round that holds the maximum is a round as any other: the loop's rounds in effect
+  are unchanged, `at_most` under `unbounded` and `requested`; a run whose source is `run_cap` or
+  `one_run` is refused before its first round.
+- *6, accounting is unchanged*: no amount is computed from the press; the pools the task consumes are
+  read after the run as before.
+- *7, `package` 36*: a pack that declares the member; every Runtime before it refuses it at its
+  declaration gate (`UnknownField` at `/operations/<i>/presses/maximum`), an older installer the
+  bundle at its `package` edge.
+- *8, unchanged byte for byte*: every package without the member, the two other forms of `presses`,
+  S1's loop (the same reading and the same table, now named) and S2's readings.
+- *9, not this slice*: adding the step to an existing recording, a quantity typed as a number, a
+  slider, reading the quantity the dialog then shows.
+
+**Why a refusal and not a quieter ending.** A package that would spend through a bound must not look
+as if it ran. Ending it as completed, or pressing one unit instead, would report a purchase the
+package was not written to make, and would hide that its rule can never do what it is for: the
+person who placed it would see a task that runs and buys too little. A refusal is a failure of the
+run under its own code, visible at every dispatch, rerun only and paced as every failure that repeats
+([policy-suspension.md](policy-suspension.md), "Which failures accumulate"), and the one case the
+files settle is told before placement by the check and at activation by the workbench.
+
+**Checked by reading before building** (the work order's stop conditions; none holds).
+- S1's judgement asked without a loop: S1's reading and table lived inside `loop_rounds`, which
+  reads nothing for a package without a loop. They are now `run_told` and `rounds_source`, called
+  by `loop_rounds` exactly as before (the same calls in the same order: the run kind, then one
+  snapshot naming `first` and the key `run_cap`, then `run_cap`, then `spend_bounded`), and by the
+  maximum only for a package that holds one, so a package without a maximum press asks, reads and
+  records nothing new.
+- The refusal before the first capture: in a host run a gated package's entry gate captures before
+  the kernel's `RunStarted`, so the kernel's place alone would come after the gate's first capture
+  (and a prerequisite's or the return-home package's inputs). The host's place, beside the variable
+  check of Workflow #455 TK-1, is after the run's start is recorded and before every gate; it moves
+  nothing an existing gate pins: the chain of the store's foreground check, the handset's start gate
+  and the unlisted entry's note runs as before, in its order, for every run the refusal lets through,
+  and a package without the member is never refused there.
+- The check sees both: the rule's opt-in is the member `dispatch_parameters` of the rule as written
+  in `schedule.json` (`ScheduleRule::body`, which the composer copies into the rule's task, the
+  member not being one of the business part that `catalog_business` takes from `pack-catalog.json`),
+  and the package's step is read by the Runtime's metadata reader the check already runs on every
+  package (`read_remedy_declarations`).
+- `package` 36: no pack of 0.12.107 writes the member, so this build, speaking [3, 36], places and
+  runs every bundle of [3, 34] (and 35's) as before; an installer of 0.12.107 refuses only a bundle
+  that declares 36.
+
+**Tests** (the exec gate map row "#506 S4", the host row "#506 S4", the apps row "#506 S4"; no clock
+read in a gate file). None was run here; each was read against its path.
+
+| Test | What it shows |
+|---|---|
+| execution-kernel `contained_task::gate_506_loop::s4_a_maximum_press_presses_once_in_a_direct_run_and_where_nothing_bounds_the_spend` | the maximum path (open, buy, max, ok, close) without a loop: a direct run and a dispatch told `spend_bounded` false press max once (one intent and completion at pixel 1), five steps, five inputs, each input sent with its intent already on record; no fact read, then one |
+| `…::s4_a_maximum_press_is_refused_before_any_capture_where_the_spend_may_be_bounded` | told `run_cap` 3, `spend_bounded` true and neither: the code, `operation=max`, `pack_operation_id` and `rounds_source` (`run_cap`, `one_run`, `one_run`); one fact read, no capture, no input, no step started, no intent, `RunStarted` written |
+| `…::s4_inside_a_loop_the_maximum_is_pressed_in_its_round_and_the_loop_ends_by_its_condition` | with the loop buy to ok (at most 3): the direct run and the unbounded dispatch press max in round 1, the second round's list shows no mark, the loop ends `condition_not_met` (1 of 3, `requested` or `unbounded`), six steps, five inputs; the dispatch reads its snapshot twice (the maximum, the rounds) |
+| `…::s4_inside_a_loop_a_maximum_press_is_refused_before_any_capture_alike` | the loop told `run_cap` 2, `spend_bounded` true and neither: refused alike, before any round |
+| `…::s4_maximum_false_and_the_member_beside_another_form_are_refused_at_validation` | the gate's `InvalidValue` (`false`), `InvalidType` (1) and `UnknownField` (beside `fact_key`, beside `minus`) at their pointers; admission's `presses_maximum` behind the gate; the maximum, a constant and the run cap admitted on the same step |
+| actinglab `tests::gate_506_s4::s4_a_maximum_press_in_a_linear_steps_pack_needs_revision_36_and_nothing_else_does` | the revision table: 36 for `maximum` under `presses` in a `linear_steps` pack (`true`, `false`, `null`), 25 for the other two forms, nothing for a task file's own member or in a page-graph pack |
+| runtime-host `tests::gate_506_loop::s4_h_a_direct_run_presses_the_maximum_once` | a direct run through the host: Completed on done, three steps, three taps |
+| `…::s4_h_a_scheduled_run_presses_the_maximum_only_where_it_is_told_nothing_bounds_it` | through the host's scheduled path on the policy instance: the opted-in task (told `spend_bounded` false) completes, three taps, three intents; the task not opted in (told neither) and the capped task (told `run_cap` 3) end with the failed terminal of the code, no capture, no tap, no intent on the ledger (not run: the run's failure as the scheduled path's error, as #455 TK-1's host test reads it) |
+| resource-tooling `gate_506_s4::s4_r1_the_check_warns_of_each_rule_whose_package_presses_the_maximum_and_does_not_opt_in` | the check's step over a root of three source packages: one warning each for the open and the held rule whose package presses the maximum, in file order, with pointer, rule, package and step; none for the package of a constant count |
+| `…::s4_r2_a_rule_that_opts_in_gets_no_warning` | the same rules opted in: none |
+
+Not built as a test: the workbench's record (its path is SPC-1's, one call beside it, and its gate
+`gate_503_spc1` needs a game root of linear packages that the composer admits); the check's whole
+run (its cross-check admits every package, which a source package with a press step was never asked
+to pass in the resource tools' gates; the test calls the check's step as the check does). Read and
+unchanged: kernel `gate_477_lr1` (the two forms, a package without the member byte for byte),
+`gate_506_loop`'s S1 and S2 tests (a loop without the maximum: the same reads in the same order),
+`gate_463_kp1`'s key refusal (its place before the maximum's); host `gate_506_loop`'s S1 and S2
+tests, `gate_455_tk1` (its refusal after the maximum's, which a package without the member passes),
+`gate_503_spc1`; resource-tooling `gate_503_spc1`, `gate_477_lr1`. Adapted: kernel
+`gate_506_loop`'s `Device` keeps, for each input, the intents on record when it is sent (no existing
+test reads it); host `gate_411_b15p_host` (`maximum_press: None` in the reader's struct); the pins
+of the `package` range, [3, 36]: `gate_463_kp1` (`KEY_REVISION + 19`), recognition-pack's
+`gate_463_sel2l` (`SHARED_READ_REVISION + 16`), lab's `gate_463_sel2l_rows`, lab-rescue's
+`gate_463_v1`, actinglab's `gate_477_cv1`, `gate_455_tk1` and `gate_455_rr1`, actinglab-architecture's
+`component_interfaces`. No test is renamed or retired. Before the slice of `package` 35 is stacked
+under this one, everything here passes on its own (no gate reads a row per revision); stacking meets
+that slice's pins of [3, 35] on the same lines, which become [3, 36], and its row 35 goes before
+row 36 in the two tables.
+
+**Known limits.**
+- A package that presses the maximum and runs as a layer of a policy dispatch (a prerequisite, the
+  return-home package, a navigation or interrupt layer) is not told the dispatch: the layer's
+  runtime answers no policy dispatch, so its source is `requested` and it presses. No layer rule
+  refuses such a package here (the loop's `linear_loop` does for a loop); a purchase belongs in the
+  dependent package, never in a layer.
+- In a host run the source is read twice (before the gate and in the kernel), and a third time in a
+  loop for its rounds: the dispatch's values are the run's overlay, which does not change, so the
+  answers agree; each costs one read of the instance's snapshot, and only for a package that holds a
+  maximum press.
+- The check warns only of the case the files settle. A rule that opts in may still be told
+  `spend_bounded` true or a `run_cap` by its evaluation and be refused at each dispatch; nothing
+  tells that ahead.
+- A standard pack's trial and the Lab's `run start` are direct runs (`requested`) and press the
+  maximum, as the ruling says.
+- The quantity the dialog shows is not read; the game's own rule of its maximum is trusted.
+
+**At deploy.** Nothing to configure. Nothing changes until a pack writes the member; such a pack
+needs this build's Runtime and tools (its bundle declares `package` 36), and its rule opts in to
+`dispatch_parameters` if it is to run under the scheduler. `actinglab standard-pack check` warns of a
+rule that does not; the workbench records the same at activation.
+
+**Rollback.** To 0.12.107: a pack that writes the member is refused by its declaration gate
+(`UnknownField` at `/operations/<i>/presses/maximum`) before `PackageAdmitted`, at every run, loudly,
+and that installer's `package` edge refuses a bundle that declares 36. Nothing is stored: the
+refused runs' terminals and the workbench's records are records of codes that build does not know
+and reads as any other. In the release notes' language: 线性步骤包的按压步骤可以写第三种 `presses`：`{"maximum": true}`，按一次对话框里把数量设成最大的那个控件，其余按压步骤的规矩照旧（停在本页、由别的页进入、不重试）；`false` 或与 `fact_key`、`minus` 并写在校验时拒绝。只有在评估明说花费不受任何限制时（策略派发带 `spend_bounded` 为 false 且不带 `run_cap`）或没有派发的直接运行（Lab 的 `run start`、标准包试跑）才按；其余运行在记录开始之后、碰设备之前就以 `contained_task_spend_unbounded_refused` 结束，包里的步骤一步都不跑。没有选择 `dispatch_parameters` 的规则其包里有这种按压时，`standard-pack check` 列出警告 `standard_pack_rule_maximum_not_opted_in`，调度工作台激活时每条规则记一次。写了这个成员的包需要 `package` 36。
+
 ## 2 Removals and changes of option 丙 (M-PKG §4.3, §4.4)
 
 Deleted outright, no old-version reader (M-PKG §7). The slice named deletes the field and its

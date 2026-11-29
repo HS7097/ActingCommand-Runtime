@@ -5435,6 +5435,10 @@ impl PreparedContainedTask {
             // Workflow #463 KP-1 (`contracts/linear-steps.md`, "Key steps"): a key the instance's
             // input cannot send refuses the run here, before any capture, input or effect intent.
             self.refuse_unsendable_key(runtime, &plan)?;
+            // Workflow #506 S4 (`contracts/linear-steps.md`, "The maximum"): a press of a dialog's
+            // maximum in a run whose spending something may bound refuses the run here, before any
+            // capture, input or effect intent.
+            self.refuse_maximum_press(runtime)?;
             return self.run_linear_steps(
                 runtime,
                 ocr_collector,

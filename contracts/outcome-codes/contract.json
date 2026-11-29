@@ -18397,6 +18397,32 @@
       "description": "A member of a standard-pack game root's schedule.json (path) names, at json_pointer, the outcome key outcome_key of the rule task_id, and that rule's package package_id does not declare it: its entry task's scheduling_outcome lists no mapping of that key (#503 SPC-1, register section 1.567; contracts/standard-pack-schedule.md \"Outcome keys a rule names\"). The members that name an outcome key are a rule's trigger and feedback_stop (an outcome predicate, through all, any and not), a pool's observation and an activity profile goal's metric (of the kind outcome); every rule is judged, held or not. Every dispatch of such a rule would be refused before it reached the device (policy_run_outcome_declaration_mismatch), by the same comparison. Result: actinglab standard-pack check fails (an error, class usage_validation) with the first such member in rule order and names nothing else; so does package bundle --schedule, which writes no --out, and standard-pack adopt, after the adopted rule's own keys, naming the checkout's schedule.json and writing nothing; the installer's place refuses the bundle in its plan, install_command_refused pack_invalid with this code its cause, before anything is held or written; the Runtime's scheduler workbench records it once per rule when it composes the game (a warning: the generation is activated as before, and the rule's dispatches stay refused) and again only after the rule has been composed without it.",
       "common_causes": "A package replaced by a newer one that no longer declares one of its outcomes while a rule's stop condition still names it, or a rule written with a key its package never declared.",
       "handling": "Declare the outcome in the package (a scheduling_outcome mapping of that key in its entry task) or take the key out of the rule's member at json_pointer, then check and place the bundle again."
+    },
+    "standard_pack_rule_maximum_not_opted_in": {
+      "category": "warning",
+      "ladder_class": "declaration_error",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "game": "required",
+        "path": "required",
+        "json_pointer": "required",
+        "task_id": "required",
+        "package_id": "required",
+        "pack_operation_id": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.108",
+      "description": "The result: the rule task_id of a standard-pack game root's schedule.json (path; json_pointer the rule), held or not, can never run under the scheduler: it does not opt in to the schedule values of its dispatch (its dispatch_parameters is not true), so the evaluation never tells its dispatch spend_bounded, and its package package_id presses a dialog's maximum (its entry task's step pack_operation_id, presses {\"maximum\": true}), which a run presses only where it was told spend_bounded false or has no dispatch; every scheduled run of the rule is refused before it touches the device with contained_task_spend_unbounded_refused (Workflow #506 S4, register section 1.572; contracts/standard-pack-schedule.md \"A maximum press and the opt-in\"). The operation: the comparison of each rule with its package's declaration, one finding per rule. A warning, not a refusal: actinglab standard-pack check lists it among its warnings and checks the root; the Runtime's scheduler workbench records it once per rule when it composes the game (the generation is activated as before) and again only after the rule has been composed without it. The package may be meant for direct runs, which press the maximum.",
+      "common_causes": "A take-all purchase package placed under a rule that was written before the rule's opt-in, or a package whose quantity step was changed to the maximum while its rule stayed as it was.",
+      "handling": "If the package is meant to run under the scheduler, write dispatch_parameters true in the rule (and keep anything that bounds the task's spending off it, or the run is refused for that reason); if it is meant for direct runs only, nothing is needed; if a bound applies, record the quantity as presses that read run_cap instead of the maximum."
     }
   },
   "locations": {

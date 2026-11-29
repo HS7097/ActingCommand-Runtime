@@ -185,6 +185,11 @@ pub struct RemedyDeclarations {
     /// in mapping order (`SchedulingOutcomeDeclaration::outcome_keys`); empty without the member.
     /// `standard-pack check` and the scheduler workbench hold the keys a rule names to them.
     pub outcome_keys: Vec<String>,
+    /// Workflow #506 S4 (register §1.572): the id of the first operation of its entry task whose
+    /// press step presses the dialog's maximum (`"presses": {"maximum": true}`); `None` without
+    /// one. `standard-pack check` and the scheduler workbench warn of a rule of such a package
+    /// that does not opt in to its dispatch's values, whose every scheduled run is refused.
+    pub maximum_press: Option<String>,
 }
 
 impl RemedyDeclarations {
@@ -235,26 +240,37 @@ fn dispatched_value(
 /// press steps of the task document `task` read their counts from (`operations[].presses`, the
 /// kernel's own reader of the member, [`super::linear::TaskPresses`]), in operation order. A member
 /// that does not read refuses the package, as the task's own reader refuses it at admission
-/// (`contained_task_program_invalid`).
-fn press_fact_keys(task: &serde_json::Value) -> Result<Vec<String>, ContainedTaskError> {
+/// (`contained_task_program_invalid`). Workflow #506 S4: with the id of the first operation whose
+/// press step presses the dialog's maximum (`TaskPresses::asks_maximum`), `None` without one.
+fn press_fact_keys(
+    task: &serde_json::Value,
+) -> Result<(Vec<String>, Option<String>), ContainedTaskError> {
     let mut keys = Vec::new();
+    let mut maximum = None;
     let operations = task
         .get("operations")
         .and_then(serde_json::Value::as_array)
         .into_iter()
         .flatten();
-    for declared in operations.filter_map(|operation| {
+    for (operation, declared) in operations.filter_map(|operation| {
         operation
             .get(super::linear::PRESSES_MEMBER)
             .filter(|value| !value.is_null())
+            .map(|declared| (operation, declared))
     }) {
         let presses: super::linear::TaskPresses = serde_json::from_value(declared.clone())
             .map_err(|_| {
                 ContainedTaskError::new(ExecutionKernelCode::ContainedTaskProgramInvalid.code())
             })?;
         keys.extend(presses.fact_key().map(str::to_owned));
+        if maximum.is_none() && presses.asks_maximum() {
+            maximum = operation
+                .get("id")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned);
+        }
     }
-    Ok(keys)
+    Ok((keys, maximum))
 }
 
 impl PreparedContainedTask {
@@ -298,7 +314,9 @@ impl PreparedContainedTask {
             .map(str::to_owned)
             .collect::<Vec<_>>();
         // Workflow #477 LR-1: a press count read from a dispatch parameter is read as a cap is.
-        cap_fact_keys.extend(press_fact_keys(bundle.operation())?);
+        // Workflow #506 S4: and the step that presses the dialog's maximum, if any.
+        let (press_keys, maximum_press) = press_fact_keys(bundle.operation())?;
+        cap_fact_keys.extend(press_keys);
         // #503 SPC-1: the keys a catalogue may name of the outcome of the package's runs.
         let outcome_keys = scheduling
             .iter()
@@ -321,6 +339,7 @@ impl PreparedContainedTask {
             variables: control.variables,
             cap_fact_keys,
             outcome_keys,
+            maximum_press,
         })
     }
 

@@ -328,6 +328,13 @@ actingcommand_contract::outcome_codes! {
         // `observed_at_unix_ms`).
         /// Info. A round's readings were judged on a frame.
         ContainedTaskLoopRoundRead => "contained_task_loop_round_read": info / none,
+        // Workflow #506 S4 (`contracts/linear-steps.md`, "The maximum"): a run of a package whose
+        // press step presses a dialog's maximum, in a run whose rounds' source is neither
+        // `unbounded` nor `requested`; refused after `RunStarted` and before any capture, input or
+        // effect intent (keys `pack_operation_id`, the step, and `rounds_source`, the source
+        // found).
+        /// Error. A maximum press in a run whose spending something may bound.
+        ContainedTaskSpendUnboundedRefused => "contained_task_spend_unbounded_refused": error / declaration_error,
     }
 }
 

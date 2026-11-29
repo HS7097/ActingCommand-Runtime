@@ -61,9 +61,24 @@
 //! refusals of an entry names it (`reading_id`). A round's entry for a reading is the run's end's
 //! value of it ([`ResourceReadingValue::fact_value`]), read as a policy reads a stored record of it
 //! ([`SelectionFactEntry::of_value`]).
+//!
+//! Workflow #506 S4 (`contracts/linear-steps.md`, "The maximum"; register §1.572; the
+//! coordinator's rulings 1 to 9 in the work order of board #506): a press step may press the
+//! control that sets a dialog's quantity to its maximum, `{"maximum": true}`. What the run was told
+//! of the bound of its spending is read once, before its first capture, by S1's reading
+//! ([`PreparedContainedTask::run_told`]), and judged by S1's one rule of the rounds' source
+//! ([`RunTold::rounds_source`]), with or without a loop: a package without one has no rounds but
+//! the same source. The maximum is pressed only where that source is `unbounded` (the dispatch told
+//! `spend_bounded` false) or `requested` (a run without a dispatch); every other run of such a
+//! package ends after `RunStarted`, before any capture, input or effect intent, with
+//! `contained_task_spend_unbounded_refused`, naming the step and the source
+//! ([`PreparedContainedTask::refuse_maximum_press`]). The host asks the same before its entry gate,
+//! so a gated run is refused before the gate's first capture too.
 
 use super::designated_effects::CapUnknownReason;
-use super::linear::{LinearEffect, LinearFrom, LinearPresses, LinearStep, OptionalRun};
+use super::linear::{
+    LinearEffect, LinearFrom, LinearPresses, LinearStep, OptionalRun, TaskPresses,
+};
 use super::readings::{ResourceReadingProblem, judge_resource_reading};
 use crate::codes::{ExecutionKernelCode, RoundsSource};
 use crate::contained_task::candidates::{TaskWhen, definitely_failed};
@@ -136,6 +151,34 @@ pub(super) struct LinearLoop {
 pub(super) struct LoopRounds {
     count: u32,
     source: RoundsSource,
+}
+
+/// Workflow #506 S4: what a run was told of the bound of its spending, read once after
+/// `RunStarted` and before its first capture ([`PreparedContainedTask::run_told`], S1's reading):
+/// whether a policy dispatched it and, for one that was, the `run_cap` and `spend_bounded` its
+/// snapshot holds.
+#[derive(Clone, Copy)]
+pub(super) struct RunTold {
+    policy_dispatch: bool,
+    run_cap: Option<u32>,
+    spend_bounded: Option<bool>,
+}
+
+impl RunTold {
+    /// The rounds' source of the run (`contracts/linear-steps.md`, "A bounded loop", the table of
+    /// the rounds in effect), S1's one rule, which [`rounds_in_effect`] and (Workflow #506 S4) a
+    /// maximum press both read: a run without a dispatch `requested`; a policy dispatch that
+    /// carries `run_cap` `run_cap`; else, where it carries `spend_bounded` false, `unbounded`;
+    /// every other policy dispatch, `spend_bounded` true or absent, `one_run`. An absence is never
+    /// read as permission.
+    pub(super) fn rounds_source(self) -> RoundsSource {
+        match (self.policy_dispatch, self.run_cap, self.spend_bounded) {
+            (false, _, _) => RoundsSource::Requested,
+            (true, Some(_), _) => RoundsSource::RunCap,
+            (true, None, Some(false)) => RoundsSource::Unbounded,
+            (true, None, _) => RoundsSource::OneRun,
+        }
+    }
 }
 
 /// What the step that opens a round judges on its decision frame: the loop's `continue`, when it
@@ -488,21 +531,17 @@ impl TaskLoop {
 }
 
 /// The rounds in effect of a loop that asks for `at_most` (`contracts/linear-steps.md`, "A bounded
-/// loop", the table of the rounds in effect): for a run its policy dispatched (`policy_dispatch`)
-/// that carries `run_cap`, the lesser of the two (`run_cap`); else, where it carries
-/// `spend_bounded` false, `at_most` (`unbounded`); for every other policy dispatch, `spend_bounded`
-/// true or absent, one round (`one_run`); for a run without a dispatch `at_most` (`requested`).
-pub(super) fn rounds_in_effect(
-    at_most: u32,
-    policy_dispatch: bool,
-    run_cap: Option<u32>,
-    spend_bounded: Option<bool>,
-) -> LoopRounds {
-    let (count, source) = match (policy_dispatch, run_cap, spend_bounded) {
-        (false, _, _) => (at_most, RoundsSource::Requested),
-        (true, Some(run_cap), _) => (at_most.min(run_cap), RoundsSource::RunCap),
-        (true, None, Some(false)) => (at_most, RoundsSource::Unbounded),
-        (true, None, _) => (1, RoundsSource::OneRun),
+/// loop", the table of the rounds in effect), by the source of what the run was told (`told`,
+/// [`RunTold::rounds_source`]): for a run its policy dispatched that carries `run_cap`, the lesser
+/// of the two (`run_cap`); else, where it carries `spend_bounded` false, `at_most` (`unbounded`);
+/// for every other policy dispatch, `spend_bounded` true or absent, one round (`one_run`); for a
+/// run without a dispatch `at_most` (`requested`).
+pub(super) fn rounds_in_effect(at_most: u32, told: RunTold) -> LoopRounds {
+    let source = told.rounds_source();
+    let count = match source {
+        RoundsSource::RunCap => told.run_cap.map_or(at_most, |run_cap| at_most.min(run_cap)),
+        RoundsSource::OneRun => 1,
+        RoundsSource::Unbounded | RoundsSource::Requested => at_most,
     };
     LoopRounds { count, source }
 }
@@ -552,29 +591,83 @@ impl PreparedContainedTask {
         let Some(linear_loop) = linear_loop else {
             return Ok(None);
         };
-        if !runtime.policy_dispatch() {
-            return Ok(Some(rounds_in_effect(
-                linear_loop.at_most,
-                false,
-                None,
-                None,
-            )));
-        }
         let first = self
             .program
             .operations
             .get(linear_loop.first)
             .map(|operation| operation.id.as_str())
             .unwrap_or_default();
-        let facts = self.cap_facts(runtime, first, RUN_CAP_KEY)?;
-        let run_cap = facts.read_present(first, RUN_CAP_KEY)?;
-        let spend_bounded = facts.read_boolean_present(first, SPEND_BOUNDED_KEY)?;
-        Ok(Some(rounds_in_effect(
-            linear_loop.at_most,
-            true,
+        let told = self.run_told(runtime, first)?;
+        Ok(Some(rounds_in_effect(linear_loop.at_most, told)))
+    }
+
+    /// Workflow #506 S1's reading, which S4 shares: what the run was told of the bound of its
+    /// spending. A run without a dispatch reads nothing. A policy dispatch's run reads its fact
+    /// snapshot once, as a press count does ([`Self::cap_facts`]): `run_cap` an unexpired integer
+    /// from 0 to 1000 where the snapshot holds it, `spend_bounded` an unexpired Boolean where it
+    /// holds it; a snapshot that cannot be had, or either value held and unreadable, ends the run
+    /// there with `contained_task_designated_effect_cap_unresolved`, naming `operation_id` and the
+    /// key.
+    pub(super) fn run_told<R: ContainedTaskRuntime>(
+        &self,
+        runtime: &mut R,
+        operation_id: &str,
+    ) -> Result<RunTold, ContainedTaskRunError<R::Error>> {
+        if !runtime.policy_dispatch() {
+            return Ok(RunTold {
+                policy_dispatch: false,
+                run_cap: None,
+                spend_bounded: None,
+            });
+        }
+        let facts = self.cap_facts(runtime, operation_id, RUN_CAP_KEY)?;
+        let run_cap = facts.read_present(operation_id, RUN_CAP_KEY)?;
+        let spend_bounded = facts.read_boolean_present(operation_id, SPEND_BOUNDED_KEY)?;
+        Ok(RunTold {
+            policy_dispatch: true,
             run_cap,
             spend_bounded,
-        )))
+        })
+    }
+
+    /// Workflow #506 S4 (`contracts/linear-steps.md`, "The maximum"; rulings 2 and 3): a run of a
+    /// package whose step plan holds a press of the dialog's maximum (`{"maximum": true}`, its
+    /// first such step) goes on only where the rounds' source of what it was told, S1's one rule
+    /// ([`Self::run_told`], [`RunTold::rounds_source`]), is `unbounded` (the dispatch told
+    /// `spend_bounded` false) or `requested` (a run without a dispatch); a package without a loop
+    /// has no rounds but the same source. Every other run, told `run_cap`, told `spend_bounded`
+    /// true or told neither, ends here with `contained_task_spend_unbounded_refused`, detail
+    /// `operation=<the step>`, values `pack_operation_id` (the step) and `rounds_source` (the
+    /// source found). A package without such a step asks nothing and reads nothing. Called after
+    /// `RunStarted` and before any capture, input or effect intent: by the kernel's own run of a
+    /// `linear_steps` package, beside the key steps' refusal, and by the host before its entry
+    /// gate captures anything (`contracts/linear-steps.md`, "The maximum").
+    pub fn refuse_maximum_press<R: ContainedTaskRuntime>(
+        &self,
+        runtime: &mut R,
+    ) -> Result<(), ContainedTaskRunError<R::Error>> {
+        let Some(operation) = self.program.operations.iter().find(|operation| {
+            operation
+                .presses
+                .as_ref()
+                .is_some_and(TaskPresses::asks_maximum)
+        }) else {
+            return Ok(());
+        };
+        let source = self.run_told(runtime, &operation.id)?.rounds_source();
+        if matches!(source, RoundsSource::Unbounded | RoundsSource::Requested) {
+            return Ok(());
+        }
+        let code = ExecutionKernelCode::ContainedTaskSpendUnboundedRefused.code();
+        Err(
+            ContainedTaskError::with_detail(code, format!("operation={}", operation.id))
+                .with_values(
+                    Outcome::new(code)
+                        .pack_operation_id(operation.id.as_str())
+                        .rounds_source(source),
+                )
+                .into(),
+        )
     }
 
     /// The end of the loop before the round after `made` rounds starts, if it ends there: the

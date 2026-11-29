@@ -107,6 +107,9 @@ const READ_LIST_OTHER_EFFECTS: &[&str] = &["click", "application", "select", "wa
 /// form.
 const PRESSES_MEMBER: &str = "presses";
 const PRESSES_PARAMETER_MEMBERS: &[&str] = &["fact_key", "minus"];
+/// Workflow #506 S4 (`contracts/linear-steps.md`, "The maximum"): the one member of the third form
+/// of `presses`, `{"maximum": true}`.
+const PRESSES_MAXIMUM_MEMBER: &str = "maximum";
 /// Workflow #477 LR-1: the click kinds that press a control once (a point, a box, an offset from a
 /// target, a target); a drag, a swipe and a long press press no count.
 const PRESS_CLICK_KINDS: &[&str] = &[
@@ -904,7 +907,10 @@ impl Declaration<'_> {
     /// among them; another key `InvalidValue` at `fact_key`, a `minus` out of range `InvalidValue`
     /// at it; `UnknownField`, `MissingField` and `InvalidType` at their members). Where the step
     /// stands in its task is [`Self::presses_entered`]'s. Runtime admission holds the mode and
-    /// takes the step into its plan.
+    /// takes the step into its plan. Workflow #506 S4: or `{"maximum": true}`, an object that
+    /// writes `maximum` and no other member (another member beside it `UnknownField` at that
+    /// member, a value that is no Boolean `InvalidType` at `maximum`, `false` `InvalidValue` at it:
+    /// the member is written only to ask for the maximum).
     fn presses(
         &self,
         operation: &Map<String, Value>,
@@ -935,6 +941,16 @@ impl Declaration<'_> {
             self.unsigned(value, &presses_pointer)?;
             if !value.as_u64().is_some_and(in_range) {
                 return Err(invalid(&presses_pointer));
+            }
+            return Ok(());
+        }
+        // Workflow #506 S4: the third form, `{"maximum": true}`, alone.
+        if let Some(maximum) = value.get(PRESSES_MAXIMUM_MEMBER) {
+            self.object(value, &presses_pointer, &[PRESSES_MAXIMUM_MEMBER])?;
+            let maximum_pointer = child(&presses_pointer, PRESSES_MAXIMUM_MEMBER);
+            self.boolean(maximum, &maximum_pointer)?;
+            if maximum.as_bool() != Some(true) {
+                return Err(invalid(&maximum_pointer));
             }
             return Ok(());
         }
