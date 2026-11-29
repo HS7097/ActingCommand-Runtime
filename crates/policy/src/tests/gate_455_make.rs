@@ -1150,3 +1150,215 @@ fn source(name: &str, document: &Value) -> CatalogDocumentSource {
         serde_json::to_vec(document).expect("fixture document bytes"),
     )
 }
+
+// ---- #455 RR4b-2 (0.12.105; register §1.562; contracts/runtime-interface.md, "The goal page's
+// needs and lines"): what the evaluation hands out of the needs it was given, on this file's world.
+// The entry `evaluate_with_goal_needs` gives the evaluation `evaluate_with_left_out_facts` gives,
+// whole, and beside it the set it was given with each goal's `goal_records_need` numbers and the
+// tasks whose term carried it; those numbers are the ones every decision that carries the pool's
+// reason says, and those tasks are the decisions that carry it, for every kind of need, the made
+// part included, and for a holding the evaluation does not know. ----
+
+impl World {
+    /// The round of [`World::evaluate`] by the entry that hands out the needs too.
+    fn evaluate_with_needs(&mut self) -> (PolicyEvaluation, crate::EvaluatedNeeds) {
+        let facts = self.facts();
+        let resource_snapshot = resources(&self.catalog, &facts);
+        let mut left_out = LeftOutFacts::default();
+        if let Some(given) = &self.needs {
+            left_out.give_record_needs(given.clone());
+        }
+        left_out.give_handed_runs(self.handed.clone());
+        crate::evaluate_with_goal_needs::<PolicyEvaluationError>(
+            &self.catalog,
+            &facts,
+            &resource_snapshot,
+            time(self.now),
+            11,
+            &BTreeSet::new(),
+            &refresh_inputs(),
+            &RemedyPlan::default(),
+            &ChainHandoverInputs::default(),
+            &RunSlots::default(),
+            &OwedReruns::default(),
+            &InstanceHolds::default(),
+            &NoProgressGuards::default(),
+            &mut self.memory,
+            &InstancePoolLines::default(),
+            &left_out,
+            &crate::DeviceGroups::default(),
+            |_, _, _| Ok(false),
+            |_: &DispatchIntent| Ok(CandidateEligibility::Eligible),
+        )
+        .unwrap_or_else(|error| panic!("the round evaluates: {error}"))
+    }
+}
+
+/// The numbers `needed`, `made`, `stock` and, known, `held` and `gap` (`to_characters` the lesser
+/// of the holding and `needed`), or a holding not known for `pending`.
+fn numbers(
+    (needed, made, stock): (u64, Option<u64>, u64),
+    held: Result<(u64, u64), crate::NeedPending>,
+) -> crate::NeedNumbers {
+    crate::NeedNumbers {
+        needed,
+        made,
+        stock,
+        held: held.map(|(held, gap)| crate::NeedHeld {
+            held,
+            to_characters: held.min(needed),
+            gap,
+        }),
+    }
+}
+
+/// The detail a `goal_records_need` of `told` says, as the contract writes it.
+fn said_numbers(told: &crate::NeedNumbers) -> String {
+    let (held, to_characters, gap) = match told.held {
+        Ok(known) => (
+            known.held.to_string(),
+            known.to_characters.to_string(),
+            known.gap.to_string(),
+        ),
+        Err(_) => (
+            "pending".to_owned(),
+            "pending".to_owned(),
+            "pending".to_owned(),
+        ),
+    };
+    let made = told
+        .made
+        .map(|made| format!(" made={made}"))
+        .unwrap_or_default();
+    format!(
+        "needed={} stock={} held={held} to_characters={to_characters} gap={gap} tables={SHA}{made}",
+        told.needed, told.stock
+    )
+}
+
+/// The tasks of `evaluation` on `instance-a` whose decision carries `goal_records_need` for
+/// `pool`, each with that reason's detail.
+fn carrying<'a>(evaluation: &'a PolicyEvaluation, pool: &str) -> BTreeMap<&'a str, &'a str> {
+    evaluation
+        .decisions
+        .iter()
+        .filter(|entry| entry.instance_id.as_deref() == Some(A))
+        .filter_map(|entry| {
+            entry
+                .reasons
+                .iter()
+                .find(|given| {
+                    given.outcome.is(PolicyCode::GoalRecordsNeed)
+                        && given.outcome.value("pool_id") == Some(&json!(pool))
+                })
+                .map(|given| (entry.task_id.as_str(), given.detail.as_str()))
+        })
+        .collect()
+}
+
+// RR4b-2 test 1 (rulings 2 and 5). For each kind of need on the item's pool, a round by the entry
+// that hands out the needs: its evaluation equals, whole, the round of `evaluate_with_left_out_facts`
+// on the same world; it hands out for `instance-a` the set it was given and one goal on `top`, whose
+// numbers are the case's: `Making` 6 made 2, no stored goal (the makers' goal, the maker alone
+// lifted: t1's `needed=6 ... gap=2 ... made=2`); `Lands` 6, no stored goal (a goal covering every
+// producer: the maker, the buyer and the farm); `Covered` 4 under a stored 50 (t4's `needed=4
+// stock=50 ... gap=50`, the three producers); `Unsplit` 10 under the stored 50 (`needed=10`, the gap
+// 56); and `Covered` 4 under the stored 50 with `top` unread (`pending`, the observation missing).
+// The lifted tasks are in catalogue order, and they are exactly the tasks whose decision carries
+// `goal_records_need` for `top`, each with the numbers handed out. Without records nothing is handed
+// out for the instance, and the evaluation is the one without the entry.
+#[test]
+fn rr4b2_t1_the_evaluation_hands_out_the_numbers_its_need_reasons_say_and_the_tasks_they_lifted() {
+    use crate::NeedPending::Observation;
+    use actingcommand_contract::ResourceTargetPendingReason::Missing;
+    let compiled = catalog(top_pool(), vec![maker(10_000), buyer(3_000), farm(2_000)]);
+    let stored = goal_record(&compiled, vec![goal_target("goal-top", TOP, 50)]);
+    let producers = vec![MAKER, BUYER, FARM];
+    let cases = [
+        (
+            "making",
+            needs(&[(TOP, 6, PoolNeedKind::Making { made: 2 })], Vec::new()),
+            false,
+            true,
+            numbers((6, Some(2), 0), Ok((4, 2))),
+            vec![MAKER],
+        ),
+        (
+            "lands",
+            needs(&[(TOP, 6, PoolNeedKind::Lands)], Vec::new()),
+            false,
+            true,
+            numbers((6, None, 0), Ok((4, 2))),
+            producers.clone(),
+        ),
+        (
+            "covered under a stored goal",
+            needs(&[(TOP, 4, PoolNeedKind::Covered)], Vec::new()),
+            true,
+            true,
+            numbers((4, None, 50), Ok((4, 50))),
+            producers.clone(),
+        ),
+        (
+            "unsplit under a stored goal",
+            needs(&[(TOP, 10, PoolNeedKind::Unsplit)], Vec::new()),
+            true,
+            true,
+            numbers((10, None, 50), Ok((4, 56))),
+            producers.clone(),
+        ),
+        (
+            "covered, the holding not read",
+            needs(&[(TOP, 4, PoolNeedKind::Covered)], Vec::new()),
+            true,
+            false,
+            numbers((4, None, 50), Err(Observation(Missing))),
+            producers,
+        ),
+    ];
+    for (case, given, with_goal, read_top, told, lifted) in cases {
+        let world = || {
+            let mut world = World::new(compiled.clone(), 8).with_needs(given.clone());
+            if with_goal {
+                world = world.with_goal(&stored);
+            }
+            if !read_top {
+                world.readings.retain(|held| held.fact_key != TOP_KEY);
+            }
+            world
+        };
+        let plain = world().evaluate();
+        let (handed, taken) = world().evaluate_with_needs();
+        assert_eq!(handed, plain, "{case}: the evaluation, whole");
+        let instance = taken
+            .get(A)
+            .unwrap_or_else(|| panic!("{case}: the needs of {A} handed out"));
+        assert_eq!(Some(&instance.set), given.get(A), "{case}: the set given");
+        assert_eq!(instance.goals.len(), 1, "{case}: {instance:#?}");
+        let goal = &instance.goals[0];
+        let lifted_ids = lifted
+            .iter()
+            .map(|task| (*task).to_owned())
+            .collect::<Vec<String>>();
+        assert_eq!(
+            (goal.pool_id.as_str(), &goal.numbers, &goal.lifted),
+            (TOP, &told, &lifted_ids),
+            "{case}"
+        );
+        let carried = carrying(&handed, TOP);
+        assert_eq!(
+            carried.keys().copied().collect::<BTreeSet<_>>(),
+            lifted.iter().copied().collect::<BTreeSet<_>>(),
+            "{case}: the decisions that carry the pool's need are the lifted tasks"
+        );
+        for (task_id, detail) in carried {
+            assert_eq!(detail, said_numbers(&told), "{case}: {task_id}");
+        }
+    }
+
+    let without = || World::new(compiled.clone(), 8).with_goal(&stored);
+    let plain = without().evaluate();
+    let (handed, taken) = without().evaluate_with_needs();
+    assert_eq!(handed, plain, "without records");
+    assert_eq!(taken.get(A), None, "without records nothing is handed out");
+}

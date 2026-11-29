@@ -110,7 +110,10 @@ pub use goals::*;
 // of 12 or lower refuses; `min` stays 12, declared [12, 13]. Revision 15 (Workflow #455 RR4b-1,
 // since 0.12.104): the request kind `GoalPageView` with its result (`goals.rs`), which no client of
 // 14 sends; every earlier request is answered as before, `GoalView` byte for byte, declared
-// [12, 15].
+// [12, 15]. Revision 16 (Workflow #455 RR4b-2 with RR4b-L, since 0.12.105): the parts `needs`,
+// `items` and `lines` of `GoalPageView` with their rows, the cursor's `set_sha256` and the page's
+// `evaluated_at_unix_ms` and `kept_state`, which no client of 15 sends or is answered; every part
+// of 15 is answered as before, declared [12, 16].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";

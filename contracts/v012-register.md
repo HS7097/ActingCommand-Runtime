@@ -55554,6 +55554,223 @@ coordinator's of 11-29). Labels, `actingd-config` 37 and the interfaces do not m
   gate may start the emulator without the gate once that claim ends without its Start (ruling 7
   (a) above).
 
+### 1.562 Slice #455 RR4b-2 with RR4b-L (0.12.105): the goal page says, by pool, what the last evaluation's set of the records still needs, what is in hand and which tasks that need lifted, the items it names, and which stored targets are lines, in three new parts of `GoalPageView`; `runtime-client` 16 (board #455; the rulings 1 to 9 are the coordinator's of 11-29, taken from the read-only study of the goal page's records and of reads in pages, with what §1.557 to §1.559 changed; coordinator work order `rd-1123/brief-455-rr4b2.md`; on main `7653e9c9`, which holds §1.545 to §1.560; §1.561 and §1.563 are slices of the same release under review, and whichever merges later keeps the sections in order)
+
+It ships in 0.12.105 and takes `runtime-client` 16. [runtime-interface.md](runtime-interface.md)
+("Goal request kinds": the kind's row and the new "The goal page's needs and lines"),
+[standard-pack-goals.md](standard-pack-goals.md) ("What a client sees"),
+[standard-pack-goal-tables.md](standard-pack-goal-tables.md) ("Who reads it"),
+[resource-targets.md](resource-targets.md) ("A pool's line": "The mark"),
+[scheduling/README.md](scheduling/README.md) (a line's known limits),
+[component-interfaces.md](component-interfaces.md) (the `runtime-client` row 16),
+[lab-two-entries.md](lab-two-entries.md) (§3, the UI list's row of the kind),
+`lab-operations.json` (the kind's `not_exposed` note), the outcome code
+`goal_page_view_set_replaced` (`contracts/outcome-codes/runtime-host.json`) and the text of
+`invalid_goal_page_view` (`contract.json`) are the contract.
+
+**The problem.** A person's records push what the scheduler farms, and since §1.557 the console can
+read the records and choose a key and a position. It could not show the consequence: for each pool,
+how much the recorded keys still need, how much is in hand, and which tasks that need lifted. Those
+numbers lived inside one evaluation and in the text of the `goal_records_need` reasons. A stored
+target on a pool that writes `spend_line` is that pool's line (§1.547) and is listed like any stock
+goal, although its gap means "below the line" and a stock goal's "still to produce"; and since
+§1.559 a line presses tasks, which the page cannot show either.
+
+**The rulings, as built.**
+- *1, `GoalView` frozen; three new parts of `GoalPageView`* (`crates/actingcommand-contract/src/
+  runtime/goals.rs`): `{part: needs}`, `{part: items}`, `{part: lines}`, on the read of §1.557 (its
+  class, its place on the UI list, its page rule and bounds, its texts, the client's one method
+  `goal_page_view`, which takes any part). Their rows, the cursor's `set_sha256` and the page's
+  `evaluated_at_unix_ms` and `kept_state` are written on their pages alone.
+- *2, `needs`*: from the last evaluation's own set of the instance: a `set` row first (the
+  evaluation's time, the set's identity, the tables' sha256, the records' time, the set's freshness
+  and `current`), then one `pool` row for each pool of the set, then one `note` row for each note.
+  Every kind of need the tree has has its word: `lands`, `covered`, `unsplit` and `making` with its
+  made part (§1.558). A pool row's `goal` holds the numbers of the `goal_records_need` of the goal
+  the evaluation stacked the need on, as the reason said them (`needed`, `made`, `stock`, `held`,
+  `to_characters`, `gap`, or `pending` with its word), and `lifted` the tasks whose term carried
+  that reason, at most 256 in catalogue order, `lifted_total` in all. Before the first evaluation
+  after a start, and for an instance whose last evaluation had no set, no row and the word
+  `not_evaluated` or `no_records` (`kept_state`).
+- *3, `items`*: the items of the accepted tables in force that the rows of `needs` name (whose pool
+  is a pool of the set, or that a note names), in file order, with their names, pools and whether
+  each has a recipe (`recipe`).
+- *4, `lines`* (RR4b-L): one row `{target_id, pool, entry?, at_least, pressed?, pressed_total?}`
+  for each target of the instance's stored `session.resource_targets` record, as `GoalView` reads
+  it, whose pool, as the record's instance resolves it in the catalogue in force, writes
+  `spend_line`, read through one public function of the policy crate around the existing private
+  check (`line_pool_of`, around `line_pool`), which the evaluation's walk now calls too; `entry` the
+  first `resource` entry of `goals.json` on the pool. **With the tasks the line pressed** (fix round
+  1; the first build had them known only inside the benefit gate's judgement, which the review
+  showed was not so): `pressed`, the tasks whose decision in the last evaluation carried
+  `spend_line_pressed` for the pool on the instance, at most 256 in catalogue order, and
+  `pressed_total`, where that evaluation had the line in effect at the row's amount, collected
+  where the kept copy is stored from the decisions as they stand (every such reason names its pool)
+  and changing none; neither member for a line it did not judge. No reading of the pool in the row
+  (Fix round 1 below).
+- *5, handed out of the evaluation, never computed again* (`crates/policy/src/resource_targets.rs`,
+  `resolve_v2`; `crates/policy/src/record_needs.rs`, `NeedNumbers`, `GoalNeedTaken`,
+  `InstanceNeedsTaken`, `EvaluatedNeeds`; `crates/policy/src/evaluator.rs`,
+  `evaluate_with_goal_needs`). Where the resolution of an instance's goals pushes `goal_records_need`
+  on a task's term, the reason's numbers are now computed once per goal (`NeedNumbers::new`, which
+  `need_reason` formats as before, byte for byte) and each task it is pushed for is noted; the
+  score stage gives, for each instance whose set was stacked, the set and those goals
+  (`InstanceTargets::taken_needs`). The new entry `evaluate_with_goal_needs` returns them beside the
+  evaluation; `evaluate_with_device_groups` is it without them. When RR3e judges a round twice, what
+  the first judgement gave is dropped with it. The policy host
+  (`crates/runtime-host/src/policy_host.rs`) keeps the latest beside the not-run explanation,
+  replaced at each evaluated cycle, stored nowhere. Every decision, reason, text, identity, wake
+  and ledger record is byte for byte as before; the evaluation takes no lock it did not take, and
+  its cost does not depend on any client.
+- *6, the three parts read the kept copy and the catalogue in force*
+  (`crates/runtime-host/src/host/goal_page_view.rs`, `goal_page_kept_read`;
+  `crates/runtime-host/src/goal_page_needs.rs`): before the policy, as `records` does, the instance
+  as the policy inputs configure it, what the workbench keeps of the game root and the procedure
+  manifest's digest; then the policy's lock alone (the catalogue in force, whether the remedy table
+  is kept, judged where the policy keeps it without a copy since fix round 1, and the kept copy for
+  the part); then the fact store's lock alone (the two goal records: the page's version, the
+  records' time, the stored targets). No gate, no projection, no need computed. The contract says
+  a console may read these parts whenever it shows them; the parts of §1.557 hold four locks and a
+  projection and are not polled.
+- *7, the cursor refuses instead of mixing two sets*: beside §1.557's codes, a cursor of one of the
+  three parts whose rows were replaced (the kept set's identity moved or the set is gone; the lines
+  changed) is `goal_page_view_set_replaced` (host, `GoalPageCode::SetReplaced`), Denied with
+  `current_version`: read again from the first page. A cursor sent to a page not in memory is
+  §1.557's `goal_page_view_declaration_absent`. A new evaluation that keeps a set of the same
+  identity is not refused: each page's `goal` numbers, `lifted`, `pressed` and
+  `evaluated_at_unix_ms` are those of the evaluation that answered it.
+- *8, unchanged*: `GoalView`, `EditGoal`, the parts `records`, `options` and `positions` with their
+  codes, every other request and answer a client of 15 sends or reads, every record, `ledger`,
+  `package`, `actingd-config` and `runtime-outcomes`.
+- *9, not this slice*: amounts per record, a search or a filter in a part, the Lab's rows for these
+  parts, any member of `GoalView`, pages of the instance fact read, the pool's reading on a `line`
+  row (Fix round 1).
+
+**The shapes.** `needs`: `{row: set, evaluated_at_unix_ms, identity, tables_sha256?,
+records_set_at_unix_ms, fresh_until_unix_ms?, current}`; `{row: pool, pool_id, item?, kind:
+lands|covered|unsplit|making, need, made?, goal?: {needed, made?, stock, held?, to_characters?,
+gap?, pending?: missing|expired|low_confidence|invalid_value|unresolved}, lifted, lifted_total}`;
+`{row: note, code, entry?, key?, column?, fact_key?, reading?, unknown_reason?, goal_problem?,
+item?, pool_id?, condition?, need?}`. `items`: `{row: item, item, name?, pool?, recipe}`. `lines`:
+`{row: line, target_id, pool, entry?, at_least, pressed?, pressed_total?}` (fix round 1). The page:
+`evaluated_at_unix_ms?` (the three parts; `lines` since fix round 1) and
+`kept_state?: not_evaluated|no_records` (`needs` and `items`). The cursor: `set_sha256`, `sha256:` and
+the set's identity (`needs`, `items`) or the digest of the lines' ids, pools, entries and amounts
+(`lines`), present exactly on these three parts' cursors (the request's form check). Default `limit`
+512 for `needs` and `lines`, 64 for `items`.
+
+**Sizes.** The page rule of §1.557 holds (768 KiB a page, at least one row, 256 KiB a row). Worst
+cases by hand: a `set` row about 0.3 KiB; a `pool` row with 256 lifted task ids of the identifier
+bound about 35 KiB, about 0.3 KiB in practice; a `note` row about 1 KiB; an `item` row with a name
+in 16 locales about 5 KiB; a `line` row about 0.5 KiB, about 35 KiB with 256 pressed task ids of
+the identifier bound (fix round 1). No row can pass the row bound, so no row is cut; at the page
+bound a page holds at least about 21 pool rows in the worst case and the limit in practice. An
+instance holds at most 16 stored targets, so `lines` is one page (about 560 KiB at worst).
+
+**What is kept, and for how long.** For each instance whose set the last evaluated cycle stacked,
+that set (as given to the evaluation, about the size of its pools and notes) and its goals' numbers
+with their lifted tasks, beside the evaluation's time; since fix round 1, also each instance's
+lines in effect, by catalogue pool, with their amounts and pressed tasks (at most one entry for each
+stored line); one copy for the host, replaced by each evaluated cycle (a deferred cycle or a failed
+evaluation leaves it as it was), empty after a start until the first evaluated cycle. A read copies
+one instance's part of it for its part under the policy's lock, and no table.
+
+**Decided here.** `needs` lists every pool of the set, a `goal` only where the evaluation resolved a
+goal carrying the pool's need; a pool row's `item` is the first item of the tables in force on the
+pool. `current` compares the stored `session.goal_records` record's observation and the tables in
+force with the set's; between an edit and the next evaluation the page still answers the last
+evaluation's set (or its `no_records`). `lifted` is the tasks whose term carried the reason, whether
+or not each was a candidate of the round. A holding that is not known is said by one word of a closed
+list (`pending`): the observation's pending reason, or `unresolved` for a goal whose step or
+importance does not resolve. The note rows' codes are the policy crate's one mapping of a note to
+its code, which the candidates' reasons take too (`RecordNeedsNote::code`, fix round 1; the first
+build mapped them in the host); their `unknown_reason` is the policy crate's own token
+(`RecordNeedsNote::reason_token`). `lines` reads the stored record under the fact store's lock, not
+the kept copy: the mark follows each edit at once, and only the pressed tasks are the kept
+evaluation's. `items` holds `recipe` (whether the item has a
+recipe), not the study's `made`, which the made part of a `making` pool now names.
+
+**Tests** (policy gate map row "#455 RR4b-2", host gate map row "#455 RR4b-2"; no clock read).
+
+| Test | What it shows |
+|---|---|
+| `actingcommand-policy` `gate_455_make::rr4b2_t1_the_evaluation_hands_out_the_numbers_its_need_reasons_say_and_the_tasks_they_lifted` | on §1.558's world, for a made part, a landing need, a covered need under a stored goal, an unsplit one under it and a holding not read: the round of `evaluate_with_goal_needs` equals, whole, the round of `evaluate_with_left_out_facts`; it hands out the set given and the goal's numbers and lifted tasks in catalogue order; those tasks are exactly the decisions that carry the pool's `goal_records_need`, each saying those numbers; nothing without records (not run: that the buyer and the farm are candidates where a goal covers them) |
+| `actingcommand-runtime-host` `gate_455_rr4b1::rr4b2_p1_the_needs_rows_say_the_kept_set_and_each_goals_numbers_and_the_items_name_them` | the `set`, `pool` (each kind, the made part, `pending` `missing`) and `note` rows of a kept set, and the `items` rows (names, recipes, an item no row names left out) |
+| `…::rr4b2_p2_no_set_says_why_current_follows_the_records_and_a_replaced_set_refuses_its_cursor` | `not_evaluated` and `no_records`; `current` false after an edit, a clear or another tables file; the cursor's `set_sha256`, the next page after an evaluation of the same set, `SetReplaced` after another set or none, `DeclarationMoved`, `Invalid`; 256 lifted of 300 |
+| `actingcommand-runtime-host` `gate_455_sl2::rr4b2_l1_the_lines_part_marks_a_stored_line_and_no_stock_goal` | a stored line and a stock goal give one `line` row, with its entry (none without `goals.json`); its cursor answered, then `SetReplaced` once the line is set again |
+| `actingcommand-runtime-host` `gate_455_rr4b1::rr4b2_h1_the_needs_are_the_last_evaluations_set_with_the_tasks_it_lifted` | in composer mode: `no_records` after the first cycle and until the next after an edit; then the cycle's set, current, its identity in the cursor, the pool's numbers equal to the `goal_records_need` of every decision carrying it and those decisions as its lifted tasks, `items`; the same set's next page after a later cycle; not current after an edit; `goal_page_view_set_replaced` after the next cycle (not run: that the root's rule is a candidate of the cycle) |
+| `actingcommand-policy` `gate_455_sl3::rr4b2_l2_the_tasks_a_line_pressed_are_the_decisions_that_carry_spend_line_pressed` | fix round 1, on §1.559's world: two spenders read below a line of 400 and a line on a pool no task consumes; the round of `evaluate_with_goal_needs` equals, whole, the plain round; both lines handed out at their amounts; once noted from the decisions, the currency's pressed tasks are exactly the decisions that carry `spend_line_pressed` for it, the one still dispatched and the one held, in catalogue order (not the decisions' task order); the other line's an empty list; no line without a record |
+| `actingcommand-runtime-host` `gate_455_sl3::rr4b2_l3_the_policy_host_keeps_the_lines_each_cycle_judged_and_the_tasks_it_pressed` | fix round 1, on §1.559's host: after the first cycle the kept time and no line; a line stored after it is not among those judged; after the cycle that reads the currency below the line, the line judged with exactly the decisions carrying the reason, the spender held; after the cycle above it, the spender dispatched and the line judged with nothing pressed (not run: that the test host runs no cycle of its own between the calls) |
+| `actingcommand-runtime-host` `gate_455_sl2::rr4b2_l4_a_line_row_says_what_the_last_evaluation_pressed_below_it_or_nothing_unjudged` | fix round 1: a `line` row with the kept pressed tasks and `pressed_total`; an empty list when nothing was pressed; neither member when the kept lines hold none on the pool (stored since) or hold it at another amount (set again since); 256 of 300; the lines page's evaluation time; the cursor's digest the same whatever was pressed |
+
+The gates that pin the page of 14 and §1.557's parts stay as they are (`gate_455_rr1`,
+`gate_455_rr2`, the `gate_463_v3` host tests, `gate_455_tk1`, `gate_500_sv2`, `gate_503_goal1`,
+`gate_455_p2`, the MCP `serve_calls` goal rows, every `gate_455_rr3*`, `gate_455_rr4a` and
+`gate_455_rr4b1` test), and so do the decisions of every evaluation fixture: the reason's text is
+written from the same numbers by the same format (read against §1.538's, §1.542's, §1.543's and
+§1.558's tests that pin `goal_records_need` texts). Adapted, the requirement raising the range: the
+rescue module's `gate_429_r0b_pairing` and `gate_480_pg2e`, their first tests renamed for [12, 16]
+(retirements in `ci/retired-gates.toml`); actinglab-architecture's `component_interfaces`
+([12, 16]); the client's `gate_455_rr4b1` page and cursor literals name the new members (absent);
+fix round 1: `gate_455_sl2::rr4b2_l1` gives `line_rows` the kept lines (none) and the lines page
+its evaluation time (none), its assertions unchanged. No golden is re-recorded.
+
+**What is not changed.** `GoalView`, `EditGoal`, the parts of §1.557, every earlier request and
+answer, every decision and record, the ledger, the configuration and every setting.
+
+**Fix round 1** (the coordinator's rulings of 11-29 on the independent review `review-1955`, which
+found nothing that must change; work order `rd-1123/brief-455-rr4b2-fix1.md`; no interface range,
+record, setting or code moves, the labels stay 0.12.105 and `runtime-client` 16). *Ruling 1, the
+tasks a line presses* (ruling 4 above, as now built): the review found them known where the kept
+copy is stored, since every decision that carries `spend_line_pressed` names its pool (`pool_id`)
+and the policy host holds the evaluation's decisions where it replaces the copy. The evaluation
+also hands out the lines in effect its benefit gate judged by, by instance and catalogue pool, with
+their amounts (`StoredSpendLines::in_effect`, `EvaluatedNeeds::give_lines`, in each judgement of the
+round, the second one's when RR3e judges it twice, as for the needs); once its decisions stand the
+policy host notes on each line the tasks whose decision carries the reason for its pool, in
+catalogue order (`EvaluatedNeeds::note_pressed`, which reads the decisions and changes none), and
+keeps them with the needs (`KeptGoalNeeds`). A `line` row carries `pressed` and `pressed_total`
+where the kept evaluation had the line in effect at the row's amount, an empty list where it pressed
+nothing, and neither member for a line it did not judge (stored or set to another amount since, not
+in effect then, no evaluation since the start), so "nothing pressed" and "not yet judged" are told
+apart; the lines page carries that evaluation's `evaluated_at_unix_ms`. No reading of the pool in
+the row: the evaluation knows the amount there only where it pressed something, and the page
+already shows a line's reading among `GoalView`'s resource entries. The lines' cursor digest stays
+that of the ids, pools, entries and amounts, so a new evaluation does not refuse it. §1.559's known
+limit that the goal page does not say which tasks a line presses is answered here; §1.559's text
+stands as written. *Ruling 2, one mapping of a note to its code*: `RecordNeedsNote::code` in the
+policy crate; `InstanceRecordNeeds::note_reasons` takes each reason's code from its notes through it
+(its reasons byte for byte as before), and the host's `note_row` calls it instead of a mapping of its
+own. *Ruling 3*: three sentences in [runtime-interface.md](runtime-interface.md), "The goal page's
+needs and lines": under one set identity a pool row's `goal` numbers (`stock`, `held`, `gap`) are,
+as `lifted` is, those of the evaluation that answered the page; `current` looks at the stored
+records and the tables only and stays true when a stock goal is edited or a new reading arrives;
+`lifted` includes rules that are no candidates on the instance, a disabled one among them. *Ruling
+4, the read copies no table*: under the policy's lock the read judges whether the remedy table is
+the one the next evaluation keeps on the table where the policy keeps it (`PolicyHost::remedy_table`,
+`remedy_table_kept`, which `kept_remedy_table` now calls) and whether the page is in memory by the
+one rule `page_sources` now calls too (`page_in_memory`); it copies neither the built table nor its
+variables. *Ruling 5*: "The mark" ([resource-targets.md](resource-targets.md)), the line's limits
+([scheduling/README.md](scheduling/README.md)) and ruling 4 above say what is built. *Ruling 6*:
+the client's document of `goal_page_view` names revision 16 and the parts a Runtime of 15 cannot
+decode. Tests: `rr4b2_l2`, `rr4b2_l3` and `rr4b2_l4` above (gate map rows "#455 RR4b-2" of
+`policy.toml` and `host.toml`); `rr4b2_l1` adapted as said. Not settled by reading: that the test
+host runs no cycle of its own between `l3`'s calls; that the second line of `l2`, on a pool no task
+consumes, changes nothing of §1.559's t4 world it is added to.
+
+**At deploy.** Nothing to configure. The installed console keeps working: it sends only requests of
+earlier revisions, whose answers are unchanged, and shows none of the new parts until a console that
+asks them is installed. The installer's edges pass both ways ([12, 15] and [12, 16] meet). On
+production, after the first evaluated cycle, `needs` of an instance with records answers the set row
+with `current` and each pool's numbers, which equal the `goal_records_need` of its lifted tasks'
+decisions; `lines` of an instance with a line in effect lists, on that line's row, the tasks whose
+decisions in the cycle carry `spend_line_pressed` for its pool (an empty list when none do).
+
+**Rollback.** Nothing is stored, so nothing is undone. A console that asks the new parts of an
+older Runtime has its connection dropped (that Runtime cannot decode them); its client reports
+`runtime_operation_unsupported`, and the console shows the page without them. In the release notes'
+language: 新增：`GoalPageView` 的三个只读部分（`runtime-client` 升到 16）：`needs` 按池子列出上一次评估自己算出的记录需求集合（哪次评估、集合的标识、是否仍是现在的记录和表算出的），每个池子需要多少、手里有多少、缺口，和这个需求抬起了哪些任务（最多 256 个），数字就是那次评估 `goal_records_need` 说的数字，不另算；`items` 列出这些行提到的物品及名字；`lines` 标出哪些存着的目标是池子的线（缺口表示低于线多少），其余是要产出的存量目标；每条线还列出上一次评估在线下压了哪些任务（就是那次评估里带 `spend_line_pressed` 的决定，空列表表示没压任何任务；这条线是那次评估之后才存的就不列）。游标在集合被换掉时拒绝（`goal_page_view_set_replaced`），从第一页重读。读这三部分不拿评估的闸门，界面可以随看随读。`GoalView` 和已有三部分一字节不变，已装的界面照常可用。
+
 ## 2 Removals and changes of option 丙 (M-PKG §4.3, §4.4)
 
 Deleted outright, no old-version reader (M-PKG §7). The slice named deletes the field and its

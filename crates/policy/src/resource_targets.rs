@@ -52,7 +52,8 @@ use crate::evaluator::{
     project_pool_value, project_time_validity, scope_matches_instance, with_values,
 };
 use crate::record_needs::{
-    InstanceRecordNeeds, PoolNeed, PoolNeedKind, RecordNeeds, need_reason, not_stacked_reason,
+    GoalNeedTaken, InstanceRecordNeeds, NeedNumbers, NeedPending, PoolNeed, PoolNeedKind,
+    RecordNeeds, need_reason, not_stacked_reason,
 };
 use crate::source::{CatalogDocumentSource, SourceMap, parse_document};
 use crate::{
@@ -839,6 +840,20 @@ fn pool_target_terms(pool: &PoolSpec) -> (Option<u64>, Option<u64>) {
 /// each line in effect to the benefit gate ([`weighed_policies_and_lines`]).
 fn line_pool(pool: &PoolSpec) -> bool {
     pool.spend_line.is_some()
+}
+
+/// #455 RR4b-L (register §1.562; `contracts/resource-targets.md`, "A pool's line"): the catalogue
+/// pool a stored target on `resource` of `instance` is the line of, as `catalog` resolves it for
+/// the instance (`target_pool`): the pool when it writes `spend_line` (`line_pool`), else none.
+/// The one public reading of the check: the evaluation's walk leaves such a target out of what it
+/// weighs and reads it as a line in effect by it (`weighed_policies_and_lines`), and the goal
+/// page's part `lines` marks it by it.
+pub fn line_pool_of<'a>(
+    catalog: &'a CompiledCatalog,
+    resource: &str,
+    instance: &InstanceSnapshot,
+) -> Option<&'a PoolSpec> {
+    target_pool(catalog, resource, instance).filter(|pool| line_pool(pool))
 }
 
 /// #455 SL2 (register §1.547; `contracts/resource-targets.md`, "A pool's line"): the step and the
@@ -2085,6 +2100,13 @@ impl StoredSpendLines {
     pub(crate) fn line(&self, instance_id: &str, pool_id: &str) -> Option<u64> {
         self.by_instance.get(instance_id)?.get(pool_id).copied()
     }
+
+    /// #455 RR4b-2 fix round 1 (register §1.562): every line in effect, by instance alias, then by
+    /// catalogue pool id, which the evaluation hands out with the tasks it pressed
+    /// (`EvaluatedNeeds::give_lines`).
+    pub(crate) fn in_effect(&self) -> &BTreeMap<String, BTreeMap<String, u64>> {
+        &self.by_instance
+    }
 }
 
 /// #455 SL2 (register §1.547; `contracts/resource-targets.md`, "A pool's line"): the stored
@@ -2107,8 +2129,7 @@ pub(crate) fn weighed_policies_and_lines(
             .instances
             .iter()
             .find(|instance| instance.instance_id == instance_id)
-            .and_then(|instance| target_pool(catalog, resource, instance))
-            .filter(|pool| line_pool(pool))
+            .and_then(|instance| line_pool_of(catalog, resource, instance))
             .map(|pool| pool.id.as_str())
     })
 }
@@ -3067,6 +3088,10 @@ struct ResolvedV2 {
     /// Workflow #455 RR3: the notes of the needs computed from the instance's stored records,
     /// which every candidate of the instance carries after its own reasons.
     notes: Vec<DecisionReason>,
+    /// #455 RR4b-2 (register §1.562): the `goal_records_need` of each target on a pool with a
+    /// stacked need, in target order, with the tasks whose term carried it, as the evaluation hands
+    /// them out ([`InstanceTargets::taken_needs`]).
+    taken: Vec<GoalNeedTaken>,
 }
 
 /// SS-6: one resolved v2 target as a dispatch's `gap_remaining` reads it.
@@ -3223,12 +3248,14 @@ impl ResolvedTargetV2<'_> {
     }
 
     /// Workflow #455 RR3: the holding and the gap the target resolved to while its inventory is
-    /// known; `None` while it is pending or its weight does not resolve.
-    fn held_and_gap(&self) -> Option<(u64, u64)> {
+    /// known; #455 RR4b-2 (register §1.562): else why not, the observation's pending reason or
+    /// a weight that does not resolve.
+    fn holding(&self) -> Result<(u64, u64), NeedPending> {
         match self.status {
-            TargetStatus::Applied { current, gap, .. } => Some((current.unsigned_abs(), gap)),
-            TargetStatus::Satisfied { current } => Some((current.unsigned_abs(), 0)),
-            TargetStatus::Pending { .. } | TargetStatus::Unresolved { .. } => None,
+            TargetStatus::Applied { current, gap, .. } => Ok((current.unsigned_abs(), gap)),
+            TargetStatus::Satisfied { current } => Ok((current.unsigned_abs(), 0)),
+            TargetStatus::Pending { reason } => Err(NeedPending::Observation(reason)),
+            TargetStatus::Unresolved { .. } => Err(NeedPending::Unresolved),
         }
     }
 
@@ -3818,6 +3845,21 @@ fn resolve_v2(
     };
     let lapsed = v3::lapsed_coverage(catalog, instance, lapsed);
     let pools = instance_pools(catalog, instance);
+    // #455 RR4b-2 (register §1.562): the numbers of each target's `goal_records_need`, once per
+    // target, and the tasks whose term carries it, which the evaluation hands out as they are.
+    let numbers = resolved
+        .iter()
+        .map(|target| {
+            let stacked = stacked?;
+            let need = stacked.stacked_need(&target.target.resource)?;
+            Some(NeedNumbers::new(
+                need,
+                stacked.stock(&target.target.resource),
+                target.holding(),
+            ))
+        })
+        .collect::<Vec<_>>();
+    let mut lifted = vec![Vec::<String>::new(); resolved.len()];
     let mut terms = BTreeMap::new();
     for task in catalog
         .catalog()
@@ -3831,7 +3873,7 @@ fn resolve_v2(
             lapsed_until_unix_ms: lapsed.get(&task.id).copied(),
             ..empty.clone()
         };
-        for target in &resolved {
+        for (index, target) in resolved.iter().enumerate() {
             if !target.covers(&task.id, per_run_production(task, &target.pool.id)) {
                 continue;
             }
@@ -3839,15 +3881,14 @@ fn resolve_v2(
             // Workflow #455 RR3 (ruling 8): the need computed for the target's pool, with the
             // numbers its stacking gave (#455 MAKE fix round 1: the part it stacked).
             if let Some(stacked) = stacked
-                && let Some(need) = stacked.stacked_need(&target.target.resource)
+                && let Some(Some(said)) = numbers.get(index)
             {
                 term.needs.push(need_reason(
                     &target.target.resource,
-                    need,
-                    stacked.stock(&target.target.resource),
-                    target.held_and_gap(),
+                    said,
                     stacked.needs.tables_sha256(),
                 ));
+                lifted[index].push(task.id.clone());
             }
             let overriding = target.target.apply.mode == TargetMode::Override
                 && matches!(target.status, TargetStatus::Applied { .. });
@@ -3902,6 +3943,18 @@ fn resolve_v2(
             },
         })
         .collect();
+    let taken = resolved
+        .iter()
+        .zip(numbers)
+        .zip(lifted)
+        .filter_map(|((target, said), tasks)| {
+            said.map(|told| GoalNeedTaken {
+                pool_id: target.target.resource.clone(),
+                numbers: told,
+                lifted: tasks,
+            })
+        })
+        .collect();
     Ok(ResolvedV2 {
         terms,
         unevaluable,
@@ -3910,6 +3963,7 @@ fn resolve_v2(
         notes: stacked
             .map(|stacked| stacked.needs.note_reasons())
             .unwrap_or_default(),
+        taken,
     })
 }
 
@@ -4123,6 +4177,16 @@ impl InstanceTargets {
     /// when one valued pool weighs it and no active v2 policy already holds the base weights.
     pub(crate) fn base_term(&self, task_id: &str) -> Option<&ResourceTerm> {
         self.base.get(task_id)
+    }
+
+    /// #455 RR4b-2 (register §1.562): the `goal_records_need` of each goal of the active v2 policy
+    /// on a pool with a stacked need, with the tasks whose term carried it; none under any other
+    /// policy (no record, a v1, expired or unreadable one), which stacks nothing.
+    pub(crate) fn taken_needs(&self) -> &[GoalNeedTaken] {
+        match &self.policy {
+            ResolvedPolicy::ActiveV2(resolved) => &resolved.taken,
+            _ => &[],
+        }
     }
 
     /// SS-6 (register §1.218): the gap, in the pool's real units, of the active goal on

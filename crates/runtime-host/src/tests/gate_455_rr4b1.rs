@@ -2318,3 +2318,572 @@ fn rr4b1_h4_a_cursor_sent_to_a_page_not_in_memory_is_refused_with_its_own_code()
     assert_eq!(again.version, first.version);
     scene.close();
 }
+
+// ---- #455 RR4b-2 (0.12.105; register §1.562; contracts/runtime-interface.md, "The goal page's
+// needs and lines"): the parts `needs` and `items`, from what the policy host keeps of the last
+// evaluation (`crate::goal_page_needs`). The pure tests build the kept copy as an evaluation hands
+// it out; the host test reads it after the composer-mode scene's cycles. ----
+
+/// The set an evaluation kept in the pure tests: one pool of each kind (`pool.bar` making 2 of 6,
+/// `pool.coin` landing 30, `pool.gem` covered 4, `pool.ore` unsplit 10), three notes, of the
+/// tables [`sha`], from records set at `set_at`, fresh until a minute after the fixture's time; and
+/// the numbers of each pool's goal with the tasks it lifted (`pool.ore`'s holding not known).
+fn kept_set(set_at: u64) -> actingcommand_policy::InstanceNeedsTaken {
+    use actingcommand_policy::{
+        GoalNeedTaken, InstanceNeedsTaken, InstanceRecordNeeds, NeedHeld, NeedNumbers, NeedPending,
+    };
+    let need = |need, kind| PoolNeed { need, kind };
+    let pools = BTreeMap::from([
+        (
+            "pool.bar".to_owned(),
+            need(6, PoolNeedKind::Making { made: 2 }),
+        ),
+        ("pool.coin".to_owned(), need(30, PoolNeedKind::Lands)),
+        ("pool.gem".to_owned(), need(4, PoolNeedKind::Covered)),
+        ("pool.ore".to_owned(), need(10, PoolNeedKind::Unsplit)),
+    ]);
+    let notes = vec![
+        RecordNeedsNote::HoldingUnknown {
+            item: "ore".to_owned(),
+            pool_id: "pool.ore".to_owned(),
+            reason: Some(actingcommand_contract::ResourceTargetPendingReason::Missing),
+        },
+        RecordNeedsNote::ItemUnweighed {
+            item: "token".to_owned(),
+            need: 3,
+        },
+        RecordNeedsNote::NotHeld {
+            record: record(ENTRY, "unit_c"),
+        },
+    ];
+    let known = |held: u64, needed: u64, gap: u64| {
+        Ok(NeedHeld {
+            held,
+            to_characters: held.min(needed),
+            gap,
+        })
+    };
+    let goal = |pool: &str, numbers: NeedNumbers, lifted: &[&str]| GoalNeedTaken {
+        pool_id: pool.to_owned(),
+        numbers,
+        lifted: lifted.iter().map(|task| (*task).to_owned()).collect(),
+    };
+    InstanceNeedsTaken {
+        set: InstanceRecordNeeds::new(Some(sha()), set_at, pools, notes, Some(NOW + FRESH_MS)),
+        goals: vec![
+            goal(
+                "pool.coin",
+                NeedNumbers {
+                    needed: 30,
+                    made: None,
+                    stock: 0,
+                    held: known(12, 30, 18),
+                },
+                &["task.farm", "task.shop"],
+            ),
+            goal(
+                "pool.gem",
+                NeedNumbers {
+                    needed: 4,
+                    made: None,
+                    stock: 50,
+                    held: known(4, 4, 50),
+                },
+                &["task.farm"],
+            ),
+            goal(
+                "pool.ore",
+                NeedNumbers {
+                    needed: 10,
+                    made: None,
+                    stock: 5,
+                    held: Err(NeedPending::Observation(
+                        actingcommand_contract::ResourceTargetPendingReason::Missing,
+                    )),
+                },
+                &["task.mine"],
+            ),
+            goal(
+                "pool.bar",
+                NeedNumbers {
+                    needed: 6,
+                    made: Some(2),
+                    stock: 0,
+                    held: known(4, 6, 2),
+                },
+                &["task.smelt"],
+            ),
+        ],
+    }
+}
+
+/// The accepted tables of the pure tests: the items `spare` (a pool no need names), `bar` and `gem`
+/// (with a recipe), `coin` (named), `ore` and `token` (without a pool), in that order.
+fn kept_tables() -> StandardPackGoalTables {
+    let item = |name: &str, pool: Option<&str>, recipe: bool| GoalTableItem {
+        name: name.to_owned(),
+        pool: pool.map(str::to_owned),
+        recipe: recipe.then(|| actingcommand_contract::GoalRecipe {
+            makes: 1,
+            from: vec![("ore".to_owned(), 2)],
+            cost: Vec::new(),
+        }),
+    };
+    StandardPackGoalTables {
+        game: GAME.to_owned(),
+        items: vec![
+            item("spare", Some("pool.spare"), false),
+            item("bar", Some("pool.bar"), true),
+            item("coin", Some("pool.coin"), false),
+            item("gem", Some("pool.gem"), true),
+            item("ore", Some("pool.ore"), false),
+            item("token", None, false),
+        ],
+        tables: Vec::new(),
+        names: GoalTableNames {
+            items: vec![(
+                "coin".to_owned(),
+                vec![("en".to_owned(), "Coin".to_owned())],
+            )],
+            tables: Vec::new(),
+        },
+    }
+}
+
+/// What a cursor of the pure tests is compared with: the tables [`sha`] and a made-up digest of
+/// the records entries.
+fn kept_state() -> crate::goal_page_needs::KeptState {
+    crate::goal_page_needs::KeptState {
+        tables_sha256: Some(sha()),
+        entries_sha256: format!("sha256:{}", "b".repeat(64)),
+    }
+}
+
+/// One page of `part` (`needs` or `items`) of `kept`, the records set at `records_set_at` now and
+/// the tables in force [`kept_tables`] of the sha256 `tables_sha256`.
+fn kept_page(
+    kept: &crate::goal_page_needs::KeptNeeds,
+    part: &GoalPagePart,
+    (records_set_at, tables_sha256): (Option<u64>, &str),
+    cursor: Option<&GoalPageCursor>,
+    limit: Option<u32>,
+) -> Result<GoalPageView, PageFailure> {
+    let tables = kept_tables();
+    let rows = crate::goal_page_needs::KeptRows::of_needs(
+        kept,
+        matches!(part, GoalPagePart::Items),
+        records_set_at,
+        Some(&tables),
+        Some(tables_sha256),
+    );
+    crate::goal_page_needs::read_kept_part(head(), &kept_state(), rows, part, cursor, limit)
+}
+
+/// The kept copy of an evaluation at `evaluated_at` that gave `taken`.
+fn kept_of(
+    evaluated_at: u64,
+    taken: actingcommand_policy::InstanceNeedsTaken,
+) -> crate::goal_page_needs::KeptNeeds {
+    crate::goal_page_needs::KeptNeeds::Set {
+        evaluated_at_unix_ms: evaluated_at,
+        taken: Box::new(taken),
+    }
+}
+
+// RR4b-2 pure test 1 (rulings 2 and 3, the study's 3.2). The page of `needs` of a kept set: the
+// `set` row (the evaluation's time, the set's identity, its tables, the records' time, its
+// freshness, current), then a `pool` row for each pool in the set's order, each with its kind (the
+// made part of `making`), its need, the first item of the tables on it and its goal's numbers as the
+// evaluation handed them out (`pending` `missing` for the holding not known) with its lifted tasks;
+// then a `note` row for each note, each with its code and what it names (`unknown_reason` the
+// token its reason carries). The page of `items`: the items of the tables whose pool is a pool of
+// the set or that a note names, in file order, the named one with its name, each with whether it
+// has a recipe; `spare` is not one of them.
+#[test]
+fn rr4b2_p1_the_needs_rows_say_the_kept_set_and_each_goals_numbers_and_the_items_name_them() {
+    let taken = kept_set(NOW - 60_000);
+    let identity = taken.set.identity().to_owned();
+    let kept = kept_of(NOW - 1_000, taken);
+    let page = kept_page(
+        &kept,
+        &GoalPagePart::Needs,
+        (Some(NOW - 60_000), &sha()),
+        None,
+        None,
+    )
+    .expect("the needs page");
+    assert_eq!(
+        (
+            page.evaluated_at_unix_ms,
+            page.kept_state,
+            page.next.as_ref()
+        ),
+        (Some(NOW - 1_000), None, None)
+    );
+    assert_eq!(
+        rows_of(&page),
+        [
+            json!({"row": "set", "evaluated_at_unix_ms": NOW - 1_000, "identity": identity,
+                   "tables_sha256": sha(), "records_set_at_unix_ms": NOW - 60_000,
+                   "fresh_until_unix_ms": NOW + FRESH_MS, "current": true}),
+            json!({"row": "pool", "pool_id": "pool.bar", "item": "bar", "kind": "making",
+                   "need": 6, "made": 2,
+                   "goal": {"needed": 6, "made": 2, "stock": 0, "held": 4, "to_characters": 4,
+                            "gap": 2},
+                   "lifted": ["task.smelt"], "lifted_total": 1}),
+            json!({"row": "pool", "pool_id": "pool.coin", "item": "coin", "kind": "lands",
+                   "need": 30,
+                   "goal": {"needed": 30, "stock": 0, "held": 12, "to_characters": 12, "gap": 18},
+                   "lifted": ["task.farm", "task.shop"], "lifted_total": 2}),
+            json!({"row": "pool", "pool_id": "pool.gem", "item": "gem", "kind": "covered",
+                   "need": 4,
+                   "goal": {"needed": 4, "stock": 50, "held": 4, "to_characters": 4, "gap": 50},
+                   "lifted": ["task.farm"], "lifted_total": 1}),
+            json!({"row": "pool", "pool_id": "pool.ore", "item": "ore", "kind": "unsplit",
+                   "need": 10, "goal": {"needed": 10, "stock": 5, "pending": "missing"},
+                   "lifted": ["task.mine"], "lifted_total": 1}),
+            json!({"row": "note", "code": "goal_records_holding_unknown",
+                   "unknown_reason": "fact_missing", "item": "ore", "pool_id": "pool.ore"}),
+            json!({"row": "note", "code": "goal_records_item_unweighed", "item": "token",
+                   "need": 3}),
+            json!({"row": "note", "code": "goal_records_not_held", "entry": ENTRY,
+                   "key": "unit_c"}),
+        ]
+    );
+    let items = kept_page(
+        &kept,
+        &GoalPagePart::Items,
+        (Some(NOW - 60_000), &sha()),
+        None,
+        None,
+    )
+    .expect("the items page");
+    assert_eq!(items.evaluated_at_unix_ms, Some(NOW - 1_000));
+    assert_eq!(
+        rows_of(&items),
+        [
+            json!({"row": "item", "item": "bar", "pool": "pool.bar", "recipe": true}),
+            json!({"row": "item", "item": "coin", "name": {"en": "Coin"}, "pool": "pool.coin",
+                   "recipe": false}),
+            json!({"row": "item", "item": "gem", "pool": "pool.gem", "recipe": true}),
+            json!({"row": "item", "item": "ore", "pool": "pool.ore", "recipe": false}),
+            json!({"row": "item", "item": "token", "recipe": false}),
+        ]
+    );
+}
+
+// RR4b-2 pure test 2 (rulings 2 and 7). Before the first evaluation after a start the two parts
+// hold no row and say `not_evaluated`; after one without a set of the instance, `no_records` with
+// that evaluation's time. `current` is false when the stored records were set at another time than
+// the set's (an edit after the evaluation) or the tables in force have another sha256, true again
+// for the set of a later evaluation. A page of two rows is cut by count and its cursor carries the
+// set's identity; the next page, read after a later evaluation that kept a set of the same identity,
+// is answered with that evaluation's time; after one that kept another set, or none, the cursor is
+// `SetReplaced`; with another declaration `DeclarationMoved`; past the rows `Invalid`. A pool's
+// lifted tasks are listed up to 256, `lifted_total` counting them all.
+#[test]
+fn rr4b2_p2_no_set_says_why_current_follows_the_records_and_a_replaced_set_refuses_its_cursor() {
+    use crate::goal_page_needs::KeptNeeds;
+    let tables_now = sha();
+    let at_now = (Some(NOW - 60_000), tables_now.as_str());
+    for (kept, word, evaluated_at) in [
+        (
+            KeptNeeds::NotEvaluated,
+            actingcommand_contract::GoalPageKept::NotEvaluated,
+            None,
+        ),
+        (
+            KeptNeeds::NoRecords {
+                evaluated_at_unix_ms: NOW - 1_000,
+            },
+            actingcommand_contract::GoalPageKept::NoRecords,
+            Some(NOW - 1_000),
+        ),
+    ] {
+        for part in [GoalPagePart::Needs, GoalPagePart::Items] {
+            let page = kept_page(&kept, &part, at_now, None, None).expect("a page");
+            assert_eq!(
+                (
+                    page.rows_total,
+                    page.kept_state,
+                    page.evaluated_at_unix_ms,
+                    page.next.as_ref()
+                ),
+                (0, Some(word), evaluated_at, None),
+                "{part:?}"
+            );
+        }
+    }
+
+    let kept = kept_of(NOW - 1_000, kept_set(NOW - 60_000));
+    let current = |records_set_at: Option<u64>, tables_sha256: &str| {
+        let page = kept_page(
+            &kept,
+            &GoalPagePart::Needs,
+            (records_set_at, tables_sha256),
+            None,
+            Some(1),
+        )
+        .expect("the first page");
+        rows_of(&page)[0]["current"].clone()
+    };
+    assert_eq!(current(Some(NOW - 60_000), &sha()), json!(true));
+    assert_eq!(current(Some(NOW - 30_000), &sha()), json!(false), "an edit");
+    assert_eq!(current(None, &sha()), json!(false), "the records cleared");
+    let other_tables = format!("sha256:{}", "c".repeat(64));
+    assert_eq!(current(Some(NOW - 60_000), &other_tables), json!(false));
+
+    let first = kept_page(&kept, &GoalPagePart::Needs, at_now, None, Some(2)).expect("a page");
+    assert_eq!(
+        (first.rows.len(), first.rows_total, first.cut),
+        (2, 8, Some(GoalPageCut::Count))
+    );
+    let next = first.next.clone().expect("rows remain");
+    let KeptNeeds::Set { taken, .. } = &kept else {
+        panic!("a kept set");
+    };
+    assert_eq!(
+        next.set_sha256,
+        Some(format!("sha256:{}", taken.set.identity()))
+    );
+    assert_eq!(next.records_version, None);
+    let same_later = kept_of(NOW + 5_000, kept_set(NOW - 60_000));
+    let second = kept_page(
+        &same_later,
+        &GoalPagePart::Needs,
+        at_now,
+        Some(&next),
+        Some(2),
+    )
+    .expect("the same set's next page");
+    assert_eq!(
+        (second.evaluated_at_unix_ms, second.rows.len()),
+        (Some(NOW + 5_000), 2)
+    );
+    assert_eq!(rows_of(&second)[0]["pool_id"], json!("pool.coin"));
+    let replaced = kept_of(NOW + 5_000, kept_set(NOW - 30_000));
+    for (kept_now, case) in [
+        (&replaced, "another set"),
+        (&KeptNeeds::NotEvaluated, "a start"),
+        (
+            &KeptNeeds::NoRecords {
+                evaluated_at_unix_ms: NOW + 5_000,
+            },
+            "no set",
+        ),
+    ] {
+        assert_eq!(
+            kept_page(kept_now, &GoalPagePart::Needs, at_now, Some(&next), Some(2)),
+            Err(PageFailure::SetReplaced),
+            "{case}"
+        );
+    }
+    let mut moved = next.clone();
+    moved.tables_sha256 = Some(other_tables);
+    assert_eq!(
+        kept_page(&kept, &GoalPagePart::Needs, at_now, Some(&moved), Some(2)),
+        Err(PageFailure::DeclarationMoved)
+    );
+    let mut past = next;
+    past.after = 99;
+    assert_eq!(
+        kept_page(&kept, &GoalPagePart::Needs, at_now, Some(&past), None),
+        Err(PageFailure::Invalid)
+    );
+
+    let mut many = kept_set(NOW - 60_000);
+    many.goals[0].lifted = (0..300).map(|task| format!("task.{task:03}")).collect();
+    let page = kept_page(
+        &kept_of(NOW - 1_000, many),
+        &GoalPagePart::Needs,
+        at_now,
+        None,
+        None,
+    )
+    .expect("a page");
+    let coin = rows_of(&page)
+        .into_iter()
+        .find(|row| row["pool_id"] == json!("pool.coin"))
+        .expect("the coin's row");
+    assert_eq!(
+        (
+            coin["lifted"].as_array().map(Vec::len),
+            &coin["lifted_total"]
+        ),
+        (Some(256), &json!(300))
+    );
+    assert_eq!(coin["lifted"][255], json!("task.255"));
+}
+
+/// One policy cycle at `at`, as [`Scene::cycle`], and its evaluation.
+fn evaluated(scene: &Scene, at: u64) -> actingcommand_policy::PolicyEvaluation {
+    advance_manual_clock_to(&scene.clock, at);
+    scene
+        .host
+        .capacity_sampler_for_test()
+        .expect("capacity owner")()
+    .expect("capacity sample");
+    scene
+        .host
+        .evaluate_policy_cycle_with_test_inputs(
+            &facts(),
+            &resources(&[POOL_A]),
+            EvaluationTime {
+                unix_ms: at,
+                monotonic_ms: at,
+            },
+            7,
+            PolicyTrigger::FactsChanged,
+        )
+        .unwrap_or_else(|error| panic!("evaluate the policy at {at}: {error}"))
+        .evaluation
+        .unwrap_or_else(|| panic!("a full evaluation at {at}"))
+}
+
+// RR4b-2 host test (rulings 2, 5, 6 and 7). In composer mode: after the first cycle, with no
+// record, `needs` holds no row and says `no_records` with the cycle's time. `hero_a`'s record set
+// from the Lab: until the next cycle the page still says it. After it, `needs` answers that
+// evaluation's set: its `set` row with the cycle's time, the records' time and `current`, its cursor
+// carrying the set's identity; the pool of `coin` landing (its item `coin`), with the numbers of the
+// `goal_records_need` every decision of the cycle that carries the pool's reason says, and those
+// decisions' tasks as its lifted tasks; `items` names `coin` with its pool. A later cycle that
+// keeps the same set answers the next page with its own time. An edit makes the set not current
+// until the next cycle, which keeps another set: the cursor cut before it is
+// `goal_page_view_set_replaced` with the page's version, and the first page is current again.
+#[test]
+fn rr4b2_h1_the_needs_are_the_last_evaluations_set_with_the_tasks_it_lifted() {
+    let needs = GoalPagePart::Needs;
+    let scene = Scene::new();
+    scene.cycle(T0);
+    let none = paged(&scene.page(INSTANCE_A, &needs, None, None));
+    assert_eq!(
+        (none.kept_state, none.evaluated_at_unix_ms, none.rows_total),
+        (
+            Some(actingcommand_contract::GoalPageKept::NoRecords),
+            Some(T0),
+            0
+        )
+    );
+    scene.publish_progress();
+    let set = taken(&scene.edit(INSTANCE_A, set_records(&raise_a()), T0 + 1_000));
+    let before = paged(&scene.page(INSTANCE_A, &needs, None, None));
+    assert_eq!(
+        (before.kept_state, before.version),
+        (
+            Some(actingcommand_contract::GoalPageKept::NoRecords),
+            set.version
+        )
+    );
+
+    let evaluation = evaluated(&scene, T0 + 2_000);
+    let first = paged(&scene.page(INSTANCE_A, &needs, None, Some(1)));
+    assert_eq!(
+        (first.evaluated_at_unix_ms, first.kept_state, first.cut),
+        (Some(T0 + 2_000), None, Some(GoalPageCut::Count))
+    );
+    let set_row = rows_of(&first)[0].clone();
+    assert_eq!(
+        (
+            &set_row["row"],
+            &set_row["evaluated_at_unix_ms"],
+            &set_row["records_set_at_unix_ms"],
+            &set_row["current"]
+        ),
+        (
+            &json!("set"),
+            &json!(T0 + 2_000),
+            &json!(T0 + 1_000),
+            &json!(true)
+        )
+    );
+    let identity = set_row["identity"]
+        .as_str()
+        .expect("the set's identity")
+        .to_owned();
+    let next = first.next.clone().expect("the pools remain");
+    assert_eq!(next.set_sha256, Some(format!("sha256:{identity}")));
+    let pools = paged(&scene.page(INSTANCE_A, &needs, Some(&next), None));
+    let pool_row = rows_of(&pools)
+        .into_iter()
+        .find(|row| row["row"] == json!("pool") && row["pool_id"] == json!(POOL_A))
+        .unwrap_or_else(|| panic!("the pool's row: {pools:?}"));
+    assert_eq!(
+        (&pool_row["kind"], &pool_row["item"]),
+        (&json!("lands"), &json!("coin"))
+    );
+    let goal = &pool_row["goal"];
+    let said = format!(
+        "needed={} stock={} held={} to_characters={} gap={} tables={}",
+        goal["needed"],
+        goal["stock"],
+        goal["held"],
+        goal["to_characters"],
+        goal["gap"],
+        set_row["tables_sha256"].as_str().unwrap_or("none")
+    );
+    let carried = evaluation
+        .decisions
+        .iter()
+        .filter(|entry| entry.instance_id.as_deref() == Some(INSTANCE_A))
+        .filter_map(|entry| {
+            entry
+                .reasons
+                .iter()
+                .find(|given| {
+                    given.outcome.code().as_str() == "goal_records_need"
+                        && given.outcome.value("pool_id") == Some(&json!(POOL_A))
+                })
+                .map(|given| (entry.task_id.clone(), given.detail.clone()))
+        })
+        .collect::<BTreeMap<_, _>>();
+    assert!(!carried.is_empty(), "{evaluation:#?}");
+    for (task_id, detail) in &carried {
+        assert_eq!(detail, &said, "{task_id}");
+    }
+    let lifted = pool_row["lifted"]
+        .as_array()
+        .expect("the lifted tasks")
+        .iter()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect::<BTreeSet<_>>();
+    assert_eq!(lifted, carried.keys().cloned().collect::<BTreeSet<_>>());
+    assert_eq!(pool_row["lifted_total"], json!(lifted.len()));
+    let items = paged(&scene.page(INSTANCE_A, &GoalPagePart::Items, None, None));
+    assert_eq!(
+        rows_of(&items),
+        [json!({"row": "item", "item": "coin", "pool": POOL_A, "recipe": false})]
+    );
+
+    scene.cycle(T0 + 4_000);
+    let same = paged(&scene.page(INSTANCE_A, &needs, Some(&next), None));
+    assert_eq!(same.evaluated_at_unix_ms, Some(T0 + 4_000));
+
+    let edited = taken(&scene.edit(
+        INSTANCE_A,
+        set_records(&json!([{"key": "hero_a", "to": {"grade": [1]}}])),
+        T0 + 5_000,
+    ));
+    let stale = paged(&scene.page(INSTANCE_A, &needs, None, Some(1)));
+    assert_eq!(
+        (
+            &rows_of(&stale)[0]["current"],
+            &rows_of(&stale)[0]["identity"]
+        ),
+        (&json!(false), &json!(identity))
+    );
+    let stale_next = stale.next.clone().expect("the pools remain");
+    scene.cycle(T0 + 6_000);
+    assert_eq!(
+        denied(
+            &scene.page(INSTANCE_A, &needs, Some(&stale_next), None),
+            "goal_page_view_set_replaced",
+            "current_version"
+        ),
+        Some(json!(edited.version))
+    );
+    let fresh = paged(&scene.page(INSTANCE_A, &needs, None, Some(1)));
+    assert_eq!(rows_of(&fresh)[0]["current"], json!(true));
+    assert_ne!(rows_of(&fresh)[0]["identity"], json!(identity));
+    scene.close();
+}

@@ -78,7 +78,7 @@ const GOAL_RECORDS_FACT_SCHEMA: &str = "fact.v1";
 /// and its version (`0` without a record).
 pub(super) struct StoredRecord {
     pub(super) rows: Option<Vec<BTreeMap<String, FactScalar>>>,
-    expires_at_unix_ms: Option<u64>,
+    pub(super) expires_at_unix_ms: Option<u64>,
     pub(super) version: u64,
 }
 
@@ -132,36 +132,53 @@ pub(super) fn kept_remedy_table(
     catalog: Option<&LoadedCatalog>,
     manifest_digest: Option<&str>,
 ) -> Option<BuiltTable> {
-    table.filter(|table| {
-        catalog.is_some_and(|catalog| {
-            table.catalog_hash() == catalog.compiled().catalog_hash()
-                && table.manifest_digest() == manifest_digest
-        })
+    table.filter(|table| remedy_table_kept(table, catalog, manifest_digest))
+}
+
+/// Workflow #455 RR4b-2 fix round 1 (register §1.562): whether `table` is the remedy table the
+/// next evaluation keeps, the judgement [`kept_remedy_table`] filters by; the parts `needs`,
+/// `items` and `lines` make it on the table where the policy keeps it, without a copy.
+pub(super) fn remedy_table_kept(
+    table: &BuiltTable,
+    catalog: Option<&LoadedCatalog>,
+    manifest_digest: Option<&str>,
+) -> bool {
+    catalog.is_some_and(|catalog| {
+        table.catalog_hash() == catalog.compiled().catalog_hash()
+            && table.manifest_digest() == manifest_digest
     })
+}
+
+/// Workflow #455 RR4b-2 fix round 1 (register §1.562): whether the page is in memory, given an
+/// active catalog and whether the remedy table is kept (`table_kept`, [`remedy_table_kept`]): with
+/// the workbench's goal roots (`goal_roots`), once its check read the game root (`root_read`);
+/// without them, by the table alone. [`page_sources`] and the parts `needs`, `items` and `lines`
+/// judge it here.
+pub(super) fn page_in_memory(
+    table_kept: bool,
+    goal_roots: Option<&StandardPackGoalRoots>,
+    root_read: bool,
+) -> bool {
+    table_kept && (goal_roots.is_none() || root_read)
 }
 
 /// Workflow #455 RR4b-1: what the page is judged by, when it is in memory (fix round 1 of #463
 /// V3): the active catalog `catalog` and the variable table a dispatch reads, the workbench's
 /// (`goal_roots`) with a composed standard pack once its check read the game root (`root_read`),
 /// else the remedy table's (`table`, the one [`kept_remedy_table`] keeps). `None` until all of
-/// them are in memory. `GoalView` and `GoalPageView` judge it alike.
+/// them are in memory ([`page_in_memory`]). `GoalView` and `GoalPageView` judge it alike.
 pub(super) fn page_sources(
     catalog: Option<LoadedCatalog>,
     table: Option<&BuiltTable>,
     goal_roots: Option<&StandardPackGoalRoots>,
     root_read: bool,
 ) -> Option<PageSources> {
-    match (catalog, table, goal_roots) {
-        (Some(catalog), Some(_), Some(roots)) if root_read => Some(PageSources {
-            catalog,
-            variables: Arc::clone(&roots.table),
-        }),
-        (Some(catalog), Some(table), None) => Some(PageSources {
-            catalog,
-            variables: Arc::new(table.variables().clone()),
-        }),
-        _ => None,
-    }
+    let catalog = catalog.filter(|_| page_in_memory(table.is_some(), goal_roots, root_read))?;
+    let variables = match goal_roots {
+        Some(roots) => Arc::clone(&roots.table),
+        None => Arc::new(table?.variables().clone()),
+    };
+    Some(PageSources { catalog, variables })
 }
 
 /// What a request read of the page: the page itself, what the workbench holds of the game's
