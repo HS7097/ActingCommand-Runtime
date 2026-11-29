@@ -1216,6 +1216,27 @@ impl IdlePlanner {
         true
     }
 
+    /// #503 MEM-3 (register §1.573, ruling 3's fifth condition): whether relief's hand-off takes
+    /// `alias` as it is: active or rested ([`Self::relieve`], then [`Self::finished`]), or woken
+    /// after `stop_emulator` ([`Self::wake_held`], which leaves it owing that wake again). An
+    /// instance no check has seen is active, as relief takes it. Any other phase is not taken: idle
+    /// after either action, woken after `close_app` (`wake_held` would keep `close_app`, whose wake
+    /// starts no emulator), failed, or an action or a rest of its own under way. It changes
+    /// nothing.
+    pub(crate) fn takes_relief_hand_off(&self, alias: &str) -> bool {
+        self.instances.get(alias).is_none_or(|entry| {
+            matches!(
+                entry.phase,
+                Phase::Active
+                    | Phase::Rested
+                    | Phase::Woken {
+                        action: IdleAction::StopEmulator,
+                        ..
+                    }
+            )
+        })
+    }
+
     /// #503 MEM-R: whether an action the planner asked for on `alias` (relief's stop among them)
     /// has not ended yet.
     pub(crate) fn acting(&self, alias: &str) -> bool {
