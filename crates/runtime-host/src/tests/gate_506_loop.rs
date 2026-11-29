@@ -32,6 +32,12 @@
 // the ones its evaluation records, as admission takes no other reason chain; the run without
 // `run_cap` is that of a task not opted in to the schedule values of its dispatch, and the run
 // with it that of a task SS-6 hands its turns (`gate_477_lf1`'s).
+//
+// Workflow #506 S2 (0.12.108; register §1.570; contracts/linear-steps.md, "What a round reads"),
+// at the end of this file: the loop's first step is a select over one priced card of `shop`, whose
+// policy compares the card's price (its region reads "20") with the balance the mark `balance`
+// reads on `shop` (the red level of the second pixel), the loop's `reads`; the instance's record of
+// the balance before the run says 100.
 
 use super::*;
 use actingcommand_contract::FactScalar;
@@ -41,16 +47,34 @@ use serde_json::json;
 const ALIAS: &str = "neutral.instance";
 const SPENT_KEY: &str = "resource.loop_spent";
 const STOCK_KEY: &str = "resource.loop_stock";
+// Workflow #506 S2: the balance a round reads on `shop`.
+const BALANCE_KEY: &str = "resource.loop_balance";
 const NOT_MET: &str =
     actingcommand_execution_kernel::ExecutionKernelCode::ContainedTaskLoopConditionNotMet.as_str();
+// Workflow #506 S2, fix round 1: the row of what a round judged by.
+const ROUND_READ: &str =
+    actingcommand_execution_kernel::ExecutionKernelCode::ContainedTaskLoopRoundRead.as_str();
 
 // Every OCR region reads "20" at confidence 0.99, with the execution evidence a reading and an
 // adjustment's amount ask for (K2's reader). Fix round 1: with `stock_from_frame`, the mark's
 // region, two pixels wide (the adjustment's is one), reads the red level of the frame's second
-// pixel instead.
+// pixel instead. Workflow #506 S2: with `targets_read`, a target evaluated without evidence (a
+// candidate's feature) reads the same text.
 #[derive(Debug, Default)]
 struct ReadsTwenty {
     stock_from_frame: bool,
+    targets_read: bool,
+}
+
+impl ReadsTwenty {
+    // The text `request`'s region reads.
+    fn text(&self, request: &OcrProviderRequest<'_>) -> String {
+        if self.stock_from_frame && request.region.width == 2 {
+            request.frame.rgb8_pixels[3].to_string()
+        } else {
+            "20".to_owned()
+        }
+    }
 }
 
 impl VisionProvider for ReadsTwenty {
@@ -75,12 +99,26 @@ impl VisionProvider for ReadsTwenty {
 
     fn read_text(
         &self,
-        _request: OcrProviderRequest<'_>,
+        request: OcrProviderRequest<'_>,
     ) -> Result<OcrProviderResult, VisionProviderError> {
-        Err(VisionProviderError::new(
-            VisionProviderErrorCode::Unavailable,
-            "readings request execution evidence",
-        ))
+        if !self.targets_read {
+            return Err(VisionProviderError::new(
+                VisionProviderErrorCode::Unavailable,
+                "readings request execution evidence",
+            ));
+        }
+        let text = self.text(&request);
+        Ok(OcrProviderResult {
+            ppocr_diagnostics: Vec::new(),
+            text: text.clone(),
+            blocks: vec![actingcommand_recognition_pack::OcrProviderTextBlock {
+                text,
+                rect: request.region,
+                confidence: Some(0.99),
+            }],
+            confidence: Some(0.99),
+            detection: None,
+        })
     }
 
     fn read_text_with_execution_evidence(
@@ -91,11 +129,7 @@ impl VisionProvider for ReadsTwenty {
             OcrExecutionProviderKind, OcrProviderExecutionEvidence, OcrProviderObservation,
             OcrProviderTextBlock,
         };
-        let text = if self.stock_from_frame && request.region.width == 2 {
-            request.frame.rgb8_pixels[3].to_string()
-        } else {
-            "20".to_owned()
-        };
+        let text = self.text(&request);
         Ok(OcrProviderObservation {
             result: OcrProviderResult {
                 ppocr_diagnostics: Vec::new(),
@@ -329,12 +363,14 @@ fn loop_rows(root: &TempDir, host: &RuntimeHost, query: EventQuery) -> Vec<serde
 }
 
 // What a direct run of the loop package left: its receipt, its rows of the phase `loop`, the
-// instance's records of the two keys after it and the device's inputs.
+// instance's records of the two keys after it (Workflow #506 S2: and of the balance) and the
+// device's inputs.
 struct DirectRun {
     receipt: RuntimeReceipt,
     rows: Vec<serde_json::Value>,
     spent: Option<FactRecord>,
     stock: Option<FactRecord>,
+    balance: Option<FactRecord>,
     inputs: usize,
 }
 
@@ -347,9 +383,26 @@ type Screens = fn(usize, usize) -> Vec<(usize, [u8; 3])>;
 // pixel, `shop`, and a green second, the mark) the pixels `screens` gives after each number of
 // inputs.
 fn direct_run(stock_page: &str, reader: ReadsTwenty, screens: Screens) -> DirectRun {
+    direct_run_of(
+        &|path: &Path| write_package(path, stock_page),
+        vec![spent_before_the_run()],
+        reader,
+        screens,
+    )
+}
+
+// Workflow #506 S2: a direct run of the package `write` writes, with the instance's records
+// `before` published before it, read by `reader`, on a device that shows `screens` (as
+// `direct_run`).
+fn direct_run_of(
+    write: &dyn Fn(&Path),
+    before: Vec<FactRecord>,
+    reader: ReadsTwenty,
+    screens: Screens,
+) -> DirectRun {
     let root = TempDir::new().expect("tempdir");
     let package = root.path().join("loop-buy.zip");
-    write_package(&package, stock_page);
+    write(package.as_path());
     let state = Arc::new(FakeState::default());
     *state.pixel_script.lock().expect("pixel script") = Some(Arc::new(screens));
     // A direct run needs a device instance whose display is observed (Workflow #392 DA-A).
@@ -366,8 +419,10 @@ fn direct_run(stock_page: &str, reader: ReadsTwenty, screens: Screens) -> Direct
         ),
     )
     .expect("runtime host");
-    host.publish_fact(spent_before_the_run())
-        .expect("publish resource.loop_spent");
+    for record in before {
+        host.publish_fact(record)
+            .expect("publish the instance's record before the run");
+    }
     let mut client = TestClient::connect(&host);
     client.set_receipt_read_timeout();
     let correlation = client.ids.mint_correlation_id().expect("correlation");
@@ -391,6 +446,7 @@ fn direct_run(stock_page: &str, reader: ReadsTwenty, screens: Screens) -> Direct
     );
     let spent = record_of(&host, SPENT_KEY);
     let stock = record_of(&host, STOCK_KEY);
+    let balance = record_of(&host, BALANCE_KEY);
     let inputs = state.input_count.load(Ordering::Acquire);
     assert!(
         host.fatal_error().expect("runtime health").is_none(),
@@ -404,6 +460,7 @@ fn direct_run(stock_page: &str, reader: ReadsTwenty, screens: Screens) -> Direct
         rows,
         spent,
         stock,
+        balance,
         inputs,
     }
 }
@@ -480,6 +537,7 @@ fn loop_h_a_direct_run_buys_round_after_round_and_writes_its_end_in_the_diagnost
 fn loop_h_two_rounds_that_read_differently_leave_the_last_rounds_reading() {
     let reader = ReadsTwenty {
         stock_from_frame: true,
+        ..ReadsTwenty::default()
     };
     let run = direct_run("reward", reader, |_, inputs| match inputs {
         0 | 2 => Vec::new(),
@@ -910,4 +968,246 @@ fn loop_h_a_policy_dispatch_makes_one_round_without_run_cap_and_the_lesser_with_
         assert_eq!(values["rounds_source"], source, "{case}: {row}");
         assert_ne!(values["rounds_source"], "requested", "{case}: {row}");
     }
+}
+
+// ---- Workflow #506 S2: a round's select judges by the balance read on its own frame.
+
+// Writes the priced loop package as a zip at `path`: `pick`, a select over one priced card of `shop`
+// (the slot of the second pixel, its price read by `count/price`), guarded by the shop page, taps
+// it into `reward`; `close` taps from `reward` back to `shop` and `leave` from `shop` to `done`. The
+// loop from `pick` to `close`, at most three rounds of a second, reads the mark `balance` on `shop`
+// (`count/balance`, two pixels wide); `pick`'s policy takes an open card whose price is at most
+// the balance, an unknown dropping it, `none_allowed`.
+fn write_select_package(path: &Path) {
+    let space = json!({"width": 2, "height": 1});
+    let control = json!({
+        "schema_version": "Lab-1y.control.v2",
+        "package_id": "neutral.loop.priced",
+        "execution_mode": "linear_steps",
+        "game": "neutral",
+        "server": "test",
+        "resolution": space,
+        "entry_task_id": "task",
+        "capture_interval_ms": 1,
+        "step_timeout_ms": 2_000,
+        "timeout_ms": 20_000,
+        "max_steps": 3
+    });
+    let tap = |id: &str, from: &str, to: &str| {
+        json!({"id": id, "from": from, "to": to,
+               "click": {"kind": "point", "x": 1, "y": 0},
+               "unguarded_trusted_coordinate": true,
+               "expect_after": {"page_id": to, "timeout_ms": 1_000}})
+    };
+    let layout = json!({
+        "id": "layout/offers", "page_id": "neutral/shop", "kind": "fixed_slots",
+        "features": [{"name": "price", "value": "ocr_integer",
+                      "integer": {"min": 0, "max": 1000, "minimum_confidence_milli": 800}}],
+        "slots": [{"rect": {"x": 1, "y": 0, "width": 1, "height": 1},
+                   "click": {"x": 1, "y": 0, "width": 1, "height": 1},
+                   "targets": {"price": "count/price"}}]
+    });
+    let task = json!({
+        "schema_version": "0.9",
+        "task_id": "task",
+        "game": "neutral",
+        "server_scope": ["test"],
+        "coordinate_space": space,
+        "entry_page": "shop",
+        "target_page": "done",
+        "max_steps": 3,
+        "scheduling_outcome": {"mappings": [
+            {"outcome_key": "task_bought", "effect": "no_designated_effect",
+             "terminal_pages": ["done"]}
+        ]},
+        "loop": {"first": "pick", "last": "close", "rounds": {"at_most": 3}, "round_ms": 1_000,
+                 "reads": ["balance"]},
+        "candidate_layouts": [layout.clone()],
+        "operations": [
+            {"id": "pick", "from": "shop", "to": "reward",
+             "expect_after": {"page_id": "reward", "timeout_ms": 1_000},
+             "guard": {"page_id": "shop", "target_id": "page/shop",
+                       "expected_rect": {"x": 0, "y": 0, "width": 1, "height": 1},
+                       "color_probe": "page/shop"},
+             "select": {"layout_id": "layout/offers",
+                        "policy": {"path": "policies/select.json"}}},
+            tap("close", "reward", "shop"),
+            tap("leave", "shop", "done")
+        ],
+        "resource_readings": [{
+            "id": "balance", "fact_key": BALANCE_KEY, "page_id": "shop",
+            "target_id": "count/balance", "trim": "whitespace_v1",
+            "value": {"type": "unsigned_integer", "min": 0, "max": 100000},
+            "minimum_confidence_milli": 900, "valid_for_ms": 60000
+        }]
+    });
+    let policy = json!({
+        "schema_version": "actingcommand.selection-policy.v1",
+        "policy_id": "priced",
+        "applies_to": {
+            "candidate_layout_id": "layout/offers",
+            "outcome_keys": {"selected": "offer_selected", "empty": "offer_empty",
+                             "insufficient": "offer_insufficient",
+                             "ambiguous": "offer_ambiguous", "unknown": "offer_unknown"}
+        },
+        "fields": [{"name": "price", "value_type": {"type": "integer"}}],
+        "facts": [{"fact_key": BALANCE_KEY, "value_type": {"type": "integer"},
+                   "max_age_ms": 60_000, "minimum_confidence_milli": 900}],
+        "gates": [{"gate_id": "affordable",
+                   "predicate": {"kind": "integer_compare",
+                                 "left": {"source": "field", "field": "price"}, "op": "le",
+                                 "right": {"source": "fact", "fact_key": BALANCE_KEY}},
+                   "on_unknown": {"kind": "drop_candidate"}}],
+        "scoring": [],
+        "selection": {"mode": "none_allowed", "required_count": 1},
+        "tie_break": [{"kind": "candidate_id", "direction": "lowest_first"}]
+    });
+    let color = |id: &str, x: u32, expected: [u8; 3]| {
+        json!({"type": "color", "id": id,
+               "region": {"x": x, "y": 0, "width": 1, "height": 1}, "expected": expected})
+    };
+    let ocr = |id: &str, x: u32, width: u32| {
+        json!({"type": "ocr", "id": id, "region": {"x": x, "y": 0, "width": width, "height": 1},
+               "languages": ["en"], "timeout_ms": 1000, "match_mode": "exact", "expected": ["0"],
+               "case_sensitive": false, "minimum_confidence": 0.9,
+               "model_ref": "PP-OCRv6_medium", "model_sha256": "a".repeat(64)})
+    };
+    let pack = json!({
+        "schema_version": "0.7",
+        "game": "neutral",
+        "server": "test",
+        "coordinate_space": space,
+        "defaults": {"color_max_distance": 0.0},
+        "targets": [
+            color("page/shop", 0, [255, 0, 0]),
+            color("page/reward", 0, [0, 0, 255]),
+            color("page/done", 0, [255, 255, 255]),
+            ocr("count/price", 1, 1),
+            ocr("count/balance", 0, 2)
+        ],
+        "candidate_layouts": [layout]
+    });
+    let page = |id: &str| {
+        json!({"id": format!("neutral/{id}"), "required": [format!("page/{id}")],
+               "optional": [], "forbidden": []})
+    };
+    let pages = json!({
+        "schema_version": "0.3",
+        "pages": [page("shop"), page("reward"), page("done")]
+    });
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    let options = FileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for (name, value) in [
+        ("control.json", control),
+        (
+            "resources/manifest.json",
+            json!({"schema_version": "0.3", "entry_task_id": "task"}),
+        ),
+        ("resources/operations/task/task.json", task),
+        ("resources/operations/task/policies/select.json", policy),
+        ("resources/recognition/neutral.test.pack.json", pack),
+        ("resources/recognition/neutral.test.pages.json", pages),
+    ] {
+        zip.start_file(name, options).expect("package entry");
+        zip.write_all(&serde_json::to_vec(&value).expect("package JSON"))
+            .expect("package content");
+    }
+    fs::write(path, zip.finish().expect("finish package").into_inner()).expect("write the package");
+}
+
+// The instance's record of the balance before the run: 100, observed a second ago, valid for an
+// hour (as `spent_before_the_run`).
+fn balance_before_the_run() -> FactRecord {
+    let mut record = spent_before_the_run();
+    record.key = BALANCE_KEY.to_owned();
+    record.source_snapshot_id = format!("snapshot:before:{BALANCE_KEY}");
+    record
+}
+
+// Rulings 2 and 4, through the host: the instance holds the balance 100 before the run. The run, a
+// direct one, starts on `shop` showing a balance of 30: `pick` judges the mark on that frame and
+// taps the card of 20. After `close` the shop shows 10: the card is no longer affordable, `pick`
+// decides `empty` with nothing unknown, the loop ends `contained_task_loop_condition_not_met`
+// (`pick`, `shop`, one round of three, `requested`) and `leave` runs: Completed on `done` after four
+// steps and three taps. Held to the store's 100, the second round would have bought again. The
+// round's readings are stored and published nowhere: the run's end publishes the mark's readings
+// of the two frames it reached `shop` on, the last last, so the instance holds 10, written by the
+// mark. Adapted by fix round 1 (the coordinator's ruling 2): what each round judged by is a row of
+// the run's task diagnostic of the phase `loop` before the loop's end: round 1's
+// `contained_task_loop_round_read` (`pick`, `shop`, round 1, the balance 30 at the reader's
+// confidence, a capture time) and round 2's (round 2, 10), then the end.
+#[test]
+fn loop_h_s2_a_round_judges_by_its_own_balance_and_the_end_publishes_the_last_reading() {
+    let reader = ReadsTwenty {
+        stock_from_frame: true,
+        targets_read: true,
+    };
+    let run = direct_run_of(
+        &write_select_package,
+        vec![balance_before_the_run()],
+        reader,
+        |_, inputs| match inputs {
+            0 => vec![(1, [30, 0, 0])],
+            1 => vec![(0, [0, 0, 255])],
+            2 => vec![(1, [10, 0, 0])],
+            _ => vec![(0, [255, 255, 255])],
+        },
+    );
+
+    assert_eq!(
+        run.receipt.state(),
+        RuntimeReceiptState::Completed,
+        "{:?}",
+        run.receipt.outcome()
+    );
+    assert!(
+        matches!(
+            run.receipt.result(),
+            Some(RuntimeResult::ContainedTaskCompleted {
+                task_result: TaskOutcome::Success,
+                final_page: Some(page),
+                executed_steps: 4,
+                ..
+            }) if page == "neutral/done"
+        ),
+        "{:?}",
+        run.receipt.result()
+    );
+    assert_eq!(run.inputs, 3);
+    let [first, second, row] = run.rows.as_slice() else {
+        panic!(
+            "two rows of the rounds and one of the end, of the phase loop: {:?}",
+            run.rows
+        );
+    };
+    for (judged, round, read) in [(first, 1, 30), (second, 2, 10)] {
+        let outcome = &judged["data"]["error"]["outcome"];
+        assert_eq!(outcome["code"], ROUND_READ, "{judged}");
+        let values = &outcome["values"];
+        assert_eq!(values["pack_operation_id"], "pick", "{judged}");
+        assert_eq!(values["page_id"], "neutral/shop", "{judged}");
+        assert_eq!(values["count"], round, "{judged}");
+        assert!(values["observed_at_unix_ms"].is_u64(), "{judged}");
+        assert_eq!(
+            values["round_readings"],
+            json!([{"reading_id": "balance", "fact_key": BALANCE_KEY,
+                    "reading_value": format!("{{\"type\":\"integer\",\"value\":{read}}}"),
+                    "score_milli": actingcommand_contract::ocr_confidence_milli(Some(0.99))}]),
+            "{judged}"
+        );
+    }
+    let outcome = &row["data"]["error"]["outcome"];
+    assert_eq!(outcome["code"], NOT_MET, "{row}");
+    let values = &outcome["values"];
+    assert_eq!(values["pack_operation_id"], "pick", "{row}");
+    assert_eq!(values["page_id"], "neutral/shop", "{row}");
+    assert_eq!(values["count"], 1, "{row}");
+    assert_eq!(values["limit_count"], 3, "{row}");
+    assert_eq!(values["rounds_source"], "requested", "{row}");
+    let balance = run
+        .balance
+        .as_ref()
+        .expect("resource.loop_balance after the run");
+    assert_eq!(integer_of(balance), Some(10), "{balance:?}");
+    assert_eq!(balance.source_detector, "resource_reading:task/balance");
 }

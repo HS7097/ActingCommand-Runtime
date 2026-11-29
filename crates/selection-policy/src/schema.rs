@@ -1041,6 +1041,37 @@ impl SelectionPolicy {
             .collect()
     }
 
+    /// Workflow #506 S2, fix round 1 (the coordinator's ruling 3; `contracts/linear-steps.md`,
+    /// "What a round reads"): the id of the first rule, the gates in order and then the terms, that
+    /// reads a fact `reads` names (a `{"source": "fact"}` read of its key) and stands in for it
+    /// with a pass when it is unknown: a gate whose `on_unknown` is `substitute_verdict` with
+    /// `passes` true, or a term whose `on_unknown` is `substitute_milli`. `None` where no rule
+    /// does. A loop's select step reads the keys its round reads under no such rule.
+    pub fn unknown_fact_passed_by(&self, reads: impl Fn(&str) -> bool) -> Option<&str> {
+        let reads_fact = |value: &ValueRef| match value {
+            ValueRef::Fact { fact_key } => reads(fact_key.as_str()),
+            _ => false,
+        };
+        self.gates
+            .iter()
+            .find(|gate| {
+                let mut values = Vec::new();
+                gate.predicate.collect_values(&mut values);
+                gate.on_unknown == GateUnknownHandling::SubstituteVerdict { passes: true }
+                    && values.into_iter().any(&reads_fact)
+            })
+            .map(|gate| gate.gate_id.as_str())
+            .or_else(|| {
+                self.scoring
+                    .iter()
+                    .find(|term| {
+                        matches!(term.on_unknown, TermUnknownHandling::SubstituteMilli { .. })
+                            && reads_fact(&term.value)
+                    })
+                    .map(|term| term.term_id.as_str())
+            })
+    }
+
     /// Whether some gate or term reads `table` under `abort_evaluation` (the resource tools'
     /// coverage check: then one missing identity is an error, not a warning, §3.4).
     pub fn table_read_aborts(&self, table_id: &str) -> bool {

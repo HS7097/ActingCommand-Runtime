@@ -2473,6 +2473,31 @@ pub struct ResourceReadingValue {
     pub confidence_milli: u16,
 }
 
+impl ResourceReadingValue {
+    /// Workflow #506 S2, fix round 1 (ruling 5): the value and the expiry the fact record of this
+    /// reading holds when it is observed at `observed_at_unix_ms`: for a completion-time mark
+    /// (`timestamp_ms`, SCH-M CF-2) the capture time plus the countdown, in Unix ms, a
+    /// `timestamp_ms` value; for any other the integer itself; valid for the mark's `valid_for_ms`
+    /// after the capture. `None` for a value or a lifetime no fact record holds (an instant or an
+    /// expiry beyond `u64`, an integer beyond `i64`). The one conversion of a reading into a fact:
+    /// the runtime's record of it at the run's end and a loop round's entry for it both take it.
+    pub fn fact_value(
+        &self,
+        observed_at_unix_ms: u64,
+    ) -> Option<(actingcommand_contract::FactValue, u64)> {
+        use actingcommand_contract::FactValue;
+        let value = if self.declaration.value.is_timestamp() {
+            FactValue::TimestampMs(observed_at_unix_ms.checked_add(self.value.checked_mul(1_000)?)?)
+        } else {
+            FactValue::Integer(i64::try_from(self.value).ok()?)
+        };
+        Some((
+            value,
+            observed_at_unix_ms.checked_add(self.declaration.valid_for_ms)?,
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum ContainedTaskGuardOutcome {
@@ -3246,6 +3271,16 @@ pub trait ContainedTaskRuntime {
     /// frame the run captured last, the one the end was decided on. A runtime writes it into the
     /// run's diagnostics; the default records nothing.
     fn record_loop_exit(&mut self, _outcome: Outcome) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
+    /// Workflow #506 S2, fix round 1 (ruling 2; `contracts/linear-steps.md`, "What a round
+    /// reads"): the readings a round of a linear loop that declares `reads` judged on the frame the
+    /// run captured last, the one its opening select's layout is projected on
+    /// (`contained_task_loop_round_read`, `outcome`), before that select decides and so before the
+    /// round's first input. A runtime writes it into the run's diagnostics as it writes a loop's
+    /// end ([`Self::record_loop_exit`]); the default records nothing.
+    fn record_loop_round(&mut self, _outcome: Outcome) -> Result<(), Self::Error> {
         Ok(())
     }
 }
@@ -5993,13 +6028,15 @@ impl PreparedContainedTask {
                                 // confirms it on a fresh frame, whose input context then binds
                                 // the tap; a click is guarded on the step's own frame.
                                 let pre_input = if operation.select.is_some() {
+                                    // Workflow #506 S2: a page graph has no loop, so no round's
+                                    // readings.
                                     match self.select_attempt(
                                         runtime,
                                         operation,
                                         observed,
-                                        step_index,
-                                        step_timing,
+                                        (step_index, step_timing),
                                         (&retries, step_timeout),
+                                        None,
                                     ) {
                                         Ok(selection::SelectAttempt::Selected(selected)) => {
                                             Ok((selected.guard.clone(), None, Some(*selected)))

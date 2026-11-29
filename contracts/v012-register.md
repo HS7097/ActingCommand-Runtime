@@ -57037,6 +57037,232 @@ default. In the release notes' language: 放置只改了任务包内容、目录
 值照旧保留，需要它的补救轮次以 `policy_remedy_unchosen`（`parameter_invalid`）停下等人，
 提供者按自己的规则也不派，实例卡片上显示 `policy_remedy_parameter_invalid`，值改对、清掉或选项重新声明后自己恢复。
 
+### 1.570 Slice #506 S2 (0.12.108): a round of a loop reads its own numbers, and the selects of that round judge by them (board #506, an approved feature; the rulings are the coordinator's of 11-29, which adopt the design study's B2.5 with their own decisions, not the owner's words; coordinator work order `rd-1123/brief-506-s2.md`; on main `a14efd07`, v0.12.106; slices built beside it write §1.568, §1.569 and §1.571)
+
+It ships in 0.12.108 (it was built for 0.12.107, which went out with §1.568 and §1.569 alone
+while this slice's kernel gate had its fixture mended; every label of the slice was moved by the
+coordinator before the merge). [linear-steps.md](linear-steps.md) ("A bounded loop": the declaration gate's
+row of `reads`, the admission rows `loop_reads_first`, `loop_reads_duplicate`, `loop_reads_mark`
+and `loop_reads_agreement`, `loop_select_fact` for every select step of the body, "What a round
+reads", "Known limits of `reads`"; "Older builds"), [selection-policy.md](selection-policy.md) (what
+a select step's facts are), [resource-verify.md](resource-verify.md) (the revision table's row 34)
+and [component-interfaces.md](component-interfaces.md) (`package` 34) say it.
+
+**The problem.** Slice S1 (§1.564) decides each round of a loop on that round's own frame, but a
+select step's policy reads its `fact` values from a snapshot of the store taken outside the run,
+and the run's own readings are published only at its end: from the second round on, the balance a
+purchase is judged by would be the one from before the first purchase. S1 therefore refuses, at
+admission, a loop whose select `first` reads a stored fact (`loop_select_fact`). Shops whose cards
+have different prices need exactly that judgement: which card is still affordable with what is left
+now. From real screens (the resource side's reading of its recorded frames): the balance is readable
+on the shop page itself in almost every shop, and a card that is not affordable is usually not
+marked.
+
+**The rulings, as built.**
+- *1, `loop.reads`*: 1 to 16 ids of reading marks of the task that lie on the loop page; each once.
+  The declaration gate holds the form (an array of strings, 1 to 16, `InvalidType` and
+  `InvalidValue` at `/loop/reads` and its entries); admission (`TaskLoop::admit`, after
+  `loop_first_retry`) holds the rest and keeps the marks' declarations in the admitted loop.
+- *2, read in the round, for the round*: where a round starts with a select as `first`, its attempt
+  judges each named mark on the frame it decides on, the one its layout is projected on (with a
+  step gap the fresh frame after it; an attempt made again on a fresh frame judges again), before
+  its decision, by `readings::judge_resource_reading`, the judgement the run's end gives a mark's
+  reading: one function, no second parser. The mark's OCR target is evaluated on that frame by the
+  run's evaluator (`RecognitionEvaluator::evaluate_ocr_observation`). The facts the policy reads in
+  that round hold each key the mark publishes (its `fact_key`, and its `capacity_fact_key` where it
+  declares one) as that reading, the value as the run's end would publish it (a completion time the
+  capture time plus the countdown), observed at the frame's capture, valid for the mark's
+  `valid_for_ms`, at its confidence, in place of the store's record of the key
+  (`RoundReadings::overlay` over the `SelectionFactSnapshot` the kernel builds from the runtime's
+  snapshot, in `select_attempt` and `scan_select_attempt`, for the decision and its confirmation
+  alike). The snapshot keeps its identity and the decision's `input_sha256` covers the readings, as
+  it covers the dispatch's overlay.
+- *3, no reading is unknown for the round*: a mark that gives no reading makes each of its keys
+  `fact_missing`, or `fact_low_confidence` where its confidence missed (`low_confidence`,
+  `confidence_missing`), never the store's older value; a value or a lifetime no fact record holds
+  is `fact_missing` too. The gate's `on_unknown` decides as for any fact, and S1's rule stands: a
+  select `first`'s decision other than a selection or an empty one with nothing unknown fails the run
+  before the round's first input.
+- *4, every select of the body, the run's memory*: the readings `first` judged serve every select
+  step of the body in that round (`RoundReads`, handed down the step plan's cursor to each step of
+  the body; a round starts with none, so no reading of an earlier round stands in a later one, and a
+  body select that found none would fail the run as a broken invariant, which admission rules out).
+  They are recorded, stored and published nowhere; the marks' own readings are handed off at each
+  arrival on their page and published at the run's successful end as before, the last round's last.
+- *5, admission*: `loop_select_fact` now refuses a select step of the body, `first` or not, whose
+  policy declares a fact outside the dispatch's overlay that no mark of `reads` publishes;
+  `loop_reads_first` (a `reads` beside a `first` that is no select), `loop_reads_duplicate`,
+  `loop_reads_mark` (an entry that names no reading mark of the task whose page is the loop page),
+  and, the coordinator having said nothing of it, the implementer's `loop_reads_agreement` (a mark
+  that declares an agreement of frames: its frames are the captures after the frame its page was
+  reached on, which one frame of a round cannot give, and a round's reading judged on fewer would be
+  a weaker judgement than the run's end gives the same mark), each a `reason` of
+  `contained_task_linear_invalid`.
+- *6, `package` 34*: a package that declares `reads`; the declaration gate of 0.12.106 refuses the
+  member (`UnknownField` at `/loop/reads`), every earlier one `/loop` itself, and an older
+  installer's `package` edge refuses the bundle.
+- *7, not this slice*: the maximum press, words as numbers, a `continue` target that reads a fact,
+  list readings inside a loop, believing the run's own readings after the run.
+
+**Where it is built, and the stop conditions read.**
+- The facts a select's policy reads are assembled in the kernel: the runtime answers the store's
+  snapshot and the instant (`ContainedTaskRuntime::selection_state`; the host's overlays the
+  dispatch's values on it), and the kernel builds the policy's `SelectionFactSnapshot` from it in
+  `select_attempt` and `scan_select_attempt`. The round's readings go in there, so no new seam
+  between the kernel and the host is needed; a select outside a loop (a page graph's, or one of a
+  plan whose loop declares no `reads`) is handed none and reads what it read before.
+- The round's judgement shares the end-of-run's: `judge_resource_reading` is called on the round's
+  frame and nothing it returns is handed to the runtime; what the run's end publishes is unchanged.
+- A mark of the loop page is still handed off on each arrival for the run's end; the round records
+  no `ResourceReadingFrame` and no evaluation, so nothing is published twice and the host's join is
+  untouched. A round costs one OCR evaluation per mark `reads` names, on the frame `first` decides
+  on, before its projection: no capture, no wait. Where no step gap separates the arrival from the
+  decision, that frame is recognized twice (once for the round, once handed off), which a round's
+  `round_ms` covers.
+- `package` 34 is reached by no pack of 0.12.106 (the member is new), so this build, speaking
+  [3, 34], places and runs every bundle of [3, 33] as before; an installer of 0.12.106 refuses only
+  a bundle that declares 34.
+
+**Tests** (the exec and host gate map rows of "#506 S2"; no clock read in a gate file).
+
+| Test | What it shows |
+|---|---|
+| execution-kernel `contained_task::gate_506_loop::s2_a_round_reads_its_balance_and_a_dearer_card_is_no_longer_chosen` | the store holds 100; rounds read 30, 15, 10: the dearer card (20) tapped, then the cheaper (12), then `empty` with nothing unknown, `condition_not_met` (2 of 5); the run's end joins 30, 15, 10, three frames handed off (not run: the tap's point within its slot) |
+| `…::s2_a_reading_missed_in_a_round_is_unknown_not_the_stores_older_value` | the second round's balance reads nothing: both cards dropped as unknown, `selection_result_blocked` before that round's input, three taps, no reading joined |
+| `…::s2_a_later_select_of_the_round_reads_the_rounds_readings` | `confirm`, a later select of the body, decides on the round's 30, not the store's 10 nor the 15 of its own frame |
+| `…::s2_admission_refuses_reads_by_each_rule_with_its_reason` | `loop_reads_first`, `loop_reads_duplicate`, `loop_reads_mark` twice (no mark, a mark of another page), `loop_reads_agreement` |
+| `…::s2_the_gate_and_loop_select_fact_hold_reads_and_the_keys_it_publishes` | the gate's `InvalidType` and `InvalidValue`; `loop_select_fact` for `pick` on a key no mark of `reads` publishes, `pick` on the balance without `reads`, `confirm` on another key; `pick` and `confirm` on the balance admitted |
+| actinglab `tests::gate_506_s2::s2_a_loops_reads_in_a_linear_steps_pack_needs_revision_34_and_nothing_else_does` | `reads` under `loop` in a `linear_steps` pack 34, whatever it holds; a loop without it 33; a task file's own `reads` nothing more; a page-graph pack 3 |
+| runtime-host `tests::gate_506_loop::loop_h_s2_a_round_judges_by_its_own_balance_and_the_end_publishes_the_last_reading` | through the host, the store holding 100: round 1 reads 30 and buys, round 2 reads 10 and the loop ends (1 of 3), three taps; the instance holds 10 after the run, written by the mark (not run: the host's projection of a one-slot layout on a 2 x 1 frame) |
+
+A loop without `reads` and a package without a loop are pinned by S1's tests, unchanged:
+`loop_a_select_first_that_decides_empty_ends_the_loop_and_an_unknown_card_blocks_it`,
+`loop_a_package_without_a_loop_runs_and_records_as_before` and the rest of `gate_506_loop`, host
+and kernel. Adapted: `loop_the_declaration_gate_and_admission_refuse_a_malformed_loop_at_its_place`
+asks for a `reads` of no entry (`InvalidValue` at `/loop/reads`) where it asked for `reads` itself
+(`UnknownField`); the kernel gate's scripted provider reads a code past its words as its own number
+(no earlier test shows one); the host gate's reader answers a target read without evidence only
+where a test asks, and its direct run takes the package writer and the records published before it;
+the pins of the `package` range, [3, 34]: `gate_463_kp1`, recognition-pack's `gate_463_sel2l`, lab's
+`gate_463_sel2l_rows`, lab-rescue's `gate_463_v1`, actinglab's `gate_477_cv1`, `gate_455_tk1` and
+`gate_455_rr1`, actinglab-architecture's `component_interfaces`. No test is renamed or retired.
+
+**At deploy.** Nothing to configure. Nothing changes until a pack declares `reads`; such a pack needs
+this build's Runtime and tools. A pack whose loop body holds a select step other than `first` that
+reads a stored fact, admitted by 0.12.106, is refused at admission now (`loop_select_fact`); none can
+have been placed, loops shipping one release before.
+
+**Rollback** to 0.12.106. A pack that declares `reads` is refused by its declaration gate
+(`UnknownField` at `/loop/reads`) before `PackageAdmitted`, at every run, loudly, and that
+installer's `package` edge refuses a bundle that declares 34. Nothing is stored: ledgers written by
+this build hold only existing records, and the facts its runs published are the marks' readings as
+before. In the release notes' language: 线性步骤包的循环可以声明 `reads`（循环页上 1 到 16 个读数标记的 id，`first` 必须是选择步骤）：每一轮由 `first` 在它投影布局的那一帧上当场判读这些标记，用的是收尾读数同一个判定函数；这一轮里循环体的每个选择步骤，读到这些标记的键时都用这一轮的读数代替存储里的旧记录，读不出来就是未知，绝不用旧值。这一轮的读数只在本次运行的内存里，不记录、不存、不发布；标记照旧在运行结束时发布最后一轮的读数。准入新增 `loop_reads_first`、`loop_reads_duplicate`、`loop_reads_mark`、`loop_reads_agreement`，`loop_select_fact` 现在管到循环体里的每个选择步骤。声明了 `reads` 的包需要 `package` 34。
+
+**Known limits.** A round's reading is one frame's; a mark that asks several frames to agree is
+refused in `reads`. `reads` serves the select steps of the body only: a `continue` reads its target
+on the frame as before, and a select step after the loop reads the store's record from before the
+run. A round's readings are not believed after the run; a run that fails publishes none, as any
+failed run.
+
+**Fix round 1** (the one independent review of the slice and the coordinator's disposition of it,
+11-29: its two must-fixes, one of its "may change" findings made a must, and its words, as rulings 1
+to 8 of the fix round; still 0.12.108, still `package` 34).
+- *1, `reads: null` is no `reads` to the gate, the kernel and the contract.* The declaration gate
+  and the contract's table read it so; the first round's kernel did not (`TaskLoop.reads` a `Vec`
+  that a `null` fails to load into, a `contained_task_program_invalid` without details). The
+  kernel's member is now an `Option` read through one accessor. The revision table's row 34 stays
+  as the first round wrote it and counts the member whatever it holds, `null` too: a Runtime of
+  0.12.106 refuses that name at its gate, so a pack that writes it needs 34 (the coordinator's
+  correction of its own ruling: a first version of this round counted `null` as 33, and was put
+  back before the merge).
+- *2, what a round judged by is on record before the round's first input.* Each frame the select
+  that opens a round judges the marks of `reads` on is written at once, before that select decides,
+  as one row of the run's task diagnostic stream in the manner of the loop's ends (phase `loop`, a
+  recognition error row without a target, on the frame the run captured last, which is the judged
+  frame; `ContainedTaskRuntime::record_loop_round`, the host's `diagnostic_loop_round`, one row
+  writer with `diagnostic_loop_exit`): the new info code `contained_task_loop_round_read` (class
+  `none`), with `pack_operation_id` (`first`), `page_id`, `count` (the round's number, from 1),
+  `observed_at_unix_ms` (the frame's capture time) and the new records key `round_readings`, one
+  record per key a mark of `reads` publishes: `reading_id` (the mark), `fact_key`, and either
+  `reading_value` (the value the selects of the round are given, its canonical JSON) with
+  `score_milli` (its confidence), or `unknown_reason` (the word the policy is given); no text, no
+  region, no image. The code and the key are the coordinator's addition to the ruling, made when the
+  implementer showed that a row in that manner carries an outcome and that no existing code states
+  this cause. The stream keeps every row it is given, and a failed run seals it with its terminal
+  row as a completed one does, so the row stands whether the round selects, ends the loop or fails
+  the run; an attempt that judges again on a later frame writes a row for that frame. No ledger
+  record, no interface revision. The select's own decision record lists no key it read from the
+  store (`input_fact_revisions` is not written by a run; `fact_snapshot_id` and
+  `input_ledger_position` name the snapshot as a whole), so no overlaid key can be left out of such
+  a list without changing the record's form: the record is left as it is, and
+  [linear-steps.md](linear-steps.md) says that for a loop with `reads` the round's row is the
+  record of what was judged.
+- *3, a policy may not turn an unknown reading of the round into a purchase.* Admission refuses a
+  select step of the body that reads a key a mark of `reads` publishes (`{"source": "fact"}`)
+  through a gate whose `on_unknown` is `substitute_verdict` with `passes` true or a term whose
+  `on_unknown` is `substitute_milli` (`reason=loop_reads_substitute operation=<id> rule=<id>`, a
+  reason of `contained_task_linear_invalid`, after `loop_select_fact`; the walk over the rules is
+  the policy crate's `SelectionPolicy::unknown_fact_passed_by`). A gate that fails on unknown and
+  `drop_candidate` and `abort_evaluation` stay admitted; S1's rule stands beside it.
+- *4, the three refusals of an entry name it*: `loop_reads_duplicate`, `loop_reads_mark` and
+  `loop_reads_agreement` carry `reading_id=<id>` in place of an operation.
+- *5, one conversion.* A round's entry for a reading repeated the host's conversion of a reading
+  into a fact record. Now `ResourceReadingValue::fact_value` in the kernel, which the host already
+  depends on, gives the value and the expiry (a countdown into a completion time, the expiry, the
+  integer's range), and the host's `resource_reading_fact_record` and the round's entry both call
+  it; the round then reads that value as a policy reads a stored record of it, through
+  `SelectionFactEntry::of_value` in the policy crate, which the kernel already depends on and which
+  the snapshot of the store now calls too. No new dependency, no new seam. One difference follows: an
+  instant beyond what a policy reads as an integer is `type_mismatch` for the round as for the
+  store, where the first round said `fact_missing`.
+- *6, words*: the cost is one OCR evaluation per mark per judged frame, on the run's own thread;
+  the known limits gain a select after a spending input in the same round, which still reads the
+  round's opening readings, and an arrival on the loop page that is not the balance redrawn, which
+  an author holds off with the select's step interval (a mark asking several frames to agree cannot
+  be named in `reads`).
+- *7 and 8*: the tests below; everything else of the first round, `package` 34, a loop without
+  `reads` and a package without a loop unchanged.
+
+The first build's CI round ran the slice's gates once: four kernel tests failed, all by their
+fixture. The S2 fixture task declares reading marks, and the declaration gate refuses such a task
+without `scheduling_outcome` (`resource_declaration_invalid`, `MissingField` at
+`/scheduling_outcome`); the S2 fixtures now declare the one mapping S1's reader with a loop declares
+(`loop_a_package_with_a_loop_is_no_layer_startup_or_reader_package`), the rule unchanged.
+
+| Test (fix round 1) | What it shows |
+|---|---|
+| execution-kernel `contained_task::gate_506_loop::s2_fix1_reads_null_is_no_reads_at_admission` | `reads: null` beside a click `first` admitted by the whole admission; beside the priced select on the balance refused `loop_select_fact`, as without `reads` |
+| `…::s2_fix1_with_a_step_gap_the_rounds_row_is_the_frame_it_judged` | with a step gap the round decides on the fresh frame's 15 and its row says 15, the arrival handed off says 30; rows told after 1 and 3 inputs |
+| `…::s2_fix1_a_rule_that_passes_an_unknown_reading_is_refused` | `loop_reads_substitute` for a gate with `passes` true and for a `substitute_milli` term, each naming its rule; `passes` false admitted |
+| `…::s2_fix1_a_low_confidence_reading_is_unknown_and_on_record` | a reading below the mark's floor: `fact_low_confidence` on the row told before the round's first input, the run failing `selection_result_blocked` |
+| `…::s2_fix1_a_marks_capacity_key_is_overlaid_for_the_round` | a `current_capacity` mark's capacity key replaces the store's for the round (10 by 50), the card of 20 tapped, the row naming both keys |
+| adapted: the three S2 kernel runs | each asserts the rows told, their inputs, numbers and records; the first that each row's capture time is the frame handed off on its arrival; the run that fails has told both of its rounds |
+| adapted: `…::s2_admission_refuses_reads_by_each_rule_with_its_reason` | the three refusals of an entry name it (`reading_id`) |
+| adapted: runtime-host `…::loop_h_s2_a_round_judges_by_its_own_balance_and_the_end_publishes_the_last_reading` | through the host, the run's diagnostic holds a row per round (30, then 10) before the loop's end |
+
+Not verified by reading: the scripted provider's confidence as the row's `score_milli` (taken from
+the contract crate's own conversion in the assertion); the host's capture times (asserted present,
+not equal to a value).
+
+**Interfaces, fix round 1.** `runtime-outcomes` stays 1: a new code and a new key in the catalogue
+only, the envelope's shape unchanged. `package` stays 34. No ledger record, no setting.
+
+**At deploy, fix round 1.** Nothing to configure. On a run of a loop with `reads`, its task
+diagnostic shows a `contained_task_loop_round_read` row per judged frame before the round's input;
+compare its value with the judged frame. **Rollback** to 0.12.106 is as above; the rows already
+written stay in their runs' diagnostic streams. In the release notes' language: 带 `reads` 的循环每一轮判读完、选择之前，先在这次运行的任务诊断里写一行 `contained_task_loop_round_read`（第几轮、每个标记发布的键、读到的值和置信度或未知的原因、采帧时刻），运行后来失败这一行也留着；`reads: null` 当作没写；策略读这些键时，门写「未知算通过」或项写「未知取替代值」的，准入拒绝（`loop_reads_substitute`）。
+
+**Fix round 2** (the CI round after fix round 1: seven kernel tests of the slice, past admission for
+the first time, failed by their fixture; no code, contract or ruling changed). The kernel gate's
+scripted OCR provider answered a read without the read's execution evidence, which
+`RecognitionEvaluator::evaluate_ocr_observation` refuses, so every reading of the balance, a round's
+and the run's end's alike, was `provider_failed` and the key `fact_missing`; it now answers with that
+evidence as the kernel's reading gates' providers do (`gate_390_read1`). The older rule of a select
+step's policy (`contained_task_select_policy_mismatch`: no gate that passes on unknown over a layout
+with an identity, `ocr_integer` or consensus feature) refused the priced cards' passing gate before
+`loop_reads_substitute`; the test now asks the older rule of it, and `loop_reads_substitute` of a
+passing gate over a layout of `passed` features alone, which the older rule admits, and of the term.
+
 ## 2 Removals and changes of option 丙 (M-PKG §4.3, §4.4)
 
 Deleted outright, no old-version reader (M-PKG §7). The slice named deletes the field and its

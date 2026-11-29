@@ -961,6 +961,23 @@ impl RuntimeContainedTask<'_> {
     /// the end was decided on, as a recognition error row of the phase `loop`, as ACT-2's rows of the
     /// phase `action_gap` are: no new row shape, no ledger record.
     pub(super) fn diagnostic_loop_exit(&mut self, outcome: Outcome) -> Result<(), RequestFailure> {
+        self.diagnostic_loop_row(outcome)
+    }
+
+    /// Workflow #506 S2, fix round 1 (ruling 2; `contracts/linear-steps.md`, "What a round
+    /// reads"): what a round of a loop that declares `reads` judged by
+    /// (`contained_task_loop_round_read`, info), written when the readings are judged, before the
+    /// round's select decides, on the frame the run captured last, the one they were judged on: the
+    /// row of a loop's end ([`Self::diagnostic_loop_exit`]), no new row shape, no ledger record.
+    /// The stream keeps every row written, and a run that fails seals it with its terminal row as
+    /// one that completes does.
+    pub(super) fn diagnostic_loop_round(&mut self, outcome: Outcome) -> Result<(), RequestFailure> {
+        self.diagnostic_loop_row(outcome)
+    }
+
+    /// Workflow #506: a row of the phase `loop`, a recognition error row without a target carrying
+    /// `outcome`, on the frame the run captured last.
+    fn diagnostic_loop_row(&mut self, outcome: Outcome) -> Result<(), RequestFailure> {
         self.diagnostic(
             None,
             Payload::Error(Box::new(TaskDiagnosticErrorData::Recognition {
