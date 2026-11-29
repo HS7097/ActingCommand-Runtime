@@ -20,7 +20,10 @@
 //!   what was copied stays, and the recording stays archived. #463 S1-5 fix round 2: the copy's
 //!   manifest is written last, once the step table and the frames are copied and checked.
 //! - `record reopen` ([`record_reopen`]) finds the archived recording the `record` command makes
-//!   the instance's active one again by writing its session header; the Lab writes nothing.
+//!   the instance's active one again by writing its session header; the Lab writes nothing. #506
+//!   T1: it also finds a stopped recording, whose session header the `record` command writes
+//!   `stopped`, never `active`, so that what a stopped recording takes after its stop reaches it
+//!   again once a later recording replaced its header.
 //! - #463 S1-5 ("The manifest"): the manifest written is `actingcommand.lab-recording-archive.v2`,
 //!   and only it: each step's row names the frame its effect was on and the frame the screen
 //!   became (derived by a rule, and saying so, for an effect recorded before the step table named
@@ -57,6 +60,8 @@ use std::path::{Path, PathBuf};
 /// The session status of an archived recording, in its session header.
 pub(crate) const ARCHIVED: &str = "archived";
 const ACTIVE: &str = "active";
+/// #506 T1: the status of a stopped recording, in its step table and its session header.
+const STOPPED: &str = "stopped";
 /// A manifest file is `archive-manifest-<n>.json`.
 const MANIFEST_PREFIX: &str = "archive-manifest-";
 const MANIFEST_SUFFIX: &str = ".json";
@@ -616,7 +621,9 @@ pub fn record_archive_warnings(archived: &RecordArchiveOutcome) -> LabResult<Vec
 /// header) names, which the `record` command makes the active one again. Refused while another
 /// recording is active on the instance (`record_session_active`) and for a recording that is not
 /// archived (`record_not_archived`). Nothing is written here; the step table and every manifest
-/// stay as they are.
+/// stay as they are. #506 T1: also a stopped recording of the instance (`stopped_reopened`), whose
+/// session header the `record` command writes `stopped` ([`RecordReopenOutcome::header_status`]);
+/// an archived recording is reopened, and refused, as before.
 pub fn record_reopen(
     lock: &RecordingLock,
     options: &RecordReopenOptions,
@@ -656,6 +663,9 @@ pub fn record_reopen(
     let names_it = header
         .as_ref()
         .is_some_and(|old| old.record_id == record_id);
+    if let Some(reopened) = stopped_reopened(lock, &record_id, header.as_ref(), names_it)? {
+        return Ok(reopened);
+    }
     if let Some(old) = header.as_ref().filter(|_| names_it)
         && old.status != ARCHIVED
     {
@@ -671,9 +681,55 @@ pub fn record_reopen(
         manifest,
         steps: recording.steps.len(),
         replaced_record_id: header.filter(|_| !names_it).map(|old| old.record_id),
+        state: None,
         record_id,
         names_it,
     })
+}
+
+/// #506 T1 (`contracts/lab-recording.md`, "record reopen"): the stopped recording `record_id` of
+/// the lock's instance, reopened: its step table `stopped`, and the session header naming another
+/// recording (`header`, its record replaced), none, or this one `stopped` (`names_it`). The answer
+/// says `state` `stopped` and names no manifest; the `record` command writes the header `stopped`
+/// ([`RecordReopenOutcome::header_status`]), so that nothing which needs an active recording takes
+/// it. `None` when it is no such recording (the header names it with another status, it has no
+/// step table, or its step table is not `stopped`): the archived recording's rules then answer, as
+/// before. One of another instance is `record_instance_mismatch`, as an archived one's. Only its
+/// step table is read; nothing is written.
+fn stopped_reopened(
+    lock: &RecordingLock,
+    record_id: &str,
+    header: Option<&OldRecordView>,
+    names_it: bool,
+) -> LabResult<Option<RecordReopenOutcome>> {
+    if names_it && header.is_some_and(|old| old.status != STOPPED) {
+        return Ok(None);
+    }
+    let Some(recording) = read_recording(lock.state_dir(), record_id)? else {
+        return Ok(None);
+    };
+    if recording.instance != lock.instance() {
+        return Err(instance_mismatch(&recording.instance, lock.instance()));
+    }
+    if recording.status != STOPPED {
+        return Ok(None);
+    }
+    Ok(Some(RecordReopenOutcome {
+        status: "reopened".to_string(),
+        task_id: recording.task_id.clone(),
+        instance: recording.instance.clone(),
+        record_started_at_unix_ms: recording.record_started_at_unix_ms,
+        path: display(&lab_dir(lock.state_dir(), record_id)),
+        // No manifest: a stopped recording is reopened from its step table alone.
+        manifest: String::new(),
+        steps: recording.steps.len(),
+        replaced_record_id: header
+            .filter(|_| !names_it)
+            .map(|old| old.record_id.clone()),
+        state: Some(STOPPED.to_owned()),
+        record_id: record_id.to_owned(),
+        names_it,
+    }))
 }
 
 /// The session header of the lock's instance, which must name that instance.

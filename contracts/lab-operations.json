@@ -2288,11 +2288,11 @@
       "module": "authoring",
       "params": [
         {"name": "instance", "form": "positional", "type": "instance", "required": false, "note": "absent: actinglab's default instance; on the command line only --instance <x> (actinglab's own command reads no positional instance)"},
-        {"name": "record_id", "form": "option", "type": "string", "required": false, "note": "the archived recording, named by the record_id its session header carried; absent: the one the session header names"},
+        {"name": "record_id", "form": "option", "type": "string", "required": false, "note": "the archived recording, named by the record_id its session header carried; #506 T1: or a stopped recording of the instance, whose header a later recording may have replaced; absent: the one the session header names"},
         {"name": "state_dir", "form": "option", "type": "dir", "required": false, "note": "the recording session directory; default actinglab's"}
       ],
-      "help": "Makes an archived recording of the instance its active recording again, so that its steps can be marked and record stop can build its package.",
-      "output": "the session header, active again, and the recording reopened",
+      "help": "Makes an archived recording of the instance active again, or a stopped one reachable again (still stopped), so that it can be marked and stopped.",
+      "output": "the session header, active again (#506 T1: stopped for a stopped recording), and the recording reopened (for a stopped one with state stopped and no manifest)",
       "writes": true,
       "irreversible": false,
       "runtime": "offline",
@@ -2302,7 +2302,7 @@
       "new": "#449",
       "slice": "REC-ARCH",
       "status": "planned",
-      "notes": "Workflow #449 REC-ARCH (0.12.59; contracts/lab-recording.md, Archiving): it changes the session header only; the step table and every manifest stay as files, and a later record archive writes the next manifest; refused while another recording is active on the instance (record_session_active) and for a recording that is not archived (record_not_archived)"
+      "notes": "Workflow #449 REC-ARCH (0.12.59; contracts/lab-recording.md, Archiving): it changes the session header only; the step table and every manifest stay as files, and a later record archive writes the next manifest; refused while another recording is active on the instance (record_session_active) and for a recording that is not archived (record_not_archived). #506 T1 (0.12.106; contracts/lab-recording.md, record reopen): it also takes a stopped recording (its step table stopped), named by record_id or by a session header that names it stopped, and writes its session header stopped, never active, so that marking after stop and record stop's regeneration act on it again and nothing that needs an active recording takes it; the answer's lab adds state stopped and names no manifest, replaced_record_id the recording whose header it replaced, which this same row names again by its id; an archived recording's answer, header and refusals are as before; record_not_archived keeps active, missing and unarchived (stopped only where the header and the step table disagree); no code is added"
     },
     {
       "name": "record ready",

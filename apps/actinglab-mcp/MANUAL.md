@@ -346,7 +346,10 @@ naming this file.
   behind, from its own step table, and leaves the session header, another recording's, as it is
   (`lab.session_header`).
   `ac_record_reopen` makes an archived recording active again, so that `ac_record_mark` and
-  `ac_record_stop` can build its package later. #463 S2-1 (0.12.65; `contracts/lab-recording.md`,
+  `ac_record_stop` can build its package later. #506 T1 (0.12.106; `contracts/lab-recording.md`,
+  "record reopen"): a stopped recording, whose session header a later recording may have replaced,
+  it makes reachable again and leaves stopped, so that it can be marked after its stop and
+  `ac_record_stop` can regenerate its package; it never becomes active. #463 S2-1 (0.12.65; `contracts/lab-recording.md`,
   "What a recording still lacks"): `ac_record_ready` (`record_id`, `game`, `server`, `locale`,
   `state_dir`) lists at once
   everything a recording (the instance's, or the active, archived or stopped one `record_id`
