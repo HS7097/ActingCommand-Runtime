@@ -1906,7 +1906,7 @@ tests = [
 ]
 incident = ["#455 RR4b-2"]
 
-# #503 SPC-1 (0.12.106; register §1.567; contracts/standard-pack-schedule.md, "Outcome keys a rule names"): the one collector of the outcome keys a catalogue names and the one comparison with what a rule's package declares, over a schedule.json read by its reader, no clock, no file. A rule's trigger (through all) and feedback_stop (through not), a held rule's and another open rule's feedback_stop, a pool's observation and an activity profile's second goal's metric are the six references in file order, each with its member, its pointer, its task and its key (p1); against packages that declare completed alone every reference to another key is undeclared, rule by rule, named by pointer, rule, package and key (p2); the held rule and the open rule with the same mismatch are both found by the same member, pointer form and key (p3); every key declared names nothing, a package whose declaration is not read leaves its rules unjudged, two rules of one package ask for its declaration once and a rule whose outcome nothing names asks for none (p4).
+# #503 SPC-1 (0.12.106; register §1.567; contracts/standard-pack-schedule.md, "Outcome keys a rule names"): the one collector of the outcome keys a catalogue names and the one comparison with what a rule's package declares, over a schedule.json read by its reader, no clock, no file. A rule's trigger (through all) and feedback_stop (through not), a held rule's and another open rule's feedback_stop, a pool's observation and an activity profile's second goal's metric are the six references in file order, each with its member, its pointer, its task and its key (p1); against packages that declare completed alone every reference to another key is undeclared, rule by rule, named by pointer, rule, package and key (p2); the held rule and the open rule with the same mismatch are both found by the same member, pointer form and key (p3); every key declared names nothing, a package whose declaration is not read leaves its rules unjudged, two rules of one package ask for its declaration once and a rule whose outcome nothing names asks for none (p4); fix round 1: one schedule.json composed for one instance gives, of an open rule's outcome, the same three references through the compiled catalogue's collector and the file's, by member, holder, pointer, task and key (p5).
 [[gate]]
 coverage = "Y"
 tests = [
@@ -1914,5 +1914,6 @@ tests = [
     "actingcommand-policy::lib::tests::gate_503_spc1::spc1_p2_each_member_naming_an_undeclared_key_is_named_with_its_rule_and_package",
     "actingcommand-policy::lib::tests::gate_503_spc1::spc1_p3_a_held_rule_and_an_open_rule_with_the_same_mismatch_are_named_alike",
     "actingcommand-policy::lib::tests::gate_503_spc1::spc1_p4_declared_keys_and_unread_packages_name_nothing_and_each_package_is_read_once",
+    "actingcommand-policy::lib::tests::gate_503_spc1::spc1_p5_one_composed_schedule_gives_the_same_references_by_both_collecting_paths",
 ]
 incident = ["#503 SPC-1"]

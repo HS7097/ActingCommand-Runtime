@@ -32,7 +32,8 @@
 //!   `ui.json`, which no program reads any more, is no root file of a zip, and an installed one is
 //!   set aside by every placement. #503 SPC-1 (register §1.567): a rule of the zip's
 //!   `schedule.json`, held or not, whose outcome a member names by a key the rule's pack does not
-//!   declare refuses the placement in the plan ([`check_rule_outcomes`]).
+//!   declare refuses the placement in the plan ([`check_rule_outcomes`]), and so does (fix round
+//!   1) such a rule's pack whose declaration cannot be read.
 //! - **The packages that enter or leave scheduling** (Workflow #463 S3-1, read only): the plan
 //!   classifies the packages of the bundle's game on the installed game root and on the zip's
 //!   root with the contract crate's own functions ([`standard_pack_maintenance_packages`],
@@ -1051,7 +1052,8 @@ fn check_catalog(
 /// `pack_invalid` caused by `standard_pack_rule_outcome_undeclared` (`path` the zip's
 /// `schedule.json`, the key's `json_pointer`, the rule, its pack and the key). A file the reader
 /// refuses is not judged here (the placement's post check refuses it), as [`check_catalog`] leaves
-/// it.
+/// it. Fix round 1 (ruling 3): a pack of the zip whose declaration cannot be read refuses the
+/// placement here too, before anything is held or written ([`declared_outcome_keys`]).
 fn check_rule_outcomes(
     archive: &mut Archive,
     zip: &Path,
@@ -1063,7 +1065,13 @@ fn check_rule_outcomes(
         return Ok(());
     };
     let undeclared = standard_pack_undeclared_outcomes(&schedule, |package_id| {
-        declared_outcome_keys(&mut *archive, pack_members.get(package_id))
+        declared_outcome_keys(
+            &mut *archive,
+            zip,
+            game,
+            package_id,
+            pack_members.get(package_id),
+        )
     })?;
     match undeclared.first() {
         Some(first) => Err(invalid(zip).caused_by(
@@ -1079,50 +1087,75 @@ fn check_rule_outcomes(
     }
 }
 
-/// #503 SPC-1: the outcome keys a pack of the zip declares (`members`, its files below
-/// `packs/<package_id>/` by their path there), as the Runtime's package reader reads its entry
-/// task: the pack's `control.json` names the task (`entry_task_id`) under its resource root
-/// (`resource_root`, [`PACK_RESOURCE_ROOT`] when it writes none; the reader takes no other), whose
-/// document `<resource root>/operations/<task>/task.json` declares them in its
-/// `scheduling_outcome` mappings, none without the member. `None` when the pack's files do not say
-/// (a `control.json` or a task document missing or not JSON, another resource root, a
-/// declaration that does not read): that pack is admission's, which `post_check` runs through
-/// `standard-pack check`, and its rules are not judged here.
+/// #503 SPC-1: the outcome keys the pack `package_id` of the zip `zip` of `game` declares
+/// (`members`, its files below `packs/<package_id>/` by their path there), as the Runtime's
+/// package reader reads its entry task: the pack's `control.json` names the task
+/// (`entry_task_id`) under its resource root (`resource_root`, [`PACK_RESOURCE_ROOT`] when it
+/// writes none; the reader takes no other), whose document
+/// `<resource root>/operations/<task>/task.json` declares them in its `scheduling_outcome`
+/// mappings, none without the member. Fix round 1 (ruling 3): a declaration that cannot be read
+/// refuses the placement in the plan, `pack_invalid` with `package_id`, `game` and `path` the
+/// pack's file that does not say: the pack's directory when it has no `control.json` (as the
+/// plan's count of the pack's files refuses it), its `control.json` when that is no JSON naming
+/// the entry task under the one resource root, the entry task's document when it is missing, no
+/// JSON, or holds a `scheduling_outcome` that does not read. This is a second reader of the
+/// declaration beside the Runtime's metadata reader, which `standard-pack check` runs: the plan
+/// reads the zip in memory and writes nothing before its checks pass, while that reader reads a
+/// package directory on disk and lives in the execution kernel, which the rescue module does not
+/// link; both read the declaration as the contract crate's `SchedulingOutcomeDeclaration` and its
+/// `outcome_keys`. `None` only when the zip's `bundle.json` lists no pack `package_id`
+/// (`members` `None`): a rule of such a package is the composer's reference check's
+/// (`rule_package_unregistered`, which the post check runs), not judged here.
 fn declared_outcome_keys(
     archive: &mut Archive,
+    zip: &Path,
+    game: &str,
+    package_id: &str,
     members: Option<&BTreeMap<String, String>>,
 ) -> Result<Option<BTreeSet<String>>, Outcome> {
-    let Some(control_member) = members.and_then(|members| members.get(PACK_CONTROL_FILE)) else {
+    let Some(members) = members else {
         return Ok(None);
     };
+    let pack = zip.join(PACKS_DIRECTORY).join(package_id);
+    let unreadable = |path: PathBuf| {
+        super::refusal(PLACE, InstallRefusal::PackInvalid)
+            .path(path)
+            .package_id(package_id)
+            .game(game)
+    };
+    let Some(control_member) = members.get(PACK_CONTROL_FILE) else {
+        return Err(unreadable(pack));
+    };
+    let control_path = pack.join(PACK_CONTROL_FILE);
     let control = archive.read(control_member)?;
     let Ok(control) = serde_json::from_slice::<Value>(files::without_bom(&control)) else {
-        return Ok(None);
+        return Err(unreadable(control_path));
     };
     let resource_root = match control.get("resource_root") {
         None => PACK_RESOURCE_ROOT,
         Some(Value::String(root)) if root == PACK_RESOURCE_ROOT => PACK_RESOURCE_ROOT,
-        Some(_) => return Ok(None),
+        Some(_) => return Err(unreadable(control_path)),
     };
-    let task = control.get("entry_task_id").and_then(Value::as_str);
-    let Some(task_member) = task
-        .map(|task| format!("{resource_root}/operations/{task}/task.json"))
-        .and_then(|path| members.and_then(|members| members.get(&path)))
-    else {
-        return Ok(None);
+    let Some(task) = control.get("entry_task_id").and_then(Value::as_str) else {
+        return Err(unreadable(control_path));
+    };
+    let relative = format!("{resource_root}/operations/{task}/task.json");
+    let task_path = relative.split('/').fold(pack, |path, part| path.join(part));
+    let Some(task_member) = members.get(&relative) else {
+        return Err(unreadable(task_path));
     };
     let document = archive.read(task_member)?;
     let Ok(document) = serde_json::from_slice::<Value>(files::without_bom(&document)) else {
-        return Ok(None);
+        return Err(unreadable(task_path));
     };
-    Ok(match document.get("scheduling_outcome") {
-        None | Some(Value::Null) => Some(BTreeSet::new()),
+    match document.get("scheduling_outcome") {
+        None | Some(Value::Null) => Ok(Some(BTreeSet::new())),
         Some(declaration) => {
             serde_json::from_value::<SchedulingOutcomeDeclaration>(declaration.clone())
-                .ok()
-                .map(|declaration| declaration.outcome_keys().map(str::to_owned).collect())
+                .map(|declaration| Some(declaration.outcome_keys().map(str::to_owned).collect()))
+                .map_err(|_| unreadable(task_path))
         }
-    })
+    }
 }
 
 /// `pack_invalid` of the bundle `zip` of `game` for a root file's problem `issue`, caused by

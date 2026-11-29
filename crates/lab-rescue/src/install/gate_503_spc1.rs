@@ -8,7 +8,11 @@
 // `standard_pack_rule_outcome_undeclared`, before anything is held or written.
 // - `spc1_l1_a_rule_stopping_on_an_undeclared_key_refuses_the_plan_and_place_writes_nothing`;
 // - `spc1_l2_a_held_rule_stopping_on_an_undeclared_key_is_refused_alike`;
-// - `spc1_l3_a_bundle_whose_rule_names_a_declared_key_is_planned`.
+// - `spc1_l3_a_bundle_whose_rule_names_a_declared_key_is_planned`;
+// - fix round 1, `spc1_l4_a_pack_whose_declaration_cannot_be_read_is_refused_in_the_plan`: a
+//   bundle whose rule names its pack's outcome while the pack's entry task holds a
+//   `scheduling_outcome` that does not read is refused by `place --plan` and by `place`,
+//   `pack_invalid` naming the pack and its entry task's document, and nothing is written.
 // The machine is the fake host of `fixture.rs` with its fake Runtime and fake clock: no device, no
 // sleep; every root is a temporary folder with neutral files.
 
@@ -87,7 +91,11 @@ fn schedule(key: &str, held: bool) -> Vec<u8> {
 /// Writes to `path` a neutral bundle zip of [`GAME`]: the pack and `schedule`, every member
 /// stored.
 fn write_bundle(path: &Path, schedule: &[u8]) {
-    let files = pack_files();
+    write_bundle_of(path, schedule, pack_files());
+}
+
+/// [`write_bundle`] with the pack's files `files` (fix round 1).
+fn write_bundle_of(path: &Path, schedule: &[u8], files: Vec<(String, Vec<u8>)>) {
     let index = serde_json::to_vec(&json!({
         "schema_version": "actingcommand.bundle.v4",
         "game": GAME,
@@ -275,6 +283,75 @@ fn spc1_l1_a_rule_stopping_on_an_undeclared_key_refuses_the_plan_and_place_write
 #[test]
 fn spc1_l2_a_held_rule_stopping_on_an_undeclared_key_is_refused_alike() {
     refused_in_the_plan(true);
+}
+
+// Fix round 1 (ruling 3): the rule stops on the key its pack would declare, but the pack's entry
+// task holds a `scheduling_outcome` whose one mapping does not read (no `effect`, no
+// `terminal_pages`): the plan cannot read what the pack declares, so `place --plan` and `place`
+// are refused `pack_invalid` naming the pack, the game and its entry task's document, before
+// anything is held or written; no rule is judged, so the new code is no cause.
+#[test]
+fn spc1_l4_a_pack_whose_declaration_cannot_be_read_is_refused_in_the_plan() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let (root, game_root) = prepared(temp.path(), &host);
+    let before = journal_count(&root);
+    let zip = temp.path().join("neutral-unreadable.zip");
+    let files = pack_files()
+        .into_iter()
+        .map(|(name, bytes)| {
+            if name.ends_with("task.json") {
+                let task = json!({
+                    "task_id": ENTRY,
+                    "scheduling_outcome": {"mappings": [{"outcome_key": DECLARED}]}
+                });
+                (name, serde_json::to_vec(&task).expect("JSON"))
+            } else {
+                (name, bytes)
+            }
+        })
+        .collect::<Vec<_>>();
+    write_bundle_of(&zip, &schedule(DECLARED, false), files);
+    let canonical = fs::canonicalize(&zip).expect("the canonical bundle");
+    let task = canonical
+        .join("packs")
+        .join(PACK)
+        .join("resources")
+        .join("operations")
+        .join(ENTRY)
+        .join("task.json");
+
+    for plan_only in [true, false] {
+        let (refused, exit) = place(&host, &root, &zip, plan_only);
+        assert_eq!(exit, 1, "{refused}");
+        assert_eq!(
+            refused["outcome"]["code"], "install_command_refused",
+            "{refused}"
+        );
+        let values = &refused["outcome"]["values"];
+        assert_eq!(values["install_refusal"], "pack_invalid", "{refused}");
+        assert_eq!(values["package_id"], PACK, "{refused}");
+        assert_eq!(values["game"], GAME, "{refused}");
+        assert_eq!(values["path"], json!(task.to_string_lossy()), "{refused}");
+        assert!(values_of(&refused, UNDECLARED_CODE).is_none(), "{refused}");
+    }
+    assert!(
+        host.runtime
+            .calls
+            .borrow()
+            .iter()
+            .all(|call| !call.starts_with("pause ")),
+        "{:?}",
+        host.runtime.calls.borrow()
+    );
+    assert_eq!(journal_count(&root), before, "no journal");
+    assert!(
+        fs::read_dir(&game_root)
+            .expect("the game root")
+            .next()
+            .is_none(),
+        "the game root holds nothing"
+    );
 }
 
 #[test]

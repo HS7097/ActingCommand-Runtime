@@ -19,13 +19,22 @@
 // - `spc1_p4_declared_keys_and_unread_packages_name_nothing_and_each_package_is_read_once`: a
 //   schedule whose every key is declared names nothing; a package whose declaration is not read
 //   leaves its rules unjudged; two rules of one package ask for its declaration once, a rule whose
-//   outcome nothing names asks for none.
+//   outcome nothing names asks for none;
+// - fix round 1, `spc1_p5_one_composed_schedule_gives_the_same_references_by_both_collecting_paths`:
+//   one `schedule.json` composed for one instance; of an open rule's outcome, the compiled
+//   catalogue's references (what the dispatch collects) and the file's (what the check, the
+//   placement and the workbench collect) are the same three, by member, holder, pointer, task and
+//   key.
 
 use crate::{
-    OutcomeKeyMember, StandardPackUndeclaredOutcome, standard_pack_outcome_key_references,
-    standard_pack_undeclared_outcomes,
+    OutcomeKeyMember, StandardPackBinding, StandardPackComposeInput, StandardPackGameFiles,
+    StandardPackUndeclaredOutcome, compose_standard_pack_rules,
+    standard_pack_outcome_key_references, standard_pack_undeclared_outcomes,
 };
-use actingcommand_contract::{StandardPackSchedule, parse_standard_pack_schedule};
+use actingcommand_contract::{
+    StandardPackRootBytes, StandardPackSchedule, parse_standard_pack_schedule,
+    read_standard_pack_root,
+};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
@@ -333,4 +342,172 @@ fn spc1_p4_declared_keys_and_unread_packages_name_nothing_and_each_package_is_re
             .collect::<Vec<_>>(),
         vec![("fixture.first", "fixture.shared")]
     );
+}
+
+/// A whole V2 rule of the composer: `id` of the package `<id>.package` on `trigger`, stopping on
+/// `feedback_stop`, every other member as the standard packs' rules write it.
+fn whole_rule(id: &str, trigger: Value, feedback_stop: Value) -> Value {
+    json!({
+        "id": id,
+        "package_id": package_of(id),
+        "priority": 100,
+        "trigger": trigger,
+        "feedback_stop": feedback_stop,
+        "consumes": [],
+        "produces": [],
+        "on_failure": {
+            "action": "continue",
+            "retry_limit": 2,
+            "retry_backoff_ms": 30000,
+            "escalation_threshold": 3
+        },
+        "sensitive": false,
+        "next_run_clamp_ms": 86400000,
+        "yield_points": [],
+        "expected_duration_ms": 60000,
+        "cooldown_ms": 1000,
+        "load_profile": {"kind": "light"},
+        "strategic_weight_milli": 1000
+    })
+}
+
+/// One reference as the two collecting paths can compare it: its member, holder, pointer below
+/// the holder, task and key (the holder's index is its list's, which the two paths number apart).
+type Compared = (OutcomeKeyMember, String, String, String, String);
+
+#[test]
+fn spc1_p5_one_composed_schedule_gives_the_same_references_by_both_collecting_paths() {
+    const GAME: &str = "fixture-game";
+    const SERVER: &str = "fixture-server";
+    // OPEN's trigger names its own `gone` through `all` and `not`, its stop its own `completed`
+    // and OTHER's `completed` through `any`; OTHER's stop names OPEN's `measured`.
+    let document = json!({
+        "schema_version": "actingcommand.schedule.v1",
+        "rules": [
+            whole_rule(
+                OPEN,
+                json!({"kind": "all", "predicates": [
+                    clock(),
+                    {"kind": "not", "predicate": outcome(OPEN, GONE)}
+                ]}),
+                json!({"kind": "any", "predicates": [
+                    outcome(OPEN, DECLARED),
+                    outcome(OTHER, DECLARED)
+                ]}),
+            ),
+            whole_rule(OTHER, clock(), outcome(OPEN, "measured")),
+        ]
+    });
+    let schedule_bytes = serde_json::to_vec(&document).expect("schedule bytes");
+    let packs = [OPEN, OTHER]
+        .into_iter()
+        .map(|rule| {
+            json!({
+                "package_id": package_of(rule),
+                "server": SERVER,
+                "entry_task_id": "task",
+                "path": format!("packs/{}", package_of(rule)),
+                "file_count": 1,
+                "byte_count": 64
+            })
+        })
+        .collect::<Vec<_>>();
+    let bundle = serde_json::to_vec(&json!({
+        "schema_version": "actingcommand.bundle.v4",
+        "game": GAME,
+        "packs": packs
+    }))
+    .expect("bundle bytes");
+    let root = read_standard_pack_root(
+        StandardPackRootBytes {
+            bundle: Some(bundle.as_slice()),
+            ..StandardPackRootBytes::default()
+        },
+        GAME,
+    )
+    .unwrap_or_else(|issue| panic!("the root reads: {issue}"))
+    .expect("the root holds bundle.json");
+    let irreversible = super::readable_root(&root);
+    let games = BTreeMap::from([(
+        GAME.to_owned(),
+        StandardPackGameFiles {
+            schedule: schedule_bytes.as_slice(),
+            root: &root,
+            maintenance: &[],
+            irreversible: &irreversible,
+            catalog: None,
+        },
+    )]);
+    let instances = BTreeMap::from([(
+        "fixture-instance".to_owned(),
+        StandardPackBinding {
+            game_id: GAME.to_owned(),
+            server_id: SERVER.to_owned(),
+        },
+    )]);
+    let composition = compose_standard_pack_rules(&StandardPackComposeInput {
+        instances: &instances,
+        games: &games,
+        subsystems: None,
+        catalog_version: 1,
+    })
+    .unwrap_or_else(|failure| panic!("the schedule composes: {failure}"));
+
+    let compared = |reference: &crate::OutcomeKeyReference| -> Compared {
+        (
+            reference.member,
+            reference.holder_id.clone(),
+            reference.pointer.clone(),
+            reference.task_id.clone(),
+            reference.outcome_key.clone(),
+        )
+    };
+    let mut dispatched = composition
+        .compiled()
+        .outcome_key_references(Some(OPEN))
+        .iter()
+        .map(compared)
+        .collect::<Vec<_>>();
+    dispatched.sort();
+    let file = parse_standard_pack_schedule(&schedule_bytes)
+        .unwrap_or_else(|issue| panic!("the schedule reads: {issue}"));
+    let mut filed = standard_pack_outcome_key_references(&file)
+        .iter()
+        .filter(|reference| reference.task_id == OPEN)
+        .map(compared)
+        .collect::<Vec<_>>();
+    filed.sort();
+
+    let named = |member: OutcomeKeyMember, holder: &str, pointer: &str, key: &str| -> Compared {
+        (
+            member,
+            holder.to_owned(),
+            pointer.to_owned(),
+            OPEN.to_owned(),
+            key.to_owned(),
+        )
+    };
+    let mut expected = vec![
+        named(
+            OutcomeKeyMember::Trigger,
+            OPEN,
+            "/trigger/predicates/1/predicate/outcome_key",
+            GONE,
+        ),
+        named(
+            OutcomeKeyMember::FeedbackStop,
+            OPEN,
+            "/feedback_stop/predicates/0/outcome_key",
+            DECLARED,
+        ),
+        named(
+            OutcomeKeyMember::FeedbackStop,
+            OTHER,
+            "/feedback_stop/outcome_key",
+            "measured",
+        ),
+    ];
+    expected.sort();
+    assert_eq!(filed, expected, "the file's references");
+    assert_eq!(dispatched, filed, "the compiled catalogue's references");
 }

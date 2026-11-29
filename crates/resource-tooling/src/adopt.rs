@@ -141,7 +141,7 @@
 //!   byte.
 
 use crate::codes::{AdoptCasesState, AdoptProblem, ResourceToolingCode};
-use crate::package_directory::PACK_DEADLINE;
+use crate::package_directory::{PACK_DEADLINE, package_bundle_with};
 use crate::standard_pack_check::{
     RuleOutcomes, check_standard_pack_root_with_catalog, root_issue_outcome,
     rule_outcome_undeclared,
@@ -152,7 +152,7 @@ use crate::standard_pack_trial::{
 };
 use crate::{
     PackReadiness, PackageBundleRequest, StandardPackCheckRequest, StandardPackCheckResponse,
-    StandardPackReadyRequest, StandardPackRootFiles, package_bundle,
+    StandardPackReadyRequest, StandardPackRootFiles,
 };
 use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::{Detail, IoOp, Outcome};
@@ -1496,9 +1496,11 @@ fn adopt_in_stages(
         compiled: check.compiled.as_ref(),
     })?;
     // #503 SPC-1 (register §1.567): then every other rule outcome of the tree a package does not
-    // declare, as `standard-pack check` refuses it.
+    // declare, as `standard-pack check` refuses it. Fix round 1: naming the repository's
+    // `schedule.json` (its pointer in the file as it would be written), as a refusal of the
+    // repository's root file names it, not the check tree's copy, which the message names.
     if let Some(first) = check.undeclared.first() {
-        let path = check.installed.join(STANDARD_PACK_SCHEDULE_FILE);
+        let path = repo.join(STANDARD_PACK_SCHEDULE_FILE);
         return Err(composed(
             rule_outcome_undeclared(&check.answer.game, &path, first),
             &check.tree,
@@ -5632,26 +5634,31 @@ fn check_tree(inputs: &CheckInputs<'_>, stages: &mut Stages<'_>) -> LabResult<Ch
     };
     let notices = inputs.repo.join(STANDARD_PACK_NOTICES_DIRECTORY);
     let bundle_dir = tree.join("bundle");
-    let bundle = package_bundle(PackageBundleRequest {
-        applications: inputs.repo.join(APPLICATIONS_FILE),
-        packs_root,
-        out: bundle_dir.clone(),
-        source: None,
-        maintenance: Some(inputs.plan.check_maintenance.clone()),
-        root_files: StandardPackRootFiles {
-            pages: present(STANDARD_PACK_PAGES_FILE),
-            interrupts: present(STANDARD_PACK_INTERRUPTS_FILE),
-            navigation: present(STANDARD_PACK_NAVIGATION_FILE),
-            schedule,
-            display_layout: present(STANDARD_PACK_DISPLAY_LAYOUT_FILE),
-            loading: present(STANDARD_PACK_LOADING_FILE),
-            notices: fs::metadata(&notices)
-                .is_ok_and(|metadata| metadata.is_dir())
-                .then_some(notices),
-            goals: present(STANDARD_PACK_GOALS_FILE),
-            goal_tables: present(STANDARD_PACK_GOAL_TABLES_FILE),
+    // #503 SPC-1 fix round 1: the rule outcomes are judged by the root check of the installed
+    // tree below (deferred there too), the adopted rule's own keys first, not by the bundle step.
+    let bundle = package_bundle_with(
+        PackageBundleRequest {
+            applications: inputs.repo.join(APPLICATIONS_FILE),
+            packs_root,
+            out: bundle_dir.clone(),
+            source: None,
+            maintenance: Some(inputs.plan.check_maintenance.clone()),
+            root_files: StandardPackRootFiles {
+                pages: present(STANDARD_PACK_PAGES_FILE),
+                interrupts: present(STANDARD_PACK_INTERRUPTS_FILE),
+                navigation: present(STANDARD_PACK_NAVIGATION_FILE),
+                schedule,
+                display_layout: present(STANDARD_PACK_DISPLAY_LAYOUT_FILE),
+                loading: present(STANDARD_PACK_LOADING_FILE),
+                notices: fs::metadata(&notices)
+                    .is_ok_and(|metadata| metadata.is_dir())
+                    .then_some(notices),
+                goals: present(STANDARD_PACK_GOALS_FILE),
+                goal_tables: present(STANDARD_PACK_GOAL_TABLES_FILE),
+            },
         },
-    })
+        RuleOutcomes::Deferred,
+    )
     .map_err(|error| composed(error, &tree))?;
     stages.enter(AdoptStage::InstalledTree);
     let installed = tree.join("installed").join(&inputs.root.game);

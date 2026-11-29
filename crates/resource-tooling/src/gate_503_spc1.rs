@@ -9,14 +9,24 @@
 // - `spc1_r1_a_rules_stop_on_an_undeclared_key_fails_the_check_naming_rule_member_key_package`;
 // - `spc1_r2_a_held_rules_stop_on_an_undeclared_key_fails_the_check_alike`;
 // - `spc1_r3_a_trigger_that_names_an_undeclared_key_through_any_fails_the_check`;
-// - `spc1_r4_a_root_whose_rules_name_declared_keys_is_checked`.
-// Neutral fixtures only: game `neutral`, server `test`, two source packages that declare the key
+// - `spc1_r4_a_root_whose_rules_name_declared_keys_is_checked`;
+// - fix round 1, `spc1_r5_an_adoption_is_refused_when_another_rule_names_an_undeclared_key`:
+//   `standard-pack adopt` of a package whose own rule names only its declared key, into a
+//   checkout whose existing rule stops on a key its package does not declare, is refused by the
+//   check of its tree with the new code naming the checkout's `schedule.json`, and writes nothing.
+// Neutral fixtures only: game `neutral`, server `test`, source packages that declare the key
 // `completed` (as `gate_455_gr1` writes them since SPC-1); no device, no Runtime, no clock read.
 
-use crate::{StandardPackCheckRequest, check_standard_pack_root};
-use actingcommand_contract::LabErrorClass;
+use crate::gate_464_p1::NoLab;
+use crate::{
+    AdoptDecision, AdoptLab, AdoptSource, AdoptWorktree, StandardPackAdoptRequest,
+    StandardPackCheckRequest, check_standard_pack_root, standard_pack_adopt,
+};
 use actingcommand_contract::codes::SharedCode;
+use actingcommand_contract::outcome::Outcome;
+use actingcommand_contract::{LabErrorClass, canonical_json_bytes};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
@@ -273,5 +283,170 @@ fn spc1_r4_a_root_whose_rules_name_declared_keys_is_checked() {
             .all(|warning| !warning.is(SharedCode::StandardPackRuleOutcomeUndeclared)),
         "{:#?}",
         checked.warnings
+    );
+}
+
+/// The package a checkout holds, with its rule (r5).
+const EXISTING: &str = "neutral.spc1.existing";
+/// The package r5 adopts.
+const ADOPTED: &str = "neutral.spc1.adopted";
+
+/// The version control of a checkout whose every change is committed.
+struct Committed;
+
+impl AdoptWorktree for Committed {
+    fn changes_under(&self, _repo: &Path, _relative: &str) -> Result<Vec<String>, Outcome> {
+        Ok(Vec::new())
+    }
+
+    fn lab(&self) -> &dyn AdoptLab {
+        &NoLab
+    }
+}
+
+/// Writes `value` in the canonical form, as a checkout's root files are written.
+fn write_canonical(path: &Path, value: &Value) {
+    fs::create_dir_all(path.parent().expect("a parent")).expect("a directory");
+    fs::write(path, canonical_json_bytes(value).expect("canonical JSON")).expect("a file");
+}
+
+/// Every file below `root`, by its `/`-separated path relative to it.
+fn tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
+    let mut files = BTreeMap::new();
+    collect(root, root, &mut files);
+    files
+}
+
+fn collect(root: &Path, directory: &Path, files: &mut BTreeMap<String, Vec<u8>>) {
+    let Ok(entries) = fs::read_dir(directory) else {
+        return;
+    };
+    for entry in entries {
+        let path = entry.expect("a directory entry").path();
+        if path.is_dir() {
+            collect(root, &path, files);
+        } else {
+            let relative = path
+                .strip_prefix(root)
+                .expect("below the root")
+                .components()
+                .map(|component| component.as_os_str().to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join("/");
+            files.insert(relative, fs::read(&path).expect("the file"));
+        }
+    }
+}
+
+// Fix round 1 (the review's second test): a checkout whose existing rule stops on `gone`, a key
+// its package does not declare, and a business adoption of another package whose own rule (its
+// stop derived from the package's one key, `completed`) names only what that package declares.
+// The adopted rule's own keys pass; the check of the tree as it would be written then refuses the
+// adoption at the existing rule, `standard_pack_rule_outcome_undeclared` with its pointer, rule,
+// package and key, its `path` the checkout's `schedule.json` (not the check tree's copy), and
+// nothing is written in the checkout or kept.
+#[test]
+fn spc1_r5_an_adoption_is_refused_when_another_rule_names_an_undeclared_key() {
+    let temp = TempDir::new().expect("temporary directory");
+    let repo = temp.path().join("repo");
+    let state = temp.path().join("state");
+    write_canonical(
+        &repo.join("applications.json"),
+        &json!({
+            "schema_version": "actingcommand.applications.v1",
+            "game": GAME,
+            "servers": {SERVER: {"application_id": "com.example.neutral", "label": "Test"}}
+        }),
+    );
+    write_canonical(&repo.join("maintenance.json"), &json!([]));
+    write_pack(&repo.join("packs").join(EXISTING), EXISTING);
+    let existing_rule = format!("{EXISTING}.rule");
+    write_canonical(
+        &repo.join("schedule.json"),
+        &json!({
+            "schema_version": "actingcommand.schedule.v1",
+            "rules": [rule(EXISTING, hourly(), outcome(&existing_rule, UNDECLARED))]
+        }),
+    );
+    // The adopted package, its entry task's provenance a recording checked offline.
+    let source = temp.path().join("source");
+    write_pack(&source, ADOPTED);
+    let task_path = source
+        .join("resources")
+        .join("operations")
+        .join("task")
+        .join("task.json");
+    let mut task: Value =
+        serde_json::from_slice(&fs::read(&task_path).expect("the task")).expect("task JSON");
+    task["provenance"] = json!({
+        "source": "lab_record",
+        "record_id": "rec-1",
+        "generator": "actinglab record stop",
+        "steps": [{"step": 1, "click": {"needs_review": false}}],
+        "warnings": [],
+        "cross_check": {"status": "passed"}
+    });
+    write_json(&task_path, &task);
+    let decision = temp.path().join("decision.json");
+    write_json(
+        &decision,
+        &json!({
+            "schema_version": "actingcommand.pack-decision.v1",
+            "class": "business",
+            "trigger": hourly(),
+            "value": {"fixed_value_milli": 9000, "origin": "pack"}
+        }),
+    );
+    let before = tree(&repo);
+
+    let error = standard_pack_adopt(
+        StandardPackAdoptRequest {
+            repo: repo.clone(),
+            source: AdoptSource::Package(source),
+            decision: Some(AdoptDecision::Document(decision)),
+            replace: false,
+            dry_run: false,
+            state_dir: state.clone(),
+            at_unix_ms: 1_000,
+        },
+        &Committed,
+    )
+    .expect_err("another rule names a key its package does not declare");
+    assert_eq!(
+        error.code,
+        SharedCode::StandardPackRuleOutcomeUndeclared.as_str(),
+        "{}",
+        error.message
+    );
+    assert_eq!(
+        error.class,
+        LabErrorClass::UsageValidation,
+        "{}",
+        error.message
+    );
+    let values = error
+        .details
+        .as_ref()
+        .and_then(|details| details.get("outcome"))
+        .map(|outcome| outcome["values"].clone())
+        .unwrap_or_else(|| panic!("no details.outcome: {}", error.message));
+    assert_eq!(values["game"], GAME, "{values}");
+    assert_eq!(
+        values["json_pointer"], "/rules/0/feedback_stop/outcome_key",
+        "{values}"
+    );
+    assert_eq!(values["task_id"], existing_rule, "{values}");
+    assert_eq!(values["package_id"], EXISTING, "{values}");
+    assert_eq!(values["outcome_key"], UNDECLARED, "{values}");
+    assert_eq!(
+        values["path"].as_str().map(Path::new),
+        Some(repo.join("schedule.json").as_path()),
+        "the checkout's schedule.json: {values}"
+    );
+    assert_eq!(tree(&repo), before, "nothing written: {}", error.message);
+    assert!(
+        !state.join("adopt").exists(),
+        "nothing kept: {}",
+        error.message
     );
 }

@@ -175,7 +175,9 @@ impl Fixture {
         );
     }
 
-    /// The TOOL-1 content directory as `packs/<package_id>/`, its control naming it.
+    /// The TOOL-1 content directory as `packs/<package_id>/`, its control naming it. #503 SPC-1
+    /// fix round 1: its entry task declares the outcome `completed` on its target page, which
+    /// every rule of these tests stops on (`rule`); the shared directory itself is not changed.
     fn add_pack(&self, package_id: &str) {
         neutral_package(&self.repo().join("packs").join(package_id));
         let control_path = format!("packs/{package_id}/control.json");
@@ -183,6 +185,14 @@ impl Fixture {
             serde_json::from_slice(&fs::read(self.repo().join(&control_path)).unwrap()).unwrap();
         control["package_id"] = json!(package_id);
         self.write_json(&control_path, &control);
+        let task_path = format!("packs/{package_id}/resources/operations/task/task.json");
+        let mut task: Value =
+            serde_json::from_slice(&fs::read(self.repo().join(&task_path)).unwrap()).unwrap();
+        task["scheduling_outcome"] = json!({"mappings": [
+            {"outcome_key": "completed", "effect": "no_designated_effect",
+             "terminal_pages": ["terminal"]}
+        ]});
+        self.write_json(&task_path, &task);
     }
 
     /// `actinglab --json standard-pack build` of the commit into [`Self::out`], which must pass;
@@ -232,10 +242,8 @@ fn installed(answer: &Value) -> PathBuf {
 }
 
 /// The rule `<package_id>.rule` of `package_id` on an hourly clock, producing one unit into the
-/// valued pool: a rule with a complete value (as `gate_464_p3` writes it). #503 SPC-1: it never
-/// stops by feedback (a clock past every run of a test) and names no outcome key: its packs are
-/// the shared TOOL-1 content directory, which declares no outcome and whose bytes other gates pin,
-/// and the build answers the package revision their content needs.
+/// valued pool: a rule with a complete value (as `gate_464_p3` writes it), stopping on its own
+/// run's end `completed`, which its pack declares (#503 SPC-1 fix round 1, `Fixture::add_pack`).
 fn rule(package_id: &str) -> Value {
     let id = format!("{package_id}.rule");
     json!({
@@ -252,12 +260,11 @@ fn rule(package_id: &str) -> Value {
             }
         },
         "feedback_stop": {
-            "kind": "clock",
-            "schedule": {
-                "kind": "at",
-                "clock_source": {"kind": "local"},
-                "at_ms": 4_102_444_800_000_u64
-            }
+            "kind": "outcome",
+            "task_id": id.as_str(),
+            "outcome_key": "completed",
+            "comparison": "eq",
+            "value": {"type": "boolean", "value": true}
         },
         "consumes": [],
         "produces": [{

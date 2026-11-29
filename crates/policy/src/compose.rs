@@ -85,7 +85,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::canonical::canonical_serialized;
-use crate::compiler::{OutcomeKeyHolder, collect_outcome_key_references};
+use crate::compiler::{GoalMetrics, OutcomeKeyHolder, collect_outcome_key_references};
 use crate::{
     ActivityProfile, BENEFIT_FIXED_VALUE_SUBSYSTEM, CATALOG_BUSINESS_SUBSYSTEM,
     CONSUMPTION_FACT_SUBSYSTEM, CatalogDiagnosticCode, CatalogDocumentSource, CatalogSources,
@@ -2508,25 +2508,15 @@ const OUTCOME_REFERENCE_ALIAS: &str = "outcome-references";
 /// `feedback_stop` as the composer hands them to the compiler for one instance (the composer's
 /// own `predicate`, which fills the scopes); every pool's `observation`; every goal `metric` of
 /// every activity profile; in file order. A member that does not read as the compiler reads it
-/// names nothing here: where the composer composes it, the compiler refuses it.
+/// names nothing here: where the composer composes it, the compiler refuses it; of a held rule,
+/// which no compiler meets, the standard pack's check refuses it
+/// ([`standard_pack_unread_held_predicate`]).
 pub fn standard_pack_outcome_key_references(
     schedule: &StandardPackSchedule,
 ) -> Vec<OutcomeKeyReference> {
-    let copies = Copies {
-        tasks: BTreeMap::new(),
-        pools: BTreeMap::new(),
-        profiles: BTreeMap::new(),
-        events: BTreeMap::new(),
-    };
+    let copies = one_instance_copies();
     let read = |rule: &ScheduleRule, member: &str| {
-        rule.body.get(member).and_then(|value| {
-            serde_json::from_value::<PredicateSpec>(predicate(
-                value,
-                OUTCOME_REFERENCE_ALIAS,
-                &copies,
-            ))
-            .ok()
-        })
+        composed_rule_predicate(rule, member, &copies).and_then(Result::ok)
     };
     let predicates = schedule
         .rules
@@ -2600,11 +2590,64 @@ pub fn standard_pack_outcome_key_references(
                     index,
                     profile.id.as_str(),
                     OutcomeKeyHolder::Profile {
-                        metrics: goals.iter().map(|(goal, metric)| (*goal, metric)).collect(),
+                        metrics: GoalMetrics::Read(goals.as_slice()),
                     },
                 )
             });
     collect_outcome_key_references(rules.chain(pools).chain(profiles), None)
+}
+
+/// #503 SPC-1: the copies of a file's rules, pools, profiles and events when one instance is
+/// bound: none has two, so every id stays the file's.
+fn one_instance_copies<'a>() -> Copies<'a> {
+    Copies {
+        tasks: BTreeMap::new(),
+        pools: BTreeMap::new(),
+        profiles: BTreeMap::new(),
+        events: BTreeMap::new(),
+    }
+}
+
+/// #503 SPC-1 (register §1.567): `rule`'s `member` (`trigger` or `feedback_stop`) as the composer
+/// hands it to the compiler for one instance (its own `predicate`, which fills the scopes, with
+/// `copies` [`one_instance_copies`]), read as the compiler reads a predicate; `None` when the rule
+/// writes no such member. The one reading of a rule's predicate that
+/// [`standard_pack_outcome_key_references`] and [`standard_pack_unread_held_predicate`] share.
+fn composed_rule_predicate(
+    rule: &ScheduleRule,
+    member: &str,
+    copies: &Copies<'_>,
+) -> Option<Result<PredicateSpec, serde_json::Error>> {
+    rule.body.get(member).map(|value| {
+        serde_json::from_value::<PredicateSpec>(predicate(value, OUTCOME_REFERENCE_ALIAS, copies))
+    })
+}
+
+/// #503 SPC-1 fix round 1 (register §1.567): the JSON pointer (`/rules/<i>/trigger` or
+/// `/rules/<i>/feedback_stop`) of the first member of a held rule of `schedule`, rule by rule in
+/// file order and the trigger first, that does not read as the compiler reads a predicate once the
+/// composer has composed it (the one reading the collector makes, [`composed_rule_predicate`]).
+/// A held rule is no task of any composition, so no compiler meets it before its hold is lifted,
+/// and the collector names nothing of a member it cannot read: the standard pack's check refuses
+/// the file at the member instead, `standard_pack_root_invalid` with `schedule_invalid`. An open
+/// rule's members are the compiler's, which refuses them when it composes the file; an absent
+/// member names no key, and the compiler judges it when it meets the rule. `None` when there is
+/// no such member.
+pub fn standard_pack_unread_held_predicate(schedule: &StandardPackSchedule) -> Option<String> {
+    let copies = one_instance_copies();
+    schedule
+        .rules
+        .iter()
+        .enumerate()
+        .filter(|(_, rule)| schedule.holds(&rule.package_id))
+        .find_map(|(index, rule)| {
+            ["trigger", "feedback_stop"]
+                .into_iter()
+                .find(|member| {
+                    composed_rule_predicate(rule, member, &copies).is_some_and(|read| read.is_err())
+                })
+                .map(|member| format!("/rules/{index}/{member}"))
+        })
 }
 
 /// #503 SPC-1 (register §1.567): one key a member of a `schedule.json` names of the outcome of a

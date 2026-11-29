@@ -543,8 +543,9 @@ crate::outcome_codes! {
         // names an outcome key of a rule (held or not) that the rule's package does not declare
         // in its entry task's `scheduling_outcome` (keys `game`, `path`, `json_pointer` the key's
         // member, `task_id` the rule, `package_id` its package, `outcome_key`). `standard-pack
-        // check` fails, the installer's `place` refuses the bundle (its cause), the workbench
-        // records it once per rule at activation and activates.
+        // check`, `package bundle --schedule` and `standard-pack adopt` fail, the installer's
+        // `place` refuses the bundle (its cause), the workbench records it once per rule at
+        // activation and activates.
         StandardPackRuleOutcomeUndeclared => "standard_pack_rule_outcome_undeclared": error / declaration_error,
         // Workflow #357 DB-1 (M-357a v1.1 §2.3, §6.1): a table file of a game root's `tables/`
         // breaks its shape or a limit (keys `game`, `path`, `standard_pack_problem`,

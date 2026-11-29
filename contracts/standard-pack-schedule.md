@@ -352,7 +352,12 @@ a rule is a defect told before it is placed, not at every dispatch.
   catalogue the dispatch was admitted under; over the file (`standard_pack_outcome_key_references`)
   for every rule, **held or not**, each as the composer hands it to the compiler, a pool's and a
   profile's members as written. A member that does not read as the compiler reads it names
-  nothing there; where the composer composes it the compiler refuses it.
+  nothing there; where the composer composes it the compiler refuses it, and a held rule's
+  `trigger` or `feedback_stop` that does not read, which no compiler meets while the hold lasts,
+  fails `standard-pack check` (and `package bundle --schedule`) as `standard_pack_root_invalid`,
+  `schedule_invalid` at the member (fix round 1). Of a compiled catalogue the policy host asks
+  only the keys of a task (`referenced_outcome_keys`), by the same walk, which then builds no
+  reference: nothing is built for a member that names another task.
 - **`actinglab standard-pack check`** reads each named rule's package with the Runtime's metadata
   reader (`read_remedy_declarations`, its `outcome_keys`) after the probe check above, and fails
   at the first undeclared key, rule by rule in file order: `standard_pack_rule_outcome_undeclared`
@@ -361,11 +366,14 @@ a rule is a defect told before it is placed, not at every dispatch.
   `outcome_key`. A root without such a rule is checked as before, its answer unchanged.
   `standard-pack adopt` checks its tree the same way, the adopted rule's keys first at its
   decision's pointer (`decision_invalid`, [standard-pack-authoring.md](standard-pack-authoring.md)),
-  then the first other rule's by this code. `package bundle --schedule` does not run this check:
-  the root it lays out is checked by `standard-pack check` (the build's bundle step, the
-  placement's post check).
+  then the first other rule's by this code, its `path` the checkout's `schedule.json` (fix round
+  1). `package bundle --schedule` runs the same step after its probe check (fix round 1) and
+  writes no `--out` on such a file; the adoption's own bundle of its tree leaves it to the tree's
+  check, so that the adopted rule's keys are judged first.
 - **The installer's `place`** refuses such a bundle in its plan, before anything is held or
-  written ([install-cli.md](install-cli.md), "The Lab's rescue module", `place`).
+  written ([install-cli.md](install-cli.md), "The Lab's rescue module", `place`), and (fix round
+  1) a bundle whose pack's declaration it cannot read for such a judgement, `pack_invalid` naming
+  the pack and its file.
 - **The Runtime's scheduler workbench**, when it composes a game, records the first such member of
   each rule once, `standard_pack_rule_outcome_undeclared` with the same values (its `path` the
   game root's file), while the rule names it, and again only after a composition in which it does

@@ -1323,10 +1323,14 @@ the rescue face:
   `entry_task_id`, that task's `resources/operations/<task>/task.json`, its `scheduling_outcome`
   mappings) is refused `pack_invalid` caused by `standard_pack_rule_outcome_undeclared` (`path` the
   zip's `schedule.json`, the member's `json_pointer`, `task_id` the rule, `package_id` its pack,
-  `outcome_key`), in the plan, before the hold, by the policy crate's one comparison; a pack whose
-  files do not say what it declares (no such task document, one that is no JSON, a declaration
-  that does not read) is not judged there, and the post check's `standard-pack check` refuses it;
-  no interface revision moves;
+  `outcome_key`), in the plan, before the hold, by the policy crate's one comparison; since fix
+  round 1 a pack of such a rule whose files do not say what it declares is refused there too,
+  `pack_invalid` with `package_id`, `game` and `path` the file that does not say (the pack's
+  directory without a `control.json`, its `control.json` when it is no JSON naming its entry task
+  under `resources`, the entry task's document when it is missing, no JSON or holds a
+  `scheduling_outcome` that does not read), before the hold; the plan reads these from the zip
+  itself, a second reader beside the Runtime's metadata reader that `standard-pack check` runs,
+  both through the contract crate's declaration; no interface revision moves;
   `alive [--wait]`
   is the watchdog's status of the root; `instance add <alias> …` (Workflow #421 INST-5, first
   slice; "Configuration, instances, packs and a fresh root", "Instances, the first slice") composes

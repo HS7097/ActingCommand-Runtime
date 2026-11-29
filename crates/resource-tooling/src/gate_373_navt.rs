@@ -88,6 +88,9 @@ struct Pack {
     // target `store_title` its page requires, and an `application` restart from its target page
     // back to its entry page is its way back.
     store: Option<&'static str>,
+    // #503 SPC-1 fix round 1: with a key, the pack's entry task declares that one outcome, a
+    // mapping on its target page, as a pack that a rule stopping on that key runs declares it.
+    outcome: Option<&'static str>,
 }
 
 // A `navigable_route` pack from `entry` to `target`.
@@ -106,6 +109,7 @@ fn graph(
         operations: operations.to_vec(),
         width: 16,
         store: None,
+        outcome: None,
     }
 }
 
@@ -220,6 +224,12 @@ impl Pack {
                     "application": {"action": "restart"}
                 }));
             }
+        }
+        if let Some(key) = self.outcome {
+            task["scheduling_outcome"] = json!({"mappings": [
+                {"outcome_key": key, "effect": "no_designated_effect",
+                 "terminal_pages": [self.target]}
+            ]});
         }
         for (path, value) in [
             ("control.json", control),
@@ -1241,10 +1251,8 @@ fn upd1_a10_a_named_result_is_accepted_on_end_run_only_and_a_store_pack_may_hold
 }
 
 // One `schedule.json` rule `id` running the pack `package_id` on `trigger`, waiting `cooldown_ms`
-// after each dispatch; every other member as the game's other rules write it. #503 SPC-1: it
-// never stops by feedback (a clock past every run of a test) and names no outcome key: the gate's
-// packs are navigation parts and declare no outcome, and a mapping in their one writer would
-// change the admission of the roles the gate is about (a feature package refuses one).
+// after each dispatch; every other member as the game's other rules write it. #503 SPC-1 fix
+// round 1: it stops on its own run's end `completed`, which its pack declares (`Pack::outcome`).
 fn schedule_rule(id: &str, package_id: &str, trigger: Value, cooldown_ms: u64) -> Value {
     json!({
         "id": id,
@@ -1252,12 +1260,11 @@ fn schedule_rule(id: &str, package_id: &str, trigger: Value, cooldown_ms: u64) -
         "priority": 100,
         "trigger": trigger,
         "feedback_stop": {
-            "kind": "clock",
-            "schedule": {
-                "kind": "at",
-                "clock_source": {"kind": "local"},
-                "at_ms": 4_102_444_800_000_u64
-            }
+            "kind": "outcome",
+            "task_id": id,
+            "outcome_key": "completed",
+            "comparison": "eq",
+            "value": {"type": "boolean", "value": true}
         },
         "consumes": [],
         "produces": [],
@@ -1286,15 +1293,22 @@ fn schedule_rule(id: &str, package_id: &str, trigger: Value, cooldown_ms: u64) -
 // cooldown both pass. A rule of a pack without `store_update` may keep 0.
 #[test]
 fn upd1_l6_a_store_update_rule_without_a_cooldown_is_refused() {
-    let root = valid().with(Pack {
-        store: Some("point"),
-        ..graph(
-            STORE_POINT,
-            "notice",
-            "home",
-            &[("tap_update", "notice", "home")],
-        )
-    });
+    // #503 SPC-1 fix round 1: the two packs the rules run declare the outcome their rules stop on.
+    let root = valid()
+        .with(Pack {
+            outcome: Some("completed"),
+            ..graph(STAGE, "stage", "done", &[("finish", "stage", "done")])
+        })
+        .with(Pack {
+            store: Some("point"),
+            outcome: Some("completed"),
+            ..graph(
+                STORE_POINT,
+                "notice",
+                "home",
+                &[("tap_update", "notice", "home")],
+            )
+        });
     let schedule = |cooldown_ms: u64| {
         json!({
             "schema_version": "actingcommand.schedule.v1",

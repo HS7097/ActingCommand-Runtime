@@ -58,8 +58,10 @@
 //! of 0 is refused the same way, `schedule_invalid` at its `cooldown_ms`. SS-5: then a rule's
 //! `fact` predicate with `on_unknown` whose `fact_key` no reading mark of the rule's own package
 //! writes is refused the same way, `schedule_invalid` at its `on_unknown`. #503 SPC-1 (register
-//! §1.567): then a member that names an outcome key of a rule, held or not, that the rule's
-//! package does not declare refuses the root, `standard_pack_rule_outcome_undeclared`.
+//! §1.567): then a held rule's `trigger` or `feedback_stop` that does not read as a predicate is
+//! refused the same way at the member (fix round 1), and a member that names an outcome key of a
+//! rule, held or not, that the rule's package does not declare refuses the root,
+//! `standard_pack_rule_outcome_undeclared`.
 //!
 //! Last, with or without `pages.json`, the remedy report (Workflow #411 B15, contracts/remedies.md
 //! section 10): every package of the root is read by the Runtime's metadata reader, and one
@@ -148,6 +150,7 @@ use actingcommand_execution_kernel::{
 use actingcommand_policy::{
     CATALOG_BUSINESS_SUBSYSTEM, CompiledCatalog, StandardPackUndeclaredOutcome,
     standard_pack_fact_probes, standard_pack_undeclared_outcomes,
+    standard_pack_unread_held_predicate,
 };
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
@@ -1290,7 +1293,11 @@ pub(crate) fn probe_keys_marked(
 /// (`standard_pack_undeclared_outcomes`), each package's declaration read by the Runtime's
 /// metadata reader (`read_remedy_declarations`, its `outcome_keys`), once, and only for a rule
 /// whose outcome something names: every one that is not, in the comparison's order. The root
-/// check refuses at the first ([`rule_outcome_undeclared`], [`RuleOutcomes`]).
+/// check refuses at the first ([`rule_outcome_undeclared`], [`RuleOutcomes`]); so does `package
+/// bundle --schedule`. Fix round 1 (ruling 6): first, a held rule's `trigger` or `feedback_stop`
+/// that does not read as the compiler reads a predicate (`standard_pack_unread_held_predicate`),
+/// which no compiler meets and whose keys the collector cannot see, is
+/// `standard_pack_root_invalid`, `schedule_invalid` at the member, whatever `RuleOutcomes` says.
 pub(crate) fn undeclared_rule_outcomes(
     game: &str,
     root: &StandardPackRoot,
@@ -1300,6 +1307,17 @@ pub(crate) fn undeclared_rule_outcomes(
 ) -> LabResult<Vec<StandardPackUndeclaredOutcome>> {
     let schedule =
         parse_standard_pack_schedule(schedule).map_err(|issue| root_invalid(game, path, &issue))?;
+    if let Some(pointer) = standard_pack_unread_held_predicate(&schedule) {
+        return Err(root_invalid(
+            game,
+            path,
+            &StandardPackRootIssue {
+                file: STANDARD_PACK_SCHEDULE_FILE,
+                problem: StandardPackProblem::ScheduleInvalid,
+                pointer,
+            },
+        ));
+    }
     standard_pack_undeclared_outcomes(&schedule, |package_id| {
         let entry = root.registry.get(package_id).ok_or_else(|| {
             LabError::package_invalid(format!("{package_id} is no package of the bundle"))
