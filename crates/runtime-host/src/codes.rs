@@ -207,6 +207,27 @@ actingcommand_contract::outcome_codes! {
         /// episode, a `runtime.failed` record under the system links and its report line.
         EmulatorReliefEnded => "emulator_relief_ended": info / none,
         // #503 MEM-R end
+        // #503 MEM-3 begin: the ladder's emulator-restart rung asks the start gate (register
+        // §1.573).
+        /// Warning (#503 MEM-3). The start gate held the Start of the recovery ladder's
+        /// emulator-restart rung: the host's available commit is below
+        /// `emulator_control.start_commit_reserve_bytes` (keys `commit_available_bytes`,
+        /// `commit_limit_bytes`, `commit_reserve_bytes`). The cause of the rung's
+        /// `recovery_ladder_interrupted` (the instance sleeps until its idle wake), or of its
+        /// `recovery_rung_skipped_start_held` (it stopped nothing).
+        RecoveryEmulatorStartCommitShort => "recovery_emulator_start_commit_short": warning / none,
+        /// Info (#503 MEM-3). The start gate held the Start of the recovery ladder's
+        /// emulator-restart rung: another automatic emulator start holds the start turn, or
+        /// `emulator_control.start_spacing_ms` has not passed since the latest emulator Start
+        /// (`retry_after_ms`, what is left of it, when the spacing held it). The cause of the rung's
+        /// `recovery_ladder_interrupted`, or of its `recovery_rung_skipped_start_held`.
+        RecoveryEmulatorStartBehindAnother => "recovery_emulator_start_behind_another": info / none,
+        /// Info (#503 MEM-3). The recovery ladder's emulator-restart rung, on an instance its idle
+        /// wake could not bring back, was skipped before its Stop: the start gate would hold its
+        /// Start (`caused_by` what held it); nothing was stopped (the rung's
+        /// `recovery_rung_finished` outcome, `skipped`).
+        RecoveryRungSkippedStartHeld => "recovery_rung_skipped_start_held": info / none,
+        // #503 MEM-3 end
         /// Info. A configured start was performed and the connection preparation after it passed
         /// (Workflow #369 S6c; keys `alias`). A report line.
         EmulatorAutostartStarted => "emulator_autostart_started": info / none,

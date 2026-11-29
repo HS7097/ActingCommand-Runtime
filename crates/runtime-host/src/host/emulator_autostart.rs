@@ -130,9 +130,14 @@
 //! of an episode is `emulator_autostart_commit_short`, once for the whole host; the start that
 //! passes the gate again `emulator_autostart_commit_ready`; a read that fails lets the start go on
 //! and is `emulator_autostart_commit_unknown`, once per failing streak. A person's, an agent's or
-//! the Lab's emulator control, any stop and the ladder's restart rung never ask the gate: their
-//! Starts only stamp the time the spacing counts from. A test build without the commit seam
+//! the Lab's emulator control and any stop never ask the gate: their Starts only stamp the time the
+//! spacing counts from. A test build without the commit seam
 //! (`RuntimeHostConfig::with_commit_sample_for_test`) consults no gate and stamps nothing.
+//!
+//! #503 MEM-3 (0.12.108; register §1.573): the ladder's emulator-restart rung asks the same gate,
+//! through the same function (`start_gate`), once before its Start (`rung_start_held`): it is held
+//! while an automatic start holds the start turn, and its pass stamps the spacing at once under the
+//! turn's lock, so a claim that takes the turn after it waits the spacing from it.
 //!
 //! #503 MEM-R (0.12.105; register §1.561): relief below the gate (`emulator_relief`) reads the
 //! commit with the gate's own read (`read_commit`) and keeps its memory with the gate's
@@ -266,6 +271,52 @@ struct CommitReads {
     latest: Option<CommitRead>,
 }
 
+/// #503 MEM-3 (register §1.573): the start gate's verdict for one ask.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GateVerdict {
+    /// The Start may go on.
+    Open,
+    /// The host's available commit is below the reserve: the read that held it and the reserve.
+    Short {
+        sample: CommitSample,
+        reserve_bytes: u64,
+    },
+    /// The spacing since the latest emulator Start returned has not passed: what is left of it.
+    Spacing { retry_after_ms: u64 },
+    /// The ladder's rung only: an automatic start holds the start turn.
+    Turn,
+}
+
+/// #503 MEM-3: who asks the start gate, as its records name it: the instance and its alias, and
+/// whether the asker is an idle wake's claim (its short record names `stop_emulator`).
+#[derive(Clone, Copy)]
+struct GateAsker<'a> {
+    instance_id: InstanceId,
+    alias: &'a str,
+    idle_wake: bool,
+}
+
+impl<'a> GateAsker<'a> {
+    /// The automatic start `pending`'s claim.
+    fn claim(pending: &'a PendingAutostart) -> Self {
+        Self {
+            instance_id: pending.instance_id,
+            alias: pending.instance_alias.as_str(),
+            idle_wake: pending.idle_wake,
+        }
+    }
+}
+
+/// #503 MEM-3: how the asker stands to the start turn.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GateTurn {
+    /// An automatic start's claim, which holds the turn.
+    Holder,
+    /// The ladder's emulator-restart rung, which takes no turn: held while an automatic start
+    /// holds it, and its pass stamps the spacing at once.
+    Rung,
+}
+
 /// #503 MEM: what the start gate tells a person at one tick (at most one thing).
 enum GateNote {
     /// The episode's first short read.
@@ -281,10 +332,11 @@ enum GateNote {
 }
 
 impl StartGateMemory {
-    /// The gate's decision at `now_ms` for the claim that holds the turn, `true` when its Start may
-    /// go on, and what to tell a person. `read` is the claim's latest commit read (none while the
-    /// reserve is 0), `fresh` whether it was taken at this tick. The headroom holds while the read
-    /// is a sample below the reserve; a failed read holds nothing. The spacing holds until
+    /// The gate's decision at `now_ms` for the claim that holds the turn (#503 MEM-3: or for the
+    /// ladder's rung), `Open` when its Start may go on, otherwise what held it (the headroom before
+    /// the spacing), and what to tell a person. `read` is the asker's latest commit read (none while
+    /// the reserve is 0), `fresh` whether it was taken at this tick. The headroom holds while the
+    /// read is a sample below the reserve; a failed read holds nothing. The spacing holds until
     /// `spacing_ms` after the latest Start returned.
     fn decide(
         &mut self,
@@ -292,7 +344,7 @@ impl StartGateMemory {
         settings: EmulatorStartGateConfig,
         read: Option<CommitRead>,
         fresh: bool,
-    ) -> (bool, Option<GateNote>) {
+    ) -> (GateVerdict, Option<GateNote>) {
         let mut note = None;
         if fresh {
             match read {
@@ -318,12 +370,27 @@ impl StartGateMemory {
             self.short_since_ms = Some(now_ms);
             note = Some(GateNote::Short(sample));
         }
-        let spaced = settings.spacing_ms == 0
-            || self
-                .last_start_returned_ms
-                .is_none_or(|returned| now_ms >= returned.saturating_add(settings.spacing_ms));
-        if short.is_some() || !spaced {
-            return (false, note);
+        if let Some(sample) = short {
+            return (
+                GateVerdict::Short {
+                    sample,
+                    reserve_bytes: settings.commit_reserve_bytes,
+                },
+                note,
+            );
+        }
+        if settings.spacing_ms > 0
+            && let Some(returned) = self.last_start_returned_ms
+        {
+            let spaced_from_ms = returned.saturating_add(settings.spacing_ms);
+            if now_ms < spaced_from_ms {
+                return (
+                    GateVerdict::Spacing {
+                        retry_after_ms: spaced_from_ms.saturating_sub(now_ms),
+                    },
+                    note,
+                );
+            }
         }
         // The start passes: the episode ends, told with the read that passed (a failed read or a
         // reserve turned to 0 ends it without one).
@@ -335,7 +402,7 @@ impl StartGateMemory {
                 sample,
             });
         }
-        (true, note)
+        (GateVerdict::Open, note)
     }
 }
 
@@ -1636,19 +1703,43 @@ impl HostShared {
     }
 
     /// #503 MEM (register §1.556): the start gate, asked at every tick by the claim that holds the
-    /// start turn, before the last checks and the Start; `true` when the Start may go on. It reads
-    /// `emulator_control.start_commit_reserve_bytes` and `.start_spacing_ms` in effect, and the
-    /// host's commit at once and then every 5 s (none while the reserve is 0). Held, the claim keeps
-    /// the turn and its key and the caller ticks on; what the gate tells a person is recorded here.
-    /// A test build without the commit seam consults no gate.
+    /// start turn, before the last checks and the Start; `true` when the Start may go on. #503
+    /// MEM-3: a caller of the one gate function (`start_gate`), which changes nothing it reads,
+    /// records or orders. Held, the claim keeps the turn and its key and the caller ticks on.
     fn start_gate_open(
         &self,
         pending: &PendingAutostart,
         reads: &mut CommitReads,
     ) -> RuntimeHostResult<bool> {
+        Ok(
+            self.start_gate(GateAsker::claim(pending), GateTurn::Holder, reads)?
+                == GateVerdict::Open,
+        )
+    }
+
+    /// #503 MEM (register §1.556) and #503 MEM-3 (register §1.573, ruling 1): the start gate, the
+    /// one function every asker calls. It reads `emulator_control.start_commit_reserve_bytes` and
+    /// `.start_spacing_ms` in effect where they are declared, and the host's commit when `reads`
+    /// says a read is due (at once and then every 5 s for a claim; none while the reserve is 0); a
+    /// failed read holds nothing. What the gate tells a person is recorded here, under the asker.
+    /// For the ladder's rung (`GateTurn::Rung`), first and again under the turn's lock: held while
+    /// an automatic start holds the turn (nothing read, nothing recorded), and a pass stamps the
+    /// spacing at once under that lock (`last_start_returned_ms`, as a Start that returned does),
+    /// so a claim that takes the turn after it waits the spacing from it. A test build without the
+    /// commit seam consults no gate.
+    fn start_gate(
+        &self,
+        asker: GateAsker<'_>,
+        turn: GateTurn,
+        reads: &mut CommitReads,
+    ) -> RuntimeHostResult<GateVerdict> {
         #[cfg(test)]
         if self.commit_sample_for_test.is_none() {
-            return Ok(true);
+            return Ok(GateVerdict::Open);
+        }
+        let rung = turn == GateTurn::Rung;
+        if rung && self.autostart_turn(|held| held.holder.is_some())? {
+            return Ok(GateVerdict::Turn);
         }
         let settings = self.emulator_start_gate_settings()?;
         let now_ms = self.monotonic_ms()?;
@@ -1664,25 +1755,71 @@ impl HostShared {
             fresh = true;
         }
         let latest = reads.latest;
-        let (open, note) =
-            self.autostart_turn(|turn| turn.gate.decide(now_ms, settings, latest, fresh))?;
+        let (verdict, note) = self.autostart_turn(|held| {
+            if rung && held.holder.is_some() {
+                return (GateVerdict::Turn, None);
+            }
+            let (verdict, note) = held.gate.decide(now_ms, settings, latest, fresh);
+            if rung && verdict == GateVerdict::Open {
+                held.gate.last_start_returned_ms = Some(now_ms);
+            }
+            (verdict, note)
+        })?;
         if let Some(note) = note {
-            self.record_start_gate(pending, settings, note)?;
+            self.record_start_gate(asker, settings, note)?;
         }
-        Ok(open)
+        Ok(verdict)
+    }
+
+    /// #503 MEM-3 (register §1.573, rulings 1, 2 and 4): the ladder's emulator-restart rung asks
+    /// the start gate once for the Start of `alias` (`instance_id`), through the one gate function
+    /// (`start_gate`, `GateTurn::Rung`), with a read of its own. `None` when the Start may go on
+    /// (the pass stamped the spacing); otherwise the outcome of what held it:
+    /// `recovery_emulator_start_commit_short` (the read and the reserve) when the available commit
+    /// is below the reserve, `recovery_emulator_start_behind_another` when an automatic start holds
+    /// the turn or (with `retry_after_ms`) the spacing has not passed.
+    pub(super) fn rung_start_held(
+        &self,
+        instance_id: InstanceId,
+        alias: &str,
+    ) -> RuntimeHostResult<Option<Outcome>> {
+        let asker = GateAsker {
+            instance_id,
+            alias,
+            idle_wake: false,
+        };
+        let verdict = self.start_gate(asker, GateTurn::Rung, &mut CommitReads::default())?;
+        Ok(match verdict {
+            GateVerdict::Open => None,
+            GateVerdict::Short {
+                sample,
+                reserve_bytes,
+            } => Some(
+                Outcome::new(HostCode::RecoveryEmulatorStartCommitShort)
+                    .commit_available_bytes(sample.available_bytes)
+                    .commit_limit_bytes(sample.limit_bytes)
+                    .commit_reserve_bytes(reserve_bytes),
+            ),
+            GateVerdict::Spacing { retry_after_ms } => Some(
+                Outcome::new(HostCode::RecoveryEmulatorStartBehindAnother)
+                    .retry_after_ms(retry_after_ms),
+            ),
+            GateVerdict::Turn => Some(Outcome::new(HostCode::RecoveryEmulatorStartBehindAnother)),
+        })
     }
 
     /// #503 MEM: what the start gate tells a person, as a `runtime.failed` record under the
     /// instance's links (fresh system links, not the claim's request: the gate's record is no
     /// record of the start, so a start a pause then holds still records none of its own; its
-    /// severity the code's category) and the same report line.
+    /// severity the code's category) and the same report line. #503 MEM-3: under the asker, a
+    /// claim's instance or the ladder rung's.
     fn record_start_gate(
         &self,
-        pending: &PendingAutostart,
+        asker: GateAsker<'_>,
         settings: EmulatorStartGateConfig,
         note: GateNote,
     ) -> RuntimeHostResult<()> {
-        let alias = pending.instance_alias.as_str();
+        let alias = asker.alias;
         let reserve_bytes = settings.commit_reserve_bytes;
         let (severity, outcome) = match note {
             GateNote::Short(sample) => {
@@ -1691,7 +1828,7 @@ impl HostShared {
                     .commit_available_bytes(sample.available_bytes)
                     .commit_limit_bytes(sample.limit_bytes)
                     .commit_reserve_bytes(reserve_bytes);
-                let outcome = if pending.idle_wake {
+                let outcome = if asker.idle_wake {
                     outcome.idle_action(IdleAction::StopEmulator.as_str())
                 } else {
                     outcome
@@ -1719,7 +1856,7 @@ impl HostShared {
         let links = self.events.system_links()?.with_instance_id(
             self.events
                 .issuer()
-                .issue_registered_instance(pending.instance_id),
+                .issue_registered_instance(asker.instance_id),
         );
         self.append_event_raw(
             severity,
@@ -1766,5 +1903,22 @@ impl HostShared {
     #[cfg(test)]
     pub(super) fn emulator_start_returned_ms(&self) -> RuntimeHostResult<Option<u64>> {
         self.autostart_turn(|turn| turn.gate.last_start_returned_ms)
+    }
+}
+
+#[cfg(test)]
+impl RuntimeHost {
+    /// #503 MEM-3, tests: the ladder's emulator-restart rung's ask of the start gate for `alias`
+    /// (`rung_start_held`), as the rung makes it: `None` when its Start may go on.
+    pub(crate) fn rung_start_held_for_test(
+        &self,
+        alias: &str,
+    ) -> RuntimeHostResult<Option<Outcome>> {
+        let shared = self.shared_ref(HostLocation::RunRecoveryLadder)?;
+        let instance_id = shared
+            .resolve_instance(alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        shared.rung_start_held(instance_id, alias)
     }
 }

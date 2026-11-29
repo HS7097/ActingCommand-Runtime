@@ -580,6 +580,20 @@ enum RungAttempt {
         run_id: RunId,
         busy: BusyEnd,
     },
+    /// #503 MEM-3 (register §1.573, ruling 5): the start gate held the emulator rung's Start,
+    /// asked before its Stop on an instance its wake could not bring back: the rung stopped
+    /// nothing and is recorded skipped with this outcome (`recovery_rung_skipped_start_held`,
+    /// caused by what held it).
+    GateSkipped {
+        outcome: Outcome,
+    },
+    /// #503 MEM-3 (rulings 3 and 4): the start gate held the emulator rung's Start after its Stop,
+    /// and the stopped instance was handed to the idle planner: the rung is recorded failed with
+    /// `recovery_ladder_interrupted` caused by `outcome`, and the climb ends there as an interrupted
+    /// climb.
+    GateHeld {
+        outcome: Outcome,
+    },
 }
 
 /// #411 B37 (A35-S1; coordinator decision Q2): the distinct rungs a climb executed, its
@@ -2943,34 +2957,35 @@ impl HostShared {
                     (*adb_probe_ms, *entry_hold_ms),
                     key,
                 )?,
+                // #503 MEM-3 (register §1.573, ruling 6): the instance's stretch of entry blocks
+                // notes that one of its ladders restarted the emulator once the rung's Stop is
+                // dispatched (`recovery_emulator_restart`), not before.
                 RungConfig::EmulatorRestart {
                     stop_bound_ms,
                     start_bound_ms,
                     readiness_window_ms,
                     readiness_backoff_ms,
                     readiness_poll_ms,
-                } => {
-                    // Workflow #490 ENTRY-A fix round 4 (ruling 4): the instance's stretch of
-                    // entry blocks notes that one of its ladders restarted the emulator.
-                    self.note_entry_emulator_restart(pending)?;
-                    self.recovery_emulator_restart(
-                        pending,
-                        &resolved,
-                        &EmulatorRestartBounds {
-                            stop_bound_ms: *stop_bound_ms,
-                            start_bound_ms: *start_bound_ms,
-                            readiness_window_ms: *readiness_window_ms,
-                            readiness_backoff_ms,
-                            readiness_poll_ms: *readiness_poll_ms,
-                        },
-                        key,
-                    )?
-                }
+                } => self.recovery_emulator_restart(
+                    pending,
+                    &resolved,
+                    &EmulatorRestartBounds {
+                        stop_bound_ms: *stop_bound_ms,
+                        start_bound_ms: *start_bound_ms,
+                        readiness_window_ms: *readiness_window_ms,
+                        readiness_backoff_ms,
+                        readiness_poll_ms: *readiness_poll_ms,
+                    },
+                    key,
+                )?,
             };
             // #411 B37 (A35-S1): a busy end may run the return-home rung again after a hold;
             // each run's attempt is handled here, until one that is not busy.
             loop {
-                if !matches!(attempt, RungAttempt::Skipped { .. }) {
+                if !matches!(
+                    attempt,
+                    RungAttempt::Skipped { .. } | RungAttempt::GateSkipped { .. }
+                ) {
                     tried.note(rung);
                 }
                 match attempt {
@@ -3022,6 +3037,40 @@ impl HostShared {
                             None,
                         )?;
                         break;
+                    }
+                    // #503 MEM-3 (register §1.573, ruling 5): skipped before its Stop, as ENTRY-A's
+                    // skip in a stretch is recorded (no skip reason word), and the climb goes on.
+                    RungAttempt::GateSkipped { outcome } => {
+                        self.append_recovery_rung_finished(
+                            pending,
+                            rung,
+                            RecoveryRungOutcome::Skipped,
+                            None,
+                            Some(outcome),
+                            None,
+                        )?;
+                        break;
+                    }
+                    // #503 MEM-3 (rulings 3 and 4): the instance sleeps, handed to the idle
+                    // planner; the rung is recorded failed with `recovery_ladder_interrupted`
+                    // caused by what held its Start, and the climb ends there as an interrupted
+                    // climb (`exhausted` at Warning, no failure of the game; an entry block holds
+                    // its recovery again as after any interruption), climbing no further.
+                    RungAttempt::GateHeld { outcome } => {
+                        self.append_recovery_rung_finished(
+                            pending,
+                            rung,
+                            RecoveryRungOutcome::Failed,
+                            None,
+                            Some(interrupted(outcome.clone())),
+                            None,
+                        )?;
+                        return self.finish_interrupted_ladder_as(
+                            pending,
+                            outcome,
+                            tried.count(),
+                            ClimbEnd::Interrupted,
+                        );
                     }
                     // UPD-1 (design §5.2 item 2; contracts/emulator-control.md): a rung's package
                     // run that the game's update dialog ended stops the ladder there: an old
@@ -4326,6 +4375,19 @@ impl HostShared {
     /// round 1 (item 4): from the Start on (each readiness attempt and poll, and that check), a
     /// pause that interrupts the rung hands its startup run off (`rung_hold_interrupted`); the
     /// checks before the Stop and before the Start hand nothing off.
+    ///
+    /// #503 MEM-3 (register §1.573; `contracts/emulator-control.md`, "Rungs"): the rung asks the
+    /// start gate once, through the one gate function (`rung_start_held`). At the holding check
+    /// before its Stop it judges, once, whether the instance's wake could bring it back
+    /// (`rung_wake_brings_back`). Where it could, the gate is asked at the holding check before the
+    /// Start (the Stop confirmed, or a timed-out Stop's old process gone); held, the emulator stays
+    /// stopped, the instance is handed to the idle planner (`sleep_after_rung`) and the rung ends
+    /// `GateHeld` (ruling 3); should the planner not take it (by reading it always does), the Start
+    /// goes on as before this slice, so the emulator is never left stopped with nothing owning it.
+    /// Where it could not, the gate is asked at the holding check before the Stop; held, the rung
+    /// stops nothing and ends `GateSkipped` (ruling 5). With the gate open and no turn held the rung
+    /// restarts as before. The stretch of entry blocks is marked once the Stop is dispatched
+    /// (`note_entry_emulator_restart`, ruling 6).
     fn recovery_emulator_restart(
         &self,
         pending: &PendingRecoveryLadder,
@@ -4342,12 +4404,34 @@ impl HostShared {
             .map_err(|failure| *failure.error)?;
         let admission = lock(&instance_guard, HostLocation::LockInstanceAdmission)?;
         let mut stopped = None;
+        // #503 MEM-3: whether the instance's wake could bring it back, judged at the holding check
+        // before the Stop.
+        let mut sleeps = false;
         for action in [EmulatorInstanceAction::Stop, EmulatorInstanceAction::Start] {
             if let Some(reason) = self.ladder_hold_interrupted(pending, key)? {
                 return Ok(RungAttempt::Failed {
                     run_id: None,
                     reason,
                 });
+            }
+            if action == EmulatorInstanceAction::Stop {
+                sleeps =
+                    self.rung_wake_brings_back(pending.instance_id, &pending.instance_alias)?;
+                if !sleeps
+                    && let Some(held) =
+                        self.rung_start_held(pending.instance_id, &pending.instance_alias)?
+                {
+                    return Ok(RungAttempt::GateSkipped {
+                        outcome: Outcome::new(HostCode::RecoveryRungSkippedStartHeld)
+                            .caused_by(held),
+                    });
+                }
+            } else if sleeps
+                && let Some(held) =
+                    self.rung_start_held(pending.instance_id, &pending.instance_alias)?
+                && self.sleep_after_rung(pending.instance_id, &pending.instance_alias)?
+            {
+                return Ok(RungAttempt::GateHeld { outcome: held });
             }
             let bound_ms = if action == EmulatorInstanceAction::Stop {
                 bounds.stop_bound_ms
@@ -4367,6 +4451,13 @@ impl HostShared {
                 pending.links.clone(),
                 CommandPayloadDraft::received(action.event_action(), AuditInput::new()),
             )?;
+            // Workflow #490 ENTRY-A fix round 4 (ruling 4): the instance's stretch of entry blocks
+            // notes that one of its ladders restarted the emulator; #503 MEM-3 (ruling 6): once
+            // the rung's Stop is dispatched, so a rung skipped before it leaves the stretch
+            // unmarked.
+            if action == EmulatorInstanceAction::Stop {
+                self.note_entry_emulator_restart(pending)?;
+            }
             // Read the registered binding again after Stop; Start discovers its new port.
             let current = self
                 .resolve_instance(&resolved.instance_alias)

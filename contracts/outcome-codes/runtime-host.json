@@ -23215,7 +23215,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.102",
-      "description": "Automatic emulator starts are being held (#503 MEM): the host's available commit (commit_available_bytes, of the commit limit commit_limit_bytes) is below the reserve an automatic start requires (commit_reserve_bytes, emulator_control.start_commit_reserve_bytes). alias is the instance first in line: its claim (the daemon start's configured start, the emulator watch's restart, or with idle_action stop_emulator an idle wake) holds the start turn and its key and waits; the automatic starts behind it wait for the turn. Written once per short episode for the whole host, from the first short read until an automatic start passes the gate again, as a runtime.failed record under the instance's links and its report line. The claim reads the commit at once and every 5 s and has no deadline; a drain, a shutdown, a pause, an emulator control waiting on the instance and start_emulator turned off end the wait as they end any hold of the claim. A person's, an agent's or the Lab's emulator control, any stop and the recovery ladder's restart rung are never held.",
+      "description": "Automatic emulator starts are being held (#503 MEM): the host's available commit (commit_available_bytes, of the commit limit commit_limit_bytes) is below the reserve an automatic start requires (commit_reserve_bytes, emulator_control.start_commit_reserve_bytes). alias is the instance first in line: its claim (the daemon start's configured start, the emulator watch's restart, or with idle_action stop_emulator an idle wake) holds the start turn and its key and waits; the automatic starts behind it wait for the turn. Written once per short episode for the whole host, from the first short read until an automatic start passes the gate again, as a runtime.failed record under the instance's links and its report line. The claim reads the commit at once and every 5 s and has no deadline; a drain, a shutdown, a pause, an emulator control waiting on the instance and start_emulator turned off end the wait as they end any hold of the claim. A person's, an agent's or the Lab's emulator control and any stop are never held. Since 0.12.108 (#503 MEM-3) the recovery ladder's emulator_restart rung asks the same gate once, with a read of its own: when its read is the episode's first short one, alias is the rung's instance, and the rung's own outcome is recovery_emulator_start_commit_short.",
       "common_causes": "Several emulators already run and other programs hold the rest of the commit, for example at a day change when several instances are due within the same minutes.",
       "handling": "Nothing is needed: the Runtime starts the instance as soon as the headroom is back, which happens when another emulator stops (an idle action stops one) or another program frees memory. A person may start an emulator by hand at any time; that start is not held. The reserve is the configuration key emulator_control.start_commit_reserve_bytes (0 turns the check off)."
     },
@@ -23240,7 +23240,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.102",
-      "description": "The host's available commit is back at or above the reserve and a held automatic emulator start goes on (#503 MEM): the short episode emulator_autostart_commit_short began ends here. alias is the instance whose start now goes on, elapsed_ms how long the episode lasted, commit_available_bytes and commit_limit_bytes the read that passed, commit_reserve_bytes the reserve in effect. A runtime.failed record under the instance's links and its report line; the start's own records follow under its claim.",
+      "description": "The host's available commit is back at or above the reserve and a held automatic emulator start goes on (#503 MEM): the short episode emulator_autostart_commit_short began ends here. alias is the instance whose start now goes on, elapsed_ms how long the episode lasted, commit_available_bytes and commit_limit_bytes the read that passed, commit_reserve_bytes the reserve in effect. A runtime.failed record under the instance's links and its report line; the start's own records follow under its claim. Since 0.12.108 (#503 MEM-3) the recovery ladder's emulator_restart rung asks the same gate, so a pass of its ask may end the episode too, alias then the rung's instance.",
       "common_causes": "Another emulator stopped, or another program freed memory.",
       "handling": "Nothing to do."
     },
@@ -23263,7 +23263,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.102",
-      "description": "The host's commit could not be read for an automatic emulator start's gate (#503 MEM): failure_code is the read's code. The start goes on without the headroom check (a guard that cannot see does not stop the starts); the spacing still applies. Written once per failing streak for the whole host, from the first failed read until a read succeeds again, as a runtime.failed record under the instance's links and its report line. alias is the instance whose claim read; commit_reserve_bytes the reserve in effect.",
+      "description": "The host's commit could not be read for an automatic emulator start's gate (#503 MEM): failure_code is the read's code. The start goes on without the headroom check (a guard that cannot see does not stop the starts); the spacing still applies. Written once per failing streak for the whole host, from the first failed read until a read succeeds again, as a runtime.failed record under the instance's links and its report line. alias is the instance whose claim read (since 0.12.108, #503 MEM-3, or whose recovery ladder's emulator_restart rung read: its Start goes on too); commit_reserve_bytes the reserve in effect.",
       "common_causes": "The operating system's memory status query failed, or the platform has none.",
       "handling": "Nothing is needed for the start itself. While the reads fail the Runtime cannot hold starts for memory; watch the host's memory, or set emulator_control.start_commit_reserve_bytes to 0 to stop the reads."
     },
@@ -23338,6 +23338,70 @@
       "description": "The result (#503 MEM-R): a sample read the host's available commit (commit_available_bytes, of commit_limit_bytes) back at or above the relief line in effect (commit_relief_bytes), and the episode that told a person (an emulator_stopped_commit_short or an emulator_relief_unavailable) ends; elapsed_ms is how long it lasted. Once per episode, a runtime.failed record under the system links and its report line. An emulator relief stopped stays stopped until its idle wake, which the start gate holds until the commit is back at the reserve.",
       "common_causes": "An emulator relief stopped released its memory, or another program freed memory.",
       "handling": "The operation: nothing to do."
+    },
+    "recovery_emulator_start_commit_short": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "commit_available_bytes": "required",
+        "commit_limit_bytes": "required",
+        "commit_reserve_bytes": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.108",
+      "description": "The result (#503 MEM-3): the start gate held the Start of the recovery ladder's emulator_restart rung because the host's available commit (commit_available_bytes, of the commit limit commit_limit_bytes) is below the reserve an automatic start requires (commit_reserve_bytes, emulator_control.start_commit_reserve_bytes). The rung asks the gate once, with a read of its own. On an instance its idle wake can bring back (the idle check plans for it, it has a startup package, start_emulator is on in effect, no fence lies on it, and the idle planner holds it active, rested, or woken after stop_emulator) it asks after its Stop: the emulator stays stopped, the instance's queued startup claims are cancelled, and it is handed to the idle planner as relief's stop hands one over, asleep after stop_emulator with its wake from the plan and kept in host.idle_state; the rung's recovery_rung_finished is failed with recovery_ladder_interrupted caused by this outcome, and the climb ends there, exhausted at warning, as an interrupted climb (no failure of the game; an entry block holds its recovery again as after any interruption). On any other instance it asks before its Stop, and this outcome is the cause of the rung's recovery_rung_skipped_start_held: nothing is stopped. The gate's own emulator_autostart_commit_short is written once per short episode for the whole host, under whichever asker read short first.",
+      "common_causes": "Several emulators already run and other programs hold the rest of the commit while one instance's ladder climbs to its emulator restart.",
+      "handling": "The operation: nothing is needed. A sleeping instance is started again by its idle wake, an automatic start the start gate holds until the available commit is back at the reserve, which happens when another emulator stops (relief stops one that runs nothing) or another program frees memory. A person may start the emulator by hand at any time; that start is not held. The reserve is the configuration key emulator_control.start_commit_reserve_bytes (0 turns the check off)."
+    },
+    "recovery_emulator_start_behind_another": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "retry_after_ms": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.108",
+      "description": "The result (#503 MEM-3): the start gate held the Start of the recovery ladder's emulator_restart rung because another emulator start is under way: an automatic emulator start holds the start turn (it waits at the gate or is starting its emulator), or emulator_control.start_spacing_ms has not passed since the latest emulator Start of any kind returned (retry_after_ms, what is left of the spacing; absent when the turn held it). The rung never starts while an automatic start holds the turn, and its own pass stamps the spacing at once, so the two never start emulators within the spacing of each other. As for recovery_emulator_start_commit_short, on an instance its idle wake can bring back the rung asks after its Stop, the instance sleeps after stop_emulator and the rung is failed with recovery_ladder_interrupted caused by this outcome, the climb ending as an interrupted climb; on any other instance it asks before its Stop and this outcome is the cause of recovery_rung_skipped_start_held. With memory ample and another start merely under way, the sleeping instance's wake starts it a little later, through the gate and in the turn as every automatic start.",
+      "common_causes": "Several instances start their emulators within the same half minute, for example at a day change, while one instance's ladder climbs to its emulator restart.",
+      "handling": "The operation: nothing to do. The instance's idle wake starts it once the other start has passed; the spacing is emulator_control.start_spacing_ms."
+    },
+    "recovery_rung_skipped_start_held": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.108",
+      "description": "The result (#503 MEM-3): the recovery ladder's emulator_restart rung was skipped before its Stop and stopped nothing, because the start gate would hold its Start (caused_by recovery_emulator_start_commit_short or recovery_emulator_start_behind_another, what held it) on an instance its idle wake could not bring back: the idle check does not plan for it, it has no startup package, its start_emulator is off in effect, a fence lies on it (a resource fence's ladder), or the idle planner holds it in a phase relief's hand-off does not take (asleep after close_app or stop_emulator, woken after close_app, its idle action failed, or an action or rest of its own under way). Left running, its emulator keeps its commit, which is what the held starts need; stopped, nothing would bring it back. The rung's recovery_rung_finished outcome, rung_result skipped (no skip reason word is added to the ledger), and the climb goes on to its next rung as after any skipped rung. The stretch of entry blocks is not marked as having restarted the emulator: the mark is set only once a rung's Stop is dispatched. With the gate open and no automatic start holding the turn the rung restarts the emulator as before.",
+      "common_causes": "Memory is short, or another emulator start is under way, while the ladder of an instance without an idle wake climbs to its emulator restart.",
+      "handling": "The operation: nothing is needed for the climb. If the instance stays stuck, a person may restart its emulator by hand (not held), or free memory on the host; the ladder's next climb asks the gate again."
     },
     "emulator_autostart_started": {
       "category": "info",

@@ -413,6 +413,27 @@ fn idle_error(
     error
 }
 
+/// #503 MEM-R (register §1.561): the wake of the idle plan's stop relief takes, from the plan's
+/// next due time `next_due_unix_ms` less the wake lead of `stop_emulator` in effect under `config`
+/// (at once when that is now or has passed; none when no task wakes). #503 MEM-3 (register
+/// §1.573): the ladder rung's hand-off plans its wake with this one function too.
+fn stop_wake_at(
+    config: &actingcommand_runtime_config::IdleConfig,
+    next_due_unix_ms: Option<u64>,
+) -> Option<u64> {
+    next_due_unix_ms.map(|due| due.saturating_sub(config.wake_lead_ms(IdleAction::StopEmulator)))
+}
+
+/// #503 MEM-3: a failure of the rung's hand-off to cancel the instance's queued startup claims,
+/// where the ladder can return a Runtime error only: one that poisons the Runtime is fatal.
+fn hand_off_failure(failure: RequestFailure) -> RuntimeHostError {
+    if failure.poison_runtime {
+        (*failure.error).into_fatal()
+    } else {
+        *failure.error
+    }
+}
+
 impl HostShared {
     /// The idle check of every registered physical instance now: at every policy cycle (after
     /// its evaluation) and, `from_sweep`, at most every second of the lease sweep, which skips
@@ -1947,8 +1968,7 @@ impl HostShared {
         // The wake as after an action the check decided, from the plan's next due time (at once
         // when that is now or has passed).
         let next_due_unix_ms = plan.next_due_unix_ms();
-        let wake_at_unix_ms = next_due_unix_ms
-            .map(|due| due.saturating_sub(config.wake_lead_ms(IdleAction::StopEmulator)));
+        let wake_at_unix_ms = stop_wake_at(&config, next_due_unix_ms);
         if !planner.relieve(&alias, wake_at_unix_ms) {
             return Ok(ReliefPick::Unavailable);
         }
@@ -1980,6 +2000,78 @@ impl HostShared {
         // IDLE-1P: the closed instances as relief leaves them, kept for the next start.
         self.keep_idle_state(&mut planner)?;
         Ok(ReliefPick::Stopping(alias))
+    }
+
+    /// #503 MEM-3 (register §1.573, ruling 3 with the coordinator's fifth condition): whether the
+    /// idle planner's wake could bring `instance_id` (`alias`) back if the ladder's
+    /// emulator-restart rung left its emulator stopped: the idle check plans for it (its idle keys
+    /// are in effect, `idle_settings`), it has a startup package, its `start_emulator` is on in
+    /// effect, no fence lies on it, and the planner holds it in a phase relief's hand-off takes as
+    /// it is (`IdlePlanner::takes_relief_hand_off`: active or rested, or woken after
+    /// `stop_emulator`). Judged once, at the rung's holding check before its Stop, on the ladder's
+    /// key and under the instance's admission guard (the planner's lock is taken there as the
+    /// rung's owed startup run takes it, `keep_startup_package`). While the ladder holds the key
+    /// the planner's phase of the instance can only go from failed or rested to active (an idle
+    /// check that finds it in use; relief, an idle action and a wake's claim need the key or a free
+    /// instance), so the judgement still holds at the hand-off.
+    pub(super) fn rung_wake_brings_back(
+        &self,
+        instance_id: InstanceId,
+        alias: &str,
+    ) -> RuntimeHostResult<bool> {
+        if self.idle_settings(instance_id)?.is_none()
+            || !self.startup_packages()?.contains_key(&instance_id)
+            || !self.start_emulator_in_effect(instance_id)?
+            || self.resource_fenced(instance_id)?
+        {
+            return Ok(false);
+        }
+        Ok(lock(&self.idle, IdleLocation::Check)?.takes_relief_hand_off(alias))
+    }
+
+    /// #503 MEM-3 (register §1.573, ruling 3): the ladder's emulator-restart rung, whose Start the
+    /// start gate held after its Stop, leaves the emulator of `instance_id` (`alias`) stopped and
+    /// hands the instance to the idle planner exactly as relief's stop does, by relief's own
+    /// hand-off: the instance's queued startup claims are cancelled
+    /// (`cancel_queued_startup_claims`, as a stop's hold cancels them), then an active or rested
+    /// instance takes the idle plan's stop (`IdlePlanner::relieve`, its wake planned as relief
+    /// plans it, `stop_wake_at`, from the scheduler's latest plan read without waiting as relief
+    /// reads it; a busy policy leaves the wake to the next check's plan) and that stop's end as
+    /// done (`IdlePlanner::finished`), and one woken after `stop_emulator` owes that wake again
+    /// (`IdlePlanner::wake_held`, as a wake whose start a hold met); either is kept in
+    /// `host.idle_state`. Called on the ladder's worker before the ladder releases its key, under
+    /// the instance's admission guard: it takes the policy without waiting, and the scheduler, the
+    /// planner and the fact store as the rung's owed startup run takes them there. `true` when the
+    /// planner took the instance; `false` (unreachable by reading, `rung_wake_brings_back`) when
+    /// it would not, and then nothing was cancelled or changed.
+    pub(super) fn sleep_after_rung(
+        &self,
+        instance_id: InstanceId,
+        alias: &str,
+    ) -> RuntimeHostResult<bool> {
+        let Some(config) = self.idle_settings(instance_id)? else {
+            return Ok(false);
+        };
+        if !lock(&self.idle, IdleLocation::Check)?.takes_relief_hand_off(alias) {
+            return Ok(false);
+        }
+        let plan = match self.policy()?.try_lock() {
+            Ok(policy) => policy.idle_plan(alias),
+            Err(TryLockError::WouldBlock) => None,
+            Err(TryLockError::Poisoned(_)) => return Err(lock_poison_error(IdleLocation::Check)),
+        };
+        self.cancel_queued_startup_claims(instance_id)
+            .map_err(hand_off_failure)?;
+        let mut planner = lock(&self.idle, IdleLocation::Check)?;
+        let wake_at_unix_ms = stop_wake_at(&config, plan.and_then(|plan| plan.next_due_unix_ms()));
+        let taken = if planner.relieve(alias, wake_at_unix_ms) {
+            planner.finished(alias, IdleEnd::Done);
+            true
+        } else {
+            planner.wake_held(alias)
+        };
+        self.keep_idle_state(&mut planner)?;
+        Ok(taken)
     }
 
     /// `close_app` on the claim's `key`: the declared application, the check that it is the
