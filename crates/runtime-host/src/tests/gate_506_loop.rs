@@ -399,7 +399,7 @@ fn direct_run_of(
 ) -> DirectRun {
     let root = TempDir::new().expect("tempdir");
     let package = root.path().join("loop-buy.zip");
-    write(&package);
+    write(package.as_path());
     let state = Arc::new(FakeState::default());
     *state.pixel_script.lock().expect("pixel script") = Some(Arc::new(screens));
     // A direct run needs a device instance whose display is observed (Workflow #392 DA-A).
