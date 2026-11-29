@@ -5260,3 +5260,12 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_506_loop::loop_h_a_direct_run_buys_round_after_round_and_writes_its_end_in_the_diagnostic",
 ]
 incident = ["#506 S1"]
+
+# Workflow #506 S1 fix round 1 (0.12.106; register §1.564, "Fix round 1"; brief rd-1123/brief-506-s1-fix1.md, rulings 2 and 7), the host's half. The direct run above with its mark on reward, read on each round's arrival there: the first round's reward reads 30, the second's 40, and resource.loop_stock holds 40 after the run, the last round's reading published last; the rest as above. A policy dispatch run through the host's own function for a scheduled contained task (gate_411_b8's policy run of the fixture instance, the catalog's one task opted in to its dispatch values; the loop package of the instance's game and server, its mark always shown): its policy_dispatch_parameters without run_cap make one round of the three asked (rounds_reached, one of one, one_run) and three taps; handed run_cap 2, two (two of two, run_cap) and five taps; neither row reports requested
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_506_loop::loop_h_two_rounds_that_read_differently_leave_the_last_rounds_reading",
+    "actingcommand-runtime-host::lib::tests::gate_506_loop::loop_h_a_policy_dispatch_makes_one_round_without_run_cap_and_the_lesser_with_it",
+]
+incident = ["#506 S1"]

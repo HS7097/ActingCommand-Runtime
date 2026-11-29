@@ -308,7 +308,7 @@ impl TaskProgram {
         if let Some(condition) = self
             .linear_loop
             .as_ref()
-            .and_then(super::linear::linear_loop::TaskLoop::condition)
+            .and_then(super::linear_loop::TaskLoop::condition)
         {
             let target = condition.target_id();
             if !judged_on_one_frame(evaluator, target) {
@@ -321,9 +321,9 @@ impl TaskProgram {
                 evaluator,
                 target,
                 (
-                    super::linear::linear_loop::LOOP_MEMBER.to_owned(),
+                    super::linear_loop::LOOP_MEMBER.to_owned(),
                     operation_path,
-                    format!("/{}/continue", super::linear::linear_loop::LOOP_MEMBER),
+                    format!("/{}/continue", super::linear_loop::LOOP_MEMBER),
                 ),
             )?;
         }

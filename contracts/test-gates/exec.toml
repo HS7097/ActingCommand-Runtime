@@ -4687,3 +4687,14 @@ tests = [
     "actingcommand-actinglab::bin:actinglab::tests::gate_506_s1::s1_a_loop_of_a_linear_steps_pack_needs_revision_33_and_nothing_else_does",
 ]
 incident = ["#506 S1"]
+
+# Workflow #506 S1 fix round 1 (0.12.106; register §1.564, "Fix round 1"; brief rd-1123/brief-506-s1-fix1.md, rulings 1, 3, 4, 5 and 7), the kernel's half, over the same scripted device and clock. With a step gap (ACT-2) the round's condition is judged on the fresh frame its first operation takes after the gap: the list ok brings back shows the mark on its arrival frame and not on the fresh one, so the second round's buy sends nothing, the loop ends condition_not_met (buy, list, 1 of 5, requested) and close decides on that frame, five steps and four inputs. A run whose own time left (500 ms) is below round_ms (1000 ms) starts no second round though its task budget holds a minute: time_short with required_ms 1000 and remaining_ms 500. Admission refuses a first that declares a retry (loop_first_retry) and a continue of absent beside a click first without a guard (loop_condition), admits absent beside a guarded click first (linear admission) and beside a select first (the whole admission), refuses a select first whose policy declares a stored fact (loop_select_fact, operation pick) and admits one whose policy declares a value of the dispatch (session.dispatch.schedule.daily_remaining). In the selection's own gate (gate_463_kbc, its loop_rounds module): a select over a scan whose second round's list has the wanted card's name unreadable covers the list anew, decides empty over one unknown instance and fails the run selection_result_blocked, that round's inputs its four advances alone and no end of the loop told. Adapted: the loop_rounds stand-in shows its list as a test asks once the first round brought it back (the existing test asks for the plain list), and the gate's runtime answers the scripted runtime's time left (none unless a test gives one)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-execution-kernel::lib::contained_task::gate_506_loop::loop_with_a_step_gap_the_condition_is_judged_on_the_fresh_frame",
+    "actingcommand-execution-kernel::lib::contained_task::gate_506_loop::loop_a_run_with_less_time_left_than_a_round_starts_no_further_round",
+    "actingcommand-execution-kernel::lib::contained_task::gate_506_loop::loop_admission_refuses_a_retried_first_an_unread_absent_and_a_select_on_a_stored_fact",
+    "actingcommand-execution-kernel::lib::contained_task::gate_463_kbc::loop_rounds::s1_a_scan_blocked_in_the_second_round_fails_before_any_tap_of_it",
+]
+incident = ["#506 S1"]

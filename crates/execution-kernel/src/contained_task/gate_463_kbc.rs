@@ -1583,10 +1583,13 @@ mod loop_rounds {
     // The loop's stand-in: K-b's list, moved by every swipe and opened by a tap on a card, its
     // detail page, and the done page; every frame committed with a reference of its own. The
     // kernel's scripted runtime keeps the clock, the inputs and the traces; the stand-in keeps each
-    // end of the loop it is told.
+    // end of the loop it is told. Fix round 1: its list is K-b's plain one until the detail page
+    // first brings it back, and shown as `later` says from then on.
     struct LoopDevice {
         clock: ScriptedRuntime,
         showing: Showing,
+        later: Stand,
+        returned: bool,
         facts: InstanceFactSnapshot,
         ids: IdentifierIssuer,
         captured: Vec<InputFrameReference>,
@@ -1594,13 +1597,16 @@ mod loop_rounds {
     }
 
     impl LoopDevice {
-        // The stand-in for a run without a dispatch of `task`, its list at its top.
-        fn new(task: &PreparedContainedTask) -> Self {
+        // The stand-in for a run without a dispatch of `task`, its list at its top, shown as
+        // `later` says once the first round brought it back.
+        fn new(task: &PreparedContainedTask, later: Stand) -> Self {
             let mut facts = snapshot();
             task.default_run_values().overlay(&mut facts, NOW_UNIX_MS);
             Self {
                 clock: ScriptedRuntime::new(vec![vec![ScriptedFrame::rgb(1, 1, &[BACKGROUND])]]),
                 showing: Showing::Shop(Shown::List(0)),
+                later,
+                returned: false,
                 facts,
                 ids: IdentifierIssuer::new().expect("identifier issuer"),
                 captured: Vec::new(),
@@ -1613,8 +1619,9 @@ mod loop_rounds {
         type Error = &'static str;
 
         fn capture(&mut self) -> Result<ObservedFrame, Self::Error> {
+            let stand = if self.returned { self.later } else { PLAIN };
             let frame = match self.showing {
-                Showing::Shop(shown) => screen(shown, PLAIN),
+                Showing::Shop(shown) => screen(shown, stand),
                 Showing::Done => done_frame(),
             };
             let mut observed = ObservedFrame::from(frame);
@@ -1653,6 +1660,7 @@ mod loop_rounds {
                     Showing::Done
                 }
                 (Showing::Shop(Shown::Detail), InputAction::Tap { .. }) => {
+                    self.returned = true;
                     Showing::Shop(Shown::List(0))
                 }
                 (Showing::Shop(Shown::List(offset)), InputAction::Swipe { y1, y2, .. }) => {
@@ -1725,7 +1733,7 @@ mod loop_rounds {
             Arc::new(CardNames),
         )
         .unwrap_or_else(|error| panic!("the scan loop: refused: {error}"));
-        let mut device = LoopDevice::new(&task);
+        let mut device = LoopDevice::new(&task, PLAIN);
 
         let outcome = task
             .run(&mut device)
@@ -1808,5 +1816,81 @@ mod loop_rounds {
                        "limit_count": 2, "rounds_source": "requested"})
             )]
         );
+    }
+
+    // Fix round 1 (the coordinator's ruling 7: the review found it unproven): a select over a
+    // scan that is blocked in the second round fails the run with the selection's own code before
+    // any tap of that round. The first round is the test above's: `pick` scans K-b's list, taps
+    // card 1 and `ok` brings the list back. From then on card 1's patch is of a colour no name has,
+    // so the wanted card's name never reads: the second round's scan starts anew at the list's top,
+    // covers the list with its four advances and decides `empty` over one unknown instance, which
+    // is no exit of the loop: the run fails `selection_result_blocked`, the second round's inputs
+    // are its scan's moves alone (no tap after the first round's two) and no end of the loop is
+    // told.
+    #[test]
+    fn s1_a_scan_blocked_in_the_second_round_fails_before_any_tap_of_it() {
+        let task = PreparedContainedTask::load_with_vision_provider(
+            INSTANCE,
+            &loop_package(&loop_task(3), &[CARD_B]),
+            Arc::new(CardNames),
+        )
+        .unwrap_or_else(|error| panic!("the scan loop: refused: {error}"));
+        let unreadable = Stand {
+            unreadable: Some(1),
+            ..PLAIN
+        };
+        let mut device = LoopDevice::new(&task, unreadable);
+
+        let error = failed("a blocked second round", task.run(&mut device));
+
+        assert_eq!(
+            error.code().as_str(),
+            ExecutionKernelCode::SelectionResultBlocked.as_str(),
+            "{error}"
+        );
+        let records = device
+            .clock
+            .traces()
+            .iter()
+            .filter_map(|trace| match trace {
+                ContainedTaskTrace::SelectionEvaluated {
+                    step_index,
+                    selection,
+                    ..
+                } => Some((*step_index, selection.as_ref())),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let [(0, first), (2, second)] = records.as_slice() else {
+            panic!("a decision record at step 0 and at step 2: {records:?}");
+        };
+        assert_eq!(
+            first.selection_result,
+            TaskSelectionOutcome::Selected { count: 1 }
+        );
+        assert_eq!(second.selection_result, TaskSelectionOutcome::Empty);
+        let check = second.unknown_check.expect("the unknown-instance check");
+        assert_eq!(check.unknown_instances, 1);
+        assert_eq!(check.blocking, TaskSelectionBlocking::UnknownInstances);
+        let tapped = InputAction::Tap {
+            x: POINT.0,
+            y: POINT.1,
+        };
+        // The first round's six moves, its tap on card 1 and `ok`'s tap, then the second round's
+        // four advances.
+        let inputs = device.clock.inputs();
+        assert_eq!(inputs.len(), 12, "{inputs:?}");
+        assert_eq!(
+            inputs[..6],
+            [ADVANCE, ADVANCE, ADVANCE, ADVANCE, REWIND, BACK],
+            "{inputs:?}"
+        );
+        assert_eq!(inputs[7], tapped, "{inputs:?}");
+        assert_eq!(
+            inputs[8..],
+            [ADVANCE, ADVANCE, ADVANCE, ADVANCE],
+            "{inputs:?}"
+        );
+        assert!(device.exits.is_empty());
     }
 }

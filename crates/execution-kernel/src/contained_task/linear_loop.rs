@@ -15,17 +15,26 @@
 //!   policy dispatch one round, the one run its evaluation judged; a run without a dispatch
 //!   `at_most`. An absence is never read as permission.
 //! - **A round** starts where the cursor reaches `first`. Its checks come in this order: the rounds
-//!   made against the rounds in effect; from the second round on, the task's time left against
-//!   `round_ms`; then the round's condition on the frame `first` decides on (with an action gap,
-//!   the fresh frame after it): `continue` when declared, then a select `first`'s own decision. A
-//!   condition that holds goes on; one read and not holding ends the loop; any other answer fails the
-//!   run before the round's first input (`contained_task_loop_condition_unresolved`), so an unread
-//!   balance, an unrecognised page or a failed reading never means "go on".
+//!   made against the rounds in effect; from the second round on, the time left against
+//!   `round_ms`, the lesser of the task's own budget and the run's time left where the run has one
+//!   (fix round 1, the coordinator's ruling 5); then the round's condition on the frame `first`
+//!   decides on (with an action gap, the fresh frame after it): `continue` when declared, then a
+//!   select `first`'s own decision. A condition that holds goes on; one read and not holding ends
+//!   the loop; any other answer fails the run before the round's first input
+//!   (`contained_task_loop_condition_unresolved`), so an unread balance, an unrecognised page or a
+//!   failed reading never means "go on".
+//! - **What a round reads** (fix round 1, rulings 1, 3 and 4): its frame, and no stored fact but
+//!   the dispatch's own values. Admission refuses a select `first` whose policy declares a fact
+//!   outside the dispatch overlay (`loop_select_fact`, in the select steps' admission), whose
+//!   value would be the one from before the run in every round after the first; a `first` that
+//!   declares a retry (`loop_first_retry`), whose second attempt would press without the
+//!   condition; and a `continue` of `absent` where the round has no positive reading of its frame,
+//!   a select `first` or a guard on `first` (`loop_condition`).
 //! - **Every end** goes to the operation after `last`, on the frame of the loop page it was decided
 //!   on, and is written as an info row of the run's diagnostics: the condition not met, the rounds
 //!   reached, the time short. Nothing persists between rounds but the run's own memory.
 
-use super::{LinearEffect, LinearFrom, LinearPresses, LinearStep, OptionalRun};
+use super::linear::{LinearEffect, LinearFrom, LinearPresses, LinearStep, OptionalRun};
 use crate::codes::{ExecutionKernelCode, RoundsSource};
 use crate::contained_task::candidates::{TaskWhen, definitely_failed};
 use crate::contained_task::{
@@ -132,47 +141,63 @@ impl TaskLoop {
 
     /// Linear admission of the loop over the plan's `steps` and their runs of optional operations
     /// (`runs`), in a task of `task_timeout_ms`: a refusal is a `contained_task_linear_invalid`
-    /// reason and, where one is at fault, the index of the operation. In this order: `loop_bounds`
-    /// (`first` and `last` name operations, `first` not after `last`), `loop_page` (`last` arrives
-    /// on `first`'s page), `loop_last` (an operation follows `last`), `loop_rounds` (`at_most` from
-    /// 1, and the step bound within the 1000 steps a run may execute), `loop_round_ms` (1 to the
-    /// task timeout), `loop_condition` (`continue`, or a select step as `first`), `loop_member` (no
-    /// application step, no list reading and no press step whose count reads a fact in the body),
-    /// `loop_optional` (`first`, `last` and the operation after `last` required, a run of optional
-    /// operations wholly inside or wholly outside the body) and `loop_select_on_empty` (a select
-    /// `first` declares no `on_empty`: its empty decision is the loop's exit).
+    /// with its reason and, where one is at fault, the operation, built by `invalid`, the step
+    /// plan's own refusal (`TaskProgram::validate_linear`). In this order: `loop_bounds` (`first`
+    /// and `last` name operations, `first` not after `last`), `loop_page` (`last` arrives on
+    /// `first`'s page), `loop_last` (an operation follows `last`), `loop_rounds` (`at_most` from 1,
+    /// and the step bound within the 1000 steps a run may execute), `loop_round_ms` (1 to the task
+    /// timeout), `loop_condition` (`continue`, or a select step as `first`; fix round 1, ruling 4: a
+    /// `continue` of `absent` only where the round has a positive reading of its frame, a select
+    /// `first` or a guard on `first`), `loop_member` (no application step, no list reading and no
+    /// press step whose count reads a fact in the body), `loop_optional` (`first`, `last` and the
+    /// operation after `last` required, a run of optional operations wholly inside or wholly outside
+    /// the body), `loop_select_on_empty` (a select `first` declares no `on_empty`: its empty
+    /// decision is the loop's exit) and (fix round 1, ruling 3) `loop_first_retry` (`first`
+    /// declares no retry: the round's condition is judged on its first attempt, so a second would
+    /// press on a new frame without it).
     pub(super) fn admit(
         &self,
         operations: &[TaskOperation],
         steps: &[LinearStep],
         runs: &[OptionalRun],
         task_timeout_ms: u64,
-    ) -> Result<LinearLoop, (&'static str, Option<usize>)> {
+        invalid: impl Fn(&'static str, Option<&TaskOperation>) -> ContainedTaskError,
+    ) -> Result<LinearLoop, ContainedTaskError> {
         let Some((first, last)) = self
             .positions(operations)
             .filter(|(first, last)| first <= last)
         else {
-            return Err(("loop_bounds", None));
+            return Err(invalid("loop_bounds", None));
         };
         if !matches!(&steps[first].from, LinearFrom::Page(page) if *page == steps[last].to) {
-            return Err(("loop_page", Some(last)));
+            return Err(invalid("loop_page", Some(&operations[last])));
         }
         if last + 1 >= steps.len() {
-            return Err(("loop_last", Some(last)));
+            return Err(invalid("loop_last", Some(&operations[last])));
         }
         if self.rounds.at_most == 0
             || self
                 .step_bound(operations)
                 .is_none_or(|bound| bound > crate::MAX_GATED_STEPS)
         {
-            return Err(("loop_rounds", None));
+            return Err(invalid("loop_rounds", None));
         }
         if self.round_ms == 0 || self.round_ms > task_timeout_ms {
-            return Err(("loop_round_ms", None));
+            return Err(invalid("loop_round_ms", None));
         }
+        let opening = &operations[first];
         let select_first = matches!(steps[first].effect, LinearEffect::Select);
-        if self.condition.is_none() && !select_first {
-            return Err(("loop_condition", Some(first)));
+        // Fix round 1 (ruling 4): a condition that holds where its target is not seen holds too
+        // where nothing could be read, so `absent` stands only beside a positive reading of the
+        // round's own frame: the select's decision, or the guard of `first`.
+        let positive = select_first || opening.guard.is_some();
+        let unread = match &self.condition {
+            None => !select_first,
+            Some(TaskWhen::Absent(_)) => !positive,
+            Some(TaskWhen::Present(_)) => false,
+        };
+        if unread {
+            return Err(invalid("loop_condition", Some(opening)));
         }
         if let Some(member) = (first..=last).find(|index| {
             let step = &steps[*index];
@@ -181,13 +206,13 @@ impl TaskLoop {
                 LinearEffect::Application(_) | LinearEffect::ReadList
             ) || matches!(step.presses, Some(LinearPresses::Parameter { .. }))
         }) {
-            return Err(("loop_member", Some(member)));
+            return Err(invalid("loop_member", Some(&operations[member])));
         }
         if let Some(optional) = [first, last, last + 1]
             .into_iter()
             .find(|index| steps[*index].optional.is_some())
         {
-            return Err(("loop_optional", Some(optional)));
+            return Err(invalid("loop_optional", Some(&operations[optional])));
         }
         let body = first..=last;
         if let Some(run) = runs.iter().find(|run| {
@@ -198,10 +223,21 @@ impl TaskLoop {
                 .count();
             inside != 0 && inside != run.members.len()
         }) {
-            return Err(("loop_optional", run.members.first().copied()));
+            return Err(invalid(
+                "loop_optional",
+                run.members.first().map(|member| &operations[*member]),
+            ));
         }
-        if select_first && operations[first].on_empty_key().is_some() {
-            return Err(("loop_select_on_empty", Some(first)));
+        if select_first && opening.on_empty_key().is_some() {
+            return Err(invalid("loop_select_on_empty", Some(opening)));
+        }
+        // Fix round 1 (ruling 3): a select or a key step declares no retry already
+        // (`select_retry`, `key_retry`); a click or a press step as `first` declares none either.
+        if opening.retryable.is_some()
+            || opening.max_attempts.is_some()
+            || opening.retry_interval_ms.is_some()
+        {
+            return Err(invalid("loop_first_retry", Some(opening)));
         }
         Ok(LinearLoop {
             first,
@@ -295,10 +331,13 @@ impl PreparedContainedTask {
 
     /// The end of the loop before the round after `made` rounds starts, if it ends there: the
     /// rounds in effect made (`contained_task_loop_rounds_reached`), or, from the second round on,
-    /// the task's time left on its budget clock (`timing`) below `round_ms`
-    /// (`contained_task_loop_time_short`, with `required_ms` and `remaining_ms`). `None`: the round
-    /// starts, its condition judged by its first operation (`operation`) on its frame. `page` is the
-    /// loop page the cursor stands on.
+    /// the time left below `round_ms` (`contained_task_loop_time_short`, with `required_ms` and
+    /// `remaining_ms`): fix round 1 (ruling 5), the lesser of the task's time left on its budget
+    /// clock (`timing`) and, where the run has one, the run's own time left
+    /// ([`ContainedTaskRuntime::run_time_left`], its host deadline or the end of its admitted
+    /// runtime budget), taken onto the same clock, so that a round does not start where it cannot
+    /// end. `None`: the round starts, its condition judged by its first operation (`operation`) on
+    /// its frame. `page` is the loop page the cursor stands on.
     pub(super) fn round_end<R: ContainedTaskRuntime>(
         &self,
         runtime: &mut R,
@@ -315,10 +354,17 @@ impl PreparedContainedTask {
                 rounds,
             ));
         }
-        let remaining = timing
+        if made == 0 {
+            return None;
+        }
+        let task_left = timing
             .deadline()
             .saturating_duration_since(budget_now(runtime, timing.pace()));
-        if made >= 1 && remaining < linear_loop.round_ms {
+        let remaining = match runtime.run_time_left() {
+            Some(run_left) => task_left.min(timing.pace().budget_span(run_left)),
+            None => task_left,
+        };
+        if remaining < linear_loop.round_ms {
             return Some(
                 loop_end(
                     ExecutionKernelCode::ContainedTaskLoopTimeShort.code(),

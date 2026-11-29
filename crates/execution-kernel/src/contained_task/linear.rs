@@ -143,9 +143,7 @@ use std::time::{Duration, Instant};
 #[cfg(test)]
 mod gate_469_k1;
 // Workflow #506 S1: a bounded loop of the step plan, each round decided on its own frame.
-#[path = "linear_loop.rs"]
-pub(super) mod linear_loop;
-use linear_loop::{LinearLoop, RoundGate, loop_end};
+use super::linear_loop::{LinearLoop, RoundGate, loop_end};
 
 /// The control `execution_mode` of a linear task.
 pub(super) const LINEAR_STEPS: &str = "linear_steps";
@@ -237,14 +235,15 @@ pub(super) struct LinearPlan {
 }
 
 /// One operation of the path: its own page, the next step's page, its effect and its
-/// intermediate state.
-struct LinearStep {
-    from: LinearFrom,
-    to: String,
-    effect: LinearEffect,
+/// intermediate state. Workflow #506 S1: the loop's admission (`super::linear_loop`) reads its
+/// pages, its effect, whether it is optional and its presses.
+pub(super) struct LinearStep {
+    pub(super) from: LinearFrom,
+    pub(super) to: String,
+    pub(super) effect: LinearEffect,
     transition: Option<LinearTransition>,
     /// Workflow #339: the settle of an optional operation; `None` for a required one.
-    optional: Option<Duration>,
+    pub(super) optional: Option<Duration>,
     /// Workflow #339: the run of optional operations that this step's input may reach, for the
     /// operation before a run and for its members; `None` when the input reaches `to` only.
     run: Option<usize>,
@@ -253,22 +252,22 @@ struct LinearStep {
     loading_added: Vec<String>,
     /// Workflow #477 LR-1: how often a press step presses on its page; `None` for every other
     /// step.
-    presses: Option<LinearPresses>,
+    pub(super) presses: Option<LinearPresses>,
 }
 
 /// Workflow #477 LR-1: an admitted press step's count: a constant, or the value read under
 /// `fact_key` before the run's first capture less `minus` (0 when the package declares none),
 /// never below 0.
-enum LinearPresses {
+pub(super) enum LinearPresses {
     Constant(u32),
     Parameter { fact_key: String, minus: u32 },
 }
 
 /// A maximal run of consecutive optional operations (Workflow #339 §3.1). The operation before
 /// it is required, since the first operation is.
-struct OptionalRun {
+pub(super) struct OptionalRun {
     /// The run's operation indexes, in path order.
-    members: Vec<usize>,
+    pub(super) members: Vec<usize>,
     /// The skip target: the destination of the run's last operation.
     skip_page: String,
     /// The operation after the run; `None` when the run ends the path.
@@ -531,7 +530,7 @@ impl LinearPlan {
 /// The page a step leaves: a detector page id, or the application entry (`from:"any"`), which
 /// recognizes nothing before its effect.
 #[derive(PartialEq, Eq)]
-enum LinearFrom {
+pub(super) enum LinearFrom {
     Any,
     Page(String),
 }
@@ -552,7 +551,7 @@ impl LinearFrom {
 /// #463 KP-1) the key a key step presses, or (Workflow #428 S168-LK) a list reading, whose scan's
 /// moves are its only inputs.
 #[derive(Clone, Copy)]
-enum LinearEffect {
+pub(super) enum LinearEffect {
     Click,
     Application(ApplicationLifecycleAction),
     Select,
@@ -1378,20 +1377,16 @@ impl TaskProgram {
             .map_err(|(reason, index)| invalid(reason, Some(&self.operations[index])))?;
         // Workflow #506 S1 (`contracts/linear-steps.md`, "A bounded loop"): the loop, once every
         // step and its runs of optional operations are admitted.
+        // Fix round 1: its refusals are this admission's own, built by `invalid`.
         let linear_loop = match &self.linear_loop {
             None => None,
-            Some(declared) => Some(
-                declared
-                    .admit(
-                        &self.operations,
-                        &steps,
-                        &runs,
-                        control.task_timeout().milliseconds,
-                    )
-                    .map_err(|(reason, index)| {
-                        invalid(reason, index.map(|index| &self.operations[index]))
-                    })?,
-            ),
+            Some(declared) => Some(declared.admit(
+                &self.operations,
+                &steps,
+                &runs,
+                control.task_timeout().milliseconds,
+                &invalid,
+            )?),
         };
         // Workflow #463 K2: the endings are added once the scheduling outcome is checked below, so
         // the loading pages are held to the candidates they held before.
@@ -2074,7 +2069,8 @@ impl PreparedContainedTask {
                 })
                 .map_err(ContainedTaskRunError::Boundary)?;
             // Workflow #506 S1: the round's condition is judged by the step's first attempt alone;
-            // a retry follows an input the round already made.
+            // a retry follows an input the round already made. Fix round 1 (ruling 3): admission
+            // refuses a `first` that declares a retry (`loop_first_retry`), so there is none.
             let gate = round.filter(|_| attempt == 1);
             match step.effect {
                 LinearEffect::Click => {

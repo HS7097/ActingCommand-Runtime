@@ -498,6 +498,22 @@ pub(super) fn prepare_select_steps(
                 }
                 _ => {}
             }
+            // Fix round 1 (the coordinator's ruling 1): a policy's facts come from a snapshot of
+            // the store taken outside the run, and the run's own readings are published at its
+            // end, so from the second round on a stored fact is the one from before the run: a
+            // purchase decided on it would be decided on weak evidence. Until a round reads its
+            // own values, such a select reads the dispatch's values alone, the overlay no store
+            // write reaches; what it reads on its frame, a candidate's features, it reads anew.
+            if policy.facts.iter().any(|fact| {
+                !fact
+                    .fact_key
+                    .starts_with(super::remedies::RUN_PARAMETERS_KEY_PREFIX)
+            }) {
+                return Err(ContainedTaskError::with_detail(
+                    ExecutionKernelCode::ContainedTaskLinearInvalid.code(),
+                    format!("reason=loop_select_fact operation={}", operation.id),
+                ));
+            }
         }
         if select.scan.is_some() || select.on_empty.is_some() || exits_loop {
             bound_inputs(layout, &policy, identity_feature.as_deref())

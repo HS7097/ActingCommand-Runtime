@@ -437,6 +437,12 @@ fn bytes(value: &Value) -> Vec<u8> {
 // The package of `task` under `control`, with K1's member policy where the task declares
 // candidate layouts.
 fn package(control: &Value, task: &Value) -> Vec<u8> {
+    package_with(control, task, &member_policy())
+}
+
+// The package of `task` under `control`, with `policy` as its select step's policy where the task
+// declares candidate layouts (fix round 1).
+fn package_with(control: &Value, task: &Value, policy: &Value) -> Vec<u8> {
     let layouts = task.get("candidate_layouts");
     let mut entries = vec![
         ("control.json", bytes(control)),
@@ -457,7 +463,7 @@ fn package(control: &Value, task: &Value) -> Vec<u8> {
     if layouts.is_some() {
         entries.push((
             "resources/operations/task/policies/select.json",
-            bytes(&member_policy()),
+            bytes(policy),
         ));
     }
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
@@ -691,6 +697,12 @@ impl ContainedTaskRuntime for Device {
     fn record_loop_exit(&mut self, outcome: Outcome) -> Result<(), Self::Error> {
         self.exits.push(outcome);
         Ok(())
+    }
+
+    // Fix round 1: the run's own time left, as the scripted runtime is given it (none unless a
+    // test gives one).
+    fn run_time_left(&mut self) -> Option<Duration> {
+        self.script.run_time_left()
     }
 }
 
@@ -1424,4 +1436,135 @@ fn loop_a_package_without_a_loop_runs_and_records_as_before() {
     assert_eq!(device.script.inputs().len(), 4);
     assert!(device.ends().is_empty());
     assert_eq!(device.fact_reads, 0);
+}
+
+// Fix round 1 (the coordinator's ruling 7: the review found it unproven): with a step gap (ACT-2)
+// `buy`, as each step does, waits its gap and takes a fresh frame of the list before it decides, so
+// the round's condition and its input judge one frame, the fresh one. The list `ok` brings back
+// after the first round shows the mark on the frame it arrives on and not on the fresh frame after
+// the gap: the second round's `buy` makes no input and finishes on the list, the loop ends with
+// `contained_task_loop_condition_not_met` (one round made of five, `requested`) and `close`
+// decides on that fresh frame: five steps, four inputs. Judged on the arrival frame, the condition
+// would have held and a second purchase been pressed.
+#[test]
+fn loop_with_a_step_gap_the_condition_is_judged_on_the_fresh_frame() {
+    let prepared = admitted("the click loop", &click_task(5, ROUND_MS, MARK));
+    let screens = vec![
+        vec![plain(HOME)],
+        vec![shop(true)],
+        vec![plain(DETAIL)],
+        vec![shop(true), shop(false)],
+        vec![plain(DONE)],
+    ];
+    let mut device = Device::direct(screens);
+    device.script = device.script.with_action_gap(Duration::from_millis(300));
+
+    let outcome = prepared
+        .run(&mut device)
+        .unwrap_or_else(|error| panic!("expected a normal end, got {error:?}"));
+
+    assert_eq!(outcome, completed(DONE_PAGE, 5));
+    assert_eq!(step_lines(&device), lines_of(&click_steps(1, true)));
+    assert_eq!(device.script.inputs().len(), 4);
+    assert_eq!(device.ends(), [end(NOT_MET, 1, 5, "requested")]);
+}
+
+// Fix round 1 (ruling 5): before a round after the first, the time left is the lesser of the
+// task's own budget and the run's time left where the run has one (its host deadline or the end of
+// its admitted runtime budget). The task's budget holds a minute, the run has 500 ms left, below
+// `round_ms` (1000 ms): after the first round the loop ends with `contained_task_loop_time_short`
+// (one round made of five, `requested`, `required_ms` 1000, `remaining_ms` 500) and `close` runs.
+#[test]
+fn loop_a_run_with_less_time_left_than_a_round_starts_no_further_round() {
+    let prepared = admitted("the click loop", &click_task(5, ROUND_MS, MARK));
+    let mut device = Device::direct(bought(1, shop(true)));
+    device.script = device.script.with_time_left(Duration::from_millis(500));
+
+    let outcome = prepared
+        .run(&mut device)
+        .unwrap_or_else(|error| panic!("expected a normal end, got {error:?}"));
+
+    assert_eq!(outcome, completed(DONE_PAGE, 4));
+    assert_eq!(step_lines(&device), lines_of(&click_steps(1, false)));
+    let (_, mut expected) = end(TIME_SHORT, 1, 5, "requested");
+    expected["required_ms"] = json!(ROUND_MS);
+    expected["remaining_ms"] = json!(500);
+    assert_eq!(device.ends(), [(TIME_SHORT.to_owned(), expected)]);
+}
+
+// Fix round 1, rulings 1, 3 and 4: the loop's new refusals (`contained_task_linear_invalid`).
+// - Ruling 3: a `first` that declares a retry (`loop_first_retry`): the round's condition is judged
+//   on the first attempt, so a second would press on a new frame without it.
+// - Ruling 4: `continue: absent` beside a click `first` without a guard (`loop_condition`): a
+//   condition that holds where its target is not seen holds too where nothing could be read. Beside
+//   a guard on `first` it is admitted, and beside a select `first`, whose decision reads the frame,
+//   by the whole admission.
+// - Ruling 1: a select `first` whose policy declares a stored fact (`loop_select_fact`, refused by
+//   the select steps' admission): from the second round on its value would be the one from before
+//   the run. One whose policy declares a value of the dispatch's own overlay
+//   (`session.dispatch.schedule.daily_remaining`) is admitted.
+#[test]
+fn loop_admission_refuses_a_retried_first_an_unread_absent_and_a_select_on_a_stored_fact() {
+    let absent = |declared: &mut Value| declared["loop"]["continue"] = json!({"absent": TEXT});
+    let mut retried = click_task(3, ROUND_MS, MARK);
+    retried["operations"][1]["retryable"] = json!(true);
+    retried["operations"][1]["max_attempts"] = json!(2);
+    retried["operations"][1]["retry_interval_ms"] = json!(100);
+    let mut unguarded = click_task(3, ROUND_MS, MARK);
+    absent(&mut unguarded);
+    let cases = [
+        (
+            "a first that declares a retry",
+            retried,
+            "reason=loop_first_retry operation=buy",
+        ),
+        (
+            "absent beside a click first without a guard",
+            unguarded,
+            "reason=loop_condition operation=buy",
+        ),
+    ];
+    for (case, task, detail) in cases {
+        let error = linear_admission(&task).expect_err(case);
+        assert_eq!(error.code().as_str(), LINEAR_INVALID, "{case}: {error}");
+        assert_eq!(error.detail(), Some(detail), "{case}");
+    }
+
+    let mut guarded = click_task(3, ROUND_MS, MARK);
+    absent(&mut guarded);
+    guarded["operations"][1] = json!({
+        "id": "buy", "from": "list", "to": "detail",
+        "click": {"kind": "point", "x": 0, "y": 0},
+        "guard": {"page_id": "list", "target_id": MARK,
+                  "expected_rect": {"x": 1, "y": 0, "width": 1, "height": 1},
+                  "color_probe": MARK},
+        "expect_after": {"page_id": "detail", "timeout_ms": ARRIVAL_MS}
+    });
+    linear_admission(&guarded).expect("absent beside a guarded click first is admitted");
+    let mut selected = select_task(3);
+    absent(&mut selected);
+    admitted("absent beside a select first", &selected);
+
+    let declaring = |fact_key: &str| {
+        let mut policy = member_policy();
+        policy["facts"] = json!([{"fact_key": fact_key, "value_type": {"type": "integer"},
+                                  "max_age_ms": 60_000, "minimum_confidence_milli": 900}]);
+        PreparedContainedTask::load_with_vision_provider(
+            INSTANCE,
+            &package_with(&control(4), &select_task(3), &policy),
+            Arc::new(Shown),
+        )
+    };
+    let error = match declaring("resource.loop_balance") {
+        Ok(_) => panic!("a select first on a stored fact: admitted"),
+        Err(error) => error,
+    };
+    assert_eq!(error.code().as_str(), LINEAR_INVALID, "{error}");
+    assert_eq!(
+        error.detail(),
+        Some("reason=loop_select_fact operation=pick")
+    );
+    if let Err(error) = declaring("session.dispatch.schedule.daily_remaining") {
+        panic!("a select first on a value of the dispatch: refused: {error}");
+    }
 }

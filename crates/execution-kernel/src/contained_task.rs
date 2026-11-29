@@ -93,6 +93,8 @@ mod designated_effects;
 // #412 Lab B-3 S1: one declared operation run as the kernel runs it.
 mod declared_operation;
 mod linear;
+// Workflow #506 S1: a bounded loop of a linear step plan, each round decided on its own frame.
+mod linear_loop;
 // Workflow #428 S168-4: a list read from a page, written whole as a record-list fact.
 mod list_reading;
 // Workflow #428 S168-4: the list reading's named tests, the kernel's halves.
@@ -3887,7 +3889,7 @@ impl PreparedContainedTask {
             Some(list_reading::READ_LIST_MEMBER)
         } else if self.program.linear_loop.is_some() {
             // Workflow #506 S1: a host-scheduled run buys nothing.
-            Some(linear::linear_loop::LINEAR_LOOP)
+            Some(linear_loop::LINEAR_LOOP)
         } else {
             // Workflow #450 FL-1b: so is a field list.
             self.program
@@ -4194,7 +4196,7 @@ impl PreparedContainedTask {
         } else if self.program.linear_loop.is_some() {
             // Workflow #506 S1 (`contracts/linear-steps.md`, "A bounded loop"): a loop buys round
             // after round; a layer runs to its dependent package's entry and nothing more.
-            Some(linear::linear_loop::LINEAR_LOOP)
+            Some(linear_loop::LINEAR_LOOP)
         } else {
             self.scheduling_outcome_incompatibility()
         }
@@ -9673,7 +9675,7 @@ struct TaskProgram {
     /// Workflow #506 S1 (`contracts/linear-steps.md`, "A bounded loop"): a bounded loop of a
     /// `linear_steps` task's operations; linear admission reads it (`TaskProgram::validate_linear`).
     #[serde(default, rename = "loop")]
-    linear_loop: Option<linear::linear_loop::TaskLoop>,
+    linear_loop: Option<linear_loop::TaskLoop>,
 }
 
 impl TaskProgram {
@@ -9811,7 +9813,7 @@ impl TaskProgram {
                 ExecutionKernelCode::ContainedTaskProgramInvalid.code(),
                 format!(
                     "{} requires {}",
-                    linear::linear_loop::LOOP_MEMBER,
+                    linear_loop::LOOP_MEMBER,
                     linear::LINEAR_STEPS
                 ),
             ));
