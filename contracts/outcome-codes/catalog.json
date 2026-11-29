@@ -3015,6 +3015,17 @@
     "spend_bounded": {
       "type": "boolean",
       "description": "Whether anything of the evaluation bounds what this dispatch may spend: true when it carries spend values (a pool it consumes that it reserves or whose lines take part, a pool it produces whose goal gap is known), when a pool it consumes on net has a spend line in effect, and in doubt (a reserve on a pool it does not consume, a reserve any task declares on a pool it consumes, a pool it consumes that declares a valuation or its pending marker, a goal in force on a pool it consumes whatever the goal covers, a goal on a pool it produces whose gap is not known, a goal record that cannot be read, goals left out because its game's root cannot be composed); false only when none of these holds. Handed to every selected dispatch of a task that opts in with dispatch_parameters (#506 S3, contracts/remedies.md section 4, since 0.12.106)."
+    },
+    "round_readings": {
+      "type": "records",
+      "fields": {
+        "reading_id": "required",
+        "fact_key": "required",
+        "reading_value": "optional",
+        "score_milli": "optional",
+        "unknown_reason": "optional"
+      },
+      "description": "What a round of a linear loop that declares reads judged by, on contained_task_loop_round_read: one record per fact key a mark of reads publishes, in the order of reads and of each mark's keys: the mark (reading_id), the key, and either the value the round's selects are given (reading_value, its canonical JSON) with its confidence in milli (score_milli), or the reason the key is unknown that round (unknown_reason, the word the policy is given); no text read, no region, no image (#506 S2, contracts/linear-steps.md \"What a round reads\", since 0.12.108)."
     }
   },
   "vocabularies": {

@@ -557,20 +557,30 @@ impl RecognitionEvaluator {
             dictionary,
         } = &operand.value;
         let trimmed = operand.trim.apply(&ocr.text).into_owned();
-        let text = match dictionary {
-            Some(dictionary) => dictionary.apply(&trimmed),
-            None => Ok(std::borrow::Cow::Borrowed(trimmed.as_str())),
-        };
-        let read = text
-            .and_then(|text| format.parse_parts(&text))
-            .map_err(parse_problem)
-            .and_then(|parts| {
-                let value = match operand.part {
-                    Some(ValueTestPart::Capacity) => {
-                        parts.capacity.ok_or(ValueTestProblem::Invalid)?
-                    }
-                    Some(ValueTestPart::Current) | None => parts.value,
+        // Workflow #506 S5: a declared word first, after the trim; any other text goes on to the
+        // dictionary and the parser as before. Either number is checked against the range.
+        let word = dictionary
+            .as_ref()
+            .and_then(|dictionary| dictionary.word_value(&trimmed));
+        let parsed = match word {
+            Some(value) => Ok(value),
+            None => {
+                let text = match dictionary {
+                    Some(dictionary) => dictionary.apply(&trimmed),
+                    None => Ok(std::borrow::Cow::Borrowed(trimmed.as_str())),
                 };
+                text.and_then(|text| format.parse_parts(&text))
+                    .map_err(parse_problem)
+                    .and_then(|parts| match operand.part {
+                        Some(ValueTestPart::Capacity) => {
+                            parts.capacity.ok_or(ValueTestProblem::Invalid)
+                        }
+                        Some(ValueTestPart::Current) | None => Ok(parts.value),
+                    })
+            }
+        };
+        let read = parsed
+            .and_then(|value| {
                 if (*min..=*max).contains(&value) {
                     Ok(value)
                 } else {
@@ -821,11 +831,48 @@ fn validate_operand(
         .as_ref()
         .and_then(IntegerDictionary::refused_member)
     {
+        // Workflow #506 S5: a refused word says so; every other refusal keeps its message.
+        let message = if member.starts_with("/words") {
+            "a dictionary declares 1..=16 words, each of 1..=64 bytes, declared once and with no \
+             blank at either end"
+        } else {
+            "a dictionary declares 1..=32 confusions of one character to one ASCII digit, none \
+             repeated, affixes of 1..=64 bytes and digits within 1..=20"
+        };
         refusal(
             format!("{pointer}/value/dictionary{member}"),
             ResourceDeclarationReason::InvalidValue,
-            "a dictionary declares 1..=32 confusions of one character to one ASCII digit, none \
-             repeated, affixes of 1..=64 bytes and digits within 1..=20",
+            message,
+        )?;
+    }
+    // Workflow #506 S5: a word stands for a number of the side's range, in a format a word can
+    // stand in; (fix round 1) its text is none the format already reads as a number.
+    if let Some(member) = dictionary
+        .as_ref()
+        .and_then(|dictionary| dictionary.refused_beside(*format, (*min, *max)))
+    {
+        refusal(
+            format!("{pointer}/value/dictionary{member}"),
+            ResourceDeclarationReason::InvalidValue,
+            "a word stands for a number within min..=max, its text one the format does not read \
+             as a number, never beside format current_capacity or clock_hms",
+        )?;
+    }
+    // Workflow #506 S5 fix round 1: a word is compared with the text the side's trim leaves, so a
+    // word that trim would change can never match (with `whitespace_all_v1`, a blank anywhere).
+    if let Some(index) = dictionary
+        .as_ref()
+        .and_then(|dictionary| dictionary.words.as_deref())
+        .and_then(|words| {
+            words
+                .iter()
+                .position(|word| operand.trim.apply(&word.text) != word.text.as_str())
+        })
+    {
+        refusal(
+            format!("{pointer}/value/dictionary/words/{index}/text"),
+            ResourceDeclarationReason::InvalidValue,
+            "a word holds no blank the side's trim removes",
         )?;
     }
     if let Some(member) = operand

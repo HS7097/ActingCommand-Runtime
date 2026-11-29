@@ -34,6 +34,8 @@
 //! box on the confirmation frame, so a target that moved between the two frames is still tapped
 //! where it now is.
 
+// Workflow #506 S2: a round's readings, which a select of a loop's body decides with.
+use super::linear_loop::RoundReadings;
 use super::scan::{
     Bound, RuntimeScanSource, ScanDeclaration, ScanSelectEnd, ScanSelection, ScanSession,
     SelectionKind, bound_inputs, decision_blocking, record_bound, result_blocked,
@@ -387,11 +389,25 @@ pub(super) fn prepare_select_steps(
         .linear_loop
         .as_ref()
         .map(|linear_loop| linear_loop.first().to_owned());
-    for operation in &mut program.operations {
+    // Workflow #506 S2: the operations of the loop's body, and the keys the marks its `reads`
+    // names publish, which a round reads for the selects of its body.
+    let loop_body = program
+        .linear_loop
+        .as_ref()
+        .and_then(|linear_loop| linear_loop.body_indexes(&program.operations));
+    let round_keys = program
+        .linear_loop
+        .as_ref()
+        .map(|linear_loop| {
+            linear_loop.read_keys(program.resource_readings.as_deref().unwrap_or_default())
+        })
+        .unwrap_or_default();
+    for (index, operation) in program.operations.iter_mut().enumerate() {
         let Some(select) = &operation.select else {
             continue;
         };
         let exits_loop = loop_first.as_deref() == Some(operation.id.as_str());
+        let in_body = loop_body.as_ref().is_some_and(|body| body.contains(&index));
         let failure = |code: Code, detail: String| {
             ContainedTaskError::with_detail(code, format!("operation={} {detail}", operation.id))
         };
@@ -498,22 +514,44 @@ pub(super) fn prepare_select_steps(
                 }
                 _ => {}
             }
-            // Fix round 1 (the coordinator's ruling 1): a policy's facts come from a snapshot of
-            // the store taken outside the run, and the run's own readings are published at its
-            // end, so from the second round on a stored fact is the one from before the run: a
-            // purchase decided on it would be decided on weak evidence. Until a round reads its
-            // own values, such a select reads the dispatch's values alone, the overlay no store
-            // write reaches; what it reads on its frame, a candidate's features, it reads anew.
-            if policy.facts.iter().any(|fact| {
+        }
+        // Fix round 1 (the coordinator's ruling 1): a policy's facts come from a snapshot of the
+        // store taken outside the run, and the run's own readings are published at its end, so
+        // from the second round on a stored fact is the one from before the run: a purchase
+        // decided on it would be decided on weak evidence. Such a select reads the dispatch's
+        // values, the overlay no store write reaches; what it reads on its frame, a candidate's
+        // features, it reads anew. Workflow #506 S2 (ruling 5): every select of the body, and
+        // beside them the keys the round itself reads (`reads`), which hold the round's reading
+        // in place of the store's record; any other stored key is refused.
+        if in_body
+            && policy.facts.iter().any(|fact| {
                 !fact
                     .fact_key
                     .starts_with(super::remedies::RUN_PARAMETERS_KEY_PREFIX)
-            }) {
-                return Err(ContainedTaskError::with_detail(
-                    ExecutionKernelCode::ContainedTaskLinearInvalid.code(),
-                    format!("reason=loop_select_fact operation={}", operation.id),
-                ));
-            }
+                    && !round_keys.contains(&fact.fact_key)
+            })
+        {
+            return Err(ContainedTaskError::with_detail(
+                ExecutionKernelCode::ContainedTaskLinearInvalid.code(),
+                format!("reason=loop_select_fact operation={}", operation.id),
+            ));
+        }
+        // Workflow #506 S2, fix round 1 (the coordinator's ruling 3): a round's reading that the
+        // frame did not give is unknown, and a purchase is never decided on weak evidence, so no
+        // select of the body reads a key a mark of `reads` publishes through a rule that stands in
+        // for it when it is unknown with a pass: a gate whose `on_unknown` is `substitute_verdict`
+        // with `passes` true, or a term whose `on_unknown` is `substitute_milli`.
+        if in_body
+            && let Some(rule) =
+                policy.unknown_fact_passed_by(|fact_key| round_keys.contains(fact_key))
+        {
+            return Err(ContainedTaskError::with_detail(
+                ExecutionKernelCode::ContainedTaskLinearInvalid.code(),
+                format!(
+                    "reason=loop_reads_substitute operation={} rule={rule}",
+                    operation.id
+                ),
+            ));
         }
         if select.scan.is_some() || select.on_empty.is_some() || exits_loop {
             bound_inputs(layout, &policy, identity_feature.as_deref())
@@ -1588,14 +1626,20 @@ impl PreparedContainedTask {
     /// Workflow #386 SR-1: `sampling` is the step's observe-only retries and its window; a
     /// confirmation that ended by a sampling timeout records that timeout with the retries made
     /// so far.
+    ///
+    /// Workflow #506 S2 (`contracts/linear-steps.md`, "What a round reads"): with
+    /// `round_readings`, a select of the body of a loop that declares `reads`, the facts the policy
+    /// reads hold each key the round read as the round's entry for it, in place of the snapshot's
+    /// record ([`RoundReadings::overlay`]), for the decision and its confirmation alike; without
+    /// them (every other select, the page graph's) the facts are the snapshot's as before.
     pub(super) fn select_attempt<R: ContainedTaskRuntime>(
         &self,
         runtime: &mut R,
         operation: &TaskOperation,
         observation: &PageObservation,
-        step_index: u32,
-        timing: ContainedTaskTimingContext,
+        (step_index, timing): (u32, ContainedTaskTimingContext),
         sampling: (&SampleRetries, Duration),
+        round_readings: Option<&RoundReadings>,
     ) -> Result<SelectAttempt, ContainedTaskRunError<R::Error>> {
         let prepared = operation.prepared_select.as_deref().ok_or_else(|| {
             ContainedTaskError::with_detail(
@@ -1611,6 +1655,7 @@ impl PreparedContainedTask {
                 observation,
                 (step_index, timing),
                 (prepared, scan),
+                round_readings,
             );
         }
         let layout = self
@@ -1644,11 +1689,15 @@ impl PreparedContainedTask {
         let (snapshot, now_unix_ms) = self.pinned_state(runtime, operation, step_index)?;
         // The rows of the record lists the document declares, which `keyed_fact` reads; every
         // other record list stays unusable, so a document without one hashes as before.
-        let facts = SelectionFactSnapshot::from_instance_snapshot_with_lists(
+        let mut facts = SelectionFactSnapshot::from_instance_snapshot_with_lists(
             &snapshot,
             now_unix_ms,
             &prepared.policy.record_list_keys(),
         );
+        // Workflow #506 S2: the round's readings in place of the store's record of their keys.
+        if let Some(round_readings) = round_readings {
+            round_readings.overlay(&mut facts);
+        }
         let tables = step_tables(runtime, &prepared.policy)?;
         let decision = decide(
             &prepared.policy,
@@ -2219,7 +2268,9 @@ impl PreparedContainedTask {
     /// with the v2 projection and `unknown_check`. A failure of the runtime itself after the
     /// decision is recorded only when the runtime classifies it fatal (`run_ending`, as a
     /// single-frame confirmation records it); any other returns without a record. A confirmed
-    /// member is tapped in its click rectangle, bound to F2.
+    /// member is tapped in its click rectangle, bound to F2. Workflow #506 S2: with
+    /// `round_readings`, the pinned facts hold the round's entries for the keys it read, for the
+    /// whole attempt, as a single-frame select's do ([`Self::select_attempt`]).
     fn scan_select_attempt<R: ContainedTaskRuntime>(
         &self,
         runtime: &mut R,
@@ -2227,17 +2278,21 @@ impl PreparedContainedTask {
         first: &PageObservation,
         (step_index, timing): (u32, ContainedTaskTimingContext),
         (prepared, scan): (&PreparedSelect, &ScanDeclaration),
+        round_readings: Option<&RoundReadings>,
     ) -> Result<SelectAttempt, ContainedTaskRunError<R::Error>> {
         let layout = self
             .evaluator
             .candidate_layout(&prepared.layout_id)
             .ok_or_else(|| ContainedTaskError::new(SELECT_INVALID))?;
         let (snapshot, now_unix_ms) = self.pinned_state(runtime, operation, step_index)?;
-        let facts = SelectionFactSnapshot::from_instance_snapshot_with_lists(
+        let mut facts = SelectionFactSnapshot::from_instance_snapshot_with_lists(
             &snapshot,
             now_unix_ms,
             &prepared.policy.record_list_keys(),
         );
+        if let Some(round_readings) = round_readings {
+            round_readings.overlay(&mut facts);
+        }
         let tables = step_tables(runtime, &prepared.policy)?;
         let deadline = timing.deadline();
         // #385 P-k: the scan's remaining time is budget time.

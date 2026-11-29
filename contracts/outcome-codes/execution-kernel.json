@@ -4417,6 +4417,31 @@
       "description": "Workflow #506 S1: a round of a linear_steps task's loop could not judge its continue on the frame it opened on: its target's evaluation gave neither present nor definitely absent (a recognition that failed, failure_code when one is known, or a value that could not be read), so the run failed before any input of that round, with count rounds made of limit_count in effect. pack_operation_id is the loop's first and page_id the page of that frame. A round is never sent on a condition the frame did not decide.",
       "common_causes": "The condition's target reads a region the frame did not show clearly (a transition, an overlay), its OCR provider failed, or the target does not fit the screen it is read on.",
       "handling": "Read the run's guard evaluation of the frame (kind when) and the frame itself: fix the target in the package if the screen showed what it reads. Its class is none, so it starts no recovery ladder, and it does not accumulate toward a pause (contracts/policy-suspension.md, \"Which failures accumulate\"): a scheduled run that ends with it is rerun only, paced as every such failure."
+    },
+    "contained_task_loop_round_read": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "execution-kernel",
+      "layer": "kernel",
+      "uncertain": false,
+      "values": {
+        "pack_operation_id": "required",
+        "page_id": "required",
+        "count": "required",
+        "round_readings": "required",
+        "observed_at_unix_ms": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.108",
+      "description": "Workflow #506 S2: the result: a round of a linear_steps task's loop that declares reads judged the marks reads names on a frame; the operation: the select that opens the round (pack_operation_id, the loop's first) judging them on the frame its layout is projected on, before it decides. count is the round's number (the first round is 1), page_id the page that frame showed, observed_at_unix_ms its capture time, and round_readings one record per key a mark of reads publishes: the mark, the key, and the value the selects of the round are given with its confidence, or why the key is unknown that round. Written as a recognition error row of the task diagnostic, phase loop, without a target, on that frame, before the round's first input, so it stands whether the round then selects, ends the loop or fails the run; a judgement on a later frame of the same attempt (a fresh observation) writes a row of its own. No ledger record; the readings are not stored or published, the marks' own readings are published at the run's end as before.",
+      "common_causes": "A loop with reads ran a round: one row per round, more where the select observed again.",
+      "handling": "Nothing is needed. To see what a purchase of the loop was decided by, read this row of its round; a reading that differs from the screen in the row's frame means the mark's target reads the region wrongly, which is the package's to fix."
     }
   },
   "locations": {

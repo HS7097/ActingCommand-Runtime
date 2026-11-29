@@ -26,8 +26,10 @@ use actingcommand_selection_policy::{
 };
 
 /// Why a fact cap could not be read, as a token of the catalog vocabulary `unknown_reason`.
+/// Workflow #506 S2, fix round 1 (ruling 2): and why a key a loop's round reads is unknown that
+/// round, the same word the policy is given, on the round's row.
 #[derive(Clone, Copy)]
-struct CapUnknownReason(UnknownReason);
+pub(super) struct CapUnknownReason(pub(super) UnknownReason);
 
 impl VocabularyToken for CapUnknownReason {
     const VOCABULARY: &'static str = "unknown_reason";

@@ -56840,6 +56840,652 @@ and run as far as their daily budgets allow. In the release notes' language: 同
 - A configured catalogue that writes `<id>@<alias>` beside its own task `<id>` on the same instance
   matches that `@` id by its own key alone (above).
 
+### 1.569 Slice #503 PLACE-R (0.12.107): a placement that changes a package's content and not the catalogue's hash is read by the Runtime at the scheduler workbench's next check, not at its next start (board #503; the rulings are the coordinator's of 11-29, from what was seen on production, not the owner's words; coordinator work order `rd-1123/brief-503-placer.md`; on main `a14efd07`, v0.12.106; §1.568 is a slice built beside it)
+
+[remedies.md](remedies.md) (section 7.1, the table's builds), [standard-pack-schedule.md](standard-pack-schedule.md)
+("The workbench reads the declarations again", "What the Runtime keeps beside the workbench"),
+[policy-suspension.md](policy-suspension.md) ("A failure at the entry", the check that frees the
+entry pairs), [resource-readings.md](resource-readings.md) ("Recognition maintenance packages")
+and [install-cli.md](install-cli.md) ("The composition after a placement") are the contract.
+
+**What was seen** (production, 11-29, in neutral words). A package's `control.json` was changed: a
+remedy's parameter gained a fourth option and its default moved to the new one. The package was
+placed twice (the second time with one more page in it), and each placement's three read-backs
+passed; the catalogue's hash did not change, since only the package's content did. After each
+placement the Runtime's view of that remedy (what the goal page shows: the parameter's options,
+its default, the value in effect) stayed the old three options and the old default. A run started
+directly used the package's new default, as the contract says; a remedy the scheduler dispatched
+would have carried the old one. Nothing changed for five hours; then the Runtime was restarted for
+an unrelated release, with no placement in between, and the view showed the four options and the
+new default at once. The Runtime read the declaration correctly when it started; what was missing
+was reading it again after a placement that leaves the catalogue's hash as it was.
+
+**What the Runtime keeps of a game's files, and when each is read again** (ruling 1, read in
+`crates/runtime-host`; composer mode, the mode a placement serves; before this slice):
+
+| Kept in memory | Read by | Read again | A placement that changes only that file's content, the catalogue's hash unchanged |
+|---|---|---|---|
+| The composed rules: `schedule.json`, a switched root's `pack-catalog.json`, `bundle.json`'s registry and maintenance, into the active generation | the workbench's check (`refresh_standard_pack_rules`, the policy crate's `compose_standard_pack_rules`) | at the first cycle, then at most once per `standard_packs.check_interval_ms` at the start of a cycle, when a mark (length and modification time) of `schedule.json`, `bundle.json`, `goals.json`, `goal-tables.json`, a registered package's `control.json` or `resources/operations/resources.json`, or a switched root's `pack-catalog.json` changed; a new generation is activated only when the rules digest changes | read again; the same rules activate nothing, and the generation in force holds what the files give |
+| Each root's `goals.json` as read, its variables judged over the root and the variable table a dispatch reads; `goal-tables.json`, parsed once per content | `read_declarations`, `keep_root_variables` | the same check, by the same marks | read again |
+| What the workbench reads of each registered package: what it provides and whether irreversibly, its variables and cap keys, the outcome keys it declares | `read_declarations` (the kernel's `read_remedy_declarations`) | the same check, by the same marks | read again |
+| **The remedy table**: each mapping's remedy (key, need, capabilities, default), each provider's capabilities with `irreversible` and their parameters (options, default), the `store_update` tasks, each task's package id (and, in configured mode, the variables) | `remedy::build_table` (`read_remedy_declarations` of each bound package location) | at start; at the first evaluation under another catalogue; at once when the procedure manifest's digest is another; while a round is open, a stop is recorded or an instance waits for its client update, at most once per `scheduling.suspension.lift_check_min_interval_ms` | **not read again**: the catalogue, the manifest's bindings (and so its digest) are as they were, and with no round open nothing else asks |
+| **The recognition maintenance packages' marks** (each binding's package id and the fact keys its marks write) | `fact_refresh::read_bindings` (`read_reading_marks`) | at start only | **not read again** |
+| The entry pairs' and the failure pairs' state (freed, not data of the files) | `PairMarks::changed_since` | each check, by the marks of `bundle.json`, the three recognition files and each registered package's two declaration files, against those it kept at the check before | freed at that check |
+| A run's package; its root's pages, interrupts, navigation, display layout, tables and loading templates; the root's registry | each run's preparation (`load_path`, `prepare_run_interrupts`, `prepare_run_standard_pack`, `bind_run_tables`, `read_game_registry`) | every run, kept for that run only | read by the next run |
+| A package's suspension by admission; the content hashes the lift checks measure | `pack_admission`, `suspension_lift` | a due pair's evaluation, at most once per package per `lift_check_min_interval_ms`; a content hash that differs lifts it | measured |
+| The package id each scheduled run's preparation admitted at a location | `PackAdmission::learn_prepared` | each preparation | read by the next preparation |
+| Whether a task's entry holds the page an instance rests on (the chain handover) | `chain_entry_holds_page` | each cycle, kept nowhere | read |
+
+The startup packages and the configured resource packages are kept by location only; the vision
+models and the declared safe areas live outside every game root (the vision root, the state root)
+and no placement writes them. Two rows are not read again, and both are read through the same
+reader at the same one place now.
+
+**The rulings, as built.**
+- *1*: the table above.
+- *2, by the trigger the placement already gives*: the Runtime is told of a placement by the
+  workbench's check, which compares the files a placement writes (a placement replaces a
+  package's directory whole, so both of its declaration files are written anew); no request and no
+  record is added. The smallest addition is at the one point where that comparison finds a
+  change, beside the freeing of the pairs: `HostShared::reread_package_files`
+  (`crates/runtime-host/src/host/standard_pack_schedule.rs`). It marks the remedy table in effect
+  (`BuiltTable::files_changed`, `RemedyState::note_package_files_changed`), so the next
+  evaluation builds it again at the one place every build of it is made (`RemedyState::table_due`,
+  the arm after the manifest's), and every reader that asks whether a table is the one in force
+  takes it for none meanwhile (`remedy_table_kept`, which the goal page and its parts read;
+  `PolicyHost::task_packages`, which the pack schedule's view reads). It reads the recognition
+  maintenance packages' marks again with the start's own reader, each binding at its location,
+  and puts the map in place (`fact_refresh_bindings`, now a leaf lock over a shared map, read by
+  the cycle, the expected durations and a fact refresh's request). One rule, written once: after a
+  placement, what the Runtime holds of the placed game's files is what the files say. No second
+  cache and no second comparison: the files are compared by the workbench alone.
+- *3*: a run in flight keeps the parameters its dispatch carries, and the table stays in effect
+  for the settlements of the runs admitted under it until the next evaluation builds the new one;
+  that evaluation, its dispatches and the next read of the goal page see the new declarations. A
+  value a person stored for a parameter (`session.remedy.choices`, or a configuration row) is never
+  rewritten. When the new declaration no longer has the option it names, the provider resolves no
+  parameters: a round that needs it stops for a person under the existing
+  `policy_remedy_unchosen`, `remedy_problem` `parameter_invalid`, with `remedy_source` the place the
+  value is stored and the `capability`; the goal page lists the new options and default and no
+  value in effect. Fix round 1 (below): the provider is not dispatched by its own rule either
+  while the stored value does not resolve; its decision says `policy_remedy_parameter_invalid`.
+- *4*: a view that answers differently says nothing more. A declaration the new table cannot read
+  contributes nothing and is named (`actingd remedy_table unreadable code=…`), and the workbench's
+  read of the same root records it, `standard_pack_package_unreadable` with the reader's refusal as
+  its cause; a recognition package whose marks cannot be read binds no key, and each candidate that
+  needs it says so (`fact_refresh_unbound`, `package_unreadable`). No old copy is kept and no new
+  code is added.
+- *5, unchanged*: a placement that changes the catalogue's hash activates it as before, and the
+  table is built once for the new catalogue (the recognition marks are read again when a
+  package's files changed with it); a placement that changes nothing writes nothing, so no mark
+  differs and nothing is read; a start reads both as before.
+- *6*: the installer's checks, what a placement's plan compares and the packs are not touched.
+
+**The stop conditions, read.** The Runtime is told of a placement that leaves the hash unchanged
+(the workbench's check compares the very files written). The re-read races no dispatch: the table
+is built inside an evaluation under the policy lock, where every other build of it is made, and a
+dispatch is planned and carries its parameters from that one evaluation. Two kinds of data are
+kept and not read again (the table's rows above). No gate pins that such a placement changes
+nothing the Runtime holds (the workbench's gates assert what is read again; `gate_490_entry_a` and
+`gate_503_pace` free the pairs by the same comparison).
+
+**Tests** (host gate map row "#503 PLACE-R"; no clock read in the gate file; the files' modification
+times are set by the test). None was run here; each was read against its path.
+
+| Test | What it shows | Not verifiable by reading |
+|---|---|---|
+| `gate_503_placer::placer_h1_a_package_placed_without_a_new_catalogue_is_read_at_the_next_check` | the provider's package placed again, `param_p` with a fourth option and its default moved to it, the catalogue's hash unchanged and nothing activated: the next check's dispatch carries `opt_4` (source `package`) and the goal page lists four options, the default `opt_4` and the value `opt_4`. On the build before the slice the table stays the first evaluation's (same catalogue, same manifest, no round open), so the dispatch carries `opt_1`: the test fails there | that the second evaluation's dispatch is selected while the first one's intent was never admitted (as `gate_411_b15r` relies on) |
+| `…::placer_h2_a_stored_value_naming_a_removed_option_stays_and_stops_the_round_unchosen` | a stored `opt_2`, then the package without `opt_2`: the blocked result opens a round that stops `policy_remedy_unchosen` (`parameter_invalid`, `remedy_source` `target`, `capability`, `need`, the round's decision), the provider not requested; the page lists the new options and default and no value in effect | the order of the plan's checks, read in the policy crate (`requestable`, `resolve_parameters`) |
+| `…::placer_h3_a_check_that_finds_nothing_changed_keeps_the_table_built_before` | a check that finds nothing changed keeps the table built at the first evaluation, its build time included; nothing activated; `opt_1` dispatched | none beyond the fixture's |
+| `…::placer_h4_a_placement_that_changes_the_catalogue_activates_it_as_before` | the rule's priority and the package changed: a second activation, the table the new catalogue's, `opt_4` dispatched | none beyond the fixture's |
+| `…::placer_h5_the_recognition_package_marks_are_read_again_at_the_check` | the start reads the recognition package's marks; it is replaced by bytes that are no package and the provider's package placed again: a cycle between two checks reads nothing, the check binds no key at the same location | that the kernel's reader refuses the bytes (any loader error gives no marks); the package lies outside the game root, so its own files are not what the check compares here: in production the installer binds the bundle's own reader, a registered package |
+
+The existing gates of the workbench, the pairs and the goal page (`gate_442_rem1`, `gate_455_gr2s`,
+`gate_463_v2`, `gate_463_v3`, `gate_455_rr1`, `gate_490_entry_a`, `gate_503_pace`) were read: none
+reads the goal page or a remedy table between a check that finds a package changed and the
+evaluation of the same cycle, and none expects the table of before after such a check; their
+expected values stay. No existing test changes.
+
+**Fix round 1** (the independent review of #1963 and the coordinator's disposition, 11-29; work
+order `rd-1123/brief-503-placer-fix1.md`, with the coordinator's rulings on the stop that round
+reported first: a new code for ruling 1, ruling 2 withdrawn for this slice).
+
+- *1, a stored value that names no declared option withholds the provider on every path.* Before
+  this round a round that needed the provider stopped for a person, while the provider's dispatch
+  by its own rule carried no parameters and its run read the package's default: a stored choice
+  passed over without a word, by a task that may do what cannot be taken back, while the goal page
+  said no value was in effect. Now `resolve_parameters` (`crates/policy/src/remedy.rs`), the one
+  judgement of "this stored value does not resolve", says which parameter a stored value names no
+  declared option of (`ParameterProblem::unresolved`: a value outside the options, or a row of a
+  parameter the capability no longer declares, from the target record or a configuration row);
+  the round's requests read it as before (`requestable`), and the provider's own dispatch reads it
+  in `plan_run_parameters`: such a pair is put in the plan's deferrals, the place a round's hold
+  and stop already take, in effect at position 8a (the host's eligibility callback and the
+  evaluator alike), with the new code `policy_remedy_parameter_invalid` (warning, ladder class
+  none; values `task_id`, `remedy_source`, `capability`, `parameter_name`; no round's keys) and no
+  wake, unless a round already holds or stopped the pair. `policy_remedy_unchosen` is as it was.
+  The plan of each evaluation finds the pair again while the value does not resolve; the first
+  evaluation that resolves it (chosen again, cleared, or the option declared again) plans nothing,
+  so it ends by itself.
+- *What a deferral at position 8a records*: nothing. No evaluation writes a record of a deferred
+  decision: the reason is the decision's last reason, the `why` of the instance's not-running row
+  and of its candidate row (`ac_overview`, `ac_schedule`, the instance card), whose `since_unix_ms`
+  an unchanged code keeps from one evaluation to the next; it is not one of the clock-slot gates
+  (`clock_slot_refused` and `clock_slot_deferred` name the codes they trace) and not one of the
+  held set's (`task_held`), so neither writes a record for it. No signal and no other record is
+  added. While it stands the remedy table is built again at most once per
+  `scheduling.suspension.lift_check_min_interval_ms`, as while a round is open (the plan holds a
+  deferral), so a package fixed in place is seen too.
+- *2, withdrawn for this slice*: the start's judgement of the recognition maintenance packages
+  lives in the daemon's configuration code and is not moved; the first round's re-read of the kept
+  bindings' marks stays as it is (known limits below).
+- *3*: a binding whose marks could not be read is read again at every check of the workbench until
+  they read (`HostShared::reread_fact_refresh_bindings`, which now reads every binding when the
+  packages' files changed and otherwise only those without marks, the others kept as they are);
+  a read that fails again records nothing.
+- *4, words*: the reader's comment says the files are read under the workbench's state lock, as
+  the check's own reads are; the contracts say that the check runs once per
+  `standard_packs.check_interval_ms` and that the table is built again in the first evaluation
+  after it that is not deferred; the known limits below gain the gap.
+- *6*: one new code, approved; no interface revision; nothing else new.
+
+**Known limits.**
+- Between a placement's answer and the first evaluation after the workbench's next check that is
+  not deferred, the scheduler still plans with the declaration of before: a remedy whose default
+  was changed can still be dispatched with the old default in that gap.
+- The re-read reads again the marks of the packages the start kept, and only those. It does not
+  apply the start's judgement of a binding whose marks write a key the configuration's
+  `policy.facts` also declares (`policy_fact_authority`), and it does not rewrite the start's
+  `recognition_packages` row of `config.subsystems`: a package that gains such a key by a
+  placement binds it until the next start, which runs without the binding and notes it as before;
+  a binding the start ran without is not taken up again before the next start.
+- The new code is no clock-slot gate: a clock slot of a withheld provider is not recorded as
+  refused or deferred (the table of those gates names codes one by one; no code is added to it).
+- The other problems of a stored source (an unreadable target record or configuration list, two
+  values of one parameter in one source) are not this code's: the provider's own dispatch still
+  carries no parameters for them, as before; a round that needs it stops as before.
+
+**Fix round 1 tests** (the same gate map row; none was run here).
+
+| Test | What it shows | Not verifiable by reading |
+|---|---|---|
+| `gate_503_placer::placer_h6_a_stored_choice_naming_a_removed_option_withholds_the_providers_own_dispatch` | the provider's rule due at every evaluation; a person's `opt_2` carried (source `target`); the package placed without `opt_2`: from the next check on it is not dispatched, its decision and the card's not-running row carry `policy_remedy_parameter_invalid` with exactly its four values, the row's start the same over two evaluations; `opt_3` chosen: dispatched with it | that the published record reaches the evaluation's facts (as `placer_h2` relies on); that the card's not-running row is the provider's (its only candidate) |
+| `…::placer_h7_a_configuration_row_naming_a_removed_option_withholds_the_providers_own_dispatch` | the same with the section's `scheduling.remedy.choices` row in the configuration's file layer (source `configuration`); the option declared again by another placement: dispatched with the configured value | that a file layer of one key leaves every other key at its shipped default |
+| `…::placer_h8_a_binding_that_could_not_be_read_is_read_again_at_the_next_check` | a recognition package unreadable at the check that finds the provider's package changed binds no key; written whole again, it is bound at the next check (which finds nothing else changed), not at a cycle between them | that the kernel's reader refuses the bytes, as in `placer_h5` |
+
+Existing tests read for the round: `gate_411_b15e` (its stop with a configuration row `opt_9`
+asserts the round's deferral and signals, not the provider's pair, which now carries the new
+deferral and no signal), `gate_411_b15h`, `gate_411_b15r`, `gate_442_rem1` and `placer_h2` (the
+provider is never due by itself there). None changes.
+
+**At deploy.** Nothing to configure. A person who places a package that changes its declaration
+and not the catalogue sees the new declaration in the goal page and in the dispatches after the
+workbench's next check, which runs once per `standard_packs.check_interval_ms` (default 60 000),
+from the first evaluation after it that is not deferred, without a restart; a goal page read
+between that check and that evaluation answers `not_checked_yet`, as after an activation. The
+placement's answer can come before that check (its composition row passes at its first read when
+the composition is unchanged). A stored value that names an option the package no longer declares
+stops the provider's rounds for a person and withholds the provider's own dispatch
+(`policy_remedy_parameter_invalid` on the instance's card) until the value is set again, cleared,
+or the option declared again.
+
+**Rollback.** Nothing is stored. An earlier build reads a changed package's declaration at its next
+start, as before, and dispatches a provider whose stored value no longer resolves with the package's
+default. In the release notes' language: 放置只改了任务包内容、目录哈希没变时，Runtime
+在调度工作台的下一次检查（每 `standard_packs.check_interval_ms` 一次）之后、第一次没被推迟的评估里就重建补救表
+（参数的选项、默认值），识别维护包的标记在那次检查当场重读，读不出的以后每次检查再读，不用再等重启；存着的参数值若点名了新声明里没有的选项，
+值照旧保留，需要它的补救轮次以 `policy_remedy_unchosen`（`parameter_invalid`）停下等人，
+提供者按自己的规则也不派，实例卡片上显示 `policy_remedy_parameter_invalid`，值改对、清掉或选项重新声明后自己恢复。
+
+### 1.570 Slice #506 S2 (0.12.108): a round of a loop reads its own numbers, and the selects of that round judge by them (board #506, an approved feature; the rulings are the coordinator's of 11-29, which adopt the design study's B2.5 with their own decisions, not the owner's words; coordinator work order `rd-1123/brief-506-s2.md`; on main `a14efd07`, v0.12.106; slices built beside it write §1.568, §1.569 and §1.571)
+
+It ships in 0.12.108 (it was built for 0.12.107, which went out with §1.568 and §1.569 alone
+while this slice's kernel gate had its fixture mended; every label of the slice was moved by the
+coordinator before the merge). [linear-steps.md](linear-steps.md) ("A bounded loop": the declaration gate's
+row of `reads`, the admission rows `loop_reads_first`, `loop_reads_duplicate`, `loop_reads_mark`
+and `loop_reads_agreement`, `loop_select_fact` for every select step of the body, "What a round
+reads", "Known limits of `reads`"; "Older builds"), [selection-policy.md](selection-policy.md) (what
+a select step's facts are), [resource-verify.md](resource-verify.md) (the revision table's row 34)
+and [component-interfaces.md](component-interfaces.md) (`package` 34) say it.
+
+**The problem.** Slice S1 (§1.564) decides each round of a loop on that round's own frame, but a
+select step's policy reads its `fact` values from a snapshot of the store taken outside the run,
+and the run's own readings are published only at its end: from the second round on, the balance a
+purchase is judged by would be the one from before the first purchase. S1 therefore refuses, at
+admission, a loop whose select `first` reads a stored fact (`loop_select_fact`). Shops whose cards
+have different prices need exactly that judgement: which card is still affordable with what is left
+now. From real screens (the resource side's reading of its recorded frames): the balance is readable
+on the shop page itself in almost every shop, and a card that is not affordable is usually not
+marked.
+
+**The rulings, as built.**
+- *1, `loop.reads`*: 1 to 16 ids of reading marks of the task that lie on the loop page; each once.
+  The declaration gate holds the form (an array of strings, 1 to 16, `InvalidType` and
+  `InvalidValue` at `/loop/reads` and its entries); admission (`TaskLoop::admit`, after
+  `loop_first_retry`) holds the rest and keeps the marks' declarations in the admitted loop.
+- *2, read in the round, for the round*: where a round starts with a select as `first`, its attempt
+  judges each named mark on the frame it decides on, the one its layout is projected on (with a
+  step gap the fresh frame after it; an attempt made again on a fresh frame judges again), before
+  its decision, by `readings::judge_resource_reading`, the judgement the run's end gives a mark's
+  reading: one function, no second parser. The mark's OCR target is evaluated on that frame by the
+  run's evaluator (`RecognitionEvaluator::evaluate_ocr_observation`). The facts the policy reads in
+  that round hold each key the mark publishes (its `fact_key`, and its `capacity_fact_key` where it
+  declares one) as that reading, the value as the run's end would publish it (a completion time the
+  capture time plus the countdown), observed at the frame's capture, valid for the mark's
+  `valid_for_ms`, at its confidence, in place of the store's record of the key
+  (`RoundReadings::overlay` over the `SelectionFactSnapshot` the kernel builds from the runtime's
+  snapshot, in `select_attempt` and `scan_select_attempt`, for the decision and its confirmation
+  alike). The snapshot keeps its identity and the decision's `input_sha256` covers the readings, as
+  it covers the dispatch's overlay.
+- *3, no reading is unknown for the round*: a mark that gives no reading makes each of its keys
+  `fact_missing`, or `fact_low_confidence` where its confidence missed (`low_confidence`,
+  `confidence_missing`), never the store's older value; a value or a lifetime no fact record holds
+  is `fact_missing` too. The gate's `on_unknown` decides as for any fact, and S1's rule stands: a
+  select `first`'s decision other than a selection or an empty one with nothing unknown fails the run
+  before the round's first input.
+- *4, every select of the body, the run's memory*: the readings `first` judged serve every select
+  step of the body in that round (`RoundReads`, handed down the step plan's cursor to each step of
+  the body; a round starts with none, so no reading of an earlier round stands in a later one, and a
+  body select that found none would fail the run as a broken invariant, which admission rules out).
+  They are recorded, stored and published nowhere; the marks' own readings are handed off at each
+  arrival on their page and published at the run's successful end as before, the last round's last.
+- *5, admission*: `loop_select_fact` now refuses a select step of the body, `first` or not, whose
+  policy declares a fact outside the dispatch's overlay that no mark of `reads` publishes;
+  `loop_reads_first` (a `reads` beside a `first` that is no select), `loop_reads_duplicate`,
+  `loop_reads_mark` (an entry that names no reading mark of the task whose page is the loop page),
+  and, the coordinator having said nothing of it, the implementer's `loop_reads_agreement` (a mark
+  that declares an agreement of frames: its frames are the captures after the frame its page was
+  reached on, which one frame of a round cannot give, and a round's reading judged on fewer would be
+  a weaker judgement than the run's end gives the same mark), each a `reason` of
+  `contained_task_linear_invalid`.
+- *6, `package` 34*: a package that declares `reads`; the declaration gate of 0.12.106 refuses the
+  member (`UnknownField` at `/loop/reads`), every earlier one `/loop` itself, and an older
+  installer's `package` edge refuses the bundle.
+- *7, not this slice*: the maximum press, words as numbers, a `continue` target that reads a fact,
+  list readings inside a loop, believing the run's own readings after the run.
+
+**Where it is built, and the stop conditions read.**
+- The facts a select's policy reads are assembled in the kernel: the runtime answers the store's
+  snapshot and the instant (`ContainedTaskRuntime::selection_state`; the host's overlays the
+  dispatch's values on it), and the kernel builds the policy's `SelectionFactSnapshot` from it in
+  `select_attempt` and `scan_select_attempt`. The round's readings go in there, so no new seam
+  between the kernel and the host is needed; a select outside a loop (a page graph's, or one of a
+  plan whose loop declares no `reads`) is handed none and reads what it read before.
+- The round's judgement shares the end-of-run's: `judge_resource_reading` is called on the round's
+  frame and nothing it returns is handed to the runtime; what the run's end publishes is unchanged.
+- A mark of the loop page is still handed off on each arrival for the run's end; the round records
+  no `ResourceReadingFrame` and no evaluation, so nothing is published twice and the host's join is
+  untouched. A round costs one OCR evaluation per mark `reads` names, on the frame `first` decides
+  on, before its projection: no capture, no wait. Where no step gap separates the arrival from the
+  decision, that frame is recognized twice (once for the round, once handed off), which a round's
+  `round_ms` covers.
+- `package` 34 is reached by no pack of 0.12.106 (the member is new), so this build, speaking
+  [3, 34], places and runs every bundle of [3, 33] as before; an installer of 0.12.106 refuses only
+  a bundle that declares 34.
+
+**Tests** (the exec and host gate map rows of "#506 S2"; no clock read in a gate file).
+
+| Test | What it shows |
+|---|---|
+| execution-kernel `contained_task::gate_506_loop::s2_a_round_reads_its_balance_and_a_dearer_card_is_no_longer_chosen` | the store holds 100; rounds read 30, 15, 10: the dearer card (20) tapped, then the cheaper (12), then `empty` with nothing unknown, `condition_not_met` (2 of 5); the run's end joins 30, 15, 10, three frames handed off (not run: the tap's point within its slot) |
+| `…::s2_a_reading_missed_in_a_round_is_unknown_not_the_stores_older_value` | the second round's balance reads nothing: both cards dropped as unknown, `selection_result_blocked` before that round's input, three taps, no reading joined |
+| `…::s2_a_later_select_of_the_round_reads_the_rounds_readings` | `confirm`, a later select of the body, decides on the round's 30, not the store's 10 nor the 15 of its own frame |
+| `…::s2_admission_refuses_reads_by_each_rule_with_its_reason` | `loop_reads_first`, `loop_reads_duplicate`, `loop_reads_mark` twice (no mark, a mark of another page), `loop_reads_agreement` |
+| `…::s2_the_gate_and_loop_select_fact_hold_reads_and_the_keys_it_publishes` | the gate's `InvalidType` and `InvalidValue`; `loop_select_fact` for `pick` on a key no mark of `reads` publishes, `pick` on the balance without `reads`, `confirm` on another key; `pick` and `confirm` on the balance admitted |
+| actinglab `tests::gate_506_s2::s2_a_loops_reads_in_a_linear_steps_pack_needs_revision_34_and_nothing_else_does` | `reads` under `loop` in a `linear_steps` pack 34, whatever it holds; a loop without it 33; a task file's own `reads` nothing more; a page-graph pack 3 |
+| runtime-host `tests::gate_506_loop::loop_h_s2_a_round_judges_by_its_own_balance_and_the_end_publishes_the_last_reading` | through the host, the store holding 100: round 1 reads 30 and buys, round 2 reads 10 and the loop ends (1 of 3), three taps; the instance holds 10 after the run, written by the mark (not run: the host's projection of a one-slot layout on a 2 x 1 frame) |
+
+A loop without `reads` and a package without a loop are pinned by S1's tests, unchanged:
+`loop_a_select_first_that_decides_empty_ends_the_loop_and_an_unknown_card_blocks_it`,
+`loop_a_package_without_a_loop_runs_and_records_as_before` and the rest of `gate_506_loop`, host
+and kernel. Adapted: `loop_the_declaration_gate_and_admission_refuse_a_malformed_loop_at_its_place`
+asks for a `reads` of no entry (`InvalidValue` at `/loop/reads`) where it asked for `reads` itself
+(`UnknownField`); the kernel gate's scripted provider reads a code past its words as its own number
+(no earlier test shows one); the host gate's reader answers a target read without evidence only
+where a test asks, and its direct run takes the package writer and the records published before it;
+the pins of the `package` range, [3, 34]: `gate_463_kp1`, recognition-pack's `gate_463_sel2l`, lab's
+`gate_463_sel2l_rows`, lab-rescue's `gate_463_v1`, actinglab's `gate_477_cv1`, `gate_455_tk1` and
+`gate_455_rr1`, actinglab-architecture's `component_interfaces`. No test is renamed or retired.
+
+**At deploy.** Nothing to configure. Nothing changes until a pack declares `reads`; such a pack needs
+this build's Runtime and tools. A pack whose loop body holds a select step other than `first` that
+reads a stored fact, admitted by 0.12.106, is refused at admission now (`loop_select_fact`); none can
+have been placed, loops shipping one release before.
+
+**Rollback** to 0.12.106. A pack that declares `reads` is refused by its declaration gate
+(`UnknownField` at `/loop/reads`) before `PackageAdmitted`, at every run, loudly, and that
+installer's `package` edge refuses a bundle that declares 34. Nothing is stored: ledgers written by
+this build hold only existing records, and the facts its runs published are the marks' readings as
+before. In the release notes' language: 线性步骤包的循环可以声明 `reads`（循环页上 1 到 16 个读数标记的 id，`first` 必须是选择步骤）：每一轮由 `first` 在它投影布局的那一帧上当场判读这些标记，用的是收尾读数同一个判定函数；这一轮里循环体的每个选择步骤，读到这些标记的键时都用这一轮的读数代替存储里的旧记录，读不出来就是未知，绝不用旧值。这一轮的读数只在本次运行的内存里，不记录、不存、不发布；标记照旧在运行结束时发布最后一轮的读数。准入新增 `loop_reads_first`、`loop_reads_duplicate`、`loop_reads_mark`、`loop_reads_agreement`，`loop_select_fact` 现在管到循环体里的每个选择步骤。声明了 `reads` 的包需要 `package` 34。
+
+**Known limits.** A round's reading is one frame's; a mark that asks several frames to agree is
+refused in `reads`. `reads` serves the select steps of the body only: a `continue` reads its target
+on the frame as before, and a select step after the loop reads the store's record from before the
+run. A round's readings are not believed after the run; a run that fails publishes none, as any
+failed run.
+
+**Fix round 1** (the one independent review of the slice and the coordinator's disposition of it,
+11-29: its two must-fixes, one of its "may change" findings made a must, and its words, as rulings 1
+to 8 of the fix round; still 0.12.108, still `package` 34).
+- *1, `reads: null` is no `reads` to the gate, the kernel and the contract.* The declaration gate
+  and the contract's table read it so; the first round's kernel did not (`TaskLoop.reads` a `Vec`
+  that a `null` fails to load into, a `contained_task_program_invalid` without details). The
+  kernel's member is now an `Option` read through one accessor. The revision table's row 34 stays
+  as the first round wrote it and counts the member whatever it holds, `null` too: a Runtime of
+  0.12.106 refuses that name at its gate, so a pack that writes it needs 34 (the coordinator's
+  correction of its own ruling: a first version of this round counted `null` as 33, and was put
+  back before the merge).
+- *2, what a round judged by is on record before the round's first input.* Each frame the select
+  that opens a round judges the marks of `reads` on is written at once, before that select decides,
+  as one row of the run's task diagnostic stream in the manner of the loop's ends (phase `loop`, a
+  recognition error row without a target, on the frame the run captured last, which is the judged
+  frame; `ContainedTaskRuntime::record_loop_round`, the host's `diagnostic_loop_round`, one row
+  writer with `diagnostic_loop_exit`): the new info code `contained_task_loop_round_read` (class
+  `none`), with `pack_operation_id` (`first`), `page_id`, `count` (the round's number, from 1),
+  `observed_at_unix_ms` (the frame's capture time) and the new records key `round_readings`, one
+  record per key a mark of `reads` publishes: `reading_id` (the mark), `fact_key`, and either
+  `reading_value` (the value the selects of the round are given, its canonical JSON) with
+  `score_milli` (its confidence), or `unknown_reason` (the word the policy is given); no text, no
+  region, no image. The code and the key are the coordinator's addition to the ruling, made when the
+  implementer showed that a row in that manner carries an outcome and that no existing code states
+  this cause. The stream keeps every row it is given, and a failed run seals it with its terminal
+  row as a completed one does, so the row stands whether the round selects, ends the loop or fails
+  the run; an attempt that judges again on a later frame writes a row for that frame. No ledger
+  record, no interface revision. The select's own decision record lists no key it read from the
+  store (`input_fact_revisions` is not written by a run; `fact_snapshot_id` and
+  `input_ledger_position` name the snapshot as a whole), so no overlaid key can be left out of such
+  a list without changing the record's form: the record is left as it is, and
+  [linear-steps.md](linear-steps.md) says that for a loop with `reads` the round's row is the
+  record of what was judged.
+- *3, a policy may not turn an unknown reading of the round into a purchase.* Admission refuses a
+  select step of the body that reads a key a mark of `reads` publishes (`{"source": "fact"}`)
+  through a gate whose `on_unknown` is `substitute_verdict` with `passes` true or a term whose
+  `on_unknown` is `substitute_milli` (`reason=loop_reads_substitute operation=<id> rule=<id>`, a
+  reason of `contained_task_linear_invalid`, after `loop_select_fact`; the walk over the rules is
+  the policy crate's `SelectionPolicy::unknown_fact_passed_by`). A gate that fails on unknown and
+  `drop_candidate` and `abort_evaluation` stay admitted; S1's rule stands beside it.
+- *4, the three refusals of an entry name it*: `loop_reads_duplicate`, `loop_reads_mark` and
+  `loop_reads_agreement` carry `reading_id=<id>` in place of an operation.
+- *5, one conversion.* A round's entry for a reading repeated the host's conversion of a reading
+  into a fact record. Now `ResourceReadingValue::fact_value` in the kernel, which the host already
+  depends on, gives the value and the expiry (a countdown into a completion time, the expiry, the
+  integer's range), and the host's `resource_reading_fact_record` and the round's entry both call
+  it; the round then reads that value as a policy reads a stored record of it, through
+  `SelectionFactEntry::of_value` in the policy crate, which the kernel already depends on and which
+  the snapshot of the store now calls too. No new dependency, no new seam. One difference follows: an
+  instant beyond what a policy reads as an integer is `type_mismatch` for the round as for the
+  store, where the first round said `fact_missing`.
+- *6, words*: the cost is one OCR evaluation per mark per judged frame, on the run's own thread;
+  the known limits gain a select after a spending input in the same round, which still reads the
+  round's opening readings, and an arrival on the loop page that is not the balance redrawn, which
+  an author holds off with the select's step interval (a mark asking several frames to agree cannot
+  be named in `reads`).
+- *7 and 8*: the tests below; everything else of the first round, `package` 34, a loop without
+  `reads` and a package without a loop unchanged.
+
+The first build's CI round ran the slice's gates once: four kernel tests failed, all by their
+fixture. The S2 fixture task declares reading marks, and the declaration gate refuses such a task
+without `scheduling_outcome` (`resource_declaration_invalid`, `MissingField` at
+`/scheduling_outcome`); the S2 fixtures now declare the one mapping S1's reader with a loop declares
+(`loop_a_package_with_a_loop_is_no_layer_startup_or_reader_package`), the rule unchanged.
+
+| Test (fix round 1) | What it shows |
+|---|---|
+| execution-kernel `contained_task::gate_506_loop::s2_fix1_reads_null_is_no_reads_at_admission` | `reads: null` beside a click `first` admitted by the whole admission; beside the priced select on the balance refused `loop_select_fact`, as without `reads` |
+| `…::s2_fix1_with_a_step_gap_the_rounds_row_is_the_frame_it_judged` | with a step gap the round decides on the fresh frame's 15 and its row says 15, the arrival handed off says 30; rows told after 1 and 3 inputs |
+| `…::s2_fix1_a_rule_that_passes_an_unknown_reading_is_refused` | `loop_reads_substitute` for a gate with `passes` true and for a `substitute_milli` term, each naming its rule; `passes` false admitted |
+| `…::s2_fix1_a_low_confidence_reading_is_unknown_and_on_record` | a reading below the mark's floor: `fact_low_confidence` on the row told before the round's first input, the run failing `selection_result_blocked` |
+| `…::s2_fix1_a_marks_capacity_key_is_overlaid_for_the_round` | a `current_capacity` mark's capacity key replaces the store's for the round (10 by 50), the card of 20 tapped, the row naming both keys |
+| adapted: the three S2 kernel runs | each asserts the rows told, their inputs, numbers and records; the first that each row's capture time is the frame handed off on its arrival; the run that fails has told both of its rounds |
+| adapted: `…::s2_admission_refuses_reads_by_each_rule_with_its_reason` | the three refusals of an entry name it (`reading_id`) |
+| adapted: runtime-host `…::loop_h_s2_a_round_judges_by_its_own_balance_and_the_end_publishes_the_last_reading` | through the host, the run's diagnostic holds a row per round (30, then 10) before the loop's end |
+
+Not verified by reading: the scripted provider's confidence as the row's `score_milli` (taken from
+the contract crate's own conversion in the assertion); the host's capture times (asserted present,
+not equal to a value).
+
+**Interfaces, fix round 1.** `runtime-outcomes` stays 1: a new code and a new key in the catalogue
+only, the envelope's shape unchanged. `package` stays 34. No ledger record, no setting.
+
+**At deploy, fix round 1.** Nothing to configure. On a run of a loop with `reads`, its task
+diagnostic shows a `contained_task_loop_round_read` row per judged frame before the round's input;
+compare its value with the judged frame. **Rollback** to 0.12.106 is as above; the rows already
+written stay in their runs' diagnostic streams. In the release notes' language: 带 `reads` 的循环每一轮判读完、选择之前，先在这次运行的任务诊断里写一行 `contained_task_loop_round_read`（第几轮、每个标记发布的键、读到的值和置信度或未知的原因、采帧时刻），运行后来失败这一行也留着；`reads: null` 当作没写；策略读这些键时，门写「未知算通过」或项写「未知取替代值」的，准入拒绝（`loop_reads_substitute`）。
+
+**Fix round 2** (the CI round after fix round 1: seven kernel tests of the slice, past admission for
+the first time, failed by their fixture; no code, contract or ruling changed). The kernel gate's
+scripted OCR provider answered a read without the read's execution evidence, which
+`RecognitionEvaluator::evaluate_ocr_observation` refuses, so every reading of the balance, a round's
+and the run's end's alike, was `provider_failed` and the key `fact_missing`; it now answers with that
+evidence as the kernel's reading gates' providers do (`gate_390_read1`). The older rule of a select
+step's policy (`contained_task_select_policy_mismatch`: no gate that passes on unknown over a layout
+with an identity, `ocr_integer` or consensus feature) refused the priced cards' passing gate before
+`loop_reads_substitute`; the test now asks the older rule of it, and `loop_reads_substitute` of a
+passing gate over a layout of `passed` features alone, which the older rule admits, and of the term.
+
+### 1.571 Slice #506 S5 (0.12.108): an integer reading can say "sold out here, which is 0", by a declared word or by a declared check (board #506, an approved feature; the rulings are the coordinator's of 11-29, which adopt the read-only design study's B5.3 and build its B5.4 because such screens were found, not the owner's words; coordinator work order `rd-1123/brief-506-s5.md`; on main `a14efd07`, v0.12.106, which holds §1.564 to §1.567, merged with main `907112d5`, which holds §1.568; other slices built beside it write up to §1.570, one of them takes `package` 34)
+
+[ocr-fields.md](ocr-fields.md) (the paragraph of Workflow #506 S5, the dictionary's `words`),
+[resource-readings.md](resource-readings.md) ("A check that stands for the number", the
+declaration table, "Kernel reading", the list's `list_position_unread`),
+[business-identity-consensus.md](business-identity-consensus.md) ("A check that stands for a
+number"), [task-diagnostic-stream.md](task-diagnostic-stream.md) (the target row's phase),
+[resource-verify.md](resource-verify.md) (row 35) and [component-interfaces.md](component-interfaces.md)
+(`package` row 35) are the contract.
+
+**What it is for.** After a purchase the owner wants the real numbers read back: the balance, and
+how many more of an item can be bought, sold out recorded as an explicit 0. Until now an integer
+reading of a card that shows sold out was a failed reading (`invalid_integer`): a mark published
+nothing, a list with such a column published nothing at all, a select's feature was unknown.
+
+**The four ways a screen shows sold out** (the resource side read its recorded frames of several
+shops; here in neutral words) and the form that answers each:
+
+| The screen | The form |
+|---|---|
+| a word or a short phrase where the number stands (about a dozen texts in three languages, some a "limit 0" phrase that already holds a digit) | `words` of the number's dictionary |
+| a stamp or a ribbon over the item's picture, the card otherwise unchanged | `when_seen`, a check of the card (a layout's integer) or of the page (a mark) |
+| a grey veil over the whole card, no text | `when_seen`, alike |
+| the card leaving the list, the cards after it moving up | nothing to build: a list keyed by identity has no row of it, and a pool that reads its row counts 0 (LIST-A) |
+
+**The rulings, as built.**
+- *1, words.* `IntegerDictionary` gains `words` (1 to 16 entries of exactly `text`, 1 to 64 bytes,
+  none twice, and `value`), tried first after the trim (`IntegerDictionary::word_value`) in the
+  three places that read a number: `ResourceReadingDeclaration::parse_parts`, a value-test side
+  (`read_value_operand`) and a layout's integer (`CandidateIntegerDeclaration::parse`, whose
+  `integer` gains the whole `dictionary`). The word's number is then range-checked as any reading;
+  any other text goes on as before. Refused beside `current_capacity` and `clock_hms`, and a word's
+  number outside the range (`IntegerDictionary::refused_beside`, the one rule every reader calls).
+- *2, a check that stands for a number.* A mark's `when_seen` names targets of its page (the
+  declaration of its page names them, so they are judged on the very frame the mark reads); a
+  layout integer's `when_seen` names `passed` features of the same layout declared before it. One to
+  four entries, judged in their order before the text: the first that passes is the reading's
+  number at the check's confidence, the text not read. On the reading thread the checks are
+  evaluated on the handed-off frame (and on each frame of an agreement) before the mark's OCR, in
+  `read_mark`; `judge_mark` gives the entry's number (`seen_value`, range-checked) or judges the
+  text as before. On a card, `seen_integer` reads the check features the card already carries.
+- *Why an unresolved check reads the text.* A check that cannot be evaluated gives no evidence that
+  the number is gone; giving 0 would make weak evidence a number a purchase decision may read. So
+  it counts as not seen and the text decides: a readable number is still read, and a number
+  hidden under a stamp nobody saw fails as without the member. A failed check never fails the run.
+- *3, evidence.* A word: the read text stays the evidence (the OCR row's `raw_text`, the feature's
+  `ocr` input), as the dictionary's substitutions are shown. A check of a mark: a task diagnostic
+  target row of the phase `post_admission` on the frame, naming the check's id and verdict
+  (`ContainedTaskRuntime::record_reading_check`, written by the host's
+  `diagnostic_reading_check`), and no OCR row of the mark's target on that frame. A check of a card:
+  the integer's one evidence sample takes the check's own value as its `scalar` input. No record,
+  member of a record or code is added; the target row's phase is a new value of an existing string
+  member, as §1.254 AC4-7 added `expect_after`.
+- *4, validation.* Declaration gate (`ResourceReadingDeclaration::refused_member`, shape by
+  `when_seen_shape_refusal` and `integer_dictionary_refusal`): a number outside the range, a text
+  twice, either form beside `current_capacity` or `clock_hms` (a mark's checks on a completion time
+  too), other than 1 to 4 checks, an unknown or missing member, each `InvalidValue` (or the shape's
+  reason) at its member. Admission: a check no declaration of the mark's page names
+  (`seen_target_not_of_page`) and one that is no template, OCR or NN target, the kinds whose
+  evaluation gives a confidence (`seen_target_no_confidence`), each a detail of the existing
+  `contained_task_resource_reading_invalid` at `…/when_seen/<k>/target_id`. A layout: a check that
+  is no `passed` feature declared before the integer (`CandidateLayout::misplaced_seen_feature`)
+  at `…/integer/when_seen/<k>/feature`, the bounds in `CandidateIntegerDeclaration::validate`.
+- *5, `package` 35* (row 35 of both tables; `STAND_IN_REVISION`): `words` under `dictionary`,
+  `dictionary` under `integer`, `when_seen` under `resource_readings` and under `integer`, in a pack
+  of either mode; this build declares [3, 35].
+- *6, unchanged.* A package with none of the members: its marks read through the same calls (no
+  check evaluated, the OCR evaluated and recorded as before), its value tests, features, lists and
+  selects byte for byte, its revision as before.
+
+**Decided here** (each the smallest form the rulings leave open). The check a card's integer names
+is declared before it: a card's features are judged in their declared order (stop question 1: the
+other feature's result is there for the same card, when it comes first). A mark's check is a
+template, OCR or NN target, because a published reading carries a confidence; a card's check may
+be any `passed` feature (a feature's confidence may be none). The mark's `minimum_confidence_milli`
+is its text's floor; a check passes by its own threshold. The checks of a mark are evaluated on the
+reading thread, not taken from the page gate's evaluation: a linear frame keeps no page evaluation
+(stop question 2: packages without the member evaluate and record exactly what they did).
+
+**Stop questions, answered by reading.** (1) Features are judged per card in declaration order
+(`project_reading`); an earlier feature's value is in the card's map. (2) A mark's checks go to the
+same reading job as its target, only for a mark that declares them. (3) The dictionary's place is
+shared only by marks, value-test sides and (now) features: an operation's `0.8` field, a field list
+and an adjustment's amount use no `IntegerDictionary`. (4) A Runtime declaring [3, 35] admits every
+pack of 33 or less; an installer of 0.12.106 refuses only a bundle declaring 35 (rows 29 to 33's
+precedent), and nothing checks the Runtime's own `package` maximum against an installer.
+
+**Tests** (exec gate map rows "#506 S5"; no clock read in a gate file). None was run here; each was
+read against its path.
+
+| Test | What it shows |
+|---|---|
+| recognition-pack `candidate_layout::gate_506_s5::s5_r1_a_declared_word_reads_its_number_on_an_integer_feature_and_an_undeclared_one_does_not` | a card showing the word reads 0 at the text's confidence, the text its evidence's input; 7 reads 7; another word `out_of_domain` |
+| `…::s5_r2_a_declared_word_reads_its_number_on_a_value_test_side` | the word reads 0 and the side compares; another word leaves the side `invalid` |
+| `…::s5_r3_a_card_whose_check_passed_reads_the_declared_number_at_the_checks_confidence` | the stamped card reads 0 at the stamp's confidence, its count never read, its evidence the check's value; a card whose stamp is off reads its count; a card with no stamp check reads its count |
+| `…::s5_r4_the_entries_are_judged_in_their_order` | two checks that pass: the first entry's number, either order |
+| `…::s5_r5_validation_refuses_each_rule_at_its_member` | eleven layout refusals and two value-test refusals, each at its member |
+| execution-kernel `contained_task::readings::gate_506_s5::s5_k1_a_declared_word_reads_its_number_on_a_mark_and_an_undeclared_word_stays_invalid` | a mark's word reads 0, a number reads, another word `invalid_integer`; no check evaluated |
+| `…::s5_k2_a_check_that_passed_stands_for_the_number_and_one_that_failed_leaves_the_text` | a passed check gives 0 at 875 (under the mark's 900), the text unread even when readable; a check off or failing leaves the text: 12 read, an unreadable count `invalid_integer` |
+| `…::s5_k3_the_checks_are_judged_in_their_order` | the first that passes stands and the next is not evaluated; a first that does not pass leaves the next |
+| `…::s5_k4_a_run_records_the_check_and_gives_its_number_as_any_reading` | a run records the check, no OCR of the count, and the reading 0 of the key; without the member the count's evaluation alone and its reading |
+| `…::s5_k5_admission_and_the_declaration_gate_refuse_each_rule_at_its_member` | a check of the page admitted; `seen_target_not_of_page` and `seen_target_no_confidence` at the entry's target; nine gate refusals at their member |
+| `…::s5_k6_a_list_column_of_sold_out_cards_holds_their_zero` | the stamped card and the word's card are rows with 0 beside a row with 5, at 875; without the members both counts unknown |
+| `…::s5_k7_a_selects_policy_reads_the_zero_as_a_number` | the policy's gate refuses the two 0 cards and selects the third; without the members it aborts on the unknown counts |
+| actinglab `tests::gate_506_s5::s5_a_member_that_stands_for_a_number_needs_revision_35_and_nothing_else_does` | each member needs 35 in either mode; a dictionary without words keeps 6, a task without any 3 |
+
+Adapted, the requirement raising `package` to [3, 35]: actinglab's `gate_455_rr1`, `gate_455_tk1`
+and `gate_477_cv1`, lab's `gate_463_sel2l_rows`, lab-rescue's `gate_463_v1`, recognition-pack's
+`gate_463_sel2l`, the kernel's `gate_463_kp1` and actinglab-architecture's `component_interfaces`;
+the literal of `ResourceReadingDeclaration` in runtime-host's `gate_384_d2s3` names no checks. Until
+the slice that takes 34 is stacked, nothing of this slice's pins asks for row 34: the range's pins
+and the tables say 35 and the revision table holds no row 34.
+
+**At deploy.** Nothing to configure. A pack that writes either form needs this build: its bundle
+declares `package` 35, which an installer of an earlier range refuses at its edge. On production a
+reading given by a check is read on the task diagnostic: the check's target row of the phase
+`post_admission` on the reading's frame, and the published integer under the mark's key.
+
+**Rollback** (to 0.12.106). Nothing stored changes shape: a word's or a check's number is an
+ordinary integer fact; a check's row is a target row whose phase an earlier build reads as any
+string. A pack that writes either form is refused by the earlier build's declaration gate at every
+run (`UnknownField` at `…/dictionary/words` and `/resource_readings/<i>/when_seen`, `InvalidType`
+at a layout whose `integer` writes them): take such packs out of the root first. In the release
+notes' language: 整数读数可以用两种写法表示「售罄即 0」：数的字典里声明的词（`words`），或声明的检查（读数标记的 `when_seen` 指页上的目标，候选布局整数特征的 `when_seen` 指同一卡片上先声明的 `passed` 特征）；检查判不了时当作没看见、照旧读文字；`package` 升到 35。
+
+**Known limits.** A word is compared byte for byte with the trimmed text: a misread word is not a
+word (the confusions apply after it, not to it). A mark's check must be one its page names, so a
+stamp seen only on another page is no check of that mark. A card's check is judged on the card's
+own features: a check of the whole page is no check of a card. A check of a mark costs one
+evaluation of its target on each frame the mark reads, on the reading thread; the page gate's
+evaluation of the same frame is not reused.
+
+**Fix round 1** (the coordinator's rulings of 11-29 on the slice's one independent review;
+coordinator work order `rd-1123/brief-506-s5-fix1.md`). No code, record, setting or interface
+revision is added; `package` stays 35.
+- *1, a check that carries no score may stand on a card (kept, and written).* Real screens show
+  sold out as a grey veil with no text, which only a colour check sees; refusing it would leave
+  such a shop's list unpublished for ever. The rule of both forms, now in
+  business-identity-consensus.md and resource-readings.md: a check counts as seen by its own pass
+  rule; the reading it gives carries the check's score where the check has one and none where it
+  has none; a page's reading mark, whose value is published as a fact and must carry a score,
+  refuses a check that has none (`seen_target_no_confidence`, as the first build did), and that
+  difference is deliberate. The code already did exactly this (`seen_integer` keeps the check's
+  confidence, none included; `judge_mark` gives `confidence_missing` for none, which admission
+  makes unreachable): nothing changed. A list's row takes the lowest confidence of the features
+  that carry one, and its key identity always carries one, so a card a colour check read is a row.
+- *2, a card's evidence naming the feature that gave its integer: not built, left open.* The
+  evidence travels in records of the ledger (the evaluated and the confirming projections of a
+  select, `task.selection_evaluated`), and its `scalar` input denies unknown members; a member that
+  names the feature is a member added to a record, which the `ledger` table's rule (revision 5's
+  row) makes a new `ledger` revision, one way, that the console must read. This round moves no
+  `ledger` revision. Until then the evidence's input is the check's own value, and the check is
+  the first entry of `when_seen` the card carries as true.
+- *3, a constant reading is refused.* On a mark, at admission (`seen_target_refusal`, where the
+  page set is held: the stop question is answered, the page's declaration being the
+  `PageDetector`'s that already judged a check's page), in this order, each a detail word of
+  `contained_task_resource_reading_invalid` at `…/when_seen/<k>/target_id`: a target an earlier
+  entry names (`seen_target_repeated`); the mark's own target (`seen_target_mark_target`); not of
+  the page (`seen_target_not_of_page`); required by every declaration of the page, in `required`
+  or alone in an `any_of` group, so it passes on every frame of the page and the text would never
+  be read (`seen_target_required`); forbidden by each, so it never passes
+  (`seen_target_forbidden`); no confidence (`seen_target_no_confidence`). On a card
+  (`CandidateLayout::misplaced_seen_feature`, which now gives why): a feature an earlier entry
+  names, and a check that reads the integer's own target at the same place (the same `target` at
+  the same `offset`, or one target a slot maps to both), each `InvalidValue` at
+  `…/integer/when_seen/<k>/feature` with its own message; a card carries no page declaration, so
+  required and forbidden do not apply there.
+- *4, words that cannot be right.* `IntegerDictionary::refused_member` refuses a text with a blank
+  at either end (the trim removes it before a text is compared); `refused_beside` refuses a text
+  the reading already reads as a number without its words (the dictionary's `apply`, then the
+  format's parser, the range aside), whose read number the word would replace, judged before the
+  word's number; both at `…/words/<j>/text`. Decided here: a value-test side whose `trim` is
+  `whitespace_all_v1` also refuses a word with a blank anywhere in it, for the same reason under
+  that trim.
+- *5, the range before what reads it.* The declaration gate of a mark ran
+  `ResourceReadingDeclaration::refused_member` before `validate`, so a reversed range with a word
+  or a check was refused at the word or the entry; now `validate` runs first, its range rule before
+  `refused_member`, and the member's pointer is given only where `validate` refused for it. A
+  value-test side and a layout's integer already judged the range first.
+- *6, a card's check whose evaluation fails (accepted as built).* The first work order's letter
+  says a check that cannot be judged counts as not seen. On a card it fails the projection, as
+  every feature's evaluation error does, and this round keeps that: the step that needed the card
+  (a list, a select) fails visibly and nothing is published, decided or bought on it, where taking
+  the check as not seen would let the card's text decide while a check the layout declared gave
+  no verdict (a stale number left readable under a veil the check could not judge would read as
+  stock). That is the safe direction. On a page's mark an erroring check counts as not seen and
+  the text is read, as built: a mark publishes an integer fact only, which expires.
+- *7, the contracts' words.* resource-readings.md's list of the admission's detail words names
+  the six of a check; selection-graph.md's table of a layout's rules gains the row of an
+  integer's `dictionary` and `when_seen`; business-identity-consensus.md and ocr-fields.md say
+  where each refusal points: the recognition pack's reader at the member, the containment crate's
+  declaration gate, which reads a layout whole, at the layout (`InvalidType` for a wrong shape,
+  `InvalidValue` for the integer's rules), but an entry's check at its member.
+
+**Tests of fix round 1** (exec gate map, the row "#506 S5"; none was run here).
+
+| Test | What it shows |
+|---|---|
+| recognition-pack `candidate_layout::gate_506_s5::s5_r6_words_that_cannot_be_right_are_refused_and_a_reversed_range_first` | on a layout's integer a word the format reads as a number and a word with a blank at either end are refused, and a reversed range with a check is refused as a range; on a value-test side a word read as a number, a trailing blank, a blank inside under `whitespace_all_v1` at the word's text, and a reversed range with a word at `…/value/min` |
+| `…::s5_r7_a_card_whose_colour_check_passed_reads_the_declared_number_with_no_confidence` | a colour check that passed gives the integer 0 with no confidence and the count is not read; the evidence's input is the check's value with no confidence; a card without the check reads its count |
+| `…::s5_r8_a_layout_refuses_a_check_named_twice_and_one_that_reads_the_integers_own_target` | an entry naming a check named before, and one whose check a slot maps to the integer's own target, each refused at the entry's feature with its message |
+| execution-kernel `contained_task::readings::gate_506_s5::s5_k8_admission_refuses_a_constant_reading_each_with_its_reason` | a check named twice, the mark's own target, the page's required target and its forbidden target: `seen_target_repeated`, `seen_target_mark_target`, `seen_target_required`, `seen_target_forbidden` at `…/when_seen/1/target_id` |
+| `…::s5_k9_the_gate_refuses_words_that_cannot_be_right_and_a_reversed_range_at_the_range` | through the declaration gate: a word `12`, a word the confusions make `10`, a leading and a trailing blank at the word's text; a reversed range with a word and a check at `…/value/min` |
+| runtime-host `tests::gate_506_s5::s5_h_a_run_writes_the_marks_check_as_a_post_admission_target_row` | a run whose terminal page shows the check publishes 0 under the mark's key where the count reads `##`, and its diagnostic holds the check's target row of the phase `post_admission` that passed (the host's `diagnostic_reading_check`, which no test reached) |
+
+Adapted: the kernel gate's page definitions forbid `home`'s colour on `terminal`, where it never
+shows (no detection changes; the tests before read the same frames); the messages of a word's
+refusal on a layout's integer and on a value-test side name the new rules, and the first build's
+assertions read parts the new messages keep.
+
+**Stacked with §1.570** (the coordinator, when the two slices of the release were joined; they
+were built beside each other and neither saw the other). Both were built for 0.12.107, which went
+out without them, and ship in 0.12.108: the coordinator moved every label of the two before the
+merge. `package` 35 follows 34: the revision
+table holds both slices' rows, and every pin of the shipped range reads [3, 35]. One known limit
+comes of the join and is written in [linear-steps.md](linear-steps.md), "What a round reads": a
+loop's round judges a mark of `reads` by its text with its dictionary's words, as the run's end
+does, but a check the mark declares to stand for its number (`when_seen`) is judged only by the
+run's end, not in a round; a round in which the check would have given the number finds the key
+unknown and the run fails before that round's input. Such a mark is not to be named in `reads`
+until a later slice has a round judge it through the same path as the run's end; admission does
+not refuse it yet.
+
 ### 1.573 Slice #503 MEM-3 (0.12.108): the recovery ladder's emulator-restart rung asks the start gate before its Start; held, it leaves the emulator stopped for the gated wake, or is skipped before its Stop where no wake could bring the instance back (board #503; the rulings are the coordinator's of 11-29, from a read-only study of the rung and the gate and their ruling on this slice's stop report, not the owner's words; coordinator work order `rd-1123/brief-503-mem3.md` after the study `rd-1123/study-mem3-ladder-gate-1129.md`; on main `907112d5`, v0.12.106 and §1.568; slices built beside it write §1.569 to §1.572)
 
 [emulator-control.md](emulator-control.md) ("Rungs", its paragraph "The start gate"; "Drills";

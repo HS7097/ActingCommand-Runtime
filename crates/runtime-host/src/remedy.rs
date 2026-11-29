@@ -13,7 +13,9 @@
 //!   without a package location. Workflow #463 V2: the same scan keeps the bound packages'
 //!   variables, with each game's root check run once per table (`VariableTable`), which a
 //!   dispatch reads without a composed standard pack (fix round 1: with one, it reads the
-//!   scheduler workbench's table, judged over each whole game root).
+//!   scheduler workbench's table, judged over each whole game root). #503 PLACE-R (register
+//!   §1.569): it is built again at the next evaluation after a check of the scheduler workbench
+//!   that found the files of a game in use's packages changed, the catalogue activated or not.
 //! - **The state** (§7.8): the outcome key each settled run of a task that declares a remedy
 //!   ended on (read from its terminal's `scheduling_disposition` whether or not the catalog
 //!   references it), the `signal:remedy:` planning signals already recorded and the stops no
@@ -134,6 +136,12 @@ pub(crate) struct BuiltTable {
     /// dispatch reads without a composed standard pack only; with one, the scheduler workbench's
     /// table, judged over each whole game root, is read instead.
     variables: VariableTable,
+    /// #503 PLACE-R (register §1.569): the scheduler workbench's check found the files of a game
+    /// in use's packages changed since this table was built
+    /// (`RemedyState::note_package_files_changed`), the catalogue activated or not: the next
+    /// evaluation builds the table again, and until then no reader takes it for the one the next
+    /// evaluation keeps. Memory only.
+    files_changed: bool,
 }
 
 impl BuiltTable {
@@ -209,6 +217,13 @@ impl BuiltTable {
     /// as the next evaluation's own check of the table does ([`RemedyState::table_due`]).
     pub(crate) fn manifest_digest(&self) -> Option<&str> {
         self.manifest_digest.as_deref()
+    }
+
+    /// #503 PLACE-R (register §1.569): whether the workbench's check found the packages' files
+    /// changed since this table was built, so the next evaluation builds it again
+    /// ([`RemedyState::table_due`]) and the goal page does not take it for the table in force.
+    pub(crate) fn files_changed(&self) -> bool {
+        self.files_changed
     }
 
     /// UPD-1: the catalog tasks whose bound package declares `store_update`; position 4a lets
@@ -379,6 +394,7 @@ pub(crate) fn build_table(
         catalog_hash: catalog.catalog_hash().to_owned(),
         built_at_unix_ms,
         variables,
+        files_changed: false,
     }
 }
 
@@ -880,9 +896,11 @@ impl RemedyState {
     /// is none or it is another catalog's (the start, an activation), or, Workflow #442 REM-1, it
     /// was built from another procedure manifest than the one in place, whose digest is
     /// `manifest_digest` (`None`: no manifest), so a manifest put in place after the table was
-    /// built is read at once; or, while a round is open or a stop is recorded, at most once per
-    /// `interval_ms` (a package fixed in place is seen without a restart, as the suspension lift
-    /// checks see it).
+    /// built is read at once; #503 PLACE-R (register §1.569): or the scheduler workbench's check
+    /// found the packages' files changed since it was built ([`Self::note_package_files_changed`]),
+    /// so a placement that changes a package and not the catalogue is read at once; or, while a
+    /// round is open or a stop is recorded, at most once per `interval_ms` (a package fixed in place
+    /// is seen without a restart, as the suspension lift checks see it).
     pub(crate) fn table_due(
         &self,
         catalog_hash: &str,
@@ -895,12 +913,23 @@ impl RemedyState {
             None => true,
             Some(table) if table.catalog_hash != catalog_hash => true,
             Some(table) if table.manifest_digest.as_deref() != manifest_digest => true,
+            Some(table) if table.files_changed => true,
             Some(table) => {
                 // UPD-1 (design §4.2): an instance that waits for its client update rebuilds the
                 // table at the same interval, so a store update package placed in place counts.
                 (self.active || !self.stops.is_empty() || update_pending)
                     && now_unix_ms.saturating_sub(table.built_at_unix_ms) >= interval_ms
             }
+        }
+    }
+
+    /// #503 PLACE-R (register §1.569): the scheduler workbench's check found the files of a game in
+    /// use's packages changed. The table in effect stays the one the runs in flight were admitted
+    /// with, and their settlements read it, until the next evaluation builds it again
+    /// ([`Self::table_due`]); nothing is read here. Without a table there is nothing to mark.
+    pub(crate) fn note_package_files_changed(&mut self) {
+        if let Some(table) = &mut self.table {
+            table.files_changed = true;
         }
     }
 

@@ -170,8 +170,11 @@ const INPUT_RECHECK_OPTIONAL: &[(&str, &[&str], &[&str])] =
     &[("still_frames", &["max_distance_milli"], &["region"])];
 /// Workflow #390 EXEC-1: an operation's `when` names its target under exactly one of these.
 const WHEN_MEMBERS: &[&str] = &["present", "absent"];
-/// Workflow #506 S1: the members of a task's `loop`.
-const LOOP_MEMBERS: &[&str] = &["first", "last", "rounds", "round_ms", "continue"];
+/// Workflow #506 S1: the members of a task's `loop`; Workflow #506 S2 (package revision 34) adds
+/// `reads`.
+const LOOP_MEMBERS: &[&str] = &["first", "last", "rounds", "round_ms", "continue", "reads"];
+/// Workflow #506 S2: how many reading marks a loop's `reads` names, at most (and at least one).
+const MAX_LOOP_READS: usize = 16;
 /// Workflow #390 EXEC-1: the one value of an operation's `on_guard_refused`.
 const GUARD_REFUSAL_NEXT_CANDIDATE: &str = "next_candidate";
 /// Workflow #407 LOAD-2: the value of `expect_after.loading` that takes no loading page.
@@ -1213,7 +1216,10 @@ impl Declaration<'_> {
     /// (a whole number from 1) and the optional `continue`, of the form of an operation's `when`
     /// ([`Self::when`]); `UnknownField`, `MissingField` and `InvalidType` at their members, a
     /// number out of its range `InvalidValue` at it. Runtime admission holds the mode, the ids, the
-    /// pages, the steps and the bounds.
+    /// pages, the steps and the bounds. Workflow #506 S2: and the optional `reads`, an array of 1
+    /// to [`MAX_LOOP_READS`] strings, the ids of reading marks (`InvalidType` at an entry that is no
+    /// string or at a member that is no array, `InvalidValue` at an array of no entry or of more);
+    /// runtime admission holds that each names a reading mark of the loop page, once.
     fn task_loop(&self, value: &Value, pointer: &str) -> CliOutcome<()> {
         if self.schema_before(TaskSchema::V0_9) {
             return Err(self.error(pointer, ResourceDeclarationReason::UnconsumedField));
@@ -1251,6 +1257,13 @@ impl Declaration<'_> {
         }
         if let Some(condition) = object.get("continue").filter(|value| !value.is_null()) {
             self.when(condition, &child(pointer, "continue"))?;
+        }
+        if let Some(reads) = object.get("reads").filter(|value| !value.is_null()) {
+            let reads_pointer = child(pointer, "reads");
+            self.strings(reads, &reads_pointer)?;
+            if !(1..=MAX_LOOP_READS).contains(&self.array(reads, &reads_pointer)?.len()) {
+                return Err(invalid(&reads_pointer));
+            }
         }
         Ok(())
     }
@@ -3319,6 +3332,18 @@ impl Declaration<'_> {
                     })?;
                 }
             }
+            // Workflow #506 S5: each check an integer's `when_seen` names is a `passed` feature of
+            // the same layout declared before the integer, (fix round 1) named once and not one
+            // that reads the integer's own target, refused at the entry's `feature` with why.
+            if let Some((feature_index, entry, why)) = typed.misplaced_seen_feature() {
+                return Err(self.refuse(
+                    &format!(
+                        "{features_pointer}/{feature_index}/integer/when_seen/{entry}/feature"
+                    ),
+                    ResourceDeclarationReason::InvalidValue,
+                    why,
+                ));
+            }
         }
         Ok(())
     }
@@ -4823,7 +4848,8 @@ impl Declaration<'_> {
             "valid_for_ms",
         ];
         // Workflow #390 READ-1: the optional second reading key of a `current_capacity` mark.
-        // Workflow #411 B1: the optional agreement of a mark.
+        // Workflow #411 B1: the optional agreement of a mark. Workflow #506 S5: the checks that
+        // stand for its number.
         let members = [
             "id",
             "fact_key",
@@ -4835,6 +4861,7 @@ impl Declaration<'_> {
             "minimum_confidence_milli",
             "valid_for_ms",
             "agreement",
+            "when_seen",
         ];
         let mut ids = BTreeSet::new();
         let mut fact_keys = BTreeSet::new();
@@ -4936,6 +4963,16 @@ impl Declaration<'_> {
                     self.error(&format!("{}{member}", child(&pointer, "agreement")), reason)
                 );
             }
+            // Workflow #506 S5: the shape of the checks that stand for the mark's number, refused
+            // at the member it names (`when_seen_shape_refusal`); their bounds and values below.
+            if let Some(seen) = object.get("when_seen")
+                && let Some((member, reason)) =
+                    actingcommand_contract::when_seen_shape_refusal(seen, "target_id")
+            {
+                return Err(
+                    self.error(&format!("{}{member}", child(&pointer, "when_seen")), reason)
+                );
+            }
             for field in ["minimum_confidence_milli", "valid_for_ms"] {
                 self.unsigned(&object[field], &child(&pointer, field))?;
             }
@@ -4952,6 +4989,18 @@ impl Declaration<'_> {
                 serde_json::from_value(reading.clone())
                     .map_err(|_| self.error(&pointer, ResourceDeclarationReason::InvalidValue))?;
             if let Err(reason) = declaration.validate() {
+                // Workflow #506 S5: a word or a check that stands for the mark's number, refused
+                // by the mark's own rules (`ResourceReadingDeclaration::refused_member`, which
+                // `validate` runs last, after the range: fix round 1), at the member they name. A
+                // mark that declares neither has none; every rule before it names its field below.
+                if let Some(member) = declaration.refused_member()
+                    && reason == SharedCode::ResourceDeclarationInvalid.code()
+                {
+                    return Err(self.error(
+                        &format!("{pointer}{member}"),
+                        ResourceDeclarationReason::InvalidValue,
+                    ));
+                }
                 let refused = TaskflowCode::ALL
                     .iter()
                     .copied()

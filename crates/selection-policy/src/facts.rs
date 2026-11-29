@@ -360,31 +360,53 @@ fn entry_for(record: &FactRecord, declared_list: bool) -> SelectionFactEntry {
             Err(reason) => SelectionFactEntry::Unusable { reason },
         };
     }
-    let scalar = match value {
-        FactValue::Boolean(value) => ScalarValue::Boolean(*value),
-        FactValue::Integer(value) => ScalarValue::Integer(*value),
-        FactValue::String(value) => ScalarValue::String(value.clone()),
-        FactValue::TimestampMs(value) | FactValue::DurationMs(value) => {
-            match i64::try_from(*value) {
-                Ok(value) => ScalarValue::Integer(value),
-                Err(_) => {
-                    return SelectionFactEntry::Unusable {
-                        reason: UnknownReason::TypeMismatch,
-                    };
+    SelectionFactEntry::of_value(
+        value,
+        record.observed_at_unix_ms,
+        record.expires_at_unix_ms,
+        record.confidence_milli,
+    )
+}
+
+impl SelectionFactEntry {
+    /// The entry an inline `value` observed at `published_at_unix_ms` gives a policy: a scalar as
+    /// it is, timestamps and durations as integer milliseconds (one beyond `i64` unusable as
+    /// `type_mismatch`), a record list unusable as `fact_not_scalar` (a declared list's rows are
+    /// read by the snapshot itself). Workflow #506 S2, fix round 1 (the coordinator's ruling 5):
+    /// one reading of a fact's value, which a snapshot of the store and a loop round's reading of
+    /// the same value both take.
+    pub fn of_value(
+        value: &FactValue,
+        published_at_unix_ms: u64,
+        expires_at_unix_ms: Option<u64>,
+        confidence_milli: u16,
+    ) -> Self {
+        let scalar = match value {
+            FactValue::Boolean(value) => ScalarValue::Boolean(*value),
+            FactValue::Integer(value) => ScalarValue::Integer(*value),
+            FactValue::String(value) => ScalarValue::String(value.clone()),
+            FactValue::TimestampMs(value) | FactValue::DurationMs(value) => {
+                match i64::try_from(*value) {
+                    Ok(value) => ScalarValue::Integer(value),
+                    Err(_) => {
+                        return Self::Unusable {
+                            reason: UnknownReason::TypeMismatch,
+                        };
+                    }
                 }
             }
+            FactValue::RecordList(_) => {
+                return Self::Unusable {
+                    reason: UnknownReason::FactNotScalar,
+                };
+            }
+        };
+        Self::Published {
+            value: scalar,
+            published_at_unix_ms,
+            expires_at_unix_ms,
+            confidence_milli,
         }
-        FactValue::RecordList(_) => {
-            return SelectionFactEntry::Unusable {
-                reason: UnknownReason::FactNotScalar,
-            };
-        }
-    };
-    SelectionFactEntry::Published {
-        value: scalar,
-        published_at_unix_ms: record.observed_at_unix_ms,
-        expires_at_unix_ms: record.expires_at_unix_ms,
-        confidence_milli: record.confidence_milli,
     }
 }
 

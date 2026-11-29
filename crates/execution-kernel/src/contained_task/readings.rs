@@ -15,13 +15,55 @@
 use super::*;
 use actingcommand_contract::{IntegerAgreement, ocr_confidence_milli};
 use actingcommand_recognition_pack::{
-    OcrObservationEvaluation, RecognitionPackResult, RememberedOcrObservations, k_of_n_value,
+    OcrObservationEvaluation, RecognitionPackResult, RememberedOcrObservations, SceneEvaluation,
+    check_confidence_milli, k_of_n_value,
 };
 use std::sync::mpsc;
 use std::time::UNIX_EPOCH;
 
 /// The recognition results of one handed-off frame, one per mark in mark order.
-type MarkResults = Vec<RecognitionPackResult<OcrObservationEvaluation>>;
+type MarkResults = Vec<MarkRead>;
+
+/// Workflow #506 S5 (`contracts/resource-readings.md`, "A check that stands for the number"): what
+/// recognition gave one mark on one frame: the checks of its `when_seen` it evaluated, in their
+/// order, each with its target and its result; the entry that passed, when one did, with the
+/// confidence its evaluation gives; and its text's OCR evaluation, read only when no check passed.
+/// A mark without `when_seen`, and an adjustment's amount, evaluate no check and read their text.
+struct MarkRead {
+    checks: Vec<(String, RecognitionPackResult<TargetEvaluation>)>,
+    held: Option<(usize, Option<u16>)>,
+    text: Option<RecognitionPackResult<OcrObservationEvaluation>>,
+}
+
+/// Workflow #506 S5: the work of one mark on one frame: its text's OCR target, and the checks of
+/// its `when_seen`, in their order.
+struct JobMark {
+    target: String,
+    seen: Vec<String>,
+}
+
+impl JobMark {
+    /// The work of `declaration`: its target and its checks.
+    fn of(declaration: &ResourceReadingDeclaration) -> Self {
+        Self {
+            target: declaration.target_id.clone(),
+            seen: declaration
+                .when_seen
+                .iter()
+                .flatten()
+                .map(|seen| seen.target_id.clone())
+                .collect(),
+        }
+    }
+
+    /// The work of an adjustment's amount, which reads its text alone.
+    fn text(target: &str) -> Self {
+        Self {
+            target: target.to_owned(),
+            seen: Vec::new(),
+        }
+    }
+}
 
 actingcommand_contract::outcome_vocabulary! {
     /// Why one reading mark gave no reading on a frame handed to recognition (the vocabulary
@@ -211,6 +253,55 @@ pub fn judge_resource_reading(
     Ok(readings)
 }
 
+/// Workflow #506 S5 (`contracts/resource-readings.md`, "A check that stands for the number"): one
+/// mark's judgement on one frame. Where a check of its `when_seen` passed, the reading is that
+/// entry's number, checked against the range as every reading is (`out_of_range`), at the
+/// confidence the check's evaluation gives (`confidence_missing` when it gives none); the text was
+/// not read. Where none passed, the text as [`judge_resource_reading`] judges it.
+fn judge_mark(
+    declaration: &ResourceReadingDeclaration,
+    read: &MarkRead,
+) -> Result<Vec<ResourceReadingValue>, ResourceReadingProblem> {
+    if let Some((entry, confidence)) = read.held {
+        let value = declaration
+            .seen_value(entry)
+            .map_err(ResourceReadingProblem::of_parse)?;
+        let confidence_milli = confidence.ok_or(ResourceReadingProblem::ConfidenceMissing)?;
+        return Ok(vec![ResourceReadingValue {
+            declaration: declaration.clone(),
+            fact_key: declaration.fact_key.clone(),
+            value,
+            confidence_milli,
+        }]);
+    }
+    match &read.text {
+        Some(result) => judge_resource_reading(declaration, result),
+        None => Err(ResourceReadingProblem::ProviderFailed),
+    }
+}
+
+/// Workflow #506 S5: records what recognition gave one mark on the frame captured at
+/// `captured_at`: each check it evaluated, in its order, then its text's evaluation when it read
+/// its text. A mark without `when_seen` records its text's evaluation alone, as before.
+fn record_mark<R: ContainedTaskRuntime>(
+    runtime: &mut R,
+    captured_at: SystemTime,
+    declaration: &ResourceReadingDeclaration,
+    read: &MarkRead,
+) -> Result<(), ContainedTaskRunError<R::Error>> {
+    for (target_id, check) in &read.checks {
+        runtime
+            .record_reading_check(captured_at, target_id, check)
+            .map_err(ContainedTaskRunError::Boundary)?;
+    }
+    if let Some(text) = &read.text {
+        runtime
+            .record_reading_evaluation(captured_at, &declaration.target_id, text)
+            .map_err(ContainedTaskRunError::Boundary)?;
+    }
+    Ok(())
+}
+
 /// One frame's judgement of a mark with an agreement: the frame's device capture time and what
 /// the mark read on it.
 type AgreementJudgement = (
@@ -317,7 +408,7 @@ fn agreement_frame_judgement(
             .position(|candidate| *candidate == mark)
             .and_then(|position| results.get(position))
         {
-            Some(result) => judge_resource_reading(declaration, result),
+            Some(read) => judge_mark(declaration, read),
             None => Err(ResourceReadingProblem::ProviderFailed),
         },
         Err(mpsc::RecvTimeoutError::Timeout) => Err(ResourceReadingProblem::JoinTimeout),
@@ -486,7 +577,8 @@ impl<'a> ReadingRelay<'a> {
     /// still read. Workflow #396 REC-6: a mark's target that the page gate observed on this
     /// frame (`remembered`) takes that observation instead of calling the provider again.
     /// Workflow #411 B1: each frame of `agreement_frames` (captured after `scene`, in order) goes
-    /// to recognition for the marks whose agreement reads it.
+    /// to recognition for the marks whose agreement reads it. Workflow #506 S5: on each frame a
+    /// mark's checks go with its target.
     fn hand_off(
         &mut self,
         evaluator: &RecognitionEvaluator,
@@ -496,11 +588,8 @@ impl<'a> ReadingRelay<'a> {
         remembered: RememberedOcrObservations,
         agreement_frames: Vec<(SystemTime, Scene)>,
     ) -> Result<(), ContainedTaskError> {
-        let targets = declarations
-            .iter()
-            .map(|declaration| declaration.target_id.clone())
-            .collect::<Vec<_>>();
-        let results = self.recognize(evaluator, scene, targets, remembered)?;
+        let jobs = declarations.iter().map(JobMark::of).collect::<Vec<_>>();
+        let results = self.recognize(evaluator, scene, jobs, remembered)?;
         let mut later = Vec::with_capacity(agreement_frames.len());
         for (index, (frame_captured_at, frame_scene)) in agreement_frames.into_iter().enumerate() {
             let marks = declarations
@@ -513,14 +602,14 @@ impl<'a> ReadingRelay<'a> {
                 })
                 .map(|(mark, _)| mark)
                 .collect::<Vec<_>>();
-            let targets = marks
+            let jobs = marks
                 .iter()
-                .map(|mark| declarations[*mark].target_id.clone())
+                .map(|mark| JobMark::of(&declarations[*mark]))
                 .collect();
             let results = self.recognize(
                 evaluator,
                 &frame_scene,
-                targets,
+                jobs,
                 RememberedOcrObservations::default(),
             )?;
             later.push(AgreementFrame {
@@ -538,13 +627,13 @@ impl<'a> ReadingRelay<'a> {
         Ok(())
     }
 
-    /// Evaluates `targets` on `scene` on a thread of its own and returns the channel its answer
-    /// arrives on; when no thread can be started, it evaluates them here.
+    /// Evaluates the work of `marks` on `scene` on a thread of its own and returns the channel its
+    /// answer arrives on; when no thread can be started, it evaluates them here.
     fn recognize(
         &mut self,
         evaluator: &RecognitionEvaluator,
         scene: &Scene,
-        targets: Vec<String>,
+        marks: Vec<JobMark>,
         remembered: RememberedOcrObservations,
     ) -> Result<mpsc::Receiver<MarkResults>, ContainedTaskError> {
         let evaluator = Arc::clone(
@@ -558,7 +647,7 @@ impl<'a> ReadingRelay<'a> {
         let job = Arc::new(ReadingJob {
             evaluator,
             scene,
-            targets,
+            marks,
             remembered,
         });
         let (sender, results) = mpsc::channel();
@@ -594,25 +683,51 @@ fn receive<R: ContainedTaskRuntime>(
     }
 }
 
-/// One handed-off frame's recognition work: the run's evaluator, the frame, its marks' targets
-/// in mark order and the page gate's observations of them on that frame (Workflow #396 REC-6).
+/// One handed-off frame's recognition work: the run's evaluator, the frame, its marks' work
+/// (their targets and, Workflow #506 S5, their checks) in mark order and the page gate's
+/// observations of them on that frame (Workflow #396 REC-6).
 struct ReadingJob {
     evaluator: Arc<RecognitionEvaluator>,
     scene: Scene,
-    targets: Vec<String>,
+    marks: Vec<JobMark>,
     remembered: RememberedOcrObservations,
 }
 
-/// The OCR evaluation of every mark's target on one handed-off frame, in mark order.
+/// What recognition gives every mark on one handed-off frame, in mark order.
 fn read_marks(job: &ReadingJob) -> MarkResults {
     let context = job
         .evaluator
         .scene_context(&job.scene)
         .with_remembered_observations(job.remembered.clone());
-    job.targets
+    job.marks
         .iter()
-        .map(|target| context.evaluate_ocr_observation(target))
+        .map(|mark| read_mark(&context, mark))
         .collect()
+}
+
+/// Workflow #506 S5 (`contracts/resource-readings.md`, "A check that stands for the number"): one
+/// mark on one frame. Its checks are evaluated in their order until one passes; a check whose
+/// evaluation fails cannot be judged, counts as not seen, and the next is judged. When none
+/// passed, its text's OCR target is evaluated, as for a mark without checks.
+fn read_mark(context: &SceneEvaluation<'_>, mark: &JobMark) -> MarkRead {
+    let mut checks = Vec::with_capacity(mark.seen.len());
+    let mut held = None;
+    for (entry, target) in mark.seen.iter().enumerate() {
+        let result = context.evaluate_target(target);
+        if let Ok(evaluation) = &result
+            && evaluation.passed
+        {
+            held = Some((entry, check_confidence_milli(evaluation)));
+        }
+        checks.push((target.clone(), result));
+        if held.is_some() {
+            break;
+        }
+    }
+    let text = held
+        .is_none()
+        .then(|| context.evaluate_ocr_observation(&mark.target));
+    MarkRead { checks, held, text }
 }
 
 impl PreparedContainedTask {
@@ -752,17 +867,13 @@ impl PreparedContainedTask {
             let mut unresolved = Vec::new();
             match answer {
                 Ok(results) => {
-                    for (mark, (declaration, result)) in
+                    for (mark, (declaration, read)) in
                         frame.declarations.iter().zip(&results).enumerate()
                     {
-                        runtime
-                            .record_reading_evaluation(
-                                frame.captured_at,
-                                &declaration.target_id,
-                                result,
-                            )
-                            .map_err(ContainedTaskRunError::Boundary)?;
-                        let judged = judge_resource_reading(declaration, result);
+                        // Workflow #506 S5: the checks the mark evaluated, then its text's
+                        // evaluation when it read it.
+                        record_mark(runtime, frame.captured_at, declaration, read)?;
+                        let judged = judge_mark(declaration, read);
                         // Workflow #411 B1: a mark with an agreement holds on all its frames;
                         // SCH-M CF-2: each with its capture time.
                         let judged = match declaration.agreement {
@@ -825,14 +936,13 @@ impl PreparedContainedTask {
             // readings: none of its own, since its marks' readings are the handed-off frame's.
             for (agreement_frame, answer) in later {
                 if let Ok(results) = answer {
-                    for (mark, result) in agreement_frame.marks.iter().zip(&results) {
-                        runtime
-                            .record_reading_evaluation(
-                                agreement_frame.captured_at,
-                                &frame.declarations[*mark].target_id,
-                                result,
-                            )
-                            .map_err(ContainedTaskRunError::Boundary)?;
+                    for (mark, read) in agreement_frame.marks.iter().zip(&results) {
+                        record_mark(
+                            runtime,
+                            agreement_frame.captured_at,
+                            &frame.declarations[*mark],
+                            read,
+                        )?;
                     }
                 }
                 runtime
@@ -888,7 +998,7 @@ impl PreparedContainedTask {
         ContainedTaskRunError<R::Error>,
     > {
         let result = match receive(runtime, results, deadline) {
-            Ok(mut results) => match results.pop() {
+            Ok(mut results) => match results.pop().and_then(|read| read.text) {
                 Some(result) => result,
                 None => return Ok(Err(ResourceReadingProblem::ProviderFailed)),
             },
@@ -945,7 +1055,7 @@ impl PreparedContainedTask {
                 Some(amount) => Some(relay.recognize(
                     &self.evaluator,
                     &observation.scene,
-                    vec![amount.target_id.clone()],
+                    vec![JobMark::text(&amount.target_id)],
                     RememberedOcrObservations::default(),
                 )?),
                 None => None,
@@ -967,3 +1077,9 @@ impl PreparedContainedTask {
 #[cfg(test)]
 #[path = "gate_405_cf2.rs"]
 mod gate_405_cf2;
+
+// Workflow #506 S5: a declared word and a check of the page that stand for a mark's number, and a
+// sold-out card's 0 as a list and a select read it.
+#[cfg(test)]
+#[path = "gate_506_s5.rs"]
+mod gate_506_s5;

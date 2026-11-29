@@ -2473,6 +2473,31 @@ pub struct ResourceReadingValue {
     pub confidence_milli: u16,
 }
 
+impl ResourceReadingValue {
+    /// Workflow #506 S2, fix round 1 (ruling 5): the value and the expiry the fact record of this
+    /// reading holds when it is observed at `observed_at_unix_ms`: for a completion-time mark
+    /// (`timestamp_ms`, SCH-M CF-2) the capture time plus the countdown, in Unix ms, a
+    /// `timestamp_ms` value; for any other the integer itself; valid for the mark's `valid_for_ms`
+    /// after the capture. `None` for a value or a lifetime no fact record holds (an instant or an
+    /// expiry beyond `u64`, an integer beyond `i64`). The one conversion of a reading into a fact:
+    /// the runtime's record of it at the run's end and a loop round's entry for it both take it.
+    pub fn fact_value(
+        &self,
+        observed_at_unix_ms: u64,
+    ) -> Option<(actingcommand_contract::FactValue, u64)> {
+        use actingcommand_contract::FactValue;
+        let value = if self.declaration.value.is_timestamp() {
+            FactValue::TimestampMs(observed_at_unix_ms.checked_add(self.value.checked_mul(1_000)?)?)
+        } else {
+            FactValue::Integer(i64::try_from(self.value).ok()?)
+        };
+        Some((
+            value,
+            observed_at_unix_ms.checked_add(self.declaration.valid_for_ms)?,
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum ContainedTaskGuardOutcome {
@@ -3143,6 +3168,20 @@ pub trait ContainedTaskRuntime {
         self.record_ocr_evaluation(target_id, result)
     }
 
+    /// Workflow #506 S5 (`contracts/resource-readings.md`, "A check that stands for the number"):
+    /// one evaluation of a check of a reading mark's `when_seen`, recorded at the join, on the
+    /// frame handed to recognition at `captured_at`, before the mark's text's evaluation when the
+    /// mark read its text. A runtime that keeps the run's frames records it against that frame; a
+    /// package without the member records none.
+    fn record_reading_check(
+        &mut self,
+        _captured_at: SystemTime,
+        _target_id: &str,
+        _result: &actingcommand_recognition_pack::RecognitionPackResult<TargetEvaluation>,
+    ) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
     /// Workflow #384 D2-S3: one adjustment amount's OCR evaluation, recorded at the join, on the
     /// frame its operation was confirmed on at `captured_at`. A runtime that keeps the run's
     /// frames records it against that frame.
@@ -3246,6 +3285,16 @@ pub trait ContainedTaskRuntime {
     /// frame the run captured last, the one the end was decided on. A runtime writes it into the
     /// run's diagnostics; the default records nothing.
     fn record_loop_exit(&mut self, _outcome: Outcome) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
+    /// Workflow #506 S2, fix round 1 (ruling 2; `contracts/linear-steps.md`, "What a round
+    /// reads"): the readings a round of a linear loop that declares `reads` judged on the frame the
+    /// run captured last, the one its opening select's layout is projected on
+    /// (`contained_task_loop_round_read`, `outcome`), before that select decides and so before the
+    /// round's first input. A runtime writes it into the run's diagnostics as it writes a loop's
+    /// end ([`Self::record_loop_exit`]); the default records nothing.
+    fn record_loop_round(&mut self, _outcome: Outcome) -> Result<(), Self::Error> {
         Ok(())
     }
 }
@@ -5993,13 +6042,15 @@ impl PreparedContainedTask {
                                 // confirms it on a fresh frame, whose input context then binds
                                 // the tap; a click is guarded on the step's own frame.
                                 let pre_input = if operation.select.is_some() {
+                                    // Workflow #506 S2: a page graph has no loop, so no round's
+                                    // readings.
                                     match self.select_attempt(
                                         runtime,
                                         operation,
                                         observed,
-                                        step_index,
-                                        step_timing,
+                                        (step_index, step_timing),
                                         (&retries, step_timeout),
+                                        None,
                                     ) {
                                         Ok(selection::SelectAttempt::Selected(selected)) => {
                                             Ok((selected.guard.clone(), None, Some(*selected)))
@@ -10631,6 +10682,23 @@ impl TaskProgram {
                 }
                 return Err(error);
             }
+            // Workflow #506 S5 (`contracts/resource-readings.md`, "A check that stands for the
+            // number"): each check of `when_seen` is a target the declaration of the mark's page
+            // names, so it is judged on the very frame the mark reads, and one whose evaluation
+            // gives a confidence, which the reading then carries; (fix round 1) and one whose
+            // verdict can change the reading.
+            for entry in 0..reading.when_seen.as_ref().map_or(0, Vec::len) {
+                let refusal =
+                    seen_target_refusal(detector, evaluator, self.game.as_str(), reading, entry);
+                if let Some(refusal) = refusal {
+                    let mut error = invalid(refusal);
+                    if let Some(issue) = error.declaration_issue.as_mut() {
+                        issue.field_path =
+                            format!("/resource_readings/{index}/when_seen/{entry}/target_id");
+                    }
+                    return Err(error);
+                }
+            }
         }
         // Workflow #384 D2-S3: an adjustment's amount is read from its own target as a mark is.
         for (index, adjustment) in self.resource_adjustments.iter().flatten().enumerate() {
@@ -11037,6 +11105,80 @@ fn reading_target_refusal(
         [RecognitionTarget::Ocr(target)] if target.locate.is_some() => Some("target_locates_text"),
         [RecognitionTarget::Ocr(_)] => None,
         _ => Some("target_not_ocr"),
+    }
+}
+
+/// Workflow #506 S5 (`contracts/resource-readings.md`, "A check that stands for the number"): why
+/// admission refuses the check at `entry` of `reading`'s `when_seen`, in this order, or `None`.
+/// Fix round 1, a reading that a check would make constant, or that no check would judge: a
+/// check an earlier entry names (`seen_target_repeated`); the mark's own target, whose read the
+/// check would stand beside (`seen_target_mark_target`). Then a target that the declaration of the
+/// mark's page names (as a required, an `any_of`, an optional or a forbidden target), else
+/// `seen_target_not_of_page`; fix round 1: one that every declaration of the page requires (in
+/// `required`, or alone in an `any_of` group), which passes on every frame of the page, so that
+/// the text would never be read (`seen_target_required`), and one that each forbids, which never
+/// passes (`seen_target_forbidden`); and exactly one template, OCR or NN target, the kinds whose
+/// evaluation gives a confidence, else `seen_target_no_confidence`.
+fn seen_target_refusal(
+    detector: &PageDetector,
+    evaluator: &RecognitionEvaluator,
+    game: &str,
+    reading: &ResourceReadingDeclaration,
+    entry: usize,
+) -> Option<&'static str> {
+    let seen = reading.when_seen.as_deref().unwrap_or_default();
+    let target_id = seen.get(entry)?.target_id.as_str();
+    if seen[..entry]
+        .iter()
+        .any(|earlier| earlier.target_id == target_id)
+    {
+        return Some("seen_target_repeated");
+    }
+    if target_id == reading.target_id {
+        return Some("seen_target_mark_target");
+    }
+    let pages = detector
+        .page_definitions()
+        .iter()
+        .filter(|page| crate::page_anchor_matches(game, &page.id, &reading.page_id))
+        .collect::<Vec<_>>();
+    let of_page = pages.iter().any(|page| {
+        page.required
+            .iter()
+            .chain(page.any_of.iter().flatten())
+            .chain(&page.optional)
+            .chain(&page.forbidden)
+            .any(|named| named == target_id)
+    });
+    if !of_page {
+        return Some("seen_target_not_of_page");
+    }
+    if pages.iter().all(|page| {
+        page.required.iter().any(|named| named == target_id)
+            || page
+                .any_of
+                .iter()
+                .any(|group| matches!(group.as_slice(), [only] if only == target_id))
+    }) {
+        return Some("seen_target_required");
+    }
+    if pages
+        .iter()
+        .all(|page| page.forbidden.iter().any(|named| named == target_id))
+    {
+        return Some("seen_target_forbidden");
+    }
+    let matching = evaluator
+        .pack()
+        .targets
+        .iter()
+        .filter(|target| recognition_target_id(target) == target_id)
+        .collect::<Vec<_>>();
+    match matching.as_slice() {
+        [RecognitionTarget::Template(_) | RecognitionTarget::Ocr(_) | RecognitionTarget::Nn(_)] => {
+            None
+        }
+        _ => Some("seen_target_no_confidence"),
     }
 }
 

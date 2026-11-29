@@ -164,6 +164,15 @@ const SHARED_OCR_FIELDS: &[&str] = &[
 const SHARED_OCR_LINES_FIELDS: &[&str] = &["max", "line_height"];
 /// The longest OCR timeout a shared read declares, as for an OCR target.
 const MAX_SHARED_OCR_TIMEOUT_MS: u64 = 60_000;
+/// Workflow #506 S5: why a layout refuses an entry of an integer's `when_seen`
+/// ([`CandidateLayout::misplaced_seen_feature`]): it names no `passed` feature declared before the
+/// integer; (fix round 1) it names a check an earlier entry names; it names a check that reads the
+/// integer's own target at the same place, the very text it would stand beside.
+const SEEN_FEATURE_NOT_A_CHECK: &str = "a check that stands for a number is a passed feature of the same layout declared before the \
+     integer";
+const SEEN_FEATURE_REPEATED: &str = "a check that stands for a number is named by one entry only";
+const SEEN_FEATURE_OWN_TARGET: &str =
+    "a check that stands for a number reads another target than the integer's own text";
 
 /// One candidate layout of the pack's top-level `candidate_layouts` (schema `0.7`).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -569,7 +578,7 @@ pub struct CandidateFeatureDeclaration {
     pub region: Option<PackRect>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CandidateIntegerDeclaration {
     pub min: u64,
@@ -582,9 +591,33 @@ pub struct CandidateIntegerDeclaration {
     #[serde(default)]
     pub part: Option<ValueTestPart>,
     pub minimum_confidence_milli: u16,
+    /// Workflow #506 S5 (register §1.571; `package` revision 35): the number's dictionary, the
+    /// one a reading mark's value declares (its `words` first), applied after the trim and before
+    /// the parser. Absent, the text is parsed as before.
+    #[serde(default)]
+    pub dictionary: Option<actingcommand_contract::IntegerDictionary>,
+    /// Workflow #506 S5: 1..=4 checks of the same card that stand for a number, each a `passed`
+    /// feature of the layout declared before this one, judged in their order before the text is
+    /// read. Absent, the text is read as before.
+    #[serde(default)]
+    pub when_seen: Option<Vec<CandidateSeenFeature>>,
+}
+
+/// Workflow #506 S5 (register §1.571): one entry of an `ocr_integer` feature's `when_seen`: a
+/// `passed` feature of the same layout, by its name, and the number the feature is on a card whose
+/// check passed.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CandidateSeenFeature {
+    pub feature: String,
+    pub value: u64,
 }
 
 impl CandidateIntegerDeclaration {
+    /// The declaration's own rules; (Workflow #506 S5) its dictionary's
+    /// (`IntegerDictionary::refused_member`, `IntegerDictionary::refused_beside`) and the bounds
+    /// of its `when_seen`. Which feature an entry names is the layout's rule
+    /// ([`CandidateLayout::misplaced_seen_feature`]).
     pub fn validate(&self) -> Result<(), &'static str> {
         if self.min > self.max
             || self.max > actingcommand_contract::MAX_RESOURCE_READING_VALUE
@@ -595,18 +628,65 @@ impl CandidateIntegerDeclaration {
             && self.format != actingcommand_contract::OcrUnsignedIntegerFormat::CurrentCapacity
         {
             Err("part is declared only with format current_capacity")
+        } else if self
+            .dictionary
+            .as_ref()
+            .is_some_and(|dictionary| dictionary.refused_member().is_some())
+        {
+            Err(
+                "a dictionary declares 1..=32 confusions of one character to one ASCII digit, \
+                 none repeated, affixes of 1..=64 bytes, digits within 1..=20 and 1..=16 words of \
+                 1..=64 bytes, none repeated and none with a blank at either end",
+            )
+        } else if self.dictionary.as_ref().is_some_and(|dictionary| {
+            dictionary
+                .refused_beside(self.format, (self.min, self.max))
+                .is_some()
+        }) {
+            Err(
+                "a word stands for a number within min..=max, its text one the format does not \
+                 read as a number, never beside format current_capacity or clock_hms",
+            )
+        } else if self.when_seen.as_deref().is_some_and(|seen| {
+            !(1..=actingcommand_contract::MAX_WHEN_SEEN).contains(&seen.len())
+                || !self.format.admits_stand_in()
+                || seen
+                    .iter()
+                    .any(|entry| !(self.min..=self.max).contains(&entry.value))
+        }) {
+            Err(
+                "when_seen names 1..=4 checks, each for a number within min..=max, never beside \
+                 format current_capacity or clock_hms",
+            )
         } else {
             Ok(())
         }
     }
 
-    /// Parses an already-trimmed text: the declared part, checked against `min..=max`.
+    /// Parses an already-trimmed text: (Workflow #506 S5) a declared word first, its number
+    /// checked against `min..=max`; else the declared dictionary, then the declared part, checked
+    /// against `min..=max`.
     fn parse(&self, text: &str) -> Result<u64, actingcommand_contract::OcrFieldReason> {
+        if let Some(value) = self
+            .dictionary
+            .as_ref()
+            .and_then(|dictionary| dictionary.word_value(text))
+        {
+            return if (self.min..=self.max).contains(&value) {
+                Ok(value)
+            } else {
+                Err(actingcommand_contract::OcrFieldReason::OutOfRange)
+            };
+        }
+        let text = match &self.dictionary {
+            Some(dictionary) => dictionary.apply(text)?,
+            None => std::borrow::Cow::Borrowed(text),
+        };
         match self.part {
             Some(ValueTestPart::Capacity) => {
                 let capacity = self
                     .format
-                    .parse_parts(text)?
+                    .parse_parts(&text)?
                     .capacity
                     .ok_or(actingcommand_contract::OcrFieldReason::InvalidInteger)?;
                 if (self.min..=self.max).contains(&capacity) {
@@ -615,7 +695,7 @@ impl CandidateIntegerDeclaration {
                     Err(actingcommand_contract::OcrFieldReason::OutOfRange)
                 }
             }
-            Some(ValueTestPart::Current) | None => self.format.parse(text, self.min, self.max),
+            Some(ValueTestPart::Current) | None => self.format.parse(&text, self.min, self.max),
         }
     }
 }
@@ -1108,6 +1188,32 @@ impl SceneEvaluation<'_> {
             let mut features = CandidateFeatureMap::new();
             // An instance that is not actionable carries no features.
             for feature in layout.features.iter().filter(|_| instance.actionable) {
+                // Workflow #506 S5 (`contracts/business-identity-consensus.md`, "A check that
+                // stands for a number"): an integer whose check of this card, judged before it,
+                // passed is the number that check stands for, at the check's confidence; its text
+                // is not read, and its evidence's one sample takes the check's value as its input.
+                if let Some((check, value)) = seen_integer(feature, &features) {
+                    let frame_index = scenes
+                        .iter()
+                        .position(|scene| std::ptr::eq(*scene, self.scene))
+                        .unwrap_or(scenes.len().saturating_sub(1));
+                    evidence.push(CandidateRecognitionEvidence {
+                        candidate_id: candidate_id(&layout.id, instance_index)?,
+                        feature: feature.name.clone(),
+                        samples: vec![CandidateRecognitionSample {
+                            frame_index: u8::try_from(frame_index).unwrap_or(u8::MAX),
+                            frame_rgb8_sha256: frame_hashes
+                                .as_ref()
+                                .and_then(|hashes| hashes.get(frame_index))
+                                .cloned()
+                                .unwrap_or_default(),
+                            input: CandidateRecognitionInput::Scalar { value: Some(check) },
+                            value: value.clone(),
+                        }],
+                    });
+                    features.insert(feature.name.clone(), value);
+                    continue;
+                }
                 let samples = layout.feature_samples(feature);
                 let placement =
                     layout.feature_placement(feature, instance.origin, instance.scale_milli)?;
@@ -2895,6 +3001,60 @@ impl CandidateLayout {
             .any(|feature| feature.consensus.is_some())
     }
 
+    /// Workflow #506 S5 (`contracts/business-identity-consensus.md`, "A check that stands for a
+    /// number"): the first entry of an `ocr_integer` feature's `when_seen` the layout refuses, as
+    /// (the feature's index, the entry's index, why); `None` when every entry holds. An entry
+    /// names a `passed` feature of this layout declared before that feature: a card's features are
+    /// judged in their declared order, so the check an entry names has its verdict for the same
+    /// card when the integer is judged. Fix round 1, a reading that is not judged at all: no two
+    /// entries name the same check, and a check does not read the integer's own target at the
+    /// same place (`reads_one_target`).
+    pub fn misplaced_seen_feature(&self) -> Option<(usize, usize, &'static str)> {
+        self.features
+            .iter()
+            .enumerate()
+            .find_map(|(index, feature)| {
+                let seen = feature.integer.as_ref()?.when_seen.as_deref()?;
+                seen.iter().enumerate().find_map(|(entry, named)| {
+                    let check = self.features[..index].iter().find(|earlier| {
+                        earlier.name == named.feature
+                            && earlier.value == CandidateFeatureValue::Passed
+                    });
+                    let refused = match check {
+                        None => Some(SEEN_FEATURE_NOT_A_CHECK),
+                        Some(_)
+                            if seen[..entry]
+                                .iter()
+                                .any(|earlier| earlier.feature == named.feature) =>
+                        {
+                            Some(SEEN_FEATURE_REPEATED)
+                        }
+                        Some(check) if self.reads_one_target(check, feature) => {
+                            Some(SEEN_FEATURE_OWN_TARGET)
+                        }
+                        Some(_) => None,
+                    };
+                    refused.map(|why| (index, entry, why))
+                })
+            })
+    }
+
+    /// Workflow #506 S5 fix round 1: whether the features `check` and `integer` read one target at
+    /// one place of a card: both declare the same `target` at the same `offset`, or a slot maps
+    /// both names to one target.
+    fn reads_one_target(
+        &self,
+        check: &CandidateFeatureDeclaration,
+        integer: &CandidateFeatureDeclaration,
+    ) -> bool {
+        (check.target.is_some() && check.target == integer.target && check.offset == integer.offset)
+            || self.slots.iter().any(|slot| {
+                slot.targets
+                    .get(&check.name)
+                    .is_some_and(|target| slot.targets.get(&integer.name) == Some(target))
+            })
+    }
+
     /// Workflow #503 LIST-D (`contracts/candidate-projection.md`, "Budgets"): the most OCR and NN
     /// evaluations one projection of this layout may perform, the one rule every reader of the
     /// budget calls: the layout's declared `provider_evaluations`, else
@@ -3127,6 +3287,58 @@ fn candidate_rect(rect: PackRect) -> CandidateRect {
         width: rect.width,
         height: rect.height,
     }
+}
+
+/// Workflow #506 S5 (`contracts/business-identity-consensus.md`, "A check that stands for a
+/// number"): for an `ocr_integer` feature that declares `when_seen`, the first entry, in its order,
+/// whose `passed` feature this card already carries as true: that check's value, and the integer it
+/// stands for, the entry's number at the check's confidence (checked against the feature's range
+/// as a read text is: outside it, `out_of_domain`). A check the card carries as false, or does not
+/// carry at all (its slot maps no target to it), is not seen. `None` when no entry holds: the text
+/// is read as before.
+fn seen_integer(
+    feature: &CandidateFeatureDeclaration,
+    features: &CandidateFeatureMap,
+) -> Option<(CandidateFeature, CandidateFeature)> {
+    let integer = feature.integer.as_ref()?;
+    integer.when_seen.as_deref()?.iter().find_map(|entry| {
+        let Some(CandidateFeature::Boolean {
+            value: true,
+            confidence,
+        }) = features.get(&entry.feature)
+        else {
+            return None;
+        };
+        let check = CandidateFeature::Boolean {
+            value: true,
+            confidence: *confidence,
+        };
+        let value = match i64::try_from(entry.value) {
+            Ok(value) if (integer.min..=integer.max).contains(&entry.value) => {
+                CandidateFeature::Integer {
+                    value,
+                    confidence: *confidence,
+                }
+            }
+            _ => CandidateFeature::Unknown {
+                reason: CandidateUnknownReason::OutOfDomain,
+                source: None,
+            },
+        };
+        Some((check, value))
+    })
+}
+
+/// Workflow #506 S5 (`contracts/resource-readings.md`, "A check that stands for the number"): the
+/// confidence a check's evaluation gives the reading its `when_seen` entry stands for, in milli
+/// within 0..=1000, as a feature of the same evaluation carries it: a template's score, an OCR
+/// result's confidence, an NN target's selected score; `None` for a kind that gives none, or an
+/// evaluation without one.
+pub fn check_confidence_milli(evaluation: &TargetEvaluation) -> Option<u16> {
+    confidence_milli(evaluation)
+        .ok()
+        .flatten()
+        .and_then(|milli| u16::try_from(milli.clamp(0, 1000)).ok())
 }
 
 fn feature_value(
@@ -3417,6 +3629,26 @@ pub(crate) fn validate_candidate_layouts_wire(value: &Value) -> RecognitionPackR
                         &format!("{feature_pointer}/region"),
                     )?;
                 }
+                // Workflow #506 S5: an integer's dictionary and its checks, refused at the member
+                // their shape rules name; their values are the pack's rules.
+                if let Some(integer) = feature.get("integer").and_then(Value::as_object) {
+                    let integer_pointer = format!("{feature_pointer}/integer");
+                    let refused = integer
+                        .get("dictionary")
+                        .and_then(actingcommand_contract::integer_dictionary_refusal)
+                        .map(|(member, reason)| (format!("dictionary{member}"), reason))
+                        .or_else(|| {
+                            integer.get("when_seen").and_then(|seen| {
+                                actingcommand_contract::when_seen_shape_refusal(seen, "feature")
+                                    .map(|(member, reason)| (format!("when_seen{member}"), reason))
+                            })
+                        });
+                    if let Some((member, reason)) = refused {
+                        let field = format!("{integer_pointer}/{member}");
+                        let message = format!("{field} is refused");
+                        return Err(declaration(field, reason, message));
+                    }
+                }
                 if let Some(value) = feature.get("value")
                     && !matches!(
                         value.as_str(),
@@ -3675,6 +3907,14 @@ pub(crate) fn validate_candidate_layouts(pack: &RecognitionPack, errors: &mut Ve
                     "{feature_pointer}: target and offset must appear together"
                 )),
             }
+        }
+        // Workflow #506 S5: each check an integer's `when_seen` names is a `passed` feature of
+        // this layout declared before it, judged first on the same card; (fix round 1) named
+        // once, and not one that reads the integer's own target.
+        if let Some((feature_index, entry, why)) = layout.misplaced_seen_feature() {
+            errors.push(format!(
+                "{pointer}/features/{feature_index}/integer/when_seen/{entry}/feature: {why}"
+            ));
         }
         match layout.kind {
             CandidateLayoutKind::FixedSlots => {
@@ -4726,3 +4966,8 @@ mod gate_503_list_b;
 #[cfg(test)]
 #[path = "gate_503_list_d.rs"]
 mod gate_503_list_d;
+
+// Workflow #506 S5: a word and a check of the same card that stand for an integer's number.
+#[cfg(test)]
+#[path = "gate_506_s5.rs"]
+mod gate_506_s5;

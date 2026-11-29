@@ -1190,7 +1190,24 @@ What G-R2s wrote of the rule, its readers and the workbench's re-read, as it sta
   those marks are the ones the next check compares, so no root keeps the declarations of an earlier
   read while a marked file is known to have changed. Since G-R2x the re-read serves the warning and
   the variables' judgement; the composition it gives is the one of before, so it activates nothing
-  new.
+  new. **What the Runtime keeps beside the workbench** (#503 PLACE-R, since 0.12.107, register
+  §1.569). The check that finds a package of a game in use changed, by the comparison that frees
+  the entry pairs ([policy-suspension.md](policy-suspension.md), "A failure at the entry": the
+  marks of `bundle.json`, of the three recognition files and of each registered package's two
+  declaration files, against those it kept at the check before), also has read again what the
+  Runtime keeps in memory of those files outside the workbench's own reads, whether or not it
+  activates a catalog: the remedy table, with each provider's parameters, their options and
+  default, is built again by the next evaluation ([remedies.md](remedies.md) section 7.1), and the
+  recognition maintenance packages' marks are read again at once
+  ([resource-readings.md](resource-readings.md), "Recognition maintenance packages"). One rule:
+  after a placement, what the Runtime holds of the placed game's packages is what their files say,
+  from the workbench's next check on: the check runs once per `standard_packs.check_interval_ms`,
+  and the remedy table is built again in the first evaluation after it that is not deferred, so
+  until then the scheduler still plans with the declaration of before (register §1.569, known
+  limits). #503 PLACE-R fix round 1: a recognition maintenance package whose marks could not be
+  read is read again at every check after that, until they read. Everything else the Runtime
+  takes from a game root is read by the workbench's own reads above, or by each run's
+  preparation, or measured by the suspension lift checks; register §1.569 holds the table.
 - **Unreadable packages at deploy** (fix round 1, point 6; since G-R2x a package that cannot be read
   voids no goal). Any package `bundle.json` registers that the reader cannot read is one
   `standard_pack_package_unreadable` until it reads: a held package left half made, a package

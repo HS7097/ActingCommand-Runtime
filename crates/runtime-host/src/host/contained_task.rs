@@ -500,6 +500,8 @@ fn list_observation_bytes_for_test(fact_key: &str) -> Option<usize> {
 /// a snapshot of its own (`resource_reading_capacity_snapshot_id`): one observation per reading,
 /// as for two marks read on one frame. SCH-M CF-2: a completion-time mark (`timestamp_ms`)
 /// writes the frame's capture time plus its countdown, in Unix ms, as a `timestamp_ms` value.
+/// Workflow #506 S2, fix round 1 (ruling 5): the value and the expiry are the kernel's one
+/// conversion of a reading ([`ResourceReadingValue::fact_value`]), which a loop's round reads too.
 fn resource_reading_fact_record(
     readings: &ContainedTaskResourceReadings,
     reading: &ResourceReadingValue,
@@ -508,13 +510,7 @@ fn resource_reading_fact_record(
     frame_text: &str,
 ) -> Option<FactRecord> {
     let declaration = &reading.declaration;
-    let value = if declaration.value.is_timestamp() {
-        ContractFactValue::TimestampMs(
-            observed_at_unix_ms.checked_add(reading.value.checked_mul(1_000)?)?,
-        )
-    } else {
-        ContractFactValue::Integer(i64::try_from(reading.value).ok()?)
-    };
+    let (value, expires_at_unix_ms) = reading.fact_value(observed_at_unix_ms)?;
     Some(FactRecord {
         scope: FactScope::Instance {
             instance_id: readings.instance_alias.clone(),
@@ -522,7 +518,7 @@ fn resource_reading_fact_record(
         key: reading.fact_key.clone(),
         content: FactContent::Inline { value },
         observed_at_unix_ms,
-        expires_at_unix_ms: Some(observed_at_unix_ms.checked_add(declaration.valid_for_ms)?),
+        expires_at_unix_ms: Some(expires_at_unix_ms),
         ttl_policy: Some(actingcommand_contract::FactTtlPolicy {
             minimum_ms: declaration.valid_for_ms,
             maximum_ms: declaration.valid_for_ms,
@@ -4942,6 +4938,13 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
         self.diagnostic_loop_exit(outcome)
     }
 
+    /// Workflow #506 S2, fix round 1 (ruling 2): what a loop's round judged by, a row of the task
+    /// diagnostic on the frame captured last, the one the readings were judged on, written as a
+    /// loop's end is and at once.
+    fn record_loop_round(&mut self, outcome: Outcome) -> Result<(), Self::Error> {
+        self.diagnostic_loop_round(outcome)
+    }
+
     /// Workflow #463 U1, fix round 2 (rule 6): the Runtime-clock time left before the earlier of
     /// the run's host deadline and the end of its admitted runtime budget (a scheduled run's,
     /// `ContainedRunControl::runtime_budget_end`); none for a run with neither. A failed clock
@@ -5142,6 +5145,23 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
         let frame_id = self.joined_reading_frame(captured_at)?;
         self.diagnostic_frame = Some(frame_id);
         let recorded = self.diagnostic_ocr(target_id, result);
+        self.diagnostic_frame = None;
+        recorded
+    }
+
+    /// Workflow #506 S5: a joined reading's check (a target of its mark's `when_seen`),
+    /// recorded against the frame it was judged on.
+    fn record_reading_check(
+        &mut self,
+        captured_at: SystemTime,
+        target_id: &str,
+        result: &actingcommand_recognition_pack::RecognitionPackResult<
+            actingcommand_recognition_pack::TargetEvaluation,
+        >,
+    ) -> Result<(), Self::Error> {
+        let frame_id = self.joined_reading_frame(captured_at)?;
+        self.diagnostic_frame = Some(frame_id);
+        let recorded = self.diagnostic_reading_check(target_id, result);
         self.diagnostic_frame = None;
         recorded
     }

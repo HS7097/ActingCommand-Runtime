@@ -161,6 +161,7 @@ pub(in crate::contained_task) fn bound_inputs(
             CandidateFeatureValue::OcrInteger => {
                 let integer = feature
                     .integer
+                    .as_ref()
                     .ok_or_else(|| format!("field={} range=absent", field.name))?;
                 let bound = |value: u64| {
                     i64::try_from(value)
