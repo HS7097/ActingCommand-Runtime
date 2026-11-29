@@ -22,6 +22,11 @@
 //!   options (`options`) and one ladder's positions (`positions`). `GoalView` stays as it is, byte
 //!   for byte: its types refuse unknown members and a connection negotiates no revision, so a
 //!   member added to it would break a client that reads it today.
+//! - Workflow #455 RR4b-2 with RR4b-L (register §1.562; `runtime-client` 16): three more parts of
+//!   the same read, which no client of 15 sends: what the last evaluation's set of the records
+//!   still needs of each pool and which tasks that need lifted (`needs`), the items those rows
+//!   name (`items`), and which stored targets are a pool's line and which tasks the last evaluation
+//!   pressed below each (`lines`). The parts of 15 answer as before, byte for byte.
 
 use crate::outcome::CodeStr;
 use crate::{EventId, Initiator, ResourceTargetObservation, ResourceTargetView, RuntimeChannel};
@@ -508,14 +513,26 @@ pub enum GoalPagePart {
         entry: String,
         ladder: GoalLadderRef,
     },
+    /// Workflow #455 RR4b-2 (`runtime-client` 16): the last evaluation's own set of what the
+    /// instance's stored records need: the set, each pool's need with the numbers of its goal's
+    /// `goal_records_need` and the tasks whose term carried it, and the set's notes.
+    Needs,
+    /// Workflow #455 RR4b-2 (`runtime-client` 16): the items of the accepted tables the rows of
+    /// `needs` name, with their names and whether each has a recipe.
+    Items,
+    /// Workflow #455 RR4b-L (`runtime-client` 16): each stored target that is its pool's line;
+    /// fix round 1: with the tasks the last evaluation pressed below it.
+    Lines,
 }
 
 impl GoalPagePart {
     /// The rows a page of this part holds without `limit`.
     pub const fn default_limit(&self) -> u32 {
         match self {
-            Self::Options { .. } => DEFAULT_GOAL_PAGE_VIEW_OPTIONS_LIMIT,
-            Self::Records | Self::Positions { .. } => MAX_GOAL_PAGE_VIEW_LIMIT,
+            Self::Options { .. } | Self::Items => DEFAULT_GOAL_PAGE_VIEW_OPTIONS_LIMIT,
+            Self::Records | Self::Positions { .. } | Self::Needs | Self::Lines => {
+                MAX_GOAL_PAGE_VIEW_LIMIT
+            }
         }
     }
 
@@ -524,6 +541,13 @@ impl GoalPagePart {
     /// them between two pages of those parts moves nothing their cursor compares.
     pub const fn pages_records(&self) -> bool {
         matches!(self, Self::Records)
+    }
+
+    /// Workflow #455 RR4b-2: whether a cursor of this part carries the digest of the rows it was
+    /// cut from (`set_sha256`): `needs` and `items` the last evaluation's set's identity, `lines`
+    /// the lines' digest. Only these three parts.
+    pub const fn pages_set(&self) -> bool {
+        matches!(self, Self::Needs | Self::Items | Self::Lines)
     }
 
     /// The digest a cursor of this part carries (`part_sha256`): `sha256:` and the lowercase hex
@@ -559,6 +583,9 @@ impl GoalPagePart {
                     }
                 }
             }
+            Self::Needs => writer.tag(8),
+            Self::Items => writer.tag(9),
+            Self::Lines => writer.tag(10),
         }
         writer.finish()
     }
@@ -629,6 +656,10 @@ pub enum GoalLadderRef {
 /// from the first page. Fix round 1: one sent while the page is not in memory is
 /// `goal_page_view_declaration_absent`: the declaration did not move, so the reader keeps what it
 /// kept and starts again from the first page once a first page says the declaration is in memory.
+/// Workflow #455 RR4b-2 (`runtime-client` 16): `set_sha256` (of the parts `needs`, `items` and
+/// `lines` alone, absent on every other) is `sha256:` and the identity of the set the rows were cut
+/// from (`needs`, `items`: the last evaluation's set of the instance's records) or the digest of
+/// the lines (`lines`); one whose rows were replaced by others is `goal_page_view_set_replaced`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GoalPageCursor {
@@ -639,6 +670,8 @@ pub struct GoalPageCursor {
     pub entries_sha256: String,
     pub part_sha256: String,
     pub after: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub set_sha256: Option<String>,
 }
 
 /// Workflow #455 RR4b-1: whether a `GoalPageView`'s part, cursor and limit have their form, which
@@ -646,14 +679,17 @@ pub struct GoalPageCursor {
 /// form (an entry name's; a ladder's key, class, column and sub 1 to 128 bytes without a control
 /// character), `limit` 1 to [`MAX_GOAL_PAGE_VIEW_LIMIT`], and a cursor of this part: its
 /// `part_sha256` this part's digest, its records version present exactly for `records`, each
-/// digest `sha256:` and 64 lowercase hex digits.
+/// digest `sha256:` and 64 lowercase hex digits. Workflow #455 RR4b-2: its `set_sha256` present
+/// exactly for `needs`, `items` and `lines` ([`GoalPagePart::pages_set`]).
 pub(crate) fn goal_page_view_well_formed(
     part: &GoalPagePart,
     cursor: Option<&GoalPageCursor>,
     limit: Option<u32>,
 ) -> bool {
     let names = match part {
-        GoalPagePart::Records => true,
+        GoalPagePart::Records | GoalPagePart::Needs | GoalPagePart::Items | GoalPagePart::Lines => {
+            true
+        }
         GoalPagePart::Options { entry } => crate::goal_name(entry),
         GoalPagePart::Positions { entry, ladder } => {
             crate::goal_name(entry)
@@ -668,7 +704,9 @@ pub(crate) fn goal_page_view_well_formed(
     let limit_in_range = limit.is_none_or(|limit| (1..=MAX_GOAL_PAGE_VIEW_LIMIT).contains(&limit));
     let cursor_of_part = cursor.is_none_or(|cursor| {
         cursor.records_version.is_some() == part.pages_records()
+            && cursor.set_sha256.is_some() == part.pages_set()
             && cursor.tables_sha256.as_deref().is_none_or(digest_form)
+            && cursor.set_sha256.as_deref().is_none_or(digest_form)
             && digest_form(&cursor.entries_sha256)
             && cursor.part_sha256 == part.digest()
     });
@@ -741,7 +779,10 @@ impl<'de> Visitor<'de> for GoalPageTextVisitor {
 /// read; `records_state` (`records`) the stored `session.goal_records` record; `ladder`
 /// (`positions`) the ladder read; then the rows after the cursor, the part's rows in all
 /// (`rows_total`), why the page stopped (`cut`) and where the next begins (`next`, exactly when
-/// rows remain).
+/// rows remain). Workflow #455 RR4b-2 (`runtime-client` 16; absent on every other part): the time
+/// of the evaluation whose set the rows come from (`evaluated_at_unix_ms`; fix round 1: on `lines`
+/// too, the evaluation whose pressed tasks its rows carry, where there is one), or, with no row,
+/// why there is no set (`kept_state`, `needs` and `items` alone).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GoalPageView {
@@ -763,6 +804,20 @@ pub struct GoalPageView {
     pub cut: Option<GoalPageCut>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next: Option<GoalPageCursor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evaluated_at_unix_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept_state: Option<GoalPageKept>,
+}
+
+/// Workflow #455 RR4b-2 (`runtime-client` 16): why a page of `needs` or `items` holds no row: no
+/// evaluation has run since the Runtime started (`not_evaluated`), or the last one had no set of
+/// the instance's records (`no_records`: it held no stored record of a records entry).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GoalPageKept {
+    NotEvaluated,
+    NoRecords,
 }
 
 /// Workflow #455 RR4b-1: what the workbench holds of the game root's `goal-tables.json`: whether
@@ -914,6 +969,151 @@ pub enum GoalPageRow {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         said: Option<GoalPageText>,
     },
+    /// Workflow #455 RR4b-2: the set the rows of `needs` come from, its first row: when the
+    /// evaluation ran, the set's identity (the one its decisions hash), the tables' sha256 it was
+    /// computed with, when the records it read were set, until when it is fresh, and whether it is
+    /// still the set of the records and tables now (`current`: false between an edit or a new
+    /// tables file and the next evaluation).
+    Set {
+        evaluated_at_unix_ms: u64,
+        identity: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tables_sha256: Option<String>,
+        records_set_at_unix_ms: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fresh_until_unix_ms: Option<u64>,
+        current: bool,
+    },
+    /// Workflow #455 RR4b-2: one pool of the set, by the id the root's files write it, with the
+    /// first item of the accepted tables it holds, how its need was reached (`kind`; `made` the
+    /// made part of `making`), the need, the numbers of the `goal_records_need` of the goal the
+    /// evaluation stacked it on (`goal`, absent where no goal carries it), and the tasks whose
+    /// term carried that reason, in catalogue order: at most [`MAX_GOAL_PAGE_LIFTED`] of them,
+    /// `lifted_total` in all.
+    Pool {
+        pool_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        item: Option<String>,
+        kind: GoalNeedKind,
+        need: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        made: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        goal: Option<GoalNeedGoal>,
+        lifted: Vec<String>,
+        lifted_total: u32,
+    },
+    /// Workflow #455 RR4b-2: one note of the set, in the order computed: its code (one of the
+    /// `goal_records_*` codes the decisions say it with) and what it names.
+    Note {
+        code: CodeStr,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        entry: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        key: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        column: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fact_key: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reading: Option<String>,
+        #[serde(
+            rename = "unknown_reason",
+            default,
+            skip_serializing_if = "Option::is_none"
+        )]
+        unknown_word: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        goal_problem: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        item: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pool_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        condition: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        need: Option<u64>,
+    },
+    /// Workflow #455 RR4b-2: an item of the accepted tables that a row of `needs` names, with its
+    /// name, its pool and whether it has a recipe.
+    Item {
+        item: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<GoalPageText>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pool: Option<String>,
+        recipe: bool,
+    },
+    /// Workflow #455 RR4b-L: a stored target that is its pool's line: its id, its pool as stored,
+    /// the `resource` entry of `goals.json` that shows it (absent when none does) and the line's
+    /// amount. Fix round 1: where the evaluation that answered the page judged this line at this
+    /// amount, the tasks whose decision in it carried `spend_line_pressed` for the pool, in
+    /// catalogue order: at most [`MAX_GOAL_PAGE_LIFTED`] of them, `pressed_total` in all (an empty
+    /// list: nothing pressed); absent, both, for a line it did not judge (stored or set again
+    /// since, not in effect then, or no evaluation yet).
+    Line {
+        target_id: String,
+        pool: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        entry: Option<String>,
+        at_least: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pressed: Option<Vec<String>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pressed_total: Option<u32>,
+    },
+}
+
+/// Workflow #455 RR4b-2: the most tasks a `pool` row lists in `lifted`; fix round 1: and a `line`
+/// row in `pressed`.
+pub const MAX_GOAL_PAGE_LIFTED: usize = 256;
+
+/// Workflow #455 RR4b-2: how a pool's need was reached: the pool of an item without a recipe
+/// (`lands`), of an item with a recipe whose holding covers part of its need (`covered`), of one
+/// whose holding is not known (`unsplit`), or of one whose recipe's items in hand make part of what
+/// is not covered (`making`, with the made part).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GoalNeedKind {
+    Lands,
+    Covered,
+    Unsplit,
+    Making,
+}
+
+/// Workflow #455 RR4b-2: the numbers the `goal_records_need` of a pool's goal says in the
+/// evaluation: what the characters need of the pool as stacked on the goal (`needed`; `made`, the
+/// made part, on the goal the needs alone give a `making` pool), the stock the stored goal asks,
+/// and, while the evaluation knows the holding, the holding, the part of it that goes to the
+/// characters and the gap; else why not (`pending`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GoalNeedGoal {
+    pub needed: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub made: Option<u64>,
+    pub stock: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_characters: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gap: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending: Option<GoalNeedPending>,
+}
+
+/// Workflow #455 RR4b-2: why the evaluation did not know the holding of a goal's pool: its reading
+/// is missing, expired, of no confidence or of no valid value (the words of a resource target's
+/// pending observation), or the goal's step or importance does not resolve (`unresolved`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GoalNeedPending {
+    Missing,
+    Expired,
+    LowConfidence,
+    InvalidValue,
+    Unresolved,
 }
 
 /// Whether a flag is off (absent from the wire).

@@ -1347,7 +1347,21 @@ in one place of the policy crate (`line_pool`), and nowhere copied.
 - **Shown as a goal is shown.** `ResourceTargetView`'s `active` lists it as stored, with its
   condition, and the goal page lists the entry with its `{at_least}`, who set it, the pool's
   reading and the gap, how far the holding is below the line, by the code that shows any resource
-  entry. No wire member is new.
+  entry. No wire member of `GoalView` is new.
+- **The mark** (#455 RR4b-L, since 0.12.105; register §1.562; `runtime-client` 16). What tells a
+  line from a stock goal on the page is the part `lines` of `GoalPageView`
+  ([runtime-interface.md](runtime-interface.md), "The goal page's needs and lines"): one row
+  `{target_id, pool, entry?, at_least}` for each stored target whose pool, as the record's instance
+  resolves it in the catalogue in force, writes `spend_line`, read through the policy crate's one
+  public reading of the check (`line_pool_of`, around `line_pool`), which the evaluation's walk
+  leaves lines out by too; `entry` the `resource` entry of `goals.json` that shows it. Every other
+  stored target is a stock goal, whose gap is what is still to produce. Since the slice's fix round
+  the row also says the spenders the line pressed: `pressed`, the tasks whose decision in the last
+  evaluation carried `spend_line_pressed` for the pool, with `pressed_total`, collected from that
+  evaluation's decisions as they stand and changing none, where it had the line in effect at the
+  row's amount (an empty list: nothing pressed); a line it did not judge (stored or set again since,
+  not in effect then) has neither member. The row carries no reading of the pool, which the
+  evaluation knows there only where it pressed something; the goal page's resource entry shows it.
 - **A target with its own terms stored before.** The builds of 0.12.97 to 0.12.100 took a target
   with its own `scale` and `importance_milli` on such a pool, which then weighed its producers. A
   stored record is never checked again, so this build loads such a record as it is, reads that

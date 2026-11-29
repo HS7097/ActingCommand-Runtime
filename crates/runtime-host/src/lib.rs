@@ -41,6 +41,8 @@ mod failure_pacing;
 mod goal_needs;
 // Workflow #455 RR4b-1: the goal page in pages, its rows and its cut, pure.
 mod goal_page;
+// Workflow #455 RR4b-2 with RR4b-L: the goal page's parts `needs`, `items` and `lines`, pure.
+mod goal_page_needs;
 // Workflow #455 RR2: the instance fact `session.goal_records`, a records entry's stored records,
 // read and composed, pure.
 mod goal_records;

@@ -110,10 +110,13 @@ pub use goals::*;
 // of 12 or lower refuses; `min` stays 12, declared [12, 13]. Revision 15 (Workflow #455 RR4b-1,
 // since 0.12.104): the request kind `GoalPageView` with its result (`goals.rs`), which no client of
 // 14 sends; every earlier request is answered as before, `GoalView` byte for byte, declared
-// [12, 15]. Revision 16 (Workflow #503 FACT-P, since 0.12.105): the request member
-// `InstanceFactSnapshot.page` (`InstanceFactPage`) and the answer member `page`
-// (`InstanceFactPageAnswer`), which only a request with the member gets; a request without it is
-// answered byte for byte as before, declared [12, 16].
+// [12, 15]. Revision 16 (since 0.12.105; two slices share it): Workflow #455 RR4b-2 with RR4b-L,
+// the parts `needs`, `items` and `lines` of `GoalPageView` with their rows, the cursor's
+// `set_sha256` and the page's `evaluated_at_unix_ms` and `kept_state`, which no client of 15
+// sends or is answered; and Workflow #503 FACT-P, the request member `InstanceFactSnapshot.page`
+// (`InstanceFactPage`) and the answer member `page` (`InstanceFactPageAnswer`), which only a
+// request with the member gets. Every part and every request of 15 is answered byte for byte as
+// before, declared [12, 16].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";

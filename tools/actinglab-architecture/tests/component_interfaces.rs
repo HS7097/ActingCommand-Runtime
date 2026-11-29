@@ -102,7 +102,9 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   to 35: the member `unavailable_probe` of the `scheduling` section; revisions 5 to 34 are
 ///   still read, so [5, 35]. #503 MEM (0.12.102, register §1.556) raises it to 36: the members
 ///   `start_commit_reserve_bytes` and `start_spacing_ms` of the `emulator_control` section;
-///   revisions 5 to 35 are still read, so [5, 36].
+///   revisions 5 to 35 are still read, so [5, 36]. #503 MEM-R (0.12.105, register §1.561) raises
+///   it to 37: the members `relief_commit_bytes` and `relief_confirm_ms` of the `emulator_control`
+///   section; revisions 5 to 36 are still read, so [5, 37].
 /// - `install-control` was [0, 1] (model-378 §16 A-7). Workflow #434 LAB-6S4a (0.12.63, register
 ///   §1.287, "Slice LAB-6S4a") lowers it to [0, 0]: the request kind `InstallTransition` and
 ///   actingd's `--install-held` start, which revision 1 named, are gone; an installer that speaks
@@ -264,13 +266,14 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   instance and `min` stays until the release that answers it, so [12, 14]. Workflow #455 RR4b-1
 ///   (0.12.104, register §1.557) raises `max` to 15: the request kind `GoalPageView` with its
 ///   result, which no client of 14 sends; every earlier request is answered as before, `GoalView`
-///   byte for byte, so [12, 15]. Workflow #503 FACT-P (0.12.105, register §1.563) raises `max` to
-///   16: the request member `InstanceFactSnapshot.page` with the answer's `page`, which only a
-///   request with the member gets; a request without it is answered byte for byte as before, so
-///   [12, 16].
+///   byte for byte, so [12, 15]. Workflow #455 RR4b-2 (0.12.105, register §1.562) and Workflow
+///   #503 FACT-P (0.12.105, register §1.563) raise `max` to 16 together: the parts `needs`,
+///   `items` and `lines` of `GoalPageView`, which no client of 15 sends, and the request member
+///   `InstanceFactSnapshot.page` with the answer's `page`, which only a request with the member
+///   gets; every part and every request of 15 is answered byte for byte as before, so [12, 16].
 /// - `runtime-outcomes` [1, 1]: the new interface of model-378 §10.
 const V0120: &[(&str, [u64; 2])] = &[
-    ("actingd-config", [5, 36]),
+    ("actingd-config", [5, 37]),
     ("install-control", [0, 0]),
     ("install-selection", [1, 1]),
     ("ledger", [3, 11]),

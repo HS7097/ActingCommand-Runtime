@@ -1915,11 +1915,13 @@ impl RuntimeClient {
     }
 
     /// Reads one page of the part `part` of `instance_alias`'s goal page (`GoalPageView`, Workflow
-    /// #455 RR4b-1, register §1.557, `runtime-client` 15): after `cursor` (the page before's
+    /// #455 RR4b-1, register §1.557, `runtime-client` 15; the parts `needs`, `items` and `lines`,
+    /// Workflow #455 RR4b-2, §1.562, `runtime-client` 16): after `cursor` (the page before's
     /// `next`; `None`: the first page), at most `limit` rows (`None`: the part's default).
     /// Read-only. An answer for another instance is unexpected. A Runtime that does not know the
-    /// operation drops the connection, which this call reports as `runtime_operation_unsupported`,
-    /// as `goal_view` does: a client then shows the goal page of revision 14.
+    /// operation, or (one of 15) the part, drops the connection, which this call reports as
+    /// `runtime_operation_unsupported`, as `goal_view` does: a client then shows the goal page of
+    /// revision 14, or of 15 without those parts.
     pub fn goal_page_view(
         &self,
         instance_alias: &str,

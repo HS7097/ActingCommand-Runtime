@@ -19,7 +19,9 @@
 //! - **What the evaluator does with it**: it stacks it on the stored goals
 //!   (`crate::resource_targets::stack_record_needs`), says it in the candidates' reasons
 //!   ([`InstanceRecordNeeds::note_reasons`], [`need_reason`]), and hashes its identity into each
-//!   candidate's decision identity.
+//!   candidate's decision identity. #455 RR4b-2 (register §1.562): it hands out, beside the
+//!   evaluation, the set and each goal's `goal_records_need` numbers with the tasks whose term
+//!   carried them ([`EvaluatedNeeds`]), which the host keeps for the goal page.
 //!
 //! Nothing here reads a clock, a file, a lock or the ledger.
 
@@ -41,7 +43,7 @@ use crate::resource_targets::{
 };
 use crate::{
     CompiledCatalog, DecisionReason, EvaluationFacts, EvaluationTime, GivenPoolReadings,
-    HandedRuns, ListRowsUnknown, PolicyEvaluationResult, ScopeSelector,
+    HandedRuns, ListRowsUnknown, PolicyEvaluationResult, ScopeSelector, TaskDecision,
 };
 
 /// The version word the identity of a computed set is hashed under.
@@ -266,6 +268,47 @@ impl IdentityWriter {
 }
 
 impl RecordNeedsNote {
+    /// #455 RR4b-2 (register §1.562): the token of `unknown_reason` the note's reason carries, as
+    /// [`InstanceRecordNeeds::note_reasons`] says it: of a progress list that gives no reading, and
+    /// of a holding not known (its observation's; none when the id names no pool) or unread
+    /// (`fact_stale`); none for every other note. The goal page's `note` rows read it here.
+    pub fn reason_token(&self) -> Option<&'static str> {
+        match self {
+            Self::ProgressUnknown { reason, .. } => Some(reason.token()),
+            Self::HoldingUnknown { reason, .. } => {
+                reason.map(|pending| unknown_token(pending_unknown(pending)))
+            }
+            Self::HoldingUnread { .. } => Some(unknown_token(UnknownReason::FactStale)),
+            Self::NotApplied { .. }
+            | Self::NotHeld { .. }
+            | Self::RowMissing { .. }
+            | Self::ReadingMissing { .. }
+            | Self::PositionUnknown { .. }
+            | Self::ItemUnweighed { .. }
+            | Self::Condition { .. } => None,
+        }
+    }
+
+    /// #455 RR4b-2 fix round 1 (register §1.562): the code the candidates' reason says the note
+    /// with, one for each kind of note (a holding unread is said as one not known). The one
+    /// mapping: [`InstanceRecordNeeds::note_reasons`] and the goal page's `note` rows both take
+    /// the code here.
+    pub const fn code(&self) -> PolicyCode {
+        match self {
+            Self::NotApplied { .. } => PolicyCode::GoalRecordsNotApplied,
+            Self::NotHeld { .. } => PolicyCode::GoalRecordsNotHeld,
+            Self::ProgressUnknown { .. } => PolicyCode::GoalRecordsProgressUnknown,
+            Self::RowMissing { .. } => PolicyCode::GoalRecordsRowMissing,
+            Self::ReadingMissing { .. } => PolicyCode::GoalRecordsReadingMissing,
+            Self::PositionUnknown { .. } => PolicyCode::GoalRecordsPositionUnknown,
+            Self::HoldingUnknown { .. } | Self::HoldingUnread { .. } => {
+                PolicyCode::GoalRecordsHoldingUnknown
+            }
+            Self::ItemUnweighed { .. } => PolicyCode::GoalRecordsItemUnweighed,
+            Self::Condition { .. } => PolicyCode::GoalRecordsCondition,
+        }
+    }
+
     /// Writes the note into an identity.
     fn write(&self, writer: &mut IdentityWriter) {
         match self {
@@ -479,27 +522,34 @@ impl InstanceRecordNeeds {
     /// `goal_records_holding_unknown` (one for each pool, `pool_id` and the `unknown_reason` of
     /// its observation; #455 RR3c, `fact_stale` for an unread holding),
     /// `goal_records_item_unweighed` and `goal_records_condition`, in this order;
-    /// each lists its records, columns or items in the order computed.
+    /// each lists its records, columns or items in the order computed. #455 RR4b-2 fix round 1
+    /// (register §1.562): each reason's code is its notes' ([`RecordNeedsNote::code`]).
     pub(crate) fn note_reasons(&self) -> Vec<DecisionReason> {
-        let mut not_applied = BTreeMap::<GoalProblem, Vec<String>>::new();
-        let mut not_held = Vec::new();
-        let mut progress = BTreeMap::<(&str, &'static str), (UnknownReason, Vec<String>)>::new();
-        let mut row = BTreeMap::<&str, Vec<String>>::new();
-        let mut reading = BTreeMap::<&str, Vec<String>>::new();
-        let mut position = Vec::new();
+        let mut not_applied = BTreeMap::<GoalProblem, Said>::new();
+        let mut not_held = None::<Said>;
+        let mut progress = BTreeMap::<(&str, &'static str), (UnknownReason, Said)>::new();
+        let mut row = BTreeMap::<&str, Said>::new();
+        let mut reading = BTreeMap::<&str, Said>::new();
+        let mut position = None::<Said>;
         let mut holding = Vec::new();
-        let mut unweighed = Vec::new();
-        let mut conditions = Vec::new();
+        let mut unweighed = None::<Said>;
+        let mut conditions = None::<Said>;
         for note in &self.notes {
             match note {
                 RecordNeedsNote::NotApplied { record, problem } => {
-                    not_applied.entry(*problem).or_default().push(
-                        record
-                            .as_ref()
-                            .map_or_else(|| "record".to_owned(), RecordRef::item),
-                    );
+                    not_applied
+                        .entry(*problem)
+                        .or_insert_with(|| Said::of(note))
+                        .items
+                        .push(
+                            record
+                                .as_ref()
+                                .map_or_else(|| "record".to_owned(), RecordRef::item),
+                        );
                 }
-                RecordNeedsNote::NotHeld { record } => not_held.push(record.item()),
+                RecordNeedsNote::NotHeld { record } => {
+                    Said::onto(&mut not_held, note).push(record.item());
+                }
                 RecordNeedsNote::ProgressUnknown {
                     record,
                     column,
@@ -509,8 +559,9 @@ impl InstanceRecordNeeds {
                     let unknown = reason.reason();
                     progress
                         .entry((fact_key.as_str(), unknown_token(unknown)))
-                        .or_insert_with(|| (unknown, Vec::new()))
+                        .or_insert_with(|| (unknown, Said::of(note)))
                         .1
+                        .items
                         .push(match column {
                             Some(column) => format!("{}/{column}", record.item()),
                             None => record.item(),
@@ -522,7 +573,8 @@ impl InstanceRecordNeeds {
                     fact_key,
                 } => row
                     .entry(fact_key.as_str())
-                    .or_default()
+                    .or_insert_with(|| Said::of(note))
+                    .items
                     .push(format!("{}/{column}", record.item())),
                 RecordNeedsNote::ReadingMissing {
                     record,
@@ -531,72 +583,79 @@ impl InstanceRecordNeeds {
                     reading: missing,
                 } => reading
                     .entry(fact_key.as_str())
-                    .or_default()
+                    .or_insert_with(|| Said::of(note))
+                    .items
                     .push(format!("{}/{column}:{missing}", record.item())),
                 RecordNeedsNote::PositionUnknown { record, column } => {
-                    position.push(format!("{}/{column}", record.item()));
+                    Said::onto(&mut position, note).push(format!("{}/{column}", record.item()));
                 }
                 RecordNeedsNote::HoldingUnknown {
                     item,
                     pool_id,
                     reason,
-                } => holding.push((item.as_str(), pool_id.as_str(), reason.map(pending_unknown))),
+                } => holding.push((
+                    note.code(),
+                    item.as_str(),
+                    pool_id.as_str(),
+                    reason.map(pending_unknown),
+                )),
                 RecordNeedsNote::HoldingUnread { item, pool_id } => {
                     let stale = Some(UnknownReason::FactStale);
-                    holding.push((item.as_str(), pool_id.as_str(), stale));
+                    holding.push((note.code(), item.as_str(), pool_id.as_str(), stale));
                 }
                 RecordNeedsNote::ItemUnweighed { item, need } => {
-                    unweighed.push(format!("{item}:{need}"));
+                    Said::onto(&mut unweighed, note).push(format!("{item}:{need}"));
                 }
                 RecordNeedsNote::Condition {
                     record,
                     column,
                     condition,
-                } => conditions.push(format!("{}/{column}:{condition}", record.item())),
+                } => Said::onto(&mut conditions, note)
+                    .push(format!("{}/{column}:{condition}", record.item())),
             }
         }
-        let listed = |items: &[String]| bounded_list(String::new(), items, ",");
+        let listed = |said: &Said| bounded_list(String::new(), said.items.as_slice(), ",");
         let mut reasons = Vec::new();
-        for (problem, items) in &not_applied {
+        for (problem, said) in &not_applied {
             reasons.push(DecisionReason {
-                outcome: Outcome::new(PolicyCode::GoalRecordsNotApplied).goal_problem(*problem),
-                detail: listed(items.as_slice()),
+                outcome: Outcome::new(said.code).goal_problem(*problem),
+                detail: listed(said),
             });
         }
-        if !not_held.is_empty() {
+        if let Some(said) = &not_held {
             reasons.push(DecisionReason {
-                outcome: Outcome::new(PolicyCode::GoalRecordsNotHeld),
-                detail: listed(not_held.as_slice()),
+                outcome: Outcome::new(said.code),
+                detail: listed(said),
             });
         }
-        for ((fact_key, _), (unknown, items)) in &progress {
+        for ((fact_key, _), (unknown, said)) in &progress {
             reasons.push(DecisionReason {
-                outcome: Outcome::new(PolicyCode::GoalRecordsProgressUnknown)
+                outcome: Outcome::new(said.code)
                     .fact_key(*fact_key)
                     .unknown_reason(UnknownReasonToken(*unknown)),
-                detail: listed(items.as_slice()),
+                detail: listed(said),
             });
         }
-        for (fact_key, items) in &row {
+        for (fact_key, said) in &row {
             reasons.push(DecisionReason {
-                outcome: Outcome::new(PolicyCode::GoalRecordsRowMissing).fact_key(*fact_key),
-                detail: listed(items.as_slice()),
+                outcome: Outcome::new(said.code).fact_key(*fact_key),
+                detail: listed(said),
             });
         }
-        for (fact_key, items) in &reading {
+        for (fact_key, said) in &reading {
             reasons.push(DecisionReason {
-                outcome: Outcome::new(PolicyCode::GoalRecordsReadingMissing).fact_key(*fact_key),
-                detail: listed(items.as_slice()),
+                outcome: Outcome::new(said.code).fact_key(*fact_key),
+                detail: listed(said),
             });
         }
-        if !position.is_empty() {
+        if let Some(said) = &position {
             reasons.push(DecisionReason {
-                outcome: Outcome::new(PolicyCode::GoalRecordsPositionUnknown),
-                detail: listed(position.as_slice()),
+                outcome: Outcome::new(said.code),
+                detail: listed(said),
             });
         }
-        for (item, pool_id, reason) in holding {
-            let mut outcome = Outcome::new(PolicyCode::GoalRecordsHoldingUnknown).pool_id(pool_id);
+        for (told, item, pool_id, reason) in holding {
+            let mut outcome = Outcome::new(told).pool_id(pool_id);
             if let Some(reason) = reason {
                 outcome = outcome.unknown_reason(UnknownReasonToken(reason));
             }
@@ -605,19 +664,36 @@ impl InstanceRecordNeeds {
                 detail: format!("item={item}"),
             });
         }
-        if !unweighed.is_empty() {
+        for said in [&unweighed, &conditions].into_iter().flatten() {
             reasons.push(DecisionReason {
-                outcome: Outcome::new(PolicyCode::GoalRecordsItemUnweighed),
-                detail: listed(unweighed.as_slice()),
-            });
-        }
-        if !conditions.is_empty() {
-            reasons.push(DecisionReason {
-                outcome: Outcome::new(PolicyCode::GoalRecordsCondition),
-                detail: listed(conditions.as_slice()),
+                outcome: Outcome::new(said.code),
+                detail: listed(said),
             });
         }
         reasons
+    }
+}
+
+/// #455 RR4b-2 fix round 1 (register §1.562): what one reason of
+/// [`InstanceRecordNeeds::note_reasons`] gathers of its notes: the code they are said with
+/// ([`RecordNeedsNote::code`]) and their records, columns or items, in the order computed.
+struct Said {
+    code: PolicyCode,
+    items: Vec<String>,
+}
+
+impl Said {
+    /// Nothing gathered yet, under the code of `note`.
+    fn of(note: &RecordNeedsNote) -> Self {
+        Self {
+            code: note.code(),
+            items: Vec::new(),
+        }
+    }
+
+    /// The items `slot` gathers, under the code of its first note, `note` when it is the first.
+    fn onto<'a>(slot: &'a mut Option<Self>, note: &RecordNeedsNote) -> &'a mut Vec<String> {
+        &mut slot.get_or_insert_with(|| Self::of(note)).items
     }
 }
 
@@ -631,37 +707,222 @@ const fn pending_unknown(reason: ResourceTargetPendingReason) -> UnknownReason {
     }
 }
 
+/// #455 RR4b-2 (register §1.562): why the evaluation does not know the holding of a goal's pool, so
+/// that its `goal_records_need` says `pending`: the pool's observation is pending, with its reason,
+/// or the goal's step or importance does not resolve (its `resource_targets` item says which).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NeedPending {
+    Observation(ResourceTargetPendingReason),
+    Unresolved,
+}
+
+/// #455 RR4b-2 (register §1.562): the holding of a goal's pool as `goal_records_need` says it: what
+/// is held, how much of it goes to the characters (the lesser of the holding and what they need)
+/// and the gap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NeedHeld {
+    pub held: u64,
+    pub to_characters: u64,
+    pub gap: u64,
+}
+
+/// #455 RR4b-2 (register §1.562; `contracts/runtime-interface.md`, "The goal page's needs and
+/// lines"): the numbers the `goal_records_need` of one goal says, computed once for the goal by the
+/// evaluation and handed out of it as they are: what the characters need of its pool as stacked on
+/// the goal (`needed`; #455 MAKE: `made`, the made part, on a goal of a pool of the kind
+/// [`PoolNeedKind::Making`]), the stock its stored goal asks (0 without one), and the holding with
+/// its parts while the evaluation knows it, else why not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NeedNumbers {
+    pub needed: u64,
+    pub made: Option<u64>,
+    pub stock: u64,
+    pub held: Result<NeedHeld, NeedPending>,
+}
+
+impl NeedNumbers {
+    /// The numbers of the need `need` stacked on a goal whose stored goal asks `stock`, its pool
+    /// held as `holding` says (`(held, gap)`) or not known.
+    pub(crate) fn new(
+        need: PoolNeed,
+        stock: u64,
+        holding: Result<(u64, u64), NeedPending>,
+    ) -> Self {
+        Self {
+            needed: need.need,
+            made: match need.kind {
+                PoolNeedKind::Making { made } => Some(made),
+                PoolNeedKind::Lands | PoolNeedKind::Covered | PoolNeedKind::Unsplit => None,
+            },
+            stock,
+            held: holding.map(|(held, gap)| NeedHeld {
+                held,
+                to_characters: held.min(need.need),
+                gap,
+            }),
+        }
+    }
+}
+
+/// #455 RR4b-2 (register §1.562): one goal's `goal_records_need` as an evaluation gave it: the
+/// goal's pool, by the id the root's files write it, the reason's numbers, and the catalogue tasks
+/// of the instance whose resource term carried it, in catalogue order (the tasks the goal covers).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GoalNeedTaken {
+    pub pool_id: String,
+    pub numbers: NeedNumbers,
+    pub lifted: Vec<String>,
+}
+
+/// #455 RR4b-2 (register §1.562): what one evaluation gave of an instance's needs: the set it was
+/// given, and the `goal_records_need` of each goal the set was stacked on, in the goals' order, with
+/// the tasks it lifted. A v1 or unreadable stored record stacks nothing, so its goals are none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstanceNeedsTaken {
+    pub set: InstanceRecordNeeds,
+    pub goals: Vec<GoalNeedTaken>,
+}
+
+/// #455 RR4b-2 fix round 1 (register §1.562; `contracts/runtime-interface.md`, "The goal page's
+/// needs and lines"): a line in effect on an instance as one evaluation judged it: its amount `L`
+/// (the stored target's `at_least`, as the benefit gate read it), and the catalogue tasks whose
+/// decision in that evaluation carried `spend_line_pressed` for its pool, in catalogue order (none:
+/// nothing was pressed below it).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LineJudged {
+    pub at_least: u64,
+    pub pressed: Vec<String>,
+}
+
+/// #455 RR4b-2 (register §1.562; `contracts/runtime-interface.md`, "The goal page's needs and
+/// lines"): what an evaluation hands out of the needs it was given (`evaluate_with_goal_needs`), by
+/// instance alias, for every instance whose set it stacked: nothing of it is computed for the page
+/// that the evaluation does not compute for its decisions, nothing of it changes a decision, and
+/// nothing of it is stored. Fix round 1: and the lines in effect it judged by, on every instance
+/// that has one, by the catalogue pool each is on ([`LineJudged`]), with the tasks it pressed once
+/// its decisions stand ([`Self::note_pressed`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EvaluatedNeeds {
+    instances: BTreeMap<String, InstanceNeedsTaken>,
+    lines: BTreeMap<String, BTreeMap<String, LineJudged>>,
+}
+
+impl EvaluatedNeeds {
+    /// The instance `instance_id` was given `taken`; a later one replaces it.
+    pub(crate) fn give(&mut self, instance_id: &str, taken: InstanceNeedsTaken) {
+        self.instances.insert(instance_id.to_owned(), taken);
+    }
+
+    /// Fix round 1: the lines in effect the evaluation's benefit gate judges by (`lines`, the
+    /// other half of the walk that leaves lines out of what is weighed), each with nothing pressed
+    /// yet.
+    pub(crate) fn give_lines(&mut self, lines: &crate::resource_targets::StoredSpendLines) {
+        self.lines = lines
+            .in_effect()
+            .iter()
+            .map(|(instance_id, pools)| {
+                let judged = pools
+                    .iter()
+                    .map(|(pool_id, at_least)| {
+                        let line = LineJudged {
+                            at_least: *at_least,
+                            pressed: Vec::new(),
+                        };
+                        (pool_id.clone(), line)
+                    })
+                    .collect::<BTreeMap<_, _>>();
+                (instance_id.clone(), judged)
+            })
+            .collect();
+    }
+
+    /// Fix round 1 (register §1.562): notes on each line the tasks of `catalog` whose decision of
+    /// `decisions` (the evaluation's that handed this out, as they stand) carries
+    /// `spend_line_pressed` for its pool on its instance, in catalogue order. The gate presses only
+    /// below a line in effect, so every such reason is on one of them. It reads the decisions and
+    /// changes none.
+    pub fn note_pressed(&mut self, catalog: &CompiledCatalog, decisions: &[TaskDecision]) {
+        for decision in decisions {
+            let Some(instance_id) = decision.instance_id.as_deref() else {
+                continue;
+            };
+            let Some(lines) = self.lines.get_mut(instance_id) else {
+                continue;
+            };
+            for given in &decision.reasons {
+                if !given.outcome.is(PolicyCode::SpendLinePressed) {
+                    continue;
+                }
+                let Some(pool_id) = given
+                    .outcome
+                    .value("pool_id")
+                    .and_then(|value| value.as_str())
+                else {
+                    continue;
+                };
+                if let Some(line) = lines.get_mut(pool_id) {
+                    line.pressed.push(decision.task_id.clone());
+                }
+            }
+        }
+        let order = catalog
+            .catalog()
+            .tasks
+            .tasks
+            .iter()
+            .enumerate()
+            .map(|(index, task)| (task.id.as_str(), index))
+            .collect::<BTreeMap<_, _>>();
+        for line in self.lines.values_mut().flat_map(BTreeMap::values_mut) {
+            line.pressed
+                .sort_by_key(|task_id| order.get(task_id.as_str()).copied());
+        }
+    }
+
+    /// What the evaluation gave of the instance `instance_id`'s needs.
+    pub fn get(&self, instance_id: &str) -> Option<&InstanceNeedsTaken> {
+        self.instances.get(instance_id)
+    }
+
+    /// Fix round 1: the lines in effect on the instance `instance_id` the evaluation judged, by
+    /// catalogue pool id; none when no line was in effect there.
+    pub fn lines(&self, instance_id: &str) -> Option<&BTreeMap<String, LineJudged>> {
+        self.lines.get(instance_id)
+    }
+}
+
 /// `goal_records_need` (info) of the pool `pool_id` on a candidate its stacked goal covers: what
 /// the characters need of it (`needed`), the stock its stored goal asks (`stock`, 0 without one),
 /// its holding (`held`), how much of the holding goes to the characters (`to_characters`, the
 /// lesser of the two), the gap (`max(0, needed + stock - held)`) and the tables' sha256; the holding
 /// and what follows from it `pending` while the evaluation does not know it. #455 MAKE (register
 /// §1.558): on a pool of the kind [`PoolNeedKind::Making`], then `made`, the made part, there only.
+/// #455 RR4b-2 (register §1.562): the numbers are the goal's [`NeedNumbers`], the ones the
+/// evaluation hands out; the text is as before.
 pub(crate) fn need_reason(
     pool_id: &str,
-    need: PoolNeed,
-    stock: u64,
-    held_and_gap: Option<(u64, u64)>,
+    numbers: &NeedNumbers,
     tables_sha256: Option<&str>,
 ) -> DecisionReason {
-    let (held, to_characters, gap) = match held_and_gap {
-        Some((held, gap)) => (
-            held.to_string(),
-            held.min(need.need).to_string(),
-            gap.to_string(),
+    let (held, to_characters, gap) = match numbers.held {
+        Ok(known) => (
+            known.held.to_string(),
+            known.to_characters.to_string(),
+            known.gap.to_string(),
         ),
-        None => (
+        Err(_) => (
             "pending".to_owned(),
             "pending".to_owned(),
             "pending".to_owned(),
         ),
     };
     let mut detail = format!(
-        "needed={} stock={stock} held={held} to_characters={to_characters} gap={gap} tables={}",
-        need.need,
+        "needed={} stock={} held={held} to_characters={to_characters} gap={gap} tables={}",
+        numbers.needed,
+        numbers.stock,
         tables_sha256.unwrap_or("none")
     );
-    if let PoolNeedKind::Making { made } = need.kind {
+    if let Some(made) = numbers.made {
         detail.push_str(&format!(" made={made}"));
     }
     DecisionReason {

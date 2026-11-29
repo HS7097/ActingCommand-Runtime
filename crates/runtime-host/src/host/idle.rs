@@ -162,7 +162,7 @@ use super::lease::HostClaim;
 use super::resource_fence::UnconfirmedResources;
 use super::startup_package::{HostPackageRun, PendingStartupPackage};
 use super::*;
-use crate::codes::{HostCode, HostLocation, IdleCode, IdleLocation, IdleWakeCause};
+use crate::codes::{HostCode, HostLocation, IdleCode, IdleLocation, IdleWakeCause, ReliefCause};
 use crate::idle_action::{
     IdleEnd, IdlePlan, IdlePlanner, IdleRequirement, IdleStep, IdleView, KeptIdle, KeptState,
     REST_DECLARATION_MEMBER, REST_IDLE_ACTION, WakeWork, WithheldStop,
@@ -229,6 +229,31 @@ pub(super) struct PendingIdleAction {
     identity: Option<(String, String)>,
     /// Shared by the claim's request and the action's own requests.
     causation_id: actingcommand_contract::IssuedCausationId,
+    /// #503 MEM-R (register §1.561): the stop is relief's, with what it read and why it chose the
+    /// instance; none for every action the idle check decides.
+    relief: Option<super::emulator_relief::ReliefStop>,
+}
+
+/// #503 MEM-R (register §1.561): where an instance relief may stop stands in relief's order,
+/// smallest first: one blocked at its entry (`idle` false) before an idle one, the longest-blocked
+/// first, then the one whose next due time is farthest (`nearness`, `u64::MAX` less that time;
+/// `0` when none is planned, the farthest); by alias at last, so the choice is the same every
+/// time.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct ReliefOrder {
+    idle: bool,
+    blocked_since_unix_ms: u64,
+    nearness: u64,
+    alias: String,
+}
+
+/// #503 MEM-R: the instance relief chooses so far, with what its stop needs.
+struct ReliefCandidate {
+    order: ReliefOrder,
+    instance_id: InstanceId,
+    config: actingcommand_runtime_config::IdleConfig,
+    plan: IdlePlan,
+    cause: ReliefCause,
 }
 
 /// IDLE-1P (#405): the start anchor that wrote a `host.idle_state` record (#405 N-2) and what it
@@ -573,6 +598,7 @@ impl HostShared {
                         .issuer()
                         .mint_causation_id()
                         .map_err(|_| runtime_identifier_error())?,
+                    relief: None,
                 })
             };
             let taken = match step {
@@ -1413,8 +1439,17 @@ impl HostShared {
         let paused = gate.routine_held() || gate.blackout();
         let queued =
             lock(&self.scheduler, IdleLocation::Action)?.queued_count(pending.instance_id) > 0;
-        // IDLE-3 (#447): the latest plan read again, by the rule the step was decided by.
-        let outdated = !self.idle_step_stands(pending)?;
+        // IDLE-3 (#447): the latest plan read again, by the rule the step was decided by. #503
+        // MEM-R: relief's stop is not held to the plan's gap, which it overrides; it is held to the
+        // runs the policy dispatched on the instance, as relief chose it, and (fix round 1, ruling
+        // 4) to the commit read once more here, whose reading its warning then carries.
+        let (outdated, relief) = match pending.relief {
+            Some(_) => {
+                let relief = self.relief_stands_on_key(pending)?;
+                (relief.is_none(), relief)
+            }
+            None => (!self.idle_step_stands(pending)?, None),
+        };
         // IDLE-2: the planner asks only for a tier, never for `auto` itself.
         let no_tier = matches!(action, IdleAction::None | IdleAction::Auto(_));
         if paused || queued || outdated || no_tier || self.fatal.is_shutdown_requested() {
@@ -1491,7 +1526,13 @@ impl HostShared {
             Some(application_id) => outcome.application_id(application_id),
             None => outcome,
         };
-        self.record_idle(links, outcome)
+        self.record_idle(links, outcome)?;
+        // #503 MEM-R: relief's stop is told after the stop's own records, with the reading taken on
+        // its key (fix round 1, ruling 4).
+        match relief {
+            Some(relief) => self.record_relief_stop(pending.instance_id, alias, relief),
+            None => Ok(()),
+        }
     }
 
     /// IDLE-2: a granted rest's claim on its instance's worker. On the key the instance is checked
@@ -1727,6 +1768,218 @@ impl HostShared {
             pending.min_gap_ms,
             now_unix_ms,
         ))
+    }
+
+    /// #503 MEM-R (register §1.561): whether relief's stop still stands on its claim's key, and
+    /// with what it is told: the scheduler's latest plan counts the end of every run the policy
+    /// dispatched on the instance (`PolicyHost::idle_runs_counted`; no plan, no evaluated cycle
+    /// since the start, leaves it as it was chosen, as [`crate::idle_action::stands_on_key`]
+    /// does); then (fix round 1, ruling 4) the host's commit, read once more with the gate's own
+    /// read (`read_commit`), is still below the line in effect now. The stop then goes on, told
+    /// with that reading, that line and the cause relief chose it for. At or above the line, with
+    /// relief off by now, or when the read fails (a guard that cannot see stops nothing), it does
+    /// not stand: the caller abandons it as every action abandoned on its key, and nothing of
+    /// relief is told for it. A pause, a queued request and a shutdown are read beside it as for
+    /// every action.
+    fn relief_stands_on_key(
+        &self,
+        pending: &PendingIdleAction,
+    ) -> RuntimeHostResult<Option<super::emulator_relief::ReliefStop>> {
+        let Some(chosen) = pending.relief else {
+            return Ok(None);
+        };
+        let alias = pending.instance_alias.as_str();
+        let counted = {
+            let policy = lock(self.policy()?, IdleLocation::Action)?;
+            policy.idle_plan(alias).is_none() || policy.idle_runs_counted(alias)
+        };
+        if !counted {
+            return Ok(None);
+        }
+        let Some(line_bytes) = self.emulator_start_gate_settings()?.relief_line_bytes() else {
+            return Ok(None);
+        };
+        Ok(self
+            .read_commit()
+            .ok()
+            .filter(|sample| sample.available_bytes < line_bytes)
+            .map(|sample| super::emulator_relief::ReliefStop {
+                sample,
+                line_bytes,
+                cause: chosen.cause,
+            }))
+    }
+
+    /// #503 MEM-R (register §1.561; `contracts/emulator-control.md`, "Relief below the start
+    /// gate"): relief's choice once the host's available commit (`sample`) stayed below the line
+    /// in effect (`line_bytes`) for the confirm time, and its stop. Of the instances the idle check
+    /// plans for, each whose emulator runs, whose idle action in effect may stop it and on which
+    /// nothing runs or is held (`IdlePlanner::may_relieve`, on the view the idle check reads,
+    /// `idle_view`) and no fence lies; first one blocked at its entry, the longest-blocked first,
+    /// then the one whose next wake is farthest (none counts as farthest). The one chosen takes
+    /// the idle plan's stop: the planner acts on `stop_emulator` with its wake from the plan (its
+    /// next due time less the wake lead) and the action's emulator-control claim is queued, as for
+    /// an action the check decided, so the instance sleeps and its wake is an automatic start
+    /// the start gate holds. `plans`, when given (tests), stand for the scheduler's latest plan of
+    /// the instances they name, each counting the end of every run; otherwise they are read under
+    /// the policy guard without waiting, and a busy policy leaves the choice to the next sample.
+    /// Fix round 1 (ruling 5): with no emulator of such an instance on, nothing is chosen and
+    /// nothing is told (`NoneOn`); `Unavailable` is for emulators on of which none may be stopped.
+    /// Each lock is taken as the idle check takes it. A failure to queue the claim is this
+    /// instance's (#419); only a failure the Runtime does not survive is the error.
+    pub(super) fn relief_pick(
+        &self,
+        sample: actingcommand_host_metrics::CommitSample,
+        line_bytes: u64,
+        plans: Option<&BTreeMap<String, IdlePlan>>,
+    ) -> RuntimeHostResult<super::emulator_relief::ReliefPick> {
+        use super::emulator_relief::{ReliefPick, ReliefStop};
+        if self.fatal.is_shutdown_requested() || self.lifecycle_draining()? {
+            return Ok(ReliefPick::Busy);
+        }
+        let instances = lock(&self.registered_instances, IdleLocation::Check)?
+            .values()
+            .filter(|instance| {
+                instance.provenance() == ExecutionBackendProvenance::PhysicalDevice
+                    && instance.device_system_without_input_backend().is_none()
+                    && matches!(instance.emulator_state, EmulatorRunningState::On { .. })
+                    && !instance.endpoint_pending()
+            })
+            .map(|instance| (instance.instance_id(), instance.instance_alias.clone()))
+            .collect::<Vec<_>>();
+        let mut configured = Vec::with_capacity(instances.len());
+        for (instance_id, alias) in instances {
+            if let Some(config) = self.idle_settings(instance_id)? {
+                configured.push((instance_id, alias, config));
+            }
+        }
+        // Fix round 1 (ruling 5): with no emulator of an instance the idle check plans for on,
+        // there is nothing to stop and nothing to tell.
+        if configured.is_empty() {
+            return Ok(ReliefPick::NoneOn);
+        }
+        let blocked = self.entry_block_gates()?;
+        let latest = match plans {
+            Some(given) => configured
+                .iter()
+                .map(|(_, alias, _)| (alias.clone(), (given.get(alias).copied(), false)))
+                .collect::<BTreeMap<_, _>>(),
+            None => {
+                let policy = self.policy()?;
+                let read = |policy: &crate::policy_host::PolicyHost| {
+                    configured
+                        .iter()
+                        .map(|(_, alias, _)| {
+                            (
+                                alias.clone(),
+                                (policy.idle_plan(alias), !policy.idle_runs_counted(alias)),
+                            )
+                        })
+                        .collect::<BTreeMap<_, _>>()
+                };
+                match policy.try_lock() {
+                    Ok(policy) => read(&policy),
+                    Err(TryLockError::WouldBlock) => return Ok(ReliefPick::Busy),
+                    Err(TryLockError::Poisoned(_)) => {
+                        return Err(lock_poison_error(IdleLocation::Check));
+                    }
+                }
+            }
+        };
+        let now_unix_ms = self.runtime_clock_sample()?.unix_ms;
+        let mut planner = lock(&self.idle, IdleLocation::Check)?;
+        let mut chosen = None::<ReliefCandidate>;
+        for (instance_id, alias, config) in configured {
+            if self.resource_fenced(instance_id)? {
+                continue;
+            }
+            let hold = self.automatic_start_hold(&alias, IdleLocation::Check)?;
+            let (plan, run_uncounted) = latest.get(&alias).copied().unwrap_or((None, false));
+            let view = self.idle_view(instance_id, true, hold.is_some(), run_uncounted)?;
+            if !planner.may_relieve(&alias, &config, view, plan, now_unix_ms) {
+                continue;
+            }
+            let Some(plan) = plan else {
+                continue;
+            };
+            let (order, cause) = match blocked.get(&alias) {
+                Some(gate) => (
+                    ReliefOrder {
+                        idle: false,
+                        blocked_since_unix_ms: gate.since_unix_ms,
+                        nearness: 0,
+                        alias,
+                    },
+                    ReliefCause::EntryBlocked,
+                ),
+                None => (
+                    ReliefOrder {
+                        idle: true,
+                        blocked_since_unix_ms: 0,
+                        // The farthest next due time first; none counts as farthest.
+                        nearness: plan.next_due_unix_ms().map_or(0, |due| u64::MAX - due),
+                        alias,
+                    },
+                    ReliefCause::Idle,
+                ),
+            };
+            if chosen.as_ref().is_none_or(|best| order < best.order) {
+                chosen = Some(ReliefCandidate {
+                    order,
+                    instance_id,
+                    config,
+                    plan,
+                    cause,
+                });
+            }
+        }
+        let Some(ReliefCandidate {
+            order,
+            instance_id,
+            config,
+            plan,
+            cause,
+        }) = chosen
+        else {
+            return Ok(ReliefPick::Unavailable);
+        };
+        let alias = order.alias;
+        // The wake as after an action the check decided, from the plan's next due time (at once
+        // when that is now or has passed).
+        let next_due_unix_ms = plan.next_due_unix_ms();
+        let wake_at_unix_ms = next_due_unix_ms
+            .map(|due| due.saturating_sub(config.wake_lead_ms(IdleAction::StopEmulator)));
+        if !planner.relieve(&alias, wake_at_unix_ms) {
+            return Ok(ReliefPick::Unavailable);
+        }
+        let pending = PendingIdleAction {
+            instance_id,
+            instance_alias: alias.clone(),
+            work: IdleWork::Act(IdleAction::StopEmulator),
+            next_due_unix_ms,
+            wake_at_unix_ms,
+            min_gap_ms: crate::idle_action::action_min_gap_ms(&config, IdleAction::StopEmulator),
+            readings_apart: false,
+            identity: None,
+            causation_id: self
+                .events
+                .issuer()
+                .mint_causation_id()
+                .map_err(|_| runtime_identifier_error())?,
+            relief: Some(ReliefStop {
+                sample,
+                line_bytes,
+                cause,
+            }),
+        };
+        if let Err(error) = self.request_idle_action(pending) {
+            // The claim was not queued: nothing was sent, and the instance is active again.
+            planner.abandoned(&alias);
+            self.contain_idle_failure(instance_id, error, self.idle_links(instance_id)?)?;
+        }
+        // IDLE-1P: the closed instances as relief leaves them, kept for the next start.
+        self.keep_idle_state(&mut planner)?;
+        Ok(ReliefPick::Stopping(alias))
     }
 
     /// `close_app` on the claim's `key`: the declared application, the check that it is the

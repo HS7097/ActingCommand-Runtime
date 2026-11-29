@@ -183,7 +183,14 @@ what that takes are the root's `goal-tables.json` ([standard-pack-goal-tables.md
   known, said through the table's names. Its parts `options` and `positions` give the table's
   columns, classes and keys and one ladder's positions, from which a person chooses whom to raise
   and how far; the choice is written with `EditGoal` as above. No amount of what a record lacks is
-  shown in a record.
+  shown in a record. Workflow #455 RR4b-2 (since 0.12.105, `runtime-client` 16;
+  [v012-register.md](v012-register.md) §1.562): the consequence is the read's part `needs`
+  ([runtime-interface.md](runtime-interface.md), "The goal page's needs and lines"): the last
+  evaluation's own set of all the records together, each pool with what they still need of it, what
+  is in hand and the gap as that evaluation's `goal_records_need` said them, and which tasks that
+  need lifted, whether the set is still that of the records now, and the items those rows name
+  (`items`); by pool, never by record. A resource entry whose stored target is a pool's line is
+  marked by the part `lines` (RR4b-L), since its gap there is how far below the line the pool is.
 - **What the records do** (Workflow #455 RR3, since 0.12.95; [v012-register.md](v012-register.md)
   §1.538). Before every evaluation the Runtime computes from each instance's stored records, the
   root's tables, the instance's progress lists and its holdings what the recorded characters still

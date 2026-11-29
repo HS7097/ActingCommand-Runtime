@@ -1744,18 +1744,18 @@ ruling = "Workflow #455 RR4b-1 (0.12.104; register §1.557; the coordinator's wo
 reason = "Renamed: the name gave the range [12, 14] and the row of revision 14, while the test asserts the declaration [12, 15] and the rows of revision 12 (its floor 12) and 15 (the range), so the name said a range the build no longer declares."
 covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_12_to_15_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [12, 15], the row of revision 12 says min is 12 and the row of revision 15 declares [12, 15]."
 
-# apps.toml, the row of Workflow #429 R-0b (the build's runtime-client range; Workflow #503 FACT-P).
+# apps.toml, the row of Workflow #429 R-0b (the build's runtime-client range; Workflow #455 RR4b-2 and Workflow #503 FACT-P, which share revision 16).
 [[retired]]
 fragment = "apps"
 test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_12_to_15"
-ruling = "Workflow #503 FACT-P (0.12.105; register §1.563; the coordinator's work order rd-1123/brief-503-fact-p.md: the request member InstanceFactSnapshot.page takes runtime-client 16, declared [12, 16])"
-reason = "Renamed: the name gave the range [12, 15] the build declared at Workflow #455 RR4b-1, while the test asserts [12, 16] since Workflow #503 FACT-P (runtime-client max 16), so the name said a range the build no longer declares."
+ruling = "Workflow #455 RR4b-2 and Workflow #503 FACT-P (0.12.105; register §1.562 and §1.563; the coordinator's work orders rd-1123/brief-455-rr4b2.md and rd-1123/brief-503-fact-p.md: the parts needs, items and lines of GoalPageView and the request member InstanceFactSnapshot.page take runtime-client 16 together, declared [12, 16])"
+reason = "Renamed: the name gave the range [12, 15] the build declared at Workflow #455 RR4b-1, while the test asserts [12, 16] since Workflow #455 RR4b-2 and Workflow #503 FACT-P (runtime-client max 16), so the name said a range the build no longer declares."
 covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_12_to_16, in the apps.toml row of Workflow #429 R-0b: the build's own declaration speaks runtime-client [12, 16]."
 
-# apps.toml, the row of #480 PG-2e (the build's runtime-client range and the rows that state it; Workflow #503 FACT-P).
+# apps.toml, the row of #480 PG-2e (the build's runtime-client range and the rows that state it; Workflow #455 RR4b-2 and Workflow #503 FACT-P, which share revision 16).
 [[retired]]
 fragment = "apps"
 test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_12_to_15_and_its_rows_say_so"
-ruling = "Workflow #503 FACT-P (0.12.105; register §1.563; the coordinator's work order rd-1123/brief-503-fact-p.md: the request member InstanceFactSnapshot.page takes runtime-client 16, declared [12, 16])"
+ruling = "Workflow #455 RR4b-2 and Workflow #503 FACT-P (0.12.105; register §1.562 and §1.563; the coordinator's work orders rd-1123/brief-455-rr4b2.md and rd-1123/brief-503-fact-p.md: the parts needs, items and lines of GoalPageView and the request member InstanceFactSnapshot.page take runtime-client 16 together, declared [12, 16])"
 reason = "Renamed: the name gave the range [12, 15] and the row of revision 15, while the test asserts the declaration [12, 16] and the rows of revision 12 (its floor 12) and 16 (the range), so the name said a range the build no longer declares."
 covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_12_to_16_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [12, 16], the row of revision 12 says min is 12 and the row of revision 16 declares [12, 16]."

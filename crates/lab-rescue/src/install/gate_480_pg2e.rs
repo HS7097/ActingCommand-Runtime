@@ -30,7 +30,7 @@
 // `max` to 15 and keeps the floor: this build declares [12, 15]. The first test, renamed for the
 // range it asserts, reads it and the rows that state it (revision 12 its floor, revision 15 the
 // range); the other two ask the same edges on [12, 15] (I [12, 15] in the refused row).
-// Workflow #503 FACT-P (0.12.105; register §1.563; the `runtime-client` row of revision 16) raises
+// Workflow #455 RR4b-2 with Workflow #503 FACT-P (0.12.105; register §1.562 and §1.563; the `runtime-client` row of revision 16) raises
 // `max` to 16 and keeps the floor: this build declares [12, 16]. The first test, renamed for the
 // range it asserts, reads it and the rows that state it (revision 12 its floor, revision 16 the
 // range); the other two ask the same edges on [12, 16] (I [12, 16] in the refused row).

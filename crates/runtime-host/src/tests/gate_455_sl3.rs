@@ -461,3 +461,111 @@ fn sl3_h2_an_instance_that_can_sleep_is_not_woken_for_a_pressed_spender() {
     );
     assert!(selected.due_now, "{selected:?}");
 }
+
+// ---- #455 RR4b-2 fix round 1 (0.12.105; register §1.562; contracts/runtime-interface.md, "The
+// goal page's needs and lines"): what the policy host keeps of each evaluated cycle for the goal
+// page's part `lines`, on h1's host and readings. ----
+
+/// The tasks of `evaluation`'s decisions on the instance that carry `spend_line_pressed` for the
+/// currency, in their order.
+fn pressing_currency(evaluation: &PolicyEvaluation) -> Vec<String> {
+    evaluation
+        .decisions
+        .iter()
+        .filter(|entry| entry.instance_id.as_deref() == Some(ALIAS))
+        .filter(|entry| {
+            entry.reasons.iter().any(|given| {
+                given.outcome.is(PolicyCode::SpendLinePressed)
+                    && given.outcome.value("pool_id") == Some(&json!(CURRENCY))
+            })
+        })
+        .map(|entry| entry.task_id.clone())
+        .collect()
+}
+
+// RR4b-2 l3 (the fix round's ruling 1). After the first cycle, with no line stored, the host keeps
+// that cycle's time and no line; the line of 400 stored through `ApplyResourceTargets` after it is
+// not among the lines that cycle judged (a line stored since: the page shows it without
+// `pressed`). The currency read at 450 and a cycle: the line of 400 judged, its pressed tasks
+// exactly the decisions of the cycle that carry `spend_line_pressed` for the currency, the
+// spender's, which is held (no dispatch). The currency read at 600 and a cycle: the spender is
+// dispatched, and the line is judged with nothing pressed, an empty list.
+#[test]
+fn rr4b2_l3_the_policy_host_keeps_the_lines_each_cycle_judged_and_the_tasks_it_pressed() {
+    use actingcommand_policy::LineJudged;
+    let root = TempDir::new().expect("tempdir");
+    let clock = Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0));
+    let host = start(&root, &clock);
+    let kept = || {
+        host.policy_kept_lines_for_test(ALIAS)
+            .expect("the kept lines")
+    };
+    evaluate_at(&host, &clock, POLICY_NOW_UNIX_MS);
+    let first = kept();
+    assert_eq!(
+        (first.evaluated_at_unix_ms, first.judged.len()),
+        (Some(POLICY_NOW_UNIX_MS), 0)
+    );
+
+    clock.set_unix_ms(POLICY_NOW_UNIX_MS + 1_000);
+    let mut client = TestClient::connect(&host);
+    let request = client.request(RuntimeOperation::ApplyResourceTargets {
+        document_json: line_document().to_string(),
+        expected_version: None,
+    });
+    let receipt = client.send(&request);
+    assert_eq!(
+        receipt.state(),
+        RuntimeReceiptState::Completed,
+        "the line is stored: {receipt:?}"
+    );
+    drop(client);
+    assert_eq!(
+        kept(),
+        first,
+        "a line stored since is not among those judged"
+    );
+
+    clock.set_unix_ms(POLICY_NOW_UNIX_MS + 2_000);
+    host.publish_fact(reading(
+        450,
+        POLICY_NOW_UNIX_MS + 2_000,
+        "run:fixture/frame:455-sl3/k2",
+    ))
+    .expect("the reading is published");
+    let held = evaluate_at(&host, &clock, POLICY_NOW_UNIX_MS + 3_000);
+    assert!(intent(&held).is_none(), "{held:#?}");
+    assert_eq!(pressing_currency(&held), [TASK], "{held:#?}");
+    let pressed = kept();
+    assert_eq!(
+        pressed.evaluated_at_unix_ms,
+        Some(POLICY_NOW_UNIX_MS + 3_000)
+    );
+    assert_eq!(
+        pressed.judged.get(CURRENCY),
+        Some(&LineJudged {
+            at_least: LINE,
+            pressed: pressing_currency(&held),
+        })
+    );
+
+    clock.set_unix_ms(POLICY_NOW_UNIX_MS + 4_000);
+    host.publish_fact(reading(
+        600,
+        POLICY_NOW_UNIX_MS + 4_000,
+        "run:fixture/frame:455-sl3/k2-higher",
+    ))
+    .expect("the higher reading is published");
+    let released = evaluate_at(&host, &clock, POLICY_NOW_UNIX_MS + 5_000);
+    assert!(intent(&released).is_some(), "{released:#?}");
+    assert!(pressing_currency(&released).is_empty(), "{released:#?}");
+    assert_eq!(
+        kept().judged.get(CURRENCY),
+        Some(&LineJudged {
+            at_least: LINE,
+            pressed: Vec::new(),
+        })
+    );
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close the host");
+}

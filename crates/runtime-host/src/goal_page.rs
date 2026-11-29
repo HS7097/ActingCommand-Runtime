@@ -77,6 +77,10 @@ pub(crate) enum PageFailure {
     /// declaration's state being `problem` (`not_checked_yet`, `root_failing` or `no_schedule`):
     /// `goal_page_view_declaration_absent`. The host answers it before any part is read.
     DeclarationAbsent { problem: GoalProblem },
+    /// Workflow #455 RR4b-2 (register §1.562): the cursor of `needs`, `items` or `lines` was cut
+    /// from other rows: the set it came from was replaced (its identity moved), or the lines moved
+    /// (`goal_page_view_set_replaced`).
+    SetReplaced,
     /// A row the reader took gives back no setter or no target (no row the reader takes does).
     RecordUnread,
     /// A row or the page does not serialize.
@@ -102,6 +106,7 @@ impl PageState {
             entries_sha256: self.entries_sha256.clone(),
             part_sha256: part.digest(),
             after,
+            set_sha256: None,
         }
     }
 
@@ -189,6 +194,8 @@ pub(crate) fn page_head(
         rows_total: 0,
         cut: None,
         next: None,
+        evaluated_at_unix_ms: None,
+        kept_state: None,
     }
 }
 
@@ -279,12 +286,18 @@ pub(crate) fn read_part(
             });
             page(head, total, after, limit, rows, next_at)
         }
+        // Workflow #455 RR4b-2 (register §1.562): the host answers these from what it keeps of
+        // the last evaluation and from the stored targets (`crate::goal_page_needs`), never from
+        // what this read holds.
+        GoalPagePart::Needs | GoalPagePart::Items | GoalPagePart::Lines => {
+            Err(PageFailure::Invalid)
+        }
     }
 }
 
 /// The index of the first row after `after` rows answered, of a part of `total` rows; more rows
 /// answered than the part holds is no cursor of it.
-fn start_of(after: u32, total: usize) -> Result<usize, PageFailure> {
+pub(crate) fn start_of(after: u32, total: usize) -> Result<usize, PageFailure> {
     usize::try_from(after)
         .ok()
         .filter(|start| *start <= total)
@@ -299,8 +312,9 @@ fn index_of(index: usize) -> u16 {
 /// The page of `head`: of a part of `total` rows, the `rows` after `after`, at most `limit`, cut
 /// before the row that would make the serialized page pass [`MAX_GOAL_PAGE_VIEW_BYTES`] (counted
 /// with its largest `next` and `cut`), at least one; `next` (`next_at` the rows answered) and
-/// `cut` exactly when rows remain.
-fn page(
+/// `cut` exactly when rows remain. Workflow #455 RR4b-2: every part's page, the three of
+/// `crate::goal_page_needs` too.
+pub(crate) fn page(
     mut head: GoalPageView,
     total: usize,
     after: u32,
@@ -539,7 +553,7 @@ fn said(
 }
 
 /// A text of the pack, as the page carries it.
-fn named(text: Option<&GoalText>) -> Option<GoalPageText> {
+pub(crate) fn named(text: Option<&GoalText>) -> Option<GoalPageText> {
     text.map(|text| GoalPageText(text.clone()))
 }
 

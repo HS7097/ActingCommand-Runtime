@@ -55289,6 +55289,488 @@ read again only as a trigger, a cost term or the list's own rule brings it. In t
 language:
 目标缺口派出去的一趟把产出的池子读数用旧之后，那个目标挂起期间，被它推的任务如果自己的净收益不为正被压住，就去向识别维护包要这个池子的新读数（池子的键，`fact_stale`），走现有的读数刷新、它自己的间隔和上限；自己净收益为正、照常派出的任务什么也不要。按列表行读的池子不向读数刷新要，而是欠读这个列表的任务一趟：一趟定时运行在结束时发布了列表，运行时就在内存里记下这趟运行的任务；之后池子被别的运行用旧、又有任务在等它时，这个任务被当作已触发一次（`list_reading_owed`），它自己的冷却、次数上限、时段、暂停、失败退避都照常管它，同一段未读期间只欠一次。重启后要等它再发布一次列表才重新记上。没有要配置的东西。
 
+### 1.561 Slice #503 MEM-R (0.12.105): when the host's available commit stays below a relief line under the start gate's reserve, the Runtime stops an emulator that runs nothing, one at a time, by the idle plan's stop, and says so; both numbers are configuration keys with defaults (board #503; the rulings are the coordinator's of 11-29, from what was seen on production, not the owner's words; coordinator work order `rd-1123/brief-503-memr.md`; on main `7653e9c9`, which holds §1.545 to §1.560)
+
+[emulator-control.md](emulator-control.md) ("Configured start at daemon start", the bullet "Relief
+below the start gate") and [runtime-config.md](runtime-config.md) ("The `emulator_control`
+section") are the contract.
+
+**The problem** (the work order's, taken as given, in neutral numbers). The start gate of §1.556
+looks at the host's available commit once, when an automatic start's turn has come: a start goes on
+at or above the reserve, and after it the headroom may be the reserve less one emulator. Nothing
+looks again. On 11-29 three emulators were on, started as the gate allows; within half an hour
+another program on the host grew by eight gibibytes and the available commit fell from ten
+gibibytes to four, while two of the three emulators had run nothing for twenty minutes (each
+blocked at its entry) and held about eight gibibytes each. A person stopped one by hand. A host that
+reaches its commit limit fails allocations in every program on it, the Runtime included.
+
+**What it rests on** (read on this tree; none of the stop conditions holds).
+- *The idle plan's predicate and its stop.* The planner's own rules say whether an idle action in
+  effect may stop an instance's emulator: `stop_emulator` when the instance can be brought back
+  after it (`IdleView::missing`: its startup package and its configured emulator start), `auto`
+  when it allows that tier (`IdleView::auto_allows`). They are joined in one call,
+  `IdleView::may_stop_emulator`, on the view the idle check builds (`HostShared::idle_view`); no
+  second rule is written. The stop is the idle action's (`request_idle_action` with
+  `stop_emulator`, then `carry_out_idle_action` and `drive_idle_stop` on the claim's key), which
+  ends no entry block and drops no held recovery (only a fence, a blackout, a resume, a run that
+  succeeds and a recovery end one). An entry-blocked instance's candidates are due in its plan
+  (eligible, deferred by the whole-instance hold with no wake of their own), which is why the idle
+  check never acts on one, and why after relief's stop its wake comes at the next check.
+- *What starts a relieved emulator again.* While the instance is idle after the stop, its idle
+  stop owns it: the emulator watch does not restart it (`idle_holds_emulator_stopped`), an entry
+  block's held recovery and an unavailable instance's probe are not taken up (`probe_hold`,
+  `Owned`). Its wake is an automatic start (`queue_idle_wake`, `request_watch_autostart`), held by
+  the start gate. While that claim waits at the gate it holds the instance's key; a ladder admitted
+  then queues behind it (only a client's queue entry asks a preemption, and only a queued
+  emulator-control claim supersedes an autostart claim). No path starts it at once without the
+  gate (fix round 1, below: a ladder waiting behind that claim may, once the claim ends without
+  its Start).
+- *Locks.* Relief reads the policy's plans with `try_lock` (a busy policy leaves the choice to the
+  next sample, as the lease sweep's idle check does) and takes the planner, the scheduler, the
+  routine gate and an admission guard's `try_lock` as the idle check takes them; the stop runs on
+  the instance's worker. Nothing a run on another instance holds for long is waited for.
+- *The sample.* The performance monitor samples the host every 1 to 5 s (`performance_monitor_loop`)
+  whether or not a claim waits at the gate; actingd always configures it. Relief adds no thread and
+  no timer.
+- *The interface.* `actingd-config` 36 is §1.556's; this slice takes **37** (no open branch raises
+  it). This build declares [5, 37]; the installed console declares [5, 32] (as §1.556 found it);
+  the installer is this build's `actingctl` ([5, 37]) or the installed build's ([5, 36]). The edge
+  `installer_ui_next_common` asks that the three ranges meet: they meet in [5, 32] either way, so
+  nothing the console or the installer does changes. Both keys are `hidden` in the console's tiers,
+  and a root's file that names neither passes `installer_knows_keys` unchanged.
+
+**The rulings, as built.**
+- *1, the line and the confirm time* (`crates/runtime-config/src/emulator_control.rs`, the two
+  rows, `EmulatorStartGateConfig`'s two members and `relief_line_bytes`; the section's whole check
+  reads them through `emulator_start_gate`, so actingd's check-config does too). Relief acts when
+  the available commit, read by the gate's own function (`read_commit`), has been below the line at
+  every sample for at least the confirm time.
+- *2, relief needs the gate.* The line in effect is the lesser of the relief line and the reserve;
+  either key `0` turns relief off, and then nothing is read.
+- *3, what is stopped* (`HostShared::relief_pick`, `IdlePlanner::may_relieve`). One emulator, of an
+  instance the idle check plans for, whose emulator runs, whose idle action may stop it, and on which
+  nothing runs or is held: no lease, no queued request, no keyless work on its admission guard, no
+  pause or blackout (a recording holds its instance by a pause), no automatic start held, no
+  dispatch of the policy in flight, no fence, no action, rest or wake of its own under way, and no
+  unanswered wake that withholds the stop (the planner's `withholds_stop`, shared with its own
+  check). First an instance blocked at its entry, the longest-blocked first; then the one whose next
+  due time is farthest (none counts as farthest); by alias at last. After a stop the run of samples
+  starts again, also while the stop is under way.
+- *4, the idle plan's stop.* The planner takes `stop_emulator` on the instance (`relieve`) with the
+  wake an action would get from the plan (its next due time less the wake lead), and the action's
+  claim is queued as for an action the check decided; on its key the stop is held to a pause, a
+  queued request and a shutdown as every action is, and to the policy's runs on the instance, not to
+  the plan's gap, which is what relief overrides.
+- *5, told* (the codes below; each a `runtime.failed` record, its severity the code's category, and
+  the same report line, which actingd writes as a daemon line). The gate's wait is shown today in
+  exactly those two places (§1.556: no status, overview or explanation names it), so relief's stops
+  are shown there, under their own code.
+- *6, never stopped, and unchanged.* Below. A file that names neither key reads as the defaults.
+- *7, the sample.* Relief is judged at the performance monitor's sample, after the sample itself;
+  a failure the Runtime does not survive ends the monitor as the sample's own does, any other is
+  said in the daemon's log and the next sample goes on. A read that fails does nothing and opens no
+  episode.
+
+**What is never stopped, and why.** A run in progress, a dispatch admitted, a recording, a lease, a
+person's or the Lab's hold (an automatic guard does not cut a run or undo a person's act); an
+emulator the idle plan may not stop (it could not be brought back, or its idle action says
+otherwise); the Runtime itself and any other program (the Runtime manages its emulators only).
+
+**The hysteresis.** An emulator is stopped below the relief line (default 6 GiB) and started again
+only by an automatic start, which the start gate holds until the available commit is back at the
+reserve (default 16 GiB). A person may start or stop an emulator by hand at any time, and a start
+by hand is not held by the start gate; but (fix round 1) relief stops any emulator that runs
+nothing and that the idle plan may stop, whoever started it. To keep one on, a person pauses its
+instance (`PauseScheduling` with the instance's scope, the Lab's `pause <instance>`) or pauses
+scheduling everywhere (the Lab's `pause` with no instance).
+
+**Keys** (`actingd-config` 37; settable, read at every sample, so an instruction applies at the next
+sample without a restart; no per-instance form; console tier `hidden`):
+
+| Key | Range | Default |
+|---|---|---|
+| `emulator_control.relief_commit_bytes` | integer `0..=1099511627776`; `0` turns relief off | `6442450944` (6 GiB) |
+| `emulator_control.relief_confirm_ms` | milliseconds `0..=600000`; `0` acts at the first sample below the line | `30000` |
+
+**Codes** (`contracts/outcome-codes/runtime-host.json`; index regenerated and checked current;
+class `none`, so no trigger matches them and no decision reads them). One outcome key is added,
+`commit_relief_bytes` (the line in effect), and one vocabulary key, `relief_cause` (`entry_blocked`,
+`idle`; `ReliefCause`). No location is added (`sample_performance`). `instance_idle_action`'s
+description names relief's stop.
+
+| Code | The one situation | Refuses or warns | Exit status |
+|---|---|---|---|
+| `emulator_stopped_commit_short` | relief stopped the emulator of `alias`, which ran nothing, after the available commit (`commit_available_bytes` of `commit_limit_bytes`) stayed below the line (`commit_relief_bytes`) for the confirm time; `relief_cause` why this one; under the instance, after the stop's own records | warns | none: no request answers it |
+| `emulator_relief_unavailable` | the line was confirmed while emulators of the instances the idle check plans for are on, and none of them could be stopped (each one on runs or is held, or its idle plan may not stop it); with none on nothing is told (fix round 1); once per episode, under the system links | warns | none |
+| `emulator_relief_ended` | a sample at or above the line ended an episode that told either (`elapsed_ms`, the read, the line); once, under the system links | info | none |
+
+The catalogue's text of each says the result (what the Runtime did or could not do, and that a run
+in progress is never stopped) and the operation: the instance starts again by its wake when a task
+is due and the commit is back at the reserve; a person may start an emulator by hand at any time;
+free memory on the host or raise its commit limit; the two keys.
+
+**Interfaces.** `actingd-config` [5, 36] → [5, 37] ([component-interfaces.md](component-interfaces.md),
+row 37): the two members of `emulator_control`. `ledger` does not move: the codes travel as text in
+`runtime.failed` records, which every revision reads; `runtime-client` and `package` do not move.
+
+**Decided here.** The line in effect is read from `EmulatorStartGateConfig` beside the reserve, so
+one read of the section serves the gate and relief. Relief's stop is told when it was carried out,
+not when it was asked for; one the key's checks abandon tells nothing and the run of samples starts
+again. An instance relief may stop needs a plan (none before the first evaluated cycle of a start,
+as for the idle check's own actions) and an active or rested phase; an instance closed by
+`close_app` is not taken. A plan whose task is due wakes the instance at once after the stop, so an
+entry-blocked instance's wake waits at the gate at once. A test build judges relief only where a
+test asks (`relieve_commit_for_test`), so no test written before this slice meets it and none
+depends on the commit of the machine it runs on.
+
+**Tests** (`crates/runtime-host/src/tests/gate_503_memr.rs`, host gate map row "#503 MEM-R"; §1.556's
+commit seam with the value a test sets, the Runtime's manual clock, the scripted emulators of
+`gate_idle1p`, relief judged where a test asks with given plans, an entry block set as a run's
+failure at its entry sets one; no clock read in the gate file).
+
+| Test | What it shows |
+|---|---|
+| `memr_1_one_emulator_at_the_confirm_time_the_entry_blocked_first_a_second_only_after_another` | an entry-blocked and an idle instance at 4 GiB: nothing stopped or told at 29 999 ms; at 30 000 ms the entry-blocked one alone, told under it with its values (`entry_blocked`); the idle one only after another whole confirm time (`idle`) |
+| `memr_2_a_held_emulator_or_one_its_idle_plan_may_not_stop_is_never_stopped_unavailable_once` | a paused instance and one under `close_app`: nothing stopped, one `emulator_relief_unavailable` under no instance over two confirm times; the pause lifted, the next sample stops that instance |
+| `memr_3_the_stopped_instances_wake_waits_at_the_start_gate_until_the_reserve_the_end_told_once` | the relieved instance's wake waits at the gate (`emulator_autostart_commit_short`, `idle_action` `stop_emulator`); at 10 GiB one `emulator_relief_ended` (`elapsed_ms` 30 000) while the gate still holds at its next read; at the reserve the start goes on with `emulator_autostart_commit_ready` (fix round 1: the wake's claim is given the stopped status its read before the Start takes) |
+| `memr_4_relief_off_and_the_gate_off_change_nothing_a_file_without_the_keys_has_the_defaults` | `relief_commit_bytes` 0 and `start_commit_reserve_bytes` 0: nothing read, stopped or told at 1 GiB; a file naming neither key: nothing at exactly 6 GiB, a stop at 6 GiB less a byte after 30 s and not 1 ms sooner |
+| `memr_5_a_relief_line_above_the_reserve_acts_at_the_reserve` | a 32 GiB line: nothing at 20 GiB, a stop at 16 GiB less a byte told with the reserve as its line |
+| `memr_6_both_keys_set_by_an_instruction_take_effect_at_the_next_sample` | `ConfigureSettings` of the line to 2 GiB: nothing at 4 GiB; of the line to 8 GiB and the confirm time to 0: a stop at the next sample, told with 8 GiB |
+| `memr_7_the_planner_lets_relief_stop_only_a_free_emulator_its_idle_plan_may_stop` | the planner: yes for `stop_emulator` and `auto`; no for `close_app`, `none`, no configured start, a lease, a queued request, keyless work, a pause, a held start, a dispatch in flight, the emulator off, no plan; once taken, acting and then idle, never taken again; fix round 1: after a check that found the instance in use, no for a plan made before it and yes for one made at it; no while a wake that started the emulator is unanswered, where the check's own action takes nothing either |
+| `memr_8_relief_reads_the_commit_again_on_the_key_and_back_at_the_line_or_unread_stops_nothing` | fix round 1: the commit read once more on the stop's key, at the line (6 GiB) or failing: nothing stopped, nothing told, three reads; the instance free again, stopped after another confirm time and told with the reading on that stop's key (5 GiB, not the samples' 4 GiB) |
+| `memr_9_with_no_emulator_on_nothing_is_told_and_the_episode_ends_without_a_word` | fix round 1: the one emulator stopped by hand, the commit at 4 GiB for two confirm times: every sample read, nothing told; back at 10 GiB, no `emulator_relief_ended` |
+
+Adapted (1), the requirement moving what it pins: `tools/actinglab-architecture/tests/component_interfaces.rs`
+(`V0120`: `actingd-config` [5, 37]). No other test pins the range. No other existing test changes,
+none leaves the gate maps and no golden is re-recorded. The existing autostart, idle, entry and
+watch gates (`gate_503_mem`, `gate_369_s6c`, `gate_r3`, `gate_pause_auto`, `gate_idle1p`,
+`gate_idle1_host`, `gate_480_pg1`, `gate_emu_bind`, `gate_emu_watch`, `gate_486_asleep`,
+`gate_490_entry_a`, the autostart tests of `instance_workers`) never ask for relief, and the idle
+action each of them takes carries no relief's stop, so its path is the one before.
+
+**What is not changed.** The start gate, its codes and its reads; the network wait; the turn; the
+idle check's own decisions, wakes and records; the entry block and its recovery; the ladder and its
+rungs; the emulator watch; every explicit control; the physical memory sample and every use of it.
+No game, package or alias is named in code.
+
+**At deploy.** Nothing to configure: the two keys take their defaults from the new build's defaults
+file, and the update leaves the root's configuration file as it is. The installed console and the
+installer meet this build as before (above). The first time a person sees it: while the commit
+stays above 6 GiB, nothing; below it for 30 s, one `emulator_stopped_commit_short` under the
+instance whose emulator was stopped (in the daemon's lines and the ledger), its wake then waiting
+at the start gate with `emulator_autostart_commit_short`, and once the commit is back above the
+line one `emulator_relief_ended`. In the release notes' language:
+主机可提交内存持续低于缓解线（默认 6 GiB，且取它与启动闸 16 GiB 的较小者）满 30 秒时，运行时用空闲计划的关机关掉一台什么都没在跑的模拟器（先关入口被卡住的、卡得最久的，再关下次唤醒最远的），一次只关一台，再低于线满 30 秒才关下一台；关掉的实例照常等唤醒，唤醒是自动启动，要等内存回到 16 GiB 才放行。正在跑的任务、已放行的派发、录制、租约、人或 Lab 的暂停都不会被关；人手动开关模拟器随时可以，但人手开着、什么都没在跑、空闲计划可以关的模拟器也会被关，要它一直开着就暂停该实例。每关一台记一条 `emulator_stopped_commit_short`，一台都关不了时记一次 `emulator_relief_unavailable`，回到线以上记一次 `emulator_relief_ended`。两个新配置键 `emulator_control.relief_commit_bytes`、`emulator_control.relief_confirm_ms`，运行中可改，填 0 关掉缓解。`actingd-config` 升到 37。
+
+**Rollback.** A build before this one reads the root's configuration file as before, since the
+update writes neither key there. A file into which a person wrote either key is refused by it
+(`config_decode_failed`, at its start and in its check-config), so such a file is put back first.
+An instruction that set either key is dropped by its restore with `config_override_dropped` and the
+start goes on, naming the key among the instructions it dropped; a rollback's post-check counts that
+as a mismatch, as for §1.556's keys. It reads the three new codes in the records as text it does not
+know. Relief's memory was memory only and is gone; an emulator relief stopped is kept closed in
+`host.idle_state` as after any `stop_emulator`, so the older build wakes it as its own idle action's.
+
+**Fix round 1** (coordinator work order `rd-1123/brief-503-memr-fix1.md`, after the first CI round,
+green in every job but one test of this slice, and the independent review; the rulings are the
+coordinator's of 11-29). Labels, `actingd-config` 37 and the interfaces do not move.
+- *The red of the first round was the test's own* (ruling 1). `memr_3` waits twice for report
+  lines, and its second wait, for the started line at the reserve, ran out; the first, for the
+  gate's short line, was met. The short line is recorded by the gate (`start_gate_open`) before
+  anything of the wake's claim reads the emulator (before it only the hold's checks of
+  `autostart_hold_ends`, the scripted network read and the turn), so the wake did reach the gate
+  and was held there, as the slice's ruling 4 asks. A wake's claim is the watch's kind
+  (`request_watch_autostart`, `watch`): once the gate lets it go it reads the emulator's status
+  once more just before its Start (`watch_start_unneeded`), and the scripted emulator controller
+  answers a status read only from its script, failing one with none left. The test scripted none,
+  so the claim ended there with `emulator_autostart_failed` after the gate's
+  `emulator_autostart_commit_ready`, and no Start came. The test now gives the stopped status
+  before the wake, as the asleep gates give theirs; no code changed for it, and nothing it proves
+  is weaker. Its wait for report lines, when it runs out, names the wait and every line it saw by
+  its code and its instance.
+- *An emulator started by hand* (the review's must-fix; text only, by the coordinator's ruling:
+  relief follows the idle plan's own rule, which also stops an emulator a person started once
+  nothing is due on it). The contract and this section said that relief never undoes a person's
+  start; the code exempts no such emulator, and is kept so. Both now say that a start by hand is
+  not held by the start gate, that relief stops any emulator that runs nothing and that the idle
+  plan may stop, whoever started it, and that a person keeps one on by pausing its instance
+  (`PauseScheduling` with the instance's scope, the Lab's `pause <instance>`, which `record start`
+  also takes for a recording) or by pausing scheduling everywhere (the Lab's `pause` with no
+  instance). The player hold (`AcquirePlayerHold`, the Lab's `hold`) is reserved for #429 R-7b and
+  this build answers it `not_implemented`, so it is named as no protection. The operation of
+  `emulator_stopped_commit_short` says the same.
+- *One predicate* (ruling 3). `IdlePlanner::may_relieve` and the idle check's `decide` call one
+  function, `settled` (`crates/runtime-host/src/idle_action.rs`), for what both ask of an instance
+  before its gap: not in use (lease, queued request, keyless work), active or rested, no pause or
+  blackout, its emulator on, a plan that counts the end of every run the policy dispatched on it
+  and was made after the last check that found it in use, and whether an unanswered wake that
+  started its emulator withholds its stop. Relief adds only the idle action's own rule for the
+  stop (`may_stop_emulator`) and a held automatic start. The idle check's decisions are those of
+  before: `decide`'s callers (`check_with_due_task`, `act_on_restored`) already leave out an
+  instance in use or in another phase, the remaining conditions return nothing in the same cases
+  with no change between them, and the wake's withholding is read at the start of the same check,
+  before anything in it changes the wake, and applied (its warning made due) where it was before.
+- *Read again under the key* (ruling 4). On the claim's key of relief's stop, after the checks of
+  every idle action and before the stop, `relief_stands_on_key` reads the commit once more with
+  the gate's read against the line in effect then. At or above it, with relief off by then, or
+  when the read fails, the stop is abandoned as an action abandoned on its key (the instance
+  active again, the key released) and nothing of relief is told for it; the run of samples starts
+  again. A stop carried out is told with that second reading and that line.
+- *No emulator on* (ruling 5). With no emulator on of an instance the idle check plans for, a
+  confirmed sample chooses nothing and tells nothing (`ReliefPick::NoneOn`); so
+  `emulator_relief_unavailable` has one cause, emulators on of which none can be stopped, and an
+  episode that told nothing ends without `emulator_relief_ended`, as before.
+- *The line near the reserve* (ruling 6). One sentence beside the two keys, in
+  [emulator-control.md](emulator-control.md) and [runtime-config.md](runtime-config.md): a relief
+  line closer to the reserve than one emulator's commit lets the gate's next start push the
+  headroom below the line, so that another instance's idle emulator is then stopped; the defaults
+  leave about ten gibibytes between them.
+- *Settled by reading* (ruling 7). (a) While a wake's claim waits at the gate holding the key, the
+  instance is woken, so its idle stop no longer owns it: an entry block's held recovery that falls
+  due is admitted by the lease sweep (`take_up_entry_recoveries`, `probe_hold` free) and its
+  ladder's claim queues behind the wake's. If the wake's claim then ends without its Start (its
+  status read failing, a refused renewal, `start_emulator` turned off), the key goes to that
+  ladder, whose emulator-restart rung
+  (`recovery_emulator_restart`: a Stop of the stopped emulator, then a Start) never asks the gate,
+  so the emulator may start below the reserve. A drain or a pause ends the ladder at its holding
+  check before any rung. This is not a start at once, and holding the rung at the gate is outside
+  the slice (its ruling 8), so no code; it is a known limit below. (b) `memr_4`'s `reads == 0`
+  with relief or the gate off holds: nothing there asks the gate. The test host does not enqueue
+  the daemon start's claims (actingd does, through `RuntimeHost::enqueue_emulator_autostart`),
+  and that enqueue skips an instance whose emulator is on (its endpoint not pending); the watch is
+  off; relief stops nothing there, so no wake comes; and the gate off reads nothing at all.
+- *Tests.* `memr_3` scripts the stopped status (above); `memr_7` gains the two shared conditions
+  (a plan made before the check that found the instance in use, an unanswered wake), each held
+  for the idle check's own action too; `memr_8` and `memr_9` are new (table above), registered in
+  the same row of the host gate map. The existing idle gates, which reach `decide` only through
+  the planner's check (`gate_idle1`, `gate_idle1p`, `gate_idle1_host`, `gate_idle2_auto`,
+  `gate_idle2_auto_host`, `gate_idle3`, `gate_idle3_host`, `gate_idle_wg`, `gate_422_idle_ov`,
+  `gate_484_idle_w2`, `gate_486_asleep`, `gate_503_wake`), are unchanged; no other existing test
+  changes, none leaves the gate maps.
+- *Known limits.* A sample at which the policy is busy (its plans are read without waiting)
+  chooses nothing and tells nothing; the next sample asks again. The performance monitor's hook
+  (`relieve_commit_on_sample`) returns at once in a test build, so the path from the monitor's
+  sample to the judgement is proved by reading only. A ladder waiting behind a wake's claim at the
+  gate may start the emulator without the gate once that claim ends without its Start (ruling 7
+  (a) above).
+
+### 1.562 Slice #455 RR4b-2 with RR4b-L (0.12.105): the goal page says, by pool, what the last evaluation's set of the records still needs, what is in hand and which tasks that need lifted, the items it names, and which stored targets are lines, in three new parts of `GoalPageView`; `runtime-client` 16 (board #455; the rulings 1 to 9 are the coordinator's of 11-29, taken from the read-only study of the goal page's records and of reads in pages, with what §1.557 to §1.559 changed; coordinator work order `rd-1123/brief-455-rr4b2.md`; on main `7653e9c9`, which holds §1.545 to §1.560; §1.561 and §1.563 are slices of the same release under review, and whichever merges later keeps the sections in order)
+
+It ships in 0.12.105 and takes `runtime-client` 16. [runtime-interface.md](runtime-interface.md)
+("Goal request kinds": the kind's row and the new "The goal page's needs and lines"),
+[standard-pack-goals.md](standard-pack-goals.md) ("What a client sees"),
+[standard-pack-goal-tables.md](standard-pack-goal-tables.md) ("Who reads it"),
+[resource-targets.md](resource-targets.md) ("A pool's line": "The mark"),
+[scheduling/README.md](scheduling/README.md) (a line's known limits),
+[component-interfaces.md](component-interfaces.md) (the `runtime-client` row 16),
+[lab-two-entries.md](lab-two-entries.md) (§3, the UI list's row of the kind),
+`lab-operations.json` (the kind's `not_exposed` note), the outcome code
+`goal_page_view_set_replaced` (`contracts/outcome-codes/runtime-host.json`) and the text of
+`invalid_goal_page_view` (`contract.json`) are the contract.
+
+**The problem.** A person's records push what the scheduler farms, and since §1.557 the console can
+read the records and choose a key and a position. It could not show the consequence: for each pool,
+how much the recorded keys still need, how much is in hand, and which tasks that need lifted. Those
+numbers lived inside one evaluation and in the text of the `goal_records_need` reasons. A stored
+target on a pool that writes `spend_line` is that pool's line (§1.547) and is listed like any stock
+goal, although its gap means "below the line" and a stock goal's "still to produce"; and since
+§1.559 a line presses tasks, which the page cannot show either.
+
+**The rulings, as built.**
+- *1, `GoalView` frozen; three new parts of `GoalPageView`* (`crates/actingcommand-contract/src/
+  runtime/goals.rs`): `{part: needs}`, `{part: items}`, `{part: lines}`, on the read of §1.557 (its
+  class, its place on the UI list, its page rule and bounds, its texts, the client's one method
+  `goal_page_view`, which takes any part). Their rows, the cursor's `set_sha256` and the page's
+  `evaluated_at_unix_ms` and `kept_state` are written on their pages alone.
+- *2, `needs`*: from the last evaluation's own set of the instance: a `set` row first (the
+  evaluation's time, the set's identity, the tables' sha256, the records' time, the set's freshness
+  and `current`), then one `pool` row for each pool of the set, then one `note` row for each note.
+  Every kind of need the tree has has its word: `lands`, `covered`, `unsplit` and `making` with its
+  made part (§1.558). A pool row's `goal` holds the numbers of the `goal_records_need` of the goal
+  the evaluation stacked the need on, as the reason said them (`needed`, `made`, `stock`, `held`,
+  `to_characters`, `gap`, or `pending` with its word), and `lifted` the tasks whose term carried
+  that reason, at most 256 in catalogue order, `lifted_total` in all. Before the first evaluation
+  after a start, and for an instance whose last evaluation had no set, no row and the word
+  `not_evaluated` or `no_records` (`kept_state`).
+- *3, `items`*: the items of the accepted tables in force that the rows of `needs` name (whose pool
+  is a pool of the set, or that a note names), in file order, with their names, pools and whether
+  each has a recipe (`recipe`).
+- *4, `lines`* (RR4b-L): one row `{target_id, pool, entry?, at_least, pressed?, pressed_total?}`
+  for each target of the instance's stored `session.resource_targets` record, as `GoalView` reads
+  it, whose pool, as the record's instance resolves it in the catalogue in force, writes
+  `spend_line`, read through one public function of the policy crate around the existing private
+  check (`line_pool_of`, around `line_pool`), which the evaluation's walk now calls too; `entry` the
+  first `resource` entry of `goals.json` on the pool. **With the tasks the line pressed** (fix round
+  1; the first build had them known only inside the benefit gate's judgement, which the review
+  showed was not so): `pressed`, the tasks whose decision in the last evaluation carried
+  `spend_line_pressed` for the pool on the instance, at most 256 in catalogue order, and
+  `pressed_total`, where that evaluation had the line in effect at the row's amount, collected
+  where the kept copy is stored from the decisions as they stand (every such reason names its pool)
+  and changing none; neither member for a line it did not judge. No reading of the pool in the row
+  (Fix round 1 below).
+- *5, handed out of the evaluation, never computed again* (`crates/policy/src/resource_targets.rs`,
+  `resolve_v2`; `crates/policy/src/record_needs.rs`, `NeedNumbers`, `GoalNeedTaken`,
+  `InstanceNeedsTaken`, `EvaluatedNeeds`; `crates/policy/src/evaluator.rs`,
+  `evaluate_with_goal_needs`). Where the resolution of an instance's goals pushes `goal_records_need`
+  on a task's term, the reason's numbers are now computed once per goal (`NeedNumbers::new`, which
+  `need_reason` formats as before, byte for byte) and each task it is pushed for is noted; the
+  score stage gives, for each instance whose set was stacked, the set and those goals
+  (`InstanceTargets::taken_needs`). The new entry `evaluate_with_goal_needs` returns them beside the
+  evaluation; `evaluate_with_device_groups` is it without them. When RR3e judges a round twice, what
+  the first judgement gave is dropped with it. The policy host
+  (`crates/runtime-host/src/policy_host.rs`) keeps the latest beside the not-run explanation,
+  replaced at each evaluated cycle, stored nowhere. Every decision, reason, text, identity, wake
+  and ledger record is byte for byte as before; the evaluation takes no lock it did not take, and
+  its cost does not depend on any client.
+- *6, the three parts read the kept copy and the catalogue in force*
+  (`crates/runtime-host/src/host/goal_page_view.rs`, `goal_page_kept_read`;
+  `crates/runtime-host/src/goal_page_needs.rs`): before the policy, as `records` does, the instance
+  as the policy inputs configure it, what the workbench keeps of the game root and the procedure
+  manifest's digest; then the policy's lock alone (the catalogue in force, whether the remedy table
+  is kept, judged where the policy keeps it without a copy since fix round 1, and the kept copy for
+  the part); then the fact store's lock alone (the two goal records: the page's version, the
+  records' time, the stored targets). No gate, no projection, no need computed. The contract says
+  a console may read these parts whenever it shows them; the parts of §1.557 hold four locks and a
+  projection and are not polled.
+- *7, the cursor refuses instead of mixing two sets*: beside §1.557's codes, a cursor of one of the
+  three parts whose rows were replaced (the kept set's identity moved or the set is gone; the lines
+  changed) is `goal_page_view_set_replaced` (host, `GoalPageCode::SetReplaced`), Denied with
+  `current_version`: read again from the first page. A cursor sent to a page not in memory is
+  §1.557's `goal_page_view_declaration_absent`. A new evaluation that keeps a set of the same
+  identity is not refused: each page's `goal` numbers, `lifted`, `pressed` and
+  `evaluated_at_unix_ms` are those of the evaluation that answered it.
+- *8, unchanged*: `GoalView`, `EditGoal`, the parts `records`, `options` and `positions` with their
+  codes, every other request and answer a client of 15 sends or reads, every record, `ledger`,
+  `package`, `actingd-config` and `runtime-outcomes`.
+- *9, not this slice*: amounts per record, a search or a filter in a part, the Lab's rows for these
+  parts, any member of `GoalView`, pages of the instance fact read, the pool's reading on a `line`
+  row (Fix round 1).
+
+**The shapes.** `needs`: `{row: set, evaluated_at_unix_ms, identity, tables_sha256?,
+records_set_at_unix_ms, fresh_until_unix_ms?, current}`; `{row: pool, pool_id, item?, kind:
+lands|covered|unsplit|making, need, made?, goal?: {needed, made?, stock, held?, to_characters?,
+gap?, pending?: missing|expired|low_confidence|invalid_value|unresolved}, lifted, lifted_total}`;
+`{row: note, code, entry?, key?, column?, fact_key?, reading?, unknown_reason?, goal_problem?,
+item?, pool_id?, condition?, need?}`. `items`: `{row: item, item, name?, pool?, recipe}`. `lines`:
+`{row: line, target_id, pool, entry?, at_least, pressed?, pressed_total?}` (fix round 1). The page:
+`evaluated_at_unix_ms?` (the three parts; `lines` since fix round 1) and
+`kept_state?: not_evaluated|no_records` (`needs` and `items`). The cursor: `set_sha256`, `sha256:` and
+the set's identity (`needs`, `items`) or the digest of the lines' ids, pools, entries and amounts
+(`lines`), present exactly on these three parts' cursors (the request's form check). Default `limit`
+512 for `needs` and `lines`, 64 for `items`.
+
+**Sizes.** The page rule of §1.557 holds (768 KiB a page, at least one row, 256 KiB a row). Worst
+cases by hand: a `set` row about 0.3 KiB; a `pool` row with 256 lifted task ids of the identifier
+bound about 35 KiB, about 0.3 KiB in practice; a `note` row about 1 KiB; an `item` row with a name
+in 16 locales about 5 KiB; a `line` row about 0.5 KiB, about 35 KiB with 256 pressed task ids of
+the identifier bound (fix round 1). No row can pass the row bound, so no row is cut; at the page
+bound a page holds at least about 21 pool rows in the worst case and the limit in practice. An
+instance holds at most 16 stored targets, so `lines` is one page (about 560 KiB at worst).
+
+**What is kept, and for how long.** For each instance whose set the last evaluated cycle stacked,
+that set (as given to the evaluation, about the size of its pools and notes) and its goals' numbers
+with their lifted tasks, beside the evaluation's time; since fix round 1, also each instance's
+lines in effect, by catalogue pool, with their amounts and pressed tasks (at most one entry for each
+stored line); one copy for the host, replaced by each evaluated cycle (a deferred cycle or a failed
+evaluation leaves it as it was), empty after a start until the first evaluated cycle. A read copies
+one instance's part of it for its part under the policy's lock, and no table.
+
+**Decided here.** `needs` lists every pool of the set, a `goal` only where the evaluation resolved a
+goal carrying the pool's need; a pool row's `item` is the first item of the tables in force on the
+pool. `current` compares the stored `session.goal_records` record's observation and the tables in
+force with the set's; between an edit and the next evaluation the page still answers the last
+evaluation's set (or its `no_records`). `lifted` is the tasks whose term carried the reason, whether
+or not each was a candidate of the round. A holding that is not known is said by one word of a closed
+list (`pending`): the observation's pending reason, or `unresolved` for a goal whose step or
+importance does not resolve. The note rows' codes are the policy crate's one mapping of a note to
+its code, which the candidates' reasons take too (`RecordNeedsNote::code`, fix round 1; the first
+build mapped them in the host); their `unknown_reason` is the policy crate's own token
+(`RecordNeedsNote::reason_token`). `lines` reads the stored record under the fact store's lock, not
+the kept copy: the mark follows each edit at once, and only the pressed tasks are the kept
+evaluation's. `items` holds `recipe` (whether the item has a
+recipe), not the study's `made`, which the made part of a `making` pool now names.
+
+**Tests** (policy gate map row "#455 RR4b-2", host gate map row "#455 RR4b-2"; no clock read).
+
+| Test | What it shows |
+|---|---|
+| `actingcommand-policy` `gate_455_make::rr4b2_t1_the_evaluation_hands_out_the_numbers_its_need_reasons_say_and_the_tasks_they_lifted` | on §1.558's world, for a made part, a landing need, a covered need under a stored goal, an unsplit one under it and a holding not read: the round of `evaluate_with_goal_needs` equals, whole, the round of `evaluate_with_left_out_facts`; it hands out the set given and the goal's numbers and lifted tasks in catalogue order; those tasks are exactly the decisions that carry the pool's `goal_records_need`, each saying those numbers; nothing without records (not run: that the buyer and the farm are candidates where a goal covers them) |
+| `actingcommand-runtime-host` `gate_455_rr4b1::rr4b2_p1_the_needs_rows_say_the_kept_set_and_each_goals_numbers_and_the_items_name_them` | the `set`, `pool` (each kind, the made part, `pending` `missing`) and `note` rows of a kept set, and the `items` rows (names, recipes, an item no row names left out) |
+| `…::rr4b2_p2_no_set_says_why_current_follows_the_records_and_a_replaced_set_refuses_its_cursor` | `not_evaluated` and `no_records`; `current` false after an edit, a clear or another tables file; the cursor's `set_sha256`, the next page after an evaluation of the same set, `SetReplaced` after another set or none, `DeclarationMoved`, `Invalid`; 256 lifted of 300 |
+| `actingcommand-runtime-host` `gate_455_sl2::rr4b2_l1_the_lines_part_marks_a_stored_line_and_no_stock_goal` | a stored line and a stock goal give one `line` row, with its entry (none without `goals.json`); its cursor answered, then `SetReplaced` once the line is set again |
+| `actingcommand-runtime-host` `gate_455_rr4b1::rr4b2_h1_the_needs_are_the_last_evaluations_set_with_the_tasks_it_lifted` | in composer mode: `no_records` after the first cycle and until the next after an edit; then the cycle's set, current, its identity in the cursor, the pool's numbers equal to the `goal_records_need` of every decision carrying it and those decisions as its lifted tasks, `items`; the same set's next page after a later cycle; not current after an edit; `goal_page_view_set_replaced` after the next cycle (not run: that the root's rule is a candidate of the cycle) |
+| `actingcommand-policy` `gate_455_sl3::rr4b2_l2_the_tasks_a_line_pressed_are_the_decisions_that_carry_spend_line_pressed` | fix round 1, on §1.559's world: two spenders read below a line of 400 and a line on a pool no task consumes; the round of `evaluate_with_goal_needs` equals, whole, the plain round; both lines handed out at their amounts; once noted from the decisions, the currency's pressed tasks are exactly the decisions that carry `spend_line_pressed` for it, the one still dispatched and the one held, in catalogue order (not the decisions' task order); the other line's an empty list; no line without a record |
+| `actingcommand-runtime-host` `gate_455_sl3::rr4b2_l3_the_policy_host_keeps_the_lines_each_cycle_judged_and_the_tasks_it_pressed` | fix round 1, on §1.559's host: after the first cycle the kept time and no line; a line stored after it is not among those judged; after the cycle that reads the currency below the line, the line judged with exactly the decisions carrying the reason, the spender held; after the cycle above it, the spender dispatched and the line judged with nothing pressed (not run: that the test host runs no cycle of its own between the calls) |
+| `actingcommand-runtime-host` `gate_455_sl2::rr4b2_l4_a_line_row_says_what_the_last_evaluation_pressed_below_it_or_nothing_unjudged` | fix round 1: a `line` row with the kept pressed tasks and `pressed_total`; an empty list when nothing was pressed; neither member when the kept lines hold none on the pool (stored since) or hold it at another amount (set again since); 256 of 300; the lines page's evaluation time; the cursor's digest the same whatever was pressed |
+
+The gates that pin the page of 14 and §1.557's parts stay as they are (`gate_455_rr1`,
+`gate_455_rr2`, the `gate_463_v3` host tests, `gate_455_tk1`, `gate_500_sv2`, `gate_503_goal1`,
+`gate_455_p2`, the MCP `serve_calls` goal rows, every `gate_455_rr3*`, `gate_455_rr4a` and
+`gate_455_rr4b1` test), and so do the decisions of every evaluation fixture: the reason's text is
+written from the same numbers by the same format (read against §1.538's, §1.542's, §1.543's and
+§1.558's tests that pin `goal_records_need` texts). Adapted, the requirement raising the range: the
+rescue module's `gate_429_r0b_pairing` and `gate_480_pg2e`, their first tests renamed for [12, 16]
+(retirements in `ci/retired-gates.toml`); actinglab-architecture's `component_interfaces`
+([12, 16]); the client's `gate_455_rr4b1` page and cursor literals name the new members (absent);
+fix round 1: `gate_455_sl2::rr4b2_l1` gives `line_rows` the kept lines (none) and the lines page
+its evaluation time (none), its assertions unchanged. No golden is re-recorded.
+
+**What is not changed.** `GoalView`, `EditGoal`, the parts of §1.557, every earlier request and
+answer, every decision and record, the ledger, the configuration and every setting.
+
+**Fix round 1** (the coordinator's rulings of 11-29 on the independent review `review-1955`, which
+found nothing that must change; work order `rd-1123/brief-455-rr4b2-fix1.md`; no interface range,
+record, setting or code moves, the labels stay 0.12.105 and `runtime-client` 16). *Ruling 1, the
+tasks a line presses* (ruling 4 above, as now built): the review found them known where the kept
+copy is stored, since every decision that carries `spend_line_pressed` names its pool (`pool_id`)
+and the policy host holds the evaluation's decisions where it replaces the copy. The evaluation
+also hands out the lines in effect its benefit gate judged by, by instance and catalogue pool, with
+their amounts (`StoredSpendLines::in_effect`, `EvaluatedNeeds::give_lines`, in each judgement of the
+round, the second one's when RR3e judges it twice, as for the needs); once its decisions stand the
+policy host notes on each line the tasks whose decision carries the reason for its pool, in
+catalogue order (`EvaluatedNeeds::note_pressed`, which reads the decisions and changes none), and
+keeps them with the needs (`KeptGoalNeeds`). A `line` row carries `pressed` and `pressed_total`
+where the kept evaluation had the line in effect at the row's amount, an empty list where it pressed
+nothing, and neither member for a line it did not judge (stored or set to another amount since, not
+in effect then, no evaluation since the start), so "nothing pressed" and "not yet judged" are told
+apart; the lines page carries that evaluation's `evaluated_at_unix_ms`. No reading of the pool in
+the row: the evaluation knows the amount there only where it pressed something, and the page
+already shows a line's reading among `GoalView`'s resource entries. The lines' cursor digest stays
+that of the ids, pools, entries and amounts, so a new evaluation does not refuse it. §1.559's known
+limit that the goal page does not say which tasks a line presses is answered here; §1.559's text
+stands as written. *Ruling 2, one mapping of a note to its code*: `RecordNeedsNote::code` in the
+policy crate; `InstanceRecordNeeds::note_reasons` takes each reason's code from its notes through it
+(its reasons byte for byte as before), and the host's `note_row` calls it instead of a mapping of its
+own. *Ruling 3*: three sentences in [runtime-interface.md](runtime-interface.md), "The goal page's
+needs and lines": under one set identity a pool row's `goal` numbers (`stock`, `held`, `gap`) are,
+as `lifted` is, those of the evaluation that answered the page; `current` looks at the stored
+records and the tables only and stays true when a stock goal is edited or a new reading arrives;
+`lifted` includes rules that are no candidates on the instance, a disabled one among them. *Ruling
+4, the read copies no table*: under the policy's lock the read judges whether the remedy table is
+the one the next evaluation keeps on the table where the policy keeps it (`PolicyHost::remedy_table`,
+`remedy_table_kept`, which `kept_remedy_table` now calls) and whether the page is in memory by the
+one rule `page_sources` now calls too (`page_in_memory`); it copies neither the built table nor its
+variables. *Ruling 5*: "The mark" ([resource-targets.md](resource-targets.md)), the line's limits
+([scheduling/README.md](scheduling/README.md)) and ruling 4 above say what is built. *Ruling 6*:
+the client's document of `goal_page_view` names revision 16 and the parts a Runtime of 15 cannot
+decode. Tests: `rr4b2_l2`, `rr4b2_l3` and `rr4b2_l4` above (gate map rows "#455 RR4b-2" of
+`policy.toml` and `host.toml`); `rr4b2_l1` adapted as said. Not settled by reading: that the test
+host runs no cycle of its own between `l3`'s calls; that the second line of `l2`, on a pool no task
+consumes, changes nothing of §1.559's t4 world it is added to.
+
+**At deploy.** Nothing to configure. The installed console keeps working: it sends only requests of
+earlier revisions, whose answers are unchanged, and shows none of the new parts until a console that
+asks them is installed. The installer's edges pass both ways ([12, 15] and [12, 16] meet). On
+production, after the first evaluated cycle, `needs` of an instance with records answers the set row
+with `current` and each pool's numbers, which equal the `goal_records_need` of its lifted tasks'
+decisions; `lines` of an instance with a line in effect lists, on that line's row, the tasks whose
+decisions in the cycle carry `spend_line_pressed` for its pool (an empty list when none do).
+
+**Rollback.** Nothing is stored, so nothing is undone. A console that asks the new parts of an
+older Runtime has its connection dropped (that Runtime cannot decode them); its client reports
+`runtime_operation_unsupported`, and the console shows the page without them. In the release notes'
+language: 新增：`GoalPageView` 的三个只读部分（`runtime-client` 升到 16）：`needs` 按池子列出上一次评估自己算出的记录需求集合（哪次评估、集合的标识、是否仍是现在的记录和表算出的），每个池子需要多少、手里有多少、缺口，和这个需求抬起了哪些任务（最多 256 个），数字就是那次评估 `goal_records_need` 说的数字，不另算；`items` 列出这些行提到的物品及名字；`lines` 标出哪些存着的目标是池子的线（缺口表示低于线多少），其余是要产出的存量目标；每条线还列出上一次评估在线下压了哪些任务（就是那次评估里带 `spend_line_pressed` 的决定，空列表表示没压任何任务；这条线是那次评估之后才存的就不列）。游标在集合被换掉时拒绝（`goal_page_view_set_replaced`），从第一页重读。读这三部分不拿评估的闸门，界面可以随看随读。`GoalView` 和已有三部分一字节不变，已装的界面照常可用。
+
 ### 1.563 Slice #503 FACT-P (0.12.105): an instance's facts can be read in pages, a read whose answer passes the frame is refused with a code instead of a dropped connection, and the two remedy reads ask for the one key they need (board #503; the rulings are the coordinator's of 11-29, after a read-only study of the goal page and of reads in pages, its part on facts in pages; coordinator work order `rd-1123/brief-503-fact-p.md`; on main `7653e9c9`, which holds §1.545 to §1.560; §1.561 and §1.562 are slices of the same release)
 
 It ships in 0.12.105 and takes `runtime-client` 16, written over row 15 of §1.557; another slice of

@@ -193,6 +193,9 @@ mod device_state;
 mod emulator_autostart;
 pub use emulator_autostart::EmulatorAutostartReports;
 mod emulator_instance;
+// #503 MEM-R (register §1.561): below the start gate's reserve, the Runtime stops an emulator that
+// runs nothing, one at a time, and says so.
+mod emulator_relief;
 // emu-watch (Alice's ruling 35): the Runtime polls its emulators and starts a configured one it
 // finds stopped, within a bound.
 mod emulator_watch;
@@ -4098,6 +4101,19 @@ impl RuntimeHost {
                 .active_loaded()
                 .map(|loaded| Arc::downgrade(loaded.compiled_handle())),
         ))
+    }
+
+    /// #455 RR4b-2 fix round 1, test only: what the policy host keeps of the last evaluated
+    /// cycle's lines in effect on `instance_id` and the tasks it pressed below them, as the goal
+    /// page's part `lines` reads it.
+    #[cfg(test)]
+    pub(crate) fn policy_kept_lines_for_test(
+        &self,
+        instance_id: &str,
+    ) -> RuntimeHostResult<crate::goal_page_needs::KeptLines> {
+        let shared = self.shared_ref(HostLocation::GoalPageView)?;
+        let policy = lock(shared.policy()?, HostLocation::GoalPageView)?;
+        Ok(policy.kept_goal_lines(instance_id))
     }
 
     #[cfg(test)]

@@ -87,6 +87,8 @@ outcome_keys! {
     commit_limit_bytes: integer,
     commit_available_bytes: integer,
     commit_reserve_bytes: integer,
+    // #503 MEM-R (register §1.561): the relief line in effect below the start gate's reserve.
+    commit_relief_bytes: integer,
     carried_bytes: integer,
     count_known: boolean,
     event_count: integer,
@@ -955,4 +957,7 @@ outcome_keys! {
     line_at_least: integer,
     line_shortfall: integer,
     pressing_milli: integer,
+    // ---- #503 MEM-R (register §1.561; contracts/emulator-control.md "Relief below the start
+    // gate"): why relief stopped this instance's emulator (`emulator_stopped_commit_short`). ----
+    relief_cause: vocab(relief_cause),
 }
