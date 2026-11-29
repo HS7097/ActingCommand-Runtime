@@ -363,6 +363,10 @@ mod gate_503_factp;
 // nothing else so.
 #[path = "gate_506_s1.rs"]
 mod gate_506_s1;
+// #506 T1: `record reopen --record-id` also takes a stopped recording whose session header a later
+// recording replaced; its header is written `stopped`, never `active`.
+#[path = "gate_506_t1.rs"]
+mod gate_506_t1;
 use actingcommand_contract::{IdentifierIssuer, InstanceId};
 use actingcommand_device::{CaptureBackend, DeviceError, DeviceResult, InputBackend};
 use actingcommand_runtime_host::{

@@ -791,7 +791,8 @@ A select step of a contained task (see [the selection graph](selection-graph.md)
   in a value differ in that hash. Workflow #411 B8: a policy run of a catalog task that opts in
   (`dispatch_parameters: true`) also holds its dispatch's schedule values in the same overlay,
   `session.dispatch.schedule.<key>` (`next_occurrence_unix_ms` and `window_end_unix_ms` read as
-  `integer`, `last_in_window` and `last_daily_slot` as `boolean`, `daily_remaining` as `integer`);
+  `integer`, `last_in_window` and `last_daily_slot` as `boolean`, `daily_remaining` as `integer`;
+  #506 S3, since 0.12.106: `spend_bounded` as `boolean`, on every such run);
   any other run holds none, and the document's `on_unknown` decides. SS-6 (since 0.12.31): a
   policy run whose dispatch carries spend values also holds `spend_allowance.<i>`,
   `gap_remaining.<j>` and `run_cap` under the same prefix, each read as `integer`

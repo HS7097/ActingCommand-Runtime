@@ -963,4 +963,8 @@ outcome_keys! {
     // ---- #506 S1 (register §1.564; contracts/linear-steps.md "A bounded loop"): which bound gave
     // a linear loop's rounds (`contained_task_loop_*`). ----
     rounds_source: vocab(rounds_source),
+    // ---- #506 S3 (register §1.565; contracts/remedies.md section 4, "Schedule values"): whether
+    // anything of the evaluation bounds what a dispatch may spend (`policy_dispatch_parameters`
+    // of a task that opts in). ----
+    spend_bounded: boolean,
 }

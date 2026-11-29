@@ -127,14 +127,15 @@ impl DispatchedParameters {
 
 /// Workflow #411 B8: the keys of `policy_dispatch_parameters` a run reads as
 /// `session.dispatch.schedule.<key>` (contracts/remedies.md section 4), with their fact types.
-/// SS-6 adds `run_cap`.
-const DISPATCH_SCHEDULE_KEYS: [(&str, ScheduleValueKind); 6] = [
+/// SS-6 adds `run_cap`; #506 S3 (register §1.565) adds `spend_bounded`, a boolean.
+const DISPATCH_SCHEDULE_KEYS: [(&str, ScheduleValueKind); 7] = [
     ("next_occurrence_unix_ms", ScheduleValueKind::Timestamp),
     ("window_end_unix_ms", ScheduleValueKind::Timestamp),
     ("last_in_window", ScheduleValueKind::Boolean),
     ("last_daily_slot", ScheduleValueKind::Boolean),
     ("daily_remaining", ScheduleValueKind::Integer),
     ("run_cap", ScheduleValueKind::Integer),
+    ("spend_bounded", ScheduleValueKind::Boolean),
 ];
 
 /// SS-6 (contracts/remedies.md section 4): the record lists of `policy_dispatch_parameters` a run

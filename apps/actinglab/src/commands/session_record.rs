@@ -3489,7 +3489,9 @@ pub(super) fn with_archive_context(mut error: CliError, context: &[(&str, Value)
 /// recording of the instance; its session header becomes `active` again: the header's status when
 /// it names that recording, otherwise a header of that recording in place of the one there (as
 /// `record start` replaces one, the holder and lease left unset). The step table and every
-/// manifest stay as they are.
+/// manifest stay as they are. #506 T1 (`contracts/lab-recording.md`, "record reopen"): of a
+/// stopped recording the header is written so too, with the status `stopped`
+/// (`RecordReopenOutcome::header_status`), never `active`.
 fn run_record_reopen(
     flags: &FlagArgs,
     record_path: &Path,
@@ -3502,7 +3504,7 @@ fn run_record_reopen(
     let now = current_unix_ms();
     let record = match read_json_file::<SessionRecordContext>(record_path)? {
         Some(mut record) if reopened.names_it => {
-            record.status = "active".to_string();
+            record.status = reopened.header_status().to_owned();
             record.updated_at_unix_ms = now;
             record
         }
@@ -3511,7 +3513,7 @@ fn run_record_reopen(
             record_id: reopened.record_id.clone(),
             task_id: reopened.task_id.clone(),
             instance: reopened.instance.clone(),
-            status: "active".to_string(),
+            status: reopened.header_status().to_owned(),
             holder: None,
             lease_id: None,
             started_at_unix_ms: reopened.record_started_at_unix_ms,
