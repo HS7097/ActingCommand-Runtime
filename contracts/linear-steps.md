@@ -1214,7 +1214,12 @@ interval, a wait before the frame `first` judges on: `last`'s `post_delay_ms` (o
 `min_ms`), after which the arrival on the loop page is taken, and where the installation sets one
 the step gap (ACT-2), after which `first` takes a fresh frame and judges on it; a mark that asks
 several frames to agree cannot be named in `reads` (`loop_reads_agreement`), so agreement is no way
-to hold it off here.
+to hold it off here. And one from the release's other slice (Workflow #506 S5, register §1.571): a
+round judges a mark of `reads` by its text, with the words its dictionary declares; a check the
+mark declares to stand for its number (`when_seen`) is judged only by the reading the run's end
+gives, not in a round. A mark whose number a check can hide is therefore unknown in a round where
+the check would have given it, and the run fails before that round's input, never buying; such a
+mark is not to be named in `reads` until the two are joined.
 
 A task without a loop is admitted, run and recorded byte for byte as before; so is a loop without
 `reads`, but that `loop_select_fact` now holds every select step of its body, not `first` alone, to

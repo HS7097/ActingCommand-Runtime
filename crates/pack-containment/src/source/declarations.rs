@@ -3332,6 +3332,18 @@ impl Declaration<'_> {
                     })?;
                 }
             }
+            // Workflow #506 S5: each check an integer's `when_seen` names is a `passed` feature of
+            // the same layout declared before the integer, (fix round 1) named once and not one
+            // that reads the integer's own target, refused at the entry's `feature` with why.
+            if let Some((feature_index, entry, why)) = typed.misplaced_seen_feature() {
+                return Err(self.refuse(
+                    &format!(
+                        "{features_pointer}/{feature_index}/integer/when_seen/{entry}/feature"
+                    ),
+                    ResourceDeclarationReason::InvalidValue,
+                    why,
+                ));
+            }
         }
         Ok(())
     }
@@ -4836,7 +4848,8 @@ impl Declaration<'_> {
             "valid_for_ms",
         ];
         // Workflow #390 READ-1: the optional second reading key of a `current_capacity` mark.
-        // Workflow #411 B1: the optional agreement of a mark.
+        // Workflow #411 B1: the optional agreement of a mark. Workflow #506 S5: the checks that
+        // stand for its number.
         let members = [
             "id",
             "fact_key",
@@ -4848,6 +4861,7 @@ impl Declaration<'_> {
             "minimum_confidence_milli",
             "valid_for_ms",
             "agreement",
+            "when_seen",
         ];
         let mut ids = BTreeSet::new();
         let mut fact_keys = BTreeSet::new();
@@ -4949,6 +4963,16 @@ impl Declaration<'_> {
                     self.error(&format!("{}{member}", child(&pointer, "agreement")), reason)
                 );
             }
+            // Workflow #506 S5: the shape of the checks that stand for the mark's number, refused
+            // at the member it names (`when_seen_shape_refusal`); their bounds and values below.
+            if let Some(seen) = object.get("when_seen")
+                && let Some((member, reason)) =
+                    actingcommand_contract::when_seen_shape_refusal(seen, "target_id")
+            {
+                return Err(
+                    self.error(&format!("{}{member}", child(&pointer, "when_seen")), reason)
+                );
+            }
             for field in ["minimum_confidence_milli", "valid_for_ms"] {
                 self.unsigned(&object[field], &child(&pointer, field))?;
             }
@@ -4965,6 +4989,18 @@ impl Declaration<'_> {
                 serde_json::from_value(reading.clone())
                     .map_err(|_| self.error(&pointer, ResourceDeclarationReason::InvalidValue))?;
             if let Err(reason) = declaration.validate() {
+                // Workflow #506 S5: a word or a check that stands for the mark's number, refused
+                // by the mark's own rules (`ResourceReadingDeclaration::refused_member`, which
+                // `validate` runs last, after the range: fix round 1), at the member they name. A
+                // mark that declares neither has none; every rule before it names its field below.
+                if let Some(member) = declaration.refused_member()
+                    && reason == SharedCode::ResourceDeclarationInvalid.code()
+                {
+                    return Err(self.error(
+                        &format!("{pointer}{member}"),
+                        ResourceDeclarationReason::InvalidValue,
+                    ));
+                }
                 let refused = TaskflowCode::ALL
                     .iter()
                     .copied()

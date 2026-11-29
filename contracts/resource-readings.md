@@ -53,6 +53,7 @@ file. The following is the member only, not a complete task:
 | `minimum_confidence_milli` | `1..=1000` | `InvalidValue` @ `…/minimum_confidence_milli` |
 | `valid_for_ms` | `1..=31_536_000_000` | `InvalidValue` @ `…/valid_for_ms` |
 | `agreement` | optional (Workflow #411 B1): `{"frames", "interval_ms", "k"?}`, `frames` `2..=5`, `interval_ms` `1..=1000`, and `k`, when present, equal to `frames`: a mark writes a fact, so every frame must read its value ("Kernel reading" below) | `InvalidValue` @ `…/agreement/frames`, `…/agreement/k`, `…/agreement/interval_ms`; `MissingField`, `InvalidType` and `UnknownField` at their member |
+| `when_seen` | optional (Workflow #506 S5, since 0.12.108): 1 to 4 entries of exactly `target_id` and `value`, the checks of the mark's page that stand for its number ("A check that stands for the number" below); only beside a `value` of type `unsigned_integer` whose `format` is not `current_capacity` or `clock_hms`; each `value` in `min..=max` | `InvalidValue` @ `…/when_seen` (count, a completion time, a format), `…/when_seen/<k>/target_id`, `…/when_seen/<k>/value`; `MissingField`, `InvalidType` and `UnknownField` at their member; a mark whose `min` exceeds its `max` is refused at `…/value/min` before any entry or word is judged (fix round 1); before any input `contained_task_resource_reading_invalid` `<id>:<reason>` naming `…/when_seen/<k>/target_id`, the reason one of `seen_target_repeated`, `seen_target_mark_target`, `seen_target_not_of_page`, `seen_target_required`, `seen_target_forbidden` (the four of fix round 1 and two of the first build) or `seen_target_no_confidence` |
 | any other member | none | `UnknownField` @ `…/<member>` |
 
 Wrong JSON types are `InvalidType` and absent members `MissingField` at their own pointer. The
@@ -138,6 +139,68 @@ a countdown the screen shows, the time left until some work is done. Its `value`
   (`resource.<…>.ready.<name>`) and lists the counter prefixes its daily resets clear (model
   D-10, data side).
 
+### A check that stands for the number
+
+Workflow #506 S5 (register §1.571; `package` revision 35, since 0.12.108). After a purchase the
+owner wants the real numbers read back, "sold out" included as an explicit 0. A screen shows that
+nothing is left in one of four ways: a word or a short phrase where the number stands, which the
+number's dictionary reads (`words`, [ocr-fields.md](ocr-fields.md), the paragraph of Workflow
+#506 S5); a stamp or a ribbon over the item's picture, or a grey veil over the whole card, which
+no text read can see and a check of the page can; or the card leaving the list, which a list read
+by identity already reads as no row. A mark says which check stands for which number:
+
+```json
+"when_seen": [{ "target_id": "check/left_none", "value": 0 }]
+```
+
+- **Declaration.** 1 to 4 entries, the table above. Before any input the Runtime refuses an entry
+  whose target is not one the declaration of the mark's page names (as a required, an `any_of`,
+  an optional or a forbidden target: `seen_target_not_of_page`), so it is evaluated on the very
+  frame the mark reads, and one that is not exactly one template, OCR or NN target, the kinds
+  whose evaluation gives a confidence the reading can carry (`seen_target_no_confidence`); each
+  refusal is `contained_task_resource_reading_invalid` with the detail `<id>:<reason>` and the
+  declaration issue at `/resource_readings/<i>/when_seen/<k>/target_id`, as the mark's own target
+  is checked.
+- **A constant reading is refused** (fix round 1), each with its reason, before the two above and
+  in this order: an entry that names the same target as an earlier entry
+  (`seen_target_repeated`); an entry that names the mark's own `target_id`, whose read the check
+  would stand beside (`seen_target_mark_target`); then, of a target the page's declaration names,
+  one that every declaration of the page requires (in `required`, or alone in an `any_of`
+  group), which passes on every frame of the page, so that the text would never be read
+  (`seen_target_required`), and one that each forbids, which never passes
+  (`seen_target_forbidden`). A check stands only where its verdict can go either way: an
+  `optional` target, or one of an `any_of` group of two or more.
+- **A check counts as seen by its own pass rule** (fix round 1, the rule of both forms): the
+  reading it gives carries the check's score where the check has one and none where it has none;
+  a page's reading mark, whose value is published as a fact and must carry a score, refuses a
+  check that has none (`seen_target_no_confidence`), and that difference is deliberate. A card's
+  integer may stand on such a check and then carries no confidence
+  ([business-identity-consensus.md](business-identity-consensus.md), "A check that stands for a
+  number").
+- **Judging.** On each frame the mark reads (its handed-off frame and, with an agreement, each
+  frame its agreement reads), the recognition evaluates the checks in their order, before the
+  mark's text, until one passes. The first that passes holds: the reading is its `value`, checked
+  against the range as every reading is (`out_of_range`), at the confidence the check's
+  evaluation gives (a template's score, an OCR result's confidence, an NN target's selected score,
+  converted to milli as a feature's is; `confidence_missing` when it gives none), and the mark's
+  text is not read on that frame. The mark's `minimum_confidence_milli` is the floor of its text's
+  read; a check passes by its own declared threshold. Where none passes, the text is read and
+  judged as before.
+- **A check that cannot be judged.** A check whose evaluation fails (its region cannot be placed,
+  its provider fails) counts as not seen, and the next entry, then the text, is judged: a number
+  that is readable is still read, and a number hidden under a stamp the check could not see fails
+  as it does without the member (`invalid_integer` or the read's own problem). A failed check never
+  gives a number, and never fails the run. A card's check is judged otherwise: its failed
+  evaluation fails the card's projection, as every feature's does (register §1.571, fix round 1).
+- **Evidence.** Each check evaluated is recorded on its frame, at the join, before the mark's
+  text's evaluation: a task diagnostic target row of the phase `post_admission` that names the
+  check's id and its verdict (or, when its evaluation failed, a recognition error row of that
+  phase naming it). A reading given by a check has no OCR row of the mark's target on that frame;
+  one given by its text has the OCR row as before. The reading itself is an ordinary published
+  integer: the same `fact.published` record, `source_detector` and confidence member as any.
+- A Runtime before 0.12.108 refuses a mark that declares `when_seen` at its declaration gate
+  (`UnknownField` @ `/resource_readings/<i>/when_seen`).
+
 ### Version gate
 
 The family is accepted in task schema `0.8` and `0.9` only; in `0.3`–`0.7` it is
@@ -200,7 +263,8 @@ the frames it reaches their pages on:
   runtime's join timeout (`scheduling.fact_refresh.recognition_join_timeout_ms`, default
   10000; a runtime without the configuration waits until each recognition returns). Each mark's
   evaluation is recorded in the task diagnostic stream with the phase label `post_admission`, on
-  its frame, then the text is trimmed and parsed and the confidence converted. A reading holds
+  its frame (Workflow #506 S5: after the checks of its `when_seen` it evaluated, and not when one
+  of them passed), then the text is trimmed and parsed and the confidence converted. A reading holds
   when the parse succeeds and the confidence is present and at least `minimum_confidence_milli`.
   For each frame the kernel then records the in-memory trace `ContainedTaskTrace::ResourceReadings
   { captured_at, readings, unresolved }`: per reading that holds the declaration, the key it
@@ -234,7 +298,10 @@ the frames it reaches their pages on:
   `contained_task_resource_reading_unresolved` (`reading_id`, `fact_key`, `reading_problem`;
   [Host](#host) writes it), the run settles as it would without the mark, and an earlier fact of
   the key stays until its own expiry. A run that fails or is cancelled joins nothing and
-  publishes nothing.
+  publishes nothing. Workflow #506 S5: a text that a declared word stands for, and a frame on
+  which a declared check passed, are no miss: each gives its number, a published integer as any
+  ("A check that stands for the number" above); a text no word declares stays
+  `invalid_integer`.
 - **A requested key set** (`PreparedContainedTask::run_for_reading_keys`; the scheduler's
   reading dispatch, D2-S4) reads only the marks of its keys (a mark that writes any key of the
   set, READ-1, gives all its readings). A `linear_steps` package whose path
@@ -254,8 +321,12 @@ the frames it reaches their pages on:
 Before any input, the Runtime refuses a package whose reading target is not one OCR target,
 locates text, or is marked personal by the projection metadata, with
 `contained_task_resource_reading_invalid` and the detail `<id>:<reason>` (`target_not_ocr`,
-`target_locates_text`, `target_personal`). A program that violates the declaration rules is
-refused with the same code and the rule's reason as detail; from Workflow #428 S168-4 (0.12.50) a
+`target_locates_text`, `target_personal`), and (Workflow #506 S5, "A check that stands for the
+number") an entry of `when_seen` with `seen_target_repeated`, `seen_target_mark_target`,
+`seen_target_not_of_page`, `seen_target_required`, `seen_target_forbidden` or
+`seen_target_no_confidence` at `/resource_readings/<index>/when_seen/<k>/target_id`. A program
+that violates the declaration rules is refused with the same code and the rule's reason as
+detail; from Workflow #428 S168-4 (0.12.50) a
 mark's own rule (`ResourceReadingDeclaration::validate`) is `<id>:<reason>`, the mark's id before
 its reason, and the rules of the marks together (their count, a repeated id or key) keep the
 reason alone.
@@ -766,7 +837,7 @@ The list holds only when every position was read. Otherwise it gives no reading:
 
 | `reading_problem` | When |
 | --- | --- |
-| `list_position_unread` | a position that was readable at least once holds no fixed Known reading of its identity or of a column's feature: never Known, contradicted later, or out of the dictionary, which counts as Unknown |
+| `list_position_unread` | a position that was readable at least once holds no fixed Known reading of its identity or of a column's feature: never Known, contradicted later, or out of the dictionary, which counts as Unknown. Workflow #506 S5: an integer column whose feature declares a word that the card's text equals, or a check of the card that passed ([business-identity-consensus.md](business-identity-consensus.md), "A check that stands for a number"), holds that Known number, so a card that shows sold out is a row with its 0 |
 | `list_duplicate_key` | two positions read the same business ID |
 | `list_rows_exceeded` | a 1025th position was read (since S168-LB1a, 0.12.55; before it, a 257th): the list holds more rows than one fact can (1024, before S168-LB1a 256; section "Rows" below). The scan stops there; nothing is cut to fit |
 | `list_bytes_exceeded` (since S168-LB1a, 0.12.55) | the list was read whole, within the row bound, and its record is larger than one observation can hold (512 KiB; section "Rows" below). Nothing is cut to fit. The host finds it when it takes the step's list, measured on the record the run's end would publish. Before S168-LB1a such a list failed its run at publication instead |

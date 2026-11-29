@@ -371,6 +371,11 @@ mod gate_506_t1;
 // `package` 34, and nothing else so.
 #[path = "gate_506_s2.rs"]
 mod gate_506_s2;
+// Workflow #506 S5: the revision table counts a dictionary's `words`, a feature's
+// `integer.dictionary` and `when_seen` of a mark and of a feature's `integer` as `package` 35, in a
+// pack of either mode, and nothing else so.
+#[path = "gate_506_s5.rs"]
+mod gate_506_s5;
 use actingcommand_contract::{IdentifierIssuer, InstanceId};
 use actingcommand_device::{CaptureBackend, DeviceError, DeviceResult, InputBackend};
 use actingcommand_runtime_host::{

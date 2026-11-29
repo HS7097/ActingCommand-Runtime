@@ -575,6 +575,7 @@ fn reading(value: u64) -> ResourceReadingValue {
             minimum_confidence_milli: 900,
             valid_for_ms: 60_000,
             agreement: None,
+            when_seen: None,
         },
         fact_key: "resource.k1".to_owned(),
         value,

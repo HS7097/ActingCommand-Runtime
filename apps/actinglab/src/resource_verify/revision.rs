@@ -86,6 +86,10 @@
 //!   reads it, a row of [`ROWS`].
 //! - **The readings of a loop's round**, 34 (Workflow #506 S2, register §1.570): the member `reads`
 //!   of a task file's `loop`, whatever it holds, in a `linear_steps` pack, a row of [`ROWS`].
+//! - **What stands for a reading's number**, 35 (Workflow #506 S5, register §1.571): the member
+//!   `words` of a dictionary, `dictionary` of a feature's `integer`, and `when_seen` of a reading
+//!   mark and of a feature's `integer`, whatever they hold, in a pack of either mode, four rows of
+//!   [`ROWS`].
 //!
 //! Any other file needs nothing here, and so does a JSON file that does not read (the format step
 //! refuses it). A feature that adds a `package` revision adds its row here, in its own slice.
@@ -191,6 +195,11 @@ const LOOP_REVISION: u64 = 33;
 /// Revision 34: the readings a loop's round reads for the selects of its body (Workflow #506 S2),
 /// the member `reads` of a task file's `loop` (a row of [`ROWS`]).
 const LOOP_READS_REVISION: u64 = 34;
+
+/// Revision 35: what stands for a reading's number (Workflow #506 S5), the members `words` of a
+/// dictionary, `dictionary` of a layout feature's `integer`, and `when_seen` of a reading mark and
+/// of a feature's `integer` (four rows of [`ROWS`]).
+const STAND_IN_REVISION: u64 = 35;
 const VARIABLES: &str = "variables";
 const PROVIDES: &str = "provides";
 const IRREVERSIBLE: &str = "irreversible";
@@ -321,11 +330,11 @@ const fn when(
 /// The members of the bundle's files that the `package` rows 4 to 11, 13, 14, 17, (Workflow #463
 /// INT-1) 19, (Workflow #463 SEL-GRID G2) 21, (Workflow #428 S168-LK) 22, (Workflow #477 LR-1) 25,
 /// (Workflow #455 TK-1) 26, (Workflow #503 LIST-A) 27, (Workflow #503 LIST-B) 29, (Workflow #503
-/// LIST-C) 30, (Workflow #503 LIST-D) 31, (Workflow #506 S1) 33 and (Workflow #506 S2) 34 and the
-/// register sections they cite, and the B train's sections, put into a revision: each with its
-/// file, its place, what it holds, its condition and its revision
+/// LIST-C) 30, (Workflow #503 LIST-D) 31, (Workflow #506 S1) 33, (Workflow #506 S2) 34 and
+/// (Workflow #506 S5) 35 and the register sections they cite, and the B train's sections, put into
+/// a revision: each with its file, its place, what it holds, its condition and its revision
 /// (`contracts/resource-verify.md`, "The `package` revision", lists them with their sources).
-const ROWS: [Row; 59] = [
+const ROWS: [Row; 63] = [
     // 4, Workflow #411 B15 (register §1.110 B15-10, §1.111): a `scheduling_outcome` mapping's
     // `remedy`, `control.json`'s `provides`.
     row(TASK, "remedy", Place::Under("mappings"), 4),
@@ -658,6 +667,34 @@ const ROWS: [Row; 59] = [
         Place::Under("loop"),
         Condition::LinearSteps,
         LOOP_READS_REVISION,
+    ),
+    // 35, Workflow #506 S5 (§1.571; contracts/ocr-fields.md, the dictionary's words;
+    // contracts/resource-readings.md, "A check that stands for the number";
+    // contracts/business-identity-consensus.md, "A check that stands for a number"): a
+    // dictionary's `words` (of a reading mark's or a value-test side's `value`, or of a feature's
+    // `integer`), a feature's `integer.dictionary`, and `when_seen` of a reading mark and of a
+    // feature's `integer`, whatever they hold and in a pack of either mode: every Runtime before it
+    // refuses each at its declaration gate (`UnknownField` at `…/dictionary/words` and
+    // `/resource_readings/<i>/when_seen`; a feature's `integer`, which denies unknown members, at
+    // its layout).
+    row(TASK, "words", Place::Under("dictionary"), STAND_IN_REVISION),
+    row(
+        TASK,
+        "dictionary",
+        Place::Under("integer"),
+        STAND_IN_REVISION,
+    ),
+    row(
+        TASK,
+        "when_seen",
+        Place::Under("resource_readings"),
+        STAND_IN_REVISION,
+    ),
+    row(
+        TASK,
+        "when_seen",
+        Place::Under("integer"),
+        STAND_IN_REVISION,
     ),
 ];
 

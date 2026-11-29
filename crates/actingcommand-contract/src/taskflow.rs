@@ -1172,6 +1172,13 @@ impl OcrUnsignedIntegerFormat {
         *self == Self::AsciiDecimal
     }
 
+    /// Workflow #506 S5 (register §1.571): whether a declared word or a declared check may stand
+    /// for a value read in this format: every format but `current_capacity`, whose text holds two
+    /// numbers, and `clock_hms`, which reads a time.
+    pub fn admits_stand_in(self) -> bool {
+        !matches!(self, Self::CurrentCapacity | Self::ClockHms)
+    }
+
     /// Parses the complete already-trimmed observation without changing its text.
     pub fn parse(self, text: &str, min: u64, max: u64) -> Result<u64, OcrFieldReason> {
         let value = self.parse_parts(text)?.value;
@@ -1294,6 +1301,12 @@ pub const MIN_AGREEMENT_FRAMES: u64 = 2;
 pub const MAX_AGREEMENT_FRAMES: u64 = 5;
 /// Workflow #411 B1: the longest interval between two frames of one agreement.
 pub const MAX_AGREEMENT_INTERVAL_MS: u64 = 1_000;
+/// Workflow #506 S5 (register §1.571): the most words one dictionary declares.
+pub const MAX_INTEGER_WORDS: usize = 16;
+/// Workflow #506 S5: the longest text of one word of a dictionary, in bytes.
+pub const MAX_INTEGER_WORD_BYTES: usize = 64;
+/// Workflow #506 S5: the most checks one reading's `when_seen` names.
+pub const MAX_WHEN_SEEN: usize = 4;
 
 /// Workflow #411 B1 (B-train plan §2.1 item 1, register §1.163): the dictionary of one number
 /// read from text, declared on the `value` object of one value-test side or one reading mark and
@@ -1302,6 +1315,12 @@ pub const MAX_AGREEMENT_INTERVAL_MS: u64 = 1_000;
 /// ASCII digit, and the text must then hold `digits.min..=digits.max` ASCII digits (else the text
 /// is not an integer). The read text stays verbatim in evidence; the parsed value shows the
 /// substitution. There is no global table. Absent, the text is parsed as before.
+///
+/// Workflow #506 S5 (register §1.571; `package` revision 35): `words`, exact texts that stand
+/// for a number (a word shown where the number stands, such as a sold-out word for 0), are tried
+/// first, after the trim and before everything else: a text equal to a declared text is that
+/// number ([`Self::word_value`]), which the reading's range then checks; any other text goes on
+/// to the affix, the confusions, the digit count and the parser as before.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct IntegerDictionary {
@@ -1312,6 +1331,18 @@ pub struct IntegerDictionary {
     pub affix: Option<IntegerAffix>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub digits: Option<IntegerDigits>,
+    /// Workflow #506 S5: 1..=16 words, each text 1..=64 bytes and declared once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub words: Option<Vec<IntegerWord>>,
+}
+
+/// Workflow #506 S5 (register §1.571): one word of a dictionary: an exact text, compared with the
+/// trimmed text as read, and the number it stands for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IntegerWord {
+    pub text: String,
+    pub value: u64,
 }
 
 /// Workflow #411 B1: the text a dictionary strips before and after the number, when present.
@@ -1338,7 +1369,10 @@ impl IntegerDictionary {
     /// character not declared before (`/confusions/<i>/0`), each `to` one ASCII digit
     /// (`/confusions/<i>/1`); a `prefix` or `suffix` of 1..=64 bytes (`/affix/prefix`,
     /// `/affix/suffix`); `digits.min` in 1..=20 (`/digits/min`) and `digits.max` in
-    /// `min..=20` (`/digits/max`).
+    /// `min..=20` (`/digits/max`); (Workflow #506 S5) `words` 1..=16 entries (`/words`), each
+    /// text 1..=64 bytes, not declared before and (fix round 1) with no blank at either end, which
+    /// the trim removes before a text is compared, so that it could never match
+    /// (`/words/<i>/text`). The rules a word's reading adds are [`Self::refused_beside`]'s.
     pub fn refused_member(&self) -> Option<String> {
         if let Some(confusions) = &self.confusions {
             if !(1..=MAX_INTEGER_CONFUSIONS).contains(&confusions.len()) {
@@ -1375,7 +1409,64 @@ impl IntegerDictionary {
                 return Some("/digits/max".to_owned());
             }
         }
+        if let Some(words) = &self.words {
+            if !(1..=MAX_INTEGER_WORDS).contains(&words.len()) {
+                return Some("/words".to_owned());
+            }
+            for (index, word) in words.iter().enumerate() {
+                if !(1..=MAX_INTEGER_WORD_BYTES).contains(&word.text.len())
+                    || word.text.trim().len() != word.text.len()
+                    || words[..index]
+                        .iter()
+                        .any(|earlier| earlier.text == word.text)
+                {
+                    return Some(format!("/words/{index}/text"));
+                }
+            }
+        }
         None
+    }
+
+    /// Workflow #506 S5 (register §1.571): the member the rules of the reading that holds the
+    /// dictionary refuse below it, or `None`: words beside a format no word can stand in
+    /// ([`OcrUnsignedIntegerFormat::admits_stand_in`]) at `/words`; (fix round 1) a word whose
+    /// text the reading already reads as a number without its words (this dictionary's
+    /// [`Self::apply`], then `format`'s parser, the range aside), whose number it would replace,
+    /// at `/words/<i>/text`; and a word whose number lies outside the reading's `min..=max` at
+    /// `/words/<i>/value`. The words are judged in their order, each text before its number. The
+    /// caller has checked `min <= max` before. A dictionary without words has none.
+    pub fn refused_beside(
+        &self,
+        format: OcrUnsignedIntegerFormat,
+        (min, max): (u64, u64),
+    ) -> Option<String> {
+        let words = self.words.as_deref()?;
+        if !format.admits_stand_in() {
+            return Some("/words".to_owned());
+        }
+        words.iter().enumerate().find_map(|(index, word)| {
+            if self
+                .apply(&word.text)
+                .is_ok_and(|text| format.parse_parts(&text).is_ok())
+            {
+                Some(format!("/words/{index}/text"))
+            } else if !(min..=max).contains(&word.value) {
+                Some(format!("/words/{index}/value"))
+            } else {
+                None
+            }
+        })
+    }
+
+    /// Workflow #506 S5: the number `text`, already trimmed, stands for when it equals a declared
+    /// word's text; `None` when it equals none, and the text goes on to [`Self::apply`] and the
+    /// parser.
+    pub fn word_value(&self, text: &str) -> Option<u64> {
+        self.words
+            .as_deref()?
+            .iter()
+            .find(|word| word.text == text)
+            .map(|word| word.value)
     }
 
     /// Applies the dictionary to one trimmed text: strips the declared `prefix` and `suffix`
@@ -1462,8 +1553,9 @@ impl IntegerAgreement {
 /// Workflow #411 B1: the refusal of one declared `dictionary` (a JSON value): the member it
 /// refuses, as a JSON pointer below the dictionary (empty for the dictionary itself), and why;
 /// `None` when it reads as an [`IntegerDictionary`] whose rules hold. The shape first (an object
-/// of `confusions`, `affix` and `digits`; pairs of two strings; string affixes; unsigned digit
-/// bounds), then [`IntegerDictionary::refused_member`].
+/// of `confusions`, `affix`, `digits` and (Workflow #506 S5) `words`; pairs of two strings;
+/// string affixes; unsigned digit bounds; words of exactly a string `text` and an unsigned
+/// `value`), then [`IntegerDictionary::refused_member`].
 pub fn integer_dictionary_refusal(
     value: &serde_json::Value,
 ) -> Option<(String, crate::ResourceDeclarationReason)> {
@@ -1473,9 +1565,40 @@ pub fn integer_dictionary_refusal(
     };
     if let Some(member) = object
         .keys()
-        .find(|member| !matches!(member.as_str(), "confusions" | "affix" | "digits"))
+        .find(|member| !matches!(member.as_str(), "confusions" | "affix" | "digits" | "words"))
     {
         return Some((format!("/{member}"), UnknownField));
+    }
+    if let Some(words) = object.get("words") {
+        let Some(words) = words.as_array() else {
+            return Some(("/words".to_owned(), InvalidType));
+        };
+        for (index, word) in words.iter().enumerate() {
+            let pointer = format!("/words/{index}");
+            let Some(word) = word.as_object() else {
+                return Some((pointer, InvalidType));
+            };
+            if let Some(member) = word
+                .keys()
+                .find(|member| !matches!(member.as_str(), "text" | "value"))
+            {
+                return Some((format!("{pointer}/{member}"), UnknownField));
+            }
+            match word.get("text") {
+                None => return Some((format!("{pointer}/text"), MissingField)),
+                Some(text) if !text.is_string() => {
+                    return Some((format!("{pointer}/text"), InvalidType));
+                }
+                Some(_) => {}
+            }
+            match word.get("value") {
+                None => return Some((format!("{pointer}/value"), MissingField)),
+                Some(number) if !number.is_u64() => {
+                    return Some((format!("{pointer}/value"), InvalidType));
+                }
+                Some(_) => {}
+            }
+        }
     }
     if let Some(confusions) = object.get("confusions") {
         let Some(pairs) = confusions.as_array() else {
@@ -1532,6 +1655,49 @@ pub fn integer_dictionary_refusal(
             .map(|member| (member, InvalidValue)),
         Err(_) => Some((String::new(), InvalidValue)),
     }
+}
+
+/// Workflow #506 S5 (register §1.571): the refusal of the shape of one declared `when_seen` (a
+/// JSON value) of a reading mark or (with `member` `feature`) of a candidate layout's integer
+/// feature: the member it refuses, as a JSON pointer below `when_seen` (empty for the member
+/// itself), and why; `None` when its shape holds. An array of objects of exactly a string
+/// `member` (`target_id` or `feature`) and an unsigned `value`; its bounds and its values are the
+/// reading's rules.
+pub fn when_seen_shape_refusal(
+    value: &serde_json::Value,
+    member: &str,
+) -> Option<(String, crate::ResourceDeclarationReason)> {
+    use crate::ResourceDeclarationReason::{InvalidType, MissingField, UnknownField};
+    let Some(entries) = value.as_array() else {
+        return Some((String::new(), InvalidType));
+    };
+    for (index, entry) in entries.iter().enumerate() {
+        let pointer = format!("/{index}");
+        let Some(entry) = entry.as_object() else {
+            return Some((pointer, InvalidType));
+        };
+        if let Some(unknown) = entry
+            .keys()
+            .find(|name| name.as_str() != member && name.as_str() != "value")
+        {
+            return Some((format!("{pointer}/{unknown}"), UnknownField));
+        }
+        match entry.get(member) {
+            None => return Some((format!("{pointer}/{member}"), MissingField)),
+            Some(named) if !named.is_string() => {
+                return Some((format!("{pointer}/{member}"), InvalidType));
+            }
+            Some(_) => {}
+        }
+        match entry.get("value") {
+            None => return Some((format!("{pointer}/value"), MissingField)),
+            Some(number) if !number.is_u64() => {
+                return Some((format!("{pointer}/value"), InvalidType));
+            }
+            Some(_) => {}
+        }
+    }
+    None
 }
 
 /// Workflow #411 B1: the refusal of one declared `agreement` (a JSON value) of a value-test side
@@ -1670,6 +1836,23 @@ pub struct ResourceReadingDeclaration {
     /// was reached on, as before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agreement: Option<IntegerAgreement>,
+    /// Workflow #506 S5 (register §1.571; `package` revision 35): 1..=4 checks of the mark's page
+    /// that stand for a number, judged in their order on each frame the mark reads, before its
+    /// text: where one passes, the reading is its number at that check's confidence, checked
+    /// against the range as every reading is; where none does, the text is read as before. A check
+    /// whose evaluation fails counts as not seen. Absent, the text is read as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when_seen: Option<Vec<ReadingSeenTarget>>,
+}
+
+/// Workflow #506 S5 (register §1.571): one entry of a reading mark's `when_seen`: a recognition
+/// target of the mark's page (one its page declaration names), and the number the reading is when
+/// that target passes on the frame the mark reads.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReadingSeenTarget {
+    pub target_id: String,
+    pub value: u64,
 }
 
 /// The closed set of reading value types.
@@ -1792,7 +1975,79 @@ impl ResourceReadingDeclaration {
         {
             return Err(SharedCode::ResourceDeclarationInvalid.code());
         }
+        // Workflow #506 S5: the words and the checks that stand for the mark's number follow the
+        // mark's own rules. No code of their own: the declaration gate names the refused member.
+        if self.refused_member().is_some() {
+            return Err(SharedCode::ResourceDeclarationInvalid.code());
+        }
         Ok(())
+    }
+
+    /// Workflow #506 S5 (register §1.571): the member of this mark that the rules of what stands
+    /// for its number refuse, as a JSON pointer below the mark, or `None`: its dictionary's words
+    /// beside its format, read as a number by its format or outside its range
+    /// ([`IntegerDictionary::refused_beside`], at `/value/dictionary/words`,
+    /// `/value/dictionary/words/<i>/text` or `/value/dictionary/words/<i>/value`); a `when_seen`
+    /// of other than 1..=4 entries, on a completion time or beside a format no check can stand in
+    /// ([`OcrUnsignedIntegerFormat::admits_stand_in`]) at `/when_seen`, an entry whose `target_id`
+    /// is no identifier at `/when_seen/<i>/target_id`, and one whose `value` lies outside the
+    /// range at `/when_seen/<i>/value`. It reads the range, so (fix round 1) [`Self::validate`]
+    /// runs it after the range's own rule, and a mark whose `min` exceeds its `max` is refused
+    /// at the range. Whether each target is one of the mark's page, and one that can change the
+    /// reading, is the Runtime's admission's rule, which holds the page set.
+    pub fn refused_member(&self) -> Option<String> {
+        let (format, range, dictionary) = match &self.value {
+            ResourceReadingType::UnsignedInteger {
+                min,
+                max,
+                format,
+                dictionary,
+            } => (Some(*format), (*min, *max), dictionary.as_ref()),
+            ResourceReadingType::TimestampMs { .. } => {
+                (None, (0, MAX_RESOURCE_READING_VALUE), None)
+            }
+        };
+        if let (Some(format), Some(dictionary)) = (format, dictionary)
+            && let Some(member) = dictionary.refused_beside(format, range)
+        {
+            return Some(format!("/value/dictionary{member}"));
+        }
+        let seen = self.when_seen.as_deref()?;
+        if !(1..=MAX_WHEN_SEEN).contains(&seen.len())
+            || !format.is_some_and(OcrUnsignedIntegerFormat::admits_stand_in)
+        {
+            return Some("/when_seen".to_owned());
+        }
+        for (index, entry) in seen.iter().enumerate() {
+            if !resource_identifier(&entry.target_id) {
+                return Some(format!("/when_seen/{index}/target_id"));
+            }
+            if !(range.0..=range.1).contains(&entry.value) {
+                return Some(format!("/when_seen/{index}/value"));
+            }
+        }
+        None
+    }
+
+    /// Workflow #506 S5 (register §1.571): the reading the `when_seen` entry at `entry` stands
+    /// for, its number checked against the range as every reading is (`OutOfRange` outside
+    /// `min..=max`, and for a completion time); `InvalidInteger` for an entry the mark does not
+    /// declare.
+    pub fn seen_value(&self, entry: usize) -> Result<u64, OcrFieldReason> {
+        let value = self
+            .when_seen
+            .as_deref()
+            .and_then(|seen| seen.get(entry))
+            .map(|seen| seen.value)
+            .ok_or(OcrFieldReason::InvalidInteger)?;
+        match &self.value {
+            ResourceReadingType::UnsignedInteger { min, max, .. }
+                if (*min..=*max).contains(&value) =>
+            {
+                Ok(value)
+            }
+            _ => Err(OcrFieldReason::OutOfRange),
+        }
     }
 
     /// Trims and parses one observed text with the declared value type and range. This is the
@@ -1822,6 +2077,18 @@ impl ResourceReadingDeclaration {
                 (0, MAX_RESOURCE_READING_VALUE, *format, None)
             }
         };
+        // Workflow #506 S5: a declared word first, after the trim; its number is checked against
+        // the range as every reading is. A mark whose words are admitted reads one number, so it
+        // has no capacity.
+        if let Some(value) = dictionary.and_then(|dictionary| dictionary.word_value(text)) {
+            if value < min || value > max {
+                return Err(OcrFieldReason::OutOfRange);
+            }
+            return Ok(OcrUnsignedIntegerParts {
+                value,
+                capacity: None,
+            });
+        }
         // Workflow #411 B1: the mark's dictionary, after the trim and before the parser.
         let text = match dictionary {
             Some(dictionary) => dictionary.apply(text)?,

@@ -6,7 +6,7 @@
     "install-control": [0, 0],
     "ledger": [3, 11],
     "runtime-client": [12, 16],
-    "package": [3, 34],
+    "package": [3, 35],
     "runtime-outcomes": [1, 1]
   }
 }
