@@ -70,10 +70,11 @@
 //! ([`RunTold::rounds_source`]), with or without a loop: a package without one has no rounds but
 //! the same source. The maximum is pressed only where that source is `unbounded` (the dispatch told
 //! `spend_bounded` false) or `requested` (a run without a dispatch); every other run of such a
-//! package ends after `RunStarted`, before any capture, input or effect intent, with
+//! package ends once its start is recorded, before any capture, input or effect intent, with
 //! `contained_task_spend_unbounded_refused`, naming the step and the source
-//! ([`PreparedContainedTask::refuse_maximum_press`]). The host asks the same before its entry gate,
-//! so a gated run is refused before the gate's first capture too.
+//! ([`PreparedContainedTask::refuse_maximum_press`]): the host asks before anything of its run
+//! touches the device (an entry gate's first capture included), the kernel again after
+//! `RunStarted`, before its own first capture.
 
 use super::designated_effects::CapUnknownReason;
 use super::linear::{
@@ -638,10 +639,11 @@ impl PreparedContainedTask {
     /// has no rounds but the same source. Every other run, told `run_cap`, told `spend_bounded`
     /// true or told neither, ends here with `contained_task_spend_unbounded_refused`, detail
     /// `operation=<the step>`, values `pack_operation_id` (the step) and `rounds_source` (the
-    /// source found). A package without such a step asks nothing and reads nothing. Called after
-    /// `RunStarted` and before any capture, input or effect intent: by the kernel's own run of a
-    /// `linear_steps` package, beside the key steps' refusal, and by the host before its entry
-    /// gate captures anything (`contracts/linear-steps.md`, "The maximum").
+    /// source found). A package without such a step asks nothing and reads nothing. Called once the
+    /// run's start is recorded and before any capture, input or effect intent: by the kernel's own
+    /// run of a `linear_steps` package after `RunStarted`, beside the key steps' refusal, and by
+    /// the host before anything of its run touches the device, its entry gate's first capture
+    /// included (`contracts/linear-steps.md`, "The maximum").
     pub fn refuse_maximum_press<R: ContainedTaskRuntime>(
         &self,
         runtime: &mut R,
