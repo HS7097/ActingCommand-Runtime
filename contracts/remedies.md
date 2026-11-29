@@ -212,7 +212,19 @@ For a blocked pair whose key K declares `need` N and `capabilities` C:
 2. **Parameter values**, per parameter of the provider's capability, independently: the target
    record's `parameter` row, else the configuration's, else the provider's declared `default`. A
    value that is not one of the provider's options is `parameter_invalid`: that provider is not
-   requestable; with no requestable provider left, the pair stops.
+   requestable; with no requestable provider left, the pair stops. #503 PLACE-R fix round 1 (since
+   0.12.107, [v012-register.md](v012-register.md) §1.569): where that value is a stored one (the
+   target record's or a configuration row's; the option is not declared, or the capability does
+   not declare the parameter of the row), the provider is not dispatched by its own rule either:
+   it is deferred at position 8a with `policy_remedy_parameter_invalid` (`task_id`,
+   `remedy_source`, `capability`, `parameter_name`), with no wake, unless a round already holds
+   or stopped it. The one judgement of "this stored value does not resolve" is the one the
+   round's requests read. Nothing is recorded: the reason stands on the instance's not-running
+   row (`ac_overview`, `ac_schedule`) for as long as the value does not resolve, and it ends by
+   itself at the first evaluation where the value resolves (chosen again, cleared, or the option
+   declared again). A provider with no stored value reads its declared default and runs as
+   before; the other parameter problems (an unreadable source, two values in one source) are not
+   this code's and change nothing for the provider's own dispatch.
 3. **Several allowed capabilities, or several providers of one:** all are requested; the existing
    ranking orders them (section 6). No fixed preference exists anywhere.
 
@@ -511,8 +523,9 @@ packages changed, the check that frees the entry pairs ([policy-suspension.md](p
 "A failure at the entry"; [standard-pack-schedule.md](standard-pack-schedule.md), "The workbench
 reads the declarations again"), whether or not that check activates a catalog. So a
 placement that changes a package's declaration (a parameter's options, its default, a remedy,
-`provides`, `store_update`) and not the catalog's hash is read at the workbench's next check, at
-most `standard_packs.check_interval_ms` after the files changed, not at the next start. Until that
+`provides`, `store_update`) and not the catalog's hash is read after the workbench's next check,
+not at the next start: the check runs once per `standard_packs.check_interval_ms`, and the table
+is built again in the first evaluation after it that is not deferred. Until that
 evaluation the table in effect is still the one the runs in flight were admitted with, and their
 settlements read it; the goal page takes it for no table in force (`not_checked_yet`), and the
 pack schedule's view reads the packages itself. A run in flight keeps the parameters its dispatch
@@ -521,9 +534,10 @@ row) is never rewritten: when the new declaration no longer has the option it na
 resolves no parameters, so a round that needs it stops for a person, `policy_remedy_unchosen`
 with `remedy_problem` `parameter_invalid`, `remedy_source` where the value is stored and the
 `capability` (section 5.5), and the goal page lists the parameter's new options and default with
-no value in effect; a dispatch of the provider by its own rule then carries no parameters and its
-run reads the package's declared default, as for a configuration row that names no declared
-option. A package the new table cannot read contributes nothing and is named, as at any build
+no value in effect; fix round 1: the provider is not dispatched by its own rule either, and its
+decision says `policy_remedy_parameter_invalid` until the value resolves (section 3.3 item 2), so
+no run of it reads the package's default in place of the stored value. A package the new table
+cannot read contributes nothing and is named, as at any build
 (below); the workbench's read of the same root records it, `standard_pack_package_unreadable`. In
 configured mode (no workbench) nothing compares the files, as before. In composer mode the
 procedure manifest is the active composed generation's: the start puts its bindings in place
@@ -566,7 +580,8 @@ The pure policy crate plans remedies from the table, the pairs' recent runs (sec
 recorded stops and the signal ids already written, the configuration rows per instance,
 `scheduling.remedy.enabled` and `max_per_round`, and reads the target record from the
 evaluation's facts. The plan gives, per pair, a trigger override (a request or a retry, with its
-reasons and promotion) or a deferral (a hold or a stop, for position 8a), the run parameters per
+reasons and promotion) or a deferral (a hold or a stop, for position 8a; since 0.12.107 also a
+provider withheld by a stored value that does not resolve, section 3.3), the run parameters per
 pair, and the stop, lift and expiry signals. The evaluation's output keeps its shape; the host
 appends the signals (deduplicated by `signal_id`) and places the deferrals in its eligibility
 callback at position 8a. With the switch off or an empty table the plan is empty and every
@@ -647,6 +662,7 @@ the expected one is the key's remedy declaration. No third effect value is neede
 | `policy_remedy_lifted` | policy | info | `task_id`, `instance_id`, `decision_id`, `remedy_inputs_digest` | R2, R4 |
 | `policy_remedy_expired` | policy | warning | `task_id`, `instance_id`, `decision_id`, `outcome_key`, `need`, `window_end_unix_ms` (`gate_code`) | R2, R4 |
 | `policy_dispatch_parameters` | policy | info | (`run_parameters`, and Workflow #411 B8's `next_occurrence_unix_ms`, `window_end_unix_ms`, `last_in_window`, `last_daily_slot`, `daily_remaining`, and SS-6's `spend_allowances`, `gaps_remaining`, `run_cap`, and #506 S3's `spend_bounded`) | R2, B8, SS-6, #506 S3 |
+| `policy_remedy_parameter_invalid` | policy | warning | `task_id`, `remedy_source`, `capability`, `parameter_name` | #503 PLACE-R fix round 1 (section 3.3 item 2) |
 | `policy_remedy_round_closed` | runtime-host | info | `task_id`, `instance_id`, `decision_id` | R4 |
 | `policy_remedy_declaration_unusable` | runtime-host | warning | `remedy_problem` (`task_id`, `outcome_key`, `need`, `capability`, `instance_id`, `package_id`: a finding on a blocked mapping names all of `task_id`, `outcome_key` and `need`; a configuration row with an unknown need names `need` only of the three; a `parameter` row names none of them, and the developer detail names the row) | R7 |
 | `session_remedy_choices_invalid` | runtime-host | error | `fact_key`, `field` (`instance_id`) | R6 |

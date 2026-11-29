@@ -78,7 +78,9 @@
 //!   that finds the files of a game in use's packages changed (the comparison that frees the entry
 //!   pairs) also has the rest of what the Runtime keeps in memory of those files read again,
 //!   whether or not a catalogue is activated: the remedy table at the next evaluation, the
-//!   recognition maintenance packages' marks at once (`reread_package_files`).
+//!   recognition maintenance packages' marks at once (`reread_package_files`). Fix round 1
+//!   (ruling 3): every other check reads again the marks of a binding that could not be read,
+//!   until they read.
 
 use super::standard_pack::{RootFailure, read_root_file};
 use super::*;
@@ -1437,6 +1439,7 @@ impl HostShared {
         // game root is broken or a composition refused too; a game whose root failed at this
         // check keeps its last marks. Before the check's early return: the recognition files are
         // none of the composition's marks.
+        let mut bindings_read = false;
         if let Some(root) = &root {
             let now = marks
                 .iter()
@@ -1460,7 +1463,15 @@ impl HostShared {
                 // #503 PLACE-R (register §1.569, rulings 1 and 2): and what the Runtime keeps in
                 // memory of the packages' files beside this workbench is read again.
                 self.reread_package_files()?;
+                bindings_read = true;
             }
+        }
+        // #503 PLACE-R fix round 1 (register §1.569, ruling 3): at every other check, a
+        // recognition maintenance package whose marks could not be read is read again until they
+        // read, so a package half written while it was placed does not stay unbound until the next
+        // change or start. A read that fails again records nothing.
+        if !bindings_read {
+            self.reread_fact_refresh_bindings(false)?;
         }
         // G-R2s round 2: while a game is noted uncomposed, the check reads and composes again
         // even when nothing changed, so a root that reads again ends it.
@@ -1940,22 +1951,33 @@ impl HostShared {
     /// The runs in flight keep what they were admitted with.
     fn reread_package_files(&self) -> RuntimeHostResult<()> {
         lock(self.policy()?, HostLocation::StandardPackRead)?.note_package_files_changed();
-        self.reread_fact_refresh_bindings()
+        self.reread_fact_refresh_bindings(true)
     }
 
     /// #503 PLACE-R (register §1.569): the marks of the recognition maintenance packages the start
     /// kept, read again as the start reads them (`crate::fact_refresh::read_bindings`), each binding
-    /// at its own location. Nothing is recorded: a package whose marks cannot be read binds no key,
-    /// and every candidate that needs it says so (`fact_refresh_unbound`, `package_unreadable`).
-    /// The files are read with no lock held.
-    fn reread_fact_refresh_bindings(&self) -> RuntimeHostResult<()> {
-        let locations = self
-            .fact_refresh_bindings(HostLocation::StandardPackRead)?
+    /// at its own location: every binding when `every` (the files of a game in use's packages
+    /// changed), else (fix round 1, ruling 3) only those whose marks could not be read, until they
+    /// read; the others keep the marks they hold. Nothing is recorded: a package whose marks cannot
+    /// be read binds no key, and every candidate that needs it says so (`fact_refresh_unbound`,
+    /// `package_unreadable`), as after the first failed read. Only the marks are read: the start's
+    /// judgement of a binding whose marks write a key the configuration's facts also declare, and
+    /// its row of `config.subsystems`, are not applied here (register §1.569, known limits). The
+    /// files are read under the workbench's state lock, which the check holds, as the check's own
+    /// reads of the game roots are; the bindings' own lock is taken only to take and put the map.
+    fn reread_fact_refresh_bindings(&self, every: bool) -> RuntimeHostResult<()> {
+        let held = self.fact_refresh_bindings(HostLocation::StandardPackRead)?;
+        let locations = held
             .iter()
+            .filter(|(_, binding)| every || binding.marks.is_none())
             .map(|(alias, binding)| (alias.clone(), binding.path.clone()))
             .collect::<BTreeMap<_, _>>();
-        let bindings = Arc::new(crate::fact_refresh::read_bindings(&locations));
-        *lock(&self.fact_refresh_bindings, HostLocation::StandardPackRead)? = bindings;
+        if locations.is_empty() {
+            return Ok(());
+        }
+        let mut bindings = held.as_ref().clone();
+        bindings.extend(crate::fact_refresh::read_bindings(&locations));
+        *lock(&self.fact_refresh_bindings, HostLocation::StandardPackRead)? = Arc::new(bindings);
         Ok(())
     }
 

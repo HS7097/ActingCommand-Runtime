@@ -6,9 +6,10 @@
 //! - The start reads the marks of every recognition maintenance package it kept
 //!   (`instances[].recognition_package`); #503 PLACE-R (register §1.569): they are read again at
 //!   each check of the scheduler workbench that finds the files of a game in use's packages
-//!   changed. Each policy cycle hands the scheduler those readers with what the Runtime counts for
-//!   them, the instances the closure's positions 1-2 hold, and the `scheduling.fact_refresh.*`
-//!   settings in effect.
+//!   changed, and (fix round 1) a binding whose marks could not be read at every other check
+//!   until they read. Each policy cycle hands the scheduler those readers with what the Runtime
+//!   counts for them, the instances the closure's positions 1-2 hold, and the
+//!   `scheduling.fact_refresh.*` settings in effect.
 //! - The closure tells a fact refresh's deferrals apart: a limit (the activity window or budget,
 //!   a paused pair) or for now.
 //! - A fact refresh dispatch runs its instance's package for the keys its reason chain requests

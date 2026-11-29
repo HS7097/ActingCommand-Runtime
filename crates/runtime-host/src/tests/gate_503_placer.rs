@@ -11,7 +11,11 @@
 // marks again. A value a person stored stays theirs: when the new declaration no longer has the
 // option it names, a round that needs the provider stops `policy_remedy_unchosen`
 // (`parameter_invalid`) and the page shows no value in effect. A check that finds nothing changed
-// keeps the table it has; a placement that changes the catalogue activates it as before.
+// keeps the table it has; a placement that changes the catalogue activates it as before. Fix round
+// 1: the same stored value, a person's or a configuration row's, withholds the provider's dispatch
+// by its own rule too (`policy_remedy_parameter_invalid` on the instance's card, for as long as
+// the value does not resolve); a recognition package whose marks could not be read at one check
+// is read again at the next.
 //
 // A neutral fixture: one game root on disk in composer mode over a manual Runtime clock and one
 // fake instance, the packages `gate_442_rem1`'s writer's, the declaration files' modification
@@ -29,8 +33,12 @@ use super::gate_rl1b::{
 };
 use super::*;
 use actingcommand_contract::outcome::Outcome;
-use actingcommand_contract::{FactScalar, GoalRemedyParameter, GoalView};
+use actingcommand_contract::{
+    ConfigParameter, ConfigParameterSource, FactScalar, GoalRemedyParameter, GoalView,
+    RuntimeConfigManifest, RuntimeScheduleExplanation, ScheduleExplanationInstance,
+};
 use actingcommand_policy::PolicyEvaluation;
+use actingcommand_runtime_config::scheduling::REMEDY_CHOICES;
 use serde_json::{Value, json};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -53,6 +61,8 @@ const OPTIONS: [&str; 3] = ["opt_1", "opt_2", "opt_3"];
 const PARAMETERS: &str = "policy_dispatch_parameters";
 const UNCHOSEN: &str = "policy_remedy_unchosen";
 const VIEWED: &str = "request_goal_view_completed";
+/// Fix round 1: the provider's dispatch by its own rule withheld at position 8a.
+const WITHHELD: &str = "policy_remedy_parameter_invalid";
 
 // ---- The game root.
 
@@ -233,6 +243,19 @@ fn choice_record(value: &str, observed_at_unix_ms: u64) -> FactRecord {
     }
 }
 
+/// Fix round 1: the configuration's file layer of one key, the section's
+/// `scheduling.remedy.choices` (every instance's rows): `value` for `param_p` of `cap_x`.
+fn configured_choice(value: &str) -> Vec<ConfigParameter> {
+    let rows = json!([{"row": "parameter", "capability": CAPABILITY, "parameter": PARAMETER,
+                       "value": value}]);
+    vec![ConfigParameter {
+        key: REMEDY_CHOICES.to_owned(),
+        value: FactScalar::String(rows.to_string()),
+        source: ConfigParameterSource::Explicit,
+        settable: false,
+    }]
+}
+
 // ---- The device.
 
 /// The device: `home` until the run's tap, then the page the test chose for the run.
@@ -288,6 +311,12 @@ impl Scene {
     /// the recognition maintenance package of `gate_384_d2s4` bound to the instance when
     /// `recognition`; nothing is composed before its first cycle.
     fn start(rules: Rules, recognition: bool) -> Self {
+        Self::start_with(rules, recognition, Vec::new())
+    }
+
+    /// Fix round 1: [`Self::start`], with the configuration's file layer `parameters` when there
+    /// are any (every other key at its shipped default, as without them).
+    fn start_with(rules: Rules, recognition: bool, mut parameters: Vec<ConfigParameter>) -> Self {
         let state_root = TempDir::new().expect("state root");
         let packs = TempDir::new().expect("standard-pack root");
         place_game_root(packs.path(), rules);
@@ -310,6 +339,14 @@ impl Scene {
                 INSTANCE.to_owned(),
                 package.clone(),
             )]));
+        }
+        if !parameters.is_empty() {
+            actingcommand_runtime_config::annotate_settable(&mut parameters)
+                .expect("every key is in the key table");
+            host_config = host_config.with_config_manifest(RuntimeConfigManifest {
+                subsystems: Vec::new(),
+                parameters,
+            });
         }
         let host = RuntimeHost::start(
             host_config,
@@ -477,6 +514,30 @@ impl Scene {
             .expect("the instance's binding")
     }
 
+    /// Fix round 1: the instance's card, the schedule explanation with candidates that
+    /// `ac_schedule` reads for it.
+    fn card(&self) -> ScheduleExplanationInstance {
+        let mut client = TestClient::connect(&self.host);
+        let request = client.request(RuntimeOperation::ScheduleExplanation {
+            instance: Some(INSTANCE.to_owned()),
+            candidates: true,
+        });
+        let receipt = client.send(&request);
+        assert_eq!(
+            receipt.state(),
+            RuntimeReceiptState::Completed,
+            "{receipt:?}"
+        );
+        let Some(RuntimeResult::ScheduleExplanation { explanation }) = receipt.result() else {
+            panic!("a schedule explanation: {:?}", receipt.result());
+        };
+        let RuntimeScheduleExplanation { instances, .. } = (**explanation).clone();
+        let [entry] = instances.as_slice() else {
+            panic!("one entry for the instance: {instances:#?}");
+        };
+        entry.clone()
+    }
+
     fn close(self) {
         self.host.close().expect("close the composer-mode host");
     }
@@ -558,6 +619,43 @@ fn sink_parameter(view: &GoalView) -> &GoalRemedyParameter {
         "{view:?}"
     );
     parameter
+}
+
+// Fix round 1: the `run_parameters` of a dispatch whose `param_p` is `value`, stored in `source`.
+fn stored(value: &str, source: &str) -> Value {
+    json!([{"parameter_name": PARAMETER, "parameter_value": value, "remedy_source": source}])
+}
+
+// Fix round 1: in `evaluation` the provider is not dispatched; its decision carries
+// `policy_remedy_parameter_invalid` naming the provider, `source`, `cap_x` and `param_p`, and
+// nothing else; the instance's card shows that reason for it. The card row's start, which an
+// unchanged reason keeps from one evaluation to the next.
+fn assert_withheld(scene: &Scene, evaluation: &PolicyEvaluation, source: &str) -> u64 {
+    assert!(
+        dispatched(evaluation, SINK_TASK).is_none(),
+        "{evaluation:#?}"
+    );
+    let expected = json!({"task_id": SINK_TASK, "remedy_source": source,
+                          "capability": CAPABILITY, "parameter_name": PARAMETER});
+    let reasons = decision_reasons(evaluation, SINK_TASK);
+    let withheld = reasons
+        .iter()
+        .find(|reason| reason.code().as_str() == WITHHELD)
+        .unwrap_or_else(|| panic!("the provider is withheld: {reasons:?}"));
+    assert_eq!(Some(withheld.values()), expected.as_object(), "{withheld}");
+    let card = scene.card();
+    assert_eq!(
+        card.not_running.task_id.as_deref(),
+        Some(SINK_TASK),
+        "{card:#?}"
+    );
+    assert_eq!(card.not_running.why.code().as_str(), WITHHELD, "{card:#?}");
+    assert_eq!(
+        Some(card.not_running.why.values()),
+        expected.as_object(),
+        "{card:#?}"
+    );
+    card.not_running.since_unix_ms
 }
 
 // ---- Tests.
@@ -753,5 +851,132 @@ fn placer_h5_the_recognition_package_marks_are_read_again_at_the_check() {
         binding.marks, None,
         "a package that cannot be read binds no key"
     );
+    scene.close();
+}
+
+// Fix round 1, ruling 1 (a person's choice): the provider's rule is due at every evaluation. A
+// person's `opt_2` is stored while the package declares it, and the dispatch carries it. The
+// package is then placed again without `opt_2`: from the workbench's next check on the provider is
+// not dispatched by its own rule, its decision and the instance's card say
+// `policy_remedy_parameter_invalid` (`remedy_source` `target`, `cap_x`, `param_p`), and the card's
+// row keeps its start over the next evaluation: the reason is one standing reason, not one per
+// evaluation. Once the person chooses `opt_3`, an option the package declares, the next
+// evaluation dispatches the provider with it.
+#[test]
+fn placer_h6_a_stored_choice_naming_a_removed_option_withholds_the_providers_own_dispatch() {
+    let scene = Scene::start(Rules::Provider, false);
+    scene.evaluate(POLICY_NOW_UNIX_MS, 7);
+    let written_at = POLICY_NOW_UNIX_MS + 1_000;
+    advance_manual_clock_to(&scene.clock, written_at);
+    scene
+        .host
+        .publish_fact(choice_record("opt_2", written_at))
+        .expect("the person's value, an option the package declares");
+    let chosen = scene.evaluate(POLICY_NOW_UNIX_MS + INTERVAL_MS, 8);
+    assert_eq!(
+        run_parameters(&sink_chain(&chosen)),
+        Some(stored("opt_2", "target"))
+    );
+
+    place_sink(&scene.game(), &["opt_1", "opt_3", "opt_4"], "opt_4", at(10));
+    let withheld = scene.evaluate(POLICY_NOW_UNIX_MS + 2 * INTERVAL_MS, 9);
+    let since = assert_withheld(&scene, &withheld, "target");
+    let still = scene.evaluate(POLICY_NOW_UNIX_MS + 3 * INTERVAL_MS, 10);
+    assert_eq!(
+        assert_withheld(&scene, &still, "target"),
+        since,
+        "one standing reason"
+    );
+
+    let chosen_again_at = POLICY_NOW_UNIX_MS + 3 * INTERVAL_MS + 1_000;
+    advance_manual_clock_to(&scene.clock, chosen_again_at);
+    scene
+        .host
+        .publish_fact(choice_record("opt_3", chosen_again_at))
+        .expect("the person's value, an option the new package declares");
+    let resolved = scene.evaluate(POLICY_NOW_UNIX_MS + 4 * INTERVAL_MS, 11);
+    assert_eq!(
+        run_parameters(&sink_chain(&resolved)),
+        Some(stored("opt_3", "target")),
+        "the provider runs again with the value chosen"
+    );
+    scene.close();
+}
+
+// Fix round 1, ruling 1 (a configuration row): the same with the section's
+// `scheduling.remedy.choices` row `opt_2` in the configuration's file layer: the dispatch carries
+// it, the placement without `opt_2` withholds the provider with `remedy_source` `configuration`
+// over two evaluations, and placing the package again with `opt_2` declared lets the next
+// evaluation dispatch it with the configured value.
+#[test]
+fn placer_h7_a_configuration_row_naming_a_removed_option_withholds_the_providers_own_dispatch() {
+    let scene = Scene::start_with(Rules::Provider, false, configured_choice("opt_2"));
+    let first = scene.evaluate(POLICY_NOW_UNIX_MS, 7);
+    assert_eq!(
+        run_parameters(&sink_chain(&first)),
+        Some(stored("opt_2", "configuration"))
+    );
+
+    place_sink(&scene.game(), &["opt_1", "opt_3", "opt_4"], "opt_4", at(10));
+    let withheld = scene.evaluate(POLICY_NOW_UNIX_MS + INTERVAL_MS, 8);
+    let since = assert_withheld(&scene, &withheld, "configuration");
+    let still = scene.evaluate(POLICY_NOW_UNIX_MS + 2 * INTERVAL_MS, 9);
+    assert_eq!(
+        assert_withheld(&scene, &still, "configuration"),
+        since,
+        "one standing reason"
+    );
+
+    place_sink(
+        &scene.game(),
+        &["opt_1", "opt_2", "opt_3", "opt_4"],
+        "opt_4",
+        at(20),
+    );
+    let resolved = scene.evaluate(POLICY_NOW_UNIX_MS + 3 * INTERVAL_MS, 10);
+    assert_eq!(
+        run_parameters(&sink_chain(&resolved)),
+        Some(stored("opt_2", "configuration")),
+        "the option declared again"
+    );
+    scene.close();
+}
+
+// Fix round 1, ruling 3: the recognition package cannot be read at the check that finds the
+// provider's package changed, so the binding binds no key; the package is then written whole
+// again, with no other change. A cycle before the next check reads nothing; the next check, which
+// finds no package of the game changed, reads the binding again and binds its keys.
+#[test]
+fn placer_h8_a_binding_that_could_not_be_read_is_read_again_at_the_next_check() {
+    let scene = Scene::start(Rules::Provider, true);
+    let read = Some((
+        RECOGNITION_PACKAGE_ID.to_owned(),
+        BTreeSet::from(["resource.k1".to_owned(), "resource.k2".to_owned()]),
+    ));
+    assert_eq!(scene.binding().marks, read, "read at the start");
+    scene.evaluate(POLICY_NOW_UNIX_MS, 7);
+
+    let package = scene.recognition_package();
+    fs::write(&package, b"no package").expect("a recognition package half written");
+    place_sink(
+        &scene.game(),
+        &["opt_1", "opt_2", "opt_3", "opt_4"],
+        "opt_4",
+        at(10),
+    );
+    scene.evaluate(POLICY_NOW_UNIX_MS + INTERVAL_MS, 8);
+    assert_eq!(scene.binding().marks, None, "it could not be read");
+
+    fs::write(&package, recognition_package(false)).expect("the recognition package written whole");
+    scene.evaluate(POLICY_NOW_UNIX_MS + INTERVAL_MS + 1_000, 9);
+    assert_eq!(
+        scene.binding().marks,
+        None,
+        "a cycle between two checks reads nothing again"
+    );
+    scene.evaluate(POLICY_NOW_UNIX_MS + 2 * INTERVAL_MS, 10);
+    let binding = scene.binding();
+    assert_eq!(binding.path, package, "the binding keeps its location");
+    assert_eq!(binding.marks, read, "read again at the next check");
     scene.close();
 }

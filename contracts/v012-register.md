@@ -56907,9 +56907,8 @@ reader at the same one place now.
   parameters: a round that needs it stops for a person under the existing
   `policy_remedy_unchosen`, `remedy_problem` `parameter_invalid`, with `remedy_source` the place the
   value is stored and the `capability`; the goal page lists the new options and default and no
-  value in effect. A dispatch of the provider by its own rule then carries no parameters and its
-  run reads the package's declared default, as it does today for a configuration row that names no
-  declared option.
+  value in effect. Fix round 1 (below): the provider is not dispatched by its own rule either
+  while the stored value does not resolve; its decision says `policy_remedy_parameter_invalid`.
 - *4*: a view that answers differently says nothing more. A declaration the new table cannot read
   contributes nothing and is named (`actingd remedy_table unreadable code=…`), and the workbench's
   read of the same root records it, `standard_pack_package_unreadable` with the reader's refusal as
@@ -56947,20 +56946,96 @@ reads the goal page or a remedy table between a check that finds a package chang
 evaluation of the same cycle, and none expects the table of before after such a check; their
 expected values stay. No existing test changes.
 
+**Fix round 1** (the independent review of #1963 and the coordinator's disposition, 11-29; work
+order `rd-1123/brief-503-placer-fix1.md`, with the coordinator's rulings on the stop that round
+reported first: a new code for ruling 1, ruling 2 withdrawn for this slice).
+
+- *1, a stored value that names no declared option withholds the provider on every path.* Before
+  this round a round that needed the provider stopped for a person, while the provider's dispatch
+  by its own rule carried no parameters and its run read the package's default: a stored choice
+  passed over without a word, by a task that may do what cannot be taken back, while the goal page
+  said no value was in effect. Now `resolve_parameters` (`crates/policy/src/remedy.rs`), the one
+  judgement of "this stored value does not resolve", says which parameter a stored value names no
+  declared option of (`ParameterProblem::unresolved`: a value outside the options, or a row of a
+  parameter the capability no longer declares, from the target record or a configuration row);
+  the round's requests read it as before (`requestable`), and the provider's own dispatch reads it
+  in `plan_run_parameters`: such a pair is put in the plan's deferrals, the place a round's hold
+  and stop already take, in effect at position 8a (the host's eligibility callback and the
+  evaluator alike), with the new code `policy_remedy_parameter_invalid` (warning, ladder class
+  none; values `task_id`, `remedy_source`, `capability`, `parameter_name`; no round's keys) and no
+  wake, unless a round already holds or stopped the pair. `policy_remedy_unchosen` is as it was.
+  The plan of each evaluation finds the pair again while the value does not resolve; the first
+  evaluation that resolves it (chosen again, cleared, or the option declared again) plans nothing,
+  so it ends by itself.
+- *What a deferral at position 8a records*: nothing. No evaluation writes a record of a deferred
+  decision: the reason is the decision's last reason, the `why` of the instance's not-running row
+  and of its candidate row (`ac_overview`, `ac_schedule`, the instance card), whose `since_unix_ms`
+  an unchanged code keeps from one evaluation to the next; it is not one of the clock-slot gates
+  (`clock_slot_refused` and `clock_slot_deferred` name the codes they trace) and not one of the
+  held set's (`task_held`), so neither writes a record for it. No signal and no other record is
+  added. While it stands the remedy table is built again at most once per
+  `scheduling.suspension.lift_check_min_interval_ms`, as while a round is open (the plan holds a
+  deferral), so a package fixed in place is seen too.
+- *2, withdrawn for this slice*: the start's judgement of the recognition maintenance packages
+  lives in the daemon's configuration code and is not moved; the first round's re-read of the kept
+  bindings' marks stays as it is (known limits below).
+- *3*: a binding whose marks could not be read is read again at every check of the workbench until
+  they read (`HostShared::reread_fact_refresh_bindings`, which now reads every binding when the
+  packages' files changed and otherwise only those without marks, the others kept as they are);
+  a read that fails again records nothing.
+- *4, words*: the reader's comment says the files are read under the workbench's state lock, as
+  the check's own reads are; the contracts say that the check runs once per
+  `standard_packs.check_interval_ms` and that the table is built again in the first evaluation
+  after it that is not deferred; the known limits below gain the gap.
+- *6*: one new code, approved; no interface revision; nothing else new.
+
+**Known limits.**
+- Between a placement's answer and the first evaluation after the workbench's next check that is
+  not deferred, the scheduler still plans with the declaration of before: a remedy whose default
+  was changed can still be dispatched with the old default in that gap.
+- The re-read reads again the marks of the packages the start kept, and only those. It does not
+  apply the start's judgement of a binding whose marks write a key the configuration's
+  `policy.facts` also declares (`policy_fact_authority`), and it does not rewrite the start's
+  `recognition_packages` row of `config.subsystems`: a package that gains such a key by a
+  placement binds it until the next start, which runs without the binding and notes it as before;
+  a binding the start ran without is not taken up again before the next start.
+- The new code is no clock-slot gate: a clock slot of a withheld provider is not recorded as
+  refused or deferred (the table of those gates names codes one by one; no code is added to it).
+- The other problems of a stored source (an unreadable target record or configuration list, two
+  values of one parameter in one source) are not this code's: the provider's own dispatch still
+  carries no parameters for them, as before; a round that needs it stops as before.
+
+**Fix round 1 tests** (the same gate map row; none was run here).
+
+| Test | What it shows | Not verifiable by reading |
+|---|---|---|
+| `gate_503_placer::placer_h6_a_stored_choice_naming_a_removed_option_withholds_the_providers_own_dispatch` | the provider's rule due at every evaluation; a person's `opt_2` carried (source `target`); the package placed without `opt_2`: from the next check on it is not dispatched, its decision and the card's not-running row carry `policy_remedy_parameter_invalid` with exactly its four values, the row's start the same over two evaluations; `opt_3` chosen: dispatched with it | that the published record reaches the evaluation's facts (as `placer_h2` relies on); that the card's not-running row is the provider's (its only candidate) |
+| `…::placer_h7_a_configuration_row_naming_a_removed_option_withholds_the_providers_own_dispatch` | the same with the section's `scheduling.remedy.choices` row in the configuration's file layer (source `configuration`); the option declared again by another placement: dispatched with the configured value | that a file layer of one key leaves every other key at its shipped default |
+| `…::placer_h8_a_binding_that_could_not_be_read_is_read_again_at_the_next_check` | a recognition package unreadable at the check that finds the provider's package changed binds no key; written whole again, it is bound at the next check (which finds nothing else changed), not at a cycle between them | that the kernel's reader refuses the bytes, as in `placer_h5` |
+
+Existing tests read for the round: `gate_411_b15e` (its stop with a configuration row `opt_9`
+asserts the round's deferral and signals, not the provider's pair, which now carries the new
+deferral and no signal), `gate_411_b15h`, `gate_411_b15r`, `gate_442_rem1` and `placer_h2` (the
+provider is never due by itself there). None changes.
+
 **At deploy.** Nothing to configure. A person who places a package that changes its declaration
-and not the catalogue sees the new declaration in the goal page and in the dispatches from the
-workbench's next check on, within `standard_packs.check_interval_ms` (default 60 000) of the
-placement, without a restart; a goal page read between that check and the evaluation of the same
-cycle answers `not_checked_yet`, as after an activation. The placement's answer can come before that
-check (its composition row passes at its first read when the composition is unchanged). A stored
-value that names an option the package no longer declares stops the provider's rounds for a person
-until the value is set again.
+and not the catalogue sees the new declaration in the goal page and in the dispatches after the
+workbench's next check, which runs once per `standard_packs.check_interval_ms` (default 60 000),
+from the first evaluation after it that is not deferred, without a restart; a goal page read
+between that check and that evaluation answers `not_checked_yet`, as after an activation. The
+placement's answer can come before that check (its composition row passes at its first read when
+the composition is unchanged). A stored value that names an option the package no longer declares
+stops the provider's rounds for a person and withholds the provider's own dispatch
+(`policy_remedy_parameter_invalid` on the instance's card) until the value is set again, cleared,
+or the option declared again.
 
 **Rollback.** Nothing is stored. An earlier build reads a changed package's declaration at its next
-start, as before. In the release notes' language: 放置只改了任务包内容、目录哈希没变时，Runtime
-在调度工作台的下一次检查（最多 `standard_packs.check_interval_ms`）就重读：补救表（参数的选项、默认值）
-在下一次评估重建，识别维护包的标记当场重读，不用再等重启；存着的参数值若点名了新声明里没有的选项，值照旧保留，
-需要它的补救轮次以 `policy_remedy_unchosen`（`parameter_invalid`）停下等人。
+start, as before, and dispatches a provider whose stored value no longer resolves with the package's
+default. In the release notes' language: 放置只改了任务包内容、目录哈希没变时，Runtime
+在调度工作台的下一次检查（每 `standard_packs.check_interval_ms` 一次）之后、第一次没被推迟的评估里就重建补救表
+（参数的选项、默认值），识别维护包的标记在那次检查当场重读，读不出的以后每次检查再读，不用再等重启；存着的参数值若点名了新声明里没有的选项，
+值照旧保留，需要它的补救轮次以 `policy_remedy_unchosen`（`parameter_invalid`）停下等人，
+提供者按自己的规则也不派，实例卡片上显示 `policy_remedy_parameter_invalid`，值改对、清掉或选项重新声明后自己恢复。
 
 ## 2 Removals and changes of option 丙 (M-PKG §4.3, §4.4)
 

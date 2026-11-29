@@ -1201,10 +1201,13 @@ What G-R2s wrote of the rule, its readers and the workbench's re-read, as it sta
   recognition maintenance packages' marks are read again at once
   ([resource-readings.md](resource-readings.md), "Recognition maintenance packages"). One rule:
   after a placement, what the Runtime holds of the placed game's packages is what their files say,
-  from the workbench's next check on, at most `standard_packs.check_interval_ms` after the files
-  changed. Everything else the Runtime takes from a game root is read by the workbench's own reads
-  above, or by each run's preparation, or measured by the suspension lift checks; register §1.569
-  holds the table.
+  from the workbench's next check on: the check runs once per `standard_packs.check_interval_ms`,
+  and the remedy table is built again in the first evaluation after it that is not deferred, so
+  until then the scheduler still plans with the declaration of before (register §1.569, known
+  limits). #503 PLACE-R fix round 1: a recognition maintenance package whose marks could not be
+  read is read again at every check after that, until they read. Everything else the Runtime
+  takes from a game root is read by the workbench's own reads above, or by each run's
+  preparation, or measured by the suspension lift checks; register §1.569 holds the table.
 - **Unreadable packages at deploy** (fix round 1, point 6; since G-R2x a package that cannot be read
   voids no goal). Any package `bundle.json` registers that the reader cannot read is one
   `standard_pack_package_unreadable` until it reads: a held package left half made, a package
