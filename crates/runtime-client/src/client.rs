@@ -481,6 +481,15 @@ pub struct InstanceFactPageRead {
     pub next: Option<actingcommand_contract::InstanceFactCursor>,
 }
 
+/// The result of `instance_fact_snapshot_whole` (Workflow #503 FACT-P fix round 1, ruling 4): the
+/// instance's facts whole, and whether its view changed while its pages were read (always `false`
+/// for a read answered in one frame, which is one instant's view).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstanceFactWholeRead {
+    pub read: InstanceFactRead,
+    pub view_changed: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RuntimeOfficialOcrFieldsProjection {
@@ -1276,12 +1285,27 @@ impl RuntimeClient {
     /// then. An answer for another instance, without its page, or with a record that does not come
     /// after `after` is an unexpected result. A Runtime that does not know the member drops the
     /// connection, which this call reports as `runtime_operation_unsupported`, as `goal_page_view`
-    /// does.
+    /// does; the whole read ([`Self::instance_fact_snapshot_whole`]) asks a page only after the read
+    /// without one was refused, and reports that refusal instead.
     pub fn instance_fact_snapshot_page(
         &self,
         instance_alias: &str,
         key_prefix: Option<&str>,
         after: Option<actingcommand_contract::InstanceFactCursor>,
+    ) -> RuntimeClientResult<InstanceFactPageRead> {
+        self.instance_fact_page(instance_alias, key_prefix, after, None)
+    }
+
+    /// One page, as [`Self::instance_fact_snapshot_page`] answers it. A connection that ends
+    /// before the page's receipt is settled as `unsupported_after_drop` settles it: alone, or,
+    /// after `refusal` (the whole read's own refusal past the frame), as that refusal's related
+    /// failure (Workflow #503 FACT-P fix round 1, ruling 1).
+    fn instance_fact_page(
+        &self,
+        instance_alias: &str,
+        key_prefix: Option<&str>,
+        after: Option<actingcommand_contract::InstanceFactCursor>,
+        refusal: Option<&RuntimeClientError>,
     ) -> RuntimeClientResult<InstanceFactPageRead> {
         const OPERATION: Location = ClientLocation::RuntimeInstanceFactSnapshot.location();
         let operation = RuntimeOperation::InstanceFactSnapshot {
@@ -1317,40 +1341,86 @@ impl RuntimeClient {
                 }
                 _ => Err(self.unexpected_result(OPERATION)),
             },
-            SentOutcome::Dropped(error) => Err(self.unsupported_after_drop(OPERATION, error)),
+            SentOutcome::Dropped(error) => {
+                let settled = self.unsupported_after_drop(OPERATION, error);
+                Err(match refusal {
+                    Some(refusal) => refusal.clone().with_related(settled),
+                    None => settled,
+                })
+            }
         }
     }
 
-    /// Workflow #503 FACT-P (`runtime-client` 16): `instance_fact_snapshot_by_prefix` read whole in
-    /// pages ([`Self::instance_fact_snapshot_page`]) from the first to the last, so that an
-    /// instance whose view is larger than one frame is answered whole: the pages' records in their
-    /// order under the first page's instance, server and game, with the last page's state source
-    /// and `records_total`. Each page reads the store as it is then: a record that stays in the
-    /// store while the pages are read is answered once, a record changed meanwhile is answered as
-    /// its page read it, and none is answered twice; a reader that needs one instant reads without
-    /// pages. A page of another server or game is an unexpected result.
-    pub fn instance_fact_snapshot_pages(
+    /// Workflow #503 FACT-P (`runtime-client` 16; fix round 1, ruling 1): the instance's facts
+    /// whole. First the read without pages, `instance_fact_snapshot_by_prefix`, the request a
+    /// client of 15 sends: an answer that fits one frame is the view of one instant, and a Runtime
+    /// that does not know the member `page` never sees it unless that read failed there. Only when
+    /// that read is refused with its own refusal past the frame
+    /// (`instance_fact_snapshot_too_large_for_frame`) are the pages read, from the first to the
+    /// last after each page's `next`, with the same prefix: the pages' records in their order under
+    /// the first page's instance, server and game, with the last page's state source and
+    /// `records_total`. Each page reads the store as it is then: a record that stays in the store
+    /// while the pages are read is answered once, a record changed meanwhile is answered as its
+    /// page read it, and none is answered twice; `view_changed` says when the pages disagree (a
+    /// view count or `records_total` that differs from the first page's, or a record observed after
+    /// the first page's read began). A page of another server or game is an unexpected result.
+    /// When a page's connection ends before its receipt (a Runtime before 0.12.105, which cannot
+    /// decode the member), the answer is the read's own refusal, with that drop as its related
+    /// failure, settled as `instance_fact_snapshot_page` settles it; never
+    /// `runtime_operation_unsupported` on top. Every other failure of the read without pages is
+    /// answered as it is.
+    pub fn instance_fact_snapshot_whole(
         &self,
         instance_alias: &str,
         key_prefix: Option<&str>,
-    ) -> RuntimeClientResult<InstanceFactRead> {
+    ) -> RuntimeClientResult<InstanceFactWholeRead> {
         const OPERATION: Location = ClientLocation::RuntimeInstanceFactSnapshot.location();
-        let first = self.instance_fact_snapshot_page(instance_alias, key_prefix, None)?;
+        let refusal = match self.instance_fact_snapshot_by_prefix(instance_alias, key_prefix) {
+            Ok(read) => {
+                return Ok(InstanceFactWholeRead {
+                    read,
+                    view_changed: false,
+                });
+            }
+            // The read's own refusal past the frame, the host's code, which this crate does not
+            // link (`contracts/instance-fact-store.md`, "The frame bound with long lists").
+            Err(error)
+                if error.receipt_outcome().is_some_and(|outcome| {
+                    outcome.code().as_str() == "instance_fact_snapshot_too_large_for_frame"
+                }) =>
+            {
+                error
+            }
+            Err(error) => return Err(error),
+        };
+        let first = self.instance_fact_page(instance_alias, key_prefix, None, Some(&refusal))?;
+        let started_at = first.read.source.sampled_started_at_unix_ms;
+        let observed_after_start = |record: &FactRecord| record.observed_at_unix_ms > started_at;
+        let (view_records, records_total) = (first.view_records, first.read.records_total);
+        let mut view_changed = first.read.snapshot.records.iter().any(observed_after_start);
         let mut whole = first.read;
         let mut next = first.next;
         while let Some(after) = next {
-            let page = self.instance_fact_snapshot_page(instance_alias, key_prefix, Some(after))?;
+            let page =
+                self.instance_fact_page(instance_alias, key_prefix, Some(after), Some(&refusal))?;
             if page.read.snapshot.server_id != whole.snapshot.server_id
                 || page.read.snapshot.game_id != whole.snapshot.game_id
             {
                 return Err(self.unexpected_result(OPERATION));
             }
+            view_changed = view_changed
+                || page.view_records != view_records
+                || page.read.records_total != records_total
+                || page.read.snapshot.records.iter().any(observed_after_start);
             whole.snapshot.records.extend(page.read.snapshot.records);
             whole.source = page.read.source;
             whole.records_total = page.read.records_total;
             next = page.next;
         }
-        Ok(whole)
+        Ok(InstanceFactWholeRead {
+            read: whole,
+            view_changed,
+        })
     }
 
     pub fn publish_fact(&self, record: FactRecord) -> RuntimeClientResult<EventId> {

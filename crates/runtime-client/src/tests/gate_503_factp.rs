@@ -9,9 +9,14 @@
 // 2. A Runtime that does not know the member ends the connection after the request frame: once
 //    the same owner answers again, the call is `runtime_operation_unsupported` (study 3.6, as for
 //    `GoalPageView`); an answer without its page is unexpected.
-// 3. `instance_fact_snapshot_pages` reads every page from the first to the last, each after the
-//    page before's next cursor with the same prefix, and answers the pages' records in order with
-//    the last page's source and `records_total`.
+// 3. Fix round 1 (ruling 1): `instance_fact_snapshot_whole` sends the read without a page first,
+//    and only after its own refusal past the frame reads every page from the first to the last,
+//    each after the page before's next cursor with the same prefix, and answers the pages' records
+//    in order with the last page's source and `records_total`, the view unchanged.
+// 4. Fix round 1 (ruling 1): a Runtime that drops every request carrying the member still answers
+//    the whole read that fits one frame, from that one read; after the read's refusal past the
+//    frame, a page it drops answers that refusal, with the settled drop as its related failure,
+//    never `runtime_operation_unsupported` on top.
 
 use crate::test_support::{ScriptedAnswer, ScriptedConnection, ScriptedRuntime};
 use crate::{
@@ -19,9 +24,11 @@ use crate::{
 };
 use actingcommand_contract::{
     EventActor, EventSource, FactContent, FactRecord, FactScope, FactTtlPolicy, FactTtlSource,
-    FactValue, InstanceFactCursor, InstanceFactPageAnswer, InstanceFactView, RuntimeOperation,
-    RuntimeOperationKind, RuntimeResult, RuntimeStateSource,
+    FactValue, InstanceFactCursor, InstanceFactPageAnswer, InstanceFactView, RuntimeErrorCode,
+    RuntimeErrorProjection, RuntimeOperation, RuntimeOperationKind, RuntimeReceiptState,
+    RuntimeRequest, RuntimeResult, RuntimeStateSource,
 };
+use actingcommand_runtime_host::HostCode;
 use serde_json::{Value, json};
 use std::path::Path;
 use std::time::Duration;
@@ -109,8 +116,53 @@ fn page(
     }
 }
 
+/// The read's own refusal past the frame (`instance_fact_snapshot_too_large_for_frame`, Denied), as
+/// the Runtime answers a read without a page whose view does not fit one frame.
+fn too_large(request: &RuntimeRequest) -> ScriptedAnswer {
+    let RuntimeOperation::InstanceFactSnapshot { page: None, .. } = request.operation() else {
+        panic!("the read without a page, not {:?}", request.operation());
+    };
+    ScriptedAnswer::failed(
+        request,
+        RuntimeReceiptState::Denied,
+        RuntimeErrorProjection::new(RuntimeErrorCode::InvalidRequest, false).receipt_outcome(
+            Some(HostCode::InstanceFactSnapshotTooLargeForFrame.code()),
+            None,
+        ),
+    )
+}
+
+/// A view of two records that fits one frame, as the Runtime answers the read without a page.
+fn fits(request: &RuntimeRequest) -> ScriptedAnswer {
+    ScriptedAnswer::completed(
+        request,
+        RuntimeResult::InstanceFactSnapshot {
+            snapshot: Box::new(InstanceFactView {
+                instance_alias: INSTANCE.to_owned(),
+                server_id: None,
+                game_id: None,
+                records: vec![record("inventory.factp_a"), record("inventory.factp_b")],
+            }),
+            source: source(1_000),
+            records_total: None,
+            page: None,
+        },
+    )
+}
+
+/// `answer`, by a Runtime before FACT-P: a request that carries the member `page` is dropped (the
+/// connection closed without a receipt), as such a Runtime's decoder drops it.
+fn older(
+    answer: fn(&RuntimeRequest) -> ScriptedAnswer,
+) -> impl FnOnce(&RuntimeRequest) -> ScriptedAnswer + Send + 'static {
+    move |request| match request.operation() {
+        RuntimeOperation::InstanceFactSnapshot { page: Some(_), .. } => ScriptedAnswer::Close,
+        _ => answer(request),
+    }
+}
+
 /// The instance fact reads `requests` holds, as their operations go on the wire.
-fn fact_reads(requests: &[actingcommand_contract::RuntimeRequest]) -> Vec<Value> {
+fn fact_reads(requests: &[RuntimeRequest]) -> Vec<Value> {
     requests
         .iter()
         .filter(|request| request.operation().kind() == RuntimeOperationKind::InstanceFactSnapshot)
@@ -262,15 +314,17 @@ fn factp_c2_an_older_runtime_is_unsupported_and_an_answer_without_its_page_unexp
     runtime.finish();
 }
 
-// 3: the whole read reads the first page, then the next after its cursor with the same prefix,
-// until a page names no next one, and answers the pages' records in order, the last page's source
-// and `records_total`.
+// 3 (fix round 1, ruling 1): the whole read sends the read without a page first; refused past the
+// frame, it reads the first page, then the next after its cursor with the same prefix, until a
+// page names no next one, and answers the pages' records in order, the last page's source and
+// `records_total`; the pages agree on the view, so it did not change.
 #[test]
 fn factp_c3_the_whole_read_reads_every_page_in_order() {
     let root = TempDir::new().expect("tempdir");
     let runtime = ScriptedRuntime::start(root.path(), |_| {
         vec![
             ScriptedConnection::new()
+                .request(too_large)
                 .request(|request| {
                     ScriptedAnswer::completed(
                         request,
@@ -293,11 +347,11 @@ fn factp_c3_the_whole_read_reads_every_page_in_order() {
     });
     let client = connect(root.path());
     let whole = client
-        .instance_fact_snapshot_pages(INSTANCE, Some("inventory."))
+        .instance_fact_snapshot_whole(INSTANCE, Some("inventory."))
         .expect("the whole read");
     drop(client);
     assert_eq!(
-        whole.snapshot.records,
+        whole.read.snapshot.records,
         vec![
             record("inventory.factp_a"),
             record("inventory.factp_b"),
@@ -305,8 +359,12 @@ fn factp_c3_the_whole_read_reads_every_page_in_order() {
         ]
     );
     assert_eq!(
-        (whole.source, whole.records_total),
-        (source(1_002), Some(5))
+        (
+            whole.read.source,
+            whole.read.records_total,
+            whole.view_changed
+        ),
+        (source(1_002), Some(5), false)
     );
     let received = runtime.finish();
     assert!(received.unscripted.is_empty(), "{:?}", received.unscripted);
@@ -314,11 +372,91 @@ fn factp_c3_the_whole_read_reads_every_page_in_order() {
         fact_reads(&received.connections[0].requests),
         vec![
             json!({"operation": "instance_fact_snapshot", "instance": INSTANCE,
+                   "key_prefix": "inventory."}),
+            json!({"operation": "instance_fact_snapshot", "instance": INSTANCE,
                    "key_prefix": "inventory.", "page": {}}),
             json!({"operation": "instance_fact_snapshot", "instance": INSTANCE,
                    "key_prefix": "inventory.",
                    "page": {"after": {"key": "inventory.factp_b",
                                       "scope": {"kind": "instance", "instance_id": INSTANCE}}}}),
+        ]
+    );
+}
+
+// 4 (fix round 1, ruling 1): a Runtime that cannot decode the member drops every request that
+// carries it. The whole read that fits one frame is answered from the read without a page alone,
+// one instant's view, and no page is asked. After the read's own refusal past the frame, the page
+// it drops answers that refusal on top, the drop settled as `runtime_operation_unsupported` (the
+// same owner answers the reconnect) as its related failure, and not uncertain.
+#[test]
+fn factp_c4_a_runtime_that_drops_the_member_still_answers_the_whole_read() {
+    let root = TempDir::new().expect("tempdir");
+    let runtime = ScriptedRuntime::start(root.path(), |_| {
+        vec![ScriptedConnection::new().request(older(fits))]
+    });
+    let client = connect(root.path());
+    let whole = client
+        .instance_fact_snapshot_whole(INSTANCE, None)
+        .expect("the whole read in one frame");
+    drop(client);
+    assert_eq!(
+        (whole.read.snapshot.records, whole.view_changed),
+        (
+            vec![record("inventory.factp_a"), record("inventory.factp_b")],
+            false
+        )
+    );
+    let received = runtime.finish();
+    assert!(received.unscripted.is_empty(), "{:?}", received.unscripted);
+    assert_eq!(
+        fact_reads(&received.connections[0].requests),
+        vec![json!({"operation": "instance_fact_snapshot", "instance": INSTANCE})]
+    );
+
+    let root = TempDir::new().expect("tempdir");
+    let runtime = ScriptedRuntime::start(root.path(), |_| {
+        vec![
+            ScriptedConnection::new()
+                .request(older(too_large))
+                .request(older(too_large)),
+            ScriptedConnection::new(),
+        ]
+    });
+    let client = connect(root.path());
+    let error = client
+        .instance_fact_snapshot_whole(INSTANCE, None)
+        .expect_err("the read's own refusal");
+    drop(client);
+    assert_eq!(
+        error.code().as_str(),
+        ClientCode::RuntimeRequestRejected.code().as_str(),
+        "{error:?}"
+    );
+    let outcome = error.outcome();
+    assert_eq!(
+        outcome.code().as_str(),
+        HostCode::InstanceFactSnapshotTooLargeForFrame
+            .code()
+            .as_str(),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        outcome
+            .causes()
+            .iter()
+            .map(|link| link.outcome().code().as_str())
+            .collect::<Vec<_>>(),
+        vec![ClientCode::RuntimeOperationUnsupported.code().as_str()],
+        "{outcome:?}"
+    );
+    assert_ne!(error.disposition(), RuntimeClientErrorClass::Uncertain);
+    let received = runtime.finish();
+    assert!(received.unscripted.is_empty(), "{:?}", received.unscripted);
+    assert_eq!(
+        fact_reads(&received.connections[0].requests),
+        vec![
+            json!({"operation": "instance_fact_snapshot", "instance": INSTANCE}),
+            json!({"operation": "instance_fact_snapshot", "instance": INSTANCE, "page": {}}),
         ]
     );
 }

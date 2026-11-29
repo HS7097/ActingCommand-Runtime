@@ -853,6 +853,14 @@ impl InstanceFactView {
 /// when that is less (never on a frame of 1 MiB).
 pub const MAX_INSTANCE_FACT_PAGE_BYTES: usize = 768 * 1024;
 
+/// Workflow #503 FACT-P fix round 1 (ruling 2): the order of the instance fact store's views, a
+/// record's `(key, scope)` against another's: by key, then by scope (instance, server, game). The
+/// one comparison the store sorts an [`InstanceFactView`] and an instance's snapshot by, and
+/// [`InstanceFactCursor::precedes`] cuts and checks a page by.
+pub fn fact_view_order(left: (&str, &FactScope), right: (&str, &FactScope)) -> std::cmp::Ordering {
+    left.0.cmp(right.0).then_with(|| left.1.cmp(right.1))
+}
+
 /// Workflow #503 FACT-P: a record's place in the order of an [`InstanceFactView`], by key, then by
 /// scope (instance, server, game): the cursor of the instance fact read in pages. A page answers
 /// the records after it; the next page's cursor is the page's last record.
@@ -872,10 +880,14 @@ impl InstanceFactCursor {
         }
     }
 
-    /// Whether `record` comes after this place in a view's order: its key, or at the same key its
-    /// scope, is greater. The one order every page is cut and checked by.
+    /// Whether `record` comes after this place in a view's order ([`fact_view_order`]): its key,
+    /// or at the same key its scope, is greater. Every page is cut and checked by it.
     pub fn precedes(&self, record: &FactRecord) -> bool {
-        (self.key.as_str(), &self.scope) < (record.key.as_str(), &record.scope)
+        fact_view_order(
+            (self.key.as_str(), &self.scope),
+            (record.key.as_str(), &record.scope),
+        )
+        .is_lt()
     }
 
     /// Validates the place: an instance fact key and a scope.

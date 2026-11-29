@@ -2377,6 +2377,20 @@
       "common_causes": "TBD",
       "handling": "TBD"
     },
+    "instance_facts_view_changed": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "actingctl",
+      "layer": "process",
+      "uncertain": false,
+      "values": {},
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.105",
+      "description": "Workflow #503 FACT-P fix round 1 (contracts/instance-fact-store.md, \"Pages\"): the facts of an instance were answered from the pages of the instance fact read, because the read without pages was refused past one frame, and the instance's view changed while the pages were read (a page's view count or records_total differs from the first page's, or a record was observed after the first page was read). Result: the answer holds once every record that stayed in the store throughout, but it mixes the store of more than one instant: a record added at a place already read is missing, and a record changed meanwhile is given as its page read it. Nothing was changed.",
+      "common_causes": "Facts published, replaced, invalidated or expired while the facts of an instance larger than one frame were read page by page.",
+      "handling": "For the view of one instant, read without pages: narrow the read with key_prefix until its answer fits one frame, which is then answered in one read; or read again when the instance's facts are not changing."
+    },
     "runtime_diagnosis_reported": {
       "category": "success",
       "ladder_class": "none",

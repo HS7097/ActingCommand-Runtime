@@ -41,7 +41,7 @@ pub(super) fn run(context: &ToolContext<'_>, arguments: &Map<String, Value>) -> 
         (Scope::Config, None) => FactsRequest::Config,
     };
     let connected = context.runtime.connect()?;
-    let answer = facts::read(&connected.client, &request).map_err(|failure| match failure {
+    let answered = facts::read(&connected.client, &request).map_err(|failure| match failure {
         Failure::Selector { miss, selector } => {
             ToolError::outcome("usage", miss.outcome(&selector))
         }
@@ -49,9 +49,13 @@ pub(super) fn run(context: &ToolContext<'_>, arguments: &Map<String, Value>) -> 
         Failure::Runtime(error) => context.runtime.failure(&connected, &error),
         Failure::Output(error) => super::packs::encode_failed(error),
     })?;
-    // Workflow #434 LAB-5D: the export and its header are `facts`'.
-    facts::within_budget(answer, Some(&tools::answer_budget()))
-        .map(|answer| tools::fitted(answer, Vec::new()))
+    // Workflow #434 LAB-5D: the export and its header are `facts`'. Workflow #503 FACT-P fix
+    // round 1: the read's own warnings follow, exported or not.
+    facts::within_budget(answered.answer, Some(&tools::answer_budget()))
+        .map(|fitted| {
+            let (fitted, warnings) = facts::fitted_warnings(fitted, answered.warnings);
+            tools::fitted(fitted, warnings.iter().map(tools::warning).collect())
+        })
         .map_err(tools::export_failed)
 }
 

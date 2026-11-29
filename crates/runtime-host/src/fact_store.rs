@@ -400,6 +400,16 @@ fn scope_specificity(scope: &FactScope) -> u8 {
         FactScope::Game { .. } => 1,
     }
 }
+
+/// Workflow #503 FACT-P fix round 1 (ruling 2): two records in a view's order, by the contract's
+/// one comparison (`fact_view_order`: key, then scope), which the instance fact read's pages are
+/// cut and checked by too.
+fn view_order(left: &FactRecord, right: &FactRecord) -> std::cmp::Ordering {
+    actingcommand_contract::fact_view_order(
+        (left.key.as_str(), &left.scope),
+        (right.key.as_str(), &right.scope),
+    )
+}
 /// The tombstones kept in memory per scope (Workflow #498: the same rule as the active facts; a
 /// scope's pending invalidations never outnumber its active facts, at most 256, so the oldest
 /// written one can always go).
@@ -2029,12 +2039,13 @@ impl InstanceFactStore {
 
     /// The active records that apply to one instance (Workflow #389 MCP-4): its own, and those
     /// of its server and game when `shared` names them (server, game); ordered as `snapshot`
-    /// orders them, by key, then by scope.
+    /// orders them, by key, then by scope (`fact_view_order`). Workflow #503 FACT-P fix round 1:
+    /// borrowed, so that a reader keeps what it answers before it clones anything.
     pub(crate) fn instance_records(
         &self,
         instance_alias: &str,
         shared: Option<(&str, &str)>,
-    ) -> Vec<FactRecord> {
+    ) -> Vec<&FactRecord> {
         let mut records = self
             .active
             .values()
@@ -2046,13 +2057,8 @@ impl InstanceFactStore {
                 }
                 FactScope::Game { game_id } => shared.is_some_and(|(_, game)| game == game_id),
             })
-            .cloned()
             .collect::<Vec<_>>();
-        records.sort_by(|left, right| {
-            left.key
-                .cmp(&right.key)
-                .then_with(|| left.scope.cmp(&right.scope))
-        });
+        records.sort_by(|left, right| view_order(left, right));
         records
     }
 
@@ -2076,11 +2082,7 @@ impl InstanceFactStore {
             .filter(|stored| stored.record.scope.matches(&context))
             .map(|stored| stored.record.clone())
             .collect::<Vec<_>>();
-        records.sort_by(|left, right| {
-            left.key
-                .cmp(&right.key)
-                .then_with(|| left.scope.cmp(&right.scope))
-        });
+        records.sort_by(view_order);
         let snapshot_id = snapshot_id(&context, ledger_position, &records)?;
         let snapshot = InstanceFactSnapshot {
             snapshot_id,

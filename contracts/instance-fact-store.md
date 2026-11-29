@@ -981,13 +981,28 @@ A page past the frame all the same (one record and the answer's own members) is 
 - **A cursor** names an instance fact key and a scope; one of another form is refused at the
   request's validation (`invalid_fact_key`, `invalid_fact_token`). A cursor is a place, not a
   version: a record removed or added at it does not refuse it.
-- **Readers.** The Lab's `facts` of an instance (CLI and MCP `ac_facts` with scope instance) reads
-  every page and answers the whole view as before, its time the last page's; `remedy get` and
-  `remedy lift` (CLI, `ac_remedy_get`, `ac_remedy_set` with `lift`) ask the prefix
-  `session.remedy.choices` and keep the key's records, so an instance whose other facts pass the
-  frame is answered; record hold's display read asks its one key already.
-- **An older Runtime** (before 0.12.105) cannot decode the member: it ends the connection, and the
-  client reports `runtime_operation_unsupported`.
+- **The order** (fix round 1) is one comparison, `fact_view_order` of the contract (key, then
+  scope): the store sorts an instance's view and its snapshot by it, and a cursor's `precedes`, by
+  which the host cuts a page and the client checks one, calls it. The host keeps a page's records
+  among the store's own and clones only those it answers.
+- **Readers.** The Lab's `facts` of an instance (CLI and MCP `ac_facts` with scope instance; fix
+  round 1, the coordinator's ruling) reads the view without `page` first, the request of a client
+  of 15: an answer that fits one frame is answered as it is, one instant's view. Only when that read
+  is refused with its own refusal past the frame (`instance_fact_snapshot_too_large_for_frame`)
+  does it read every page and answer the whole view as before, its time the last page's; when the
+  pages disagree (a page's `view_records` or `records_total` differs from the first page's, or a
+  record was observed after the first page was read), the answer carries the warning
+  `instance_facts_view_changed`, which names the read without pages, narrowed by `key_prefix` until
+  it fits, as the way to one instant. `remedy get` and `remedy lift` (CLI, `ac_remedy_get`,
+  `ac_remedy_set` with `lift`) ask the prefix `session.remedy.choices` and keep the key's records,
+  so an instance whose other facts pass the frame is answered; record hold's display read asks its
+  one key already.
+- **An older Runtime** (before 0.12.105) cannot decode the member: it ends the connection. It sees
+  the member only from a reader whose read without pages it has already refused past the frame:
+  every read that fits its frame is answered as before. The page it drops is answered by the
+  read's own refusal, with the drop (`runtime_operation_unsupported` once the same owner answers
+  the reconnect) as its related failure; the reader is never told `runtime_operation_unsupported`
+  on top.
 
 ## Capacity ledger (Workflow #383 AO-0; a bound per scope since Workflow #498 FACT-CAP, 0.12.76)
 

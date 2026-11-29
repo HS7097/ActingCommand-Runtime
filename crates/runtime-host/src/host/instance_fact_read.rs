@@ -109,7 +109,8 @@ impl HostShared {
     /// ledger, as every fact read does, and how many there were before `key_prefix` kept those
     /// whose key starts with it; with `page`, only that page of them (`page_of`, its bound three
     /// quarters of this host's frame when that is less than `MAX_INSTANCE_FACT_PAGE_BYTES`).
-    /// Nothing is appended.
+    /// Workflow #503 FACT-P fix round 1 (ruling 4): the prefix and the page keep their records
+    /// among the store's own, and only the records answered are cloned. Nothing is appended.
     fn instance_fact_view(
         &self,
         instance_alias: &str,
@@ -122,19 +123,21 @@ impl HostShared {
             HostLocation::ReadInstanceFactSnapshot,
         )?;
         self.synchronize_fact_store_under_gate()?;
-        let mut records = lock(&self.facts, HostLocation::ReadInstanceFactSnapshot)?
-            .instance_records(
-                instance_alias,
-                shared
-                    .as_ref()
-                    .map(|(server_id, game_id)| (server_id.as_str(), game_id.as_str())),
-            );
-        let total = records.len();
+        let store = lock(&self.facts, HostLocation::ReadInstanceFactSnapshot)?;
+        let mut kept = store.instance_records(
+            instance_alias,
+            shared
+                .as_ref()
+                .map(|(server_id, game_id)| (server_id.as_str(), game_id.as_str())),
+        );
+        let total = kept.len();
         if let Some(prefix) = key_prefix {
-            records.retain(|record| record.key.starts_with(prefix));
+            kept.retain(|record| record.key.starts_with(prefix));
         }
         let page_bytes = MAX_INSTANCE_FACT_PAGE_BYTES.min(self.maximum_frame_bytes / 4 * 3);
-        let page_answer = page.map(|page| page_of(&mut records, page.after.as_ref(), page_bytes));
+        let page_answer = page.map(|page| page_of(&mut kept, page.after.as_ref(), page_bytes));
+        let records = kept.into_iter().cloned().collect::<Vec<_>>();
+        drop(store);
         let (server_id, game_id) = shared.unzip();
         let view = InstanceFactView {
             instance_alias: instance_alias.to_owned(),
@@ -153,13 +156,14 @@ impl HostShared {
     }
 }
 
-/// Workflow #503 FACT-P (ruling 1): keeps of `records`, a view's records in its order, one page:
-/// those `after` precedes (all of them without a cursor), up to the record that would make their
-/// serialized bytes, each with its separator, pass `page_bytes`, and at least one while any
-/// remain. Answers how many records the view held before the page was taken and, when records are
-/// left after the page, the page's last record as the next page's cursor.
+/// Workflow #503 FACT-P (ruling 1): keeps of `records`, a view's records in its order (the store's
+/// own, borrowed: fix round 1, ruling 4), one page: those `after` precedes (all of them without a
+/// cursor), up to the record that would make their serialized bytes, each with its separator,
+/// pass `page_bytes`, and at least one while any remain. Answers how many records the view held
+/// before the page was taken and, when records are left after the page, the page's last record as
+/// the next page's cursor.
 fn page_of(
-    records: &mut Vec<FactRecord>,
+    records: &mut Vec<&FactRecord>,
     after: Option<&InstanceFactCursor>,
     page_bytes: usize,
 ) -> InstanceFactPageAnswer {
@@ -185,7 +189,7 @@ fn page_of(
     let next = records
         .get(kept)
         .and(kept.checked_sub(1))
-        .map(|last| InstanceFactCursor::of(&records[last]));
+        .map(|last| InstanceFactCursor::of(records[last]));
     records.truncate(kept);
     InstanceFactPageAnswer { view_records, next }
 }

@@ -17935,6 +17935,7 @@
       "values": {
         "actual_bytes": "required",
         "limit_bytes": "required",
+        "ledger_sequence": "optional",
         "operation": "optional",
         "runtime_code": "optional",
         "host_halted": "optional",
@@ -17944,9 +17945,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.105",
-      "description": "Workflow #503 FACT-P (contracts/runtime-interface.md, \"An answer larger than one frame\"): a read that changes nothing (a request of class read the ledger does not copy) was answered with more bytes, encoded as its connection writes them (actual_bytes), than one frame of the host carries (limit_bytes), and no cut of a subscription batch brings it within the frame (a batch's first event alone passes it). Result: Denied; nothing of the answer is sent, nothing is changed and nothing is recorded, and the connection goes on. Before 0.12.105 the frame write failed and the connection ended without a receipt, which a client reported as runtime_operation_unsupported. An instruction or a recorded read past the frame is not answered with it. The reads that measure their own answer keep their own codes (instance_fact_snapshot_too_large_for_frame among them).",
+      "description": "Workflow #503 FACT-P (contracts/runtime-interface.md, \"An answer larger than one frame\"): a read that changes nothing (a request of class read the ledger does not copy) was answered with more bytes, encoded as its connection writes them (actual_bytes), than one frame of the host carries (limit_bytes), and no cut of a subscription batch brings it within the frame: the batch's first event alone passes it, its sequence then named as ledger_sequence, or the cut batch, measured once more, still does (fix round 1). Result: Denied; nothing of the answer is sent, nothing is changed and nothing is recorded, and the connection goes on. Before 0.12.105 the frame write failed and the connection ended without a receipt, which a client that reads through its unsupported-kind check reported as runtime_operation_unsupported. An instruction or a recorded read past the frame is not answered with it. The reads that measure their own answer keep their own codes (instance_fact_snapshot_too_large_for_frame among them).",
       "common_causes": "A view, a page or an event read in full that has grown with long lists published as facts, many locales or many entries.",
-      "handling": "Ask for less: the instance fact read's key_prefix or page, an event page with its cursor (QueryEvents), the goal page's parts and cursor (GoalPageView), a narrower query or a profile without payloads for a subscription. The same request asked again answers the same while the state is the same."
+      "handling": "Ask for less: the instance fact read's key_prefix or page, an event page with its cursor (QueryEvents), the goal page's parts and cursor (GoalPageView), a narrower query or a profile without payloads for a subscription. A subscription refused with ledger_sequence cannot be given that one event as it asks for it: subscribe again from the same cursor with a profile without payloads or a query that does not select that event, or skip it by subscribing again with after_sequence at that sequence. The same request asked again answers the same while the state is the same."
     },
     "runtime_fact_stale": {
       "category": "error",

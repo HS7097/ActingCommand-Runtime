@@ -1444,9 +1444,10 @@ actingcommand_contract::outcome_codes! {
         /// Error (Workflow #503 FACT-P, since 0.12.105). A read that changes nothing (class read,
         /// no G14 copy) whose answer, encoded as its connection would write it, takes more bytes
         /// (`actual_bytes`) than one frame carries (`limit_bytes`), and that no cut of a
-        /// subscription batch brings within it: Denied, nothing of the answer is sent, nothing is
-        /// changed or recorded, the connection goes on. Before it the frame write failed and the
-        /// connection ended without a receipt.
+        /// subscription batch brings within it (fix round 1: the batch's first event alone passes
+        /// it, named by `ledger_sequence`, or the cut, measured once more, still does): Denied,
+        /// nothing of the answer is sent, nothing is changed or recorded, the connection goes on.
+        /// Before it the frame write failed and the connection ended without a receipt.
         RuntimeReadTooLargeForFrame => "runtime_read_too_large_for_frame": error / none,
         RuntimeFactStale => "runtime_fact_stale": error / none,
         RuntimeFactStoreDesync => "runtime_fact_store_desync": error / none,

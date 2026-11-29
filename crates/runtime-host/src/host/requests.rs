@@ -1591,6 +1591,10 @@ fn connection_loop(
                 (receipt, written)
             }
         };
+        // The receipt written is read only by the observation points below, which only a build
+        // with the feature `test-observation` compiles.
+        #[cfg(not(feature = "test-observation"))]
+        let _ = &receipt;
         context.timing.receipt_write.finish(written.is_ok());
         match written {
             Ok(()) => {
@@ -1867,12 +1871,13 @@ fn runtime_failure_receipt(
 /// `receipt` as its connection writes it, encoded once before anything is written, with the
 /// receipt that body carries. A read that changes nothing (class read, no G14 copy) whose body
 /// passes `maximum_frame_bytes` no longer fails the frame write, which ended the connection
-/// without a receipt: a subscription batch is cut to fit ([`batch_within_frame`]); any other
-/// answer, and a batch whose first event alone passes the frame, is replaced by a Denied receipt
-/// `runtime_read_too_large_for_frame` with `actual_bytes` and `limit_bytes`, which answers
-/// nothing of the read ([`read_too_large_receipt`]). Every other receipt is its own body, and one
-/// past the frame is refused by the frame write as before: an instruction's receipt is never
-/// replaced, since a refusal would say its effect did not happen. Nothing is recorded.
+/// without a receipt: a subscription batch is cut to fit ([`batch_within_frame`]) and the cut is
+/// measured once more; any other answer, a batch whose first event alone passes the frame (the
+/// refusal then names that event's sequence) and a cut that still passes it are replaced by a
+/// Denied receipt `runtime_read_too_large_for_frame` with `actual_bytes` and `limit_bytes`, which
+/// answers nothing of the read ([`read_too_large_receipt`]). Every other receipt is its own body,
+/// and one past the frame is refused by the frame write as before: an instruction's receipt is
+/// never replaced, since a refusal would say its effect did not happen. Nothing is recorded.
 fn receipt_within_frame(
     shared: &HostShared,
     request: &RuntimeRequest,
@@ -1890,12 +1895,32 @@ fn receipt_within_frame(
     {
         return (receipt, Ok(body));
     }
-    let answered = batch_within_frame(request, &receipt, body.len(), maximum_frame_bytes)
-        .transpose()
-        .unwrap_or_else(|| {
-            read_too_large_receipt(shared, request, &receipt, body.len(), maximum_frame_bytes)
-        });
-    match answered {
+    // Workflow #503 FACT-P fix round 1 (ruling 3): a cut batch is measured once more, so that a
+    // miscount answers the refusal and never the dropped connection the cut is there to end.
+    let (actual_bytes, event_sequence) =
+        match batch_within_frame(request, &receipt, body.len(), maximum_frame_bytes) {
+            Ok(BatchCut::Within(cut)) => {
+                let cut = *cut;
+                match encode_frame_body(&cut) {
+                    Ok(cut_body) if cut_body.len() <= maximum_frame_bytes => {
+                        return (cut, Ok(cut_body));
+                    }
+                    Ok(cut_body) => (cut_body.len(), None),
+                    Err(error) => return (receipt, Err(error)),
+                }
+            }
+            Ok(BatchCut::EventPasses(sequence)) => (body.len(), Some(sequence)),
+            Ok(BatchCut::NotABatch) => (body.len(), None),
+            Err(error) => return (receipt, Err(error)),
+        };
+    match read_too_large_receipt(
+        shared,
+        request,
+        &receipt,
+        actual_bytes,
+        maximum_frame_bytes,
+        event_sequence,
+    ) {
         Ok(answered) => {
             let body = encode_frame_body(&answered);
             (answered, body)
@@ -1904,25 +1929,36 @@ fn receipt_within_frame(
     }
 }
 
+/// What [`batch_within_frame`] made of a receipt whose body passes the frame.
+enum BatchCut {
+    /// Not a completed subscription batch, or a batch of no event: nothing to cut.
+    NotABatch,
+    /// The batch cut through its own cursor, to be measured once more before it is written.
+    Within(Box<RuntimeReceipt>),
+    /// The batch's first event passes the frame by itself: its sequence, which the refusal names.
+    EventPasses(u64),
+}
+
 /// Workflow #503 FACT-P (ruling 2; `contracts/runtime-interface.md`, "A batch larger than one
 /// frame"): the completed `SubscribeEvents` receipt whose body (`body_bytes`) passes
 /// `maximum_frame_bytes`, cut through the batch's own cursor: it keeps its first events, as many as
 /// keep the body within the frame, and its `next_cursor` is the sequence before the first event it
 /// leaves out, so the next subscription from it reads that event first and none is lost or
 /// answered twice. In a body of compact JSON each event left out takes its bytes and its separator
-/// with it, and the cursor's sequence only grows shorter, so the bytes counted bound the cut body.
-/// `None` for any other receipt and for a batch whose first event alone passes the frame.
+/// with it, and the cursor's sequence only grows shorter, so the bytes counted bound the cut body;
+/// its caller measures the cut once more all the same. A batch whose first event alone passes the
+/// frame answers that event's sequence; any other receipt is no batch to cut.
 fn batch_within_frame(
     request: &RuntimeRequest,
     receipt: &RuntimeReceipt,
     body_bytes: usize,
     maximum_frame_bytes: usize,
-) -> RuntimeHostResult<Option<RuntimeReceipt>> {
+) -> RuntimeHostResult<BatchCut> {
     let Some(RuntimeResult::EventBatch { batch }) = receipt.result() else {
-        return Ok(None);
+        return Ok(BatchCut::NotABatch);
     };
     if receipt.state() != RuntimeReceiptState::Completed || receipt.terminal().is_some() {
-        return Ok(None);
+        return Ok(BatchCut::NotABatch);
     }
     let events = batch.events();
     let mut over = body_bytes.saturating_sub(maximum_frame_bytes);
@@ -1933,7 +1969,9 @@ fn batch_within_frame(
         over = over.saturating_sub(left_out);
     }
     if over > 0 {
-        return Ok(None);
+        return Ok(events.first().map_or(BatchCut::NotABatch, |event| {
+            BatchCut::EventPasses(event.sequence)
+        }));
     }
     let cut = RuntimeEventBatch::new(
         events[..kept].to_vec(),
@@ -1943,7 +1981,7 @@ fn batch_within_frame(
         false,
     )
     .map_err(|_| protocol_error(HostLocation::BuildRuntimeEventBatch))?;
-    Ok(Some(
+    Ok(BatchCut::Within(Box::new(
         RuntimeReceipt::success(
             request,
             RuntimeReceiptState::Completed,
@@ -1953,18 +1991,21 @@ fn batch_within_frame(
         .map_err(|_| receipt_error())?
         .with_channel(receipt_binding(receipt))
         .for_request_detail(request),
-    ))
+    )))
 }
 
 /// Workflow #503 FACT-P (ruling 3): the Denied receipt of `request` whose answer `receipt` took
 /// `actual_bytes`, more than the frame's `limit_bytes`: `runtime_read_too_large_for_frame` with
-/// both, tagged with `receipt`'s channel, in its request's detail.
+/// both and, for a subscription batch whose first event alone passes the frame, that event's
+/// sequence (`ledger_sequence`; fix round 1), tagged with `receipt`'s channel, in its request's
+/// detail.
 fn read_too_large_receipt(
     shared: &HostShared,
     request: &RuntimeRequest,
     receipt: &RuntimeReceipt,
     actual_bytes: usize,
     limit_bytes: usize,
+    event_sequence: Option<u64>,
 ) -> RuntimeHostResult<RuntimeReceipt> {
     let refusal = RuntimeHostError::request(
         HostCode::RuntimeReadTooLargeForFrame,
@@ -1972,7 +2013,11 @@ fn read_too_large_receipt(
         RuntimeErrorCode::InvalidRequest,
     )
     .with_outcome_values(move |outcome| {
-        outcome.actual_bytes(actual_bytes).limit_bytes(limit_bytes)
+        let outcome = outcome.actual_bytes(actual_bytes).limit_bytes(limit_bytes);
+        match event_sequence {
+            Some(sequence) => outcome.ledger_sequence(sequence),
+            None => outcome,
+        }
     });
     let outcome = refusal.receipt_outcome_latched(shared.fatal.current()?.is_some());
     Ok(

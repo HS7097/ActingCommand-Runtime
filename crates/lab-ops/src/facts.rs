@@ -8,10 +8,13 @@
 //! result, exported whole past the output budget (§2.2; Workflow #434 LAB-5D: [`within_budget`],
 //! with the budget MCP passes). No read records anything in the
 //! ledger: `RuntimeFactSnapshot` for program and config, `InstanceFactSnapshot` for one instance,
-//! whose selector one status read resolves (§2.5), read in pages since Workflow #503 FACT-P and
-//! answered whole as before.
+//! whose selector one status read resolves (§2.5), read in pages since Workflow #503 FACT-P when
+//! the read without pages is refused past one frame, and answered whole as before. Fix round 1:
+//! the read answers its warnings beside the answer ([`Answered`]), and each face gives them
+//! beside its line or result, exported or not ([`fitted_warnings`]).
 
 use crate::budget::{self, Budget, Fitted};
+use crate::codes::ActingctlCode;
 use crate::instance_selector::{self, SelectorMiss};
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
@@ -40,6 +43,25 @@ const EXPORTED_HEADER: [&str; 5] = [
 /// warning `answer_exported`.
 pub fn within_budget(answer: Value, budget: Option<&Budget<'_>>) -> Result<Fitted, Outcome> {
     budget::exported(answer, &EXPORTED_HEADER, budget)
+}
+
+/// What [`read`] answered (Workflow #503 FACT-P fix round 1, ruling 4): the answer, and the
+/// read's warnings: `instance_facts_view_changed` when the facts of an instance were read in pages
+/// and the view changed while they were read, so that a merge of more than one instant is never
+/// silent; none otherwise.
+#[derive(Debug)]
+pub struct Answered {
+    pub answer: Value,
+    pub warnings: Vec<Outcome>,
+}
+
+/// Workflow #503 FACT-P fix round 1: the warnings a face gives beside `fitted`, an answer of
+/// [`read`] within its budget: `answer_exported` first when the answer was written whole to the
+/// caller's export, then `read`, the read's own, so that the read's warning is given whether or
+/// not the answer was exported. The `Fitted` returned keeps no note of its own.
+pub fn fitted_warnings(mut fitted: Fitted, read: Vec<Outcome>) -> (Fitted, Vec<Outcome>) {
+    let warnings = fitted.exported.take().into_iter().chain(read).collect();
+    (fitted, warnings)
 }
 
 /// What one read answers: the CLI form, the MCP `scope`.
@@ -114,12 +136,14 @@ pub enum Failure {
 /// `observed_at_unix_ms` and `expires_at_unix_ms` tell its freshness. `records_total` counts
 /// the records the read returned, `records_kept` those the answer holds. Workflow #429 R-4
 /// (register §1.239): the config read also answers `config_version`, the settings' version the
-/// Runtime read with its records, when it answers one (the next `expected_version`).
-pub fn read(client: &RuntimeClient, request: &FactsRequest) -> Result<Value, Failure> {
+/// Runtime read with its records, when it answers one (the next `expected_version`). Workflow
+/// #503 FACT-P fix round 1: beside it, the read's warnings ([`Answered`]).
+pub fn read(client: &RuntimeClient, request: &FactsRequest) -> Result<Answered, Failure> {
     let kept =
         |prefix: Option<&str>, key: &str| prefix.is_none_or(|prefix| key.starts_with(prefix));
     // Workflow #429 R-4: the settings' version the config read answers beside its records.
     let mut config_version = None;
+    let mut warnings = Vec::new();
     let (read_at_unix_ms, member, body, records_total, records_kept) = match request {
         FactsRequest::Program { key_prefix } => {
             let mut snapshot = client.runtime_fact_snapshot().map_err(Failure::Runtime)?;
@@ -164,12 +188,17 @@ pub fn read(client: &RuntimeClient, request: &FactsRequest) -> Result<Value, Fai
                 .to_owned();
             // Workflow #428 S168-LB1a (`runtime-client` 7): the Runtime keeps the prefix's records
             // before it builds and measures the view, and answers the instance's records before
-            // the filter as `records_total`. Workflow #503 FACT-P (`runtime-client` 16): read in
-            // pages, every page, so that an instance larger than one frame is answered whole; the
-            // read's time is the last page's.
-            let read = client
-                .instance_fact_snapshot_pages(&alias, key_prefix.as_deref())
+            // the filter as `records_total`. Workflow #503 FACT-P (`runtime-client` 16; fix round
+            // 1): read whole in one frame when it fits, else in pages, every page, so that an
+            // instance larger than one frame is answered whole, the read's time the last page's,
+            // and a view that changed while its pages were read says so.
+            let whole = client
+                .instance_fact_snapshot_whole(&alias, key_prefix.as_deref())
                 .map_err(Failure::Runtime)?;
+            if whole.view_changed {
+                warnings.push(Outcome::new(ActingctlCode::InstanceFactsViewChanged));
+            }
+            let read = whole.read;
             let mut snapshot = read.snapshot;
             let total = read.records_total.map_or(snapshot.records.len(), |total| {
                 usize::try_from(total).unwrap_or(usize::MAX)
@@ -196,7 +225,10 @@ pub fn read(client: &RuntimeClient, request: &FactsRequest) -> Result<Value, Fai
     if let Some(version) = config_version {
         answer.insert("config_version".to_owned(), json!(version));
     }
-    Ok(Value::Object(answer))
+    Ok(Answered {
+        answer: Value::Object(answer),
+        warnings,
+    })
 }
 
 /// `status --config` (Workflow #387 D1b): `config.subsystems`, `config.selection` when recorded,

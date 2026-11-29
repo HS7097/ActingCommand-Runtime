@@ -1685,14 +1685,15 @@ pub fn material_written(out: &Path, sha256: &str, extension: &str, bytes: &[u8])
 /// `facts` and `config`: the read's answer beside `code`. Workflow #434 LAB-5G1b: whole without a
 /// budget, as before; with one, written whole through its export when it does not fit
 /// (`facts::within_budget`), the line carrying the header and `answer_exported`. An answer that
-/// could not be written is that write's failure.
+/// could not be written is that write's failure. Workflow #503 FACT-P fix round 1: the read's own
+/// warnings follow, exported or not (`facts::fitted_warnings`).
 fn facts_line(
     client: &RuntimeClient,
     request: &facts::FactsRequest,
     code: ActingctlCode,
     budget: Option<&Budget<'_>>,
 ) -> Result<Exit, Exit> {
-    let answer = facts::read(client, request).map_err(|failure| match failure {
+    let answered = facts::read(client, request).map_err(|failure| match failure {
         facts::Failure::Selector { miss, selector } => selector_missed(miss, &selector),
         facts::Failure::ConfigFactsMissing => cli_line::refused(
             &Outcome::new(ActingctlCode::ConfigFactsMissing),
@@ -1701,11 +1702,15 @@ fn facts_line(
         facts::Failure::Runtime(error) => client_failed(&error),
         facts::Failure::Output(error) => output_failed(&error),
     })?;
-    Ok(match facts::within_budget(answer, budget) {
-        Ok(fitted) => cli_line::success(
-            budget::line_members(fitted, RESULT_MEMBER, Vec::new()),
-            &Outcome::new(code),
-        ),
+    Ok(match facts::within_budget(answered.answer, budget) {
+        Ok(fitted) => {
+            let (fitted, warnings) = facts::fitted_warnings(fitted, answered.warnings);
+            let warnings = warnings.iter().map(cli_line::warning).collect();
+            cli_line::success(
+                budget::line_members(fitted, RESULT_MEMBER, warnings),
+                &Outcome::new(code),
+            )
+        }
         Err(failure) => cli_line::refused(&failure, None),
     })
 }
