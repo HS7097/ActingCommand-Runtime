@@ -1632,14 +1632,29 @@ impl TimelineEvent {
     /// `key`: the key starts with one of `invalidates_fact_prefixes` and with none of
     /// `excludes_fact_prefixes`.
     pub fn invalidates_key(&self, key: &str) -> bool {
+        self.invalidates_either_key(key, None)
+    }
+
+    /// #503 RST-C (0.12.107; register §1.568; `contracts/scheduling/README.md`, "Reset exclusions
+    /// and the task's own last result"): whether an occurrence of this event invalidates the
+    /// observation known by `key` and, when given, by `file_key` too (an instance copy's outcome or
+    /// settled run, keyed by the file's id): one of `invalidates_fact_prefixes` is a prefix of
+    /// either key and none of `excludes_fact_prefixes` is a prefix of either. Without `file_key`
+    /// this is [`TimelineEvent::invalidates_key`].
+    pub(crate) fn invalidates_either_key(&self, key: &str, file_key: Option<&str>) -> bool {
+        let below = |prefix: &str| {
+            key.starts_with(prefix) || file_key.is_some_and(|form| form.starts_with(prefix))
+        };
         self.invalidates_fact_prefixes
             .iter()
-            .any(|prefix| key.starts_with(prefix.as_str()))
+            .map(String::as_str)
+            .any(below)
             && !self
                 .excludes_fact_prefixes
                 .iter()
                 .flatten()
-                .any(|prefix| key.starts_with(prefix.as_str()))
+                .map(String::as_str)
+                .any(below)
     }
 }
 
