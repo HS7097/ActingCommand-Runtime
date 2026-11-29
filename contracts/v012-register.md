@@ -56732,6 +56732,114 @@ refused `pack_invalid` naming the pack's file.
 refuses only its dispatches; a record the workbench wrote stays a record of a code that build does
 not know and reads as any other. In the release notes' language: 调度规则（含被暂缓的）若点名了它所属任务包没有声明的结局键，`standard-pack check` 现在直接失败、安装器的 `place` 在计划阶段就拒绝放置（`standard_pack_root_invalid` 之外的新码 `standard_pack_rule_outcome_undeclared`，指出规则、成员、键和任务包）；Runtime 的调度工作台在组合时每条规则记一次警告，照常激活，这类规则的派发仍像以前一样被拒绝。
 
+### 1.568 Slice #503 RST-C (0.12.107): a reset's key prefix that names a rule by the file's id reaches the rule's copy on each instance, in the evaluator's time-validity projection (board #503; the rulings are the coordinator's of 11-29, adopting R1 to R4 of a read-only study of a rule that its own completion stopped and that ran again after a reset whose exclusions named it; coordinator work order `rd-1123/brief-503-rstc.md`; on main `a14efd07`, v0.12.106)
+
+[scheduling/README.md](scheduling/README.md) ("Runtime Enforcement"; "Reset exclusions and the
+task's own last result", its items "A rule's keys when its rule has copies" and "Every
+occurrence") and [standard-pack-schedule.md](standard-pack-schedule.md) (the paragraph on reset
+exclusions; step 4 "Ids") are the contract.
+
+**What was seen** (production, 11-29, in neutral words). A schedule's daily rules stop by a
+condition, their own result in the current activity window, instead of a count of runs a day. A
+reset that fires twice a day lists among its exclusions the `task.` and `outcome.` prefixes of
+several rules that must stay stopped across its midday occurrence. The game has two instances on
+one server, so the composer gives each rule a copy per instance whose id is the rule's id with the
+instance's alias after an `@`, rewrites the predicates' ids to the copy's, and copies the event's
+prefix lists as they are written. An exclusion written for the rule's own id is no prefix of the
+copy's key (`task.<rule id>@<alias>.terminal_state`), so it protected nothing: at the midday
+occurrence every such copy lost its window result and was due again, and only a per-day budget kept
+some of them from running. The mirror case held for an invalidation entry that names one rule: it
+cleared nothing on the copies. An author can write only the rule's own id (the entry's grammar
+refuses `@`), and the contract told authors to exclude a rule's keys without saying whose id the key
+carries. For goals, targets and pool lines "the file's id names the instance's copy" already held
+(§1.531); reset key prefixes were left out.
+
+**Why the composer is left alone.** Rewriting the entries in the composer to the copy's id would
+change the hash of every catalogue with copies, would need `@` admitted in a prefix entry, and
+would need a rule for dotted ids. The projection is the evaluator's own and is stored nowhere.
+
+**The rulings, as built.**
+- *1, two forms* (`crates/policy/src/evaluator.rs`, `project_time_validity`). Of an outcome and of a
+  task's settled run whose task id is the copy `<id>@<alias>` of the instance `<alias>` it is
+  observed on, `copy_file_id` gives the file's id `<id>`, and `survives_resets_in_forms` matches the
+  observation by its key and by the same key in `<id>` (`outcome.<id>.<outcome_key>`,
+  `task.<id>.terminal_state`). In `TimelineEvent::invalidates_either_key` (`schema.rs`) the event
+  covers the observation when one of its invalidated prefixes is a prefix of either key, excludes it
+  when one of its excluded prefixes is a prefix of either, and invalidates it when it covers and does
+  not exclude. `invalidates_key` is that test of one key, and `survives_resets` that walk of one key.
+  This is the one place that tests these prefixes against an outcome's or a task's key: every reader
+  of a window result, of another task's state and of an outcome (the evaluation, its no-progress
+  guard, the forward view, the needs and targets of the goal page) reads this projection. The two
+  other places that test an event's prefixes test keys of facts (a self-read probe's unknown period;
+  the composer's refusal of a reset of the application update fact) and stay as they are.
+- *The stop conditions, read.* An `@` id is in a composed catalogue only as a copy: the file's ids
+  are scheduling identifiers, `Copies::id` is the only writer of the suffix, and every composed
+  scope is one instance. A catalogue given by the configuration (`policy.catalog`) may write an id
+  `<id>@<alias>` by hand (the V2 grammar admits it as a copy's id) beside a task `<id>` of its own;
+  there `copy_file_id` gives nothing when the catalogue gives the task `<id>` to the same instance,
+  so a copy's key in the file's id is never another task's key on that instance (the order #503
+  GOAL-1 gives a target's pool: the item of the file's id first). The observation's instance is
+  the snapshot's and the outcome's own `instance_id`. Nothing hashes or records the projection: a
+  catalogue without copies, or with copies and no entry that names a rule, projects byte for byte
+  as before (a prefix that is a prefix of the key in the file's id and not of the key itself starts
+  with `task.<id>.` or `outcome.<id>.`, and no entry can start with `task.<id>@`).
+- *2, nothing else*: facts, the lists pools are read from and progress lists are matched by their
+  keys as written; a task without `@`, or whose suffix is not its observation's instance, as
+  before; the composer, the catalogue and its hash, the entry's grammar, the ledger and every stored
+  shape stay as they are; an event's scope is judged as before, so the event's copy for one instance
+  never reaches another instance's copy.
+- *3*: no new code, no interface revision, no subsystem row (below, "Rollback").
+- *4, words*: the two contracts above; where the exclusions are described, the consequence for one
+  event with several occurrences a day.
+
+**Tests** (policy gate map row "#503 RST-C"; one neutral `schedule.json` composed for two instances
+of one game on one server, and in t3 for one; no clock read; none was run here, each was read
+against its path).
+
+| Test | What it shows |
+|---|---|
+| policy `gate_503_rstc::rstc_t1_a_rules_excluded_keys_keep_each_instance_copy_stopped_through_the_reset` | exclusions `task.<rule>.` and `outcome.<rule>.` under a reset of `task.` and `outcome.`: both copies Blocked, `feedback_stop_true`; on the build before this slice both were `task_eligible` |
+| `…::rstc_t2_without_the_exclusions_each_copy_is_due_after_the_reset` | without the member both copies `task_eligible` |
+| `…::rstc_t3_one_instance_keeps_the_files_ids_and_decides_as_before_with_and_without_the_member` | one instance: the file's ids; with the member the run stands as given and the stop fires, without it the run loses its terminal state and window result alone and the rule is due |
+| `…::rstc_t4_an_invalidation_entry_that_names_the_rule_clears_each_copys_window_result` | `task.<rule>.` alone clears both copies' window results; both due |
+| `…::rstc_t5_the_events_copy_for_one_instance_does_not_touch_the_other_instances_copy` | the event's copy for one instance taken out of the composed timeline: the other's copy clears its own instance's copy, not the first's, which stays stopped |
+| `…::rstc_t6_an_outcome_keyed_window_result_is_kept_by_its_exclusion_in_each_copy` | a rule stopping on its own outcome: `outcome.<rule>.` keeps both copies' outcomes and both stop; without it both are due |
+| `…::rstc_t7_a_dotted_ids_entry_reaches_its_own_copies_and_not_the_shorter_ids` | `task.<a.b>.` keeps the copies of `a.b` and not those of `a` |
+| `…::rstc_t8_facts_pool_row_lists_and_progress_lists_are_matched_by_their_keys_as_written` | in the same projection the copy's run stands while a fact keyed by the copy's id is cleared and one keyed by the file's id kept, its expiry not capped; a pool's list and a progress list below the excluded prefix fresh, the other missing (`fact_missing`) |
+
+Read and unchanged: `gate_411_p19`'s three tests (one instance, no `@` in an id: the one-key path),
+`gate_rl1a::rl1a_t2_one_instance_keeps_the_ids_and_two_suffix_them_and_continue_the_id` (the
+composer, which copies an event's body as written), resource-tooling
+`gate_373_navt::upd1_r5_a_reset_that_invalidates_the_application_update_fact_is_refused` (a fact
+key, the composer's), the evaluator's own time-validity test and every other gate whose catalogue
+has no copy or whose resets name no rule (`gate_372k2` resets `task.`, which both keys start with).
+
+**At deploy.** Nothing to configure. A schedule of a game with two or more instances on one server
+whose event excludes `task.<rule id>.` or `outcome.<rule id>.` now keeps those rules' copies stopped
+through every occurrence of that event, the day change included; one whose event invalidates such
+an entry now makes the copies due again at it. An author checks each such event: a rule meant to be
+kept through a midday occurrence and due again at the day change needs two events, the day change's
+invalidating its keys without excluding them and the midday's excluding them; a rule that the event
+keeps is due again only when its activity-window occurrence ends. An entry written without its
+trailing dot (`task.<rule id>`) already reached the copies and reads as before. On production the
+kept rules' decisions after the next midday occurrence read `feedback_stop_true`, not
+`task_eligible` or `policy_budget_exhausted`.
+
+**Rollback.** Nothing is stored. An earlier build reads the same catalogue and behaves as before
+this slice: the copies lose their window results at each occurrence, whatever the exclusions say,
+and run as far as their daily budgets allow. In the release notes' language: 同一服务器上有两个及以上实例时，时间线重置的 `excludes_fact_prefixes`、`invalidates_fact_prefixes` 里按规则文件 id 写的 `task.<规则>.`、`outcome.<规则>.` 前缀现在也作用于该规则在每个实例上的副本：被排除的规则在重置后保持停止，被点名失效的副本重新到期；同一事件的排除在它的每次触发都生效，想午间保持、换日重新到期须写成两个事件。
+
+**Known limits.**
+- A `fact`, `fact_time_reached` or `record_deadline` predicate whose `fact_key` holds a rule's id
+  (for example a settlement fact `task.<rule id>.completed_at_unix_ms`) names, in a composition
+  with copies, a key no run writes, since the copies' facts are keyed by the copy's id and the
+  composer rewrites scopes, not fact keys: such a predicate reads `fact_missing`. Not changed here.
+- A full-day activity window (`start_minute_of_day` equal to `end_minute_of_day`) is counted from
+  local midnight of its `utc_offset_minutes`, whatever minute is written, so its boundary, where
+  every stopped rule's window result lapses, is that midnight; not changed here.
+- A configured catalogue that writes `<id>@<alias>` beside its own task `<id>` on the same instance
+  matches that `@` id by its own key alone (above).
+
 ### 1.570 Slice #506 S2 (0.12.107): a round of a loop reads its own numbers, and the selects of that round judge by them (board #506, an approved feature; the rulings are the coordinator's of 11-29, which adopt the design study's B2.5 with their own decisions, not the owner's words; coordinator work order `rd-1123/brief-506-s2.md`; on main `a14efd07`, v0.12.106; slices built beside it write §1.568, §1.569 and §1.571)
 
 It ships in 0.12.107. [linear-steps.md](linear-steps.md) ("A bounded loop": the declaration gate's
