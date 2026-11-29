@@ -359,6 +359,10 @@ mod gate_503_noise_b;
 // that changed between its pages is answered with its warning.
 #[path = "gate_503_factp.rs"]
 mod gate_503_factp;
+// Workflow #506 S1: the revision table counts a `linear_steps` task's `loop` as `package` 33, and
+// nothing else so.
+#[path = "gate_506_s1.rs"]
+mod gate_506_s1;
 // #506 T1: `record reopen --record-id` also takes a stopped recording whose session header a later
 // recording replaced; its header is written `stopped`, never `active`.
 #[path = "gate_506_t1.rs"]

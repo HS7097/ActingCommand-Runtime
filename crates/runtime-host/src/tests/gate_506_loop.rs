@@ -1,0 +1,913 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// Workflow #506 S1 (0.12.106; register §1.564; contracts/linear-steps.md, "A bounded loop"; the
+// coordinator's rulings 2, 4, 5 and 6 in the work order of board #506), the host's half: a
+// `linear_steps` package whose loop buys on `shop` round after round runs directly through the host.
+// A run without a dispatch makes the rounds its loop asks for (`requested`); each round is judged on
+// its own frame of `shop`, every operation of every round is dispatched as any operation is, the
+// reading mark on `shop` is handed off on each arrival there and joined at the run's end, and the
+// adjustment of `buy` is confirmed in each round and planned in the order of its confirmations. The
+// loop's end is a row of the run's task diagnostic of the phase `loop`, on the frame it was decided
+// on; no ledger record is added.
+//
+// The package is a `linear_steps` zip of game `neutral`, server `test`, 2 x 1, in the fixture of
+// K2's adjusted package (`gate_463_k2`): `shop` is a red first pixel (as the fake device shows it
+// before any input), `reward` a blue one and `done` a white one; a green second pixel (the fake
+// device's own) is the mark the loop's `continue` names. `buy` taps from `shop` to `reward`, `close`
+// from `reward` back to `shop` (the loop's first and last), `leave` from `shop` to `done`. `buy`
+// declares the adjustment `spent`, which consumes the amount read on its confirmation frame
+// (`count/spent`) from `resource.loop_spent`; the mark `stock` reads `resource.loop_stock` on
+// `shop` (`count/stock`). Every OCR region reads "20".
+//
+// Fix round 1 (the coordinator's rulings 2 and 7 on the review): the same mark on `reward` instead,
+// read on each round's arrival there, reads a number of its own in each round (the red level of the
+// frame's second pixel), and the last round's reading is the one the instance holds after the run.
+// And a policy dispatch, run through the host's own path of a scheduled contained task, is told
+// apart from a direct run: without `run_cap` it makes one round (`one_run`), with `run_cap` the
+// lesser of it and `at_most` (`run_cap`), and neither reports `requested`. That run is the policy
+// instance's (game `fixture-game-a`, server `fixture-server-a`, as `gate_411_b8` runs its), its
+// package the loop without the mark and the adjustment.
+//
+// Fix round 2 (the coordinator's ruling on the first build of that gate): the dispatch's values are
+// the ones its evaluation records, as admission takes no other reason chain; the run without
+// `run_cap` is that of a task not opted in to the schedule values of its dispatch, and the run
+// with it that of a task SS-6 hands its turns (`gate_477_lf1`'s).
+
+use super::*;
+use actingcommand_contract::FactScalar;
+use actingcommand_policy::{PolicyCode, PolicyEvaluation};
+use serde_json::json;
+
+const ALIAS: &str = "neutral.instance";
+const SPENT_KEY: &str = "resource.loop_spent";
+const STOCK_KEY: &str = "resource.loop_stock";
+const NOT_MET: &str =
+    actingcommand_execution_kernel::ExecutionKernelCode::ContainedTaskLoopConditionNotMet.as_str();
+
+// Every OCR region reads "20" at confidence 0.99, with the execution evidence a reading and an
+// adjustment's amount ask for (K2's reader). Fix round 1: with `stock_from_frame`, the mark's
+// region, two pixels wide (the adjustment's is one), reads the red level of the frame's second
+// pixel instead.
+#[derive(Debug, Default)]
+struct ReadsTwenty {
+    stock_from_frame: bool,
+}
+
+impl VisionProvider for ReadsTwenty {
+    fn require_ocr_model(
+        &self,
+        _model_ref: &str,
+        _model_sha256: &str,
+    ) -> Result<(), VisionProviderError> {
+        Ok(())
+    }
+
+    fn require_nn_model(
+        &self,
+        _model_ref: &str,
+        _model_sha256: &str,
+    ) -> Result<(), VisionProviderError> {
+        Err(VisionProviderError::new(
+            VisionProviderErrorCode::Unavailable,
+            "no NN model in this fixture",
+        ))
+    }
+
+    fn read_text(
+        &self,
+        _request: OcrProviderRequest<'_>,
+    ) -> Result<OcrProviderResult, VisionProviderError> {
+        Err(VisionProviderError::new(
+            VisionProviderErrorCode::Unavailable,
+            "readings request execution evidence",
+        ))
+    }
+
+    fn read_text_with_execution_evidence(
+        &self,
+        request: OcrProviderRequest<'_>,
+    ) -> Result<actingcommand_recognition_pack::OcrProviderObservation, VisionProviderError> {
+        use actingcommand_recognition_pack::{
+            OcrExecutionProviderKind, OcrProviderExecutionEvidence, OcrProviderObservation,
+            OcrProviderTextBlock,
+        };
+        let text = if self.stock_from_frame && request.region.width == 2 {
+            request.frame.rgb8_pixels[3].to_string()
+        } else {
+            "20".to_owned()
+        };
+        Ok(OcrProviderObservation {
+            result: OcrProviderResult {
+                ppocr_diagnostics: Vec::new(),
+                text: text.clone(),
+                blocks: vec![OcrProviderTextBlock {
+                    text,
+                    rect: request.region,
+                    confidence: Some(0.99),
+                }],
+                confidence: Some(0.99),
+                detection: None,
+            },
+            execution: Some(OcrProviderExecutionEvidence {
+                invocation_id: "loop-ocr".to_owned(),
+                session_id: "loop-session".to_owned(),
+                session_generation: 1,
+                requested_provider: OcrExecutionProviderKind::Cpu,
+                resolved_provider: OcrExecutionProviderKind::Cpu,
+                requested_cuda_ordinal: None,
+                requested_cuda_identity: None,
+                resolved_cuda_ordinal: None,
+                resolved_cuda_identity: None,
+                provider_implementation: "fixture-ocr".to_owned(),
+                provider_binary_sha256: "b".repeat(64),
+                runtime_version: "fixture-runtime".to_owned(),
+                model_ref: request.model_ref.to_owned(),
+                model_sha256: request.model_sha256.to_owned(),
+                cpu_ep_registered: true,
+                cpu_fallback_disabled: false,
+                fallback_forbidden: true,
+                fallback_observed: None,
+                complete: true,
+            }),
+        })
+    }
+
+    fn classify(
+        &self,
+        _request: NnProviderRequest<'_>,
+    ) -> Result<NnProviderResult, VisionProviderError> {
+        Err(VisionProviderError::new(
+            VisionProviderErrorCode::Unavailable,
+            "no NN model in this fixture",
+        ))
+    }
+}
+
+// Writes the loop package as a zip at `path`: `buy`, `close` and `leave`, each a trusted tap at the
+// second pixel expected within 1 000 ms, no retry; the loop from `buy` to `close`, at most three
+// rounds of a second, while the mark is present; the mark `stock` on `stock_page` (`shop`, or, fix
+// round 1, `reward`), the adjustment `spent` of `buy`, and the mapping of `done`.
+fn write_package(path: &Path, stock_page: &str) {
+    let space = json!({"width": 2, "height": 1});
+    let control = json!({
+        "schema_version": "Lab-1y.control.v2",
+        "package_id": "neutral.loop.buy",
+        "execution_mode": "linear_steps",
+        "game": "neutral",
+        "server": "test",
+        "resolution": space,
+        "entry_task_id": "task",
+        "capture_interval_ms": 1,
+        "step_timeout_ms": 2_000,
+        "timeout_ms": 20_000,
+        "max_steps": 3
+    });
+    let tap = |id: &str, from: &str, to: &str| {
+        json!({"id": id, "from": from, "to": to,
+               "click": {"kind": "point", "x": 1, "y": 0},
+               "unguarded_trusted_coordinate": true,
+               "expect_after": {"page_id": to, "timeout_ms": 1_000}})
+    };
+    let task = json!({
+        "schema_version": "0.9",
+        "task_id": "task",
+        "game": "neutral",
+        "server_scope": ["test"],
+        "coordinate_space": space,
+        "entry_page": "shop",
+        "target_page": "done",
+        "max_steps": 3,
+        "scheduling_outcome": {"mappings": [
+            {"outcome_key": "task_bought", "effect": "no_designated_effect",
+             "terminal_pages": ["done"]}
+        ]},
+        "loop": {"first": "buy", "last": "close", "rounds": {"at_most": 3}, "round_ms": 1_000,
+                 "continue": {"present": "mark/can_buy"}},
+        "operations": [
+            tap("buy", "shop", "reward"),
+            tap("close", "reward", "shop"),
+            tap("leave", "shop", "done")
+        ],
+        "resource_readings": [{
+            "id": "stock", "fact_key": STOCK_KEY, "page_id": stock_page,
+            "target_id": "count/stock", "trim": "whitespace_v1",
+            "value": {"type": "unsigned_integer", "min": 0, "max": 100000},
+            "minimum_confidence_milli": 900, "valid_for_ms": 60000
+        }],
+        "resource_adjustments": [
+            {"id": "spent", "fact_key": SPENT_KEY, "operation_id": "buy",
+             "amount": {"target_id": "count/spent", "direction": "consume"}}
+        ]
+    });
+    let color = |id: &str, x: u32, expected: [u8; 3]| {
+        json!({"type": "color", "id": id,
+               "region": {"x": x, "y": 0, "width": 1, "height": 1}, "expected": expected})
+    };
+    let ocr = |id: &str, width: u32| {
+        json!({"type": "ocr", "id": id, "region": {"x": 0, "y": 0, "width": width, "height": 1},
+               "languages": ["en"], "timeout_ms": 1000, "match_mode": "exact", "expected": ["0"],
+               "case_sensitive": false, "minimum_confidence": 0.9,
+               "model_ref": "PP-OCRv6_medium", "model_sha256": "a".repeat(64)})
+    };
+    let pack = json!({
+        "schema_version": "0.7",
+        "game": "neutral",
+        "server": "test",
+        "coordinate_space": space,
+        "defaults": {"color_max_distance": 0.0},
+        "targets": [
+            color("page/shop", 0, [255, 0, 0]),
+            color("page/reward", 0, [0, 0, 255]),
+            color("page/done", 0, [255, 255, 255]),
+            color("mark/can_buy", 1, [0, 255, 0]),
+            ocr("count/spent", 1),
+            ocr("count/stock", 2)
+        ]
+    });
+    let page = |id: &str| {
+        json!({"id": format!("neutral/{id}"), "required": [format!("page/{id}")],
+               "optional": [], "forbidden": []})
+    };
+    let pages = json!({
+        "schema_version": "0.3",
+        "pages": [page("shop"), page("reward"), page("done")]
+    });
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    let options = FileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for (name, value) in [
+        ("control.json", control),
+        (
+            "resources/manifest.json",
+            json!({"schema_version": "0.3", "entry_task_id": "task"}),
+        ),
+        ("resources/operations/task/task.json", task),
+        ("resources/recognition/neutral.test.pack.json", pack),
+        ("resources/recognition/neutral.test.pages.json", pages),
+    ] {
+        zip.start_file(name, options).expect("package entry");
+        zip.write_all(&serde_json::to_vec(&value).expect("package JSON"))
+            .expect("package content");
+    }
+    fs::write(path, zip.finish().expect("finish package").into_inner()).expect("write the package");
+}
+
+// `resource.loop_spent`'s record before the run: 100, observed a second ago, valid for an hour.
+fn spent_before_the_run() -> FactRecord {
+    let observed_at_unix_ms = unix_ms_now().expect("the clock") - 1_000;
+    FactRecord {
+        scope: FactScope::Instance {
+            instance_id: ALIAS.to_owned(),
+        },
+        key: SPENT_KEY.to_owned(),
+        content: FactContent::Inline {
+            value: ContractFactValue::Integer(100),
+        },
+        observed_at_unix_ms,
+        expires_at_unix_ms: Some(observed_at_unix_ms + 3_600_000),
+        ttl_policy: Some(FactTtlPolicy {
+            minimum_ms: 3_600_000,
+            maximum_ms: 3_600_000,
+            source: FactTtlSource::DetectorContract,
+        }),
+        confidence_milli: 1_000,
+        source_detector: "fixture.before".to_owned(),
+        source_snapshot_id: format!("snapshot:before:{SPENT_KEY}"),
+        schema_version: "fact.v1".to_owned(),
+        resource_bundle_hash: "c".repeat(64),
+        invalidate_on: Vec::new(),
+    }
+}
+
+// The instance's current record of `key`, if any.
+fn record_of(host: &RuntimeHost, key: &str) -> Option<FactRecord> {
+    host.instance_fact_snapshot(InstanceFactContext {
+        instance_id: ALIAS.to_owned(),
+        server_id: "test".to_owned(),
+        game_id: "neutral".to_owned(),
+    })
+    .expect("instance facts")
+    .records
+    .into_iter()
+    .find(|record| record.key == key)
+}
+
+fn integer_of(record: &FactRecord) -> Option<i64> {
+    match record.content {
+        FactContent::Inline {
+            value: ContractFactValue::Integer(value),
+        } => Some(value),
+        _ => None,
+    }
+}
+
+// The task diagnostic rows of the phase `loop` of the run whose records `query` selects (a direct
+// run's by its correlation, a scheduled run's by its run).
+fn loop_rows(root: &TempDir, host: &RuntimeHost, query: EventQuery) -> Vec<serde_json::Value> {
+    let mut client = TestClient::connect(host);
+    let events = projected_events(&mut client, query);
+    let stream = events
+        .iter()
+        .filter(|event| event.event_type == EventType::ArtifactVerified)
+        .flat_map(|event| &event.artifacts)
+        .find(|artifact| {
+            artifact.kind == ArtifactKind::DiagnosticJson
+                && artifact.redaction_state
+                    == actingcommand_contract::ArtifactRedactionState::Pending
+        })
+        .expect("the run's task diagnostic stream");
+    let document: serde_json::Value = serde_json::from_slice(
+        &read_projected_verified(root.path(), stream).expect("verified stream bytes"),
+    )
+    .expect("task diagnostic JSON");
+    document["records"]
+        .as_array()
+        .expect("diagnostic records")
+        .iter()
+        .filter(|record| record["kind"] == "error" && record["data"]["phase"] == "loop")
+        .cloned()
+        .collect()
+}
+
+// What a direct run of the loop package left: its receipt, its rows of the phase `loop`, the
+// instance's records of the two keys after it and the device's inputs.
+struct DirectRun {
+    receipt: RuntimeReceipt,
+    rows: Vec<serde_json::Value>,
+    spent: Option<FactRecord>,
+    stock: Option<FactRecord>,
+    inputs: usize,
+}
+
+/// The pixels a fake device shows over its own frame after a number of inputs: each a pixel's
+/// index and its colour.
+type Screens = fn(usize, usize) -> Vec<(usize, [u8; 3])>;
+
+// A direct run of the loop package whose mark is on `stock_page`, read by `reader`, with
+// `resource.loop_spent` 100 before it, on a device that shows over its own frame (a red first
+// pixel, `shop`, and a green second, the mark) the pixels `screens` gives after each number of
+// inputs.
+fn direct_run(stock_page: &str, reader: ReadsTwenty, screens: Screens) -> DirectRun {
+    let root = TempDir::new().expect("tempdir");
+    let package = root.path().join("loop-buy.zip");
+    write_package(&package, stock_page);
+    let state = Arc::new(FakeState::default());
+    *state.pixel_script.lock().expect("pixel script") = Some(Arc::new(screens));
+    // A direct run needs a device instance whose display is observed (Workflow #392 DA-A).
+    state.physical_task_geometry.store(true, Ordering::Release);
+    *state
+        .physical_task_extent
+        .lock()
+        .expect("fake physical task extent") = Some((2, 1));
+    let host = RuntimeHost::start(
+        config(&root),
+        Arc::new(
+            FakeProvider::one(ALIAS, instance_id(), Arc::clone(&state))
+                .with_vision_provider(Arc::new(reader)),
+        ),
+    )
+    .expect("runtime host");
+    host.publish_fact(spent_before_the_run())
+        .expect("publish resource.loop_spent");
+    let mut client = TestClient::connect(&host);
+    client.set_receipt_read_timeout();
+    let correlation = client.ids.mint_correlation_id().expect("correlation");
+    let correlation_id = *correlation.transport();
+    let request = client.request_with_correlation(
+        correlation,
+        RuntimeOperation::run_contained_task(
+            ALIAS,
+            client.ids.mint_holder_id().expect("holder"),
+            ContainedTaskRequest::new(package.display().to_string()).expect("task request"),
+        ),
+    );
+    let receipt = client.send(&request);
+    let rows = loop_rows(
+        &root,
+        &host,
+        EventQuery {
+            correlation_id: Some(correlation_id),
+            ..EventQuery::default()
+        },
+    );
+    let spent = record_of(&host, SPENT_KEY);
+    let stock = record_of(&host, STOCK_KEY);
+    let inputs = state.input_count.load(Ordering::Acquire);
+    assert!(
+        host.fatal_error().expect("runtime health").is_none(),
+        "{:?}",
+        host.fatal_error()
+    );
+    drop(client);
+    host.close().expect("close the host");
+    DirectRun {
+        receipt,
+        rows,
+        spent,
+        stock,
+        inputs,
+    }
+}
+
+// What both direct runs show besides their reading: Completed on `done` after six steps and five
+// taps; `resource.loop_spent` ends at 60 (100 less 20, less 20), written by the adjustment; one row
+// of the phase `loop`, `contained_task_loop_condition_not_met`, naming `buy`, `shop`, two rounds
+// made of three and `requested`.
+fn assert_bought_twice(run: &DirectRun) {
+    assert_eq!(
+        run.receipt.state(),
+        RuntimeReceiptState::Completed,
+        "{:?}",
+        run.receipt.outcome()
+    );
+    assert!(
+        matches!(
+            run.receipt.result(),
+            Some(RuntimeResult::ContainedTaskCompleted {
+                task_result: TaskOutcome::Success,
+                final_page: Some(page),
+                executed_steps: 6,
+                ..
+            }) if page == "neutral/done"
+        ),
+        "{:?}",
+        run.receipt.result()
+    );
+    assert_eq!(run.inputs, 5);
+    let spent = run
+        .spent
+        .as_ref()
+        .expect("resource.loop_spent after the run");
+    assert_eq!(integer_of(spent), Some(60));
+    assert_eq!(spent.source_detector, "resource_adjustment:task/spent");
+    let [row] = run.rows.as_slice() else {
+        panic!("one row of the phase loop: {:?}", run.rows);
+    };
+    let outcome = &row["data"]["error"]["outcome"];
+    assert_eq!(outcome["code"], NOT_MET, "{row}");
+    let values = &outcome["values"];
+    assert_eq!(values["pack_operation_id"], "buy", "{row}");
+    assert_eq!(values["page_id"], "neutral/shop", "{row}");
+    assert_eq!(values["count"], 2, "{row}");
+    assert_eq!(values["limit_count"], 3, "{row}");
+    assert_eq!(values["rounds_source"], "requested", "{row}");
+}
+
+// Rulings 2, 4, 5 and 6, through the host: `resource.loop_spent` is 100 before the run. The mark
+// shows on `shop` for two rounds and is gone on the third round's `shop`: the run, a direct one,
+// buys twice, then `buy` taps nothing there, the loop ends and `leave` runs. `buy` was confirmed in
+// each round, so the adjustment's two writes are planned in order; the reading of `shop`, made on
+// each arrival there, publishes `resource.loop_stock` 20. The rest as `assert_bought_twice` says.
+#[test]
+fn loop_h_a_direct_run_buys_round_after_round_and_writes_its_end_in_the_diagnostic() {
+    let run = direct_run("shop", ReadsTwenty::default(), |_, inputs| match inputs {
+        0 | 2 => Vec::new(),
+        1 | 3 => vec![(0, [0, 0, 255])],
+        4 => vec![(1, [0, 0, 0])],
+        _ => vec![(0, [255, 255, 255])],
+    });
+
+    assert_bought_twice(&run);
+    assert_eq!(run.stock.as_ref().and_then(integer_of), Some(20));
+}
+
+// Fix round 1 (the coordinator's ruling 7: the review found the order unproven, both rounds having
+// read 20): the same run with its mark on `reward`, which each round arrives on once. The first
+// round's `reward` shows a second pixel of red level 30, the second round's one of 40, and the
+// mark reads that level: the reading made on each arrival is handed off in its round and joined at
+// the run's end in hand-off order, so `resource.loop_stock` holds 40 after the run, the last
+// round's reading, published last. The rest is the run above.
+#[test]
+fn loop_h_two_rounds_that_read_differently_leave_the_last_rounds_reading() {
+    let reader = ReadsTwenty {
+        stock_from_frame: true,
+    };
+    let run = direct_run("reward", reader, |_, inputs| match inputs {
+        0 | 2 => Vec::new(),
+        1 => vec![(0, [0, 0, 255]), (1, [30, 0, 0])],
+        3 => vec![(0, [0, 0, 255]), (1, [40, 0, 0])],
+        4 => vec![(1, [0, 0, 0])],
+        _ => vec![(0, [255, 255, 255])],
+    });
+
+    assert_bought_twice(&run);
+    let stock = run
+        .stock
+        .as_ref()
+        .expect("resource.loop_stock after the run");
+    assert_eq!(integer_of(stock), Some(40), "{stock:?}");
+}
+
+// ---- A policy dispatch, through the host's path of a scheduled contained task.
+
+// The policy instance's configured game and server, which a policy run's package declares.
+const POLICY_GAME: &str = "fixture-game-a";
+const POLICY_SERVER: &str = "fixture-server-a";
+const POLICY_TASK: &str = "t_loop";
+const POLICY_PROCEDURE: &str = "procedure.loop";
+const REACHED: &str =
+    actingcommand_execution_kernel::ExecutionKernelCode::ContainedTaskLoopRoundsReached.as_str();
+// Fix round 2: the pool the capped task consumes, the list it is read from, when that list is read
+// (ten seconds before the fixture's time) and how long it stays fresh, as in `gate_477_lf1`.
+const LISTED: &str = "pool.listed";
+const LIST_KEY: &str = "inventory.list.example_kind_a";
+const READ_AT: u64 = POLICY_NOW_UNIX_MS - 10_000;
+const FRESH_MS: u64 = 60_000;
+
+// The loop package of the policy instance's game and server: `buy`, `close` and `leave` as above,
+// the loop from `buy` to `close`, at most four rounds of a second (fix round 2: more than the
+// capped task's three turns), while the mark is present; no mark, no adjustment, no scheduling
+// outcome.
+fn policy_package() -> Vec<u8> {
+    let space = json!({"width": 2, "height": 1});
+    let control = json!({
+        "schema_version": "Lab-1y.control.v2",
+        "package_id": "neutral.loop.policy",
+        "execution_mode": "linear_steps",
+        "game": POLICY_GAME,
+        "server": POLICY_SERVER,
+        "resolution": space,
+        "entry_task_id": "task",
+        "capture_interval_ms": 1,
+        "step_timeout_ms": 2_000,
+        "timeout_ms": 20_000,
+        "max_steps": 3
+    });
+    let tap = |id: &str, from: &str, to: &str| {
+        json!({"id": id, "from": from, "to": to,
+               "click": {"kind": "point", "x": 1, "y": 0},
+               "unguarded_trusted_coordinate": true,
+               "expect_after": {"page_id": to, "timeout_ms": 1_000}})
+    };
+    let task = json!({
+        "schema_version": "0.9",
+        "task_id": "task",
+        "game": POLICY_GAME,
+        "server_scope": [POLICY_SERVER],
+        "coordinate_space": space,
+        "entry_page": "shop",
+        "target_page": "done",
+        "max_steps": 3,
+        "loop": {"first": "buy", "last": "close", "rounds": {"at_most": 4}, "round_ms": 1_000,
+                 "continue": {"present": "mark/can_buy"}},
+        "operations": [
+            tap("buy", "shop", "reward"),
+            tap("close", "reward", "shop"),
+            tap("leave", "shop", "done")
+        ]
+    });
+    let color = |id: &str, x: u32, expected: [u8; 3]| {
+        json!({"type": "color", "id": id,
+               "region": {"x": x, "y": 0, "width": 1, "height": 1}, "expected": expected})
+    };
+    let pack = json!({
+        "schema_version": "0.7",
+        "game": POLICY_GAME,
+        "server": POLICY_SERVER,
+        "coordinate_space": space,
+        "defaults": {"color_max_distance": 0.0},
+        "targets": [
+            color("page/shop", 0, [255, 0, 0]),
+            color("page/reward", 0, [0, 0, 255]),
+            color("page/done", 0, [255, 255, 255]),
+            color("mark/can_buy", 1, [0, 255, 0])
+        ]
+    });
+    let page = |id: &str| {
+        json!({"id": format!("{POLICY_GAME}/{id}"), "required": [format!("page/{id}")],
+               "optional": [], "forbidden": []})
+    };
+    let pages = json!({
+        "schema_version": "0.3",
+        "pages": [page("shop"), page("reward"), page("done")]
+    });
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    let options = FileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for (name, value) in [
+        ("control.json".to_owned(), control),
+        (
+            "resources/manifest.json".to_owned(),
+            json!({"schema_version": "0.3", "entry_task_id": "task"}),
+        ),
+        ("resources/operations/task/task.json".to_owned(), task),
+        (
+            format!("resources/recognition/{POLICY_GAME}.{POLICY_SERVER}.pack.json"),
+            pack,
+        ),
+        (
+            format!("resources/recognition/{POLICY_GAME}.{POLICY_SERVER}.pages.json"),
+            pages,
+        ),
+    ] {
+        zip.start_file(name, options).expect("package entry");
+        zip.write_all(&serde_json::to_vec(&value).expect("package JSON"))
+            .expect("package content");
+    }
+    zip.finish().expect("finish package").into_inner()
+}
+
+// The fixture catalog declared as `actingcommand.scheduling.v2` (each timeline event with its
+// explicit unbounded validity), its one task `t_loop`.
+//
+// Fix round 2: #506 S3 (register §1.565) tells a dispatch of a task opted in to the schedule values
+// of its dispatch `spend_bounded`, false where nothing bounds what it spends, and a loop run told
+// so makes the rounds its loop asks for (`unbounded`): the task of before, `gate_411_b8`'s opted in,
+// was such a task. Without `capped` the task is the one `gate_506_s3` runs without the opt-in (an
+// hourly clock, producing one unit of its pool), whose dispatch carries no schedule value. With
+// `capped` it is `gate_477_lf1`'s: due while `pool.listed` holds at least 1000, consuming 400 of it
+// a run and reserving 200, producing nothing, the catalog's pools that pool alone and its profiles
+// without goals; read at 1400, SS-6 hands its dispatch `run_cap` ⌊(1400 − 200) ÷ 400⌋ = 3.
+fn policy_catalog(capped: bool) -> CatalogSources {
+    let mut sources = policy_sources(1);
+    for source in [
+        &mut sources.tasks,
+        &mut sources.pools,
+        &mut sources.activity,
+        &mut sources.timeline,
+    ] {
+        let mut document: serde_json::Value =
+            serde_json::from_slice(&source.bytes).expect("fixture document");
+        document["schema_version"] = json!(actingcommand_policy::SCHEDULING_SCHEMA_VERSION_V2);
+        if let Some(events) = document
+            .get_mut("events")
+            .and_then(serde_json::Value::as_array_mut)
+        {
+            for event in events {
+                event["validity"] = json!({"from_unix_ms": 0, "until_unix_ms": null});
+            }
+        }
+        if capped {
+            if document.get("pools").is_some() {
+                document["pools"] = json!([listed_pool()]);
+            }
+            if let Some(profiles) = document
+                .get_mut("profiles")
+                .and_then(serde_json::Value::as_array_mut)
+            {
+                for profile in profiles {
+                    profile["goals"] = json!([]);
+                }
+            }
+        }
+        source.bytes = serde_json::to_vec_pretty(&document).expect("V2 fixture bytes");
+    }
+    let mut tasks: serde_json::Value =
+        serde_json::from_slice(&sources.tasks.bytes).expect("fixture tasks");
+    let mut task = tasks["tasks"][0].clone();
+    task["id"] = json!(POLICY_TASK);
+    task["procedure_ref"] = json!(POLICY_PROCEDURE);
+    if capped {
+        task["trigger"] = json!({
+            "kind": "resource_projection",
+            "pool_id": LISTED,
+            "comparison": "greater_than_or_equal",
+            "value": 1_000
+        });
+        task["consumes"] = json!([{
+            "pool_id": LISTED,
+            "direction": "consume",
+            "amount": 400,
+            "observation_source": "scan_verified",
+            "confidence_milli": 1000
+        }]);
+        task["produces"] = json!([]);
+        task["reserves"] = json!([{"pool_id": LISTED, "at_least": 200}]);
+    } else {
+        task["trigger"] = json!({
+            "kind": "clock",
+            "schedule": {"kind": "interval", "clock_source": {"kind": "local"},
+                         "every_ms": 3_600_000, "anchor_ms": 0}
+        });
+    }
+    tasks["tasks"] = json!([task]);
+    sources.tasks.bytes = serde_json::to_vec_pretty(&tasks).expect("fixture task bytes");
+    sources
+}
+
+// Fix round 2: `pool.listed`, the policy instance's, read from rows `item_a` × 200 and `item_b` ×
+// 400 of its list, valued (`gate_477_lf1`'s pool).
+fn listed_pool() -> serde_json::Value {
+    json!({
+        "id": LISTED,
+        "scope": {"kind": "instance", "instance_id": POLICY_INSTANCE_ALIAS},
+        "capacity": 10_000,
+        "projection": {"kind": "none"},
+        "observation": {
+            "kind": "list_rows",
+            "fact_key": LIST_KEY,
+            "key_column": "id",
+            "value_column": "count",
+            "rows": [{"key": "item_a", "factor": 200}, {"key": "item_b", "factor": 400}]
+        },
+        "value_source": {"kind": "ledger_fact", "minimum_confidence_milli": 500},
+        "group_delay": {"minimum_delay_ms": 60000, "maximum_delay_ms": 300000},
+        "valuation": {
+            "name": "Fixture",
+            "unit": "unit",
+            "scale": 1,
+            "base_weight_milli": 1000,
+            "gap": {"rule": "shortfall_linear", "weight_milli": 100}
+        }
+    })
+}
+
+// Fix round 2: the list of `pool.listed`, `item_a` 3 and `item_b` 2 (so the pool reads 1400), read
+// at `READ_AT` and fresh for `FRESH_MS` (`gate_477_lf1`'s reading).
+fn listed_read() -> FactRecord {
+    let row = |key: &str, count: i64| {
+        BTreeMap::from([
+            ("id".to_owned(), FactScalar::String(key.to_owned())),
+            ("count".to_owned(), FactScalar::Integer(count)),
+        ])
+    };
+    let mut record = stored_fact(
+        FactScope::Instance {
+            instance_id: POLICY_INSTANCE_ALIAS.to_owned(),
+        },
+        LIST_KEY,
+        ContractFactValue::RecordList(vec![row("item_a", 3), row("item_b", 2)]),
+        "snapshot:loop-list",
+        Vec::new(),
+    );
+    record.observed_at_unix_ms = READ_AT;
+    record.expires_at_unix_ms = Some(READ_AT + FRESH_MS);
+    record
+}
+
+// A policy run of the loop package, as `gate_411_b8` runs one: a host on the policy instance with
+// the package bound to the task's procedure and the catalog of `policy_catalog(capped)` active,
+// evaluated at the fixture's time; the dispatch of `t_loop` admitted as the scheduler admits it
+// (capacity sampled, its approval recorded) with the reason chain its evaluation recorded, and run
+// by the host's own function for a scheduled contained task. Fix round 2: with `capped`, evaluated
+// as `gate_477_lf1` evaluates (no pool snapshot, once before the pool's list is read and once after
+// it), and its dispatch carries `run_cap` 3; without, it carries neither `run_cap` nor
+// `spend_bounded`. The device shows `shop` (its own frame), then `reward` after each odd number of
+// inputs, and `done` once `rounds` rounds and `leave` are tapped. The run's receipt state, its rows
+// of the phase `loop` and the device's inputs.
+fn policy_run(capped: bool, rounds: usize) -> (RuntimeReceiptState, Vec<serde_json::Value>, usize) {
+    let root = TempDir::new().expect("tempdir");
+    let package = root.path().join("loop-policy.zip");
+    fs::write(&package, policy_package()).expect("write the package");
+    let state = Arc::new(FakeState::default());
+    let leaves_after = 2 * rounds;
+    *state.pixel_script.lock().expect("pixel script") =
+        Some(Arc::new(move |_: usize, inputs: usize| {
+            if inputs > leaves_after {
+                vec![(0_usize, [255_u8, 255, 255])]
+            } else if inputs % 2 == 1 {
+                vec![(0_usize, [0_u8, 0, 255])]
+            } else {
+                Vec::new()
+            }
+        }));
+    let clock = Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0));
+    let manifest = ProcedureManifest::new([ProcedureBinding::new(
+        POLICY_PROCEDURE,
+        "operation.observe",
+        vec!["after_observation".to_owned()],
+    )
+    .expect("procedure binding")
+    .with_package_path(package.to_string_lossy())])
+    .expect("procedure manifest");
+    let host = RuntimeHost::start(
+        config(&root)
+            .with_runtime_clock(clock.clone())
+            .with_procedure_manifest(manifest),
+        Arc::new(
+            FakeProvider::one(POLICY_INSTANCE_ALIAS, instance_id(), Arc::clone(&state))
+                .fixture_simulation(),
+        ),
+    )
+    .expect("runtime host");
+    host.activate_policy_catalog(&policy_catalog(capped))
+        .expect("activate the catalog");
+    let mut facts = policy_facts();
+    facts.outcomes.clear();
+    let mut resources = policy_resources();
+    let time = EvaluationTime {
+        unix_ms: POLICY_NOW_UNIX_MS,
+        monotonic_ms: POLICY_NOW_UNIX_MS,
+    };
+    let trigger = if capped {
+        PolicyTrigger::Recovery
+    } else {
+        PolicyTrigger::FactsChanged
+    };
+    if capped {
+        resources.pools.clear();
+        host.capacity_sampler_for_test().expect("capacity owner")()
+            .expect("capacity sample before the list is read");
+        host.evaluate_policy_cycle_with_test_inputs(&facts, &resources, time, 7, trigger)
+            .expect("evaluate the policy before the list is read")
+            .evaluation
+            .expect("a full evaluation before the list is read");
+        host.publish_list_reading_for_test(listed_read())
+            .expect("the pool's list");
+        host.capacity_sampler_for_test().expect("capacity owner")()
+            .expect("capacity sample after the list is read");
+    }
+    let evaluation: PolicyEvaluation = host
+        .evaluate_policy_cycle_with_test_inputs(&facts, &resources, time, 7, trigger)
+        .expect("evaluate the policy")
+        .evaluation
+        .expect("a full evaluation");
+    let intent = evaluation
+        .dispatch_intents
+        .iter()
+        .find(|intent| intent.task_id == POLICY_TASK && intent.instance_id == POLICY_INSTANCE_ALIAS)
+        .unwrap_or_else(|| panic!("a dispatch of {POLICY_TASK}: {evaluation:#?}"))
+        .clone();
+    let chain = evaluation
+        .reason_chains
+        .iter()
+        .find(|chain| chain.id == intent.reason_chain_id)
+        .expect("the intent's reason chain")
+        .clone();
+    // Fix round 2: what the dispatch carries is what its evaluation recorded; admission refuses a
+    // reason chain other than that one.
+    let told = chain
+        .reasons
+        .iter()
+        .find(|reason| reason.outcome.is(PolicyCode::PolicyDispatchParameters))
+        .map(|reason| &reason.outcome);
+    let told_run_cap = told.and_then(|outcome| outcome.value("run_cap"));
+    if capped {
+        assert_eq!(
+            told_run_cap,
+            Some(&json!(3)),
+            "SS-6 hands the capped task three turns: {chain:?}"
+        );
+    } else {
+        assert!(
+            told_run_cap.is_none()
+                && told
+                    .and_then(|outcome| outcome.value("spend_bounded"))
+                    .is_none(),
+            "a task not opted in is told neither run_cap nor spend_bounded: {chain:?}"
+        );
+    }
+    host.capacity_sampler_for_test().expect("capacity owner")()
+        .expect("capacity sample at the admission time");
+    record_policy_approval(&host, &intent);
+    let request = ContainedTaskRequest::new(package.to_string_lossy().into_owned())
+        .expect("contained task request");
+    let PolicyDispatchAdmission::Granted { context } = host
+        .admit_scheduled_policy_dispatch(&intent, &chain, &policy_context(&host, &intent), &request)
+        .expect("policy admission")
+    else {
+        panic!("expected one policy run context")
+    };
+    let receipt = host
+        .run_scheduled_contained_task(&context, &request)
+        .expect("the scheduled run");
+    let rows = loop_rows(
+        &root,
+        &host,
+        EventQuery {
+            run_id: Some(context.run_id()),
+            ..EventQuery::default()
+        },
+    );
+    let inputs = state.input_count.load(Ordering::Acquire);
+    let receipt_state = receipt.state();
+    host.complete_scheduled_policy_run(&context, &receipt)
+        .expect("the run settles");
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close the runtime host");
+    (receipt_state, rows, inputs)
+}
+
+// Fix round 1 (the coordinator's ruling 2: that a policy dispatch is told apart from a direct run
+// rested on one line of the host, unproven): through the host's own path of a scheduled contained
+// task, a dispatch that carries no `run_cap` makes one round of the four its loop asks for, the
+// mark showing all along: the loop ends `contained_task_loop_rounds_reached` (one of one,
+// `one_run`) and `leave` runs, three taps. Fix round 2: that dispatch is one of a task not opted in
+// to its schedule values, which carries no `spend_bounded` either; and the dispatch that carries
+// `run_cap` is one its evaluation hands three turns (`gate_477_lf1`'s task), so it makes three of
+// the four (three of three, `run_cap`), seven taps. Neither row reports `requested`, which a direct
+// run's would.
+#[test]
+fn loop_h_a_policy_dispatch_makes_one_round_without_run_cap_and_the_lesser_with_it() {
+    for (capped, rounds, source) in [(false, 1, "one_run"), (true, 3, "run_cap")] {
+        let case = if capped { "run_cap 3" } else { "no run_cap" };
+        let (receipt_state, rows, inputs) = policy_run(capped, rounds);
+
+        assert_eq!(receipt_state, RuntimeReceiptState::Completed, "{case}");
+        assert_eq!(inputs, 2 * rounds + 1, "{case}");
+        let [row] = rows.as_slice() else {
+            panic!("{case}: one row of the phase loop: {rows:?}");
+        };
+        let outcome = &row["data"]["error"]["outcome"];
+        assert_eq!(outcome["code"], REACHED, "{case}: {row}");
+        let values = &outcome["values"];
+        assert_eq!(values["pack_operation_id"], "buy", "{case}: {row}");
+        assert_eq!(
+            values["page_id"],
+            format!("{POLICY_GAME}/shop"),
+            "{case}: {row}"
+        );
+        assert_eq!(values["count"], rounds, "{case}: {row}");
+        assert_eq!(values["limit_count"], rounds, "{case}: {row}");
+        assert_eq!(values["rounds_source"], source, "{case}: {row}");
+        assert_ne!(values["rounds_source"], "requested", "{case}: {row}");
+    }
+}

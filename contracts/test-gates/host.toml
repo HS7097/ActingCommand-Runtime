@@ -5253,6 +5253,23 @@ tests = [
 ]
 incident = ["#503 FACT-P"]
 
+# Workflow #506 S1 (0.12.106; register §1.564; brief rd-1123/brief-506-s1.md, rulings 2, 4, 5 and 6; contracts/linear-steps.md, "A bounded loop"), the host's half, through the host with the fake device and a vision provider that reads 20 everywhere, no clock read. A linear_steps package (shop, reward, done; buy shop to reward and close back, the loop's first and last, at_most 3, continue present of a mark of shop; leave shop to done) whose buy declares an adjustment consuming the amount its confirmation frame reads from resource.loop_spent, 100 before the run, and whose mark stock reads resource.loop_stock on shop: a direct run, the mark shown on shop for two rounds and gone on the third's, buys twice, then buy taps nothing, the loop ends and leave runs. Completed on done after six steps and five taps; the adjustment confirmed in each round and its two writes planned in order, resource.loop_spent 60 (100 less 20, less 20) from resource_adjustment:task/spent; the reading of shop on each arrival publishes resource.loop_stock 20; the run's task diagnostic holds one row of the phase loop, contained_task_loop_condition_not_met naming buy, neutral/shop, two rounds of three and requested
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_506_loop::loop_h_a_direct_run_buys_round_after_round_and_writes_its_end_in_the_diagnostic",
+]
+incident = ["#506 S1"]
+
+# Workflow #506 S1 fix round 1 (0.12.106; register §1.564, "Fix round 1"; brief rd-1123/brief-506-s1-fix1.md, rulings 2 and 7), the host's half. The direct run above with its mark on reward, read on each round's arrival there: the first round's reward reads 30, the second's 40, and resource.loop_stock holds 40 after the run, the last round's reading published last; the rest as above. A policy dispatch run through the host's own function for a scheduled contained task, each on what its own evaluation hands (fix round 2): a task that does not opt in to dispatch values is dispatched without run_cap and makes one round of those its pack asks (rounds_reached, one of one, one_run) and three taps; a task that consumes a reserved pool is handed run_cap 3 by its evaluation and makes three of the four its pack asks (three of three, run_cap) and seven taps; neither row reports requested
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_506_loop::loop_h_two_rounds_that_read_differently_leave_the_last_rounds_reading",
+    "actingcommand-runtime-host::lib::tests::gate_506_loop::loop_h_a_policy_dispatch_makes_one_round_without_run_cap_and_the_lesser_with_it",
+]
+incident = ["#506 S1"]
+
 # #506 S3 (0.12.106; register §1.565; brief rd-1123/brief-506-s3.md, rulings 1 and 4; contracts/remedies.md section 4, "Schedule values"), the host's half, on a manual Runtime clock, no clock read. A reason's spend_bounded, true or false, beside daily_remaining and run_cap, is read as the boolean schedule value spend_bounded after them, and a reason without it gives none (h1). A policy run of gate_411_b8's catalog task (nothing bounds what it spends), opted in: its dispatch carries spend_bounded false and its snapshots' overlay holds one record under session.dispatch.schedule.spend_bounded, the boolean false; the same task without the opt-in: no policy_dispatch_parameters and no schedule value in the overlay; both runs complete (h2).
 [[gate]]
 coverage = "Y"

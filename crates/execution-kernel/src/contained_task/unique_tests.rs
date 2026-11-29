@@ -130,6 +130,7 @@ fn task(clock: Option<SearchClock>) -> PreparedContainedTask {
         recovery: None,
         defaults: TaskOperationDefaults::default(),
         operations: vec![serde_json::from_value(operation()).expect("task operation")],
+        linear_loop: None,
     };
     PreparedContainedTask {
         control,

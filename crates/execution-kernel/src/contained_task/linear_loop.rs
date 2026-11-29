@@ -1,0 +1,435 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Workflow #506 S1 (`contracts/linear-steps.md`, "A bounded loop"; register §1.564; the
+//! coordinator's rulings in the work order of board #506): a bounded loop of a `linear_steps`
+//! task's step plan. The entry task declares one `loop`: its body is the operations from `first` to
+//! `last` in plan order, which leaves the loop page (`first`'s page) and comes back to it;
+//! `rounds.at_most` bounds its rounds, `round_ms` is the time one round takes at the pacing factor
+//! 1, and the optional `continue` names a target judged as a page graph's `when` is. The recorded
+//! chain is unchanged: the loop only runs the body again, and every operation of every round is
+//! dispatched as any operation is.
+//!
+//! - **The rounds in effect** ([`rounds_in_effect`], one function, decided once after `RunStarted`
+//!   and before the first capture): a policy dispatch that carries `run_cap` makes the lesser of it
+//!   and `at_most`; one whose spending nothing bounds (`spend_bounded` false) `at_most`; any other
+//!   policy dispatch one round, the one run its evaluation judged; a run without a dispatch
+//!   `at_most`. An absence is never read as permission.
+//! - **A round** starts where the cursor reaches `first`. Its checks come in this order: the rounds
+//!   made against the rounds in effect; from the second round on, the time left against
+//!   `round_ms`, the lesser of the task's own budget and the run's time left where the run has one
+//!   (fix round 1, the coordinator's ruling 5); then the round's condition on the frame `first`
+//!   decides on (with an action gap, the fresh frame after it): `continue` when declared, then a
+//!   select `first`'s own decision. A condition that holds goes on; one read and not holding ends
+//!   the loop; any other answer fails the run before the round's first input
+//!   (`contained_task_loop_condition_unresolved`), so an unread balance, an unrecognised page or a
+//!   failed reading never means "go on".
+//! - **What a round reads** (fix round 1, rulings 1, 3 and 4): its frame, and no stored fact but
+//!   the dispatch's own values. Admission refuses a select `first` whose policy declares a fact
+//!   outside the dispatch overlay (`loop_select_fact`, in the select steps' admission), whose
+//!   value would be the one from before the run in every round after the first; a `first` that
+//!   declares a retry (`loop_first_retry`), whose second attempt would press without the
+//!   condition; and a `continue` of `absent` where the round has no positive reading of its frame,
+//!   a select `first` or a guard on `first` (`loop_condition`).
+//! - **Every end** goes to the operation after `last`, on the frame of the loop page it was decided
+//!   on, and is written as an info row of the run's diagnostics: the condition not met, the rounds
+//!   reached, the time short. Nothing persists between rounds but the run's own memory.
+
+use super::linear::{LinearEffect, LinearFrom, LinearPresses, LinearStep, OptionalRun};
+use crate::codes::{ExecutionKernelCode, RoundsSource};
+use crate::contained_task::candidates::{TaskWhen, definitely_failed};
+use crate::contained_task::{
+    ContainedTaskError, ContainedTaskGuardEvaluation, ContainedTaskRunError, ContainedTaskRuntime,
+    ContainedTaskTimingContext, PageObservation, PreparedContainedTask, TaskOperation, budget_now,
+    target_evaluation_failure_code,
+};
+use actingcommand_contract::codes::SharedCode;
+use actingcommand_contract::outcome::{Code, Outcome};
+use serde::Deserialize;
+use std::time::Duration;
+
+/// The task member that declares a step plan's loop.
+pub(in crate::contained_task) const LOOP_MEMBER: &str = "loop";
+
+/// The word of a package with a loop where it may not be used: no prerequisite, return-home,
+/// entry recovery, startup or recognition package.
+pub(in crate::contained_task) const LINEAR_LOOP: &str = "linear_loop";
+
+/// The fact a policy dispatch hands its run as the turns its evaluation allows (SS-6).
+const RUN_CAP_KEY: &str = "session.dispatch.schedule.run_cap";
+
+/// The fact a policy dispatch hands its run as whether its evaluation bounds the run's spending;
+/// this build only reads it (slice S3 makes the evaluation hand it).
+const SPEND_BOUNDED_KEY: &str = "session.dispatch.schedule.spend_bounded";
+
+/// A task's `loop`, as the package writes it; the declaration gate holds its form, linear
+/// admission its ids, pages and bounds ([`TaskLoop::admit`]).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::contained_task) struct TaskLoop {
+    first: String,
+    last: String,
+    rounds: TaskLoopRounds,
+    round_ms: u64,
+    #[serde(default, rename = "continue")]
+    condition: Option<TaskWhen>,
+}
+
+/// A loop's `rounds`: `{"at_most": 1..=1000}`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TaskLoopRounds {
+    at_most: u32,
+}
+
+/// An admitted loop: the indexes of its first and last operations, its bounds and its condition.
+pub(super) struct LinearLoop {
+    pub(super) first: usize,
+    pub(super) last: usize,
+    at_most: u32,
+    round_ms: Duration,
+    pub(super) condition: Option<TaskWhen>,
+}
+
+/// The rounds a run of a loop makes, and which bound gave them.
+#[derive(Clone, Copy)]
+pub(super) struct LoopRounds {
+    count: u32,
+    source: RoundsSource,
+}
+
+/// What the step that opens a round judges on its decision frame: the loop's `continue`, when it
+/// declares one, and the round's place, for the failure that names it.
+#[derive(Clone, Copy)]
+pub(super) struct RoundGate<'p> {
+    pub(super) condition: Option<&'p TaskWhen>,
+    pub(super) made: u32,
+    pub(super) rounds: LoopRounds,
+}
+
+impl TaskLoop {
+    /// The id of the operation that opens each round.
+    pub(in crate::contained_task) fn first(&self) -> &str {
+        &self.first
+    }
+
+    /// The loop's `continue`, when it declares one.
+    pub(in crate::contained_task) fn condition(&self) -> Option<&TaskWhen> {
+        self.condition.as_ref()
+    }
+
+    /// The indexes of `first` and `last` among `operations`, when both name one.
+    fn positions(&self, operations: &[TaskOperation]) -> Option<(usize, usize)> {
+        let position = |id: &str| operations.iter().position(|operation| operation.id == id);
+        Some((position(&self.first)?, position(&self.last)?))
+    }
+
+    /// The most operations a run of a plan of `operations` with this loop dispatches: each one
+    /// once, and the body's again in every round after the first. `None` where the ids name no
+    /// body (admission refuses it).
+    pub(in crate::contained_task) fn step_bound(
+        &self,
+        operations: &[TaskOperation],
+    ) -> Option<u64> {
+        let (first, last) = self.positions(operations)?;
+        let body = u64::try_from(last.checked_sub(first)?)
+            .ok()?
+            .checked_add(1)?;
+        let count = u64::try_from(operations.len()).ok()?;
+        let again = u64::from(self.rounds.at_most.checked_sub(1)?).checked_mul(body)?;
+        count.checked_add(again)
+    }
+
+    /// Linear admission of the loop over the plan's `steps` and their runs of optional operations
+    /// (`runs`), in a task of `task_timeout_ms`: a refusal is a `contained_task_linear_invalid`
+    /// with its reason and, where one is at fault, the operation, built by `invalid`, the step
+    /// plan's own refusal (`TaskProgram::validate_linear`). In this order: `loop_bounds` (`first`
+    /// and `last` name operations, `first` not after `last`), `loop_page` (`last` arrives on
+    /// `first`'s page), `loop_last` (an operation follows `last`), `loop_rounds` (`at_most` from 1,
+    /// and the step bound within the 1000 steps a run may execute), `loop_round_ms` (1 to the task
+    /// timeout), `loop_condition` (`continue`, or a select step as `first`; fix round 1, ruling 4: a
+    /// `continue` of `absent` only where the round has a positive reading of its frame, a select
+    /// `first` or a guard on `first`), `loop_member` (no application step, no list reading and no
+    /// press step whose count reads a fact in the body), `loop_optional` (`first`, `last` and the
+    /// operation after `last` required, a run of optional operations wholly inside or wholly outside
+    /// the body), `loop_select_on_empty` (a select `first` declares no `on_empty`: its empty
+    /// decision is the loop's exit) and (fix round 1, ruling 3) `loop_first_retry` (`first`
+    /// declares no retry: the round's condition is judged on its first attempt, so a second would
+    /// press on a new frame without it).
+    pub(super) fn admit(
+        &self,
+        operations: &[TaskOperation],
+        steps: &[LinearStep],
+        runs: &[OptionalRun],
+        task_timeout_ms: u64,
+        invalid: impl Fn(&'static str, Option<&TaskOperation>) -> ContainedTaskError,
+    ) -> Result<LinearLoop, ContainedTaskError> {
+        let Some((first, last)) = self
+            .positions(operations)
+            .filter(|(first, last)| first <= last)
+        else {
+            return Err(invalid("loop_bounds", None));
+        };
+        if !matches!(&steps[first].from, LinearFrom::Page(page) if *page == steps[last].to) {
+            return Err(invalid("loop_page", Some(&operations[last])));
+        }
+        if last + 1 >= steps.len() {
+            return Err(invalid("loop_last", Some(&operations[last])));
+        }
+        if self.rounds.at_most == 0
+            || self
+                .step_bound(operations)
+                .is_none_or(|bound| bound > crate::MAX_GATED_STEPS)
+        {
+            return Err(invalid("loop_rounds", None));
+        }
+        if self.round_ms == 0 || self.round_ms > task_timeout_ms {
+            return Err(invalid("loop_round_ms", None));
+        }
+        let opening = &operations[first];
+        let select_first = matches!(steps[first].effect, LinearEffect::Select);
+        // Fix round 1 (ruling 4): a condition that holds where its target is not seen holds too
+        // where nothing could be read, so `absent` stands only beside a positive reading of the
+        // round's own frame: the select's decision, or the guard of `first`.
+        let positive = select_first || opening.guard.is_some();
+        let unread = match &self.condition {
+            None => !select_first,
+            Some(TaskWhen::Absent(_)) => !positive,
+            Some(TaskWhen::Present(_)) => false,
+        };
+        if unread {
+            return Err(invalid("loop_condition", Some(opening)));
+        }
+        if let Some(member) = (first..=last).find(|index| {
+            let step = &steps[*index];
+            matches!(
+                step.effect,
+                LinearEffect::Application(_) | LinearEffect::ReadList
+            ) || matches!(step.presses, Some(LinearPresses::Parameter { .. }))
+        }) {
+            return Err(invalid("loop_member", Some(&operations[member])));
+        }
+        if let Some(optional) = [first, last, last + 1]
+            .into_iter()
+            .find(|index| steps[*index].optional.is_some())
+        {
+            return Err(invalid("loop_optional", Some(&operations[optional])));
+        }
+        let body = first..=last;
+        if let Some(run) = runs.iter().find(|run| {
+            let inside = run
+                .members
+                .iter()
+                .filter(|member| body.contains(*member))
+                .count();
+            inside != 0 && inside != run.members.len()
+        }) {
+            return Err(invalid(
+                "loop_optional",
+                run.members.first().map(|member| &operations[*member]),
+            ));
+        }
+        if select_first && opening.on_empty_key().is_some() {
+            return Err(invalid("loop_select_on_empty", Some(opening)));
+        }
+        // Fix round 1 (ruling 3): a select or a key step declares no retry already
+        // (`select_retry`, `key_retry`); a click or a press step as `first` declares none either.
+        if opening.retryable.is_some()
+            || opening.max_attempts.is_some()
+            || opening.retry_interval_ms.is_some()
+        {
+            return Err(invalid("loop_first_retry", Some(opening)));
+        }
+        Ok(LinearLoop {
+            first,
+            last,
+            at_most: self.rounds.at_most,
+            round_ms: Duration::from_millis(self.round_ms),
+            condition: self.condition.clone(),
+        })
+    }
+}
+
+/// The rounds in effect of a loop that asks for `at_most` (`contracts/linear-steps.md`, "A bounded
+/// loop", the table of the rounds in effect): for a run its policy dispatched (`policy_dispatch`)
+/// that carries `run_cap`, the lesser of the two (`run_cap`); else, where it carries
+/// `spend_bounded` false, `at_most` (`unbounded`); for every other policy dispatch, `spend_bounded`
+/// true or absent, one round (`one_run`); for a run without a dispatch `at_most` (`requested`).
+pub(super) fn rounds_in_effect(
+    at_most: u32,
+    policy_dispatch: bool,
+    run_cap: Option<u32>,
+    spend_bounded: Option<bool>,
+) -> LoopRounds {
+    let (count, source) = match (policy_dispatch, run_cap, spend_bounded) {
+        (false, _, _) => (at_most, RoundsSource::Requested),
+        (true, Some(run_cap), _) => (at_most.min(run_cap), RoundsSource::RunCap),
+        (true, None, Some(false)) => (at_most, RoundsSource::Unbounded),
+        (true, None, _) => (1, RoundsSource::OneRun),
+    };
+    LoopRounds { count, source }
+}
+
+/// The values of a loop's end, or of the failure of its round, as `code`: the operation that opens
+/// the rounds (`pack_operation_id`), the loop page as the frame decided on showed it (`page_id`),
+/// the rounds made (`count`), the rounds in effect (`limit_count`) and which bound gave them
+/// (`rounds_source`).
+pub(super) fn loop_end(
+    code: Code,
+    operation: &TaskOperation,
+    page: &str,
+    made: u32,
+    rounds: LoopRounds,
+) -> Outcome {
+    Outcome::new(code)
+        .pack_operation_id(operation.id.as_str())
+        .page_id(page)
+        .count(made)
+        .limit_count(rounds.count)
+        .rounds_source(rounds.source)
+}
+
+impl PreparedContainedTask {
+    /// The rounds in effect of the plan's loop (`linear_loop`), `None` without one: read once,
+    /// after `RunStarted` and before the run's first capture. A run without a dispatch reads
+    /// nothing. A policy dispatch's run reads its fact snapshot as a press count does
+    /// ([`Self::cap_facts`]): `run_cap` an unexpired integer from 0 to 1000 where the snapshot holds
+    /// it, `spend_bounded` an unexpired Boolean where it holds it; a snapshot that cannot be had,
+    /// or either value held and unreadable, ends the run there with
+    /// `contained_task_designated_effect_cap_unresolved`, naming `first` and the key.
+    pub(super) fn loop_rounds<R: ContainedTaskRuntime>(
+        &self,
+        runtime: &mut R,
+        linear_loop: Option<&LinearLoop>,
+    ) -> Result<Option<LoopRounds>, ContainedTaskRunError<R::Error>> {
+        let Some(linear_loop) = linear_loop else {
+            return Ok(None);
+        };
+        if !runtime.policy_dispatch() {
+            return Ok(Some(rounds_in_effect(
+                linear_loop.at_most,
+                false,
+                None,
+                None,
+            )));
+        }
+        let first = self
+            .program
+            .operations
+            .get(linear_loop.first)
+            .map(|operation| operation.id.as_str())
+            .unwrap_or_default();
+        let facts = self.cap_facts(runtime, first, RUN_CAP_KEY)?;
+        let run_cap = facts.read_present(first, RUN_CAP_KEY)?;
+        let spend_bounded = facts.read_boolean_present(first, SPEND_BOUNDED_KEY)?;
+        Ok(Some(rounds_in_effect(
+            linear_loop.at_most,
+            true,
+            run_cap,
+            spend_bounded,
+        )))
+    }
+
+    /// The end of the loop before the round after `made` rounds starts, if it ends there: the
+    /// rounds in effect made (`contained_task_loop_rounds_reached`), or, from the second round on,
+    /// the time left below `round_ms` (`contained_task_loop_time_short`, with `required_ms` and
+    /// `remaining_ms`): fix round 1 (ruling 5), the lesser of the task's time left on its budget
+    /// clock (`timing`) and, where the run has one, the run's own time left
+    /// ([`ContainedTaskRuntime::run_time_left`], its host deadline or the end of its admitted
+    /// runtime budget), taken onto the same clock, so that a round does not start where it cannot
+    /// end. `None`: the round starts, its condition judged by its first operation (`operation`) on
+    /// its frame. `page` is the loop page the cursor stands on.
+    pub(super) fn round_end<R: ContainedTaskRuntime>(
+        &self,
+        runtime: &mut R,
+        timing: ContainedTaskTimingContext,
+        (linear_loop, rounds): (&LinearLoop, LoopRounds),
+        (operation, page, made): (&TaskOperation, &str, u32),
+    ) -> Option<Outcome> {
+        if made >= rounds.count {
+            return Some(loop_end(
+                ExecutionKernelCode::ContainedTaskLoopRoundsReached.code(),
+                operation,
+                page,
+                made,
+                rounds,
+            ));
+        }
+        if made == 0 {
+            return None;
+        }
+        let task_left = timing
+            .deadline()
+            .saturating_duration_since(budget_now(runtime, timing.pace()));
+        let remaining = match runtime.run_time_left() {
+            Some(run_left) => task_left.min(timing.pace().budget_span(run_left)),
+            None => task_left,
+        };
+        if remaining < linear_loop.round_ms {
+            return Some(
+                loop_end(
+                    ExecutionKernelCode::ContainedTaskLoopTimeShort.code(),
+                    operation,
+                    page,
+                    made,
+                    rounds,
+                )
+                .required_ms(linear_loop.round_ms)
+                .remaining_ms(remaining),
+            );
+        }
+        None
+    }
+
+    /// Whether the round's `continue` (`condition`) holds on `frame`, the frame the round's first
+    /// operation (`operation`) decides on, recorded as a `when` evaluation is. `present` holds
+    /// where its target passes and does not hold where it fails definitely (a plain miss, or a
+    /// value test whose comparison does not hold); `absent` the other way round. Every other
+    /// answer, a failure with another registered reason or an evaluation that does not conclude,
+    /// fails the run before the round's first input with `contained_task_loop_condition_unresolved`,
+    /// naming the target's reason (`failure_code`) where it has one.
+    pub(super) fn round_condition_holds<R: ContainedTaskRuntime>(
+        &self,
+        runtime: &mut R,
+        operation: &TaskOperation,
+        (gate, condition): (RoundGate<'_>, &TaskWhen),
+        frame: &PageObservation,
+    ) -> Result<bool, ContainedTaskRunError<R::Error>> {
+        let target = condition.target_id();
+        let result = self.evaluator.evaluate_target(&frame.scene, target);
+        runtime
+            .record_guard_evaluation(
+                Some(target),
+                Some(&result),
+                ContainedTaskGuardEvaluation::When,
+            )
+            .map_err(ContainedTaskRunError::Boundary)?;
+        let verdict = match &result {
+            Ok(evaluation) => {
+                let present = matches!(condition, TaskWhen::Present(_));
+                match (evaluation.passed, definitely_failed(evaluation)) {
+                    (true, _) => Ok(present),
+                    (false, true) => Ok(!present),
+                    (false, false) => Err(evaluation
+                        .failure
+                        .as_ref()
+                        .and_then(|failure| failure.code().registered())),
+                }
+            }
+            Err(error) => Err(Some(target_evaluation_failure_code(
+                error,
+                SharedCode::ContainedTaskRecognitionFailed.code(),
+            ))),
+        };
+        verdict.map_err(|failure| {
+            let code = ExecutionKernelCode::ContainedTaskLoopConditionUnresolved.code();
+            let values = loop_end(code, operation, &frame.page_label, gate.made, gate.rounds);
+            let values = match failure {
+                Some(failure) => values.failure_code(failure),
+                None => values,
+            };
+            ContainedTaskError::with_detail(code, format!("operation={}", operation.id))
+                .with_values(values)
+                .into()
+        })
+    }
+}

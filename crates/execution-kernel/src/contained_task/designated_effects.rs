@@ -109,6 +109,55 @@ impl CapFacts {
             })),
         }
     }
+
+    /// Workflow #506 S1 (`contracts/linear-steps.md`, "A bounded loop"): the count under
+    /// `fact_key` as [`Self::read`] reads it, where the snapshot holds a record of the key; `None`
+    /// where it holds none, the one answer that says the dispatch carried no such value.
+    pub(super) fn read_present(
+        &self,
+        operation_id: &str,
+        fact_key: &str,
+    ) -> Result<Option<u32>, ContainedTaskError> {
+        if self.facts.facts.contains_key(fact_key) {
+            self.read(operation_id, fact_key).map(Some)
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Workflow #506 S1: the Boolean under `fact_key` where the snapshot holds a record of the key,
+    /// unexpired; `None` where it holds none. A record that is expired, unusable or of another
+    /// type is `contained_task_designated_effect_cap_unresolved` with why (`unknown_reason`): a
+    /// value the dispatch carried that cannot be read is never taken for one it did not carry.
+    pub(super) fn read_boolean_present(
+        &self,
+        operation_id: &str,
+        fact_key: &str,
+    ) -> Result<Option<bool>, ContainedTaskError> {
+        let Some(entry) = self.facts.facts.get(fact_key) else {
+            return Ok(None);
+        };
+        let reason = match entry {
+            SelectionFactEntry::Unusable { reason } => *reason,
+            SelectionFactEntry::RecordList { .. } => UnknownReason::FactNotScalar,
+            SelectionFactEntry::Published {
+                value,
+                expires_at_unix_ms,
+                ..
+            } => {
+                if expires_at_unix_ms.is_some_and(|expiry| self.now_unix_ms > expiry) {
+                    UnknownReason::FactExpired
+                } else if let ScalarValue::Boolean(value) = value {
+                    return Ok(Some(*value));
+                } else {
+                    UnknownReason::TypeMismatch
+                }
+            }
+        };
+        Err(unresolved(operation_id, fact_key, |outcome| {
+            outcome.unknown_reason(CapUnknownReason(reason))
+        }))
+    }
 }
 
 /// `contained_task_designated_effect_cap_unresolved` for the fact cap the operation

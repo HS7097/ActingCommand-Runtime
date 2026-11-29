@@ -55939,6 +55939,294 @@ sizes they measure; l1's padding has no expiry; h4, h5, c4 and l2 are new. *Lint
 the frame write is read only by the observation points, so a build without the feature
 `test-observation` says so to the compiler. Nothing persisted, no revision and no setting moves.
 
+### 1.564 Slice #506 S1 (0.12.106): a step plan may run a block of its steps again on the page it starts from, a bounded loop whose every round is decided on its own frame (board #506, an approved feature; the rulings are the coordinator's of 11-29, after a read-only design study of buying in a loop, its B1, B2 without B2.5, B4, B6 without its last code and B7; coordinator work order `rd-1123/brief-506-s1.md`; on main `a05d13d5`, which holds §1.561 to §1.563)
+
+It ships in 0.12.106 and takes `package` 33. [linear-steps.md](linear-steps.md) ("A bounded loop";
+the rows of "Admission" and "Failure codes"; "Older builds"; "Tools"; "What a linear task cannot
+express", whose sentence that a block of steps repeated is not expressed it replaces),
+[resource-verify.md](resource-verify.md) (the `package` revision row 33),
+[component-interfaces.md](component-interfaces.md) (the `package` row 33),
+[policy-suspension.md](policy-suspension.md) ("Which failures accumulate"), and the catalogue's
+entries `contained_task_loop_condition_not_met`, `contained_task_loop_rounds_reached`,
+`contained_task_loop_time_short` and `contained_task_loop_condition_unresolved`, the key and the
+vocabulary `rounds_source` and the `reader_problem` word `linear_loop` are the contract.
+
+**The problem.** Some shops sell several slots one at a time, or have no quantity control at all. A
+recorded package buys once and ends; buying the rest meant running the whole package again from its
+first page for every purchase. A package must be able to stay on the shop page and buy again within
+the same run, until nothing is left that is affordable, in stock and wanted, or a bound is reached.
+What the resource side read on its recorded frames, in neutral words: after a purchase a reward
+overlay appears, which one tap closes back to the shop page; for some items an extra page appears
+only sometimes (an optional step of a recording); in one shop the list goes back to its top after
+every purchase; the balance is readable on the shop page itself in almost every shop; a card that
+is not affordable is usually not marked before it is tapped.
+
+**The rulings, as built.**
+- *1, the member* (`crates/execution-kernel/src/contained_task/linear_loop.rs`, `TaskLoop`;
+  `crates/pack-containment/src/source/declarations.rs`, `Declaration::task_loop`). One top-level
+  `loop` of the entry task, `first`, `last`, `rounds.at_most` (1 to 1000), `round_ms` (1 to the task
+  timeout) and the optional `continue` of a `when`'s form; `reads` (slice S2's) and every other
+  member refused `UnknownField` at the gate, the kernel's reader denying unknown members too.
+- *2, the condition of each round* (`PreparedContainedTask::round_condition_holds`, called by
+  `linear_input` and `linear_select_input` on the frame the round's first operation decides on):
+  `continue` first, then a select `first`'s own decision; holds, go on; definitely does not hold,
+  leave for the operation after `last` (`LinearStepEnd::NotMet`); anything else fails the run before
+  the round's first input.
+- *3, the rounds in effect* (`rounds_in_effect`, one function, and `PreparedContainedTask::loop_rounds`,
+  which reads the run's snapshot once through the press count's `CapFacts`): the four rows below.
+  `session.dispatch.schedule.spend_bounded` is read as a Boolean (`CapFacts::read_boolean_present`);
+  nothing in this slice hands it, and the host's list of overlay keys is unchanged (slice S3's).
+- *4, a run without a dispatch makes `at_most`* (`requested`). The run kind is a seam,
+  `ContainedTaskRuntime::policy_dispatch` (default false); the host answers it from a note its
+  scheduled path makes (`ContainedRunControl::note_policy_dispatch`, beside the break-in's note, in
+  `run_scheduled_contained_task`). Read here: the Lab's `run start` sends `RunContainedTask`, a
+  direct run, and a standard pack's trial is a direct run ([standard-pack-trial.md](standard-pack-trial.md),
+  "The run"), so both are `requested`; so is the offline simulation, whose runtime does not answer
+  the seam. Only the host's scheduled path, which the policy lanes call for a dispatch, notes it.
+- *5, the ends and the codes*: three info codes and one failure, with the values of the table of
+  B6 (`loop_end`), below; not `contained_task_spend_unbounded_refused` (slice S4's).
+- *6, the records*: every operation of every round dispatched as any operation is
+  (`run_linear_steps`: the cursor goes back to `first` when `last` arrives on the loop page);
+  no amount is computed; no ledger record is added. The three ends are rows of the run's task
+  diagnostic stream (`RuntimeContainedTask::record_loop_exit`, `diagnostic_loop_exit`).
+- *7, admission* (`TaskLoop::admit`, after the existing linear rules; `validate_when_targets` for
+  `continue`): the reasons `loop_bounds`, `loop_page`, `loop_last`, `loop_rounds`, `loop_round_ms`,
+  `loop_condition`, `loop_member`, `loop_optional`, `loop_select_on_empty` and `loop_continue`; a
+  page-graph task with a loop `contained_task_program_invalid`, `loop requires linear_steps`; a
+  package with a loop no prerequisite, return-home, entry recovery, startup or recognition package
+  (`linear_loop`).
+- *8, a select over a scan as `first`*: admitted where it declares its `end`; each round's attempt
+  opens a new scan session, so a scan's state does not pass from one round to the next.
+- *9, nothing persists between rounds* but the run's own memory (the rounds made, the frame in hand);
+  the timeout, an interruption, the ladder and a restart act as for any run.
+- *10, not this slice*: `reads` (S2), the maximum press (S4), words as numbers (S5), the producer of
+  `spend_bounded` (S3), the recorder and the Lab (T1 to T3), a run's own closing reading believed
+  (S6), any ledger record, and how a run told `run_cap` leaves its pools unread.
+
+**Why every round is judged on its own frame.** A round spends. What the screen showed for the round
+before (a card open, a balance, a "buy" control) says nothing of what is left after that purchase:
+the stock went down, the balance went down, the list may have gone back to its top. Judging the
+condition once, or carrying a verdict into the next round, would buy on a screen nobody looked at.
+So the condition and the round's first guard or selection judge one frame, the one the round starts
+on (with a step gap the fresh frame after it), and a round starts only on what that frame shows.
+
+**Why a condition the frame did not decide fails the run.** Ending the loop quietly on an unread
+condition would be safe for the money, but it would report a normal end where the package's reading
+failed, and the next dispatch would meet the same failure as a success; going on would spend on a
+frame nobody read. A verdict is only one of two: read and holding, read and not holding. Anything
+else (a recognition that failed, a region that could not be placed, a value that could not be read)
+is `contained_task_loop_condition_unresolved`, before the round's first input, with the target's
+reason; it starts no ladder and is rerun only, as recognition errors are.
+
+**The four sources of the rounds.**
+
+| Run | Rounds in effect | `rounds_source` |
+|---|---|---|
+| a policy dispatch whose snapshot holds `run_cap` r | the lesser of `at_most` and r (0 makes none) | `run_cap` |
+| a policy dispatch without `run_cap` whose snapshot holds `spend_bounded` `false` | `at_most` | `unbounded` |
+| any other policy dispatch | 1, the one run its evaluation judged | `one_run` |
+| a run without a dispatch (direct, the Lab's `run start`, a standard pack's trial) | `at_most` | `requested` |
+
+An absence is never read as permission. A `run_cap` or `spend_bounded` held and unreadable ends the
+run before any capture with `contained_task_designated_effect_cap_unresolved`, as a press count does.
+
+**The bound of 1000 executed steps.** A completed result with more than 1000 executed steps is
+refused by the client contract (`crates/actingcommand-contract/src/runtime.rs`, the result's check,
+and the task outcome's two checks in `event/payload.rs`; these are the checks of a result, but not
+the only places that refuse past 1000: fix round 1 below, "The bound is the whole run's"), so
+admission holds the operations' count plus (`at_most` − 1) times the body's length to 1000
+(`loop_rounds`), and `maximum_executed_steps` answers that bound, under which the run's step records
+are planned. `max_steps` stays the operation count. 1000 steps admit, for a body of two in a task of
+four operations, 499 rounds.
+
+**The ends and the codes.**
+
+| Code | Class | Cause | Then |
+|---|---|---|---|
+| `contained_task_loop_condition_not_met` | info, `none` | a round's `continue` read and not holding, or a select `first`'s `empty` with nothing unknown | no input of that round; the operation after `last` decides on that frame |
+| `contained_task_loop_rounds_reached` | info, `none` | the rounds in effect made | the operation after `last` |
+| `contained_task_loop_time_short` | info, `none` | before a round after the first, the task's time left below `round_ms` (`required_ms`, `remaining_ms`) | the operation after `last` |
+| `contained_task_loop_condition_unresolved` | error, `none` | a round's `continue` that its frame did not decide (`failure_code` where known) | the run fails before the round's first input; rerun only |
+
+Each carries `pack_operation_id` (`first`), `page_id`, `count` (the rounds made), `limit_count` (the
+rounds in effect) and `rounds_source`. The three info codes are each one row of the run's task
+diagnostic stream, the shape #503 LIST-A writes its info code in (a recognition error row without
+a target), phase `loop`, on the frame the run captured last; no ledger record. Checked by reading:
+that row's shape claims no recognition by itself; its phase is a free word and its precedents
+(`action_gap`, `loading`) already write non-recognition rows so, so the stream's schema does not
+move.
+
+**Checked by reading before building** (the work order's stop conditions; none holds).
+- The cursor: `step_index` is the run's dispatch count (`dispatched`), which keeps rising when the
+  cursor goes back to `first`; operation ids repeat on the record as a page graph's and a press
+  step's do; evidence and the settling of an interrupted run key a step by its index, not its
+  operation, so nothing of them changes.
+- A select's empty decision: `PreparedSelect::exits_loop`, set only for the loop's `first`, makes
+  that step judge `empty` and its unknown check as one that declares `on_empty` does (`unknown_check`,
+  `ScanSession::select`), so "empty with nothing unknown" is told apart only where a loop needs it; a
+  pack without a loop has the flag false and its selection's outcomes are as before.
+- Marks and adjustments: each arrival on a page with marks is handed off as before and the host
+  keeps the handed frames in a list it joins at the run's end, the last reading published last; the
+  confirmations of one operation's adjustment are kept in a list and planned in their order, each
+  write's base including the earlier ones (`host/resource_adjustment.rs`); the host gate below
+  shows both.
+- A value test without agreement is admitted as a `when` target (one under target consensus is
+  refused), and `continue` is held to the same rule by the same function (`judged_on_one_frame`).
+- The diagnostic row: see "The ends and the codes" above.
+- `executed_steps` above the operation count: of a result, refused only by the client contract's
+  three checks named above (fix round 1: the layers of a run refuse to start past the same bound,
+  "The bound is the whole run's" below).
+- `package` 33: an installation of 0.12.105 declares `package` [3, 32]; its installer refuses a
+  bundle that declares 33 at its `package` edge, and its Runtime refuses a pack with `loop`
+  (`UnknownField` at `/loop`); this build declares [3, 33], so every bundle of 3 to 32 is placed and
+  run as before.
+
+**Tests** (exec gate map row "#506 S1", host gate map row "#506 S1"; no clock read in a gate file).
+What reading could not verify is said beside each.
+
+| Test | What it shows |
+|---|---|
+| execution-kernel `contained_task::gate_506_loop::loop_three_rounds_then_the_condition_not_met_ends_the_loop_and_every_round_is_recorded` | a direct run of a click loop, `at_most` 5, buys three rounds and ends `condition_not_met` (3 of 5, `requested`) on the fourth round's frame; every operation of every round recorded; nine steps, eight inputs, no fact read |
+| `…::loop_a_run_cap_below_at_most_makes_that_many_rounds` | `run_cap` 2: two rounds, `rounds_reached` (2 of 2, `run_cap`), one fact read |
+| `…::loop_a_run_cap_of_zero_makes_no_round` | `run_cap` 0: no round, `rounds_reached` (0 of 0); the operation after the loop decides on the frame before it |
+| `…::loop_a_dispatch_without_run_cap_makes_one_round` | a policy dispatch with neither key: one round, `one_run` |
+| `…::loop_a_run_without_a_dispatch_makes_at_most_rounds` | a direct run: `at_most` rounds, `requested`, no fact read |
+| `…::loop_spend_bounded_false_makes_at_most_rounds_and_true_changes_nothing` | `spend_bounded` false without `run_cap`: `at_most`, `unbounded`; true: one round, `one_run` |
+| `…::loop_an_unresolved_condition_fails_the_run_before_the_rounds_first_input` | a provider failure on the second round's frame: `condition_unresolved` with `failure_code`, after that step's start and before its effect intent |
+| `…::loop_too_little_time_for_another_round_ends_the_loop_time_short` | a `round_ms` of the whole timeout: one round, then `time_short` with `required_ms` and `remaining_ms` (not run: the scripted clock's exact remainder, asserted below the timeout only) |
+| `…::loop_a_select_first_that_decides_empty_ends_the_loop_and_an_unknown_card_blocks_it` | a select `first` over fixed slots taps in two rounds and its `empty` with both cards read ends the loop; a card whose name reads nothing blocks the selection, no end written |
+| `…::loop_an_optional_step_of_the_body_taken_in_one_round_is_skipped_in_the_next` | an optional page of the body shown in round 1, not in round 2 |
+| `…::loop_linear_admission_refuses_a_loop_by_each_rule_with_its_reason` | every admission reason but `loop_continue`, with its operation |
+| `…::loop_the_step_bound_admits_1000_steps_and_refuses_more` | 499 rounds (1000 steps) admitted, 500 (1002) `loop_rounds` |
+| `…::loop_the_declaration_gate_and_admission_refuse_a_malformed_loop_at_its_place` | the gate's refusals at their pointers (`reads` among them), a task member it does not know (`/loops`, what an earlier build does with `/loop`), `loop_continue`, and a page graph's `loop requires linear_steps` |
+| `…::loop_a_package_with_a_loop_is_no_layer_startup_or_reader_package` | `linear_loop` as prerequisite, entry recovery, return-home, startup and recognition package; the same path without a loop is each |
+| `…::loop_a_package_without_a_loop_runs_and_records_as_before` | the path without its loop: four steps, four inputs, no end, no fact read |
+| `contained_task::gate_463_kbc::loop_rounds::s1_a_select_over_a_scan_opens_each_round_and_scans_anew` | a select over a scan as `first`: a new scan each round, a selection record per round, one tap a round, `rounds_reached` (2 of 2) (not run: the scan's offsets as the scripted list moves them) |
+| runtime-host `tests::gate_506_loop::loop_h_a_direct_run_buys_round_after_round_and_writes_its_end_in_the_diagnostic` | through the host: two rounds, then the condition not met; the adjustment's two writes in order (100 to 60), the mark's reading published, one diagnostic row of the phase `loop` with the end's values (not run: the order in which the host's join publishes the two arrivals' readings, both 20 here) |
+| actinglab `tests::gate_506_s1::s1_a_loop_of_a_linear_steps_pack_needs_revision_33_and_nothing_else_does` | the revision table: 33 for `loop` in a `linear_steps` pack, `null` included; 3 without it and in a page-graph pack |
+
+Not built as a new test: a scheduled loop run told `run_cap` leaving its consumed pool unread. That
+path is the host's and the policy's, which this slice does not touch; it keys on the dispatch's
+`run_cap`, not on the package's content, and stays covered by `gate_477_lf1`
+(`lf1_h1_a_run_handed_a_run_cap_leaves_its_pool_unknown_until_read_after_its_end`, unchanged).
+Adapted, the requirement raising `package` to [3, 33]: the range pins of `gate_463_kp1`,
+recognition-pack's `gate_463_sel2l`, lab's `gate_463_sel2l_rows`, lab-rescue's `gate_463_v1`,
+actinglab's `gate_477_cv1`, `gate_455_tk1` and `gate_455_rr1`, and actinglab-architecture's
+`component_interfaces`; the `TaskProgram` literals of `text_locate_tests`, `unique_tests` and
+`value_test_tests` name no loop. No test is renamed and no golden is re-recorded.
+
+**At deploy.** Nothing to configure, and nothing changes until a pack declares a loop: a task
+without one is admitted, run and recorded byte for byte as before, every bundle of revision 3 to 32
+is placed as before. A pack that declares one needs this build's Runtime and tools (its bundle
+declares `package` 33).
+
+**Rollback.** To 0.12.105: a pack with `loop` is refused by its declaration gate
+(`resource_declaration_invalid`, `UnknownField` at `/loop`) before `PackageAdmitted`, at every run,
+loudly, and that installer's `package` edge refuses a bundle that declares 33. Ledgers written by
+this build hold only existing records; its diagnostic rows of the phase `loop` are rows of an
+existing shape. Nothing is stored that an older build would read otherwise. In the release notes'
+language: 线性步骤包可以声明一个有界循环（任务顶层的 `loop`：`first`、`last`、`rounds.at_most`、`round_ms`、可选的 `continue`），在同一个页面上把一段步骤重复执行，每一轮都在这一轮自己的画面上判断条件：条件成立才继续，读到不成立就离开循环，读不出来就在这一轮的第一次输入之前让运行失败（`contained_task_loop_condition_unresolved`）。轮数：策略派发带 `run_cap` 时取它和 `at_most` 的较小者，带 `spend_bounded` 为 false 时取 `at_most`，其他派发只做一轮，直接运行（含 Lab 的 `run start` 和标准包试跑）取 `at_most`；一次运行最多执行 1000 步。循环的三种结束写进任务诊断（阶段 `loop`），不新增账本记录。声明了 `loop` 的包需要 `package` 33。
+
+**Fix round 1** (the first build's two guards, a round that could read an old fact, and what the
+independent review left; coordinator work order `rd-1123/brief-506-s1-fix1.md`, its rulings 1 to 8
+adopting the review's findings, the coordinator's, not the owner's words).
+
+**The first build.** It compiled, its lint passed and every test job passed; one job failed on two
+guards of the workspace, both met by changing the code, neither guard nor any allowance changed:
+- the kernel's clock guard (`tools/actinglab-architecture/tests/kernel_clock_seam.rs`) walks the
+  kernel's modules from `contained_task.rs` and follows no module declared with `#[path]`, so it
+  reached neither the new module nor `linear.rs`, which declared it. `linear_loop` is now declared
+  as every other file of `contained_task/` is, `mod linear_loop;` in `contained_task.rs`, a sibling
+  of `linear`; the step plan's types the loop's admission reads (`LinearStep` and its pages, effect,
+  optional settle and presses, `LinearFrom`, `LinearEffect`, `LinearPresses`, `OptionalRun` and its
+  members) are visible in `contained_task` for it, and nothing else of them changes;
+- the outcome guard's G2: `TaskLoop::admit` returned a string as its error. It now returns the
+  linear admission's own refusal, a `ContainedTaskError` of `contained_task_linear_invalid` with
+  `reason=<reason>` and the operation, built by the same closure every other rule of
+  `TaskProgram::validate_linear` builds its refusal with, which the step plan hands it; the detail
+  of every refusal is the one it had.
+
+**The rulings, as built.**
+- *1, a select as the loop's `first` reads no stored fact.* A selection policy's facts come from a
+  snapshot of the store taken outside the run, and the run's own readings are published only at its
+  end, so from the second round on such a value is the one from before the run, and a purchase
+  decided on it is decided on weak evidence. Admission refuses a select `first` whose policy declares
+  a fact outside the dispatch's overlay (`session.dispatch.`, `remedies::RUN_PARAMETERS_KEY_PREFIX`):
+  `contained_task_linear_invalid`, `reason=loop_select_fact operation=<first>`, in the select steps'
+  admission (`prepare_select_steps`, the loop's select rules, after `loop scan_end` and `loop
+  layout`), which alone has the policy read. What the select reads on its own frame, a candidate's
+  features, and the dispatch's own values stay allowed (the scan loop of `gate_463_kbc` reads its
+  ordered variable `session.dispatch.parameter.card`, admitted as before). The contract's sentence
+  that a round is judged "on its round's frame and on no other" is replaced by "What a round reads"
+  ([linear-steps.md](linear-steps.md), "A bounded loop"). Slice S2 of board #506 (`loop.reads`, a
+  round's own readings overlaid on the select's snapshot of that round) lifts the refusal for the
+  facts it reads.
+- *2, a policy dispatch is told apart from a direct run in the host*: a host gate through the host's
+  own function for a scheduled contained task (`run_scheduled_contained_task`, which notes the
+  dispatch before the run executes) shows one round (`one_run`) without `run_cap` and the lesser of
+  `run_cap` and `at_most` (`run_cap`) with it, neither row `requested`.
+- *3, `first` takes no retry*: the condition is judged on the first attempt only, so a retry would
+  press again on a new frame without it and without counting a round. Admission refuses a `first`
+  that declares `retryable`, `max_attempts` or `retry_interval_ms` (`loop_first_retry`, after
+  `loop_select_on_empty`); a select or a key step declares none already.
+- *4, `continue: absent` alone is no positive reading*: a condition that holds where its target is
+  not seen holds too where nothing could be read. `absent` is admitted only beside a select `first`
+  or a guard on `first`; otherwise `loop_condition` refuses it (the contract says why, "Why
+  `absent` alone is not enough").
+- *5, a round does not start where it cannot end*: before a round after the first, the time left is
+  the lesser of the task's own budget and, where the run has one, the run's time left
+  (`ContainedTaskRuntime::run_time_left`, its host deadline or the end of its admitted runtime
+  budget, taken onto the budget clock), against `round_ms` (`PreparedContainedTask::round_end`);
+  `remaining_ms` is that lesser time.
+- *6, words*: the bound below; the catalogue entry of `contained_task_designated_effect_cap_unresolved`
+  names the press step and the loop as its sources and `spend_bounded`'s value that is not a Boolean
+  (`type_mismatch`); the order of the loop's admission rules as the code has it (the rows of
+  `TaskLoop::admit` within the step plan's admission, once every operation and the runs of optional
+  steps are admitted and before the rules that read the whole plan; then `loop_continue` where the
+  task's `when` targets are checked; then the select rules and `loop_select_fact`; the contract had
+  put `loop_continue` first); and the known limit below.
+- *7, the tests the review found unproven*: the table below.
+- *8, unchanged*: everything else the first round built, the four codes, `package` 33, no ledger
+  record.
+
+**The bound is the whole run's.** The 1000 executed steps are shared by the whole run: a
+prerequisite chain, a navigation to the entry, an entry recovery and the handling of a shared
+interrupt page each count the package's most executed steps beside their own and refuse to start
+where the run would pass 1000, with their own step-limit refusals (a prerequisite chain's
+`contained_task_prerequisite_step_limit`, for one); each such check stands before its layer begins,
+so none refuses a result already reached. A loop whose bound comes near 1000 is admitted, and its
+run fails wherever such a layer adds steps, an interrupt page in the middle of the run included; an
+author keeps the bound well below 1000 (fewer rounds or a shorter body). The sentence above that no
+other place refuses a result past 1000 said too much for a run, and is corrected there.
+
+**A known limit.** A run that fails publishes none of its readings, as any failed run today: a run
+without a dispatch that bought in some rounds and then failed leaves the store's balance as it was
+before the run, and the next evaluation still reads that balance until a reading after the run.
+
+**Tests of fix round 1** (the exec and host gate map rows of "#506 S1" that name fix round 1; no
+clock read in a gate file).
+
+| Test | What it shows |
+|---|---|
+| execution-kernel `contained_task::gate_506_loop::loop_with_a_step_gap_the_condition_is_judged_on_the_fresh_frame` | with a step gap the second round's condition is judged on the fresh frame after the gap, which shows no mark though the arrival frame did: `condition_not_met` (1 of 5), no input of that round, five steps and four inputs |
+| `…::loop_a_run_with_less_time_left_than_a_round_starts_no_further_round` | a run with 500 ms left and a task budget of a minute: after one round `time_short`, `required_ms` 1000, `remaining_ms` 500 |
+| `…::loop_admission_refuses_a_retried_first_an_unread_absent_and_a_select_on_a_stored_fact` | `loop_first_retry`; `absent` beside an unguarded click `first` `loop_condition`, beside a guarded one and beside a select `first` admitted; a select `first` whose policy declares a stored fact `loop_select_fact`, one declaring a dispatch value admitted |
+| `contained_task::gate_463_kbc::loop_rounds::s1_a_scan_blocked_in_the_second_round_fails_before_any_tap_of_it` | a scan whose second round's list has the wanted card unreadable covers the list anew and is blocked (`selection_result_blocked`), that round's inputs its four advances alone, no end told (not run: the moves of the second round as the scripted list gives them) |
+| runtime-host `tests::gate_506_loop::loop_h_two_rounds_that_read_differently_leave_the_last_rounds_reading` | the mark read on each round's arrival on a page: 30 in the first round, 40 in the second, and the instance holds 40 after the run (not run: the host's join order, which this test is for) |
+| `…::loop_h_a_policy_dispatch_makes_one_round_without_run_cap_and_the_lesser_with_it` | through the host's scheduled path, each dispatch carrying what its own evaluation hands (fix round 2): a task that does not opt in to dispatch values is dispatched without `run_cap` and makes one round (`one_run`), three taps; a task that consumes a reserved pool is handed `run_cap` 3 and makes three of the four its pack asks (`run_cap`), seven taps; neither `requested` |
+
+Adapted: the host gate's direct run became a helper both direct tests share, its package's mark
+page a parameter (`shop` for the existing test, as before) and its reader able to read the mark
+from the frame (off for the existing test); the `loop_rounds` stand-in of `gate_463_kbc` shows its
+list as a test asks once the first round brought it back (the existing test asks for K-b's plain
+list); the kernel gate's runtime answers the scripted runtime's time left (none unless a test gives
+one). No test is renamed or retired.
+
+**At deploy and rollback (fix round 1).** As above: nothing to configure. A pack whose select `first`
+reads a stored fact, whose `first` declares a retry, or whose `continue: absent` stands beside an
+unguarded click `first`, is refused at admission; none can have been placed, the slice shipping in
+this release.
+
 ### 1.565 Slice #506 S3 (0.12.106): the evaluation tells the run of a task that opts in whether anything bounds what it may spend (`spend_bounded`) (board #506, an approved feature; the rulings are the coordinator's of 11-29, which adopt the study's B3.4 with their own decisions, not the owner's words; coordinator work order `rd-1123/brief-506-s3.md` after the read-only study `rd-1123/study-506-shop-loop-1129.md`; on main `a05d13d5`, v0.12.105; §1.564 is slice S1 of the same issue, built beside it, and whichever merges later keeps the sections in order)
 
 It ships in 0.12.106. [remedies.md](remedies.md) (section 4, the schedule values' table and its row

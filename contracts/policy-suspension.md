@@ -233,7 +233,9 @@ they are paced from the second failure in a row and, with evidence, set aside fo
 pair whose runs keep failing" below). This covers the gate and every prerequisite and return-home package,
 the start not on the first step, `contained_task_linear_application_unconfirmed`, device and
 backend errors, operator pause, cancellation and deadline, the task timeout and recognition
-errors. Since 0.12.77 (Workflow #490 ENTRY-A) such a failure at the run's entry whose code's
+errors. Since 0.12.106 (Workflow #506 S1) it covers `contained_task_loop_condition_unresolved`
+too, a loop's round whose condition its frame did not decide ([linear-steps.md](linear-steps.md),
+"A bounded loop"): a reading that failed on one frame says nothing of the package. Since 0.12.77 (Workflow #490 ENTRY-A) such a failure at the run's entry whose code's
 class is `pack_logic_mismatch` (raised by the entry's own layers, whatever `exclude_codes` says of
 its code) and that its instance's block has a recovery for is not rerun either: it settles as a
 condition of the instance ("A failure at the entry" below), always (fix round 4: it never

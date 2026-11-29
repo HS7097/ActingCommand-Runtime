@@ -948,6 +948,9 @@ mod gate_498_factcap;
 // #503 FACT-R (0.12.103; register §1.555): a scope at its bound takes a publication's new keys in
 // the room of its facts expired for more than seven days, each removed by its own record.
 mod gate_503_factr;
+// #506 S1 (0.12.106; register §1.564): a linear package's loop buys round after round through the
+// host, each round confirmed and read, and its end is a row of the run's diagnostic.
+mod gate_506_loop;
 mod home_entry;
 mod input;
 mod input_failure;

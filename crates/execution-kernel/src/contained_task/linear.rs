@@ -142,6 +142,8 @@ use std::time::{Duration, Instant};
 // Workflow #469 K1: the word on what a linear step's closing decision found, or why none was made.
 #[cfg(test)]
 mod gate_469_k1;
+// Workflow #506 S1: a bounded loop of the step plan, each round decided on its own frame.
+use super::linear_loop::{LinearLoop, RoundGate, loop_end};
 
 /// The control `execution_mode` of a linear task.
 pub(super) const LINEAR_STEPS: &str = "linear_steps";
@@ -228,17 +230,20 @@ pub(super) struct LinearPlan {
     /// Workflow #463 K2: the ending pages, in the order of the mappings that name them; empty for
     /// a task without an ending.
     endings: Vec<String>,
+    /// Workflow #506 S1: the plan's admitted loop; `None` for a task without one.
+    linear_loop: Option<LinearLoop>,
 }
 
 /// One operation of the path: its own page, the next step's page, its effect and its
-/// intermediate state.
-struct LinearStep {
-    from: LinearFrom,
-    to: String,
-    effect: LinearEffect,
+/// intermediate state. Workflow #506 S1: the loop's admission (`super::linear_loop`) reads its
+/// pages, its effect, whether it is optional and its presses.
+pub(super) struct LinearStep {
+    pub(super) from: LinearFrom,
+    pub(super) to: String,
+    pub(super) effect: LinearEffect,
     transition: Option<LinearTransition>,
     /// Workflow #339: the settle of an optional operation; `None` for a required one.
-    optional: Option<Duration>,
+    pub(super) optional: Option<Duration>,
     /// Workflow #339: the run of optional operations that this step's input may reach, for the
     /// operation before a run and for its members; `None` when the input reaches `to` only.
     run: Option<usize>,
@@ -247,22 +252,22 @@ struct LinearStep {
     loading_added: Vec<String>,
     /// Workflow #477 LR-1: how often a press step presses on its page; `None` for every other
     /// step.
-    presses: Option<LinearPresses>,
+    pub(super) presses: Option<LinearPresses>,
 }
 
 /// Workflow #477 LR-1: an admitted press step's count: a constant, or the value read under
 /// `fact_key` before the run's first capture less `minus` (0 when the package declares none),
 /// never below 0.
-enum LinearPresses {
+pub(super) enum LinearPresses {
     Constant(u32),
     Parameter { fact_key: String, minus: u32 },
 }
 
 /// A maximal run of consecutive optional operations (Workflow #339 §3.1). The operation before
 /// it is required, since the first operation is.
-struct OptionalRun {
+pub(super) struct OptionalRun {
     /// The run's operation indexes, in path order.
-    members: Vec<usize>,
+    pub(super) members: Vec<usize>,
     /// The skip target: the destination of the run's last operation.
     skip_page: String,
     /// The operation after the run; `None` when the run ends the path.
@@ -430,12 +435,13 @@ impl LinearPlan {
     /// comes back. Every operation of such a path is in one segment. Any other path is not
     /// segmented and always runs whole. Workflow #477 LR-1: a press step on the entry page does not
     /// leave it, so it ends no segment: its presses belong to the segment of the steps after it, and
-    /// after the path's last return it is in none and always runs.
+    /// after the path's last return it is in none and always runs. Workflow #506 S1: a path with a
+    /// loop is not segmented either; its cursor goes back to the loop's first operation.
     fn reading_segments(&self) -> Vec<std::ops::Range<usize>> {
         let Some(LinearFrom::Page(entry)) = self.steps.first().map(|step| &step.from) else {
             return Vec::new();
         };
-        if !self.runs.is_empty() || self.target != *entry {
+        if !self.runs.is_empty() || self.target != *entry || self.linear_loop.is_some() {
             return Vec::new();
         }
         let mut segments = Vec::new();
@@ -524,7 +530,7 @@ impl LinearPlan {
 /// The page a step leaves: a detector page id, or the application entry (`from:"any"`), which
 /// recognizes nothing before its effect.
 #[derive(PartialEq, Eq)]
-enum LinearFrom {
+pub(super) enum LinearFrom {
     Any,
     Page(String),
 }
@@ -545,7 +551,7 @@ impl LinearFrom {
 /// #463 KP-1) the key a key step presses, or (Workflow #428 S168-LK) a list reading, whose scan's
 /// moves are its only inputs.
 #[derive(Clone, Copy)]
-enum LinearEffect {
+pub(super) enum LinearEffect {
     Click,
     Application(ApplicationLifecycleAction),
     Select,
@@ -561,6 +567,32 @@ enum LinearStepEnd {
     Reached(Box<PageObservation>),
     /// Workflow #463 K1: a select step that declares `on_empty` ended empty.
     Empty(LinearEmptyEnd),
+    /// Workflow #506 S1: the step opened a round of the loop, and the round's condition was read
+    /// on this frame and does not hold: no input was made, the step finished on its page, and the
+    /// loop ends here.
+    NotMet(Box<PageObservation>),
+}
+
+/// How the decision of a step's input ended (Workflow #506 S1).
+enum LinearDecided {
+    /// The input was sent.
+    Sent,
+    /// The step opened a round of the loop, and the round's condition was read on the step's
+    /// decision frame and does not hold; nothing was sent. The frame is the one decided on where
+    /// the step took a fresh one (ACT-2's gap), `None` where it is the frame the step was handed.
+    NotMet(Option<Box<PageObservation>>),
+}
+
+/// How a select step's attempt ended without a failure (Workflow #506 S1).
+enum LinearSelected {
+    /// The chosen candidate was tapped.
+    Tapped,
+    /// Workflow #463 K1: the step declares `on_empty` and decided `empty` with nothing unknown.
+    Empty(LinearEmptyEnd),
+    /// The step opened a round of the loop, whose condition, `continue` or the step's own empty
+    /// decision with nothing unknown, does not hold on the frame decided on (`None`: the frame
+    /// the step was handed). Nothing was tapped.
+    NotMet(Option<Box<PageObservation>>),
 }
 
 /// Workflow #463 K1 (`contracts/linear-steps.md`, "Select steps"): a select step that declares
@@ -1343,6 +1375,19 @@ impl TaskProgram {
         }
         let runs = optional_runs(&mut steps)
             .map_err(|(reason, index)| invalid(reason, Some(&self.operations[index])))?;
+        // Workflow #506 S1 (`contracts/linear-steps.md`, "A bounded loop"): the loop, once every
+        // step and its runs of optional operations are admitted.
+        // Fix round 1: its refusals are this admission's own, built by `invalid`.
+        let linear_loop = match &self.linear_loop {
+            None => None,
+            Some(declared) => Some(declared.admit(
+                &self.operations,
+                &steps,
+                &runs,
+                control.task_timeout().milliseconds,
+                invalid,
+            )?),
+        };
         // Workflow #463 K2: the endings are added once the scheduling outcome is checked below, so
         // the loading pages are held to the candidates they held before.
         let mut plan = LinearPlan {
@@ -1350,6 +1395,7 @@ impl TaskProgram {
             steps,
             runs,
             endings: Vec::new(),
+            linear_loop,
         };
         // Workflow #407 LOAD-4b (register §1.265): nor any other page the step's waits await, an
         // optional page of its run (Workflow #339) or the run's skip target, in the largest
@@ -1645,6 +1691,10 @@ impl PreparedContainedTask {
         // Workflow #477 LR-1: every press step's count, read before the run's first capture; a
         // count that cannot be read ends the run here, before any input.
         let press_counts = self.linear_press_counts(runtime, plan)?;
+        // Workflow #506 S1 (`contracts/linear-steps.md`, "A bounded loop"): the rounds in effect of
+        // the plan's loop, read once, before the run's first capture; a plan without a loop reads
+        // nothing.
+        let rounds_of_loop = self.loop_rounds(runtime, plan.linear_loop.as_ref())?;
         // Workflow #428 DIAG-SI: an admitted plan always has a first step.
         let first = plan
             .steps
@@ -1728,6 +1778,8 @@ impl PreparedContainedTask {
         let mut current = 0;
         let mut dispatched = 0_u32;
         let mut handled = BTreeSet::new();
+        // Workflow #506 S1: the rounds the loop made so far, in the run's memory only.
+        let mut rounds_made = 0_u32;
         loop {
             if let Some(after) = unread_segments.get(&current) {
                 if *after >= plan.steps.len() {
@@ -1742,6 +1794,33 @@ impl PreparedContainedTask {
                 .get(current)
                 .zip(plan.steps.get(current))
                 .ok_or_else(state_invalid)?;
+            // Workflow #506 S1 (`contracts/linear-steps.md`, "A bounded loop"): where the cursor
+            // reaches the loop's first operation a round may start. The rounds made, then the time
+            // left, decide first; an end goes to the operation after the loop's last, which decides
+            // on the frame the cursor holds, the loop page's. A round that starts hands its first
+            // operation the round's condition.
+            let round = match (plan.linear_loop.as_ref(), rounds_of_loop) {
+                (Some(body), Some(rounds)) if current == body.first => {
+                    if let Some(end) = self.round_end(
+                        runtime,
+                        run.timing,
+                        (body, rounds),
+                        (operation, step.from.label(), rounds_made),
+                    ) {
+                        runtime
+                            .record_loop_exit(end)
+                            .map_err(ContainedTaskRunError::Boundary)?;
+                        current = body.last + 1;
+                        continue;
+                    }
+                    Some(RoundGate {
+                        condition: body.condition.as_ref(),
+                        made: rounds_made,
+                        rounds,
+                    })
+                }
+                _ => None,
+            };
             // Workflow #463 U1 (R25-1): a `launch` or a `restart` opens the restart segment.
             if matches!(
                 step.effect,
@@ -1760,7 +1839,7 @@ impl PreparedContainedTask {
                     (dispatched, count),
                     (operation, step),
                     &candidates,
-                    observation,
+                    (observation, round),
                 )?,
                 None => self.run_linear_step(
                     runtime,
@@ -1770,6 +1849,7 @@ impl PreparedContainedTask {
                     step,
                     &candidates,
                     observation,
+                    round,
                 )?,
             };
             let reached = match ended {
@@ -1787,6 +1867,29 @@ impl PreparedContainedTask {
                         Some(empty.outcome_key),
                         run.timing.pace(),
                     );
+                }
+                // Workflow #506 S1 (`contracts/linear-steps.md`, "A bounded loop"): the round's
+                // condition was read on its frame and does not hold. The loop ends there, the step
+                // counted, and the operation after its last decides on that frame.
+                LinearStepEnd::NotMet(frame) => {
+                    let (Some(body), Some(rounds)) = (plan.linear_loop.as_ref(), rounds_of_loop)
+                    else {
+                        return Err(state_invalid().into());
+                    };
+                    dispatched = dispatched.checked_add(1).ok_or_else(state_invalid)?;
+                    let end = loop_end(
+                        ExecutionKernelCode::ContainedTaskLoopConditionNotMet.code(),
+                        operation,
+                        &frame.page_label,
+                        rounds_made,
+                        rounds,
+                    );
+                    runtime
+                        .record_loop_exit(end)
+                        .map_err(ContainedTaskRunError::Boundary)?;
+                    observation = Some(*frame);
+                    current = body.last + 1;
+                    continue;
                 }
             };
             // Workflow #463 U1 (R25-1): a step that arrived on the main interface closes it.
@@ -1861,6 +1964,16 @@ impl PreparedContainedTask {
                     }
                 }
             };
+            // Workflow #506 S1: the loop's last operation arrived on the loop page. The round is
+            // made, and the cursor goes back to the loop's first operation, where the next round's
+            // start decides what follows.
+            let next = match plan.linear_loop.as_ref() {
+                Some(body) if current == body.last => {
+                    rounds_made = rounds_made.checked_add(1).ok_or_else(state_invalid)?;
+                    Some(body.first)
+                }
+                _ => next,
+            };
             observation = Some(reached);
             match next {
                 Some(next) => current = next,
@@ -1881,6 +1994,9 @@ impl PreparedContainedTask {
     /// the next step's page, or a page of a run of optional operations). #385 P-k: `run` takes
     /// the step's pacing and budget clock, for this step and for the run after it. Workflow #463
     /// K1: or, for a select step that declares `on_empty`, to its empty end on its own page.
+    /// Workflow #506 S1: or, for the step that opens a round of the loop (`round`), to the end of
+    /// the loop on its own page where the round's condition does not hold on the frame its first
+    /// attempt decides on.
     #[allow(clippy::too_many_arguments)]
     fn run_linear_step<R: ContainedTaskRuntime>(
         &self,
@@ -1891,6 +2007,7 @@ impl PreparedContainedTask {
         step: &LinearStep,
         candidates: &LinearCandidates<'_>,
         mut observation: Option<PageObservation>,
+        round: Option<RoundGate<'_>>,
     ) -> Result<LinearStepEnd, ContainedTaskRunError<R::Error>> {
         let deadline = run.timing.deadline();
         // Workflow #386 SR-1 (scheduling model §2.1 item 4): the step's pacing, taken once at
@@ -1951,12 +2068,16 @@ impl PreparedContainedTask {
                     phase: None,
                 })
                 .map_err(ContainedTaskRunError::Boundary)?;
+            // Workflow #506 S1: the round's condition is judged by the step's first attempt alone;
+            // a retry follows an input the round already made. Fix round 1 (ruling 3): admission
+            // refuses a `first` that declares a retry (`loop_first_retry`), so there is none.
+            let gate = round.filter(|_| attempt == 1);
             match step.effect {
                 LinearEffect::Click => {
                     let frame = observation.as_ref().ok_or_else(|| {
                         ContainedTaskError::new(SharedCode::ContainedTaskPageUnknown.code())
                     })?;
-                    self.linear_input(
+                    if let LinearDecided::NotMet(fresh) = self.linear_input(
                         runtime,
                         run,
                         (step_index, attempt),
@@ -1964,7 +2085,15 @@ impl PreparedContainedTask {
                         frame,
                         step_timing,
                         None,
-                    )?;
+                        gate,
+                    )? {
+                        return Self::linear_not_met(
+                            runtime,
+                            step_index,
+                            operation,
+                            fresh.map(|fresh| *fresh).or(observation),
+                        );
+                    }
                 }
                 // Workflow #463 KP-1: a key step is guarded and sent as a click step is, its key in
                 // place of the click's draw. It declares no retry, so this is its one attempt.
@@ -1972,7 +2101,7 @@ impl PreparedContainedTask {
                     let frame = observation.as_ref().ok_or_else(|| {
                         ContainedTaskError::new(SharedCode::ContainedTaskPageUnknown.code())
                     })?;
-                    self.linear_input(
+                    if let LinearDecided::NotMet(fresh) = self.linear_input(
                         runtime,
                         run,
                         (step_index, attempt),
@@ -1980,7 +2109,15 @@ impl PreparedContainedTask {
                         frame,
                         step_timing,
                         Some(key),
-                    )?;
+                        gate,
+                    )? {
+                        return Self::linear_not_met(
+                            runtime,
+                            step_index,
+                            operation,
+                            fresh.map(|fresh| *fresh).or(observation),
+                        );
+                    }
                 }
                 // Workflow #463 K1: a select step's attempt replaces the guard and the click; its
                 // tap goes on as a click's does. A select step declares no retry, so this is its
@@ -1989,22 +2126,35 @@ impl PreparedContainedTask {
                     let frame = observation.as_ref().ok_or_else(|| {
                         ContainedTaskError::new(SharedCode::ContainedTaskPageUnknown.code())
                     })?;
-                    if let Some(empty) = self.linear_select_input(
+                    match self.linear_select_input(
                         runtime,
                         run,
                         step_index,
                         operation,
                         frame,
-                        step_timing,
+                        (step_timing, gate),
                     )? {
-                        // No input was made: the step finishes on its page and the run ends.
-                        Self::linear_step_finished(
-                            runtime,
-                            step_index,
-                            operation,
-                            &empty.page_label,
-                        )?;
-                        return Ok(LinearStepEnd::Empty(empty));
+                        LinearSelected::Tapped => {}
+                        LinearSelected::Empty(empty) => {
+                            // No input was made: the step finishes on its page and the run ends.
+                            Self::linear_step_finished(
+                                runtime,
+                                step_index,
+                                operation,
+                                &empty.page_label,
+                            )?;
+                            return Ok(LinearStepEnd::Empty(empty));
+                        }
+                        // Workflow #506 S1: no input was made; the loop ends on the frame the
+                        // step decided on.
+                        LinearSelected::NotMet(fresh) => {
+                            return Self::linear_not_met(
+                                runtime,
+                                step_index,
+                                operation,
+                                fresh.map(|fresh| *fresh).or(observation),
+                            );
+                        }
                     }
                 }
                 LinearEffect::Application(action) => {
@@ -2291,7 +2441,10 @@ impl PreparedContainedTask {
     /// before a press on which the step's page does not pass ends the run with
     /// `contained_task_page_unknown`, as for a click step. Nothing reads the count the screen shows:
     /// the presses are never more than the count resolved, and they add to the number the screen
-    /// shows when the step begins, which an earlier step of the plan opens (fix round 1).
+    /// shows when the step begins, which an earlier step of the plan opens (fix round 1). Workflow
+    /// #506 S1: a press step that opens a round of the loop (`round`) judges the round's condition
+    /// before its first press, on the frame that press decides on; where it does not hold no press
+    /// is made, the step finishes on its page and the loop ends there.
     fn run_linear_presses<R: ContainedTaskRuntime>(
         &self,
         runtime: &mut R,
@@ -2299,7 +2452,7 @@ impl PreparedContainedTask {
         (step_index, count): (u32, u32),
         (operation, step): (&TaskOperation, &LinearStep),
         candidates: &LinearCandidates<'_>,
-        observation: Option<PageObservation>,
+        (observation, round): (Option<PageObservation>, Option<RoundGate<'_>>),
     ) -> Result<LinearStepEnd, ContainedTaskRunError<R::Error>> {
         let deadline = run.timing.deadline();
         // The step's pacing and budget clock, taken once at its start, as a click step's are.
@@ -2343,7 +2496,7 @@ impl PreparedContainedTask {
             let step_timing = run
                 .timing
                 .with_deadline(budget_observation_now(runtime, pace) + run.step_timeout);
-            self.linear_input(
+            if let LinearDecided::NotMet(fresh) = self.linear_input(
                 runtime,
                 run,
                 (step_index, 1),
@@ -2351,7 +2504,15 @@ impl PreparedContainedTask {
                 &frame,
                 step_timing,
                 None,
-            )?;
+                round.filter(|_| press == 1),
+            )? {
+                return Self::linear_not_met(
+                    runtime,
+                    step_index,
+                    operation,
+                    Some(fresh.map_or(frame, |fresh| *fresh)),
+                );
+            }
             // Workflow #407 LOAD-4: each press's own allowance for its loading pages.
             let mut loading = LoadingAllowance::for_linear_input(
                 self,
@@ -2765,6 +2926,9 @@ impl PreparedContainedTask {
     /// the first attempt waits the step's gap and takes a fresh frame of the step's page first.
     /// Workflow #463 KP-1: with `key`, a key step's input is that key's action, drawn from no box
     /// and carrying no sampling, in place of the click's draw; every other part is the click's.
+    /// Workflow #506 S1: with `round`, the step opens a round of the loop, and the loop's
+    /// `continue`, where it declares one, is judged on each frame the guard is about to judge,
+    /// before it: where it does not hold, nothing is sent and the frame decided on is returned.
     #[allow(clippy::too_many_arguments)]
     fn linear_input<R: ContainedTaskRuntime>(
         &self,
@@ -2775,7 +2939,8 @@ impl PreparedContainedTask {
         observation: &PageObservation,
         step_timing: ContainedTaskTimingContext,
         key: Option<StepKey>,
-    ) -> Result<(), ContainedTaskRunError<R::Error>> {
+        round: Option<RoundGate<'_>>,
+    ) -> Result<LinearDecided, ContainedTaskRunError<R::Error>> {
         let deadline = run.timing.deadline();
         // Workflow #386 SR-1 (scheduling model §2.1 items 1-3): the guard's observation whose
         // sampling timed out is made again in a new window (a fresh frame of the step's page)
@@ -2804,6 +2969,14 @@ impl PreparedContainedTask {
         let (guard, action, sampling, input_context) = loop {
             let frame = again.as_ref().unwrap_or(observation);
             let page = frame.page_label.clone();
+            // Workflow #506 S1 (`contracts/linear-steps.md`, "A bounded loop"): the round's
+            // condition and the guard judge one frame.
+            if let Some(gate) = round
+                && let Some(condition) = gate.condition
+                && !self.round_condition_holds(runtime, operation, (gate, condition), frame)?
+            {
+                return Ok(LinearDecided::NotMet(again.map(Box::new)));
+            }
             let guarded = operation.guard_outcome(
                 &self.control,
                 frame,
@@ -2900,7 +3073,8 @@ impl PreparedContainedTask {
                 guard,
                 input_context,
             },
-        )
+        )?;
+        Ok(LinearDecided::Sent)
     }
 
     /// Workflow #463 K1 (`contracts/linear-steps.md`, "Select steps"): a select step's attempt on
@@ -2912,7 +3086,11 @@ impl PreparedContainedTask {
     /// page come first. An observation whose sampling timed out is made again on a fresh frame of
     /// the step's page, never after an input; every other failure, and every failure of a select
     /// over a scan, whose moves may precede it, ends the run with its own code before any tap. An
-    /// empty decision of a step that declares `on_empty` taps nothing and is returned.
+    /// empty decision of a step that declares `on_empty` taps nothing and is returned. Workflow
+    /// #506 S1: with `round`, the step opens a round of the loop: the loop's `continue`, where it
+    /// declares one, is judged on each frame the attempt is about to decide on, before it, and the
+    /// step's own empty decision with nothing unknown is the loop's exit; either taps nothing and
+    /// returns the frame decided on.
     fn linear_select_input<R: ContainedTaskRuntime>(
         &self,
         runtime: &mut R,
@@ -2920,8 +3098,8 @@ impl PreparedContainedTask {
         step_index: u32,
         operation: &TaskOperation,
         observation: &PageObservation,
-        step_timing: ContainedTaskTimingContext,
-    ) -> Result<Option<LinearEmptyEnd>, ContainedTaskRunError<R::Error>> {
+        (step_timing, round): (ContainedTaskTimingContext, Option<RoundGate<'_>>),
+    ) -> Result<LinearSelected, ContainedTaskRunError<R::Error>> {
         let pace = run.timing.pace();
         // As on the page-graph path: a select over a scan observes within its `max_ms` (capped by
         // the task's), and its sampling deadline is checked by the scan itself.
@@ -2953,6 +3131,14 @@ impl PreparedContainedTask {
         let input = loop {
             let frame = again.as_ref().unwrap_or(observation);
             let page = frame.page_label.clone();
+            // Workflow #506 S1 (`contracts/linear-steps.md`, "A bounded loop"): the round's
+            // `continue` first, on the frame the attempt decides on.
+            if let Some(gate) = round
+                && let Some(condition) = gate.condition
+                && !self.round_condition_holds(runtime, operation, (gate, condition), frame)?
+            {
+                return Ok(LinearSelected::NotMet(again.map(Box::new)));
+            }
             let selected = match self.select_attempt(
                 runtime,
                 operation,
@@ -2962,11 +3148,19 @@ impl PreparedContainedTask {
                 (&retries, run.step_timeout),
             ) {
                 Ok(selection::SelectAttempt::Selected(selected)) => *selected,
+                // Workflow #506 S1: the empty decision of the step that opens a round is the
+                // loop's exit, on the attempt's last frame.
+                Ok(selection::SelectAttempt::Empty { last_frame, .. }) if round.is_some() => {
+                    return Ok(LinearSelected::NotMet(
+                        last_frame.or_else(|| again.map(Box::new)),
+                    ));
+                }
                 Ok(selection::SelectAttempt::Empty {
                     outcome_key,
                     page_label,
+                    ..
                 }) => {
-                    return Ok(Some(LinearEmptyEnd {
+                    return Ok(LinearSelected::Empty(LinearEmptyEnd {
                         page_label,
                         outcome_key,
                     }));
@@ -3018,7 +3212,7 @@ impl PreparedContainedTask {
             };
         };
         self.linear_send_input(runtime, run, step_index, operation, input)?;
-        Ok(None)
+        Ok(LinearSelected::Tapped)
     }
 
     /// A step's one input once its decision held: the step's pre-input wait, the effect intent,
@@ -3625,6 +3819,23 @@ impl PreparedContainedTask {
             succeeded: true,
         });
         Ok(())
+    }
+
+    /// Workflow #506 S1 (`contracts/linear-steps.md`, "A bounded loop"): the step that opened a
+    /// round decided on `frame` that the round's condition does not hold, and made no input: it
+    /// finishes on its page, and the loop ends on that frame, which the operation after the loop's
+    /// last decides on.
+    fn linear_not_met<R: ContainedTaskRuntime>(
+        runtime: &mut R,
+        step_index: u32,
+        operation: &TaskOperation,
+        frame: Option<PageObservation>,
+    ) -> Result<LinearStepEnd, ContainedTaskRunError<R::Error>> {
+        let frame = frame.ok_or_else(|| {
+            invariant_broken(|outcome| outcome.pack_operation_id(operation.id.as_str()))
+        })?;
+        Self::linear_step_finished(runtime, step_index, operation, &frame.page_label)?;
+        Ok(LinearStepEnd::NotMet(Box::new(frame)))
     }
 
     fn linear_step_finished<R: ContainedTaskRuntime>(

@@ -3008,6 +3008,10 @@
       "type": "vocab:relief_cause",
       "description": "Why relief chose the instance whose emulator it stopped, on emulator_stopped_commit_short: the instance was blocked at its entry, or it was idle between its tasks (#503 MEM-R, contracts/emulator-control.md \"Relief below the start gate\", since 0.12.105)."
     },
+    "rounds_source": {
+      "type": "vocab:rounds_source",
+      "description": "Which bound gave a linear loop's rounds in effect, on its ends and on contained_task_loop_condition_unresolved: a policy dispatch's run_cap, an unbounded spend, one run, or the declared at_most (#506 S1, contracts/linear-steps.md \"A bounded loop\", since 0.12.106)."
+    },
     "spend_bounded": {
       "type": "boolean",
       "description": "Whether anything of the evaluation bounds what this dispatch may spend: true when it carries spend values (a pool it consumes that it reserves or whose lines take part, a pool it produces whose goal gap is known), when a pool it consumes on net has a spend line in effect, and in doubt (a reserve on a pool it does not consume, a reserve any task declares on a pool it consumes, a pool it consumes that declares a valuation or its pending marker, a goal in force on a pool it consumes whatever the goal covers, a goal on a pool it produces whose gap is not known, a goal record that cannot be read, goals left out because its game's root cannot be composed); false only when none of these holds. Handed to every selected dispatch of a task that opts in with dispatch_parameters (#506 S3, contracts/remedies.md section 4, since 0.12.106)."
@@ -3992,6 +3996,9 @@
         },
         "rule_given_variable": {
           "description": "The bound package declares a variable only a rule gives (given_by rule in its control.json): a fact refresh runs it with no rule, so that variable could never be given its value, and it has no default (Workflow #455 TK-1, since 0.12.89)."
+        },
+        "linear_loop": {
+          "description": "The bound package's step plan declares a loop, whose rounds a reader's run has no use for (Workflow #506 S1, contracts/linear-steps.md \"A bounded loop\", since 0.12.106)."
         }
       }
     },
@@ -11252,6 +11259,28 @@
         },
         "idle": {
           "description": "The instance ran nothing between its tasks: no run, no dispatch, no lease, no hold, its next wake too close for its idle action to have stopped the emulator by itself."
+        }
+      }
+    },
+    "rounds_source": {
+      "description": "Which bound gave a linear loop's rounds in effect, the value rounds_source of its three ends and of contained_task_loop_condition_unresolved, read once at the run's start (#506 S1, contracts/linear-steps.md \"A bounded loop\", since 0.12.106).",
+      "review": "pending",
+      "source": {
+        "file": "crates/execution-kernel/src/codes.rs",
+        "enum": "RoundsSource"
+      },
+      "tokens": {
+        "run_cap": {
+          "description": "A policy dispatch whose snapshot carries session.dispatch.schedule.run_cap: the lesser of it and at_most."
+        },
+        "unbounded": {
+          "description": "A policy dispatch without run_cap whose snapshot holds session.dispatch.schedule.spend_bounded false: at_most."
+        },
+        "one_run": {
+          "description": "A policy dispatch with neither: one round."
+        },
+        "requested": {
+          "description": "A run without a policy dispatch (a run a client requested, the Lab's run start, a standard pack's trial): at_most."
         }
       }
     }
