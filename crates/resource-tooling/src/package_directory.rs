@@ -8,7 +8,9 @@
 //! (`pages.json`, `interrupts.json`, `navigation.json`) are checked with the game root the
 //! bundle makes, its packages cross-checked for the parts the files name them for
 //! (`standard_pack_check`), and laid beside `bundle.json` byte for byte. ROUT-L RL-1a: so is
-//! `schedule.json` (`--schedule`), checked by the Runtime's composer (`standard_pack_schedule`).
+//! `schedule.json` (`--schedule`), checked by the Runtime's composer (`standard_pack_schedule`)
+//! and, as `standard-pack check` checks it after the composition, a store update rule's cooldown,
+//! a probe's key and (#503 SPC-1 fix round 1) the outcome keys its rules name.
 //! Workflow #392 DA-4: and `display-layout.json` (`--display-layout`), checked by the root reader.
 //! Workflow #407 LOAD-1: with `--loading`, every pack's loading copy is checked as `package
 //! loading --check` checks it before anything is written, and `loading.json` with the templates it
@@ -27,7 +29,8 @@ use crate::codes::ResourceToolingCode;
 use crate::notices_directory::{NoticesDirectory, bundle_source};
 use crate::package_loading::{LoadingRoot, check_loading, named_packs, stale_copies};
 use crate::standard_pack_check::{
-    RootFileInputs, cross_check, probe_keys_marked, store_update_cooldowns,
+    RootFileInputs, RuleOutcomes, cross_check, probe_keys_marked, rule_outcome_undeclared,
+    store_update_cooldowns, undeclared_rule_outcomes,
 };
 use crate::standard_pack_goals::{GoalFiles, goal_issues, refuse_goals, root_irreversibility};
 use crate::standard_pack_schedule::{ScheduleReport, report_schedule, switched_catalog};
@@ -74,6 +77,16 @@ struct PackIdentity {
 /// Writes `<out>.part` and renames it to `out` only once every pack was copied under its
 /// `package_id`, admitted and indexed; a failure leaves `<out>.part` in place and says so.
 pub fn package_bundle(request: PackageBundleRequest) -> LabResult<PackageBundleResponse> {
+    package_bundle_with(request, RuleOutcomes::Judged)
+}
+
+/// [`package_bundle`]; #503 SPC-1 fix round 1 (register §1.567): with `outcomes`
+/// [`RuleOutcomes::Deferred`] (`standard-pack adopt`, whose check tree's root check judges them
+/// with the adopted rule's own keys first), `--schedule`'s rule outcomes are not judged here.
+pub(crate) fn package_bundle_with(
+    request: PackageBundleRequest,
+    outcomes: RuleOutcomes,
+) -> LabResult<PackageBundleResponse> {
     let out = absolute(&request.out)?;
     let name = out
         .file_name()
@@ -122,9 +135,9 @@ pub fn package_bundle(request: PackageBundleRequest) -> LabResult<PackageBundleR
         &applications,
         &applications_bytes,
         &directories,
-        request.source,
-        request.maintenance,
+        request,
         &root_files,
+        outcomes,
     )
     .and_then(|(index, warnings, schedule)| {
         if let Some(loading) = &loading {
@@ -164,15 +177,23 @@ pub fn package_bundle(request: PackageBundleRequest) -> LabResult<PackageBundleR
     })
 }
 
+/// The bundle of `request` (its `source` and `maintenance` here; the rest was read by
+/// [`package_bundle_with`]) written into `staging`; `outcomes` says whether `--schedule`'s rule
+/// outcomes are judged here (#503 SPC-1 fix round 1).
 fn write_bundle(
     staging: &Path,
     applications: &Applications,
     applications_bytes: &[u8],
     directories: &[PathBuf],
-    source: Option<actingcommand_contract::BundleSource>,
-    maintenance: Option<Vec<BundleMaintenance>>,
+    request: PackageBundleRequest,
     root_files: &RootFileInputs,
+    outcomes: RuleOutcomes,
 ) -> LabResult<(BundleIndex, Vec<Outcome>, Option<ScheduleReport>)> {
+    let PackageBundleRequest {
+        source,
+        maintenance,
+        ..
+    } = request;
     // `--schedule`'s report, its warnings moved into the bundle's: SS-2b's coverage and
     // SCHED-C1a's provenance.
     let mut schedule_report = None;
@@ -369,6 +390,25 @@ fn write_bundle(
                 &schedule.path,
                 &|directory: &str| packs_dir.join(directory),
             )?;
+            // #503 SPC-1 fix round 1 (register §1.567): every outcome key a member names of a
+            // rule's outcome, held or not, is one the rule's package declares, by the check's own
+            // step; deferred, the caller's root check judges them.
+            if outcomes == RuleOutcomes::Judged {
+                let undeclared = undeclared_rule_outcomes(
+                    &applications.game,
+                    &root,
+                    &schedule.bytes,
+                    &schedule.path,
+                    &|directory: &str| packs_dir.join(directory),
+                )?;
+                if let Some(first) = undeclared.first() {
+                    return Err(rule_outcome_undeclared(
+                        &applications.game,
+                        &schedule.path,
+                        first,
+                    ));
+                }
+            }
         }
         // Workflow #455 G-R1 (register §1.356): `--goals`, after the composition; a refused file
         // refuses the bundle as a refused root file does. Workflow #463 V1: no entry takes a

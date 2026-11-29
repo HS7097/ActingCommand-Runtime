@@ -57,7 +57,11 @@
 //! (review L6): then a rule that runs a store update package (`store_update`) with a `cooldown_ms`
 //! of 0 is refused the same way, `schedule_invalid` at its `cooldown_ms`. SS-5: then a rule's
 //! `fact` predicate with `on_unknown` whose `fact_key` no reading mark of the rule's own package
-//! writes is refused the same way, `schedule_invalid` at its `on_unknown`.
+//! writes is refused the same way, `schedule_invalid` at its `on_unknown`. #503 SPC-1 (register
+//! §1.567): then a held rule's `trigger` or `feedback_stop` that does not read as a predicate is
+//! refused the same way at the member (fix round 1), and a member that names an outcome key of a
+//! rule, held or not, that the rule's package does not declare refuses the root,
+//! `standard_pack_rule_outcome_undeclared`.
 //!
 //! Last, with or without `pages.json`, the remedy report (Workflow #411 B15, contracts/remedies.md
 //! section 10): every package of the root is read by the Runtime's metadata reader, and one
@@ -144,7 +148,9 @@ use actingcommand_execution_kernel::{
     ContainedTaskError, NavigationPackageDescriptor, PreparedContainedTask, RemedyDeclarations,
 };
 use actingcommand_policy::{
-    CATALOG_BUSINESS_SUBSYSTEM, CompiledCatalog, standard_pack_fact_probes,
+    CATALOG_BUSINESS_SUBSYSTEM, CompiledCatalog, StandardPackUndeclaredOutcome,
+    standard_pack_fact_probes, standard_pack_undeclared_outcomes,
+    standard_pack_unread_held_predicate,
 };
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
@@ -315,15 +321,35 @@ pub(crate) fn root_checks_run() -> usize {
 pub fn check_standard_pack_root(
     request: StandardPackCheckRequest,
 ) -> LabResult<StandardPackCheckResponse> {
-    check_standard_pack_root_with_catalog(request).map(|(response, _)| response)
+    check_standard_pack_root_with_catalog(request, RuleOutcomes::Judged)
+        .map(|(response, _, _)| response)
+}
+
+/// #503 SPC-1 (register §1.567): what a root check does with the rules whose outcome a member
+/// names by a key the rule's package does not declare ([`undeclared_rule_outcomes`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RuleOutcomes {
+    /// It refuses the root at the first ([`rule_outcome_undeclared`]): `standard-pack check` and
+    /// every reader of its answer.
+    Judged,
+    /// It hands them all to its caller with its answer: `standard-pack adopt`, which judges the
+    /// adopted rule's by the same comparison first, at the pointer of its decision's member, and
+    /// then refuses at the first of the rest.
+    Deferred,
 }
 
 /// [`check_standard_pack_root`], and the catalog its composition of `schedule.json` compiled
 /// (`None` for a root without the file). Workflow #464 P1 fix round 2: `standard-pack adopt`
-/// reads the adopted rule in it as the Runtime reads it.
+/// reads the adopted rule in it as the Runtime reads it. #503 SPC-1: with `outcomes`
+/// [`RuleOutcomes::Deferred`], and every rule outcome its packages do not declare.
 pub(crate) fn check_standard_pack_root_with_catalog(
     request: StandardPackCheckRequest,
-) -> LabResult<(StandardPackCheckResponse, Option<CompiledCatalog>)> {
+    outcomes: RuleOutcomes,
+) -> LabResult<(
+    StandardPackCheckResponse,
+    Option<CompiledCatalog>,
+    Vec<StandardPackUndeclaredOutcome>,
+)> {
     #[cfg(test)]
     ROOT_CHECKS.with(|count| count.set(count.get() + 1));
     let root = std::path::absolute(&request.root)
@@ -448,6 +474,8 @@ pub(crate) fn check_standard_pack_root_with_catalog(
     let mut consumption_facts = None;
     // Workflow #464 P1 fix round 2: and the catalog the composition compiled.
     let mut compiled = None;
+    // #503 SPC-1: and, deferred, the rule outcomes the packages do not declare.
+    let mut undeclared = Vec::new();
     if let Some(schedule) = bytes(STANDARD_PACK_SCHEDULE_FILE) {
         let maintenance = bytes(STANDARD_PACK_BUNDLE_FILE)
             .and_then(|bundle| serde_json::from_slice::<BundleIndex>(bundle).ok())
@@ -487,6 +515,21 @@ pub(crate) fn check_standard_pack_root_with_catalog(
             &root.join(STANDARD_PACK_SCHEDULE_FILE),
             &|directory: &str| root.join(directory),
         )?;
+        // #503 SPC-1: every outcome key a member names of a rule's outcome, held or not, is one
+        // the rule's package declares.
+        let schedule_path = root.join(STANDARD_PACK_SCHEDULE_FILE);
+        undeclared = undeclared_rule_outcomes(
+            &game,
+            &checked,
+            schedule,
+            &schedule_path,
+            &|directory: &str| root.join(directory),
+        )?;
+        if outcomes == RuleOutcomes::Judged
+            && let Some(first) = undeclared.first()
+        {
+            return Err(rule_outcome_undeclared(&game, &schedule_path, first));
+        }
     }
     // Workflow #463 V1 (register §1.378): the root check of the variables the packages declare,
     // before the goal declaration that places them. Each problem is one
@@ -560,7 +603,7 @@ pub(crate) fn check_standard_pack_root_with_catalog(
         variable_provenance,
         catalog,
     };
-    Ok((response, compiled))
+    Ok((response, compiled, undeclared))
 }
 
 /// Workflow #477 PC-1 (register §1.438; contracts/pack-catalog.md, "What the tools say"): the
@@ -1241,6 +1284,91 @@ pub(crate) fn probe_keys_marked(
         }
     }
     Ok(())
+}
+
+/// #503 SPC-1 (register §1.567; contracts/standard-pack-schedule.md, "Outcome keys a rule
+/// names"): every outcome key a member of `schedule` (the bytes of `schedule.json` at `path`,
+/// already composed by `report_schedule`) names of the outcome of one of its rules, held or not,
+/// is one the rule's package declares, by the policy crate's one comparison
+/// (`standard_pack_undeclared_outcomes`), each package's declaration read by the Runtime's
+/// metadata reader (`read_remedy_declarations`, its `outcome_keys`), once, and only for a rule
+/// whose outcome something names: every one that is not, in the comparison's order. The root
+/// check refuses at the first ([`rule_outcome_undeclared`], [`RuleOutcomes`]); so does `package
+/// bundle --schedule`. Fix round 1 (ruling 6): first, a held rule's `trigger` or `feedback_stop`
+/// that does not read as the compiler reads a predicate (`standard_pack_unread_held_predicate`),
+/// which no compiler meets and whose keys the collector cannot see, is
+/// `standard_pack_root_invalid`, `schedule_invalid` at the member, whatever `RuleOutcomes` says.
+pub(crate) fn undeclared_rule_outcomes(
+    game: &str,
+    root: &StandardPackRoot,
+    schedule: &[u8],
+    path: &Path,
+    pack_directory: &dyn Fn(&str) -> PathBuf,
+) -> LabResult<Vec<StandardPackUndeclaredOutcome>> {
+    let schedule =
+        parse_standard_pack_schedule(schedule).map_err(|issue| root_invalid(game, path, &issue))?;
+    if let Some(pointer) = standard_pack_unread_held_predicate(&schedule) {
+        return Err(root_invalid(
+            game,
+            path,
+            &StandardPackRootIssue {
+                file: STANDARD_PACK_SCHEDULE_FILE,
+                problem: StandardPackProblem::ScheduleInvalid,
+                pointer,
+            },
+        ));
+    }
+    standard_pack_undeclared_outcomes(&schedule, |package_id| {
+        let entry = root.registry.get(package_id).ok_or_else(|| {
+            LabError::package_invalid(format!("{package_id} is no package of the bundle"))
+        })?;
+        let package = pack_directory(&entry.directory);
+        PreparedContainedTask::read_remedy_declarations(
+            CHECK_LABEL,
+            &package,
+            Instant::now() + PACK_DEADLINE,
+        )
+        .map(|read| Some(read.outcome_keys.into_iter().collect()))
+        .map_err(|error| LabError::package_invalid(format!("{}: {error}", package.display())))
+    })
+}
+
+/// #503 SPC-1: `standard_pack_rule_outcome_undeclared` of `undeclared`, a member of the
+/// `schedule.json` at `path` of `game` that names an outcome key of a rule its package does not
+/// declare: its pointer, the rule, its package and the key; a usage error (exit status 2).
+pub(crate) fn rule_outcome_undeclared(
+    game: &str,
+    path: &Path,
+    undeclared: &StandardPackUndeclaredOutcome,
+) -> LabError {
+    let code = SharedCode::StandardPackRuleOutcomeUndeclared;
+    let reference = &undeclared.reference;
+    let pointer = reference.file_pointer();
+    let outcome = Outcome::new(code)
+        .game(game)
+        .path(path)
+        .json_pointer(pointer.clone())
+        .task_id(reference.task_id.as_str())
+        .package_id(undeclared.package_id.as_str())
+        .outcome_key(reference.outcome_key.as_str());
+    LabError::new(
+        LabErrorClass::UsageValidation,
+        code.as_str(),
+        format!(
+            "{}: {} {} names at {pointer} the outcome key {:?} of the rule {}, which its package \
+             {} does not declare in its entry task's scheduling_outcome: every dispatch of the \
+             rule would be refused; declare the outcome in the package or take the key out of \
+             the member",
+            path.display(),
+            reference.member.list(),
+            reference.holder_id,
+            reference.outcome_key,
+            reference.task_id,
+            undeclared.package_id
+        ),
+        &[],
+    )
+    .with_details(json!({"outcome": outcome.envelope(Detail::Full)}))
 }
 
 /// The packages of one game root, each admitted once by its path.

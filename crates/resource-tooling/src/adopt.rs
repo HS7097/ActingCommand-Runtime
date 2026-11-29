@@ -141,15 +141,18 @@
 //!   byte.
 
 use crate::codes::{AdoptCasesState, AdoptProblem, ResourceToolingCode};
-use crate::package_directory::PACK_DEADLINE;
-use crate::standard_pack_check::{check_standard_pack_root_with_catalog, root_issue_outcome};
+use crate::package_directory::{PACK_DEADLINE, package_bundle_with};
+use crate::standard_pack_check::{
+    RuleOutcomes, check_standard_pack_root_with_catalog, root_issue_outcome,
+    rule_outcome_undeclared,
+};
 use crate::standard_pack_ready::{judge_checked_readiness, with_packs_named};
 use crate::standard_pack_trial::{
     TrialNotRead, TrialSummary, cause_of, content_hash_prefix_of, trial_summary,
 };
 use crate::{
     PackReadiness, PackageBundleRequest, StandardPackCheckRequest, StandardPackCheckResponse,
-    StandardPackReadyRequest, StandardPackRootFiles, package_bundle,
+    StandardPackReadyRequest, StandardPackRootFiles,
 };
 use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::{Detail, IoOp, Outcome};
@@ -173,9 +176,11 @@ use actingcommand_pack_containment::Containment;
 use actingcommand_policy::{
     BENEFIT_FIXED_VALUE_SUBSYSTEM, BenefitGap, CATALOG_BUSINESS_SUBSYSTEM,
     CONSUMPTION_FACT_SUBSYSTEM, CompiledCatalog, FACT_REFERENCE_SUBSYSTEM, FACT_REFERENCE_TYPE,
-    FACT_UNKNOWN_PROBE_SUBSYSTEM, MAX_QUEUE_WAIT_MEMBER, POOL_FACT_REFERENCE_SUBSYSTEM, PolicyCode,
-    QUEUE_WAIT_SUBSYSTEM, SCHEDULE_RULE_LIMITED_MEMBER, is_judged_rule, is_manual_request,
-    standard_pack_schedule_takes_catalog,
+    FACT_UNKNOWN_PROBE_SUBSYSTEM, MAX_QUEUE_WAIT_MEMBER, OutcomeKeyMember, OutcomeKeyReference,
+    POOL_FACT_REFERENCE_SUBSYSTEM, PolicyCode, QUEUE_WAIT_SUBSYSTEM, SCHEDULE_RULE_LIMITED_MEMBER,
+    StandardPackUndeclaredOutcome, is_judged_rule, is_manual_request,
+    standard_pack_outcome_key_references, standard_pack_schedule_takes_catalog,
+    undeclared_outcome_keys,
 };
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -303,7 +308,6 @@ const STRATEGIC_WEIGHT_MILLI: &str = "strategic_weight_milli";
 const LOOP_BUDGET: &str = "loop_budget";
 const RULES: &str = "rules";
 const POOLS: &str = "pools";
-const ACTIVITY: &str = "activity";
 const HELD: &str = "held";
 const REQUIRES: &str = "requires";
 const SCHEMA_VERSION: &str = "schema_version";
@@ -1491,6 +1495,17 @@ fn adopt_in_stages(
         package_id: &package_id,
         compiled: check.compiled.as_ref(),
     })?;
+    // #503 SPC-1 (register §1.567): then every other rule outcome of the tree a package does not
+    // declare, as `standard-pack check` refuses it. Fix round 1: naming the repository's
+    // `schedule.json` (its pointer in the file as it would be written), as a refusal of the
+    // repository's root file names it, not the check tree's copy, which the message names.
+    if let Some(first) = check.undeclared.first() {
+        let path = repo.join(STANDARD_PACK_SCHEDULE_FILE);
+        return Err(composed(
+            rule_outcome_undeclared(&check.answer.game, &path, first),
+            &check.tree,
+        ));
+    }
     // A business rule's value: none only for a follower of a chain, which is dispatched with its
     // head whatever its own value, and so never `pending` for one.
     let follower = rule_id.as_deref().is_some_and(|rule_id| {
@@ -4901,16 +4916,6 @@ struct KeyInputs<'a> {
     compiled: Option<&'a CompiledCatalog>,
 }
 
-/// One object of `schedule.json` that reads a task's outcome (`kind` `outcome`): an outcome
-/// predicate of a rule, a pool's observation, an activity target's measure.
-struct OutcomeRead {
-    /// Its pointer in the file as it would be written.
-    pointer: String,
-    task_id: String,
-    /// The key it names; `None` when it names none as a text.
-    key: Option<String>,
-}
-
 /// Workflow #464 P1 (fix rounds 1 and 2): the Runtime refuses every dispatch of a task whose
 /// outcome the schedule reads for a key its package does not declare
 /// (`contracts/scheduling/README.md`, the outcome declaration). So, before anything is written:
@@ -4926,6 +4931,12 @@ struct OutcomeRead {
 /// gave the member it lies in (the trigger, `overrides.feedback_stop`), in `schedule.json` as it
 /// would be written otherwise. Its message names who reads (the rule, the pool or the activity
 /// profile, by its id) and its details carry the keys the package of the task read declares.
+///
+/// #503 SPC-1 (register §1.567): both are the policy crate's one comparison
+/// (`undeclared_outcome_keys`), over its one collector: the compiled schedule's references
+/// (`CompiledCatalog::outcome_key_references`) for the adopted rule's own outcome, and the file's
+/// as it would be written (`standard_pack_outcome_key_references`, its composed rules, pools and
+/// profiles, [`composed_outcome_references`]) for where a key is read and what the rule reads.
 fn outcome_keys_declared(inputs: &KeyInputs<'_>) -> LabResult<()> {
     let plan = inputs.plan;
     let (Some(rule_id), None, Some(bytes), Some(compiled)) = (
@@ -4951,22 +4962,19 @@ fn outcome_keys_declared(inputs: &KeyInputs<'_>) -> LabResult<()> {
             })
         });
     let declared = inputs.package.declared_outcome_keys();
-    let reads = outcome_reads(&document);
+    let reads = composed_outcome_references(bytes)?;
 
     // The rule's own outcome, every reader of it as the Runtime collects them.
-    let undeclared = compiled
-        .referenced_outcome_keys(&rule_id)
+    let own_references = compiled.outcome_key_references(Some(rule_id.as_str()));
+    let declared_keys = declared.iter().cloned().collect::<BTreeSet<_>>();
+    let undeclared = undeclared_outcome_keys(&own_references, &rule_id, &declared_keys)
         .into_iter()
-        .filter(|key| !declared.contains(key))
+        .map(|reference| reference.outcome_key.clone())
         .collect::<BTreeSet<_>>();
     if !undeclared.is_empty() {
-        let read = reads.iter().find(|read| {
-            read.task_id == rule_id
-                && read
-                    .key
-                    .as_ref()
-                    .is_some_and(|key| undeclared.contains(key))
-        });
+        let read = reads
+            .iter()
+            .find(|read| read.task_id == rule_id && undeclared.contains(&read.outcome_key));
         let Some(read) = read else {
             let error = refused(
                 adopt(AdoptProblem::DecisionInvalid)
@@ -4986,13 +4994,13 @@ fn outcome_keys_declared(inputs: &KeyInputs<'_>) -> LabResult<()> {
                 "declared_outcome_keys": declared
             })));
         };
-        let key_pointer = format!("{}/outcome_key", read.pointer);
+        let key_pointer = read.file_pointer();
         let message = format!(
             "{} reads at {key_pointer:?} the rule {rule_id}'s outcome on the key {:?}, which its \
              package {} does not declare (it declares {declared:?}); the Runtime refuses every \
              dispatch of {rule_id}: name one of the declared keys",
-            reader(&document, &read.pointer),
-            read.key,
+            reader(&document, &key_pointer),
+            Some(&read.outcome_key),
             inputs.package_id
         );
         return Err(key_refused(
@@ -5008,9 +5016,9 @@ fn outcome_keys_declared(inputs: &KeyInputs<'_>) -> LabResult<()> {
     let mut declared_by = BTreeMap::<String, Vec<String>>::new();
     for read in reads
         .iter()
-        .filter(|read| read.pointer.starts_with(&own_prefix) && read.task_id != rule_id)
+        .filter(|read| read.file_pointer().starts_with(&own_prefix) && read.task_id != rule_id)
     {
-        let key_pointer = format!("{}/outcome_key", read.pointer);
+        let key_pointer = read.file_pointer();
         let Some(read_package) = package_of_rule(&document, &read.task_id) else {
             let message = format!(
                 "the rule {rule_id} reads at {key_pointer:?} the outcome of the task {}, which no \
@@ -5039,7 +5047,10 @@ fn outcome_keys_declared(inputs: &KeyInputs<'_>) -> LabResult<()> {
                 keys
             }
         };
-        if read.key.as_ref().is_some_and(|key| keys.contains(key)) {
+        let keys_declared = keys.iter().cloned().collect::<BTreeSet<_>>();
+        if undeclared_outcome_keys(std::slice::from_ref(read), &read.task_id, &keys_declared)
+            .is_empty()
+        {
             continue;
         }
         let message = format!(
@@ -5047,7 +5058,9 @@ fn outcome_keys_declared(inputs: &KeyInputs<'_>) -> LabResult<()> {
              {:?}, which its package {read_package} does not declare (it declares {keys:?}); the \
              Runtime refuses every dispatch of {}, so {rule_id} would never come due by it: name \
              one of the declared keys",
-            read.task_id, read.key, read.task_id
+            read.task_id,
+            Some(&read.outcome_key),
+            read.task_id
         );
         return Err(key_refused(
             inputs,
@@ -5069,12 +5082,12 @@ fn outcome_keys_declared(inputs: &KeyInputs<'_>) -> LabResult<()> {
 fn key_refused(
     inputs: &KeyInputs<'_>,
     own_index: Option<usize>,
-    read: &OutcomeRead,
+    read: &OutcomeKeyReference,
     message: &str,
     declared: &[String],
     other: Option<(&str, &str)>,
 ) -> LabError {
-    let key_pointer = format!("{}/outcome_key", read.pointer);
+    let key_pointer = read.file_pointer();
     // Where the predicate came from: the decision's trigger or stop, else the file.
     let given = own_index.zip(inputs.decision).and_then(|(index, decided)| {
         let rest = key_pointer.strip_prefix(&format!("/{RULES}/{index}"))?;
@@ -5115,66 +5128,28 @@ fn key_refused(
     error.with_details(details)
 }
 
-/// Every object of `document` (`schedule.json` as it would be written) that reads a task's
-/// outcome, in file order, of what the Runtime compiles: the rules the composer composes (not a
-/// held package's), the pools and the activity profiles.
-fn outcome_reads(document: &Value) -> Vec<OutcomeRead> {
-    let held = document
-        .get(HELD)
-        .and_then(Value::as_array)
-        .map(|entries| {
-            entries
-                .iter()
-                .filter_map(|entry| entry.get(PACKAGE_ID).and_then(Value::as_str))
-                .collect::<BTreeSet<_>>()
+/// Every place `bytes` (`schedule.json` as it would be written) names a task's outcome key, by
+/// the policy crate's one collector (`standard_pack_outcome_key_references`), in file order, of
+/// what the Runtime compiles: the rules the composer composes (not a held package's), the pools
+/// and the activity profiles. #503 SPC-1 (register §1.567): before it, a walk of this module's
+/// own over the file's objects of the kind `outcome`.
+fn composed_outcome_references(bytes: &[u8]) -> LabResult<Vec<OutcomeKeyReference>> {
+    let schedule = parse_standard_pack_schedule(bytes).map_err(|issue| {
+        repository_invalid(
+            STANDARD_PACK_SCHEDULE_FILE,
+            format!("schedule.json as it would be written does not read: {issue}"),
+        )
+    })?;
+    Ok(standard_pack_outcome_key_references(&schedule)
+        .into_iter()
+        .filter(|reference| match reference.member {
+            OutcomeKeyMember::Trigger | OutcomeKeyMember::FeedbackStop => schedule
+                .rules
+                .get(reference.holder_index)
+                .is_some_and(|rule| !schedule.holds(&rule.package_id)),
+            OutcomeKeyMember::Observation | OutcomeKeyMember::GoalMetric => true,
         })
-        .unwrap_or_default();
-    let mut reads = Vec::new();
-    for member in [RULES, POOLS, ACTIVITY] {
-        let Some(items) = document.get(member).and_then(Value::as_array) else {
-            continue;
-        };
-        for (index, item) in items.iter().enumerate() {
-            let held_rule = member == RULES
-                && item
-                    .get(PACKAGE_ID)
-                    .and_then(Value::as_str)
-                    .is_some_and(|package_id| held.contains(package_id));
-            if !held_rule {
-                collect_outcome_reads(item, &format!("/{member}/{index}"), &mut reads);
-            }
-        }
-    }
-    reads
-}
-
-/// Each object below `value` (at `pointer`) that reads a task's outcome, by its pointer.
-fn collect_outcome_reads(value: &Value, pointer: &str, reads: &mut Vec<OutcomeRead>) {
-    match value {
-        Value::Object(members) => {
-            if members.get("kind").and_then(Value::as_str) == Some("outcome")
-                && let Some(task_id) = members.get("task_id").and_then(Value::as_str)
-            {
-                reads.push(OutcomeRead {
-                    pointer: pointer.to_owned(),
-                    task_id: task_id.to_owned(),
-                    key: members
-                        .get("outcome_key")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned),
-                });
-            }
-            for (name, member) in members {
-                collect_outcome_reads(member, &format!("{pointer}/{}", segment(name)), reads);
-            }
-        }
-        Value::Array(items) => {
-            for (index, item) in items.iter().enumerate() {
-                collect_outcome_reads(item, &format!("{pointer}/{index}"), reads);
-            }
-        }
-        _ => {}
-    }
+        .collect())
 }
 
 /// Who holds the object at `pointer` of `document`: the rule, the pool or the activity profile, by
@@ -5321,6 +5296,10 @@ struct Checked {
     /// The catalog the check's composition of `schedule.json` compiled, as the Runtime compiles
     /// it; `None` without the file.
     compiled: Option<CompiledCatalog>,
+    /// #503 SPC-1: every rule outcome of the tree's `schedule.json` a member names by a key the
+    /// rule's package does not declare, which the check hands back instead of refusing
+    /// ([`RuleOutcomes::Deferred`]): refused after the adopted rule's own keys are judged.
+    undeclared: Vec<StandardPackUndeclaredOutcome>,
     /// The check tree's marker, open and locked until the call ends.
     _marker: File,
 }
@@ -5655,26 +5634,31 @@ fn check_tree(inputs: &CheckInputs<'_>, stages: &mut Stages<'_>) -> LabResult<Ch
     };
     let notices = inputs.repo.join(STANDARD_PACK_NOTICES_DIRECTORY);
     let bundle_dir = tree.join("bundle");
-    let bundle = package_bundle(PackageBundleRequest {
-        applications: inputs.repo.join(APPLICATIONS_FILE),
-        packs_root,
-        out: bundle_dir.clone(),
-        source: None,
-        maintenance: Some(inputs.plan.check_maintenance.clone()),
-        root_files: StandardPackRootFiles {
-            pages: present(STANDARD_PACK_PAGES_FILE),
-            interrupts: present(STANDARD_PACK_INTERRUPTS_FILE),
-            navigation: present(STANDARD_PACK_NAVIGATION_FILE),
-            schedule,
-            display_layout: present(STANDARD_PACK_DISPLAY_LAYOUT_FILE),
-            loading: present(STANDARD_PACK_LOADING_FILE),
-            notices: fs::metadata(&notices)
-                .is_ok_and(|metadata| metadata.is_dir())
-                .then_some(notices),
-            goals: present(STANDARD_PACK_GOALS_FILE),
-            goal_tables: present(STANDARD_PACK_GOAL_TABLES_FILE),
+    // #503 SPC-1 fix round 1: the rule outcomes are judged by the root check of the installed
+    // tree below (deferred there too), the adopted rule's own keys first, not by the bundle step.
+    let bundle = package_bundle_with(
+        PackageBundleRequest {
+            applications: inputs.repo.join(APPLICATIONS_FILE),
+            packs_root,
+            out: bundle_dir.clone(),
+            source: None,
+            maintenance: Some(inputs.plan.check_maintenance.clone()),
+            root_files: StandardPackRootFiles {
+                pages: present(STANDARD_PACK_PAGES_FILE),
+                interrupts: present(STANDARD_PACK_INTERRUPTS_FILE),
+                navigation: present(STANDARD_PACK_NAVIGATION_FILE),
+                schedule,
+                display_layout: present(STANDARD_PACK_DISPLAY_LAYOUT_FILE),
+                loading: present(STANDARD_PACK_LOADING_FILE),
+                notices: fs::metadata(&notices)
+                    .is_ok_and(|metadata| metadata.is_dir())
+                    .then_some(notices),
+                goals: present(STANDARD_PACK_GOALS_FILE),
+                goal_tables: present(STANDARD_PACK_GOAL_TABLES_FILE),
+            },
         },
-    })
+        RuleOutcomes::Deferred,
+    )
     .map_err(|error| composed(error, &tree))?;
     stages.enter(AdoptStage::InstalledTree);
     let installed = tree.join("installed").join(&inputs.root.game);
@@ -5718,9 +5702,12 @@ fn check_tree(inputs: &CheckInputs<'_>, stages: &mut Stages<'_>) -> LabResult<Ch
         write_new(&target, bytes).map_err(|error| tree_failed(&target, &error, IoOp::Write))?;
     }
     stages.enter(AdoptStage::RootCheck);
-    let (answer, compiled) = check_standard_pack_root_with_catalog(StandardPackCheckRequest {
-        root: installed.clone(),
-    })
+    let (answer, compiled, undeclared) = check_standard_pack_root_with_catalog(
+        StandardPackCheckRequest {
+            root: installed.clone(),
+        },
+        RuleOutcomes::Deferred,
+    )
     .map_err(|error| composed(error, &tree))?;
     Ok(Checked {
         tree,
@@ -5728,6 +5715,7 @@ fn check_tree(inputs: &CheckInputs<'_>, stages: &mut Stages<'_>) -> LabResult<Ch
         answer,
         bundle_warnings: bundle.warnings,
         compiled,
+        undeclared,
         _marker: marker,
     })
 }

@@ -92,17 +92,18 @@ use actingcommand_contract::{
     STANDARD_PACK_SCHEDULE_FILE, STANDARD_PACK_TABLES_DIRECTORY, StandardPackGoalTables,
     StandardPackGoals, StandardPackRoot, StandardPackRootBytes, StandardPackRootIssue,
     judge_root_variables, parse_standard_pack_goal_tables, parse_standard_pack_goals,
-    read_standard_pack_root,
+    parse_standard_pack_schedule, read_standard_pack_root,
 };
 use actingcommand_policy::{
     BenefitProvenance, CompiledCatalog, PolicyCode, RootVariableJudgement,
     STANDARD_PACK_OPERATION_ID, STANDARD_PACKS_CATALOG_ID, StandardPackBinding,
     StandardPackCompileWarning, StandardPackComposeInput, StandardPackComposition,
     StandardPackGameFiles, StandardPackRuleIssue, VariableTable, compose_standard_pack_rules,
-    standard_pack_schedule_takes_catalog,
+    standard_pack_schedule_takes_catalog, standard_pack_undeclared_outcomes,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::convert::Infallible;
 use std::io::{self, Read as _};
 use std::time::SystemTime;
 
@@ -553,6 +554,10 @@ const GOALS_UNREADABLE_KEY: &str = "goals:unreadable";
 /// Workflow #455 RR1: the key under which a game's `goal-tables.json` that could not be read is
 /// recorded once, cleared when the file reads again.
 const GOAL_TABLES_UNREADABLE_KEY: &str = "goal-tables:unreadable";
+/// #503 SPC-1: the prefix of the key under which a rule that names an outcome key its package
+/// does not declare is recorded once (`report_once`), the rule's id after it; cleared when the
+/// game is composed without it.
+const UNDECLARED_OUTCOME_KEY: &str = "outcome-undeclared:";
 
 /// Workflow #463 V2 fix round 1: the workbench's variable table as the policy cycle holds it,
 /// shared with the workbench until its next read of a root replaces it.
@@ -724,6 +729,10 @@ struct RootDeclarations {
     /// Workflow #455 RR1: the root's `goal-tables.json` as the contract crate's reader read it,
     /// with `goals.json`, once per content ([`RootGoalTables::read`]).
     goal_tables: RootGoalTables,
+    /// #503 SPC-1 (register §1.567): the outcome keys each package the reader read declares (its
+    /// entry task's `scheduling_outcome` mappings), by package id; a package it could not read
+    /// has none here, and its rules are not judged.
+    outcome_keys: BTreeMap<String, BTreeSet<String>>,
 }
 
 /// G-R2s: one package's directory and the marks of its declaration files.
@@ -766,6 +775,7 @@ fn read_declarations(
     let mut marks = BTreeMap::new();
     let mut variables = Vec::new();
     let mut unreadable = BTreeMap::new();
+    let mut outcome_keys = BTreeMap::new();
     for package_id in root.registry.package_ids() {
         let Some(entry) = root.registry.get(package_id) else {
             declared.insert(package_id.to_owned(), None);
@@ -786,6 +796,15 @@ fn read_declarations(
                 // Fix round 3: what it provides and what its remedies list.
                 Ok(declarations) => {
                     let capabilities = declarations.declared_capabilities();
+                    // #503 SPC-1: and the outcome keys it declares.
+                    outcome_keys.insert(
+                        package_id.to_owned(),
+                        declarations
+                            .outcome_keys
+                            .iter()
+                            .cloned()
+                            .collect::<BTreeSet<_>>(),
+                    );
                     // Workflow #463 V2 fix round 1: and what it declares of variables.
                     variables.push(RootPackageVariables {
                         package_id: package_id.to_owned(),
@@ -826,6 +845,7 @@ fn read_declarations(
         goals,
         variables: judgement,
         goal_tables,
+        outcome_keys,
     }
 }
 
@@ -1690,6 +1710,22 @@ impl HostShared {
                 self.report_once(state, game, &key, outcome)?;
             }
         }
+        // #503 SPC-1 (register §1.567): a rule of a composed game, held or not, that names an
+        // outcome key its package does not declare, by the policy crate's one comparison, is
+        // recorded once per rule while it does, and again only after it has been composed
+        // without one. A warning beside the problems above: nothing is refused, the generation is
+        // activated as without it, and every dispatch of the rule stays refused.
+        if let Some(root) = &root {
+            for (game, files) in &read {
+                self.report_undeclared_outcomes(
+                    state,
+                    root,
+                    game,
+                    files,
+                    schedules.get(game).map(Vec::as_slice),
+                )?;
+            }
+        }
         if !failed_roots.is_empty() {
             // G-R2s fix round 3 (C.1): a game whose own root failed keeps the active generation's
             // rules (§3.6), so this composition of the other games is not activated. It tells
@@ -2085,6 +2121,55 @@ impl HostShared {
             })
             .collect();
         state.unread_roots = unread;
+        Ok(())
+    }
+
+    /// #503 SPC-1 (register §1.567): one `standard_pack_rule_outcome_undeclared` per rule of
+    /// `game`'s composed `schedule.json` (`schedule`, its bytes; the root `files` as this check
+    /// read it, below `root`) that names an outcome key its package does not declare, by the
+    /// policy crate's one comparison over the outcome keys `files`' declarations read: the first
+    /// such member of the rule, recorded once while the rule names one ([`Self::report_once`]),
+    /// and again only after a composition of the game in which it names none. A file the reader
+    /// refuses is the composer's (a refused file is not composed); a package whose declaration
+    /// could not be read is recorded as such above, and its rules are not judged.
+    fn report_undeclared_outcomes(
+        &self,
+        state: &mut WorkbenchState,
+        root: &Path,
+        game: &str,
+        files: &ScheduleGame,
+        schedule: Option<&[u8]>,
+    ) -> RuntimeHostResult<()> {
+        let (Some(declarations), Some(bytes)) = (&files.declarations, schedule) else {
+            return Ok(());
+        };
+        let Ok(schedule) = parse_standard_pack_schedule(bytes) else {
+            return Ok(());
+        };
+        let undeclared = standard_pack_undeclared_outcomes(&schedule, |package_id| {
+            Ok::<_, Infallible>(declarations.outcome_keys.get(package_id).cloned())
+        })
+        .unwrap_or_else(|never| match never {});
+        let path = root.join(game).join(STANDARD_PACK_SCHEDULE_FILE);
+        let mut named = BTreeSet::new();
+        for found in &undeclared {
+            let key = format!("{UNDECLARED_OUTCOME_KEY}{}", found.reference.task_id);
+            if !named.insert(key.clone()) {
+                continue;
+            }
+            let outcome = Outcome::new(SharedCode::StandardPackRuleOutcomeUndeclared)
+                .operation(HostLocation::StandardPackRead)
+                .game(game)
+                .path(&path)
+                .json_pointer(found.reference.file_pointer())
+                .task_id(found.reference.task_id.as_str())
+                .package_id(found.package_id.as_str())
+                .outcome_key(found.reference.outcome_key.as_str());
+            self.report_once(state, game, &key, outcome)?;
+        }
+        state.reported.retain(|(reported, key)| {
+            reported != game || !key.starts_with(UNDECLARED_OUTCOME_KEY) || named.contains(key)
+        });
         Ok(())
     }
 

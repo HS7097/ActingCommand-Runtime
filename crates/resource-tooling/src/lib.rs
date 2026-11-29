@@ -206,6 +206,11 @@ mod gate_477_lr1;
 #[cfg(test)]
 mod gate_463_s2b1;
 
+// #503 SPC-1 (register §1.567): standard-pack check fails on a rule, held or not, whose outcome a
+// member names by a key the rule's package does not declare.
+#[cfg(test)]
+mod gate_503_spc1;
+
 mod maa_task_graph;
 // Workflow #444 NOTICES-3: a notices directory on disk, held to the contract crate's rules.
 mod notices_directory;
