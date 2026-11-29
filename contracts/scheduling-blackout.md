@@ -405,7 +405,11 @@ Workflow #372 K2 name (below), so a due clock slot any of them holds writes no c
 
 **8a.** a remedy round holds the task (`policy_remedy_waiting`) or stopped it for a person
 (`policy_remedy_unchosen`, `policy_remedy_unavailable`, `policy_remedy_exhausted`; Workflow #411
-B15, [remedies.md](remedies.md); written ahead of slice R4);
+B15, [remedies.md](remedies.md); written ahead of slice R4); #503 PLACE-R fix round 1 (since
+0.12.107): or a value stored for one of the task's parameters names no option its package
+declares, which withholds its dispatch by its own rule (`policy_remedy_parameter_invalid`,
+[remedies.md](remedies.md) section 3.3 item 2, no wake); this code is none of the clock-slot
+gates below, so a clock slot it holds is not recorded as refused or deferred;
 
 8. availability: budgets, activity window, interval, backoff, task pause (as today);
 9. the random delay (`dispatch_random_delay_waiting`; Workflow #405 D1): on an instance whose

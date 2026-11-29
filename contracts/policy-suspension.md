@@ -477,7 +477,11 @@ status member holds them.
   hand to a package's other files (a task file, a
   template) that leaves those two files as they were, a change of `tables/`, `loading/`,
   `notices/` or the root's other files, and in configured mode (no workbench) anything but a
-  catalogue's activation. A client's run, a
+  catalogue's activation. #503 PLACE-R (since 0.12.107, register §1.569): the same check, at the
+  same change, has the rest of what the Runtime keeps in memory of the packages' files read again,
+  whether or not it activates a catalogue: the remedy table at the next evaluation
+  ([remedies.md](remedies.md) section 7.1) and the recognition maintenance packages' marks at once
+  ([resource-readings.md](resource-readings.md), "Recognition maintenance packages"). A client's run, a
   recovery, a resume and a blackout end the block but leave the counts as they are (the wait then
   runs from that end, above).
 

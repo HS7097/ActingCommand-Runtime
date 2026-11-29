@@ -3715,9 +3715,13 @@ impl PolicyHost {
     /// one (or without an active catalog).
     pub(crate) fn task_packages(&self) -> Option<BTreeMap<String, String>> {
         let active = self.active.as_ref()?;
+        // #503 PLACE-R (register §1.569): not a table whose packages' files changed since it was
+        // built; the next evaluation builds it again.
         self.remedies
             .table()
-            .filter(|table| table.catalog_hash() == active.generation.catalog_hash())
+            .filter(|table| {
+                table.catalog_hash() == active.generation.catalog_hash() && !table.files_changed()
+            })
             .map(|table| table.task_packages().clone())
     }
 
@@ -4801,7 +4805,8 @@ impl PolicyHost {
         // open or a stop is recorded; UPD-1: or while an instance waits for its client update,
         // so a store update package placed in place is known as one at the next interval.
         // Workflow #442 REM-1: and at once when the procedure manifest of this evaluation is not
-        // the one the table was built from.
+        // the one the table was built from. #503 PLACE-R (register §1.569): and at once after a
+        // check of the scheduler workbench found the packages' files changed.
         if let Some(active) = &self.active
             && self.remedies.table_due(
                 active.generation.catalog_hash(),
@@ -6335,6 +6340,13 @@ impl PolicyHost {
                 crate::remedy::build_table(&active.compiled, manifest, instances, now_unix_ms);
             self.remedies.set_table(table);
         }
+    }
+
+    /// #503 PLACE-R (register §1.569, ruling 2): the scheduler workbench's check found the files of
+    /// a game in use's packages changed, the catalogue activated or not, so the remedy table is
+    /// built again by the next evaluation (`RemedyState::note_package_files_changed`).
+    pub(crate) fn note_package_files_changed(&mut self) {
+        self.remedies.note_package_files_changed();
     }
 
     /// Workflow #411 B15 R4: whether `task_id`'s package declares a remedy, so its settled run's
