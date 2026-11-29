@@ -57037,9 +57037,11 @@ default. In the release notes' language: 放置只改了任务包内容、目录
 值照旧保留，需要它的补救轮次以 `policy_remedy_unchosen`（`parameter_invalid`）停下等人，
 提供者按自己的规则也不派，实例卡片上显示 `policy_remedy_parameter_invalid`，值改对、清掉或选项重新声明后自己恢复。
 
-### 1.570 Slice #506 S2 (0.12.107): a round of a loop reads its own numbers, and the selects of that round judge by them (board #506, an approved feature; the rulings are the coordinator's of 11-29, which adopt the design study's B2.5 with their own decisions, not the owner's words; coordinator work order `rd-1123/brief-506-s2.md`; on main `a14efd07`, v0.12.106; slices built beside it write §1.568, §1.569 and §1.571)
+### 1.570 Slice #506 S2 (0.12.108): a round of a loop reads its own numbers, and the selects of that round judge by them (board #506, an approved feature; the rulings are the coordinator's of 11-29, which adopt the design study's B2.5 with their own decisions, not the owner's words; coordinator work order `rd-1123/brief-506-s2.md`; on main `a14efd07`, v0.12.106; slices built beside it write §1.568, §1.569 and §1.571)
 
-It ships in 0.12.107. [linear-steps.md](linear-steps.md) ("A bounded loop": the declaration gate's
+It ships in 0.12.108 (it was built for 0.12.107, which went out with §1.568 and §1.569 alone
+while this slice's kernel gate had its fixture mended; every label of the slice was moved by the
+coordinator before the merge). [linear-steps.md](linear-steps.md) ("A bounded loop": the declaration gate's
 row of `reads`, the admission rows `loop_reads_first`, `loop_reads_duplicate`, `loop_reads_mark`
 and `loop_reads_agreement`, `loop_select_fact` for every select step of the body, "What a round
 reads", "Known limits of `reads`"; "Older builds"), [selection-policy.md](selection-policy.md) (what
@@ -57164,7 +57166,7 @@ failed run.
 
 **Fix round 1** (the one independent review of the slice and the coordinator's disposition of it,
 11-29: its two must-fixes, one of its "may change" findings made a must, and its words, as rulings 1
-to 8 of the fix round; still 0.12.107, still `package` 34).
+to 8 of the fix round; still 0.12.108, still `package` 34).
 - *1, `reads: null` is no `reads` to the gate, the kernel and the contract.* The declaration gate
   and the contract's table read it so; the first round's kernel did not (`TaskLoop.reads` a `Vec`
   that a `null` fails to load into, a `contained_task_program_invalid` without details). The
@@ -57250,7 +57252,18 @@ diagnostic shows a `contained_task_loop_round_read` row per judged frame before 
 compare its value with the judged frame. **Rollback** to 0.12.106 is as above; the rows already
 written stay in their runs' diagnostic streams. In the release notes' language: 带 `reads` 的循环每一轮判读完、选择之前，先在这次运行的任务诊断里写一行 `contained_task_loop_round_read`（第几轮、每个标记发布的键、读到的值和置信度或未知的原因、采帧时刻），运行后来失败这一行也留着；`reads: null` 当作没写；策略读这些键时，门写「未知算通过」或项写「未知取替代值」的，准入拒绝（`loop_reads_substitute`）。
 
-### 1.571 Slice #506 S5 (0.12.107): an integer reading can say "sold out here, which is 0", by a declared word or by a declared check (board #506, an approved feature; the rulings are the coordinator's of 11-29, which adopt the read-only design study's B5.3 and build its B5.4 because such screens were found, not the owner's words; coordinator work order `rd-1123/brief-506-s5.md`; on main `a14efd07`, v0.12.106, which holds §1.564 to §1.567, merged with main `907112d5`, which holds §1.568; other slices built beside it write up to §1.570, one of them takes `package` 34)
+**Fix round 2** (the CI round after fix round 1: seven kernel tests of the slice, past admission for
+the first time, failed by their fixture; no code, contract or ruling changed). The kernel gate's
+scripted OCR provider answered a read without the read's execution evidence, which
+`RecognitionEvaluator::evaluate_ocr_observation` refuses, so every reading of the balance, a round's
+and the run's end's alike, was `provider_failed` and the key `fact_missing`; it now answers with that
+evidence as the kernel's reading gates' providers do (`gate_390_read1`). The older rule of a select
+step's policy (`contained_task_select_policy_mismatch`: no gate that passes on unknown over a layout
+with an identity, `ocr_integer` or consensus feature) refused the priced cards' passing gate before
+`loop_reads_substitute`; the test now asks the older rule of it, and `loop_reads_substitute` of a
+passing gate over a layout of `passed` features alone, which the older rule admits, and of the term.
+
+### 1.571 Slice #506 S5 (0.12.108): an integer reading can say "sold out here, which is 0", by a declared word or by a declared check (board #506, an approved feature; the rulings are the coordinator's of 11-29, which adopt the read-only design study's B5.3 and build its B5.4 because such screens were found, not the owner's words; coordinator work order `rd-1123/brief-506-s5.md`; on main `a14efd07`, v0.12.106, which holds §1.564 to §1.567, merged with main `907112d5`, which holds §1.568; other slices built beside it write up to §1.570, one of them takes `package` 34)
 
 [ocr-fields.md](ocr-fields.md) (the paragraph of Workflow #506 S5, the dictionary's `words`),
 [resource-readings.md](resource-readings.md) ("A check that stands for the number", the
@@ -57461,7 +57474,9 @@ refusal on a layout's integer and on a value-test side name the new rules, and t
 assertions read parts the new messages keep.
 
 **Stacked with §1.570** (the coordinator, when the two slices of the release were joined; they
-were built beside each other and neither saw the other). `package` 35 follows 34: the revision
+were built beside each other and neither saw the other). Both were built for 0.12.107, which went
+out without them, and ship in 0.12.108: the coordinator moved every label of the two before the
+merge. `package` 35 follows 34: the revision
 table holds both slices' rows, and every pin of the shipped range reads [3, 35]. One known limit
 comes of the join and is written in [linear-steps.md](linear-steps.md), "What a round reads": a
 loop's round judges a mark of `reads` by its text with its dictionary's words, as the run's end

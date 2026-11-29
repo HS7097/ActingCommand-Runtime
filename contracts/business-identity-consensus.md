@@ -201,7 +201,7 @@ layout is refused (`InvalidValue`). It belongs to `package` revision 6. Bounds s
 `0 <= min <= max <= 2^53-1`; confidence is 1..=1000. The result is a real integer, not a milli
 quantity. Missing/low confidence and failed parsing produce typed Unknown. `passed` and
 `measure_milli` retain their existing meanings, including OCR confidence for `measure_milli`.
-Workflow #506 S5 (`package` revision 35, since 0.12.107): `integer` may also declare
+Workflow #506 S5 (`package` revision 35, since 0.12.108): `integer` may also declare
 `dictionary`, the number's dictionary of a reading mark's value, `words` included
 ([ocr-fields.md](ocr-fields.md), the paragraph of Workflow #506 S5), applied after the trim and
 before the parser, and `when_seen`, checks of the same card that stand for a number ("A check that
@@ -226,7 +226,7 @@ other instance.
 
 ### A check that stands for a number
 
-Workflow #506 S5 (register §1.571; `package` revision 35, since 0.12.107). A card may show that
+Workflow #506 S5 (register §1.571; `package` revision 35, since 0.12.108). A card may show that
 its number is gone without a text where the number stands: a stamp or a ribbon over its picture,
 or a grey veil over the whole card. Such a card is read by a check of the card, and the
 `ocr_integer` feature says which check stands for which number:
@@ -292,7 +292,7 @@ or a grey veil over the whole card. Such a card is read by a check of the card, 
   a card with a check that holds is a known row with that number (its confidence the check's),
   where before an unreadable number made the list's position unread and the whole list give no
   reading; a policy compares it as a number.
-- A Runtime before 0.12.107 refuses a feature's `integer` that declares `dictionary` or
+- A Runtime before 0.12.108 refuses a feature's `integer` that declares `dictionary` or
   `when_seen` at its declaration gate (the `integer` object denies unknown members:
   `resource_declaration_invalid`, `InvalidType` at the layout).
 

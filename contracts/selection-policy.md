@@ -797,7 +797,7 @@ A select step of a contained task (see [the selection graph](selection-graph.md)
   policy run whose dispatch carries spend values also holds `spend_allowance.<i>`,
   `gap_remaining.<j>` and `run_cap` under the same prefix, each read as `integer`
   ([remedies.md](remedies.md), section 4, "Spend values").
-- Workflow #506 S2 (since 0.12.107; [linear-steps.md](linear-steps.md), "A bounded loop", "What a
+- Workflow #506 S2 (since 0.12.108; [linear-steps.md](linear-steps.md), "A bounded loop", "What a
   round reads"): for a select step of the body of a linear loop that declares `reads`, the kernel
   then puts the round's readings in place of the snapshot's records of their keys: each key a mark
   of `reads` publishes is the mark's reading of the frame the round's first select decided on

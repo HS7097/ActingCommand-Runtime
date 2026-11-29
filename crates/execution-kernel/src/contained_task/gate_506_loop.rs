@@ -27,7 +27,7 @@
 // the runtime around it answers the run's fact snapshot as the host does, says whether a policy
 // dispatched the run, and keeps every end of the loop it is told.
 //
-// Workflow #506 S2 (0.12.107; register §1.570; contracts/linear-steps.md, "What a round reads"; the
+// Workflow #506 S2 (0.12.108; register §1.570; contracts/linear-steps.md, "What a round reads"; the
 // coordinator's rulings 1 to 7 in the work order of board #506), at the end of this file: a loop
 // whose select `first` names the list's balance mark in `reads` decides each round, and every
 // select of its body, by the balance read on the frame that select's layout is projected on, in
@@ -41,8 +41,9 @@ use actingcommand_contract::{
     MaintenanceUse, ReaderProblem, ResourceDeclarationReason, TaskSelectionOutcome,
 };
 use actingcommand_recognition_pack::{
-    NnProviderRequest, NnProviderResult, OcrProviderRequest, OcrProviderResult,
-    OcrProviderTextBlock, VisionProviderError, VisionProviderErrorCode,
+    NnProviderRequest, NnProviderResult, OcrExecutionProviderKind, OcrProviderObservation,
+    OcrProviderRequest, OcrProviderResult, OcrProviderTextBlock, VisionProviderError,
+    VisionProviderErrorCode,
 };
 use serde_json::{Value, json};
 use std::io::{Cursor, Write};
@@ -167,6 +168,43 @@ impl VisionProvider for Shown {
             blocks,
             confidence,
             detection: None,
+        })
+    }
+
+    // Workflow #506 S2, fix round 2: a reading mark's target is read with the evidence of the
+    // read (`RecognitionEvaluator::evaluate_ocr_observation`, which the round and the run's end
+    // both judge by, refuses an observation without it, and `judge_resource_reading` then gives
+    // `provider_failed`): the same answer as `read_text`, with the evidence of one CPU read of the
+    // request's model, as the reading gates' providers give it (`gate_390_read1`'s
+    // `ShownFractions`, `gate_384_d2s2`'s `PageNumbers`).
+    fn read_text_with_execution_evidence(
+        &self,
+        request: OcrProviderRequest<'_>,
+    ) -> Result<OcrProviderObservation, VisionProviderError> {
+        let result = self.read_text(request)?;
+        Ok(OcrProviderObservation {
+            result,
+            execution: Some(OcrProviderExecutionEvidence {
+                invocation_id: "reading-ocr".to_owned(),
+                session_id: "reading-session".to_owned(),
+                session_generation: 1,
+                requested_provider: OcrExecutionProviderKind::Cpu,
+                resolved_provider: OcrExecutionProviderKind::Cpu,
+                requested_cuda_ordinal: None,
+                requested_cuda_identity: None,
+                resolved_cuda_ordinal: None,
+                resolved_cuda_identity: None,
+                provider_implementation: "fixture-ocr".to_owned(),
+                provider_binary_sha256: "b".repeat(64),
+                runtime_version: "fixture-runtime".to_owned(),
+                model_ref: request.model_ref.to_owned(),
+                model_sha256: request.model_sha256.to_owned(),
+                cpu_ep_registered: true,
+                cpu_fallback_disabled: false,
+                fallback_forbidden: true,
+                fallback_observed: None,
+                complete: true,
+            }),
         })
     }
 
@@ -2332,23 +2370,45 @@ fn s2_fix1_with_a_step_gap_the_rounds_row_is_the_frame_it_judged() {
 
 // Ruling 3: a select of the body may not turn an unknown reading of the round into a purchase.
 // Admission refuses `pick` whose gate on the balance passes on unknown (`substitute_verdict` with
-// `passes` true, the gate `affordable`) and `pick` whose term reads the balance with a stated value
-// on unknown (`substitute_milli`, the term `balance`), each `contained_task_linear_invalid` with
+// `passes` true, the gate `funded`) and `pick` whose term reads the balance with a stated value on
+// unknown (`substitute_milli`, the term `balance`), each `contained_task_linear_invalid` with
 // `loop_reads_substitute` naming the rule; the gate that fails on unknown (`passes` false) is
-// admitted.
+// admitted. Fix round 2: the older rule of a select step's policy refuses every gate that passes on
+// unknown over a layout with an identity, an `ocr_integer` or a consensus feature, the priced cards
+// among them, before the loop's rule is reached (`contained_task_select_policy_mismatch`,
+// unchanged); the loop's rule is asked of the gate over a layout the older rule admits, the list's
+// two cards read only as open or not (`passed` alone), and of the term, which the older rule
+// refuses only over a layout that ranks an unknown identity by its readable attributes.
 #[test]
 fn s2_fix1_a_rule_that_passes_an_unknown_reading_is_refused() {
-    let with_policy = |policy: &Value| {
+    let with_policy = |task: &Value, policy: &Value| {
         PreparedContainedTask::load_with_vision_provider(
             INSTANCE,
-            &package_with(
-                &control(4),
-                &priced_task(3, Some(json!(["balance"]))),
-                policy,
-            ),
+            &package_with(&control(4), task, policy),
             Arc::new(Shown),
         )
     };
+    let on_prices = priced_task(3, Some(json!(["balance"])));
+    // Fix round 2: the same loop, `pick` choosing over the list's two cards by their open marks.
+    let mut on_marks = on_prices.clone();
+    let open_slot = |x: u32, open: &str| {
+        json!({"rect": {"x": x, "y": 0, "width": 2, "height": 1},
+               "click": {"x": x, "y": 0, "width": 2, "height": 1},
+               "targets": {"open": open}})
+    };
+    on_marks["candidate_layouts"] = json!([{
+        "id": "layout/open", "page_id": LIST_PAGE, "kind": "fixed_slots",
+        "features": [{"name": "open", "value": "passed"}],
+        "slots": [open_slot(3, "card/first_open"), open_slot(5, "card/second_open")]
+    }]);
+    on_marks["operations"][1]["select"]["layout_id"] = json!("layout/open");
+    let mut funded = priced_policy("layout/open", BALANCE_KEY);
+    funded["fields"] = json!([{"name": "open", "value_type": {"type": "boolean"}}]);
+    funded["gates"][1] = json!({"gate_id": "funded",
+                                "predicate": {"kind": "integer_at_least",
+                                              "value": {"source": "fact", "fact_key": BALANCE_KEY},
+                                              "threshold": 1},
+                                "on_unknown": {"kind": "substitute_verdict", "passes": true}});
     let gate = |passes: bool| {
         let mut policy = priced_policy("layout/prices", BALANCE_KEY);
         policy["gates"][1]["on_unknown"] = json!({"kind": "substitute_verdict", "passes": passes});
@@ -2361,25 +2421,36 @@ fn s2_fix1_a_rule_that_passes_an_unknown_reading_is_refused() {
                               "on_unknown": {"kind": "substitute_milli", "value_milli": 0}}]);
     let cases = [
         (
-            "a gate that passes on unknown",
-            gate(true),
-            "reason=loop_reads_substitute operation=pick rule=affordable",
+            "a gate that passes on unknown over the open marks",
+            &on_marks,
+            funded,
+            "reason=loop_reads_substitute operation=pick rule=funded",
         ),
         (
             "a term with a stated value on unknown",
+            &on_prices,
             term,
             "reason=loop_reads_substitute operation=pick rule=balance",
         ),
     ];
-    for (case, policy, detail) in cases {
-        let error = match with_policy(&policy) {
+    for (case, task, policy, detail) in cases {
+        let error = match with_policy(task, &policy) {
             Ok(_) => panic!("{case}: admitted"),
             Err(error) => error,
         };
         assert_eq!(error.code().as_str(), LINEAR_INVALID, "{case}: {error}");
         assert_eq!(error.detail(), Some(detail), "{case}");
     }
-    if let Err(error) = with_policy(&gate(false)) {
+    let error = match with_policy(&on_prices, &gate(true)) {
+        Ok(_) => panic!("a gate that passes on unknown over the prices: admitted"),
+        Err(error) => error,
+    };
+    assert_eq!(
+        error.code().as_str(),
+        ExecutionKernelCode::ContainedTaskSelectPolicyMismatch.as_str(),
+        "{error}"
+    );
+    if let Err(error) = with_policy(&on_prices, &gate(false)) {
         panic!("a gate that fails on unknown: refused: {error}");
     }
 }

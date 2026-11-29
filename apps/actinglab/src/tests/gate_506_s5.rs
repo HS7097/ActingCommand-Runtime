@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Workflow #506 S5 (0.12.107; register §1.571; contracts/component-interfaces.md, the `package`
+// Workflow #506 S5 (0.12.108; register §1.571; contracts/component-interfaces.md, the `package`
 // row 35; contracts/resource-verify.md, "The `package` revision"): a dictionary's `words`, a
 // layout feature's `integer.dictionary` and `when_seen` of a reading mark and of a feature's
-// `integer` are refused by every Runtime before 0.12.107 at its declaration gate, so a pack that
+// `integer` are refused by every Runtime before 0.12.108 at its declaration gate, so a pack that
 // writes any of them takes the `package` revision 35, which `standard-pack build`'s revision table
 // (`apps/actinglab/src/resource_verify/revision.rs`) counts for it, in a pack of either mode, and
 // for nothing else. The zip entries are built in memory as the table reads them; every name is

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Workflow #506 S5, fix round 1 (0.12.107; register §1.571; contracts/resource-readings.md, "A
+// Workflow #506 S5, fix round 1 (0.12.108; register §1.571; contracts/resource-readings.md, "A
 // check that stands for the number"), the host: a run whose terminal page shows the mark of a
 // reading's check writes the check's evaluation as a task diagnostic target row of the phase
 // `post_admission` (the host's `diagnostic_reading_check`) and publishes the number the check

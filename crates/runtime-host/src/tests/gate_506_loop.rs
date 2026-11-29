@@ -33,7 +33,7 @@
 // `run_cap` is that of a task not opted in to the schedule values of its dispatch, and the run
 // with it that of a task SS-6 hands its turns (`gate_477_lf1`'s).
 //
-// Workflow #506 S2 (0.12.107; register §1.570; contracts/linear-steps.md, "What a round reads"),
+// Workflow #506 S2 (0.12.108; register §1.570; contracts/linear-steps.md, "What a round reads"),
 // at the end of this file: the loop's first step is a select over one priced card of `shop`, whose
 // policy compares the card's price (its region reads "20") with the balance the mark `balance`
 // reads on `shop` (the red level of the second pixel), the loop's `reads`; the instance's record of

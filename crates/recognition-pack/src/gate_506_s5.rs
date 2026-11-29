@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Workflow #506 S5 (0.12.107; register §1.571; contracts/ocr-fields.md, the paragraph of Workflow
+// Workflow #506 S5 (0.12.108; register §1.571; contracts/ocr-fields.md, the paragraph of Workflow
 // #506 S5; contracts/business-identity-consensus.md, "A check that stands for a number"), the
 // recognition pack's half. A declared word reads its number on a layout's `ocr_integer` feature
 // and on a value-test side, and a word nobody declared stays unread; a card whose check of the

@@ -264,7 +264,7 @@ member `UnknownField`. The read text stays verbatim in evidence (`raw_text` `1O0
 value shows the substitution (`100`). `IntegerDictionary::apply` is the one implementation;
 without a dictionary the text is parsed as before.
 
-Workflow #506 S5 (register §1.571; `package` revision 35, since 0.12.107). A dictionary may
+Workflow #506 S5 (register §1.571; `package` revision 35, since 0.12.108). A dictionary may
 also declare `words`, exact texts shown where the number stands, each with the number it stands
 for; and a candidate layout's `ocr_integer` feature takes the same `dictionary` under its
 `integer` ([business-identity-consensus.md](business-identity-consensus.md), "Identity and readable
@@ -301,7 +301,7 @@ for a rule; [business-identity-consensus.md](business-identity-consensus.md), "A
 for a number"). The evidence is that of any dictionary: the read
 text stays verbatim (`raw_text` `STOCK-NIL`) and the value is the word's number. A published `0` from
 a word is an ordinary integer fact; nothing records that a word gave it but the read text. A
-Runtime before 0.12.107 refuses a dictionary that declares `words` at its declaration gate
+Runtime before 0.12.108 refuses a dictionary that declares `words` at its declaration gate
 (`UnknownField` at `…/dictionary/words`).
 
 The contract owner's pure `OcrUnsignedIntegerFormat::parse` entry is shared by execution

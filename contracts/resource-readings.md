@@ -53,7 +53,7 @@ file. The following is the member only, not a complete task:
 | `minimum_confidence_milli` | `1..=1000` | `InvalidValue` @ `…/minimum_confidence_milli` |
 | `valid_for_ms` | `1..=31_536_000_000` | `InvalidValue` @ `…/valid_for_ms` |
 | `agreement` | optional (Workflow #411 B1): `{"frames", "interval_ms", "k"?}`, `frames` `2..=5`, `interval_ms` `1..=1000`, and `k`, when present, equal to `frames`: a mark writes a fact, so every frame must read its value ("Kernel reading" below) | `InvalidValue` @ `…/agreement/frames`, `…/agreement/k`, `…/agreement/interval_ms`; `MissingField`, `InvalidType` and `UnknownField` at their member |
-| `when_seen` | optional (Workflow #506 S5, since 0.12.107): 1 to 4 entries of exactly `target_id` and `value`, the checks of the mark's page that stand for its number ("A check that stands for the number" below); only beside a `value` of type `unsigned_integer` whose `format` is not `current_capacity` or `clock_hms`; each `value` in `min..=max` | `InvalidValue` @ `…/when_seen` (count, a completion time, a format), `…/when_seen/<k>/target_id`, `…/when_seen/<k>/value`; `MissingField`, `InvalidType` and `UnknownField` at their member; a mark whose `min` exceeds its `max` is refused at `…/value/min` before any entry or word is judged (fix round 1); before any input `contained_task_resource_reading_invalid` `<id>:<reason>` naming `…/when_seen/<k>/target_id`, the reason one of `seen_target_repeated`, `seen_target_mark_target`, `seen_target_not_of_page`, `seen_target_required`, `seen_target_forbidden` (the four of fix round 1 and two of the first build) or `seen_target_no_confidence` |
+| `when_seen` | optional (Workflow #506 S5, since 0.12.108): 1 to 4 entries of exactly `target_id` and `value`, the checks of the mark's page that stand for its number ("A check that stands for the number" below); only beside a `value` of type `unsigned_integer` whose `format` is not `current_capacity` or `clock_hms`; each `value` in `min..=max` | `InvalidValue` @ `…/when_seen` (count, a completion time, a format), `…/when_seen/<k>/target_id`, `…/when_seen/<k>/value`; `MissingField`, `InvalidType` and `UnknownField` at their member; a mark whose `min` exceeds its `max` is refused at `…/value/min` before any entry or word is judged (fix round 1); before any input `contained_task_resource_reading_invalid` `<id>:<reason>` naming `…/when_seen/<k>/target_id`, the reason one of `seen_target_repeated`, `seen_target_mark_target`, `seen_target_not_of_page`, `seen_target_required`, `seen_target_forbidden` (the four of fix round 1 and two of the first build) or `seen_target_no_confidence` |
 | any other member | none | `UnknownField` @ `…/<member>` |
 
 Wrong JSON types are `InvalidType` and absent members `MissingField` at their own pointer. The
@@ -141,7 +141,7 @@ a countdown the screen shows, the time left until some work is done. Its `value`
 
 ### A check that stands for the number
 
-Workflow #506 S5 (register §1.571; `package` revision 35, since 0.12.107). After a purchase the
+Workflow #506 S5 (register §1.571; `package` revision 35, since 0.12.108). After a purchase the
 owner wants the real numbers read back, "sold out" included as an explicit 0. A screen shows that
 nothing is left in one of four ways: a word or a short phrase where the number stands, which the
 number's dictionary reads (`words`, [ocr-fields.md](ocr-fields.md), the paragraph of Workflow
@@ -198,7 +198,7 @@ by identity already reads as no row. A mark says which check stands for which nu
   phase naming it). A reading given by a check has no OCR row of the mark's target on that frame;
   one given by its text has the OCR row as before. The reading itself is an ordinary published
   integer: the same `fact.published` record, `source_detector` and confidence member as any.
-- A Runtime before 0.12.107 refuses a mark that declares `when_seen` at its declaration gate
+- A Runtime before 0.12.108 refuses a mark that declares `when_seen` at its declaration gate
   (`UnknownField` @ `/resource_readings/<i>/when_seen`).
 
 ### Version gate

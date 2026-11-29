@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Workflow #506 S5 (0.12.107; register §1.571; contracts/resource-readings.md, "A check that
+// Workflow #506 S5 (0.12.108; register §1.571; contracts/resource-readings.md, "A check that
 // stands for the number"; contracts/ocr-fields.md, the paragraph of Workflow #506 S5;
 // contracts/business-identity-consensus.md, "A check that stands for a number"), the kernel's
 // half. A reading mark's declared word reads its number and a word nobody declared stays
