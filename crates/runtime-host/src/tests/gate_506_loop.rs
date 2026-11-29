@@ -338,15 +338,15 @@ struct DirectRun {
     inputs: usize,
 }
 
+/// The pixels a fake device shows over its own frame after a number of inputs: each a pixel's
+/// index and its colour.
+type Screens = fn(usize, usize) -> Vec<(usize, [u8; 3])>;
+
 // A direct run of the loop package whose mark is on `stock_page`, read by `reader`, with
 // `resource.loop_spent` 100 before it, on a device that shows over its own frame (a red first
 // pixel, `shop`, and a green second, the mark) the pixels `screens` gives after each number of
 // inputs.
-fn direct_run(
-    stock_page: &str,
-    reader: ReadsTwenty,
-    screens: fn(usize, usize) -> Vec<(usize, [u8; 3])>,
-) -> DirectRun {
+fn direct_run(stock_page: &str, reader: ReadsTwenty, screens: Screens) -> DirectRun {
     let root = TempDir::new().expect("tempdir");
     let package = root.path().join("loop-buy.zip");
     write_package(&package, stock_page);
