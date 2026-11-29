@@ -1022,6 +1022,8 @@ a file that does not name it keeps its revision.
 | `emulator_control.restart_window_ms` | milliseconds `60000..=86400000`, the window `restart_attempts` counts in | `1800000` | yes |
 | `emulator_control.start_commit_reserve_bytes` (#503 MEM, since 0.12.102) | integer `0..=1099511627776`, the host's available commit, in bytes, an automatic emulator start requires; `0` checks nothing | `17179869184` | yes |
 | `emulator_control.start_spacing_ms` (#503 MEM, since 0.12.102) | milliseconds `0..=600000`, how long after the latest emulator Start of any kind returned an automatic start may go on, on the Runtime clock; `0` spaces nothing | `30000` | yes |
+| `emulator_control.relief_commit_bytes` (#503 MEM-R, since 0.12.105) | integer `0..=1099511627776`, the relief line, in bytes: below the lesser of it and `start_commit_reserve_bytes` for the confirm time the Runtime stops one emulator that runs nothing; `0` turns relief off | `6442450944` | yes |
+| `emulator_control.relief_confirm_ms` (#503 MEM-R, since 0.12.105) | milliseconds `0..=600000`, how long the available commit stays below the relief line at every sample before relief acts, on the Runtime clock; `0` acts at the first sample below it | `30000` | yes |
 
 A value outside its range is `config_value_invalid` (`out_of_range`, with `range_min` and
 `range_max`) at start, in `check-config` and in `ConfigureSettings`; a value that is no integer is
@@ -1053,6 +1055,26 @@ restart; no per-instance form; no cross-key rule refuses a value. The keys are `
 console's tiers (the `advanced` tier holds its eight keys): a person sets them with `actingctl
 config set`, MCP `ac_config_set` or the configuration file. A file that names neither keeps its
 revision, and the defaults file's values apply.
+
+**Relief below the start gate (#503 MEM-R, since 0.12.105; `actingd-config` revision 37;
+[emulator-control.md](emulator-control.md), "Relief below the start gate";
+[v012-register.md](v012-register.md) §1.561).** `relief_commit_bytes` and `relief_confirm_ms`:
+when the host's available commit, read at every sample of the performance monitor by the start
+gate's own read, has stayed below the line in effect (the lesser of `relief_commit_bytes` and
+`start_commit_reserve_bytes`) at every sample for `relief_confirm_ms`, the Runtime stops one
+emulator that runs nothing by the idle action's `stop_emulator`, and a second only after another
+confirm time still below the line. Relief needs the gate: with `start_commit_reserve_bytes` `0`
+relief is off whatever `relief_commit_bytes` says, and with both set the line in effect is the
+lesser of the two, so a line above the reserve acts at the reserve; without the gate an emulator
+relief stopped would be started again at once. A relief line closer to the reserve than one
+emulator's commit lets the gate's next start push the headroom below the line, so that another
+instance's idle emulator is then stopped; the defaults leave about ten gibibytes between them.
+Both keys are settable and read at every sample,
+so an instruction applies at the next sample without a restart; no per-instance form; no cross-key
+rule refuses a value (the lesser of the two is taken). The keys are `hidden` in the console's
+tiers, as the gate's: a person sets them with `actingctl config set`, MCP `ac_config_set` or the
+configuration file. A file that names neither keeps its revision, and the defaults file's values
+apply.
 
 ## The `watchdog` section (#411 A66)
 

@@ -314,6 +314,10 @@
       "type": "integer",
       "description": "The available commit, in bytes, an automatic emulator start requires (emulator_control.start_commit_reserve_bytes, #503 MEM)."
     },
+    "commit_relief_bytes": {
+      "type": "integer",
+      "description": "The relief line in effect, in bytes: the lesser of emulator_control.relief_commit_bytes and emulator_control.start_commit_reserve_bytes, below which for the confirm time the Runtime stops one emulator that runs nothing (#503 MEM-R)."
+    },
     "carried_bytes": {
       "type": "integer",
       "description": "The size of the release an offline installer carries, in bytes."
@@ -2999,6 +3003,10 @@
     "pressing_milli": {
       "type": "integer",
       "description": "What a judged candidate's net benefit is charged, in milli and floored, for the units of a pool its run takes from below the pool's line in effect: the pool's spend_line price_milli times the shortfall up to its scale times those units, over the scale squared (#455 SL3, contracts/scheduling/README.md \"A pool whose spending a line governs\", since 0.12.104)."
+    },
+    "relief_cause": {
+      "type": "vocab:relief_cause",
+      "description": "Why relief chose the instance whose emulator it stopped, on emulator_stopped_commit_short: the instance was blocked at its entry, or it was idle between its tasks (#503 MEM-R, contracts/emulator-control.md \"Relief below the start gate\", since 0.12.105)."
     }
   },
   "vocabularies": {
@@ -11224,6 +11232,22 @@
         },
         "work_outlived_window": {
           "description": "Fix round 1: lifecycle work in flight on other threads alone outlived a settling window: the window reached its bound of 75 s from its first opening, or it ended, and no policy cycle has begun since; no window opens, and new policy cycles run."
+        }
+      }
+    },
+    "relief_cause": {
+      "description": "Why relief chose the instance whose emulator it stopped, the value relief_cause of emulator_stopped_commit_short, in the order relief chooses: an instance blocked at its entry first, the longest-blocked first, then an idle one, the one whose next wake is farthest first (#503 MEM-R, contracts/emulator-control.md \"Relief below the start gate\", since 0.12.105).",
+      "review": "pending",
+      "source": {
+        "file": "crates/runtime-host/src/codes.rs",
+        "enum": "ReliefCause"
+      },
+      "tokens": {
+        "entry_blocked": {
+          "description": "A scheduled run's failure at its entry blocked the instance (instance_entry_blocked), so nothing could be dispatched to it while its emulator held its memory."
+        },
+        "idle": {
+          "description": "The instance ran nothing between its tasks: no run, no dispatch, no lease, no hold, its next wake too close for its idle action to have stopped the emulator by itself."
         }
       }
     }

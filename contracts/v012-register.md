@@ -55289,6 +55289,271 @@ read again only as a trigger, a cost term or the list's own rule brings it. In t
 language:
 目标缺口派出去的一趟把产出的池子读数用旧之后，那个目标挂起期间，被它推的任务如果自己的净收益不为正被压住，就去向识别维护包要这个池子的新读数（池子的键，`fact_stale`），走现有的读数刷新、它自己的间隔和上限；自己净收益为正、照常派出的任务什么也不要。按列表行读的池子不向读数刷新要，而是欠读这个列表的任务一趟：一趟定时运行在结束时发布了列表，运行时就在内存里记下这趟运行的任务；之后池子被别的运行用旧、又有任务在等它时，这个任务被当作已触发一次（`list_reading_owed`），它自己的冷却、次数上限、时段、暂停、失败退避都照常管它，同一段未读期间只欠一次。重启后要等它再发布一次列表才重新记上。没有要配置的东西。
 
+### 1.561 Slice #503 MEM-R (0.12.105): when the host's available commit stays below a relief line under the start gate's reserve, the Runtime stops an emulator that runs nothing, one at a time, by the idle plan's stop, and says so; both numbers are configuration keys with defaults (board #503; the rulings are the coordinator's of 11-29, from what was seen on production, not the owner's words; coordinator work order `rd-1123/brief-503-memr.md`; on main `7653e9c9`, which holds §1.545 to §1.560)
+
+[emulator-control.md](emulator-control.md) ("Configured start at daemon start", the bullet "Relief
+below the start gate") and [runtime-config.md](runtime-config.md) ("The `emulator_control`
+section") are the contract.
+
+**The problem** (the work order's, taken as given, in neutral numbers). The start gate of §1.556
+looks at the host's available commit once, when an automatic start's turn has come: a start goes on
+at or above the reserve, and after it the headroom may be the reserve less one emulator. Nothing
+looks again. On 11-29 three emulators were on, started as the gate allows; within half an hour
+another program on the host grew by eight gibibytes and the available commit fell from ten
+gibibytes to four, while two of the three emulators had run nothing for twenty minutes (each
+blocked at its entry) and held about eight gibibytes each. A person stopped one by hand. A host that
+reaches its commit limit fails allocations in every program on it, the Runtime included.
+
+**What it rests on** (read on this tree; none of the stop conditions holds).
+- *The idle plan's predicate and its stop.* The planner's own rules say whether an idle action in
+  effect may stop an instance's emulator: `stop_emulator` when the instance can be brought back
+  after it (`IdleView::missing`: its startup package and its configured emulator start), `auto`
+  when it allows that tier (`IdleView::auto_allows`). They are joined in one call,
+  `IdleView::may_stop_emulator`, on the view the idle check builds (`HostShared::idle_view`); no
+  second rule is written. The stop is the idle action's (`request_idle_action` with
+  `stop_emulator`, then `carry_out_idle_action` and `drive_idle_stop` on the claim's key), which
+  ends no entry block and drops no held recovery (only a fence, a blackout, a resume, a run that
+  succeeds and a recovery end one). An entry-blocked instance's candidates are due in its plan
+  (eligible, deferred by the whole-instance hold with no wake of their own), which is why the idle
+  check never acts on one, and why after relief's stop its wake comes at the next check.
+- *What starts a relieved emulator again.* While the instance is idle after the stop, its idle
+  stop owns it: the emulator watch does not restart it (`idle_holds_emulator_stopped`), an entry
+  block's held recovery and an unavailable instance's probe are not taken up (`probe_hold`,
+  `Owned`). Its wake is an automatic start (`queue_idle_wake`, `request_watch_autostart`), held by
+  the start gate. While that claim waits at the gate it holds the instance's key; a ladder admitted
+  then queues behind it (only a client's queue entry asks a preemption, and only a queued
+  emulator-control claim supersedes an autostart claim). No path starts it at once without the
+  gate (fix round 1, below: a ladder waiting behind that claim may, once the claim ends without
+  its Start).
+- *Locks.* Relief reads the policy's plans with `try_lock` (a busy policy leaves the choice to the
+  next sample, as the lease sweep's idle check does) and takes the planner, the scheduler, the
+  routine gate and an admission guard's `try_lock` as the idle check takes them; the stop runs on
+  the instance's worker. Nothing a run on another instance holds for long is waited for.
+- *The sample.* The performance monitor samples the host every 1 to 5 s (`performance_monitor_loop`)
+  whether or not a claim waits at the gate; actingd always configures it. Relief adds no thread and
+  no timer.
+- *The interface.* `actingd-config` 36 is §1.556's; this slice takes **37** (no open branch raises
+  it). This build declares [5, 37]; the installed console declares [5, 32] (as §1.556 found it);
+  the installer is this build's `actingctl` ([5, 37]) or the installed build's ([5, 36]). The edge
+  `installer_ui_next_common` asks that the three ranges meet: they meet in [5, 32] either way, so
+  nothing the console or the installer does changes. Both keys are `hidden` in the console's tiers,
+  and a root's file that names neither passes `installer_knows_keys` unchanged.
+
+**The rulings, as built.**
+- *1, the line and the confirm time* (`crates/runtime-config/src/emulator_control.rs`, the two
+  rows, `EmulatorStartGateConfig`'s two members and `relief_line_bytes`; the section's whole check
+  reads them through `emulator_start_gate`, so actingd's check-config does too). Relief acts when
+  the available commit, read by the gate's own function (`read_commit`), has been below the line at
+  every sample for at least the confirm time.
+- *2, relief needs the gate.* The line in effect is the lesser of the relief line and the reserve;
+  either key `0` turns relief off, and then nothing is read.
+- *3, what is stopped* (`HostShared::relief_pick`, `IdlePlanner::may_relieve`). One emulator, of an
+  instance the idle check plans for, whose emulator runs, whose idle action may stop it, and on which
+  nothing runs or is held: no lease, no queued request, no keyless work on its admission guard, no
+  pause or blackout (a recording holds its instance by a pause), no automatic start held, no
+  dispatch of the policy in flight, no fence, no action, rest or wake of its own under way, and no
+  unanswered wake that withholds the stop (the planner's `withholds_stop`, shared with its own
+  check). First an instance blocked at its entry, the longest-blocked first; then the one whose next
+  due time is farthest (none counts as farthest); by alias at last. After a stop the run of samples
+  starts again, also while the stop is under way.
+- *4, the idle plan's stop.* The planner takes `stop_emulator` on the instance (`relieve`) with the
+  wake an action would get from the plan (its next due time less the wake lead), and the action's
+  claim is queued as for an action the check decided; on its key the stop is held to a pause, a
+  queued request and a shutdown as every action is, and to the policy's runs on the instance, not to
+  the plan's gap, which is what relief overrides.
+- *5, told* (the codes below; each a `runtime.failed` record, its severity the code's category, and
+  the same report line, which actingd writes as a daemon line). The gate's wait is shown today in
+  exactly those two places (§1.556: no status, overview or explanation names it), so relief's stops
+  are shown there, under their own code.
+- *6, never stopped, and unchanged.* Below. A file that names neither key reads as the defaults.
+- *7, the sample.* Relief is judged at the performance monitor's sample, after the sample itself;
+  a failure the Runtime does not survive ends the monitor as the sample's own does, any other is
+  said in the daemon's log and the next sample goes on. A read that fails does nothing and opens no
+  episode.
+
+**What is never stopped, and why.** A run in progress, a dispatch admitted, a recording, a lease, a
+person's or the Lab's hold (an automatic guard does not cut a run or undo a person's act); an
+emulator the idle plan may not stop (it could not be brought back, or its idle action says
+otherwise); the Runtime itself and any other program (the Runtime manages its emulators only).
+
+**The hysteresis.** An emulator is stopped below the relief line (default 6 GiB) and started again
+only by an automatic start, which the start gate holds until the available commit is back at the
+reserve (default 16 GiB). A person may start or stop an emulator by hand at any time, and a start
+by hand is not held by the start gate; but (fix round 1) relief stops any emulator that runs
+nothing and that the idle plan may stop, whoever started it. To keep one on, a person pauses its
+instance (`PauseScheduling` with the instance's scope, the Lab's `pause <instance>`) or pauses
+scheduling everywhere (the Lab's `pause` with no instance).
+
+**Keys** (`actingd-config` 37; settable, read at every sample, so an instruction applies at the next
+sample without a restart; no per-instance form; console tier `hidden`):
+
+| Key | Range | Default |
+|---|---|---|
+| `emulator_control.relief_commit_bytes` | integer `0..=1099511627776`; `0` turns relief off | `6442450944` (6 GiB) |
+| `emulator_control.relief_confirm_ms` | milliseconds `0..=600000`; `0` acts at the first sample below the line | `30000` |
+
+**Codes** (`contracts/outcome-codes/runtime-host.json`; index regenerated and checked current;
+class `none`, so no trigger matches them and no decision reads them). One outcome key is added,
+`commit_relief_bytes` (the line in effect), and one vocabulary key, `relief_cause` (`entry_blocked`,
+`idle`; `ReliefCause`). No location is added (`sample_performance`). `instance_idle_action`'s
+description names relief's stop.
+
+| Code | The one situation | Refuses or warns | Exit status |
+|---|---|---|---|
+| `emulator_stopped_commit_short` | relief stopped the emulator of `alias`, which ran nothing, after the available commit (`commit_available_bytes` of `commit_limit_bytes`) stayed below the line (`commit_relief_bytes`) for the confirm time; `relief_cause` why this one; under the instance, after the stop's own records | warns | none: no request answers it |
+| `emulator_relief_unavailable` | the line was confirmed while emulators of the instances the idle check plans for are on, and none of them could be stopped (each one on runs or is held, or its idle plan may not stop it); with none on nothing is told (fix round 1); once per episode, under the system links | warns | none |
+| `emulator_relief_ended` | a sample at or above the line ended an episode that told either (`elapsed_ms`, the read, the line); once, under the system links | info | none |
+
+The catalogue's text of each says the result (what the Runtime did or could not do, and that a run
+in progress is never stopped) and the operation: the instance starts again by its wake when a task
+is due and the commit is back at the reserve; a person may start an emulator by hand at any time;
+free memory on the host or raise its commit limit; the two keys.
+
+**Interfaces.** `actingd-config` [5, 36] → [5, 37] ([component-interfaces.md](component-interfaces.md),
+row 37): the two members of `emulator_control`. `ledger` does not move: the codes travel as text in
+`runtime.failed` records, which every revision reads; `runtime-client` and `package` do not move.
+
+**Decided here.** The line in effect is read from `EmulatorStartGateConfig` beside the reserve, so
+one read of the section serves the gate and relief. Relief's stop is told when it was carried out,
+not when it was asked for; one the key's checks abandon tells nothing and the run of samples starts
+again. An instance relief may stop needs a plan (none before the first evaluated cycle of a start,
+as for the idle check's own actions) and an active or rested phase; an instance closed by
+`close_app` is not taken. A plan whose task is due wakes the instance at once after the stop, so an
+entry-blocked instance's wake waits at the gate at once. A test build judges relief only where a
+test asks (`relieve_commit_for_test`), so no test written before this slice meets it and none
+depends on the commit of the machine it runs on.
+
+**Tests** (`crates/runtime-host/src/tests/gate_503_memr.rs`, host gate map row "#503 MEM-R"; §1.556's
+commit seam with the value a test sets, the Runtime's manual clock, the scripted emulators of
+`gate_idle1p`, relief judged where a test asks with given plans, an entry block set as a run's
+failure at its entry sets one; no clock read in the gate file).
+
+| Test | What it shows |
+|---|---|
+| `memr_1_one_emulator_at_the_confirm_time_the_entry_blocked_first_a_second_only_after_another` | an entry-blocked and an idle instance at 4 GiB: nothing stopped or told at 29 999 ms; at 30 000 ms the entry-blocked one alone, told under it with its values (`entry_blocked`); the idle one only after another whole confirm time (`idle`) |
+| `memr_2_a_held_emulator_or_one_its_idle_plan_may_not_stop_is_never_stopped_unavailable_once` | a paused instance and one under `close_app`: nothing stopped, one `emulator_relief_unavailable` under no instance over two confirm times; the pause lifted, the next sample stops that instance |
+| `memr_3_the_stopped_instances_wake_waits_at_the_start_gate_until_the_reserve_the_end_told_once` | the relieved instance's wake waits at the gate (`emulator_autostart_commit_short`, `idle_action` `stop_emulator`); at 10 GiB one `emulator_relief_ended` (`elapsed_ms` 30 000) while the gate still holds at its next read; at the reserve the start goes on with `emulator_autostart_commit_ready` (fix round 1: the wake's claim is given the stopped status its read before the Start takes) |
+| `memr_4_relief_off_and_the_gate_off_change_nothing_a_file_without_the_keys_has_the_defaults` | `relief_commit_bytes` 0 and `start_commit_reserve_bytes` 0: nothing read, stopped or told at 1 GiB; a file naming neither key: nothing at exactly 6 GiB, a stop at 6 GiB less a byte after 30 s and not 1 ms sooner |
+| `memr_5_a_relief_line_above_the_reserve_acts_at_the_reserve` | a 32 GiB line: nothing at 20 GiB, a stop at 16 GiB less a byte told with the reserve as its line |
+| `memr_6_both_keys_set_by_an_instruction_take_effect_at_the_next_sample` | `ConfigureSettings` of the line to 2 GiB: nothing at 4 GiB; of the line to 8 GiB and the confirm time to 0: a stop at the next sample, told with 8 GiB |
+| `memr_7_the_planner_lets_relief_stop_only_a_free_emulator_its_idle_plan_may_stop` | the planner: yes for `stop_emulator` and `auto`; no for `close_app`, `none`, no configured start, a lease, a queued request, keyless work, a pause, a held start, a dispatch in flight, the emulator off, no plan; once taken, acting and then idle, never taken again; fix round 1: after a check that found the instance in use, no for a plan made before it and yes for one made at it; no while a wake that started the emulator is unanswered, where the check's own action takes nothing either |
+| `memr_8_relief_reads_the_commit_again_on_the_key_and_back_at_the_line_or_unread_stops_nothing` | fix round 1: the commit read once more on the stop's key, at the line (6 GiB) or failing: nothing stopped, nothing told, three reads; the instance free again, stopped after another confirm time and told with the reading on that stop's key (5 GiB, not the samples' 4 GiB) |
+| `memr_9_with_no_emulator_on_nothing_is_told_and_the_episode_ends_without_a_word` | fix round 1: the one emulator stopped by hand, the commit at 4 GiB for two confirm times: every sample read, nothing told; back at 10 GiB, no `emulator_relief_ended` |
+
+Adapted (1), the requirement moving what it pins: `tools/actinglab-architecture/tests/component_interfaces.rs`
+(`V0120`: `actingd-config` [5, 37]). No other test pins the range. No other existing test changes,
+none leaves the gate maps and no golden is re-recorded. The existing autostart, idle, entry and
+watch gates (`gate_503_mem`, `gate_369_s6c`, `gate_r3`, `gate_pause_auto`, `gate_idle1p`,
+`gate_idle1_host`, `gate_480_pg1`, `gate_emu_bind`, `gate_emu_watch`, `gate_486_asleep`,
+`gate_490_entry_a`, the autostart tests of `instance_workers`) never ask for relief, and the idle
+action each of them takes carries no relief's stop, so its path is the one before.
+
+**What is not changed.** The start gate, its codes and its reads; the network wait; the turn; the
+idle check's own decisions, wakes and records; the entry block and its recovery; the ladder and its
+rungs; the emulator watch; every explicit control; the physical memory sample and every use of it.
+No game, package or alias is named in code.
+
+**At deploy.** Nothing to configure: the two keys take their defaults from the new build's defaults
+file, and the update leaves the root's configuration file as it is. The installed console and the
+installer meet this build as before (above). The first time a person sees it: while the commit
+stays above 6 GiB, nothing; below it for 30 s, one `emulator_stopped_commit_short` under the
+instance whose emulator was stopped (in the daemon's lines and the ledger), its wake then waiting
+at the start gate with `emulator_autostart_commit_short`, and once the commit is back above the
+line one `emulator_relief_ended`. In the release notes' language:
+主机可提交内存持续低于缓解线（默认 6 GiB，且取它与启动闸 16 GiB 的较小者）满 30 秒时，运行时用空闲计划的关机关掉一台什么都没在跑的模拟器（先关入口被卡住的、卡得最久的，再关下次唤醒最远的），一次只关一台，再低于线满 30 秒才关下一台；关掉的实例照常等唤醒，唤醒是自动启动，要等内存回到 16 GiB 才放行。正在跑的任务、已放行的派发、录制、租约、人或 Lab 的暂停都不会被关；人手动开关模拟器随时可以，但人手开着、什么都没在跑、空闲计划可以关的模拟器也会被关，要它一直开着就暂停该实例。每关一台记一条 `emulator_stopped_commit_short`，一台都关不了时记一次 `emulator_relief_unavailable`，回到线以上记一次 `emulator_relief_ended`。两个新配置键 `emulator_control.relief_commit_bytes`、`emulator_control.relief_confirm_ms`，运行中可改，填 0 关掉缓解。`actingd-config` 升到 37。
+
+**Rollback.** A build before this one reads the root's configuration file as before, since the
+update writes neither key there. A file into which a person wrote either key is refused by it
+(`config_decode_failed`, at its start and in its check-config), so such a file is put back first.
+An instruction that set either key is dropped by its restore with `config_override_dropped` and the
+start goes on, naming the key among the instructions it dropped; a rollback's post-check counts that
+as a mismatch, as for §1.556's keys. It reads the three new codes in the records as text it does not
+know. Relief's memory was memory only and is gone; an emulator relief stopped is kept closed in
+`host.idle_state` as after any `stop_emulator`, so the older build wakes it as its own idle action's.
+
+**Fix round 1** (coordinator work order `rd-1123/brief-503-memr-fix1.md`, after the first CI round,
+green in every job but one test of this slice, and the independent review; the rulings are the
+coordinator's of 11-29). Labels, `actingd-config` 37 and the interfaces do not move.
+- *The red of the first round was the test's own* (ruling 1). `memr_3` waits twice for report
+  lines, and its second wait, for the started line at the reserve, ran out; the first, for the
+  gate's short line, was met. The short line is recorded by the gate (`start_gate_open`) before
+  anything of the wake's claim reads the emulator (before it only the hold's checks of
+  `autostart_hold_ends`, the scripted network read and the turn), so the wake did reach the gate
+  and was held there, as the slice's ruling 4 asks. A wake's claim is the watch's kind
+  (`request_watch_autostart`, `watch`): once the gate lets it go it reads the emulator's status
+  once more just before its Start (`watch_start_unneeded`), and the scripted emulator controller
+  answers a status read only from its script, failing one with none left. The test scripted none,
+  so the claim ended there with `emulator_autostart_failed` after the gate's
+  `emulator_autostart_commit_ready`, and no Start came. The test now gives the stopped status
+  before the wake, as the asleep gates give theirs; no code changed for it, and nothing it proves
+  is weaker. Its wait for report lines, when it runs out, names the wait and every line it saw by
+  its code and its instance.
+- *An emulator started by hand* (the review's must-fix; text only, by the coordinator's ruling:
+  relief follows the idle plan's own rule, which also stops an emulator a person started once
+  nothing is due on it). The contract and this section said that relief never undoes a person's
+  start; the code exempts no such emulator, and is kept so. Both now say that a start by hand is
+  not held by the start gate, that relief stops any emulator that runs nothing and that the idle
+  plan may stop, whoever started it, and that a person keeps one on by pausing its instance
+  (`PauseScheduling` with the instance's scope, the Lab's `pause <instance>`, which `record start`
+  also takes for a recording) or by pausing scheduling everywhere (the Lab's `pause` with no
+  instance). The player hold (`AcquirePlayerHold`, the Lab's `hold`) is reserved for #429 R-7b and
+  this build answers it `not_implemented`, so it is named as no protection. The operation of
+  `emulator_stopped_commit_short` says the same.
+- *One predicate* (ruling 3). `IdlePlanner::may_relieve` and the idle check's `decide` call one
+  function, `settled` (`crates/runtime-host/src/idle_action.rs`), for what both ask of an instance
+  before its gap: not in use (lease, queued request, keyless work), active or rested, no pause or
+  blackout, its emulator on, a plan that counts the end of every run the policy dispatched on it
+  and was made after the last check that found it in use, and whether an unanswered wake that
+  started its emulator withholds its stop. Relief adds only the idle action's own rule for the
+  stop (`may_stop_emulator`) and a held automatic start. The idle check's decisions are those of
+  before: `decide`'s callers (`check_with_due_task`, `act_on_restored`) already leave out an
+  instance in use or in another phase, the remaining conditions return nothing in the same cases
+  with no change between them, and the wake's withholding is read at the start of the same check,
+  before anything in it changes the wake, and applied (its warning made due) where it was before.
+- *Read again under the key* (ruling 4). On the claim's key of relief's stop, after the checks of
+  every idle action and before the stop, `relief_stands_on_key` reads the commit once more with
+  the gate's read against the line in effect then. At or above it, with relief off by then, or
+  when the read fails, the stop is abandoned as an action abandoned on its key (the instance
+  active again, the key released) and nothing of relief is told for it; the run of samples starts
+  again. A stop carried out is told with that second reading and that line.
+- *No emulator on* (ruling 5). With no emulator on of an instance the idle check plans for, a
+  confirmed sample chooses nothing and tells nothing (`ReliefPick::NoneOn`); so
+  `emulator_relief_unavailable` has one cause, emulators on of which none can be stopped, and an
+  episode that told nothing ends without `emulator_relief_ended`, as before.
+- *The line near the reserve* (ruling 6). One sentence beside the two keys, in
+  [emulator-control.md](emulator-control.md) and [runtime-config.md](runtime-config.md): a relief
+  line closer to the reserve than one emulator's commit lets the gate's next start push the
+  headroom below the line, so that another instance's idle emulator is then stopped; the defaults
+  leave about ten gibibytes between them.
+- *Settled by reading* (ruling 7). (a) While a wake's claim waits at the gate holding the key, the
+  instance is woken, so its idle stop no longer owns it: an entry block's held recovery that falls
+  due is admitted by the lease sweep (`take_up_entry_recoveries`, `probe_hold` free) and its
+  ladder's claim queues behind the wake's. If the wake's claim then ends without its Start (its
+  status read failing, a refused renewal, `start_emulator` turned off), the key goes to that
+  ladder, whose emulator-restart rung
+  (`recovery_emulator_restart`: a Stop of the stopped emulator, then a Start) never asks the gate,
+  so the emulator may start below the reserve. A drain or a pause ends the ladder at its holding
+  check before any rung. This is not a start at once, and holding the rung at the gate is outside
+  the slice (its ruling 8), so no code; it is a known limit below. (b) `memr_4`'s `reads == 0`
+  with relief or the gate off holds: nothing there asks the gate. The test host does not enqueue
+  the daemon start's claims (actingd does, through `RuntimeHost::enqueue_emulator_autostart`),
+  and that enqueue skips an instance whose emulator is on (its endpoint not pending); the watch is
+  off; relief stops nothing there, so no wake comes; and the gate off reads nothing at all.
+- *Tests.* `memr_3` scripts the stopped status (above); `memr_7` gains the two shared conditions
+  (a plan made before the check that found the instance in use, an unanswered wake), each held
+  for the idle check's own action too; `memr_8` and `memr_9` are new (table above), registered in
+  the same row of the host gate map. The existing idle gates, which reach `decide` only through
+  the planner's check (`gate_idle1`, `gate_idle1p`, `gate_idle1_host`, `gate_idle2_auto`,
+  `gate_idle2_auto_host`, `gate_idle3`, `gate_idle3_host`, `gate_idle_wg`, `gate_422_idle_ov`,
+  `gate_484_idle_w2`, `gate_486_asleep`, `gate_503_wake`), are unchanged; no other existing test
+  changes, none leaves the gate maps.
+- *Known limits.* A sample at which the policy is busy (its plans are read without waiting)
+  chooses nothing and tells nothing; the next sample asks again. The performance monitor's hook
+  (`relieve_commit_on_sample`) returns at once in a test build, so the path from the monitor's
+  sample to the judgement is proved by reading only. A ladder waiting behind a wake's claim at the
+  gate may start the emulator without the gate once that claim ends without its Start (ruling 7
+  (a) above).
+
 ## 2 Removals and changes of option 丙 (M-PKG §4.3, §4.4)
 
 Deleted outright, no old-version reader (M-PKG §7). The slice named deletes the field and its
