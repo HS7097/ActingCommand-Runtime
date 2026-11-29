@@ -56840,6 +56840,203 @@ and run as far as their daily budgets allow. In the release notes' language: 同
 - A configured catalogue that writes `<id>@<alias>` beside its own task `<id>` on the same instance
   matches that `@` id by its own key alone (above).
 
+### 1.569 Slice #503 PLACE-R (0.12.107): a placement that changes a package's content and not the catalogue's hash is read by the Runtime at the scheduler workbench's next check, not at its next start (board #503; the rulings are the coordinator's of 11-29, from what was seen on production, not the owner's words; coordinator work order `rd-1123/brief-503-placer.md`; on main `a14efd07`, v0.12.106; §1.568 is a slice built beside it)
+
+[remedies.md](remedies.md) (section 7.1, the table's builds), [standard-pack-schedule.md](standard-pack-schedule.md)
+("The workbench reads the declarations again", "What the Runtime keeps beside the workbench"),
+[policy-suspension.md](policy-suspension.md) ("A failure at the entry", the check that frees the
+entry pairs), [resource-readings.md](resource-readings.md) ("Recognition maintenance packages")
+and [install-cli.md](install-cli.md) ("The composition after a placement") are the contract.
+
+**What was seen** (production, 11-29, in neutral words). A package's `control.json` was changed: a
+remedy's parameter gained a fourth option and its default moved to the new one. The package was
+placed twice (the second time with one more page in it), and each placement's three read-backs
+passed; the catalogue's hash did not change, since only the package's content did. After each
+placement the Runtime's view of that remedy (what the goal page shows: the parameter's options,
+its default, the value in effect) stayed the old three options and the old default. A run started
+directly used the package's new default, as the contract says; a remedy the scheduler dispatched
+would have carried the old one. Nothing changed for five hours; then the Runtime was restarted for
+an unrelated release, with no placement in between, and the view showed the four options and the
+new default at once. The Runtime read the declaration correctly when it started; what was missing
+was reading it again after a placement that leaves the catalogue's hash as it was.
+
+**What the Runtime keeps of a game's files, and when each is read again** (ruling 1, read in
+`crates/runtime-host`; composer mode, the mode a placement serves; before this slice):
+
+| Kept in memory | Read by | Read again | A placement that changes only that file's content, the catalogue's hash unchanged |
+|---|---|---|---|
+| The composed rules: `schedule.json`, a switched root's `pack-catalog.json`, `bundle.json`'s registry and maintenance, into the active generation | the workbench's check (`refresh_standard_pack_rules`, the policy crate's `compose_standard_pack_rules`) | at the first cycle, then at most once per `standard_packs.check_interval_ms` at the start of a cycle, when a mark (length and modification time) of `schedule.json`, `bundle.json`, `goals.json`, `goal-tables.json`, a registered package's `control.json` or `resources/operations/resources.json`, or a switched root's `pack-catalog.json` changed; a new generation is activated only when the rules digest changes | read again; the same rules activate nothing, and the generation in force holds what the files give |
+| Each root's `goals.json` as read, its variables judged over the root and the variable table a dispatch reads; `goal-tables.json`, parsed once per content | `read_declarations`, `keep_root_variables` | the same check, by the same marks | read again |
+| What the workbench reads of each registered package: what it provides and whether irreversibly, its variables and cap keys, the outcome keys it declares | `read_declarations` (the kernel's `read_remedy_declarations`) | the same check, by the same marks | read again |
+| **The remedy table**: each mapping's remedy (key, need, capabilities, default), each provider's capabilities with `irreversible` and their parameters (options, default), the `store_update` tasks, each task's package id (and, in configured mode, the variables) | `remedy::build_table` (`read_remedy_declarations` of each bound package location) | at start; at the first evaluation under another catalogue; at once when the procedure manifest's digest is another; while a round is open, a stop is recorded or an instance waits for its client update, at most once per `scheduling.suspension.lift_check_min_interval_ms` | **not read again**: the catalogue, the manifest's bindings (and so its digest) are as they were, and with no round open nothing else asks |
+| **The recognition maintenance packages' marks** (each binding's package id and the fact keys its marks write) | `fact_refresh::read_bindings` (`read_reading_marks`) | at start only | **not read again** |
+| The entry pairs' and the failure pairs' state (freed, not data of the files) | `PairMarks::changed_since` | each check, by the marks of `bundle.json`, the three recognition files and each registered package's two declaration files, against those it kept at the check before | freed at that check |
+| A run's package; its root's pages, interrupts, navigation, display layout, tables and loading templates; the root's registry | each run's preparation (`load_path`, `prepare_run_interrupts`, `prepare_run_standard_pack`, `bind_run_tables`, `read_game_registry`) | every run, kept for that run only | read by the next run |
+| A package's suspension by admission; the content hashes the lift checks measure | `pack_admission`, `suspension_lift` | a due pair's evaluation, at most once per package per `lift_check_min_interval_ms`; a content hash that differs lifts it | measured |
+| The package id each scheduled run's preparation admitted at a location | `PackAdmission::learn_prepared` | each preparation | read by the next preparation |
+| Whether a task's entry holds the page an instance rests on (the chain handover) | `chain_entry_holds_page` | each cycle, kept nowhere | read |
+
+The startup packages and the configured resource packages are kept by location only; the vision
+models and the declared safe areas live outside every game root (the vision root, the state root)
+and no placement writes them. Two rows are not read again, and both are read through the same
+reader at the same one place now.
+
+**The rulings, as built.**
+- *1*: the table above.
+- *2, by the trigger the placement already gives*: the Runtime is told of a placement by the
+  workbench's check, which compares the files a placement writes (a placement replaces a
+  package's directory whole, so both of its declaration files are written anew); no request and no
+  record is added. The smallest addition is at the one point where that comparison finds a
+  change, beside the freeing of the pairs: `HostShared::reread_package_files`
+  (`crates/runtime-host/src/host/standard_pack_schedule.rs`). It marks the remedy table in effect
+  (`BuiltTable::files_changed`, `RemedyState::note_package_files_changed`), so the next
+  evaluation builds it again at the one place every build of it is made (`RemedyState::table_due`,
+  the arm after the manifest's), and every reader that asks whether a table is the one in force
+  takes it for none meanwhile (`remedy_table_kept`, which the goal page and its parts read;
+  `PolicyHost::task_packages`, which the pack schedule's view reads). It reads the recognition
+  maintenance packages' marks again with the start's own reader, each binding at its location,
+  and puts the map in place (`fact_refresh_bindings`, now a leaf lock over a shared map, read by
+  the cycle, the expected durations and a fact refresh's request). One rule, written once: after a
+  placement, what the Runtime holds of the placed game's files is what the files say. No second
+  cache and no second comparison: the files are compared by the workbench alone.
+- *3*: a run in flight keeps the parameters its dispatch carries, and the table stays in effect
+  for the settlements of the runs admitted under it until the next evaluation builds the new one;
+  that evaluation, its dispatches and the next read of the goal page see the new declarations. A
+  value a person stored for a parameter (`session.remedy.choices`, or a configuration row) is never
+  rewritten. When the new declaration no longer has the option it names, the provider resolves no
+  parameters: a round that needs it stops for a person under the existing
+  `policy_remedy_unchosen`, `remedy_problem` `parameter_invalid`, with `remedy_source` the place the
+  value is stored and the `capability`; the goal page lists the new options and default and no
+  value in effect. Fix round 1 (below): the provider is not dispatched by its own rule either
+  while the stored value does not resolve; its decision says `policy_remedy_parameter_invalid`.
+- *4*: a view that answers differently says nothing more. A declaration the new table cannot read
+  contributes nothing and is named (`actingd remedy_table unreadable code=…`), and the workbench's
+  read of the same root records it, `standard_pack_package_unreadable` with the reader's refusal as
+  its cause; a recognition package whose marks cannot be read binds no key, and each candidate that
+  needs it says so (`fact_refresh_unbound`, `package_unreadable`). No old copy is kept and no new
+  code is added.
+- *5, unchanged*: a placement that changes the catalogue's hash activates it as before, and the
+  table is built once for the new catalogue (the recognition marks are read again when a
+  package's files changed with it); a placement that changes nothing writes nothing, so no mark
+  differs and nothing is read; a start reads both as before.
+- *6*: the installer's checks, what a placement's plan compares and the packs are not touched.
+
+**The stop conditions, read.** The Runtime is told of a placement that leaves the hash unchanged
+(the workbench's check compares the very files written). The re-read races no dispatch: the table
+is built inside an evaluation under the policy lock, where every other build of it is made, and a
+dispatch is planned and carries its parameters from that one evaluation. Two kinds of data are
+kept and not read again (the table's rows above). No gate pins that such a placement changes
+nothing the Runtime holds (the workbench's gates assert what is read again; `gate_490_entry_a` and
+`gate_503_pace` free the pairs by the same comparison).
+
+**Tests** (host gate map row "#503 PLACE-R"; no clock read in the gate file; the files' modification
+times are set by the test). None was run here; each was read against its path.
+
+| Test | What it shows | Not verifiable by reading |
+|---|---|---|
+| `gate_503_placer::placer_h1_a_package_placed_without_a_new_catalogue_is_read_at_the_next_check` | the provider's package placed again, `param_p` with a fourth option and its default moved to it, the catalogue's hash unchanged and nothing activated: the next check's dispatch carries `opt_4` (source `package`) and the goal page lists four options, the default `opt_4` and the value `opt_4`. On the build before the slice the table stays the first evaluation's (same catalogue, same manifest, no round open), so the dispatch carries `opt_1`: the test fails there | that the second evaluation's dispatch is selected while the first one's intent was never admitted (as `gate_411_b15r` relies on) |
+| `…::placer_h2_a_stored_value_naming_a_removed_option_stays_and_stops_the_round_unchosen` | a stored `opt_2`, then the package without `opt_2`: the blocked result opens a round that stops `policy_remedy_unchosen` (`parameter_invalid`, `remedy_source` `target`, `capability`, `need`, the round's decision), the provider not requested; the page lists the new options and default and no value in effect | the order of the plan's checks, read in the policy crate (`requestable`, `resolve_parameters`) |
+| `…::placer_h3_a_check_that_finds_nothing_changed_keeps_the_table_built_before` | a check that finds nothing changed keeps the table built at the first evaluation, its build time included; nothing activated; `opt_1` dispatched | none beyond the fixture's |
+| `…::placer_h4_a_placement_that_changes_the_catalogue_activates_it_as_before` | the rule's priority and the package changed: a second activation, the table the new catalogue's, `opt_4` dispatched | none beyond the fixture's |
+| `…::placer_h5_the_recognition_package_marks_are_read_again_at_the_check` | the start reads the recognition package's marks; it is replaced by bytes that are no package and the provider's package placed again: a cycle between two checks reads nothing, the check binds no key at the same location | that the kernel's reader refuses the bytes (any loader error gives no marks); the package lies outside the game root, so its own files are not what the check compares here: in production the installer binds the bundle's own reader, a registered package |
+
+The existing gates of the workbench, the pairs and the goal page (`gate_442_rem1`, `gate_455_gr2s`,
+`gate_463_v2`, `gate_463_v3`, `gate_455_rr1`, `gate_490_entry_a`, `gate_503_pace`) were read: none
+reads the goal page or a remedy table between a check that finds a package changed and the
+evaluation of the same cycle, and none expects the table of before after such a check; their
+expected values stay. No existing test changes.
+
+**Fix round 1** (the independent review of #1963 and the coordinator's disposition, 11-29; work
+order `rd-1123/brief-503-placer-fix1.md`, with the coordinator's rulings on the stop that round
+reported first: a new code for ruling 1, ruling 2 withdrawn for this slice).
+
+- *1, a stored value that names no declared option withholds the provider on every path.* Before
+  this round a round that needed the provider stopped for a person, while the provider's dispatch
+  by its own rule carried no parameters and its run read the package's default: a stored choice
+  passed over without a word, by a task that may do what cannot be taken back, while the goal page
+  said no value was in effect. Now `resolve_parameters` (`crates/policy/src/remedy.rs`), the one
+  judgement of "this stored value does not resolve", says which parameter a stored value names no
+  declared option of (`ParameterProblem::unresolved`: a value outside the options, or a row of a
+  parameter the capability no longer declares, from the target record or a configuration row);
+  the round's requests read it as before (`requestable`), and the provider's own dispatch reads it
+  in `plan_run_parameters`: such a pair is put in the plan's deferrals, the place a round's hold
+  and stop already take, in effect at position 8a (the host's eligibility callback and the
+  evaluator alike), with the new code `policy_remedy_parameter_invalid` (warning, ladder class
+  none; values `task_id`, `remedy_source`, `capability`, `parameter_name`; no round's keys) and no
+  wake, unless a round already holds or stopped the pair. `policy_remedy_unchosen` is as it was.
+  The plan of each evaluation finds the pair again while the value does not resolve; the first
+  evaluation that resolves it (chosen again, cleared, or the option declared again) plans nothing,
+  so it ends by itself.
+- *What a deferral at position 8a records*: nothing. No evaluation writes a record of a deferred
+  decision: the reason is the decision's last reason, the `why` of the instance's not-running row
+  and of its candidate row (`ac_overview`, `ac_schedule`, the instance card), whose `since_unix_ms`
+  an unchanged code keeps from one evaluation to the next; it is not one of the clock-slot gates
+  (`clock_slot_refused` and `clock_slot_deferred` name the codes they trace) and not one of the
+  held set's (`task_held`), so neither writes a record for it. No signal and no other record is
+  added. While it stands the remedy table is built again at most once per
+  `scheduling.suspension.lift_check_min_interval_ms`, as while a round is open (the plan holds a
+  deferral), so a package fixed in place is seen too.
+- *2, withdrawn for this slice*: the start's judgement of the recognition maintenance packages
+  lives in the daemon's configuration code and is not moved; the first round's re-read of the kept
+  bindings' marks stays as it is (known limits below).
+- *3*: a binding whose marks could not be read is read again at every check of the workbench until
+  they read (`HostShared::reread_fact_refresh_bindings`, which now reads every binding when the
+  packages' files changed and otherwise only those without marks, the others kept as they are);
+  a read that fails again records nothing.
+- *4, words*: the reader's comment says the files are read under the workbench's state lock, as
+  the check's own reads are; the contracts say that the check runs once per
+  `standard_packs.check_interval_ms` and that the table is built again in the first evaluation
+  after it that is not deferred; the known limits below gain the gap.
+- *6*: one new code, approved; no interface revision; nothing else new.
+
+**Known limits.**
+- Between a placement's answer and the first evaluation after the workbench's next check that is
+  not deferred, the scheduler still plans with the declaration of before: a remedy whose default
+  was changed can still be dispatched with the old default in that gap.
+- The re-read reads again the marks of the packages the start kept, and only those. It does not
+  apply the start's judgement of a binding whose marks write a key the configuration's
+  `policy.facts` also declares (`policy_fact_authority`), and it does not rewrite the start's
+  `recognition_packages` row of `config.subsystems`: a package that gains such a key by a
+  placement binds it until the next start, which runs without the binding and notes it as before;
+  a binding the start ran without is not taken up again before the next start.
+- The new code is no clock-slot gate: a clock slot of a withheld provider is not recorded as
+  refused or deferred (the table of those gates names codes one by one; no code is added to it).
+- The other problems of a stored source (an unreadable target record or configuration list, two
+  values of one parameter in one source) are not this code's: the provider's own dispatch still
+  carries no parameters for them, as before; a round that needs it stops as before.
+
+**Fix round 1 tests** (the same gate map row; none was run here).
+
+| Test | What it shows | Not verifiable by reading |
+|---|---|---|
+| `gate_503_placer::placer_h6_a_stored_choice_naming_a_removed_option_withholds_the_providers_own_dispatch` | the provider's rule due at every evaluation; a person's `opt_2` carried (source `target`); the package placed without `opt_2`: from the next check on it is not dispatched, its decision and the card's not-running row carry `policy_remedy_parameter_invalid` with exactly its four values, the row's start the same over two evaluations; `opt_3` chosen: dispatched with it | that the published record reaches the evaluation's facts (as `placer_h2` relies on); that the card's not-running row is the provider's (its only candidate) |
+| `…::placer_h7_a_configuration_row_naming_a_removed_option_withholds_the_providers_own_dispatch` | the same with the section's `scheduling.remedy.choices` row in the configuration's file layer (source `configuration`); the option declared again by another placement: dispatched with the configured value | that a file layer of one key leaves every other key at its shipped default |
+| `…::placer_h8_a_binding_that_could_not_be_read_is_read_again_at_the_next_check` | a recognition package unreadable at the check that finds the provider's package changed binds no key; written whole again, it is bound at the next check (which finds nothing else changed), not at a cycle between them | that the kernel's reader refuses the bytes, as in `placer_h5` |
+
+Existing tests read for the round: `gate_411_b15e` (its stop with a configuration row `opt_9`
+asserts the round's deferral and signals, not the provider's pair, which now carries the new
+deferral and no signal), `gate_411_b15h`, `gate_411_b15r`, `gate_442_rem1` and `placer_h2` (the
+provider is never due by itself there). None changes.
+
+**At deploy.** Nothing to configure. A person who places a package that changes its declaration
+and not the catalogue sees the new declaration in the goal page and in the dispatches after the
+workbench's next check, which runs once per `standard_packs.check_interval_ms` (default 60 000),
+from the first evaluation after it that is not deferred, without a restart; a goal page read
+between that check and that evaluation answers `not_checked_yet`, as after an activation. The
+placement's answer can come before that check (its composition row passes at its first read when
+the composition is unchanged). A stored value that names an option the package no longer declares
+stops the provider's rounds for a person and withholds the provider's own dispatch
+(`policy_remedy_parameter_invalid` on the instance's card) until the value is set again, cleared,
+or the option declared again.
+
+**Rollback.** Nothing is stored. An earlier build reads a changed package's declaration at its next
+start, as before, and dispatches a provider whose stored value no longer resolves with the package's
+default. In the release notes' language: 放置只改了任务包内容、目录哈希没变时，Runtime
+在调度工作台的下一次检查（每 `standard_packs.check_interval_ms` 一次）之后、第一次没被推迟的评估里就重建补救表
+（参数的选项、默认值），识别维护包的标记在那次检查当场重读，读不出的以后每次检查再读，不用再等重启；存着的参数值若点名了新声明里没有的选项，
+值照旧保留，需要它的补救轮次以 `policy_remedy_unchosen`（`parameter_invalid`）停下等人，
+提供者按自己的规则也不派，实例卡片上显示 `policy_remedy_parameter_invalid`，值改对、清掉或选项重新声明后自己恢复。
+
 ## 2 Removals and changes of option 丙 (M-PKG §4.3, §4.4)
 
 Deleted outright, no old-version reader (M-PKG §7). The slice named deletes the field and its

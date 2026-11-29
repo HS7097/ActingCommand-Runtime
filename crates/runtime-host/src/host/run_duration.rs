@@ -200,6 +200,8 @@ impl HostShared {
         }
         let procedure_packages = self.procedure_packages()?;
         let refresh_declared_ms = self.fact_refresh_settings()?.expected_duration_ms;
+        // #503 PLACE-R (register §1.569): the recognition maintenance packages as last read.
+        let refresh_bindings = self.fact_refresh_bindings(RunDurationLocation::Project)?;
         let mut expected = Vec::new();
         for (instance, settings, durations) in sampled {
             for task in &catalog.compiled().catalog().tasks.tasks {
@@ -223,8 +225,7 @@ impl HostShared {
                 expected.push((task.id.clone(), instance.instance_id.clone(), runtime));
             }
             // The fact refresh reads with the instance's bound recognition maintenance package.
-            if let Some((package_id, _)) = self
-                .fact_refresh_bindings
+            if let Some((package_id, _)) = refresh_bindings
                 .get(&instance.instance_id)
                 .and_then(|binding| binding.marks.as_ref())
             {
