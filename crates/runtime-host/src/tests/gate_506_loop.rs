@@ -27,8 +27,14 @@
 // lesser of it and `at_most` (`run_cap`), and neither reports `requested`. That run is the policy
 // instance's (game `fixture-game-a`, server `fixture-server-a`, as `gate_411_b8` runs its), its
 // package the loop without the mark and the adjustment.
+//
+// Fix round 2 (the coordinator's ruling on the first build of that gate): the dispatch's values are
+// the ones its evaluation records, as admission takes no other reason chain; the run without
+// `run_cap` is that of a task not opted in to the schedule values of its dispatch, and the run
+// with it that of a task SS-6 hands its turns (`gate_477_lf1`'s).
 
 use super::*;
+use actingcommand_contract::FactScalar;
 use actingcommand_policy::{PolicyCode, PolicyEvaluation};
 use serde_json::json;
 
@@ -500,10 +506,17 @@ const POLICY_TASK: &str = "t_loop";
 const POLICY_PROCEDURE: &str = "procedure.loop";
 const REACHED: &str =
     actingcommand_execution_kernel::ExecutionKernelCode::ContainedTaskLoopRoundsReached.as_str();
+// Fix round 2: the pool the capped task consumes, the list it is read from, when that list is read
+// (ten seconds before the fixture's time) and how long it stays fresh, as in `gate_477_lf1`.
+const LISTED: &str = "pool.listed";
+const LIST_KEY: &str = "inventory.list.example_kind_a";
+const READ_AT: u64 = POLICY_NOW_UNIX_MS - 10_000;
+const FRESH_MS: u64 = 60_000;
 
 // The loop package of the policy instance's game and server: `buy`, `close` and `leave` as above,
-// the loop from `buy` to `close`, at most three rounds of a second, while the mark is present; no
-// mark, no adjustment, no scheduling outcome.
+// the loop from `buy` to `close`, at most four rounds of a second (fix round 2: more than the
+// capped task's three turns), while the mark is present; no mark, no adjustment, no scheduling
+// outcome.
 fn policy_package() -> Vec<u8> {
     let space = json!({"width": 2, "height": 1});
     let control = json!({
@@ -534,7 +547,7 @@ fn policy_package() -> Vec<u8> {
         "entry_page": "shop",
         "target_page": "done",
         "max_steps": 3,
-        "loop": {"first": "buy", "last": "close", "rounds": {"at_most": 3}, "round_ms": 1_000,
+        "loop": {"first": "buy", "last": "close", "rounds": {"at_most": 4}, "round_ms": 1_000,
                  "continue": {"present": "mark/can_buy"}},
         "operations": [
             tap("buy", "shop", "reward"),
@@ -593,9 +606,17 @@ fn policy_package() -> Vec<u8> {
 }
 
 // The fixture catalog declared as `actingcommand.scheduling.v2` (each timeline event with its
-// explicit unbounded validity), its one task `t_loop` on an hourly clock, opted in to the schedule
-// values of its dispatch (`gate_411_b8`'s catalog).
-fn policy_catalog() -> CatalogSources {
+// explicit unbounded validity), its one task `t_loop`.
+//
+// Fix round 2: #506 S3 (register §1.565) tells a dispatch of a task opted in to the schedule values
+// of its dispatch `spend_bounded`, false where nothing bounds what it spends, and a loop run told
+// so makes the rounds its loop asks for (`unbounded`): the task of before, `gate_411_b8`'s opted in,
+// was such a task. Without `capped` the task is the one `gate_506_s3` runs without the opt-in (an
+// hourly clock, producing one unit of its pool), whose dispatch carries no schedule value. With
+// `capped` it is `gate_477_lf1`'s: due while `pool.listed` holds at least 1000, consuming 400 of it
+// a run and reserving 200, producing nothing, the catalog's pools that pool alone and its profiles
+// without goals; read at 1400, SS-6 hands its dispatch `run_cap` ⌊(1400 − 200) ÷ 400⌋ = 3.
+fn policy_catalog(capped: bool) -> CatalogSources {
     let mut sources = policy_sources(1);
     for source in [
         &mut sources.tasks,
@@ -614,6 +635,19 @@ fn policy_catalog() -> CatalogSources {
                 event["validity"] = json!({"from_unix_ms": 0, "until_unix_ms": null});
             }
         }
+        if capped {
+            if document.get("pools").is_some() {
+                document["pools"] = json!([listed_pool()]);
+            }
+            if let Some(profiles) = document
+                .get_mut("profiles")
+                .and_then(serde_json::Value::as_array_mut)
+            {
+                for profile in profiles {
+                    profile["goals"] = json!([]);
+                }
+            }
+        }
         source.bytes = serde_json::to_vec_pretty(&document).expect("V2 fixture bytes");
     }
     let mut tasks: serde_json::Value =
@@ -621,28 +655,95 @@ fn policy_catalog() -> CatalogSources {
     let mut task = tasks["tasks"][0].clone();
     task["id"] = json!(POLICY_TASK);
     task["procedure_ref"] = json!(POLICY_PROCEDURE);
-    task["trigger"] = json!({
-        "kind": "clock",
-        "schedule": {"kind": "interval", "clock_source": {"kind": "local"},
-                     "every_ms": 3_600_000, "anchor_ms": 0}
-    });
-    task["dispatch_parameters"] = json!(true);
+    if capped {
+        task["trigger"] = json!({
+            "kind": "resource_projection",
+            "pool_id": LISTED,
+            "comparison": "greater_than_or_equal",
+            "value": 1_000
+        });
+        task["consumes"] = json!([{
+            "pool_id": LISTED,
+            "direction": "consume",
+            "amount": 400,
+            "observation_source": "scan_verified",
+            "confidence_milli": 1000
+        }]);
+        task["produces"] = json!([]);
+        task["reserves"] = json!([{"pool_id": LISTED, "at_least": 200}]);
+    } else {
+        task["trigger"] = json!({
+            "kind": "clock",
+            "schedule": {"kind": "interval", "clock_source": {"kind": "local"},
+                         "every_ms": 3_600_000, "anchor_ms": 0}
+        });
+    }
     tasks["tasks"] = json!([task]);
     sources.tasks.bytes = serde_json::to_vec_pretty(&tasks).expect("fixture task bytes");
     sources
 }
 
+// Fix round 2: `pool.listed`, the policy instance's, read from rows `item_a` × 200 and `item_b` ×
+// 400 of its list, valued (`gate_477_lf1`'s pool).
+fn listed_pool() -> serde_json::Value {
+    json!({
+        "id": LISTED,
+        "scope": {"kind": "instance", "instance_id": POLICY_INSTANCE_ALIAS},
+        "capacity": 10_000,
+        "projection": {"kind": "none"},
+        "observation": {
+            "kind": "list_rows",
+            "fact_key": LIST_KEY,
+            "key_column": "id",
+            "value_column": "count",
+            "rows": [{"key": "item_a", "factor": 200}, {"key": "item_b", "factor": 400}]
+        },
+        "value_source": {"kind": "ledger_fact", "minimum_confidence_milli": 500},
+        "group_delay": {"minimum_delay_ms": 60000, "maximum_delay_ms": 300000},
+        "valuation": {
+            "name": "Fixture",
+            "unit": "unit",
+            "scale": 1,
+            "base_weight_milli": 1000,
+            "gap": {"rule": "shortfall_linear", "weight_milli": 100}
+        }
+    })
+}
+
+// Fix round 2: the list of `pool.listed`, `item_a` 3 and `item_b` 2 (so the pool reads 1400), read
+// at `READ_AT` and fresh for `FRESH_MS` (`gate_477_lf1`'s reading).
+fn listed_read() -> FactRecord {
+    let row = |key: &str, count: i64| {
+        BTreeMap::from([
+            ("id".to_owned(), FactScalar::String(key.to_owned())),
+            ("count".to_owned(), FactScalar::Integer(count)),
+        ])
+    };
+    let mut record = stored_fact(
+        FactScope::Instance {
+            instance_id: POLICY_INSTANCE_ALIAS.to_owned(),
+        },
+        LIST_KEY,
+        ContractFactValue::RecordList(vec![row("item_a", 3), row("item_b", 2)]),
+        "snapshot:loop-list",
+        Vec::new(),
+    );
+    record.observed_at_unix_ms = READ_AT;
+    record.expires_at_unix_ms = Some(READ_AT + FRESH_MS);
+    record
+}
+
 // A policy run of the loop package, as `gate_411_b8` runs one: a host on the policy instance with
-// the package bound to the task's procedure and the catalog active, evaluated at the fixture's
-// time; the dispatch of `t_loop` admitted as the scheduler admits it (capacity sampled, its approval
-// recorded), its `policy_dispatch_parameters` handed `run_cap` where one is given, and run by the
-// host's own function for a scheduled contained task. The device shows `shop` (its own frame), then
-// `reward` after each odd number of inputs, and `done` once `rounds` rounds and `leave` are tapped.
-// The run's receipt state, its rows of the phase `loop` and the device's inputs.
-fn policy_run(
-    run_cap: Option<i64>,
-    rounds: usize,
-) -> (RuntimeReceiptState, Vec<serde_json::Value>, usize) {
+// the package bound to the task's procedure and the catalog of `policy_catalog(capped)` active,
+// evaluated at the fixture's time; the dispatch of `t_loop` admitted as the scheduler admits it
+// (capacity sampled, its approval recorded) with the reason chain its evaluation recorded, and run
+// by the host's own function for a scheduled contained task. Fix round 2: with `capped`, evaluated
+// as `gate_477_lf1` evaluates (no pool snapshot, once before the pool's list is read and once after
+// it), and its dispatch carries `run_cap` 3; without, it carries neither `run_cap` nor
+// `spend_bounded`. The device shows `shop` (its own frame), then `reward` after each odd number of
+// inputs, and `done` once `rounds` rounds and `leave` are tapped. The run's receipt state, its rows
+// of the phase `loop` and the device's inputs.
+fn policy_run(capped: bool, rounds: usize) -> (RuntimeReceiptState, Vec<serde_json::Value>, usize) {
     let root = TempDir::new().expect("tempdir");
     let package = root.path().join("loop-policy.zip");
     fs::write(&package, policy_package()).expect("write the package");
@@ -677,21 +778,35 @@ fn policy_run(
         ),
     )
     .expect("runtime host");
-    host.activate_policy_catalog(&policy_catalog())
+    host.activate_policy_catalog(&policy_catalog(capped))
         .expect("activate the catalog");
     let mut facts = policy_facts();
     facts.outcomes.clear();
+    let mut resources = policy_resources();
+    let time = EvaluationTime {
+        unix_ms: POLICY_NOW_UNIX_MS,
+        monotonic_ms: POLICY_NOW_UNIX_MS,
+    };
+    let trigger = if capped {
+        PolicyTrigger::Recovery
+    } else {
+        PolicyTrigger::FactsChanged
+    };
+    if capped {
+        resources.pools.clear();
+        host.capacity_sampler_for_test().expect("capacity owner")()
+            .expect("capacity sample before the list is read");
+        host.evaluate_policy_cycle_with_test_inputs(&facts, &resources, time, 7, trigger)
+            .expect("evaluate the policy before the list is read")
+            .evaluation
+            .expect("a full evaluation before the list is read");
+        host.publish_list_reading_for_test(listed_read())
+            .expect("the pool's list");
+        host.capacity_sampler_for_test().expect("capacity owner")()
+            .expect("capacity sample after the list is read");
+    }
     let evaluation: PolicyEvaluation = host
-        .evaluate_policy_cycle_with_test_inputs(
-            &facts,
-            &policy_resources(),
-            EvaluationTime {
-                unix_ms: POLICY_NOW_UNIX_MS,
-                monotonic_ms: POLICY_NOW_UNIX_MS,
-            },
-            7,
-            PolicyTrigger::FactsChanged,
-        )
+        .evaluate_policy_cycle_with_test_inputs(&facts, &resources, time, 7, trigger)
         .expect("evaluate the policy")
         .evaluation
         .expect("a full evaluation");
@@ -701,23 +816,34 @@ fn policy_run(
         .find(|intent| intent.task_id == POLICY_TASK && intent.instance_id == POLICY_INSTANCE_ALIAS)
         .unwrap_or_else(|| panic!("a dispatch of {POLICY_TASK}: {evaluation:#?}"))
         .clone();
-    let mut chain = evaluation
+    let chain = evaluation
         .reason_chains
         .iter()
         .find(|chain| chain.id == intent.reason_chain_id)
         .expect("the intent's reason chain")
         .clone();
-    let parameters = chain
+    // Fix round 2: what the dispatch carries is what its evaluation recorded; admission refuses a
+    // reason chain other than that one.
+    let told = chain
         .reasons
-        .iter_mut()
+        .iter()
         .find(|reason| reason.outcome.is(PolicyCode::PolicyDispatchParameters))
-        .expect("the dispatch's parameters");
-    assert!(
-        parameters.outcome.value("run_cap").is_none(),
-        "the fixture's task consumes nothing, so its evaluation hands no run_cap"
-    );
-    if let Some(run_cap) = run_cap {
-        parameters.outcome = parameters.outcome.clone().run_cap(run_cap);
+        .map(|reason| &reason.outcome);
+    let told_run_cap = told.and_then(|outcome| outcome.value("run_cap"));
+    if capped {
+        assert_eq!(
+            told_run_cap,
+            Some(&json!(3)),
+            "SS-6 hands the capped task three turns: {chain:?}"
+        );
+    } else {
+        assert!(
+            told_run_cap.is_none()
+                && told
+                    .and_then(|outcome| outcome.value("spend_bounded"))
+                    .is_none(),
+            "a task not opted in is told neither run_cap nor spend_bounded: {chain:?}"
+        );
     }
     host.capacity_sampler_for_test().expect("capacity owner")()
         .expect("capacity sample at the admission time");
@@ -752,15 +878,18 @@ fn policy_run(
 
 // Fix round 1 (the coordinator's ruling 2: that a policy dispatch is told apart from a direct run
 // rested on one line of the host, unproven): through the host's own path of a scheduled contained
-// task, a dispatch whose parameters carry no `run_cap` makes one round of the three its loop asks
-// for, the mark showing all along: the loop ends `contained_task_loop_rounds_reached` (one of one,
-// `one_run`) and `leave` runs, three taps. Handed `run_cap` 2, it makes two (two of two, `run_cap`),
-// five taps. Neither row reports `requested`, which a direct run's would.
+// task, a dispatch that carries no `run_cap` makes one round of the four its loop asks for, the
+// mark showing all along: the loop ends `contained_task_loop_rounds_reached` (one of one,
+// `one_run`) and `leave` runs, three taps. Fix round 2: that dispatch is one of a task not opted in
+// to its schedule values, which carries no `spend_bounded` either; and the dispatch that carries
+// `run_cap` is one its evaluation hands three turns (`gate_477_lf1`'s task), so it makes three of
+// the four (three of three, `run_cap`), seven taps. Neither row reports `requested`, which a direct
+// run's would.
 #[test]
 fn loop_h_a_policy_dispatch_makes_one_round_without_run_cap_and_the_lesser_with_it() {
-    for (run_cap, rounds, source) in [(None, 1, "one_run"), (Some(2_i64), 2, "run_cap")] {
-        let case = format!("run_cap {run_cap:?}");
-        let (receipt_state, rows, inputs) = policy_run(run_cap, rounds);
+    for (capped, rounds, source) in [(false, 1, "one_run"), (true, 3, "run_cap")] {
+        let case = if capped { "run_cap 3" } else { "no run_cap" };
+        let (receipt_state, rows, inputs) = policy_run(capped, rounds);
 
         assert_eq!(receipt_state, RuntimeReceiptState::Completed, "{case}");
         assert_eq!(inputs, 2 * rounds + 1, "{case}");

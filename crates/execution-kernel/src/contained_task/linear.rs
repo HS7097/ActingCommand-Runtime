@@ -1385,7 +1385,7 @@ impl TaskProgram {
                 &steps,
                 &runs,
                 control.task_timeout().milliseconds,
-                &invalid,
+                invalid,
             )?),
         };
         // Workflow #463 K2: the endings are added once the scheduling outcome is checked below, so
