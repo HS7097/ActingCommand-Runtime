@@ -202,6 +202,11 @@ pub(super) struct TaskOptional {
 /// page.
 pub(super) const PRESSES_MEMBER: &str = "presses";
 
+/// Workflow #506 S4, fix round 1 (`contracts/linear-steps.md`, "The maximum"): the incompatibility
+/// word of a package whose step plan holds a press of a dialog's maximum, as `linear_loop` is the
+/// word of one with a loop.
+pub(super) const PRESSES_MAXIMUM: &str = "presses_maximum";
+
 /// Workflow #477 LR-1 (`contracts/linear-steps.md`, "Pressing on one page"): how often a press
 /// step that stays on its page presses, as the package writes it: a whole number, or the value of a
 /// fact key a page graph's fact cap takes less `minus`. The declaration gate holds its form and its

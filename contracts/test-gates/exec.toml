@@ -4760,6 +4760,7 @@ tests = [
     "actingcommand-execution-kernel::lib::contained_task::gate_506_loop::s4_inside_a_loop_the_maximum_is_pressed_in_its_round_and_the_loop_ends_by_its_condition",
     "actingcommand-execution-kernel::lib::contained_task::gate_506_loop::s4_inside_a_loop_a_maximum_press_is_refused_before_any_capture_alike",
     "actingcommand-execution-kernel::lib::contained_task::gate_506_loop::s4_maximum_false_and_the_member_beside_another_form_are_refused_at_validation",
+    "actingcommand-execution-kernel::lib::contained_task::gate_506_loop::s4_fix1_a_package_with_a_maximum_press_is_no_layer_or_startup_package",
     "actingcommand-actinglab::bin:actinglab::tests::gate_506_s4::s4_a_maximum_press_in_a_linear_steps_pack_needs_revision_36_and_nothing_else_does",
 ]
 incident = ["#506 S4"]

@@ -1282,6 +1282,14 @@ which does not change). No effect is intended, so no record calls one indetermin
 `contained_task_designated_effect_cap_unresolved`, naming the step that presses the maximum. A
 package without such a step asks nothing and reads nothing.
 
+**Not a layer, not a run the host starts** (fix round 1). The refusal above asks the run's own
+package. A package that presses the maximum is therefore no prerequisite, return-home or entry
+recovery package and no startup package or ladder rung (the incompatibility word `presses_maximum`,
+as `linear_loop` is a loop's): a layer and a run the host starts itself spend nothing, and neither
+is a policy dispatch that could be told that nothing bounds its spending. A recognition package
+that holds one is not refused at its binding: its fact refresh runs are judged by the table above,
+as the run of any package is.
+
 **Why a refusal.** A package that would spend through a bound must not look as if it ran: ending it
 quietly, or pressing one unit instead, would report a purchase the package was not written to make
 and hide that its rule can never do what it is for. The refusal is a failure of the run, rerun only

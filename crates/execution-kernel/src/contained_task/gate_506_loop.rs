@@ -2868,3 +2868,43 @@ fn s4_maximum_false_and_the_member_beside_another_form_are_refused_at_validation
         admitted(case, &maximum_task(presses, None));
     }
 }
+
+// Fix round 1: a package that presses a dialog's maximum is no prerequisite, return-home, entry
+// recovery or startup package (`presses_maximum`), as a package with a loop is none: a layer and a
+// run the host starts itself spend nothing, and neither is a policy dispatch that could be told
+// that nothing bounds its spending. The same path with a counted press is each.
+#[test]
+fn s4_fix1_a_package_with_a_maximum_press_is_no_layer_or_startup_package() {
+    let with = admitted(
+        "with a maximum press",
+        &maximum_task(json!({"maximum": true}), None),
+    );
+    assert_eq!(with.prerequisite_incompatibility(), Some("presses_maximum"));
+    assert!(!with.is_prerequisite_compatible());
+    assert!(!with.is_entry_recovery_compatible());
+    assert_eq!(with.startup_incompatibility(), Some("presses_maximum"));
+    let descriptor = with.package_descriptor();
+    assert_eq!(
+        descriptor.use_incompatibility(MaintenanceUse::ReturnHome),
+        Some("presses_maximum")
+    );
+    assert_eq!(
+        descriptor.use_incompatibility(MaintenanceUse::Startup),
+        Some("presses_maximum")
+    );
+
+    let without = admitted("with a counted press", &maximum_task(json!(3), None));
+    assert_eq!(without.prerequisite_incompatibility(), None);
+    assert!(without.is_prerequisite_compatible());
+    assert!(without.is_entry_recovery_compatible());
+    assert_eq!(without.startup_incompatibility(), None);
+    let descriptor = without.package_descriptor();
+    assert_eq!(
+        descriptor.use_incompatibility(MaintenanceUse::ReturnHome),
+        None
+    );
+    assert_eq!(
+        descriptor.use_incompatibility(MaintenanceUse::Startup),
+        None
+    );
+}
