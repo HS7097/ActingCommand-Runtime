@@ -50,8 +50,8 @@ fn own_package_range() -> [u64; 2] {
 /// LIST-A raised it from this slice's [3, 26] to [3, 27], Workflow #455 RR1, register §1.535, to
 /// [3, 28], Workflow #503 LIST-B, register §1.536, to [3, 29], Workflow #503 LIST-C, register
 /// §1.541, to [3, 30], Workflow #503 LIST-D, register §1.544, to [3, 31], Workflow #455 RR4a,
-/// register §1.546, to [3, 32], Workflow #506 S1, register §1.564, to [3, 33], Workflow #506 S5,
-/// register §1.571, to [3, 35]) and holds both; an
+/// register §1.546, to [3, 32], Workflow #506 S1, register §1.564, to [3, 33], Workflow #506 S2,
+/// register §1.570, to [3, 34], Workflow #506 S5, register §1.571, to [3, 35]) and holds both; an
 /// installer of [3, 25] refuses the zip of 26 at its edge and places the zip of 14.
 #[test]
 fn tk1_a_variable_a_rule_gives_needs_package_26_and_an_earlier_installer_refuses_it() {

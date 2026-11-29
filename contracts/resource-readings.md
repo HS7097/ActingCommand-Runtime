@@ -657,7 +657,23 @@ facts (D2-S4). It is an ordinary task package that only navigates and reads.
   binding it cannot read or whose marks the configuration claims; the `recognition_packages`
   row of `config.subsystems` notes each such binding as `fact_reader_binding_ignored` (caused by
   its `fact_reader_binding_invalid`) and the start goes on. The scheduler's reading dispatch
-  checks the qualification again when it prepares the package (D2-S4).
+  checks the qualification again when it prepares the package (D2-S4). #503 PLACE-R (since
+  0.12.107, [v012-register.md](v012-register.md) §1.569): in composer mode the marks are read
+  again, the same way and each binding at its own location, at each check of the scheduler
+  workbench that finds the files of a game in use's packages changed
+  ([standard-pack-schedule.md](standard-pack-schedule.md), "The workbench reads the declarations
+  again"), so a placement that changes what a reader marks is read without a restart; a binding
+  whose marks cannot be read then binds no key, and every candidate that needs it says so
+  (`fact_refresh_unbound`, `package_unreadable`), as at a start. Nothing is recorded for the read.
+  Fix round 1: such a binding is read again at every later check of the workbench until its marks
+  read (a package half written while it was placed is bound at the next check); a read that fails
+  again records nothing more. **What the re-read does not do** (the coordinator's ruling of 11-29
+  on that round): it reads again the marks of the packages the start kept, and only those; it
+  does not apply the start's judgement of a binding whose marks write a key the configuration's
+  `policy.facts` also declares for the instance (`policy_fact_authority`), and it does not rewrite
+  the start's `recognition_packages` row of `config.subsystems`. So a package that gains such a key
+  by a placement binds it until the next start, which runs without the binding and notes it as
+  before; a binding the start ran without is not taken up again before the next start.
 - **Resource validation.** `package bundle --maintenance` adds one warning
   `recognition_pack_undeclared` (`package_id`) to its output's `warnings` for each pack that
   qualifies as a reader of a server (variant) that declares no `recognition` package. Only the

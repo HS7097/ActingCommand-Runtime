@@ -322,6 +322,12 @@ actingcommand_contract::outcome_codes! {
         ContainedTaskLoopTimeShort => "contained_task_loop_time_short": info / none,
         /// Error. A round's `continue` could not be judged on its frame.
         ContainedTaskLoopConditionUnresolved => "contained_task_loop_condition_unresolved": error / none,
+        // Workflow #506 S2, fix round 1 (ruling 2; `contracts/linear-steps.md`, "What a round
+        // reads"): what a round of a loop that declares `reads` judged by, a task diagnostic row of
+        // the phase `loop` (keys `pack_operation_id`, `page_id`, `count`, `round_readings`;
+        // `observed_at_unix_ms`).
+        /// Info. A round's readings were judged on a frame.
+        ContainedTaskLoopRoundRead => "contained_task_loop_round_read": info / none,
     }
 }
 

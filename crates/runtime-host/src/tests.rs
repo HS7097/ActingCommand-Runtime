@@ -322,6 +322,10 @@ mod gate_503_noise_a;
 // #503 SPC-1 (0.12.106; register §1.567): the scheduler workbench records a rule whose outcome a
 // member names by a key its package does not declare once per rule, and activates as without it.
 mod gate_503_spc1;
+// #503 PLACE-R (0.12.107; register §1.569): a placement that changes a package and not the
+// catalogue is read at the workbench's next check: the remedy table and the recognition
+// maintenance packages' marks are read again.
+mod gate_503_placer;
 
 // #503 PACE (0.12.100; register §1.545): a pair whose scheduled runs keep failing waits a growing
 // interval between its dispatches from its second failure in a row on, and is set aside for its
