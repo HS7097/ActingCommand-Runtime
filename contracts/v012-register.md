@@ -55939,6 +55939,103 @@ sizes they measure; l1's padding has no expiry; h4, h5, c4 and l2 are new. *Lint
 the frame write is read only by the observation points, so a build without the feature
 `test-observation` says so to the compiler. Nothing persisted, no revision and no setting moves.
 
+### 1.566 Slice #506 T1 (0.12.106): `record reopen` also takes a stopped recording whose session header a later recording replaced, and writes its header `stopped`, never `active` (board #506, an approved feature; the rulings are the coordinator's of 11-29, adopting the part on packs already recorded of a read-only study of a purchase that keeps buying within one run; coordinator work order `rd-1123/brief-506-t1.md`; on main `a05d13d5`, v0.12.105; §1.564 and §1.565 are slices built beside it)
+
+It ships in 0.12.106. [lab-recording.md](lab-recording.md) ("record reopen", "Marking after stop",
+the opening of "Archiving") and `lab-operations.json` (the row `record reopen`) are the contract.
+No interface revision, no outcome code, no setting, no ledger record and no package moves; the
+Runtime is not touched.
+
+**The problem.** Many packs that buy in a shop were recorded pressing the purchase once, before a
+whole quantity could be bought. Their recordings were stopped, and later recordings on the same
+instance replaced the session header that named them. What a stopped recording still takes
+("Marking after stop": marks, clicks, retries, transitions, a select, an ending, a key, an optional
+step from a frame, and the regeneration by `record stop`) acts only on the recording the session
+header names, and `record reopen` took only an archived recording and refused a stopped one
+`record_not_archived` (`stopped`), so none of it could reach those recordings any more. A later
+slice adds a step to such a recording from a frame it already holds; it needs the recording
+reachable first. No device is involved and nothing is bought.
+
+**The rulings, as built.**
+- *1, a stopped recording is taken* (`crates/lab/src/recording/archive.rs`, `stopped_reopened`,
+  called by `record_reopen` after its existing refusal of an active session;
+  `apps/actinglab/src/commands/session_record.rs`, `run_record_reopen`). A recording whose step
+  table is `stopped`, named by `--record-id` or by a session header that names it `stopped`, is
+  reopened: the `record` command writes its header as for an archived recording (in place of
+  another recording's,
+  `record_id`, `task_id`, `instance` and `started_at_unix_ms` from the step table, `holder` and
+  `lease_id` `null`, no `steps`, an own pause the replaced header kept carried over; when the
+  header already names it, only `updated_at_unix_ms` changes), with the status the outcome gives,
+  `RecordReopenOutcome::header_status`: `stopped`. The step table, the frames and the package are
+  not written.
+- *2, never active.* Every command that needs an active recording reads the header's status and
+  then the step table's (`open_session`: a `--record` frame, a press, an application operation, a
+  planned step; the `record` command's own `record step` and `record amend` read the header's), and
+  both say `stopped`; `record mark` opens a stopped recording (`open_session_for_marks`) only when
+  both say `stopped` and the step table holds its package, and there refuses what needs an active
+  one (`recording_stopped`). The header written so is the one `record stop` leaves, so a reopened
+  recording is in every check a stopped recording whose header was never replaced.
+- *3, the refusals* are the existing codes, nothing written: another recording active on the
+  instance, `record_session_active` (checked first, as before); a recording of another instance,
+  `record_instance_mismatch` (from its step table, read by its id); `record_not_archived` keeps
+  `active`, `missing` and `unarchived`, and says `stopped` only where the header and the step table
+  disagree (a header naming it `stopped` over a step table missing or not stopped, or `archived`
+  over a stopped one). **No code is added**: each cause has its code already.
+- *4, the answer*: `lab.state` `stopped` (after `replaced_record_id`), `replaced_record_id` the
+  recording whose header the new one replaced, and no `manifest` (a stopped recording is reopened
+  from its step table alone); `record.status` `stopped`. The replaced recording keeps its directory
+  and is named again by its id with this same operation, `record reopen --record-id <id>`, archived
+  or stopped.
+- *5, an archived recording exactly as before.* Its path runs unchanged whenever the stopped one is
+  not taken: a header naming the recording with another status than `stopped` skips the new path
+  without reading anything, and one that does not name it reads the step table the archived path
+  reads first, with the same failures in the same order. `state` and an empty `manifest` are left
+  out of the answer (`skip_serializing_if`), and the header's status is the same word `active`, so
+  its answer, its header and its refusals are those of 0.12.105 byte for byte.
+- *6, not this slice*: a required step added from a recorded frame (T2), a loop declared on a
+  recording (T3), any change to what "Marking after stop" allows, the Runtime, packages.
+
+**What was read before building** (the work order's conditions to stop; none holds). A stopped
+step table holds the four values a header needs, and `load_lab` holds them equal to the header's.
+No operation treats a header `stopped` as active (ruling 2). `record stop`'s regeneration reads of
+the header only those four, its status (the archived check; `session_already_stopped` only when it
+does not regenerate) and, in the `record` command, its hold; every generation option is the
+artifact's or `record stop`'s own (`regeneration_settings`). The operation table changes in text
+only (`help`, `output`, the note of `record_id`, `notes`): no parameter and no revision, so an
+installation of 0.12.105 refuses nothing of it.
+
+**Tests** (apps gate map row "#506 T1"; no clock read in a gate file). What reading could not
+verify is said beside each.
+
+| Test | What it shows |
+|---|---|
+| actinglab `tests::gate_506_t1::t1_a_stopped_recording_whose_header_was_replaced_is_reopened_marked_and_regenerated` | two recordings stopped one after the other on the instance, each marked and its package generated; `record reopen --record-id` of the first answers `state` `stopped`, `replaced_record_id` the second, no `manifest`, three steps, its header `stopped` with the step table's task, instance and start, `holder` and `lease_id` `null`, no `steps`, and writes nothing of its directory; `record status` names it stopped; `record mark` of a colour mark on its second step answers `after_stop`, and `record stop` regenerates its package at the same path with the mark; then the second is reopened again by its id the same way (not run: that a colour mark of 2 by 2 inside the square of the second step passes every self-check of the regeneration) |
+| `…::t1_the_reopened_recording_refuses_a_new_device_step_as_a_stopped_one_does` | a new frame, as `observe --capture --record` sends it, refused on the stopped recording before its header was replaced and on it reopened with the same code (`record_session_not_active`), message and details; `record step` refused `record_session_not_active` both times; nothing of its directory written; `record status` stopped (not run: that the message of the refusal holds nothing that differs between the two reads) |
+| `…::t1_reopen_is_refused_while_another_is_active_and_for_another_instance` | a stopped recording of another instance in the same session directory refused `record_instance_mismatch`; with another recording started on the instance, the stopped one refused `record_session_active` with `active_record_id` and `record_id`; the session directory unchanged after each (but the lock's files); the active one still the header's |
+| `…::t1_an_archived_recording_reopens_with_the_answer_it_had` | an archived recording whose header another archived one replaced reopened `active`, its answer's `lab` exactly the nine members of 0.12.105 (`manifest` `archive-manifest-1.json`, `replaced_record_id` the other), no `state` |
+
+Stays green unchanged: actinglab's `gate_449_rec_arch` (refused on the active recording, while
+another is active, the reopen by the header and by its id, the header kept but for its status) and
+`gate_463_s17::s17_record_reopen_carries_an_own_hold_to_the_reopened_recording`; the Lab's
+`gate_449_rec_arch`, which reads `reopened.manifest` as the `String` it stays, and the Lab's other
+gates that reopen an archived recording (`gate_463_r2`, `gate_463_s21`, `gate_463_s25_draft`,
+`gate_463_s26`). No golden is re-recorded.
+
+**At deploy.** Nothing to do: nothing to configure, nothing converted. What a person can now do
+with an old recording: a stopped recording whose session header a later recording replaced (its
+directory `record-artifacts/<record_id>/lab/` names its id) is named again with `record reopen
+--record-id <id>` on its instance, while no recording is active there; it stays stopped, takes
+what "Marking after stop" takes, and `record stop` generates its package again. The recording whose
+header it replaced is named again the same way, or a new one is started without `--force`, as after
+any stop.
+
+**Rollback.** To 0.12.105: a header this build wrote for a stopped recording names a stopped step
+table with the status `stopped`, exactly what that build's `record stop` leaves, so its `record
+mark` and `record stop` take it as their own stopped recording, its `record start` replaces it
+without `--force`, and its `record reopen` refuses a stopped recording `record_not_archived`
+(`stopped`) again and takes an archived one as before. Nothing else was written; no step table,
+manifest or package of this build differs from that build's.
+
 ## 2 Removals and changes of option 丙 (M-PKG §4.3, §4.4)
 
 Deleted outright, no old-version reader (M-PKG §7). The slice named deletes the field and its
