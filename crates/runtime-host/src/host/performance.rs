@@ -802,6 +802,16 @@ pub(super) fn performance_monitor_loop(
                 return Err(error);
             }
         };
+        // #503 MEM-R (register §1.561): relief below the start gate is judged at this sample, the
+        // host's one periodic sample. A failure the Runtime does not survive ends the monitor as
+        // the sample's own does; any other is said in the daemon's log and the next sample goes on.
+        if let Err(error) = shared.relieve_commit_on_sample() {
+            if error.is_fatal() {
+                shared.fatal.mark(error.clone())?;
+                return Err(error);
+            }
+            shared.fatal.report_warning(&error.outcome());
+        }
         let retention_enabled = shared.maintain_frame_retention()?;
         // Sealed at most once per RUNTIME_FACT_SNAPSHOT_INTERVAL_MS, whatever the sample interval.
         since_runtime_fact_snapshot = since_runtime_fact_snapshot.saturating_add(sample_interval);

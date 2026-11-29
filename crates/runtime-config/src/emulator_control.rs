@@ -34,6 +34,18 @@
 //!
 //! The claim that holds the start turn reads both at every tick of its wait, so an instruction
 //! changes each while the Runtime runs. No per-instance form.
+//!
+//! #503 MEM-R (`contracts/emulator-control.md`, "Relief below the start gate"; register §1.561;
+//! `actingd-config` revision 37) adds the relief line under the reserve:
+//!
+//! - `relief_commit_bytes` (default 6 442 450 944, 6 GiB; `0` turns relief off): when the host's
+//!   available commit has stayed below the line in effect (the lesser of this key and
+//!   `start_commit_reserve_bytes`; relief is off while either is `0`) at every sample for
+//!   `relief_confirm_ms`, the Runtime stops one emulator that runs nothing, by the idle plan's stop;
+//! - `relief_confirm_ms` (default 30 000; `0..=600000`): how long.
+//!
+//! The performance monitor's sample reads both at every sample, so an instruction changes each
+//! while the Runtime runs. No per-instance form.
 
 use crate::codes::ConfigValueProblem;
 use crate::effective::ConfigFailure;
@@ -61,6 +73,12 @@ pub const START_COMMIT_RESERVE_BYTES: &str = "emulator_control.start_commit_rese
 /// #503 MEM: how long after the latest emulator Start of any kind returned an automatic start may
 /// go on, in milliseconds; `0` spaces nothing.
 pub const START_SPACING_MS: &str = "emulator_control.start_spacing_ms";
+/// #503 MEM-R: the relief line, in bytes: below the lesser of it and the reserve for the confirm
+/// time, the Runtime stops one emulator that runs nothing; `0` turns relief off.
+pub const RELIEF_COMMIT_BYTES: &str = "emulator_control.relief_commit_bytes";
+/// #503 MEM-R: how long the available commit stays below the relief line at every sample before
+/// relief acts, in milliseconds.
+pub const RELIEF_CONFIRM_MS: &str = "emulator_control.relief_confirm_ms";
 
 /// The smallest `restart_exit_wait_ms`: one second.
 pub const RESTART_EXIT_WAIT_MIN_MS: i64 = 1_000;
@@ -96,6 +114,18 @@ const START_SPACING_RANGE: KeyRange = KeyRange::Integer {
     min: 0,
     max: 600_000,
 };
+/// #503 MEM-R: the bounds of `relief_commit_bytes`, none (`0`) to one tebibyte, as the reserve's.
+/// Schema, not a threshold.
+const RELIEF_COMMIT_RANGE: KeyRange = KeyRange::Integer {
+    min: 0,
+    max: 1 << 40,
+};
+/// #503 MEM-R: the bounds of `relief_confirm_ms`, none (`0`, the first sample below the line) to
+/// ten minutes. Schema, not a threshold.
+const RELIEF_CONFIRM_RANGE: KeyRange = KeyRange::Integer {
+    min: 0,
+    max: 600_000,
+};
 
 /// The section as the configuration file and the defaults file write it: every member may be
 /// left out and none is unknown (M387 §5.3).
@@ -125,6 +155,13 @@ pub struct EmulatorControlFile {
     start_commit_reserve_bytes: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     start_spacing_ms: Option<Value>,
+    // Interface anchor `actingd-config` revision 37 (contracts/component-interfaces.md; #503
+    // MEM-R): a Runtime before #503 MEM-R refuses a file that names either member, because the
+    // section denies unknown members; a file that names neither keeps its revision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    relief_commit_bytes: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    relief_confirm_ms: Option<Value>,
 }
 
 /// emu-watch: a key of the watch, read at every tick of the watch, so an instruction takes
@@ -154,6 +191,21 @@ const fn start_gate_row(name: &'static str, value_type: ValueType, range: KeyRan
         settable: Settable::Yes,
         reader: "MEM",
         since: "0.12.102",
+    }
+}
+
+/// #503 MEM-R: a key of the relief below the start gate, read at every sample of the performance
+/// monitor, so an instruction takes effect at the next one.
+const fn relief_row(name: &'static str, value_type: ValueType, range: KeyRange) -> KeyRow {
+    KeyRow {
+        name: KeyName::Exact(name),
+        file_path: FilePath::Key,
+        value_type,
+        range,
+        default: DefaultSource::File,
+        settable: Settable::Yes,
+        reader: "MEM-R",
+        since: "0.12.105",
     }
 }
 
@@ -188,6 +240,12 @@ pub(crate) static ROWS: &[KeyRow] = &[
         START_COMMIT_RESERVE_RANGE,
     ),
     start_gate_row(START_SPACING_MS, ValueType::DurationMs, START_SPACING_RANGE),
+    relief_row(RELIEF_COMMIT_BYTES, ValueType::Integer, RELIEF_COMMIT_RANGE),
+    relief_row(
+        RELIEF_CONFIRM_MS,
+        ValueType::DurationMs,
+        RELIEF_CONFIRM_RANGE,
+    ),
 ];
 
 /// `restart_exit_wait_ms` in effect, within its range; `config_value_invalid` otherwise.
@@ -260,6 +318,11 @@ pub struct EmulatorStartGateConfig {
     /// How long after the latest emulator Start of any kind returned an automatic start may go on,
     /// in milliseconds (`0..=600000`; `0` spaces nothing).
     pub spacing_ms: u64,
+    /// #503 MEM-R: the relief line, in bytes (`0..=1099511627776`; `0` turns relief off).
+    pub relief_commit_bytes: u64,
+    /// #503 MEM-R: how long the available commit stays below the line in effect at every sample
+    /// before relief acts, in milliseconds (`0..=600000`).
+    pub relief_confirm_ms: u64,
 }
 
 impl EmulatorStartGateConfig {
@@ -273,7 +336,20 @@ impl EmulatorStartGateConfig {
                 START_COMMIT_RESERVE_RANGE,
             )?,
             spacing_ms: bounded(value, START_SPACING_MS, START_SPACING_RANGE)?,
+            relief_commit_bytes: bounded(value, RELIEF_COMMIT_BYTES, RELIEF_COMMIT_RANGE)?,
+            relief_confirm_ms: bounded(value, RELIEF_CONFIRM_MS, RELIEF_CONFIRM_RANGE)?,
         })
+    }
+
+    /// #503 MEM-R: the relief line in effect, in bytes: the lesser of `relief_commit_bytes` and
+    /// `commit_reserve_bytes`; none (relief off) while either is `0`, since without the start gate
+    /// an emulator relief stopped would be started again at once.
+    pub fn relief_line_bytes(&self) -> Option<u64> {
+        if self.relief_commit_bytes == 0 || self.commit_reserve_bytes == 0 {
+            None
+        } else {
+            Some(self.relief_commit_bytes.min(self.commit_reserve_bytes))
+        }
     }
 }
 

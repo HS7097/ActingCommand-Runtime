@@ -133,6 +133,11 @@
 //! the Lab's emulator control, any stop and the ladder's restart rung never ask the gate: their
 //! Starts only stamp the time the spacing counts from. A test build without the commit seam
 //! (`RuntimeHostConfig::with_commit_sample_for_test`) consults no gate and stamps nothing.
+//!
+//! #503 MEM-R (0.12.105; register §1.561): relief below the gate (`emulator_relief`) reads the
+//! commit with the gate's own read (`read_commit`) and keeps its memory with the gate's
+//! (`relief_memory`); the emulator it stops is started again only by an automatic start, which this
+//! gate holds until the commit is back at the reserve.
 
 use super::emulator_watch::{SkippedStart, WatchKind, WatchSkipReason, start_skip_outcome};
 use super::host_claims::{HostClaimWork, HostKey};
@@ -231,6 +236,9 @@ pub(super) struct AutostartTurn {
     contenders: BTreeSet<usize>,
     /// #503 MEM: the start gate's memory, which the turn's holders share.
     gate: StartGateMemory,
+    /// #503 MEM-R: the memory of the relief below the gate (`emulator_relief`), kept with the
+    /// gate's.
+    relief: super::emulator_relief::ReliefMemory,
 }
 
 /// #503 MEM (register §1.556): the start gate's memory, host-wide: when the latest emulator Start
@@ -761,6 +769,14 @@ impl HostShared {
             HostLocation::RunEmulatorAutostart,
         )?;
         Ok(change(&mut turn))
+    }
+
+    /// #503 MEM-R: the relief's memory, changed under the turn's lock (taken alone).
+    pub(super) fn relief_memory<T>(
+        &self,
+        change: impl FnOnce(&mut super::emulator_relief::ReliefMemory) -> T,
+    ) -> RuntimeHostResult<T> {
+        self.autostart_turn(|turn| change(&mut turn.relief))
     }
 
     /// One autostart claim (routine, no deadline, never preempting) with the hold's TTL, under a
@@ -1722,8 +1738,9 @@ impl HostShared {
         self.report_emulator_autostart(outcome)
     }
 
-    /// #503 MEM: the host's commit, read once (a test build reads its seam).
-    fn read_commit(&self) -> Result<CommitSample, Code> {
+    /// #503 MEM: the host's commit, read once (a test build reads its seam). #503 MEM-R: relief
+    /// reads it with this one function too.
+    pub(super) fn read_commit(&self) -> Result<CommitSample, Code> {
         #[cfg(test)]
         if let Some(read) = &self.commit_sample_for_test {
             return read();
