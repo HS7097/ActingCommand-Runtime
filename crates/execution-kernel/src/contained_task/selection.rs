@@ -536,6 +536,23 @@ pub(super) fn prepare_select_steps(
                 format!("reason=loop_select_fact operation={}", operation.id),
             ));
         }
+        // Workflow #506 S2, fix round 1 (the coordinator's ruling 3): a round's reading that the
+        // frame did not give is unknown, and a purchase is never decided on weak evidence, so no
+        // select of the body reads a key a mark of `reads` publishes through a rule that stands in
+        // for it when it is unknown with a pass: a gate whose `on_unknown` is `substitute_verdict`
+        // with `passes` true, or a term whose `on_unknown` is `substitute_milli`.
+        if in_body
+            && let Some(rule) =
+                policy.unknown_fact_passed_by(|fact_key| round_keys.contains(fact_key))
+        {
+            return Err(ContainedTaskError::with_detail(
+                ExecutionKernelCode::ContainedTaskLinearInvalid.code(),
+                format!(
+                    "reason=loop_reads_substitute operation={} rule={rule}",
+                    operation.id
+                ),
+            ));
+        }
         if select.scan.is_some() || select.on_empty.is_some() || exits_loop {
             bound_inputs(layout, &policy, identity_feature.as_deref())
                 .map_err(|detail| failure(SELECT_INVALID, format!("upper_bound {detail}")))?;

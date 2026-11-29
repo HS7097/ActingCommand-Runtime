@@ -60,10 +60,11 @@ fn revision_of(entries: &[Entry]) -> u64 {
 }
 
 // The row of revision 34: a loop's `reads` in a pack whose control names `linear_steps` needs 34,
-// whatever it holds (the marks a round reads, `null`); the same loop without it keeps row 33's 33;
-// a member `reads` of the task file itself is no loop's and needs nothing beyond the loop's 33; and
-// the loop with its `reads` in a `navigable_route` pack (refused by this build, `loop requires
-// linear_steps`) needs nothing.
+// whatever it holds but `null` (the marks a round reads, a malformed value the gate refuses); fix
+// round 1 (the coordinator's ruling 1): `reads: null` reads as no `reads`, so that loop keeps row
+// 33's 33, as the same loop without it does; a member `reads` of the task file itself is no loop's
+// and needs nothing beyond the loop's 33; and the loop with its `reads` in a `navigable_route` pack
+// (refused by this build, `loop requires linear_steps`) needs nothing.
 #[test]
 fn s2_a_loops_reads_in_a_linear_steps_pack_needs_revision_34_and_nothing_else_does() {
     let linear = control("linear_steps");
@@ -73,9 +74,14 @@ fn s2_a_loops_reads_in_a_linear_steps_pack_needs_revision_34_and_nothing_else_do
         34
     );
     assert_eq!(
-        revision_of(&[linear.clone(), task(Some(Value::Null), None)]),
+        revision_of(&[linear.clone(), task(Some(json!("balance")), None)]),
         34,
-        "whatever the member holds"
+        "whatever the member holds but null"
+    );
+    assert_eq!(
+        revision_of(&[linear.clone(), task(Some(Value::Null), None)]),
+        33,
+        "reads: null is no reads"
     );
     assert_eq!(
         revision_of(&[linear.clone(), task(None, None)]),

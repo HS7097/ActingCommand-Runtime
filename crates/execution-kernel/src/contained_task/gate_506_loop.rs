@@ -53,6 +53,8 @@ const NOT_MET: &str = ExecutionKernelCode::ContainedTaskLoopConditionNotMet.as_s
 const REACHED: &str = ExecutionKernelCode::ContainedTaskLoopRoundsReached.as_str();
 const TIME_SHORT: &str = ExecutionKernelCode::ContainedTaskLoopTimeShort.as_str();
 const UNRESOLVED: &str = ExecutionKernelCode::ContainedTaskLoopConditionUnresolved.as_str();
+// Workflow #506 S2, fix round 1: the row of a round's readings.
+const ROUND_READ: &str = ExecutionKernelCode::ContainedTaskLoopRoundRead.as_str();
 
 const WIDTH: u32 = 7;
 const STEP_MS: u64 = 5_000;
@@ -90,8 +92,10 @@ const UNREAD: u8 = 0;
 const ALPHA: u8 = 1;
 const BRAVO: u8 = 2;
 const YES: u8 = 3;
+// Workflow #506 S2, fix round 1: a balance and its capacity, as a `current_capacity` text.
+const THIRTY_OF_FIFTY: u8 = 4;
 const FAILING: u8 = 9;
-const TEXTS: [&str; 4] = ["", "alpha", "bravo", "yes"];
+const TEXTS: [&str; 5] = ["", "alpha", "bravo", "yes", "30/50"];
 
 type RunResult = Result<ContainedTaskOutcome, ContainedTaskRunError<&'static str>>;
 // One step of a run's records: its operation, the page it starts on and the page it finishes on
@@ -572,12 +576,15 @@ fn dispatched(
 // The scripted device behind a runtime that answers the run's fact snapshot as the host does
 // (`records` on the run's instance at `NOW_UNIX_MS`), says whether a policy dispatched the run
 // (`policy`), counts how often the snapshot was asked for and keeps each end of the loop it is told.
+// Workflow #506 S2, fix round 1: and each row of a round's readings it is told, with the number of
+// inputs made when it was told.
 struct Device {
     script: ScriptedRuntime,
     policy: bool,
     records: Vec<FactRecord>,
     fact_reads: usize,
     exits: Vec<Outcome>,
+    rounds: Vec<(usize, Outcome)>,
 }
 
 impl Device {
@@ -589,6 +596,7 @@ impl Device {
             records: Vec::new(),
             fact_reads: 0,
             exits: Vec::new(),
+            rounds: Vec::new(),
         }
     }
 
@@ -717,6 +725,12 @@ impl ContainedTaskRuntime for Device {
 
     fn record_loop_exit(&mut self, outcome: Outcome) -> Result<(), Self::Error> {
         self.exits.push(outcome);
+        Ok(())
+    }
+
+    // Workflow #506 S2, fix round 1: a round's row, with the inputs the run had made by then.
+    fn record_loop_round(&mut self, outcome: Outcome) -> Result<(), Self::Error> {
+        self.rounds.push((self.script.inputs().len(), outcome));
         Ok(())
     }
 
@@ -1596,6 +1610,8 @@ fn loop_admission_refuses_a_retried_first_an_unread_absent_and_a_select_on_a_sto
 // The key the list's balance mark publishes, and a stored key no mark publishes.
 const BALANCE_KEY: &str = "resource.loop_balance";
 const OTHER_KEY: &str = "resource.loop_other";
+// Fix round 1: the capacity key of a `current_capacity` balance mark.
+const CAPACITY_KEY: &str = "resource.loop_capacity";
 // Codes the provider reads as their own numbers: two cards' prices.
 const DEAR: u8 = 20;
 const CHEAP: u8 = 12;
@@ -1697,8 +1713,18 @@ fn confirm() -> Value {
     })
 }
 
+// Fix round 1 (the first build: the declaration gate refuses a task that declares reading marks
+// and no `scheduling_outcome`, `MissingField` at `/scheduling_outcome`): the one mapping a task
+// with reading marks declares, its end on `done` with no designated effect, as S1's reader with a
+// loop declares it (`loop_a_package_with_a_loop_is_no_layer_startup_or_reader_package`).
+fn reader_outcomes() -> Value {
+    json!({"mappings": [{"outcome_key": "task_done", "effect": "no_designated_effect",
+                         "terminal_pages": ["done"]}]})
+}
+
 // The priced path `open`, `pick`, `ok`, `close` with its loop from `pick` to `ok`, `at_most`
-// rounds, `reads` as the loop's where given, and the mark `balance` on the list.
+// rounds, `reads` as the loop's where given, and the mark `balance` on the list (fix round 1: with
+// the mapping a task with reading marks declares).
 fn priced_task(at_most: u32, reads: Option<Value>) -> Value {
     let mut declared = loop_of(("pick", "ok"), at_most, ROUND_MS, None);
     if let Some(reads) = reads {
@@ -1716,12 +1742,14 @@ fn priced_task(at_most: u32, reads: Option<Value>) -> Value {
     );
     task["candidate_layouts"] = json!([list_cards()]);
     task["resource_readings"] = json!([balance_mark("list")]);
+    task["scheduling_outcome"] = reader_outcomes();
     task
 }
 
 // The path with a second select in the body: `open`, `pick` (the list to the detail page),
 // `confirm` (the detail page to the extra page), `ok` (the extra page to the list), `close`; the
-// loop from `pick` to `ok`, at most five rounds, reading the balance.
+// loop from `pick` to `ok`, at most five rounds, reading the balance (fix round 1: with the mapping a
+// task with reading marks declares).
 fn offered_task() -> Value {
     let mut task = task(
         "done",
@@ -1742,6 +1770,7 @@ fn offered_task() -> Value {
     task["loop"]["reads"] = json!(["balance"]);
     task["candidate_layouts"] = json!([list_cards(), offer]);
     task["resource_readings"] = json!([balance_mark("list")]);
+    task["scheduling_outcome"] = reader_outcomes();
     task
 }
 
@@ -1843,15 +1872,90 @@ fn pick_end(code: &str, made: u32, limit: u32) -> (String, Value) {
     (ended, values)
 }
 
+// Fix round 1 (ruling 2): each row of a round's readings the run told, in order, each
+// `contained_task_loop_round_read` of `pick` on the list: the inputs the run had made when it told
+// it, the round's number and its records.
+fn rounds_told(device: &Device) -> Vec<(usize, u64, Value)> {
+    device
+        .rounds
+        .iter()
+        .map(|(inputs, outcome)| {
+            assert_eq!(outcome.code().as_str(), ROUND_READ, "{outcome:?}");
+            assert_eq!(
+                outcome.value("pack_operation_id"),
+                Some(&json!("pick")),
+                "{outcome:?}"
+            );
+            assert_eq!(
+                outcome.value("page_id"),
+                Some(&json!(LIST_PAGE)),
+                "{outcome:?}"
+            );
+            let round = outcome
+                .value("count")
+                .and_then(Value::as_u64)
+                .unwrap_or_else(|| panic!("the round's number: {outcome:?}"));
+            let readings = outcome
+                .value("round_readings")
+                .cloned()
+                .unwrap_or_else(|| panic!("the round's readings: {outcome:?}"));
+            (*inputs, round, readings)
+        })
+        .collect()
+}
+
+// The record of a round's row for the key `fact_key` of the mark `balance` read as `value`, at
+// the scripted provider's confidence: the value a policy is given, as its canonical JSON.
+fn held(fact_key: &str, value: u64) -> Value {
+    json!({"reading_id": "balance", "fact_key": fact_key,
+           "reading_value": format!("{{\"type\":\"integer\",\"value\":{value}}}"),
+           "score_milli": actingcommand_contract::ocr_confidence_milli(Some(0.99))})
+}
+
+// The record of a round's row for the balance the mark gave no reading of, unknown for `reason`.
+fn unknown(reason: &str) -> Value {
+    json!({"reading_id": "balance", "fact_key": BALANCE_KEY, "unknown_reason": reason})
+}
+
+// The capture time in Unix ms of each row of a round's readings, and of each frame the run handed
+// to recognition for its marks, in order.
+fn capture_times(device: &Device) -> (Vec<Option<u64>>, Vec<Option<u64>>) {
+    let unix_ms = |at: &std::time::SystemTime| {
+        at.duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .and_then(|since| u64::try_from(since.as_millis()).ok())
+    };
+    let rows = device
+        .rounds
+        .iter()
+        .map(|(_, outcome)| outcome.value("observed_at_unix_ms").and_then(Value::as_u64))
+        .collect();
+    let handed_off = device
+        .script
+        .traces()
+        .iter()
+        .filter_map(|trace| match trace {
+            ContainedTaskTrace::ResourceReadingFrame { captured_at, .. } => {
+                Some(unix_ms(captured_at))
+            }
+            _ => None,
+        })
+        .collect();
+    (rows, handed_off)
+}
+
 // Rulings 2 and 4, the work order's first case: the store holds the balance 100. The list of the
 // first round reads 30 and both cards (20 and 12) are affordable: `pick` taps the first. The second
 // round's list reads 15: the dearer card is no longer chosen and `pick` taps the cheaper one; held
 // to the store's 100, it would have tapped the dearer again. The third round's list reads 10:
 // nothing is affordable, `pick` decides `empty` with nothing unknown and the loop ends
 // `contained_task_loop_condition_not_met` (two rounds of five), `close` running: seven steps, six
-// taps. The round's readings are never recorded: the run's end joins the mark's readings of the
+// taps. The round's readings are never stored: the run's end joins the mark's readings of the
 // three frames it reached the list on, 30, 15 and 10, the last last, and no other frame is handed
-// off.
+// off. Fix round 1 (ruling 2): what each round judged by is on record before its first input: one
+// row per round, told after 1, 3 and 5 inputs (before `pick`'s tap of rounds 1 and 2, and before
+// the exit of round 3), its number, and the balance with its confidence; each row's capture time is
+// that of the list frame the round judged, the frame handed off on that arrival.
 #[test]
 fn s2_a_round_reads_its_balance_and_a_dearer_card_is_no_longer_chosen() {
     let prepared = admitted_priced(
@@ -1897,6 +2001,17 @@ fn s2_a_round_reads_its_balance_and_a_dearer_card_is_no_longer_chosen() {
     );
     assert_eq!(device.ends(), [pick_end(NOT_MET, 2, 5)]);
     assert_eq!(joined_readings(&device), (vec![30, 15, 10], 3));
+    assert_eq!(
+        rounds_told(&device),
+        [
+            (1, 1, json!([held(BALANCE_KEY, 30)])),
+            (3, 2, json!([held(BALANCE_KEY, 15)])),
+            (5, 3, json!([held(BALANCE_KEY, 10)]))
+        ]
+    );
+    let (rows, handed_off) = capture_times(&device);
+    assert!(rows.iter().all(Option::is_some), "{rows:?}");
+    assert_eq!(rows, handed_off);
 }
 
 // Ruling 3: the store holds the balance 100. The first round reads 30 and buys; on the second
@@ -1904,7 +2019,9 @@ fn s2_a_round_reads_its_balance_and_a_dearer_card_is_no_longer_chosen() {
 // for the round, not the store's 100, under which both cards would have been affordable. Each card
 // is dropped as unknown, the `empty` decision does not stand and the run fails
 // `selection_result_blocked` before any input of that round: three taps, no end of the loop told,
-// and the failed run joins no reading.
+// and the failed run joins no reading. Fix round 1 (ruling 2): the run that fails has told what
+// each round judged by before that round's first input: round 1's 30 after one input, round 2's
+// balance unknown (`fact_missing`) after three, the round that failed.
 #[test]
 fn s2_a_reading_missed_in_a_round_is_unknown_not_the_stores_older_value() {
     let prepared = admitted_priced(
@@ -1939,6 +2056,13 @@ fn s2_a_reading_missed_in_a_round_is_unknown_not_the_stores_older_value() {
     assert_eq!(device.script.inputs().len(), 3);
     assert!(device.ends().is_empty());
     assert_eq!(joined_readings(&device).0, Vec::<u64>::new());
+    assert_eq!(
+        rounds_told(&device),
+        [
+            (1, 1, json!([held(BALANCE_KEY, 30)])),
+            (3, 2, json!([unknown("fact_missing")]))
+        ]
+    );
 }
 
 // Ruling 4: the round's readings serve every select of the body. The store holds the balance 10.
@@ -1946,7 +2070,8 @@ fn s2_a_reading_missed_in_a_round_is_unknown_not_the_stores_older_value() {
 // detail page `confirm` decides on the round's 30 too: its card of 25 is affordable and tapped;
 // held to the store's 10, or to the 15 its own frame's code shows, it would not be. The second
 // round's list reads 5, nothing is affordable and the loop ends (one round of five): six steps,
-// five taps, `close` running.
+// five taps, `close` running. Fix round 1 (ruling 2): only the select that opens a round judges and
+// writes a row: round 1's 30 after one input, round 2's 5 after four; `confirm` writes none.
 #[test]
 fn s2_a_later_select_of_the_round_reads_the_rounds_readings() {
     let prepared = admitted_priced(
@@ -1984,12 +2109,20 @@ fn s2_a_later_select_of_the_round_reads_the_rounds_readings() {
     assert!((3..=4).contains(&taps[1]), "{taps:?}");
     assert!((3..=4).contains(&taps[2]), "{taps:?}");
     assert_eq!(device.ends(), [pick_end(NOT_MET, 1, 5)]);
+    assert_eq!(
+        rounds_told(&device),
+        [
+            (1, 1, json!([held(BALANCE_KEY, 30)])),
+            (4, 2, json!([held(BALANCE_KEY, 5)]))
+        ]
+    );
 }
 
 // Ruling 5, linear admission: `reads` beside a click `first` (`loop_reads_first`, naming it), an
 // entry named twice (`loop_reads_duplicate`), one that names no mark and one whose mark lies on
 // another page (`loop_reads_mark`), and one whose mark declares an agreement of frames
-// (`loop_reads_agreement`), each `contained_task_linear_invalid`.
+// (`loop_reads_agreement`), each `contained_task_linear_invalid`. Adapted by fix round 1 (the
+// coordinator's ruling 4): each of the last three names the entry it refuses (`reading_id`).
 #[test]
 fn s2_admission_refuses_reads_by_each_rule_with_its_reason() {
     let mut beside_a_click = click_task(3, ROUND_MS, MARK);
@@ -2008,22 +2141,22 @@ fn s2_admission_refuses_reads_by_each_rule_with_its_reason() {
         (
             "an entry named twice",
             priced_task(3, Some(json!(["balance", "balance"]))),
-            "reason=loop_reads_duplicate",
+            "reason=loop_reads_duplicate reading_id=balance",
         ),
         (
             "an entry that names no mark",
-            priced_task(3, Some(json!(["nothing"]))),
-            "reason=loop_reads_mark",
+            priced_task(3, Some(json!(["balance", "nothing"]))),
+            "reason=loop_reads_mark reading_id=nothing",
         ),
         (
             "a mark of another page",
             elsewhere,
-            "reason=loop_reads_mark",
+            "reason=loop_reads_mark reading_id=balance",
         ),
         (
             "a mark with an agreement",
             agreed,
-            "reason=loop_reads_agreement",
+            "reason=loop_reads_agreement reading_id=balance",
         ),
     ];
     for (case, task, detail) in cases {
@@ -2123,5 +2256,199 @@ fn s2_the_gate_and_loop_select_fact_hold_reads_and_the_keys_it_publishes() {
         &offered_task(),
         BALANCE_KEY,
         Some(BALANCE_KEY),
+    );
+}
+
+// ---- Workflow #506 S2, fix round 1 (the coordinator's rulings 1 to 7 on the review of the first
+// round).
+
+// Ruling 1: `reads: null` is no `reads`, in the kernel as at the declaration gate. Beside a click
+// `first`, where a `reads` is refused (`loop_reads_first`), the whole admission admits it; beside
+// the priced select `first`, whose policy reads the balance, `loop_select_fact` refuses it as it
+// refuses that loop without `reads`.
+#[test]
+fn s2_fix1_reads_null_is_no_reads_at_admission() {
+    let mut beside_a_click = click_task(3, ROUND_MS, MARK);
+    beside_a_click["loop"]["reads"] = Value::Null;
+    admitted("reads null beside a click first", &beside_a_click);
+
+    let error = match load_priced(&priced_task(3, Some(Value::Null)), BALANCE_KEY, None) {
+        Ok(_) => panic!("reads null and pick on the balance: admitted"),
+        Err(error) => error,
+    };
+    assert_eq!(error.code().as_str(), LINEAR_INVALID, "{error}");
+    assert_eq!(
+        error.detail(),
+        Some("reason=loop_select_fact operation=pick")
+    );
+}
+
+// Rulings 2 and 7: the row is the judged frame's. With a step gap (ACT-2) `pick` takes a fresh
+// frame of the list after its gap and judges the balance on it: round 1's list arrives showing 30
+// and then shows 15, so the round decides on 15 (the card of 20 too dear, the one of 12 tapped) and
+// its row says 15, told after one input, while the reading handed off on that arrival, joined at the
+// run's end, says 30. Round 2's list shows 10, nothing is affordable and the loop ends (one round of
+// five), its row told after three inputs: five steps, four taps.
+#[test]
+fn s2_fix1_with_a_step_gap_the_rounds_row_is_the_frame_it_judged() {
+    let prepared = admitted_priced(
+        "the priced loop",
+        &priced_task(5, Some(json!(["balance"]))),
+        BALANCE_KEY,
+        None,
+    );
+    let screens = vec![
+        vec![plain(HOME)],
+        vec![priced(30, DEAR, CHEAP), priced(15, DEAR, CHEAP)],
+        vec![plain(DETAIL)],
+        vec![priced(10, DEAR, CHEAP)],
+        vec![plain(DONE)],
+    ];
+    let mut device = Device::direct(screens);
+    device.script = device.script.with_action_gap(Duration::from_millis(300));
+    device.records = vec![stored_balance(100)];
+
+    let outcome = prepared
+        .run(&mut device)
+        .unwrap_or_else(|error| panic!("expected a normal end, got {error:?}"));
+
+    assert_eq!(outcome, completed(DONE_PAGE, 5));
+    let taps = tapped_x(&device);
+    assert_eq!(taps.len(), 4, "{taps:?}");
+    assert!(
+        (5..=6).contains(&taps[1]),
+        "round 1 taps the cheaper card: {taps:?}"
+    );
+    assert_eq!(device.ends(), [pick_end(NOT_MET, 1, 5)]);
+    assert_eq!(
+        rounds_told(&device),
+        [
+            (1, 1, json!([held(BALANCE_KEY, 15)])),
+            (3, 2, json!([held(BALANCE_KEY, 10)]))
+        ]
+    );
+    assert_eq!(joined_readings(&device), (vec![30, 10], 2));
+}
+
+// Ruling 3: a select of the body may not turn an unknown reading of the round into a purchase.
+// Admission refuses `pick` whose gate on the balance passes on unknown (`substitute_verdict` with
+// `passes` true, the gate `affordable`) and `pick` whose term reads the balance with a stated value
+// on unknown (`substitute_milli`, the term `balance`), each `contained_task_linear_invalid` with
+// `loop_reads_substitute` naming the rule; the gate that fails on unknown (`passes` false) is
+// admitted.
+#[test]
+fn s2_fix1_a_rule_that_passes_an_unknown_reading_is_refused() {
+    let with_policy = |policy: &Value| {
+        PreparedContainedTask::load_with_vision_provider(
+            INSTANCE,
+            &package_with(
+                &control(4),
+                &priced_task(3, Some(json!(["balance"]))),
+                policy,
+            ),
+            Arc::new(Shown),
+        )
+    };
+    let gate = |passes: bool| {
+        let mut policy = priced_policy("layout/prices", BALANCE_KEY);
+        policy["gates"][1]["on_unknown"] = json!({"kind": "substitute_verdict", "passes": passes});
+        policy
+    };
+    let mut term = priced_policy("layout/prices", BALANCE_KEY);
+    term["scoring"] = json!([{"term_id": "balance",
+                              "value": {"source": "fact", "fact_key": BALANCE_KEY},
+                              "transform": {"kind": "identity"}, "weight_milli": 1000,
+                              "on_unknown": {"kind": "substitute_milli", "value_milli": 0}}]);
+    let cases = [
+        (
+            "a gate that passes on unknown",
+            gate(true),
+            "reason=loop_reads_substitute operation=pick rule=affordable",
+        ),
+        (
+            "a term with a stated value on unknown",
+            term,
+            "reason=loop_reads_substitute operation=pick rule=balance",
+        ),
+    ];
+    for (case, policy, detail) in cases {
+        let error = match with_policy(&policy) {
+            Ok(_) => panic!("{case}: admitted"),
+            Err(error) => error,
+        };
+        assert_eq!(error.code().as_str(), LINEAR_INVALID, "{case}: {error}");
+        assert_eq!(error.detail(), Some(detail), "{case}");
+    }
+    if let Err(error) = with_policy(&gate(false)) {
+        panic!("a gate that fails on unknown: refused: {error}");
+    }
+}
+
+// Rulings 2 and 7 (the review found it unproven): a reading below its mark's floor is unknown for
+// the round (`fact_low_confidence`), never the store's value. The mark's floor is 1000, above the
+// scripted provider's confidence: on round 1's list both cards are dropped as unknown, the run fails
+// `selection_result_blocked` before the round's first input (one tap, `open`'s), and the round's
+// row, told after that one input, says the balance is unknown for that reason.
+#[test]
+fn s2_fix1_a_low_confidence_reading_is_unknown_and_on_record() {
+    let mut task = priced_task(5, Some(json!(["balance"])));
+    task["resource_readings"][0]["minimum_confidence_milli"] = json!(1000);
+    let prepared = admitted_priced("the doubtful loop", &task, BALANCE_KEY, None);
+    let screens = vec![vec![plain(HOME)], vec![priced(30, DEAR, CHEAP)]];
+    let mut device = Device::direct(screens);
+    device.records = vec![stored_balance(100)];
+
+    let error = failed("a doubtful balance", prepared.run(&mut device));
+
+    assert_eq!(
+        error.code().as_str(),
+        ExecutionKernelCode::SelectionResultBlocked.as_str(),
+        "{error}"
+    );
+    assert_eq!(device.decisions(), [(1, TaskSelectionOutcome::Empty)]);
+    assert_eq!(device.script.inputs().len(), 1);
+    assert_eq!(
+        rounds_told(&device),
+        [(1, 1, json!([unknown("fact_low_confidence")]))]
+    );
+}
+
+// Rulings 2 and 7 (the review found it unproven): a mark's capacity key is a key the round reads
+// too. The mark `balance` reads `30/50` as its value and its capacity (`current_capacity`, the
+// capacity under `resource.loop_capacity`), and `pick`'s policy takes a card whose price is at most
+// the capacity. The store holds a capacity of 10, under which nothing is affordable; the round's 50
+// makes the card of 20 affordable (the one of 60 is not), so `pick` taps it, and the loop of one
+// round ends `contained_task_loop_rounds_reached`: four steps, four taps. The round's row names
+// both keys of the mark, the balance 30 and the capacity 50.
+#[test]
+fn s2_fix1_a_marks_capacity_key_is_overlaid_for_the_round() {
+    let mut task = priced_task(1, Some(json!(["balance"])));
+    task["resource_readings"][0]["capacity_fact_key"] = json!(CAPACITY_KEY);
+    task["resource_readings"][0]["value"]["format"] = json!("current_capacity");
+    let prepared = admitted_priced("the capacity loop", &task, CAPACITY_KEY, None);
+    let screens = vec![
+        vec![plain(HOME)],
+        vec![priced(THIRTY_OF_FIFTY, DEAR, 60)],
+        vec![plain(DETAIL)],
+        vec![priced(THIRTY_OF_FIFTY, DEAR, 60)],
+        vec![plain(DONE)],
+    ];
+    let mut device = Device::direct(screens);
+    let mut capacity = stored_balance(10);
+    capacity.key = CAPACITY_KEY.to_owned();
+    device.records = vec![stored_balance(100), capacity];
+
+    let outcome = prepared
+        .run(&mut device)
+        .unwrap_or_else(|error| panic!("expected a normal end, got {error:?}"));
+
+    assert_eq!(outcome, completed(DONE_PAGE, 4));
+    let taps = tapped_x(&device);
+    assert_eq!(taps.len(), 4, "{taps:?}");
+    assert!((3..=4).contains(&taps[1]), "{taps:?}");
+    assert_eq!(device.ends(), [pick_end(REACHED, 1, 1)]);
+    assert_eq!(
+        rounds_told(&device),
+        [(1, 1, json!([held(BALANCE_KEY, 30), held(CAPACITY_KEY, 50)]))]
     );
 }

@@ -967,4 +967,8 @@ outcome_keys! {
     // anything of the evaluation bounds what a dispatch may spend (`policy_dispatch_parameters`
     // of a task that opts in). ----
     spend_bounded: boolean,
+    // ---- #506 S2 fix round 1 (register §1.570; contracts/linear-steps.md "What a round reads"):
+    // what a loop's round judged by, one record per key a mark of `reads` publishes
+    // (`contained_task_loop_round_read`). ----
+    round_readings: records(reading_id, fact_key; reading_value, score_milli, unknown_reason),
 }

@@ -3169,12 +3169,20 @@ impl PreparedContainedTask {
             }
             // Workflow #506 S2 (`contracts/linear-steps.md`, "What a round reads"): the round's
             // readings, judged first by the step that opens the round on this frame, the one its
-            // layout is projected on; admission rules out a body select before them.
+            // layout is projected on; admission rules out a body select before them. Fix round 1
+            // (ruling 2): each judgement is the round's row of the run's diagnostics, written
+            // before the decision.
             let readings = match reads.as_deref_mut() {
                 None => None,
-                Some(reads) => Some(reads.for_select(self, round.is_some(), frame).ok_or_else(
-                    || invariant_broken(|outcome| outcome.pack_operation_id(operation.id.as_str())),
-                )?),
+                Some(reads) => Some(
+                    reads
+                        .for_select(runtime, self, (operation, round), frame)?
+                        .ok_or_else(|| {
+                            invariant_broken(|outcome| {
+                                outcome.pack_operation_id(operation.id.as_str())
+                            })
+                        })?,
+                ),
             };
             let selected = match self.select_attempt(
                 runtime,

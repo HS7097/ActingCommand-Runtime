@@ -51,6 +51,9 @@ const STOCK_KEY: &str = "resource.loop_stock";
 const BALANCE_KEY: &str = "resource.loop_balance";
 const NOT_MET: &str =
     actingcommand_execution_kernel::ExecutionKernelCode::ContainedTaskLoopConditionNotMet.as_str();
+// Workflow #506 S2, fix round 1: the row of what a round judged by.
+const ROUND_READ: &str =
+    actingcommand_execution_kernel::ExecutionKernelCode::ContainedTaskLoopRoundRead.as_str();
 
 // Every OCR region reads "20" at confidence 0.99, with the execution evidence a reading and an
 // adjustment's amount ask for (K2's reader). Fix round 1: with `stock_from_frame`, the mark's
@@ -1129,7 +1132,10 @@ fn balance_before_the_run() -> FactRecord {
 // steps and three taps. Held to the store's 100, the second round would have bought again. The
 // round's readings are stored and published nowhere: the run's end publishes the mark's readings
 // of the two frames it reached `shop` on, the last last, so the instance holds 10, written by the
-// mark.
+// mark. Adapted by fix round 1 (the coordinator's ruling 2): what each round judged by is a row of
+// the run's task diagnostic of the phase `loop` before the loop's end: round 1's
+// `contained_task_loop_round_read` (`pick`, `shop`, round 1, the balance 30 at the reader's
+// confidence, a capture time) and round 2's (round 2, 10), then the end.
 #[test]
 fn loop_h_s2_a_round_judges_by_its_own_balance_and_the_end_publishes_the_last_reading() {
     let reader = ReadsTwenty {
@@ -1168,9 +1174,28 @@ fn loop_h_s2_a_round_judges_by_its_own_balance_and_the_end_publishes_the_last_re
         run.receipt.result()
     );
     assert_eq!(run.inputs, 3);
-    let [row] = run.rows.as_slice() else {
-        panic!("one row of the phase loop: {:?}", run.rows);
+    let [first, second, row] = run.rows.as_slice() else {
+        panic!(
+            "two rows of the rounds and one of the end, of the phase loop: {:?}",
+            run.rows
+        );
     };
+    for (judged, round, read) in [(first, 1, 30), (second, 2, 10)] {
+        let outcome = &judged["data"]["error"]["outcome"];
+        assert_eq!(outcome["code"], ROUND_READ, "{judged}");
+        let values = &outcome["values"];
+        assert_eq!(values["pack_operation_id"], "pick", "{judged}");
+        assert_eq!(values["page_id"], "neutral/shop", "{judged}");
+        assert_eq!(values["count"], round, "{judged}");
+        assert!(values["observed_at_unix_ms"].is_u64(), "{judged}");
+        assert_eq!(
+            values["round_readings"],
+            json!([{"reading_id": "balance", "fact_key": BALANCE_KEY,
+                    "reading_value": format!("{{\"type\":\"integer\",\"value\":{read}}}"),
+                    "score_milli": actingcommand_contract::ocr_confidence_milli(Some(0.99))}]),
+            "{judged}"
+        );
+    }
     let outcome = &row["data"]["error"]["outcome"];
     assert_eq!(outcome["code"], NOT_MET, "{row}");
     let values = &outcome["values"];

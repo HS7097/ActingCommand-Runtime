@@ -85,7 +85,8 @@
 //!   of a task file, whatever it holds, in a `linear_steps` pack, read where the kernel's admission
 //!   reads it, a row of [`ROWS`].
 //! - **The readings of a loop's round**, 34 (Workflow #506 S2, register §1.570): the member `reads`
-//!   of a task file's `loop`, whatever it holds, in a `linear_steps` pack, a row of [`ROWS`].
+//!   of a task file's `loop`, whatever it holds but `null` (fix round 1: `reads: null` is no
+//!   `reads`), in a `linear_steps` pack, a row of [`ROWS`].
 //!
 //! Any other file needs nothing here, and so does a JSON file that does not read (the format step
 //! refuses it). A feature that adds a `package` revision adds its row here, in its own slice.
@@ -250,6 +251,8 @@ enum Holds {
     Object,
     /// Workflow #463 INT-1: an array with no element.
     EmptyArray,
+    /// Workflow #506 S2, fix round 1 (ruling 1): anything but `null`, which reads as no member.
+    NotNull,
 }
 
 /// When a row's member needs its revision.
@@ -647,18 +650,21 @@ const ROWS: [Row; 59] = [
         LOOP_REVISION,
     ),
     // 34, Workflow #506 S2 (§1.570; contracts/linear-steps.md, "What a round reads"): a loop's
-    // `reads`, the member of the object a task file's `loop` holds, whatever it holds, in a pack
-    // whose control's `execution_mode` is `linear_steps`: a Runtime of 0.12.106 refuses the
-    // member's name at its declaration gate (`UnknownField` at `/loop/reads`), whatever it holds;
-    // every Runtime before it refuses `/loop` itself, which row 33 counts. In a page-graph pack
-    // the loop is refused by this build (`loop requires linear_steps`), so it needs nothing here.
-    when(
-        TASK,
-        "reads",
-        Place::Under("loop"),
-        Condition::LinearSteps,
-        LOOP_READS_REVISION,
-    ),
+    // `reads`, the member of the object a task file's `loop` holds, in a pack whose control's
+    // `execution_mode` is `linear_steps`: a Runtime of 0.12.106 refuses the member's name at its
+    // declaration gate (`UnknownField` at `/loop/reads`); every Runtime before it refuses `/loop`
+    // itself, which row 33 counts. Fix round 1 (ruling 1): `reads: null` reads as no `reads` in
+    // this build's gate, its kernel and its contract, so it needs nothing beyond row 33's (a
+    // Runtime of 0.12.106 still refuses that name loudly at its gate). In a page-graph pack the loop
+    // is refused by this build (`loop requires linear_steps`), so it needs nothing here.
+    Row {
+        files: TASK,
+        name: "reads",
+        place: Place::Under("loop"),
+        holds: Holds::NotNull,
+        condition: Condition::LinearSteps,
+        revision: LOOP_READS_REVISION,
+    },
 ];
 
 /// What the rows read of the document they walk.
@@ -700,6 +706,7 @@ impl Row {
                 Holds::Text(text) => member.as_str() == Some(text),
                 Holds::Object => member.is_object(),
                 Holds::EmptyArray => member.as_array().is_some_and(Vec::is_empty),
+                Holds::NotNull => !member.is_null(),
             }
             && match self.condition {
                 Condition::Always => true,
