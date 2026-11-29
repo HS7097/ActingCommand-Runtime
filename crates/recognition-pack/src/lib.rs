@@ -111,6 +111,8 @@ pub use candidate_layout::{
 pub use candidate_layout::{CandidateNameBlock, CandidateNameRead, CandidateSharedLines};
 // Workflow #503 LIST-B: what the mapping judged of a layout's pool beside a projection.
 pub use candidate_layout::{CandidatePoolJudgements, CandidatePoolTiming, JudgedProjection};
+// Workflow #506 S5: a check that stands for a number, of a layout's integer or of a reading mark.
+pub use candidate_layout::{CandidateSeenFeature, check_confidence_milli};
 
 pub type RecognitionPackResult<T> = Result<T, RecognitionPackError>;
 

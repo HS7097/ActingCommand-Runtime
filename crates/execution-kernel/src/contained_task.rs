@@ -3143,6 +3143,20 @@ pub trait ContainedTaskRuntime {
         self.record_ocr_evaluation(target_id, result)
     }
 
+    /// Workflow #506 S5 (`contracts/resource-readings.md`, "A check that stands for the number"):
+    /// one evaluation of a check of a reading mark's `when_seen`, recorded at the join, on the
+    /// frame handed to recognition at `captured_at`, before the mark's text's evaluation when the
+    /// mark read its text. A runtime that keeps the run's frames records it against that frame; a
+    /// package without the member records none.
+    fn record_reading_check(
+        &mut self,
+        _captured_at: SystemTime,
+        _target_id: &str,
+        _result: &actingcommand_recognition_pack::RecognitionPackResult<TargetEvaluation>,
+    ) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
     /// Workflow #384 D2-S3: one adjustment amount's OCR evaluation, recorded at the join, on the
     /// frame its operation was confirmed on at `captured_at`. A runtime that keeps the run's
     /// frames records it against that frame.
@@ -10631,6 +10645,26 @@ impl TaskProgram {
                 }
                 return Err(error);
             }
+            // Workflow #506 S5 (`contracts/resource-readings.md`, "A check that stands for the
+            // number"): each check of `when_seen` is a target the declaration of the mark's page
+            // names, so it is judged on the very frame the mark reads, and one whose evaluation
+            // gives a confidence, which the reading then carries.
+            for (entry, seen) in reading.when_seen.iter().flatten().enumerate() {
+                let refusal = seen_target_refusal(
+                    detector,
+                    evaluator,
+                    (self.game.as_str(), reading.page_id.as_str()),
+                    &seen.target_id,
+                );
+                if let Some(refusal) = refusal {
+                    let mut error = invalid(refusal);
+                    if let Some(issue) = error.declaration_issue.as_mut() {
+                        issue.field_path =
+                            format!("/resource_readings/{index}/when_seen/{entry}/target_id");
+                    }
+                    return Err(error);
+                }
+            }
         }
         // Workflow #384 D2-S3: an adjustment's amount is read from its own target as a mark is.
         for (index, adjustment) in self.resource_adjustments.iter().flatten().enumerate() {
@@ -11037,6 +11071,46 @@ fn reading_target_refusal(
         [RecognitionTarget::Ocr(target)] if target.locate.is_some() => Some("target_locates_text"),
         [RecognitionTarget::Ocr(_)] => None,
         _ => Some("target_not_ocr"),
+    }
+}
+
+/// Workflow #506 S5 (`contracts/resource-readings.md`, "A check that stands for the number"): a
+/// check of a mark's `when_seen` is a target that the declaration of the mark's page names (as a
+/// required, an `any_of`, an optional or a forbidden target), else `seen_target_not_of_page`; and
+/// it is exactly one template, OCR or NN target, the kinds whose evaluation gives a confidence,
+/// else `seen_target_no_confidence`. `None` when both hold.
+fn seen_target_refusal(
+    detector: &PageDetector,
+    evaluator: &RecognitionEvaluator,
+    (game, page_id): (&str, &str),
+    target_id: &str,
+) -> Option<&'static str> {
+    let of_page = detector
+        .page_definitions()
+        .iter()
+        .filter(|page| crate::page_anchor_matches(game, &page.id, page_id))
+        .any(|page| {
+            page.required
+                .iter()
+                .chain(page.any_of.iter().flatten())
+                .chain(&page.optional)
+                .chain(&page.forbidden)
+                .any(|named| named == target_id)
+        });
+    if !of_page {
+        return Some("seen_target_not_of_page");
+    }
+    let matching = evaluator
+        .pack()
+        .targets
+        .iter()
+        .filter(|target| recognition_target_id(target) == target_id)
+        .collect::<Vec<_>>();
+    match matching.as_slice() {
+        [RecognitionTarget::Template(_) | RecognitionTarget::Ocr(_) | RecognitionTarget::Nn(_)] => {
+            None
+        }
+        _ => Some("seen_target_no_confidence"),
     }
 }
 

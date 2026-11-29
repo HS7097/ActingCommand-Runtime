@@ -56732,6 +56732,138 @@ refused `pack_invalid` naming the pack's file.
 refuses only its dispatches; a record the workbench wrote stays a record of a code that build does
 not know and reads as any other. In the release notes' language: 调度规则（含被暂缓的）若点名了它所属任务包没有声明的结局键，`standard-pack check` 现在直接失败、安装器的 `place` 在计划阶段就拒绝放置（`standard_pack_root_invalid` 之外的新码 `standard_pack_rule_outcome_undeclared`，指出规则、成员、键和任务包）；Runtime 的调度工作台在组合时每条规则记一次警告，照常激活，这类规则的派发仍像以前一样被拒绝。
 
+### 1.571 Slice #506 S5 (0.12.107): an integer reading can say "sold out here, which is 0", by a declared word or by a declared check (board #506, an approved feature; the rulings are the coordinator's of 11-29, which adopt the read-only design study's B5.3 and build its B5.4 because such screens were found, not the owner's words; coordinator work order `rd-1123/brief-506-s5.md`; on main `a14efd07`, v0.12.106, which holds §1.564 to §1.567; slices built beside it write §1.568 to §1.570 and take `package` 34)
+
+[ocr-fields.md](ocr-fields.md) (the paragraph of Workflow #506 S5, the dictionary's `words`),
+[resource-readings.md](resource-readings.md) ("A check that stands for the number", the
+declaration table, "Kernel reading", the list's `list_position_unread`),
+[business-identity-consensus.md](business-identity-consensus.md) ("A check that stands for a
+number"), [task-diagnostic-stream.md](task-diagnostic-stream.md) (the target row's phase),
+[resource-verify.md](resource-verify.md) (row 35) and [component-interfaces.md](component-interfaces.md)
+(`package` row 35) are the contract.
+
+**What it is for.** After a purchase the owner wants the real numbers read back: the balance, and
+how many more of an item can be bought, sold out recorded as an explicit 0. Until now an integer
+reading of a card that shows sold out was a failed reading (`invalid_integer`): a mark published
+nothing, a list with such a column published nothing at all, a select's feature was unknown.
+
+**The four ways a screen shows sold out** (the resource side read its recorded frames of several
+shops; here in neutral words) and the form that answers each:
+
+| The screen | The form |
+|---|---|
+| a word or a short phrase where the number stands (about a dozen texts in three languages, some a "limit 0" phrase that already holds a digit) | `words` of the number's dictionary |
+| a stamp or a ribbon over the item's picture, the card otherwise unchanged | `when_seen`, a check of the card (a layout's integer) or of the page (a mark) |
+| a grey veil over the whole card, no text | `when_seen`, alike |
+| the card leaving the list, the cards after it moving up | nothing to build: a list keyed by identity has no row of it, and a pool that reads its row counts 0 (LIST-A) |
+
+**The rulings, as built.**
+- *1, words.* `IntegerDictionary` gains `words` (1 to 16 entries of exactly `text`, 1 to 64 bytes,
+  none twice, and `value`), tried first after the trim (`IntegerDictionary::word_value`) in the
+  three places that read a number: `ResourceReadingDeclaration::parse_parts`, a value-test side
+  (`read_value_operand`) and a layout's integer (`CandidateIntegerDeclaration::parse`, whose
+  `integer` gains the whole `dictionary`). The word's number is then range-checked as any reading;
+  any other text goes on as before. Refused beside `current_capacity` and `clock_hms`, and a word's
+  number outside the range (`IntegerDictionary::refused_beside`, the one rule every reader calls).
+- *2, a check that stands for a number.* A mark's `when_seen` names targets of its page (the
+  declaration of its page names them, so they are judged on the very frame the mark reads); a
+  layout integer's `when_seen` names `passed` features of the same layout declared before it. One to
+  four entries, judged in their order before the text: the first that passes is the reading's
+  number at the check's confidence, the text not read. On the reading thread the checks are
+  evaluated on the handed-off frame (and on each frame of an agreement) before the mark's OCR, in
+  `read_mark`; `judge_mark` gives the entry's number (`seen_value`, range-checked) or judges the
+  text as before. On a card, `seen_integer` reads the check features the card already carries.
+- *Why an unresolved check reads the text.* A check that cannot be evaluated gives no evidence that
+  the number is gone; giving 0 would make weak evidence a number a purchase decision may read. So
+  it counts as not seen and the text decides: a readable number is still read, and a number
+  hidden under a stamp nobody saw fails as without the member. A failed check never fails the run.
+- *3, evidence.* A word: the read text stays the evidence (the OCR row's `raw_text`, the feature's
+  `ocr` input), as the dictionary's substitutions are shown. A check of a mark: a task diagnostic
+  target row of the phase `post_admission` on the frame, naming the check's id and verdict
+  (`ContainedTaskRuntime::record_reading_check`, written by the host's
+  `diagnostic_reading_check`), and no OCR row of the mark's target on that frame. A check of a card:
+  the integer's one evidence sample takes the check's own value as its `scalar` input. No record,
+  member of a record or code is added; the target row's phase is a new value of an existing string
+  member, as §1.254 AC4-7 added `expect_after`.
+- *4, validation.* Declaration gate (`ResourceReadingDeclaration::refused_member`, shape by
+  `when_seen_shape_refusal` and `integer_dictionary_refusal`): a number outside the range, a text
+  twice, either form beside `current_capacity` or `clock_hms` (a mark's checks on a completion time
+  too), other than 1 to 4 checks, an unknown or missing member, each `InvalidValue` (or the shape's
+  reason) at its member. Admission: a check no declaration of the mark's page names
+  (`seen_target_not_of_page`) and one that is no template, OCR or NN target, the kinds whose
+  evaluation gives a confidence (`seen_target_no_confidence`), each a detail of the existing
+  `contained_task_resource_reading_invalid` at `…/when_seen/<k>/target_id`. A layout: a check that
+  is no `passed` feature declared before the integer (`CandidateLayout::misplaced_seen_feature`)
+  at `…/integer/when_seen/<k>/feature`, the bounds in `CandidateIntegerDeclaration::validate`.
+- *5, `package` 35* (row 35 of both tables; `STAND_IN_REVISION`): `words` under `dictionary`,
+  `dictionary` under `integer`, `when_seen` under `resource_readings` and under `integer`, in a pack
+  of either mode; this build declares [3, 35].
+- *6, unchanged.* A package with none of the members: its marks read through the same calls (no
+  check evaluated, the OCR evaluated and recorded as before), its value tests, features, lists and
+  selects byte for byte, its revision as before.
+
+**Decided here** (each the smallest form the rulings leave open). The check a card's integer names
+is declared before it: a card's features are judged in their declared order (stop question 1: the
+other feature's result is there for the same card, when it comes first). A mark's check is a
+template, OCR or NN target, because a published reading carries a confidence; a card's check may
+be any `passed` feature (a feature's confidence may be none). The mark's `minimum_confidence_milli`
+is its text's floor; a check passes by its own threshold. The checks of a mark are evaluated on the
+reading thread, not taken from the page gate's evaluation: a linear frame keeps no page evaluation
+(stop question 2: packages without the member evaluate and record exactly what they did).
+
+**Stop questions, answered by reading.** (1) Features are judged per card in declaration order
+(`project_reading`); an earlier feature's value is in the card's map. (2) A mark's checks go to the
+same reading job as its target, only for a mark that declares them. (3) The dictionary's place is
+shared only by marks, value-test sides and (now) features: an operation's `0.8` field, a field list
+and an adjustment's amount use no `IntegerDictionary`. (4) A Runtime declaring [3, 35] admits every
+pack of 33 or less; an installer of 0.12.106 refuses only a bundle declaring 35 (rows 29 to 33's
+precedent), and nothing checks the Runtime's own `package` maximum against an installer.
+
+**Tests** (exec gate map rows "#506 S5"; no clock read in a gate file). None was run here; each was
+read against its path.
+
+| Test | What it shows |
+|---|---|
+| recognition-pack `candidate_layout::gate_506_s5::s5_r1_a_declared_word_reads_its_number_on_an_integer_feature_and_an_undeclared_one_does_not` | a card showing the word reads 0 at the text's confidence, the text its evidence's input; 7 reads 7; another word `out_of_domain` |
+| `…::s5_r2_a_declared_word_reads_its_number_on_a_value_test_side` | the word reads 0 and the side compares; another word leaves the side `invalid` |
+| `…::s5_r3_a_card_whose_check_passed_reads_the_declared_number_at_the_checks_confidence` | the stamped card reads 0 at the stamp's confidence, its count never read, its evidence the check's value; a card whose stamp is off reads its count; a card with no stamp check reads its count |
+| `…::s5_r4_the_entries_are_judged_in_their_order` | two checks that pass: the first entry's number, either order |
+| `…::s5_r5_validation_refuses_each_rule_at_its_member` | eleven layout refusals and two value-test refusals, each at its member |
+| execution-kernel `contained_task::readings::gate_506_s5::s5_k1_a_declared_word_reads_its_number_on_a_mark_and_an_undeclared_word_stays_invalid` | a mark's word reads 0, a number reads, another word `invalid_integer`; no check evaluated |
+| `…::s5_k2_a_check_that_passed_stands_for_the_number_and_one_that_failed_leaves_the_text` | a passed check gives 0 at 875 (under the mark's 900), the text unread even when readable; a check off or failing leaves the text: 12 read, an unreadable count `invalid_integer` |
+| `…::s5_k3_the_checks_are_judged_in_their_order` | the first that passes stands and the next is not evaluated; a first that does not pass leaves the next |
+| `…::s5_k4_a_run_records_the_check_and_gives_its_number_as_any_reading` | a run records the check, no OCR of the count, and the reading 0 of the key; without the member the count's evaluation alone and its reading |
+| `…::s5_k5_admission_and_the_declaration_gate_refuse_each_rule_at_its_member` | a check of the page admitted; `seen_target_not_of_page` and `seen_target_no_confidence` at the entry's target; nine gate refusals at their member |
+| `…::s5_k6_a_list_column_of_sold_out_cards_holds_their_zero` | the stamped card and the word's card are rows with 0 beside a row with 5, at 875; without the members both counts unknown |
+| `…::s5_k7_a_selects_policy_reads_the_zero_as_a_number` | the policy's gate refuses the two 0 cards and selects the third; without the members it aborts on the unknown counts |
+| actinglab `tests::gate_506_s5::s5_a_member_that_stands_for_a_number_needs_revision_35_and_nothing_else_does` | each member needs 35 in either mode; a dictionary without words keeps 6, a task without any 3 |
+
+Adapted, the requirement raising `package` to [3, 35]: actinglab's `gate_455_rr1`, `gate_455_tk1`
+and `gate_477_cv1`, lab's `gate_463_sel2l_rows`, lab-rescue's `gate_463_v1`, recognition-pack's
+`gate_463_sel2l`, the kernel's `gate_463_kp1` and actinglab-architecture's `component_interfaces`;
+the literal of `ResourceReadingDeclaration` in runtime-host's `gate_384_d2s3` names no checks. Until
+the slice that takes 34 is stacked, nothing of this slice's pins asks for row 34: the range's pins
+and the tables say 35 and the revision table holds no row 34.
+
+**At deploy.** Nothing to configure. A pack that writes either form needs this build: its bundle
+declares `package` 35, which an installer of an earlier range refuses at its edge. On production a
+reading given by a check is read on the task diagnostic: the check's target row of the phase
+`post_admission` on the reading's frame, and the published integer under the mark's key.
+
+**Rollback** (to 0.12.106). Nothing stored changes shape: a word's or a check's number is an
+ordinary integer fact; a check's row is a target row whose phase an earlier build reads as any
+string. A pack that writes either form is refused by the earlier build's declaration gate at every
+run (`UnknownField` at `…/dictionary/words` and `/resource_readings/<i>/when_seen`, `InvalidType`
+at a layout whose `integer` writes them): take such packs out of the root first. In the release
+notes' language: 整数读数可以用两种写法表示「售罄即 0」：数的字典里声明的词（`words`），或声明的检查（读数标记的 `when_seen` 指页上的目标，候选布局整数特征的 `when_seen` 指同一卡片上先声明的 `passed` 特征）；检查判不了时当作没看见、照旧读文字；`package` 升到 35。
+
+**Known limits.** A word is compared byte for byte with the trimmed text: a misread word is not a
+word (the confusions apply after it, not to it). A mark's check must be one its page names, so a
+stamp seen only on another page is no check of that mark. A card's check is judged on the card's
+own features: a check of the whole page is no check of a card. A check of a mark costs one
+evaluation of its target on each frame the mark reads, on the reading thread; the page gate's
+evaluation of the same frame is not reused.
+
 ## 2 Removals and changes of option 丙 (M-PKG §4.3, §4.4)
 
 Deleted outright, no old-version reader (M-PKG §7). The slice named deletes the field and its

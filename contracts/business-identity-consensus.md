@@ -201,6 +201,11 @@ layout is refused (`InvalidValue`). It belongs to `package` revision 6. Bounds s
 `0 <= min <= max <= 2^53-1`; confidence is 1..=1000. The result is a real integer, not a milli
 quantity. Missing/low confidence and failed parsing produce typed Unknown. `passed` and
 `measure_milli` retain their existing meanings, including OCR confidence for `measure_milli`.
+Workflow #506 S5 (`package` revision 35, since 0.12.107): `integer` may also declare
+`dictionary`, the number's dictionary of a reading mark's value, `words` included
+([ocr-fields.md](ocr-fields.md), the paragraph of Workflow #506 S5), applied after the trim and
+before the parser, and `when_seen`, checks of the same card that stand for a number ("A check that
+stands for a number" below). Without either the feature reads its text as before.
 
 The layout's `unknown_identity` defaults to `reject`. Explicit `readable_attributes` allows
 ranking using known current attributes. Hard gates cannot substitute a passing verdict for
@@ -218,6 +223,51 @@ select over a scan (Workflow #308 SEL-L4b, [selection-graph.md](selection-graph.
 over a scan") confirms differently: by the business identity at the chosen content position
 only, on a fresh frame aligned against the scan's content map. It compares no hash and no
 other instance.
+
+### A check that stands for a number
+
+Workflow #506 S5 (register §1.571; `package` revision 35, since 0.12.107). A card may show that
+its number is gone without a text where the number stands: a stamp or a ribbon over its picture,
+or a grey veil over the whole card. Such a card is read by a check of the card, and the
+`ocr_integer` feature says which check stands for which number:
+
+```json
+{"name": "stamp", "value": "passed", "target": "card/stamp", "offset": {"x": 4, "y": 4}},
+{"name": "left", "value": "ocr_integer", "target": "card/left", "offset": {"x": 60, "y": 40},
+ "integer": {"min": 0, "max": 99, "minimum_confidence_milli": 800,
+             "when_seen": [{"feature": "stamp", "value": 0}]}}
+```
+
+- **Declaration.** `when_seen` holds 1 to 4 entries of exactly `feature` and `value`. `feature`
+  names a `passed` feature of the same layout declared before the integer feature: a card's
+  features are judged in their declared order, so the check's verdict for the same card is known
+  when the integer is judged (else `InvalidValue` at `…/integer/when_seen/<k>/feature`). `value`
+  lies in the feature's `min..=max`; the member is refused beside `current_capacity` and
+  `clock_hms`, and with other than 1 to 4 entries (the layout's rule,
+  `CandidateIntegerDeclaration::validate`). A wrong JSON type is `InvalidType` and another member
+  `UnknownField`, at its pointer.
+- **Judging.** For each actionable card, the entries are judged in their order before the text is
+  read. The first whose `passed` feature the card carries as `true` holds: the feature is
+  `Integer {value, confidence}`, the entry's number at the check's own confidence (none for a check
+  whose kind gives none), checked against the range as a read text is, and the integer's target is
+  not evaluated for that card. A check the card carries as `false` is not seen, and so is one the
+  card does not carry (a slot that maps no target to it). Where no entry holds, the text is read as
+  before: a number that is readable is still read, and a number hidden under a stamp the check did
+  not see stays `out_of_domain` as before. A `passed` feature has a verdict wherever its target
+  was evaluated; an evaluation error fails the projection as before.
+- **Evidence.** A feature given by a check has one evidence sample on the transaction's current
+  frame whose input is `scalar`, the check's own value (`{"type": "boolean", "value": true, ...}`),
+  where a read feature's input is the OCR text; the check is the first entry of `when_seen` the
+  card carries as true, and its target's evaluation is recorded as every evaluated target's is.
+  No member, record or code is added; the candidate content hash covers the feature's value as for
+  any integer.
+- **Consumers.** A list reading's column and a select's field read the integer as any integer:
+  a card with a check that holds is a known row with that number (its confidence the check's),
+  where before an unreadable number made the list's position unread and the whole list give no
+  reading; a policy compares it as a number.
+- A Runtime before 0.12.107 refuses a feature's `integer` that declares `dictionary` or
+  `when_seen` at its declaration gate (the `integer` object denies unknown members:
+  `resource_declaration_invalid`, `InvalidType` at the layout).
 
 ## Finite consensus
 

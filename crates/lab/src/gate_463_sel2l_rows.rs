@@ -1114,9 +1114,10 @@ fn sel2l_rows_the_generated_package_is_admitted_at_package_20_and_refused_below(
     // (register §1.541) to [3, 30], a scan's end that requires the list to be stationary,
     // Workflow #503 LIST-D (register §1.544) to [3, 31], a layout's own budget of OCR and NN
     // evaluations, Workflow #455 RR4a (register §1.546) to [3, 32], a root's `goal-tables.json`
-    // that writes the names a person reads, and Workflow #506 S1 (register §1.564) to [3, 33], a
-    // linear task's loop; [20, 20] stays within it.
-    assert_eq!(own, [3, 33]);
+    // that writes the names a person reads, Workflow #506 S1 (register §1.564) to [3, 33], a
+    // linear task's loop, and Workflow #506 S5 (register §1.571) to [3, 35], what stands for a
+    // reading's number; [20, 20] stays within it.
+    assert_eq!(own, [3, 35]);
     assert!(package_edge_holds(own, [20, 20]));
     assert!(!package_edge_holds([3, 19], [20, 20]));
 }
