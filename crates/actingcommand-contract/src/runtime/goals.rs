@@ -25,8 +25,8 @@
 //! - Workflow #455 RR4b-2 with RR4b-L (register §1.562; `runtime-client` 16): three more parts of
 //!   the same read, which no client of 15 sends: what the last evaluation's set of the records
 //!   still needs of each pool and which tasks that need lifted (`needs`), the items those rows
-//!   name (`items`), and which stored targets are a pool's line (`lines`). The parts of 15 answer
-//!   as before, byte for byte.
+//!   name (`items`), and which stored targets are a pool's line and which tasks the last evaluation
+//!   pressed below each (`lines`). The parts of 15 answer as before, byte for byte.
 
 use crate::outcome::CodeStr;
 use crate::{EventId, Initiator, ResourceTargetObservation, ResourceTargetView, RuntimeChannel};
@@ -520,7 +520,8 @@ pub enum GoalPagePart {
     /// Workflow #455 RR4b-2 (`runtime-client` 16): the items of the accepted tables the rows of
     /// `needs` name, with their names and whether each has a recipe.
     Items,
-    /// Workflow #455 RR4b-L (`runtime-client` 16): each stored target that is its pool's line.
+    /// Workflow #455 RR4b-L (`runtime-client` 16): each stored target that is its pool's line;
+    /// fix round 1: with the tasks the last evaluation pressed below it.
     Lines,
 }
 
@@ -778,9 +779,10 @@ impl<'de> Visitor<'de> for GoalPageTextVisitor {
 /// read; `records_state` (`records`) the stored `session.goal_records` record; `ladder`
 /// (`positions`) the ladder read; then the rows after the cursor, the part's rows in all
 /// (`rows_total`), why the page stopped (`cut`) and where the next begins (`next`, exactly when
-/// rows remain). Workflow #455 RR4b-2 (`runtime-client` 16; the parts `needs` and `items` alone,
-/// absent on every other): the time of the evaluation whose set the rows come from
-/// (`evaluated_at_unix_ms`), or, with no row, why there is no set (`kept_state`).
+/// rows remain). Workflow #455 RR4b-2 (`runtime-client` 16; absent on every other part): the time
+/// of the evaluation whose set the rows come from (`evaluated_at_unix_ms`; fix round 1: on `lines`
+/// too, the evaluation whose pressed tasks its rows carry, where there is one), or, with no row,
+/// why there is no set (`kept_state`, `needs` and `items` alone).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GoalPageView {
@@ -1044,17 +1046,26 @@ pub enum GoalPageRow {
     },
     /// Workflow #455 RR4b-L: a stored target that is its pool's line: its id, its pool as stored,
     /// the `resource` entry of `goals.json` that shows it (absent when none does) and the line's
-    /// amount.
+    /// amount. Fix round 1: where the evaluation that answered the page judged this line at this
+    /// amount, the tasks whose decision in it carried `spend_line_pressed` for the pool, in
+    /// catalogue order: at most [`MAX_GOAL_PAGE_LIFTED`] of them, `pressed_total` in all (an empty
+    /// list: nothing pressed); absent, both, for a line it did not judge (stored or set again
+    /// since, not in effect then, or no evaluation yet).
     Line {
         target_id: String,
         pool: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         entry: Option<String>,
         at_least: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pressed: Option<Vec<String>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pressed_total: Option<u32>,
     },
 }
 
-/// Workflow #455 RR4b-2: the most tasks a `pool` row lists in `lifted`.
+/// Workflow #455 RR4b-2: the most tasks a `pool` row lists in `lifted`; fix round 1: and a `line`
+/// row in `pressed`.
 pub const MAX_GOAL_PAGE_LIFTED: usize = 256;
 
 /// Workflow #455 RR4b-2: how a pool's need was reached: the pool of an item without a recipe

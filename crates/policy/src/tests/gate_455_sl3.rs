@@ -1385,3 +1385,111 @@ fn catalog(task_list: Vec<Value>, pool_list: Value) -> CompiledCatalog {
     })
     .unwrap_or_else(|failure| panic!("the catalog compiles: {:?}", failure.diagnostics()))
 }
+
+// ---- #455 RR4b-2 fix round 1 (0.12.105; register §1.562; contracts/runtime-interface.md, "The
+// goal page's needs and lines"): the lines in effect the evaluation judged by, handed out beside
+// it, with the tasks its decisions say were pressed below each, on this file's world. ----
+
+impl World {
+    /// The round of [`World::evaluate`] by the entry that hands out the needs and the lines, with
+    /// the pressed tasks noted from its decisions as the policy host notes them.
+    fn evaluate_with_lines(&self) -> (PolicyEvaluation, crate::EvaluatedNeeds) {
+        let facts = self.facts();
+        let resource_snapshot = resources(&self.catalog, &facts);
+        let mut memory = CappedMemory::default();
+        let mut left_out = LeftOutFacts::default();
+        left_out.give_handed_runs(self.handed.clone());
+        let (evaluation, mut taken) = crate::evaluate_with_goal_needs::<PolicyEvaluationError>(
+            &self.catalog,
+            &facts,
+            &resource_snapshot,
+            time(self.now),
+            11,
+            &BTreeSet::new(),
+            &refresh_inputs(),
+            &RemedyPlan::default(),
+            &ChainHandoverInputs::default(),
+            &RunSlots::default(),
+            &OwedReruns::default(),
+            &InstanceHolds::default(),
+            &NoProgressGuards::default(),
+            &mut memory,
+            &InstancePoolLines::default(),
+            &left_out,
+            &crate::DeviceGroups::default(),
+            |_, _, _| Ok(false),
+            |_: &DispatchIntent| Ok(CandidateEligibility::Eligible),
+        )
+        .unwrap_or_else(|error| panic!("the round evaluates: {error}"));
+        taken.note_pressed(&self.catalog, &evaluation.decisions);
+        (evaluation, taken)
+    }
+}
+
+// RR4b-2 l2 (the fix round's ruling 1). t4's world read at 250 below a line of 400 on the currency,
+// with a line of 100 on the second pool, which no task consumes: the round by the entry that hands
+// out the lines equals, whole, the round of `evaluate_with_left_out_facts`. It hands out both lines
+// of the instance at their amounts. On the currency the tasks pressed are exactly the decisions
+// that carry `spend_line_pressed` for it, `task_high` still dispatched and `task_low` held, listed in
+// catalogue order (`task_low` first, while the decisions are in task order); on the second pool
+// nothing is pressed, an empty list. Without a record no line is handed out.
+#[test]
+fn rr4b2_l2_the_tasks_a_line_pressed_are_the_decisions_that_carry_spend_line_pressed() {
+    let world = || {
+        World::new(
+            vec![
+                spender("task_low", 5_000, 10),
+                spender("task_high", 50_000, 10),
+            ],
+            Some(250),
+        )
+    };
+    let lined = || world().with_lines(&[("line", CURRENCY, LINE), ("saved", SECOND, 100)]);
+    let plain = lined().evaluate();
+    let (handed, taken) = lined().evaluate_with_lines();
+    assert_eq!(handed, plain, "the evaluation, whole");
+    assert_eq!(dispatched(&handed), ["task_high"], "{handed:#?}");
+    let carrying = handed
+        .decisions
+        .iter()
+        .filter(|entry| entry.instance_id.as_deref() == Some(A))
+        .filter(|entry| {
+            entry.reasons.iter().any(|given| {
+                given.outcome.is(PolicyCode::SpendLinePressed)
+                    && given.outcome.value("pool_id") == Some(&json!(CURRENCY))
+            })
+        })
+        .map(|entry| entry.task_id.as_str())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(carrying, BTreeSet::from(["task_high", "task_low"]));
+    let lines = taken
+        .lines(A)
+        .unwrap_or_else(|| panic!("the lines of {A} handed out: {taken:#?}"));
+    assert_eq!(
+        lines,
+        &BTreeMap::from([
+            (
+                CURRENCY.to_owned(),
+                crate::LineJudged {
+                    at_least: LINE,
+                    pressed: vec!["task_low".to_owned(), "task_high".to_owned()],
+                },
+            ),
+            (
+                SECOND.to_owned(),
+                crate::LineJudged {
+                    at_least: 100,
+                    pressed: Vec::new(),
+                },
+            ),
+        ])
+    );
+
+    let (unlined, none) = world().evaluate_with_lines();
+    assert_eq!(unlined, world().evaluate(), "without a record");
+    assert_eq!(
+        none.lines(A),
+        None,
+        "without a record no line is handed out"
+    );
+}

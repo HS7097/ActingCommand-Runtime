@@ -2737,7 +2737,9 @@ pub fn evaluate_with_device_groups<E: From<PolicyEvaluationError>>(
 /// numbers of each goal's `goal_records_need` with the tasks whose term carried it, as the
 /// resolution of the instance's goals computed them for its decisions. The evaluation is the one
 /// `evaluate_with_device_groups` gives, byte for byte; nothing more is computed for what is handed
-/// out, which the host keeps for the goal page's parts `needs` and `items`.
+/// out, which the host keeps for the goal page's parts `needs` and `items`. Fix round 1: and the
+/// lines in effect its benefit gate judged by, on which the host notes the tasks the standing
+/// decisions say were pressed (`EvaluatedNeeds::note_pressed`), for the part `lines`.
 #[allow(clippy::too_many_arguments)]
 pub fn evaluate_with_goal_needs<E: From<PolicyEvaluationError>>(
     catalog: &CompiledCatalog,
@@ -2938,6 +2940,9 @@ fn evaluate_round<E: From<PolicyEvaluationError>>(
     // the benefit gate through the placement context.
     let (weighed, stored_lines) =
         crate::resource_targets::weighed_policies_and_lines(catalog, facts, time)?;
+    // #455 RR4b-2 fix round 1 (register §1.562): the lines in effect it judges by are handed out
+    // too, for the host to note the tasks they pressed once the decisions stand.
+    taken.give_lines(&stored_lines);
     let target_policies = crate::resource_targets::stack_record_needs(
         weighed,
         left_out.record_needs(),

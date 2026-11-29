@@ -2100,6 +2100,13 @@ impl StoredSpendLines {
     pub(crate) fn line(&self, instance_id: &str, pool_id: &str) -> Option<u64> {
         self.by_instance.get(instance_id)?.get(pool_id).copied()
     }
+
+    /// #455 RR4b-2 fix round 1 (register §1.562): every line in effect, by instance alias, then by
+    /// catalogue pool id, which the evaluation hands out with the tasks it pressed
+    /// (`EvaluatedNeeds::give_lines`).
+    pub(crate) fn in_effect(&self) -> &BTreeMap<String, BTreeMap<String, u64>> {
+        &self.by_instance
+    }
 }
 
 /// #455 SL2 (register §1.547; `contracts/resource-targets.md`, "A pool's line"): the stored

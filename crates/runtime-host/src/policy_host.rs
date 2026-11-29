@@ -4589,6 +4589,13 @@ impl PolicyHost {
         crate::goal_page_needs::KeptNeeds::of(self.goal_needs.as_ref(), instance_id)
     }
 
+    /// #455 RR4b-2 fix round 1 (register §1.562): what the latest evaluated cycle judged of
+    /// `instance_id`'s lines in effect and the tasks it pressed below them, for the goal page's part
+    /// `lines`: a copy, read under the policy's lock alone.
+    pub(crate) fn kept_goal_lines(&self, instance_id: &str) -> crate::goal_page_needs::KeptLines {
+        crate::goal_page_needs::KeptLines::of(self.goal_needs.as_ref(), instance_id)
+    }
+
     /// Workflow #386 SR-6b, MCP-19a (register §1.143): the latest evaluated cycle's not-run
     /// explanation for `instance` (every instance when absent), with the selected decision's
     /// dispatch state as the dispatch projection holds it now: `pending` before its intent is
@@ -5419,7 +5426,7 @@ impl PolicyHost {
         // #484 IDLE-W2 fix round 1: the look ahead's failures are kept for the cycle whatever the
         // evaluation's result, so none is lost behind a failed evaluation.
         self.idle_look_ahead_failures.extend(look_ahead_failures);
-        let (mut evaluation, taken_needs) = evaluation?;
+        let (mut evaluation, mut taken_needs) = evaluation?;
         procedure_manifest.bind_evaluation(&mut evaluation)?;
         // Workflow #411 B15 R4 (model-b15 §7.5 to §7.7): the stops, lifts and expiries the plan
         // and the evaluation decided, each checked against the planning-signal projection before
@@ -5808,10 +5815,14 @@ impl PolicyHost {
         // dispatches, replaced with the explanation it belongs to.
         self.idle_read = Some(dispatches_read);
         // #455 RR4b-2 (register §1.562): what this evaluation handed out of the needs it was given,
-        // replaced likewise; the goal page's parts `needs` and `items` read it.
+        // replaced likewise; the goal page's parts `needs` and `items` read it. Fix round 1: with
+        // the tasks pressed below each line in effect it judged by, read from its decisions as they
+        // stand (after a second judgement, as the needs are), none of them changed; `lines` reads
+        // them.
+        taken_needs.note_pressed(&active.compiled, &evaluation.decisions);
         self.goal_needs = Some(crate::goal_page_needs::KeptGoalNeeds {
             evaluated_at_unix_ms: time.unix_ms,
-            instances: taken_needs.into_instances(),
+            taken: taken_needs,
         });
         // Workflow #438 HELD-1 (register §1.322 HELD-R6; `scheduling/README.md`, "Held records"):
         // after the evaluation and its explanation, the ends of the holds it found ended, then the
@@ -6487,6 +6498,13 @@ impl PolicyHost {
     /// catalog built one.
     pub(crate) fn built_table(&self) -> Option<crate::remedy::BuiltTable> {
         self.remedies.table().cloned()
+    }
+
+    /// #455 RR4b-2 fix round 1 (register §1.562): the same table where it is kept, for the goal
+    /// page's parts `needs`, `items` and `lines` to judge under the policy's lock whether the page
+    /// is in memory, without a copy.
+    pub(crate) fn remedy_table(&self) -> Option<&crate::remedy::BuiltTable> {
+        self.remedies.table()
     }
 
     /// Workflow #463 V3: the `policy_dispatch_parameters` the last evaluation's remedy plan gave

@@ -4100,6 +4100,19 @@ impl RuntimeHost {
         ))
     }
 
+    /// #455 RR4b-2 fix round 1, test only: what the policy host keeps of the last evaluated
+    /// cycle's lines in effect on `instance_id` and the tasks it pressed below them, as the goal
+    /// page's part `lines` reads it.
+    #[cfg(test)]
+    pub(crate) fn policy_kept_lines_for_test(
+        &self,
+        instance_id: &str,
+    ) -> RuntimeHostResult<crate::goal_page_needs::KeptLines> {
+        let shared = self.shared_ref(HostLocation::GoalPageView)?;
+        let policy = lock(shared.policy()?, HostLocation::GoalPageView)?;
+        Ok(policy.kept_goal_lines(instance_id))
+    }
+
     #[cfg(test)]
     pub(crate) fn replace_procedure_manifest_for_test(
         &self,

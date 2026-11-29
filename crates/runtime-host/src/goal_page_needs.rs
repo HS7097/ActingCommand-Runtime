@@ -8,8 +8,11 @@
 //! - **What is kept** ([`KeptGoalNeeds`]): the policy host keeps, beside the not-run explanation,
 //!   what the last evaluation handed out of the needs it was given
 //!   (`actingcommand_policy::evaluate_with_goal_needs`): for each instance whose set it stacked, the
-//!   set and the numbers of each goal's `goal_records_need` with the tasks whose term carried it.
-//!   Each evaluation replaces it; nothing of it is stored, and a start begins with none.
+//!   set and the numbers of each goal's `goal_records_need` with the tasks whose term carried it;
+//!   fix round 1: and the lines in effect it judged by, on which the policy host noted, from the
+//!   decisions that stand, the tasks whose decision carried `spend_line_pressed` for each line's
+//!   pool (`actingcommand_policy::EvaluatedNeeds::note_pressed`). Each evaluation replaces it;
+//!   nothing of it is stored, and a start begins with none.
 //! - **`needs`** ([`needs_rows`]): the `set` row, then one `pool` row for each pool of the set (in
 //!   the set's order) with its kind and need and, where a goal carries it, that goal's numbers and
 //!   the tasks it lifted, then one `note` row for each note of the set, in the order computed.
@@ -18,7 +21,9 @@
 //!   is a pool of the set, or that a note names), in file order, with their names.
 //! - **`lines`** ([`line_rows`]): each stored target that is its pool's line, as the target's
 //!   instance resolves the pool in the catalogue in force, through the policy crate's one check
-//!   (`actingcommand_policy::line_pool_of`).
+//!   (`actingcommand_policy::line_pool_of`). Fix round 1: with the tasks whose decision in the
+//!   last evaluation carried `spend_line_pressed` for the pool, where that evaluation judged the
+//!   line at its amount ([`KeptLines`]).
 //! - **The cursor**: one cut from other rows (the set's identity, or the lines' digest, moved) is
 //!   refused [`PageFailure::SetReplaced`]; a new evaluation that leaves the set's identity as it
 //!   was is answered with the next page.
@@ -34,18 +39,42 @@ use actingcommand_contract::{
     ResourceTargetPendingReason, StandardPackGoalTables, StandardPackGoals,
 };
 use actingcommand_policy::{
-    CompiledCatalog, InstanceNeedsTaken, InstanceSnapshot, NeedNumbers, NeedPending, PolicyCode,
-    PoolNeedKind, RecordNeedsNote, RecordRef, StoredGoalRecord, TargetCondition, line_pool_of,
+    CompiledCatalog, EvaluatedNeeds, InstanceNeedsTaken, InstanceSnapshot, LineJudged, NeedNumbers,
+    NeedPending, PoolNeedKind, RecordNeedsNote, RecordRef, StoredGoalRecord, TargetCondition,
+    line_pool_of,
 };
 
 use crate::goal_page::{PageFailure, named, page, start_of};
 
 /// What the policy host keeps of the last evaluation for the goal page: its time, and what it gave
-/// of the needs of each instance whose set it stacked, by alias.
+/// of the needs of each instance whose set it stacked, by alias; fix round 1: with the lines in
+/// effect it judged and the tasks its decisions say were pressed below them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct KeptGoalNeeds {
     pub(crate) evaluated_at_unix_ms: u64,
-    pub(crate) instances: BTreeMap<String, InstanceNeedsTaken>,
+    pub(crate) taken: EvaluatedNeeds,
+}
+
+/// Fix round 1: what a page of `lines` reads of the kept copy for one instance: the time of the
+/// last evaluation (none before the first) and the lines in effect it judged there, by catalogue
+/// pool id (none: no line was in effect there).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct KeptLines {
+    pub(crate) evaluated_at_unix_ms: Option<u64>,
+    pub(crate) judged: BTreeMap<String, LineJudged>,
+}
+
+impl KeptLines {
+    /// What `kept` (none: no evaluation since the start) holds of `instance_id`'s lines.
+    pub(crate) fn of(kept: Option<&KeptGoalNeeds>, instance_id: &str) -> Self {
+        Self {
+            evaluated_at_unix_ms: kept.map(|kept| kept.evaluated_at_unix_ms),
+            judged: kept
+                .and_then(|kept| kept.taken.lines(instance_id))
+                .cloned()
+                .unwrap_or_default(),
+        }
+    }
 }
 
 /// What a page of `needs` or `items` reads of the kept copy for one instance.
@@ -67,7 +96,7 @@ impl KeptNeeds {
     pub(crate) fn of(kept: Option<&KeptGoalNeeds>, instance_id: &str) -> Self {
         match kept {
             None => Self::NotEvaluated,
-            Some(kept) => match kept.instances.get(instance_id) {
+            Some(kept) => match kept.taken.get(instance_id) {
                 None => Self::NoRecords {
                     evaluated_at_unix_ms: kept.evaluated_at_unix_ms,
                 },
@@ -140,13 +169,14 @@ impl KeptRows {
         }
     }
 
-    /// The rows of `lines`, with their digest.
-    pub(crate) fn of_lines(rows: Vec<GoalPageRow>) -> Self {
+    /// The rows of `lines`, with their digest; fix round 1: and the time of the evaluation whose
+    /// pressed tasks they carry (none before the first).
+    pub(crate) fn of_lines(rows: Vec<GoalPageRow>, evaluated_at_unix_ms: Option<u64>) -> Self {
         let set_sha256 = Some(lines_digest(&rows));
         Self {
             rows,
             set_sha256,
-            evaluated_at_unix_ms: None,
+            evaluated_at_unix_ms,
             kept_state: None,
         }
     }
@@ -299,18 +329,23 @@ pub(crate) fn item_rows(
 /// The rows of `lines`: each target of `stored`, the instance's stored record, in its order, whose
 /// pool `catalog` resolves for `instance` to one that writes `spend_line`
 /// (`actingcommand_policy::line_pool_of`): its id, its pool as stored, the first `resource` entry of
-/// `declaration` on that pool, and its `at_least`, the line.
+/// `declaration` on that pool, and its `at_least`, the line. Fix round 1: where `judged`, the lines
+/// the last evaluation judged on the instance (by catalogue pool id), holds the target's pool at
+/// the same amount, the tasks it pressed below it (at most [`MAX_GOAL_PAGE_LIFTED`], in catalogue
+/// order) and how many; elsewhere (a line stored or set again since, one not in effect then, no
+/// evaluation yet) neither.
 pub(crate) fn line_rows(
     catalog: &CompiledCatalog,
     instance: &InstanceSnapshot,
     stored: &StoredGoalRecord,
     declaration: Option<&StandardPackGoals>,
+    judged: &BTreeMap<String, LineJudged>,
 ) -> Vec<GoalPageRow> {
     stored
         .targets()
         .into_iter()
-        .filter(|line| line_pool_of(catalog, &line.target.resource, instance).is_some())
-        .map(|line| {
+        .filter_map(|line| {
+            let pool_id = &line_pool_of(catalog, &line.target.resource, instance)?.id;
             let TargetCondition::AtLeast { amount } = line.target.condition;
             let entry = declaration
                 .into_iter()
@@ -320,17 +355,25 @@ pub(crate) fn line_rows(
                         if *pool == line.target.resource)
                 })
                 .map(|goal| goal.name.clone());
-            GoalPageRow::Line {
+            let pressed = judged
+                .get(pool_id)
+                .filter(|kept| kept.at_least == amount)
+                .map(|kept| kept.pressed.as_slice());
+            Some(GoalPageRow::Line {
                 target_id: line.target.id.clone(),
                 pool: line.target.resource.clone(),
                 entry,
                 at_least: amount,
-            }
+                pressed: pressed
+                    .map(|tasks| tasks.iter().take(MAX_GOAL_PAGE_LIFTED).cloned().collect()),
+                pressed_total: pressed.map(|tasks| u32::try_from(tasks.len()).unwrap_or(u32::MAX)),
+            })
         })
         .collect()
 }
 
-/// The digest a cursor of `lines` carries: of each line row's id, pool, entry and amount, in order.
+/// The digest a cursor of `lines` carries: of each line row's id, pool, entry and amount, in order
+/// (fix round 1: not its pressed tasks, which are those of the evaluation that answers each page).
 fn lines_digest(rows: &[GoalPageRow]) -> String {
     let mut digest = GoalPageDigest::new();
     for row in rows {
@@ -339,6 +382,7 @@ fn lines_digest(rows: &[GoalPageRow]) -> String {
             pool,
             entry,
             at_least,
+            ..
         } = row
         {
             digest.text(target_id);
@@ -429,98 +473,73 @@ impl NoteNames {
     }
 }
 
-/// The `note` row of `note`: the code the decisions say it with and what it names, its
-/// `unknown_reason` the token its reason carries (`RecordNeedsNote::reason_token`).
+/// The `note` row of `note`: the code the decisions say it with (`RecordNeedsNote::code`, the
+/// policy crate's one mapping, fix round 1) and what it names, its `unknown_reason` the token its
+/// reason carries (`RecordNeedsNote::reason_token`).
 fn note_row(note: &RecordNeedsNote) -> GoalPageRow {
-    let (code, names) = match note {
-        RecordNeedsNote::NotApplied { record, problem } => (
-            PolicyCode::GoalRecordsNotApplied,
-            NoteNames {
-                goal_problem: Some(problem.as_str().to_owned()),
-                ..record.as_ref().map(NoteNames::of).unwrap_or_default()
-            },
-        ),
-        RecordNeedsNote::NotHeld { record } => {
-            (PolicyCode::GoalRecordsNotHeld, NoteNames::of(record))
-        }
+    let names = match note {
+        RecordNeedsNote::NotApplied { record, problem } => NoteNames {
+            goal_problem: Some(problem.as_str().to_owned()),
+            ..record.as_ref().map(NoteNames::of).unwrap_or_default()
+        },
+        RecordNeedsNote::NotHeld { record } => NoteNames::of(record),
         RecordNeedsNote::ProgressUnknown {
             record,
             column,
             fact_key,
             ..
-        } => (
-            PolicyCode::GoalRecordsProgressUnknown,
-            NoteNames {
-                column: column.clone(),
-                fact_key: Some(fact_key.clone()),
-                ..NoteNames::of(record)
-            },
-        ),
+        } => NoteNames {
+            column: column.clone(),
+            fact_key: Some(fact_key.clone()),
+            ..NoteNames::of(record)
+        },
         RecordNeedsNote::RowMissing {
             record,
             column,
             fact_key,
-        } => (
-            PolicyCode::GoalRecordsRowMissing,
-            NoteNames {
-                column: Some(column.clone()),
-                fact_key: Some(fact_key.clone()),
-                ..NoteNames::of(record)
-            },
-        ),
+        } => NoteNames {
+            column: Some(column.clone()),
+            fact_key: Some(fact_key.clone()),
+            ..NoteNames::of(record)
+        },
         RecordNeedsNote::ReadingMissing {
             record,
             column,
             fact_key,
             reading,
-        } => (
-            PolicyCode::GoalRecordsReadingMissing,
-            NoteNames {
-                column: Some(column.clone()),
-                fact_key: Some(fact_key.clone()),
-                reading: Some(reading.clone()),
-                ..NoteNames::of(record)
-            },
-        ),
-        RecordNeedsNote::PositionUnknown { record, column } => (
-            PolicyCode::GoalRecordsPositionUnknown,
-            NoteNames {
-                column: Some(column.clone()),
-                ..NoteNames::of(record)
-            },
-        ),
+        } => NoteNames {
+            column: Some(column.clone()),
+            fact_key: Some(fact_key.clone()),
+            reading: Some(reading.clone()),
+            ..NoteNames::of(record)
+        },
+        RecordNeedsNote::PositionUnknown { record, column } => NoteNames {
+            column: Some(column.clone()),
+            ..NoteNames::of(record)
+        },
         RecordNeedsNote::HoldingUnknown { item, pool_id, .. }
-        | RecordNeedsNote::HoldingUnread { item, pool_id } => (
-            PolicyCode::GoalRecordsHoldingUnknown,
-            NoteNames {
-                item: Some(item.clone()),
-                pool_id: Some(pool_id.clone()),
-                ..NoteNames::default()
-            },
-        ),
-        RecordNeedsNote::ItemUnweighed { item, need } => (
-            PolicyCode::GoalRecordsItemUnweighed,
-            NoteNames {
-                item: Some(item.clone()),
-                need: Some(*need),
-                ..NoteNames::default()
-            },
-        ),
+        | RecordNeedsNote::HoldingUnread { item, pool_id } => NoteNames {
+            item: Some(item.clone()),
+            pool_id: Some(pool_id.clone()),
+            ..NoteNames::default()
+        },
+        RecordNeedsNote::ItemUnweighed { item, need } => NoteNames {
+            item: Some(item.clone()),
+            need: Some(*need),
+            ..NoteNames::default()
+        },
         RecordNeedsNote::Condition {
             record,
             column,
             condition,
-        } => (
-            PolicyCode::GoalRecordsCondition,
-            NoteNames {
-                column: Some(column.clone()),
-                condition: Some(condition.clone()),
-                ..NoteNames::of(record)
-            },
-        ),
+        } => NoteNames {
+            column: Some(column.clone()),
+            condition: Some(condition.clone()),
+            ..NoteNames::of(record)
+        },
     };
     GoalPageRow::Note {
-        code: CodeStr::from(code.code()),
+        code: CodeStr::from(note.code().code()),
         entry: names.entry,
         key: names.key,
         column: names.column,

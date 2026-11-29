@@ -907,24 +907,32 @@ in a loop.
 part of 15 and every other answer is as before, byte for byte. They take no gate, make no
 projection and compute no need: they read the instance as the policy inputs configure it, what the
 workbench keeps of the game root and the procedure manifest's digest (as `records` does before its
-gates), then under the policy's lock alone the catalogue in force, the remedy table and the copy of
-what the last evaluation handed out, then under the fact store's lock alone the instance's two goal
-records. A page not in memory is answered as above (its word and no row; with a cursor
+gates), then under the policy's lock alone the catalogue in force, whether the remedy table is the
+one the next evaluation keeps (judged on the table where the policy keeps it: no table is copied
+under the lock, which is the evaluation's) and the copy of what the last evaluation handed out for
+the part, then under the fact store's lock alone the instance's two goal records. A page not in
+memory is answered as above (its word and no row; with a cursor
 `goal_page_view_declaration_absent`). So a console may read these three parts whenever it shows
 them; the parts of 15 hold four locks and a projection (the known limit above) and are not polled.
 
 *What is kept.* Each evaluated cycle's evaluation hands out, for each instance whose set of the
 stored records it stacked on the instance's goals, that set and the numbers of each goal's
 `goal_records_need` with the catalogue tasks whose resource term carried it, exactly as it computed
-them for its decisions; nothing more is computed for it, and no decision, reason, identity, wake or
-record changes. The policy host keeps the latest beside the not-run explanation and replaces it at
-each evaluated cycle; nothing is stored, and a start begins with none.
+them for its decisions; and (fix round 1) the lines in effect its benefit gate judged by, on each
+instance, by catalogue pool, with their amounts. Once the evaluation's decisions stand (after a
+second judgement of the round, as the needs are), the policy host notes on each such line the tasks
+whose decision carries `spend_line_pressed` for its pool, reading the decisions and changing none.
+Nothing more is computed for it, and no decision, reason, identity, wake or record changes. The
+policy host keeps the latest beside the not-run explanation and replaces it at each evaluated
+cycle; nothing is stored, and a start begins with none.
 
 - *`needs`*: the row `{row: set, evaluated_at_unix_ms, identity, tables_sha256?,
   records_set_at_unix_ms, fresh_until_unix_ms?, current}` (`identity` the set's, which its decisions
   hash; `current` whether the stored `session.goal_records` record is still the one the set was
   computed from and the accepted tables in force still have its sha256: false between an edit or a
-  new tables file and the next evaluation); then for each pool of the set, by its id, `{row: pool,
+  new tables file and the next evaluation; it looks at the stored records and the tables only, so
+  it stays true when a stock goal is edited or a new reading arrives, which the next evaluation's
+  numbers show); then for each pool of the set, by its id, `{row: pool,
   pool_id, item?, kind, need, made?, goal?, lifted, lifted_total}`: `item` the first item of the
   accepted tables in force on the pool, `kind` `lands`, `covered`, `unsplit` or `making` (with
   `made`, the made part) and `need` the set's, `goal` the numbers of the `goal_records_need` of the
@@ -934,7 +942,9 @@ each evaluated cycle; nothing is stored, and a start begins with none.
   `invalid_value` or `unresolved` where the reason says `pending`), absent where no goal carries
   the need (a `covered` or `unsplit` pool without a stored goal, a v1 or unreadable stored record, a
   made part with no maker on the instance); `lifted` the tasks whose term carried that reason, in
-  catalogue order, at most 256, `lifted_total` in all; then for each note of the set, in the order
+  catalogue order, at most 256, `lifted_total` in all, rules that are no candidates on the instance
+  included, a disabled one among them (the term is resolved for every catalogue task the
+  instance's scope covers); then for each note of the set, in the order
   computed, `{row: note, code, entry?, key?, column?, fact_key?, reading?, unknown_reason?,
   goal_problem?, item?, pool_id?, condition?, need?}`, `code` the `goal_records_*` code its
   candidates' reason says it with. Default `limit` 512.
@@ -946,15 +956,21 @@ each evaluated cycle; nothing is stored, and a start begins with none.
   the instance: it held no stored record of a records entry). The page member
   `evaluated_at_unix_ms` is the time of the evaluation the page was answered from, where there is
   one.
-- *`lines`* (RR4b-L): `{row: line, target_id, pool, entry?, at_least}` for each target of the
-  instance's stored `session.resource_targets` record as `GoalView` reads it, in stored order, whose
-  pool, as the instance resolves it in the catalogue in force, writes `spend_line`, by the policy
-  crate's one check (the one the evaluation leaves lines out of what it weighs by): the pool's line,
-  whose gap on the goal page is how far below the line it is; every other target is a stock goal,
-  whose gap is what is still to produce. `entry` is the first `resource` entry of `goals.json` on the
-  pool. Default `limit` 512. Not answered (a later slice): the pool's amount the benefit gate read
-  and the tasks whose decision carried `spend_line_pressed`, which are known only inside the gate's
-  judgement of each candidate.
+- *`lines`* (RR4b-L): `{row: line, target_id, pool, entry?, at_least, pressed?, pressed_total?}`
+  for each target of the instance's stored `session.resource_targets` record as `GoalView` reads
+  it, in stored order, whose pool, as the instance resolves it in the catalogue in force, writes
+  `spend_line`, by the policy crate's one check (the one the evaluation leaves lines out of what it
+  weighs by): the pool's line, whose gap on the goal page is how far below the line it is; every
+  other target is a stock goal, whose gap is what is still to produce. `entry` is the first
+  `resource` entry of `goals.json` on the pool. Fix round 1: `pressed` the tasks whose decision in
+  the last evaluation carried `spend_line_pressed` for the pool on the instance, in catalogue order,
+  at most 256, `pressed_total` in all, where that evaluation had this line in effect at this amount;
+  an empty list says it judged the line and pressed nothing. A line it did not judge (stored, or
+  set to another amount, since; not in effect then; no evaluation since the start) has neither
+  member, so "nothing pressed" and "not yet judged" are told apart. The row carries no reading of
+  the pool: the evaluation knows the amount there only where it pressed something, and the page
+  already shows a line's reading among `GoalView`'s resource entries. The page carries the
+  evaluation's `evaluated_at_unix_ms`, where there is one. Default `limit` 512.
 
 The cursor of these parts carries `set_sha256`: `sha256:` and the set's identity (`needs`,
 `items`), or the digest of the lines' ids, pools, entries and amounts (`lines`); no other part's
@@ -962,8 +978,10 @@ cursor carries it, and the request's check refuses it there or its absence here
 (`invalid_goal_page_view`). A cursor whose rows were replaced (another set kept, none any more, or
 the lines changed) is `goal_page_view_set_replaced`, Denied with `current_version`: the reader
 reads the part again from its first page. A new evaluation that keeps a set of the same identity is
-not refused: each page's `lifted` and `evaluated_at_unix_ms` are those of the evaluation that
-answered it. A moved declaration is `goal_page_view_declaration_moved` as for every part.
+not refused: each page's `lifted`, `pressed` and `evaluated_at_unix_ms` are those of the evaluation
+that answered it, and so are a pool row's `goal` numbers (`stock`, `held`, `gap` and the rest): two
+pages under one identity may show the holdings of two evaluations. A moved declaration is
+`goal_page_view_declaration_moved` as for every part.
 
 ### The variable values of a contained run
 

@@ -384,9 +384,12 @@ without one; [../resource-targets.md](../resource-targets.md), "A pool's line"),
   high by one run until it is read again, and an income task run since the reading leaves the
   spenders pressed harder than due (the careful side). A package that stops on another pool's
   `spend_allowance` alone, told no `run_cap`, is not stopped by the line on this pool, which no
-  allowance names. The goal page does not yet say which tasks a line presses: since 0.12.105 its
-  part `lines` marks which stored targets are lines (#455 RR4b-L), without the amount the gate read
-  or the pressed tasks.
+  allowance names. Which tasks a line presses: since 0.12.105 the goal page's part `lines` marks
+  which stored targets are lines (#455 RR4b-L) and, for each line the last evaluation had in effect
+  at its amount, the tasks whose decision in it carried `spend_line_pressed` for the pool, read from
+  its decisions as they stand ([../runtime-interface.md](../runtime-interface.md), "The goal page's
+  needs and lines"); it does not repeat the amount the gate read, which the goal page's resource
+  entry shows.
 
 The line is judged by the amount alone: no date, no income and no list of exempt tasks; the
 member's `income_floor_milli_per_day` is not read and nothing dated is stored.

@@ -1355,9 +1355,13 @@ in one place of the policy crate (`line_pool`), and nowhere copied.
   resolves it in the catalogue in force, writes `spend_line`, read through the policy crate's one
   public reading of the check (`line_pool_of`, around `line_pool`), which the evaluation's walk
   leaves lines out by too; `entry` the `resource` entry of `goals.json` that shows it. Every other
-  stored target is a stock goal, whose gap is what is still to produce. The mark says nothing of
-  whether the line is in effect, of the amount the benefit gate read or of the spenders it pressed
-  (known only inside the gate's judgement of each candidate; a later slice's).
+  stored target is a stock goal, whose gap is what is still to produce. Since the slice's fix round
+  the row also says the spenders the line pressed: `pressed`, the tasks whose decision in the last
+  evaluation carried `spend_line_pressed` for the pool, with `pressed_total`, collected from that
+  evaluation's decisions as they stand and changing none, where it had the line in effect at the
+  row's amount (an empty list: nothing pressed); a line it did not judge (stored or set again since,
+  not in effect then) has neither member. The row carries no reading of the pool, which the
+  evaluation knows there only where it pressed something; the goal page's resource entry shows it.
 - **A target with its own terms stored before.** The builds of 0.12.97 to 0.12.100 took a target
   with its own `scale` and `importance_milli` on such a pool, which then weighed its producers. A
   stored record is never checked again, so this build loads such a record as it is, reads that

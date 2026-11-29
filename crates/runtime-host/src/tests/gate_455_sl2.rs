@@ -584,7 +584,14 @@ fn rr4b2_l1_the_lines_part_marks_a_stored_line_and_no_stock_goal() {
     let rows = written(Some(&with_line), &stock);
     let stored = stored_goal_record(Some(rows.as_slice()), None, INSTANCE);
     let declared = declaration();
-    let lines = line_rows(&compiled, &instance(), &stored, Some(&declared));
+    // Fix round 1: no evaluation has judged a line here (no `pressed`).
+    let lines = line_rows(
+        &compiled,
+        &instance(),
+        &stored,
+        Some(&declared),
+        &BTreeMap::new(),
+    );
     let as_json = |rows: &[actingcommand_contract::GoalPageRow]| {
         rows.iter()
             .map(|row| serde_json::to_value(row).expect("a row as JSON"))
@@ -598,7 +605,13 @@ fn rr4b2_l1_the_lines_part_marks_a_stored_line_and_no_stock_goal() {
         ]
     );
     assert_eq!(
-        as_json(&line_rows(&compiled, &instance(), &stored, None)),
+        as_json(&line_rows(
+            &compiled,
+            &instance(),
+            &stored,
+            None,
+            &BTreeMap::new()
+        )),
         [json!({"row": "line", "target_id": "currency", "pool": CURRENCY, "at_least": 40})]
     );
 
@@ -609,7 +622,7 @@ fn rr4b2_l1_the_lines_part_marks_a_stored_line_and_no_stock_goal() {
     let page = read_kept_part(
         lines_head(),
         &state,
-        KeptRows::of_lines(lines.clone()),
+        KeptRows::of_lines(lines.clone(), None),
         &GoalPagePart::Lines,
         None,
         None,
@@ -629,13 +642,13 @@ fn rr4b2_l1_the_lines_part_marks_a_stored_line_and_no_stock_goal() {
         entries_sha256: state.entries_sha256.clone(),
         part_sha256: GoalPagePart::Lines.digest(),
         after: 0,
-        set_sha256: KeptRows::of_lines(lines.clone()).set_sha256,
+        set_sha256: KeptRows::of_lines(lines.clone(), None).set_sha256,
     };
     assert!(
         read_kept_part(
             lines_head(),
             &state,
-            KeptRows::of_lines(lines),
+            KeptRows::of_lines(lines, None),
             &GoalPagePart::Lines,
             Some(&cursor),
             None,
@@ -646,12 +659,18 @@ fn rr4b2_l1_the_lines_part_marks_a_stored_line_and_no_stock_goal() {
     let raised = set(&goals, "currency", "{\"at_least\":50}").expect("the line is taken");
     let rows = written(Some(&rows), &raised);
     let stored = stored_goal_record(Some(rows.as_slice()), None, INSTANCE);
-    let moved = line_rows(&compiled, &instance(), &stored, Some(&declared));
+    let moved = line_rows(
+        &compiled,
+        &instance(),
+        &stored,
+        Some(&declared),
+        &BTreeMap::new(),
+    );
     assert_eq!(
         read_kept_part(
             lines_head(),
             &state,
-            KeptRows::of_lines(moved.clone()),
+            KeptRows::of_lines(moved.clone(), None),
             &GoalPagePart::Lines,
             Some(&cursor),
             None,
@@ -664,5 +683,100 @@ fn rr4b2_l1_the_lines_part_marks_a_stored_line_and_no_stock_goal() {
             json!({"row": "line", "target_id": "currency", "pool": CURRENCY,
                 "entry": "currency", "at_least": 50})
         ]
+    );
+}
+
+// RR4b-2 l4 (fix round 1, ruling 1). The same stored line (40 on the currency) beside the stock
+// goal. The last evaluation judged the line at 40 and pressed two tasks: its row carries them as
+// kept and `pressed_total` 2. Judged with nothing pressed: `pressed` an empty list and
+// `pressed_total` 0. Not judged, the kept lines holding none on the pool (a line stored since the
+// evaluation, or none in effect then), or judged at another amount (the line set again since):
+// neither member, the row of l1. A line that pressed 300 tasks lists 256 of them, `pressed_total`
+// 300. The page carries the evaluation's time, and its cursor's digest is the one of the same lines
+// with nothing judged.
+#[test]
+fn rr4b2_l4_a_line_row_says_what_the_last_evaluation_pressed_below_it_or_nothing_unjudged() {
+    use crate::goal_page_needs::{KeptRows, KeptState, line_rows, read_kept_part};
+    use actingcommand_contract::GoalPagePart;
+    use actingcommand_policy::LineJudged;
+    let compiled = catalogue();
+    let goals = goal_page(listed(&compiled, &readings()));
+    let line = set(&goals, "currency", "{\"at_least\":40}").expect("the line is taken");
+    let with_line = written(None, &line);
+    let stock = set(&goals, "points", "{\"at_least\":40}").expect("the goal is taken");
+    let rows = written(Some(&with_line), &stock);
+    let stored = stored_goal_record(Some(rows.as_slice()), None, INSTANCE);
+    let declared = declaration();
+    let judged = |at_least: u64, pressed: &[&str]| {
+        BTreeMap::from([(
+            CURRENCY.to_owned(),
+            LineJudged {
+                at_least,
+                pressed: pressed.iter().map(|task| (*task).to_owned()).collect(),
+            },
+        )])
+    };
+    let lines_of = |kept: &BTreeMap<String, LineJudged>| {
+        line_rows(&compiled, &instance(), &stored, Some(&declared), kept)
+    };
+    let row_of = |kept: &BTreeMap<String, LineJudged>| {
+        let lines = lines_of(kept);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        serde_json::to_value(&lines[0]).expect("a row as JSON")
+    };
+    let line_row = |extra: Value| {
+        let mut row = json!({"row": "line", "target_id": "currency", "pool": CURRENCY,
+            "entry": "currency", "at_least": 40});
+        if let (Some(members), Value::Object(extra)) = (row.as_object_mut(), extra) {
+            members.extend(extra);
+        }
+        row
+    };
+    assert_eq!(
+        row_of(&judged(40, &["task.b", "task.a"])),
+        line_row(json!({"pressed": ["task.b", "task.a"], "pressed_total": 2}))
+    );
+    assert_eq!(
+        row_of(&judged(40, &[])),
+        line_row(json!({"pressed": [], "pressed_total": 0}))
+    );
+    assert_eq!(row_of(&BTreeMap::new()), line_row(json!({})), "not judged");
+    assert_eq!(
+        row_of(&judged(35, &["task.a"])),
+        line_row(json!({})),
+        "judged at another amount"
+    );
+    let many = (0..300)
+        .map(|task| format!("task.{task:03}"))
+        .collect::<Vec<_>>();
+    let ids = many.iter().map(String::as_str).collect::<Vec<_>>();
+    let crowded = row_of(&judged(40, &ids));
+    assert_eq!(
+        (
+            crowded["pressed"].as_array().map(Vec::len),
+            &crowded["pressed_total"]
+        ),
+        (Some(256), &json!(300))
+    );
+    assert_eq!(crowded["pressed"][255], json!("task.255"));
+
+    let state = KeptState {
+        tables_sha256: None,
+        entries_sha256: format!("sha256:{}", "b".repeat(64)),
+    };
+    let pressed = lines_of(&judged(40, &["task.a"]));
+    let page = read_kept_part(
+        lines_head(),
+        &state,
+        KeptRows::of_lines(pressed.clone(), Some(AT - 1_000)),
+        &GoalPagePart::Lines,
+        None,
+        None,
+    )
+    .expect("the lines page");
+    assert_eq!(page.evaluated_at_unix_ms, Some(AT - 1_000));
+    assert_eq!(
+        KeptRows::of_lines(pressed, Some(AT - 1_000)).set_sha256,
+        KeptRows::of_lines(lines_of(&BTreeMap::new()), None).set_sha256
     );
 }

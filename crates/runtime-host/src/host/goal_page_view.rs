@@ -24,13 +24,15 @@
 //! Workflow #455 RR4b-2 with RR4b-L (register §1.562; `runtime-client` 16): the parts `needs`,
 //! `items` and `lines` take none of those gates, make no projection and compute no need. They read
 //! the same memory before the policy, then under the policy's lock alone the catalogue in force,
-//! the remedy table and what the policy host keeps of the last evaluation, then under the fact
+//! whether the remedy table is kept (fix round 1: judged where the policy keeps it, no table
+//! copied) and what the policy host keeps of the last evaluation for the part, then under the fact
 //! store's lock alone the instance's two goal records (the page's version, when the records were
 //! set, the stored targets), and answer `crate::goal_page_needs::read_kept_part`; a page not in
 //! memory is answered as above.
 
 use super::goals::{
-    StoredRecord, goal_declaration, kept_remedy_table, page_sources, page_version, unchecked_state,
+    StoredRecord, goal_declaration, kept_remedy_table, page_in_memory, page_sources, page_version,
+    remedy_table_kept, unchecked_state,
 };
 use super::planning::planning_request_failure;
 use super::record_needs::HostSources;
@@ -38,7 +40,9 @@ use super::standard_pack_schedule::records_root;
 use super::*;
 use crate::codes::{GoalPageCode, HostCode, HostLocation};
 use crate::goal_page::{PageFailure, PageRead, PageState, entries_digest, page_head, read_part};
-use crate::goal_page_needs::{KeptRows, KeptState, line_rows, read_kept_part};
+use crate::goal_page_needs::{
+    KeptLines, KeptNeeds, KeptRows, KeptState, line_rows, read_kept_part,
+};
 use crate::goal_records::StoredGoalRecords;
 use actingcommand_contract::codes::RuntimeContractCode;
 use actingcommand_contract::{
@@ -48,6 +52,13 @@ use actingcommand_contract::{
 use actingcommand_policy::{InstanceSnapshot, NeedsProjection, stored_goal_record};
 
 const OPERATION: HostLocation = HostLocation::GoalPageView;
+
+/// Workflow #455 RR4b-2 fix round 1 (register §1.562): what a page of `needs` or `items`, or of
+/// `lines`, reads of what the policy host keeps of the last evaluation.
+enum KeptPart {
+    Needs(KeptNeeds),
+    Lines(KeptLines),
+}
 
 impl HostShared {
     /// `GoalPageView` (Workflow #455 RR4b-1): see the module's description. An alias no instance
@@ -105,15 +116,21 @@ impl HostShared {
         let scope = FactScope::Instance {
             instance_id: instance_alias.to_owned(),
         };
-        // The catalogue in force, the remedy table (whether the page is in memory) and the copy of
-        // what the last evaluation handed out, under the policy's lock alone.
-        let (catalog, table, kept) = {
+        // The catalogue in force, whether the remedy table is kept (judged on the table where the
+        // policy keeps it: fix round 1, no table is copied) and the copy of what the last
+        // evaluation handed out for the part, under the policy's lock alone.
+        let (catalog, table_kept, kept) = {
             let policy = lock(self.policy()?, OPERATION)?;
-            (
-                policy.active_loaded(),
-                policy.built_table(),
-                policy.kept_goal_needs(instance_alias),
-            )
+            let catalog = policy.active_loaded();
+            let table_kept = policy.remedy_table().is_some_and(|table| {
+                remedy_table_kept(table, catalog.as_ref(), manifest_digest.as_deref())
+            });
+            let kept = if matches!(part, GoalPagePart::Lines) {
+                KeptPart::Lines(policy.kept_goal_lines(instance_alias))
+            } else {
+                KeptPart::Needs(policy.kept_goal_needs(instance_alias))
+            };
+            (catalog, table_kept, kept)
         };
         // The two goal records, under the fact store's lock alone.
         let (record, records, records_set_at_unix_ms) = {
@@ -127,9 +144,8 @@ impl HostShared {
             )
         };
         let version = page_version(&record, &records).1;
-        let table = kept_remedy_table(table, catalog.as_ref(), manifest_digest.as_deref());
-        let Some(sources) =
-            page_sources(catalog, table.as_ref(), goal_roots.as_ref(), root.is_some())
+        let Some(catalog) =
+            catalog.filter(|_| page_in_memory(table_kept, goal_roots.as_ref(), root.is_some()))
         else {
             let unread = goal_roots
                 .as_ref()
@@ -153,26 +169,31 @@ impl HostShared {
             tables_sha256: needs_tables.map(|(_, sha256)| sha256.clone()),
             entries_sha256: entries_digest(accepted.as_ref()),
         };
-        let rows = if matches!(part, GoalPagePart::Lines) {
-            let stored = stored_goal_record(
-                record.rows.as_deref(),
-                record.expires_at_unix_ms,
-                instance_alias,
-            );
-            KeptRows::of_lines(line_rows(
-                sources.catalog.compiled(),
-                &instance,
-                &stored,
-                accepted.as_ref(),
-            ))
-        } else {
-            KeptRows::of_needs(
+        let rows = match kept {
+            KeptPart::Lines(kept) => {
+                let stored = stored_goal_record(
+                    record.rows.as_deref(),
+                    record.expires_at_unix_ms,
+                    instance_alias,
+                );
+                KeptRows::of_lines(
+                    line_rows(
+                        catalog.compiled(),
+                        &instance,
+                        &stored,
+                        accepted.as_ref(),
+                        &kept.judged,
+                    ),
+                    kept.evaluated_at_unix_ms,
+                )
+            }
+            KeptPart::Needs(kept) => KeptRows::of_needs(
                 &kept,
                 matches!(part, GoalPagePart::Items),
                 records_set_at_unix_ms,
                 needs_tables.map(|(tables, _)| tables.as_ref()),
                 now.tables_sha256.as_deref(),
-            )
+            ),
         };
         let head = page_head(
             instance_alias,
