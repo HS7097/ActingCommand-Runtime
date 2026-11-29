@@ -379,6 +379,10 @@ mod gate_455_sl3;
 // cut by its bytes, and a read past the frame refused with its code instead of a dropped
 // connection.
 mod gate_503_factp;
+
+// #506 S3 (0.12.106; register §1.565): a run reads its dispatch's `spend_bounded` as the boolean
+// fact `session.dispatch.schedule.spend_bounded`; a task that does not opt in has none.
+mod gate_506_s3;
 // SS-2d (0.12.35, register §1.235): a decision within its rounding error is neither due nor a
 // wake of the idle plan.
 mod gate_ss2d;

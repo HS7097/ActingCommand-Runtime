@@ -278,6 +278,7 @@ For a blocked pair whose key K declares `need` N and `capabilities` C:
   | `last_in_window` | boolean | "the last round of the window": no such clock occurs again before `window_end_unix_ms`; absent when either is unknown |
   | `daily_remaining` | integer | "how many runs remain today": the runs the task's daily budget (`loop_budget.daily_limit`, its accounting group) and its activity profile's `daily_budget` still allow in the activity day after this dispatch, the fewer of the two, as the Runtime's admission preview counts them; SS-3 (since 0.12.30): only the written ones count, and with neither written it is absent |
   | `last_daily_slot` | boolean | "the last of today's budget": `daily_remaining` is 0; absent when `daily_remaining` is |
+  | `spend_bounded` | boolean | #506 S3 (since 0.12.106; register §1.565): "does anything of the evaluation bound what this dispatch may spend". True when the dispatch carries spend values by the condition of "Spend values" below (a pool it consumes that it reserves, a pool it consumes whose lines take part, a pool it produces whose goal's gap is known), when a pool it consumes on net writes `spend_line` and has a line in effect on its instance, judged or not ([scheduling/README.md](scheduling/README.md), "A pool whose spending a line governs"), and in doubt: a reserve on a pool it does not consume, a reserve any task of the catalog declares on a pool it consumes, a pool it consumes that declares a valuation or its pending marker whose lines do not take part (the default lines, a candidate the lines do not constrain), a goal in force on a pool it consumes whatever the goal covers (under v1, a target whose pool it consumes), a goal in force that covers a pool it produces whose gap is not known, a goal record of the instance that cannot be read, and goals of the candidate left out because its game's root cannot be composed. False only when none of these holds. Always present: one function of the evaluation answers it and whether the dispatch carries spend values, so a dispatch that carries a spend value is never told false; what only `spend_bounded` reads is read for a task that opts in alone. Run counts, windows, cooldowns, budgets and the no-progress guard bound how often a run starts, not what one run spends, and do not make it true |
 
   The host overlays each as the record `session.dispatch.schedule.<key>` with its type
   (`timestamp_ms`, `boolean` or `integer`; instance scope; confidence 1000; observed at the
@@ -624,7 +625,7 @@ the expected one is the key's remedy declaration. No third effect value is neede
 | `policy_remedy_exhausted` | policy | warning | as `policy_remedy_unchosen`, and `count`, `limit_count`, `remedy_depth` | R2, R4 |
 | `policy_remedy_lifted` | policy | info | `task_id`, `instance_id`, `decision_id`, `remedy_inputs_digest` | R2, R4 |
 | `policy_remedy_expired` | policy | warning | `task_id`, `instance_id`, `decision_id`, `outcome_key`, `need`, `window_end_unix_ms` (`gate_code`) | R2, R4 |
-| `policy_dispatch_parameters` | policy | info | (`run_parameters`, and Workflow #411 B8's `next_occurrence_unix_ms`, `window_end_unix_ms`, `last_in_window`, `last_daily_slot`, `daily_remaining`, and SS-6's `spend_allowances`, `gaps_remaining`, `run_cap`) | R2, B8, SS-6 |
+| `policy_dispatch_parameters` | policy | info | (`run_parameters`, and Workflow #411 B8's `next_occurrence_unix_ms`, `window_end_unix_ms`, `last_in_window`, `last_daily_slot`, `daily_remaining`, and SS-6's `spend_allowances`, `gaps_remaining`, `run_cap`, and #506 S3's `spend_bounded`) | R2, B8, SS-6, #506 S3 |
 | `policy_remedy_round_closed` | runtime-host | info | `task_id`, `instance_id`, `decision_id` | R4 |
 | `policy_remedy_declaration_unusable` | runtime-host | warning | `remedy_problem` (`task_id`, `outcome_key`, `need`, `capability`, `instance_id`, `package_id`: a finding on a blocked mapping names all of `task_id`, `outcome_key` and `need`; a configuration row with an unknown need names `need` only of the three; a `parameter` row names none of them, and the developer detail names the row) | R7 |
 | `session_remedy_choices_invalid` | runtime-host | error | `fact_key`, `field` (`instance_id`) | R6 |
@@ -649,3 +650,7 @@ SS-6 (since 0.12.31) adds the keys `run_cap`, `effect_index`, `spend_allowance`,
 (integers), `spend_allowances` (records of `effect_index`, `spend_allowance`) and
 `gaps_remaining` (records of `effect_index`, `gap_remaining`), the last two and `run_cap` as
 optional values of the pending entry `policy_dispatch_parameters`; no new code.
+
+#506 S3 (since 0.12.106; register §1.565) adds the key `spend_bounded` (boolean), an optional value
+of `policy_dispatch_parameters` that every selected dispatch of a task opted in to
+`dispatch_parameters` carries; no new code.
