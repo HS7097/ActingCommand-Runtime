@@ -966,6 +966,76 @@ within `host_claims.renewal_slack_ms` of a step's bound is not renewed:
   `stop_bound_ms` and `start_bound_ms` may not be shorter than the device layer's own Stop and
   Start bounds (the section check refuses them).
 
+**The start gate (#503 MEM-3, since 0.12.108; [v012-register.md](v012-register.md) §1.573).** The
+emulator restart's Start is an automatic start, so it asks the start gate of the configured starts
+("Commit headroom and spacing" below) through the same function, once, with a read of its own: it
+passes only when no automatic start holds the start turn, no other rung's Start is under way (below)
+and the gate's decision passes (the available commit at or above the reserve, the spacing passed). A
+pass stamps nothing: it marks the rung's Start as under way, in the start turn's memory, under the
+turn's lock. The mark is released when that Start returns (where the Start stamps the spacing, as
+every Start does, under the same lock) or when the rung ends in any other way (a failure, a holding
+check's interruption, an error, a panic's unwinding: a guard that every way out drops). While it is
+set the gate lets no automatic start go on (the claim is held as the spacing holds it, and nothing
+is told) and gives no other rung a pass (that rung is held as behind a turn). A failed read lets the
+Start go on (told `emulator_autostart_commit_unknown`, once per failing streak), the reserve `0`
+reads nothing, and the gate's episode records are written under whichever asker the episode meets
+first. Where it asks depends on whether the instance's idle wake can bring it back, judged once at
+the holding check before the Stop, on the ladder's key, by what relief asks of an instance it stops:
+the idle check plans for it (its idle keys are in effect); its idle plan may stop its emulator (its
+idle action `stop_emulator`, or `auto` allowing that tier, with a startup package and
+`start_emulator` on in effect; never `none` or `close_app`); no fence lies on it; and the idle
+planner holds it in a phase relief's hand-off takes as it is (active or rested, or woken after
+`stop_emulator`).
+
+What this guarantees, for each case below: between a rung's pass and its Start's return no
+automatic start and no other rung passes the gate, and the spacing then counts from that Start's
+return. Where the wake can bring the instance back the pass comes after the Stop, so this holds from
+the Stop's confirmation on; where it cannot, the pass comes before the Stop and the mark is held
+across the Stop and the Start, so nothing automatic takes what the Stop frees. It does not hold a
+person's, an agent's or the Lab's start, which can still coincide with a rung's, and a commit read
+that fails lets a start go on.
+
+- **It can.** The gate is asked at the holding check before the Start, once the Stop is confirmed
+  (or a timed-out Stop's old process has exited). Held, the emulator stays stopped: the instance's
+  queued startup claims are cancelled and the instance is handed to the idle planner as relief's
+  stop hands one over ("Relief below the start gate" below, by the planner's own hand-off: an
+  active or rested instance takes `stop_emulator` with its wake from the scheduler's latest plan
+  and that stop's end as done, one woken after `stop_emulator` owes that wake again), kept in
+  `host.idle_state`, before the ladder releases its key. The rung is recorded `failed` with
+  `recovery_ladder_interrupted` caused by `recovery_emulator_start_commit_short` (warning;
+  `commit_available_bytes`, `commit_limit_bytes`, `commit_reserve_bytes`) when the commit held it,
+  or by `recovery_emulator_start_behind_another` (info; `retry_after_ms` when the spacing held it,
+  none when an automatic start holds the turn or another rung's Start is under way); the climb ends
+  there, `exhausted` at warning, as an interrupted climb, climbing no further and counting no
+  failure of the game (an entry block holds its recovery again as after any interruption, and no
+  person is told by the block for it). The instance's wake is then an automatic start, which waits
+  at the gate and in the turn as every other one; with memory ample and another start merely under
+  way the wake starts it a little later, which is intended: one path, no second wait inside the
+  ladder. While the ladder holds the key the planner's phase of the instance only goes from failed
+  or rested to active, so the judgement made before the Stop holds at the hand-off as far as the
+  planner goes; the hand-off asks the same question again, and should the instance no longer be one
+  its wake can bring back (a person's instruction since the Stop, such as `start_emulator` turned
+  off, or a fence), the Start goes on as before 0.12.108, so the emulator is never left stopped with
+  nothing owning it, and one record says so: `recovery_emulator_start_hand_off_refused` (warning;
+  `alias`; caused by what held the Start), a `runtime.failed` record under the instance. That Start
+  is not held and may coincide with another start or land below the reserve.
+- **It cannot** (any condition fails: no idle keys, an idle plan that may not stop the emulator,
+  no startup package, `start_emulator` off, a fence, which a resource fence's ladder always meets,
+  or a planner phase relief's hand-off does not take: asleep after `close_app` or `stop_emulator`,
+  woken after `close_app`, its idle action failed, an action or a rest of its own under way). The
+  gate is asked at the holding check before the Stop; held, the rung is recorded `skipped` with
+  `recovery_rung_skipped_start_held` (info; caused by what held it, as above; no skip reason word
+  is added to the ledger) and stops nothing: the stuck emulator keeps its commit, but nothing would
+  bring it back once stopped. The climb goes on to its next rung as after any skipped rung. Passed,
+  its mark is held across the Stop and the Start.
+
+With the gate open, no turn held and no other rung's Start under way the rung restarts as before,
+its pass holding the automatic starts and the other rungs until its Start has returned. The stretch
+of entry blocks ([policy-suspension.md](policy-suspension.md), "Where a block's recovery starts and
+when") is marked as having restarted the emulator once the rung's Stop is dispatched, not before,
+so a rung skipped before its Stop leaves the stretch unmarked. Nothing of this is configured: the
+gate's own keys decide it.
+
 R1/R2 channel eligibility uses the hash-admitted program and current typed backend facts. A
 known failed capture/input channel makes an entry that needs it unavailable
 (`capture_unavailable` or `input_unavailable`); an actual failed ADB baseline required by
@@ -1239,7 +1309,11 @@ starts no ladder while `rules.direct_runs` is `exempt`.
   drill changes nothing the ladder keeps: it opens no cool-down window and leaves a resource
   fence's stage as it was. `mode: device` climbs the rungs on the instance exactly as a real
   ladder does, under the same key, admission guard, fences and holding checks, opens the
-  cool-down window as a ladder that got the key does, and ends as a real climb ends.
+  cool-down window as a ladder that got the key does, and ends as a real climb ends. Since
+  0.12.108 (#503 MEM-3, "Rungs" above) its emulator-restart rung asks the start gate as a real
+  ladder's does, one path: held after its Stop the instance sleeps until its idle wake, held before
+  it the rung is skipped, and the drill's records and its `recovery_ladder_finished` show that end
+  as any rung's. A plan drill reads nothing and asks no gate.
 - **Answer and refusals.** Once the drill is admitted and its claim queued the request completes
   (`request_drill_recovery_ladder_completed`) with `RecoveryLadderDrillQueued { drill:
   {instance_alias, mode, ladder_request_id} }`, before the drill climbs. Refused, after its
@@ -1484,13 +1558,20 @@ configuration does not carry it (a host started without actingd's manifest).
   read succeeds: a read that fails lets the start go on (the spacing still applies), since a guard
   that cannot see must not stop the starts. The spacing wait alone records nothing: it ends by
   itself within `start_spacing_ms`. Never held, and never asking the gate: a person's, an agent's
-  or the Lab's emulator control (start, stop, restart), any Stop, the ladder's emulator-restart
-  rung (a broken instance's recovery, whose own Stop frees what its Start takes), a recognition
-  (EMU-BIND, it launches nothing), a startup package and an application start. Their Starts only
-  stamp the time the spacing counts from, so a person's start or a rung's start delays the next
-  automatic one. The gate's memory (the latest Start's time, the open episode, the failing streak)
-  is the Runtime's memory only; a restart begins with none. The network wait, the pauses, the
-  claims and their order are unchanged.
+  or the Lab's emulator control (start, stop, restart), any Stop, a recognition (EMU-BIND, it
+  launches nothing), a startup package and an application start. Their Starts only stamp the time
+  the spacing counts from, so a person's start delays the next automatic one. Since 0.12.108 (#503
+  MEM-3, [v012-register.md](v012-register.md) §1.573) the ladder's emulator-restart rung asks this
+  gate too, through the same function, once before its Start ("Rungs" above): it is held while an
+  automatic start holds the turn or another rung's Start is under way, and its pass marks its Start
+  as under way until that Start returns (or the rung ends otherwise). While a rung's Start is under
+  way the claim whose turn has come is held after the headroom check, where the spacing holds it,
+  and nothing is told for it; the rung's Start stamps the spacing where it returns, as every Start
+  does, and the pass stamps nothing. The gate's three records are written under whichever asker the
+  episode or the streak meets first. The gate's memory (the latest Start's time, the open episode,
+  the failing streak, the rung's Start under way) is the Runtime's memory only; a restart begins
+  with none. The network wait, the pauses, the claims and their order are unchanged, and with no
+  rung under way so is everything a claim reads and records.
 - **Relief below the start gate (#503 MEM-R, since 0.12.105; [v012-register.md](v012-register.md)
   §1.561).** The gate looks at the commit only when an automatic start's turn has come; after the
   starts another program may grow while an emulator runs nothing (blocked at its entry after a
@@ -1542,9 +1623,13 @@ configuration does not carry it (a host started without actingd's manifest).
     is under way, the wake's claim holds its key while the gate holds it, and a ladder admitted then
     waits behind it (a ladder's claim neither preempts nor supersedes an autostart claim). If that
     claim ends without its Start (a status read that fails, a refused renewal, `start_emulator`
-    turned off), the key goes to the ladder waiting behind it, whose emulator-restart rung never
-    asks the gate (#503 MEM), so the emulator may then start below the reserve; holding the rung at
-    the gate is not part of relief.
+    turned off), the key goes to the ladder waiting behind it, whose emulator-restart rung asks the
+    gate since 0.12.108 (#503 MEM-3, "Rungs" above): held, it leaves the emulator stopped and hands
+    the instance, still woken after `stop_emulator`, back to the idle planner by this same hand-off
+    (it owes its wake again), or, on an instance no wake can bring back, is skipped before its Stop.
+    The rung's Start then goes on below the reserve only where the hand-off finds the instance no
+    longer one its wake can bring back (a person's instruction or a fence since its Stop), and
+    `recovery_emulator_start_hand_off_refused` says so.
   - **one at a time.** While the stop is under way, and after it, the run of samples starts again,
     so a second emulator is stopped only if the commit is still below the line for another
     confirm time.

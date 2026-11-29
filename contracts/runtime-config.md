@@ -1048,13 +1048,19 @@ revision 36; [emulator-control.md](emulator-control.md), "Commit headroom and sp
 `start_spacing_ms` hold an automatic emulator start (the daemon start's configured start, the
 emulator watch's restart, an idle wake after `stop_emulator`) whose turn has come until the host's
 available commit is at or above the reserve and the spacing has passed since the latest emulator
-Start of any kind returned. A person's, an agent's or the Lab's emulator control, any stop and the
-recovery ladder's restart rung are never held. Both keys are settable and read by the waiting claim
-at every tick of its wait (every 500 ms), so an instruction applies at the next tick without a
-restart; no per-instance form; no cross-key rule refuses a value. The keys are `hidden` in the
-console's tiers (the `advanced` tier holds its eight keys): a person sets them with `actingctl
-config set`, MCP `ac_config_set` or the configuration file. A file that names neither keeps its
-revision, and the defaults file's values apply.
+Start of any kind returned. Since 0.12.108 (#503 MEM-3, [v012-register.md](v012-register.md)
+§1.573; [emulator-control.md](emulator-control.md), "Rungs") the recovery ladder's
+emulator-restart rung asks the same gate through the same function, once before its Start, reading
+both keys in effect then: it is also held while an automatic start holds the start turn or another
+rung's Start is under way, and from its pass until its Start has returned (or the rung has ended
+otherwise) no automatic start and no other rung passes; its Start stamps the spacing where it
+returns. A person's, an agent's or the Lab's emulator control and any stop are not held, and can
+still coincide with a rung's Start. Both keys are settable and read by the waiting claim at every
+tick of its wait (every 500 ms), so an instruction applies at the next tick without a restart; no
+per-instance form; no cross-key rule refuses a value. No key is added for the rung. The keys are
+`hidden` in the console's tiers (the `advanced` tier holds its eight keys): a person sets them with
+`actingctl config set`, MCP `ac_config_set` or the configuration file. A file that names neither
+keeps its revision, and the defaults file's values apply.
 
 **Relief below the start gate (#503 MEM-R, since 0.12.105; `actingd-config` revision 37;
 [emulator-control.md](emulator-control.md), "Relief below the start gate";

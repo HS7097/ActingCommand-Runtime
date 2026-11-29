@@ -57658,6 +57658,347 @@ and that installer's `package` edge refuses a bundle that declares 36. Nothing i
 refused runs' terminals and the workbench's records are records of codes that build does not know
 and reads as any other. In the release notes' language: 线性步骤包的按压步骤可以写第三种 `presses`：`{"maximum": true}`，按一次对话框里把数量设成最大的那个控件，其余按压步骤的规矩照旧（停在本页、由别的页进入、不重试）；`false` 或与 `fact_key`、`minus` 并写在校验时拒绝。只有在评估明说花费不受任何限制时（策略派发带 `spend_bounded` 为 false 且不带 `run_cap`）或没有派发的直接运行（Lab 的 `run start`、标准包试跑）才按；其余运行在记录开始之后、碰设备之前就以 `contained_task_spend_unbounded_refused` 结束，包里的步骤一步都不跑。没有选择 `dispatch_parameters` 的规则其包里有这种按压时，`standard-pack check` 列出警告 `standard_pack_rule_maximum_not_opted_in`，调度工作台激活时每条规则记一次。写了这个成员的包需要 `package` 36。
 
+### 1.573 Slice #503 MEM-3 (0.12.108): the recovery ladder's emulator-restart rung asks the start gate before its Start; held, it leaves the emulator stopped for the gated wake, or is skipped before its Stop where no wake could bring the instance back (board #503; the rulings are the coordinator's of 11-29, from a read-only study of the rung and the gate and their ruling on this slice's stop report, not the owner's words; coordinator work order `rd-1123/brief-503-mem3.md` after the study `rd-1123/study-mem3-ladder-gate-1129.md`; on main `907112d5`, v0.12.106 and §1.568; slices built beside it write §1.569 to §1.572)
+
+[emulator-control.md](emulator-control.md) ("Rungs", its paragraph "The start gate"; "Drills";
+"Configured start at daemon start", the bullets "Commit headroom and spacing" and "Relief below the
+start gate", its "the hysteresis") and [runtime-config.md](runtime-config.md) ("The `emulator_control`
+section", the start gate's paragraph) are the contract.
+
+**The gap, as §1.556 and §1.561 left it.** Since 0.12.102 an automatic emulator start waits at the
+start gate while the host's available commit is below the reserve (§1.556), and since 0.12.105
+relief stops an idle emulator below a lower line (§1.561). One automatic Start asked neither: the
+ladder's emulator-restart rung, a Stop and then a Start, which reaches the provider's Start through
+the ladder's guarded control with nothing in between but its holding check and its renewal.
+§1.556 exempted it because "its own Stop frees what its Start takes". That holds for the rung
+alone, and not on a host where anything else moves between its confirmed Stop and its new
+emulator's commit: an automatic start held at the gate reads the commit every 5 s, sees the freed
+commit and goes on, and the spacing does not stop it, since the spacing counts only from Starts that
+returned and a Stop stamps nothing; or another program grows into the freed commit. The rung's
+Start then lands below the reserve. §1.561 recorded the narrower path (a ladder queued behind a
+wake's claim that ends without its Start) as a known limit. On 11-29 production showed both halves
+on one day: emulators stuck at their entries holding their commit while another program grew, and
+five instances waiting at the gate in turn for over an hour. The owner's standing rule is that one
+instance's trouble must not take the whole host down.
+
+**The worst case, by the default keys.** Let E be one emulator's commit (7 to 8 GiB measured,
+§1.556; no key). With the reserve `17179869184` (16 GiB): the rung alone ends where the headroom was
+before its Stop; if one held automatic start passes in the window between the rung's Stop and its
+new emulator's commit (possible once the headroom plus E reaches the reserve and the spacing has
+passed), the host ends at the reserve less 2E: `0` bytes at E = 8 GiB, `2147483648` at E = 7 GiB,
+both below the relief line `6442450944`; if another program grows into the freed commit there is
+no floor short of the commit limit, and relief, which never stops an instance in use, cannot help
+while the ladder and the started instance hold their keys.
+
+**What it rests on** (read on this tree).
+- *One gate, one function* (`host/emulator_autostart.rs`). The automatic start's gate
+  (`start_gate_open`) is now a caller of `HostShared::start_gate`, which holds what it did: the
+  settings in effect read where they are declared (`emulator_start_gate_settings`), the gate's own
+  read (`read_commit`) on the asker's read schedule, the decision of its memory
+  (`StartGateMemory::decide`, which now says what held: the headroom before the spacing) under the
+  turn's lock, and the gate's records (`record_start_gate`, under the asker's instance and alias).
+  For a claim (`GateTurn::Holder`) nothing it reads, records or orders changes: the same seam
+  check, read, decision and note in the same order, the turn taken and left as before. The rung's
+  form (`GateTurn::Rung`, `rung_start_gate`) reads once with a schedule of its own, is held while an
+  automatic start holds the turn (checked before the read and again under the turn's lock, so a
+  holder at the gate or past it, not yet stamped, holds it), and (fix round 1, below) is held too
+  while another rung's Start is under way; a pass marks its own Start under way, under that lock,
+  and stamps nothing.
+- *Relief's hand-off* (`host/idle.rs`). Relief takes the idle plan's stop with `IdlePlanner::relieve`
+  (an active or rested instance) and its stop's end with `finished(Done)`; its wake is the plan's next
+  due time less the wake lead, now one function, `stop_wake_at`, for relief and the rung. A wake whose
+  start a hold met owes it again with `wake_held`. The rung's hand-off (`sleep_after_rung`) calls
+  exactly these; no transition is added to the planner. The only addition there is a query,
+  `IdlePlanner::takes_relief_hand_off`, which changes nothing.
+- *Locks.* The rung holds the instance's admission guard across its Stop, its Start and its first
+  readiness attempt. The eligibility, the gate's ask and the hand-off run under it, on the ladder's
+  key: the planner, the scheduler (the cancelled startup claims), the fact store and the ledger are
+  taken there as the rung's owed startup run already takes them under the same guard
+  (`hand_off_owed_startup_run` in the first readiness attempt, #480 PG-2b fix round 1), and the
+  policy is read with `try_lock` only, as relief reads it, so no thread that holds the policy and
+  waits for an instance's guard can meet it. The turn's lock is taken alone, as every caller takes
+  it.
+- *Existing gates.* Only `gate_503_mem::mem_3` pinned the rung as never held (adapted, below). No
+  gate pinned the stretch's mark before the Stop: `gate_490_entry_a::entry_m4` pins it after a rung
+  that ran its Stop and Start, which still marks it. Every other ladder gate (`gate_381b`,
+  `gate_411_a50`, `gate_390_drill1`, `gate_411_a38`, `gate_411_a47`, `gate_419_iso2`,
+  `gate_480_pg2b`, `gate_490_entry_a`) starts its host without the commit seam, so the gate
+  consults nothing there (`start_gate` answers open in a test build without the seam, before the
+  turn's check) and the Starts stamp nothing; their rungs restart as before, the rung's eligibility
+  read changing nothing they record.
+- *No loop.* An entry-blocked instance put to sleep by a held rung climbs no further in that climb
+  (interrupted); while it sleeps its idle stop owns it (`probe_hold`, `Owned`: the block's held
+  recovery is not taken up, the emulator watch does not restart it); its wake waits at the gate; once
+  woken, its stretch is marked (the rung's Stop was dispatched), so its next climb of the stretch
+  skips the emulator rung (`recovery_rung_skipped_emulator_restarted_in_stretch`) and nothing puts it
+  to sleep again through the ladder; later climbs are paced by the stretch's interval and the
+  cool-down as after every interrupted climb (§1.494). Outside an entry block, a ladder held again
+  after a later wake is paced by the cool-down window (one ladder per window) and by the gate itself.
+- *Nothing new to configure or request.* No key, no request, no record kind and no interface
+  revision.
+
+**The rulings, as built.**
+- *1, one gate, one function.* Above. A failed read lets the Start go on, told
+  `emulator_autostart_commit_unknown` once per failing streak; the reserve `0` reads nothing; a test
+  build without the commit seam consults nothing.
+- *2, when the rung may start* (`recovery_ladder.rs`, `recovery_emulator_restart`). After its Stop
+  is confirmed, or a timed-out Stop's old process has exited, at its holding check before the
+  Start: only when no automatic start holds the start turn, no other rung's Start is under way (fix
+  round 1) and the gate's decision passes. As first built the pass stamped the spacing at once;
+  fix round 1 replaced that stamp by the mark of the rung's Start under way (below).
+- *3, held, on an instance its wake can bring back.* The instance's wake can bring it back when the
+  idle check plans for it (its idle keys in effect), its idle plan may stop its emulator (fix round
+  1: relief's own condition, `IdleView::may_stop_emulator`, which asks for a startup package and
+  `start_emulator` on in effect), no fence lies on it, and (the coordinator's fifth condition, from
+  this slice's stop report) the idle planner holds it in a phase relief's hand-off takes as it is:
+  active or rested, or woken after `stop_emulator` (`rung_wake_brings_back`). It is judged at the
+  holding check before the Stop, and asked again by the hand-off (fix round 1). Held, the rung
+  leaves the emulator stopped, cancels the instance's queued startup claims, and hands the instance
+  to the idle planner by relief's hand-off, kept in `host.idle_state`, before the ladder releases
+  its key. Its wake is then an automatic start.
+- *Why the judgement holds at the hand-off.* While the ladder holds the instance's key, the planner's
+  phase of the instance changes only through: the idle check (`IdlePlanner::check_with_due_task`),
+  which finds the instance in use (its lease is the ladder's key) and so moves a failed or rested
+  instance to active and leaves an active or woken one as it is; relief (`may_relieve` asks a settled
+  instance, never one in use); an idle action's or rest's end (`finished`, `abandoned`) and a wake's
+  start held on its key (`wake_held`), each on a claim of the instance's key, which the ladder holds;
+  and a start's restore, which runs before any instance is prepared. So a phase in the set before the
+  Stop is in it at the hand-off. What can change meanwhile is the configuration (a person's
+  instruction: `start_emulator` off, another idle action, the idle keys gone) and a fence; since fix
+  round 1 the hand-off asks the whole question again (`rung_wake_config`, the one function behind
+  both looks). Should the planner then not take the instance, `sleep_after_rung` answers so (having
+  changed nothing, or, were its phase to change between its look and the hand-off, which by reading
+  it cannot, with the instance's queued startup claims cancelled), and the Start goes on as before
+  this slice, with the rung's own endings (recovered, environment ready, or its failure) and its own
+  startup run, so the emulator is never left stopped with nothing owning it; fix round 1 tells it
+  (`recovery_emulator_start_hand_off_refused`).
+- *4, how that ending is told.* The rung is recorded `failed` with `recovery_ladder_interrupted`
+  caused by a new code, and the climb ends there (`RungAttempt::GateHeld`) as an interrupted climb
+  (`exhausted` at warning, `ClimbEnd::Interrupted`), climbing no further and counting no failure of
+  the game: an entry block holds its recovery again as after any interruption, and tells no person
+  for it. Two codes, one cause each: `recovery_emulator_start_commit_short` (warning: a person can
+  free memory; the read and the reserve) and `recovery_emulator_start_behind_another` (info: another
+  automatic start holds the turn, or the spacing has not passed, `retry_after_ms` then; nothing for a
+  person to do).
+- *5, held, on an instance no wake can bring back.* The rung asks the same function before its Stop
+  and, held, is recorded `skipped` with `recovery_rung_skipped_start_held` caused by what held it
+  (`RungAttempt::GateSkipped`), and stops nothing; the climb goes on as after any skipped rung. A
+  fence's ladder's rung is this case.
+- *6, the stretch's mark* (`note_entry_emulator_restart`) is set once the rung's Stop is
+  dispatched (after its `command.received`, before the provider's Stop), not before: a rung skipped,
+  or interrupted before its Stop, leaves the stretch unmarked.
+- *7, drills.* A device drill's rung is held as a real ladder's, one path; its answer and records
+  show the ending as any rung's. A plan drill reaches no rung and reads nothing.
+- *8, unchanged.* A person's, an agent's and the Lab's start, stop and restart (never held), every
+  Stop, the recognition, the other rungs, the self-checks, the automatic starts' gate, codes, reads,
+  turn order and records; with the gate open and no turn held the rung records what it recorded
+  before. The gate's episode records (`emulator_autostart_commit_short`, `_ready`, `_unknown`) are
+  the gate's, now written under whichever asker the episode or the streak meets first, the rung's
+  instance included: a rung's short read opens the episode, so an automatic start held after it in
+  the same episode writes no second short line, as a second claim never did.
+- *9, interfaces.* No revision moves (`package`, `ledger`, `runtime-client`, `actingd-config`, the
+  ladder's configuration digest); the outcome catalogue gains the three codes below, and fix round
+  1's fourth, and its index is regenerated and checked current.
+- *10, rollback.* Below.
+
+**The four phases relief's hand-off does not take, and why each is a skip** (the stop report's
+finding; each meets ruling 5 through the fifth condition).
+- *Asleep after `close_app`.* A person's device drill, or a preparation ladder after a person's
+  self-check or start, climbs on an instance the idle action closed (the admission of a ladder reads
+  no idle state). `relieve` refuses it, and no hand-off makes it asleep after `stop_emulator`
+  without a new transition; its own wake queues the startup package alone and starts no emulator.
+  Stopped, nothing would bring it back; left running, it keeps its commit.
+- *Woken after `close_app`.* A dispatch queued behind the wake's startup package gets the key when
+  that package ends, with no idle check between, fails, and its ladder takes the key: the instance
+  stays woken while the ladder holds it. `wake_held` would leave it asleep after `close_app` with its
+  emulator stopped, a state whose wake starts no emulator; `relieve` refuses it.
+- *Failed* (its idle action was not performed). An idle check that finds the instance in use moves it
+  to active, but a ladder may reach its Stop before any check does; `relieve` refuses it.
+- *Asleep after `stop_emulator`, in a drill.* The emulator is already stopped and the instance owes
+  its wake; `relieve` refuses it. Skipping stops nothing that is not stopped already and leaves the
+  instance as its wake expects it.
+In every phase, with the gate open and no turn held, the rung restarts as before.
+
+**Why the rung ends and does not wait.** The gate has no deadline (11-29 showed over an hour). A
+rung that waited would hold the ladder's key for the whole episode, so a person's start of that
+instance would wait 5 s and be refused behind the ladder; the instance's status would show a ladder
+with no reason (a new reason would move `runtime-client`); the wait's bound would need a key; and
+the entry block's attention could come meanwhile. Ending the rung hands the waiting to the one
+place that already waits correctly: the idle wake is an automatic start, held at the gate in the
+turn, yielding to a person's control, ended by a pause, a drain or `start_emulator` off, and told by
+the gate's codes. With memory ample and another start merely under way the instance starts a
+little later than it would have; that is intended.
+
+**Why a skip where no wake can bring the instance back.** Stopped and handed to nothing, the
+instance would stay down until a person, the emulator watch (only with `start_emulator` on) or a later
+ladder acts. Skipped, its stuck emulator keeps the commit it holds, which is what the held starts
+need; relief frees it only below its line and only where the idle plan may stop it. Asking before
+the Stop does not count the commit the Stop would free, so it is stricter than the gate's own rule
+there. As first built, with the gate open the race after the Stop remained for such an instance;
+fix round 1 closes it: the pass's mark is held across the Stop and the Start (below).
+
+**Codes** (`contracts/outcome-codes/runtime-host.json`; index regenerated and checked current;
+class `none`; no location, outcome key or vocabulary is added; the descriptions of
+`emulator_autostart_commit_short`, `_ready` and `_unknown` name the rung as an asker).
+
+| Code | The one situation | Refuses or warns | Exit status |
+|---|---|---|---|
+| `recovery_emulator_start_commit_short` | the start gate held the rung's Start because the available commit (`commit_available_bytes` of `commit_limit_bytes`) is below the reserve (`commit_reserve_bytes`); the cause of the rung's `recovery_ladder_interrupted` (the instance sleeps) or of its `recovery_rung_skipped_start_held` (nothing stopped) | warns | none: no request answers it |
+| `recovery_emulator_start_behind_another` | the start gate held the rung's Start because an automatic start holds the start turn, or (fix round 1) another rung's Start is under way, or the spacing has not passed (`retry_after_ms`); the cause as above | info | none |
+| `recovery_rung_skipped_start_held` | the rung, on an instance its idle wake could not bring back, was skipped before its Stop because the gate would hold its Start (`caused_by` what held it); the rung's `recovery_rung_finished` outcome, `skipped` | info | none |
+| `recovery_emulator_start_hand_off_refused` (fix round 1) | the gate held the rung's Start after its Stop and the idle planner would not take the stopped instance (its wake could no longer bring it back), so the Start goes on (`alias`; `caused_by` what held it); a `runtime.failed` record under the instance | warns | none |
+
+Each entry says the result and the operation (free memory, or nothing; a person may start an
+emulator by hand at any time, not held; the keys).
+
+**Tests** (host gate map row "#503 MEM-3", `crates/runtime-host/src/tests/gate_503_mem3.rs`; the
+commit seam of §1.556, the Runtime's manual clock, the scripted emulators, every ladder starting at
+the emulator restart and respecting no cool-down, the rung reached by a person's device drill; no
+clock read; none was run here, each was read against its path).
+
+| Test | What it shows |
+|---|---|
+| `gate_503_mem3::mem3_1_a_rung_held_after_its_stop_leaves_the_instance_asleep_and_its_wake_waits_at_the_gate` | 8 GiB, an instance its wake can bring back: one Stop, no Start; the rung failed with `recovery_ladder_interrupted` caused by `recovery_emulator_start_commit_short` (read, limit, reserve); the ladder `exhausted` at warning with `recovery_ladder_interrupted`; one `emulator_autostart_commit_short`, under the instance; asleep after `stop_emulator` in `host.idle_state`; nothing stamped; a second drill of it, asleep after `stop_emulator`, is skipped before its Stop (the fourth phase); its wake held at the gate in the same episode, then started at the reserve with `emulator_autostart_commit_ready` |
+| `…::mem3_2_a_rung_never_starts_while_an_automatic_start_holds_the_turn` | another instance's claim holds the turn short at the gate; the commit then ample; the rung held after its Stop with `recovery_emulator_start_behind_another` (no `retry_after_ms`, no commit values), reading nothing; the claim starts at its next read, the woken instance 30 s after it |
+| `…::mem3_3_the_spacing_holds_the_rung_and_a_pass_alone_stamps_nothing` | a person's Start 10 s before: held with `retry_after_ms` 20 000; the rung's ask, open, stamps nothing (fix round 1; first built as `mem3_3_the_spacing_holds_the_rung_and_a_pass_stamps_it`, which pinned the stamp at the pass, never on main); an automatic start whose turn comes 1 s later goes on at its first read, its Start the stamp |
+| `…::mem3_4_an_instance_no_wake_can_bring_back_is_skipped_before_its_stop` | no idle keys and no startup package: skipped with `recovery_rung_skipped_start_held` caused by `recovery_emulator_start_commit_short`, nothing stopped or started, nothing asleep, the ladder `exhausted` as before |
+| `…::mem3_5_reserve_0_or_a_failed_read_restarts_as_today` | reserve `0`: nothing read, nothing told; failing reads: one `emulator_autostart_commit_unknown`, under the first asker; in both, the rung asked after its Stop and the one asked before it each stop and start their emulator, neither skipped nor ended by the gate |
+| `…::mem3_6_an_entry_blocked_instance_sleeps_and_its_wake_through_the_gate_ends_the_block` | an entry-blocked instance held after its Stop sleeps, still blocked; its wake starts it through the gate at the reserve and its startup package's success ends the block |
+| `…::mem3_7_an_instance_asleep_after_close_app_is_skipped_before_its_stop_and_restarts_with_the_gate_open` | the fifth condition: restored asleep after `close_app` by a start after a build that kept no idle state; while the gate would hold, skipped before its Stop, nothing stopped, its kept state as it was; with the gate open, restarted as before (the first phase) |
+| `…::mem3_8_while_a_rung_asked_after_its_stop_is_starting_no_automatic_start_or_other_rung_passes` | fix round 1, the case its wake can bring back, 32 GiB: the rung passes after its Stop, nothing stamped, and is held by the test hook before its Start; another instance's rung (asked before its Stop) is skipped with `recovery_emulator_start_behind_another`, no `retry_after_ms`, nothing stopped; an automatic start takes the turn, reads and is held, nothing told; the Start returns at 1 s: the automatic start is held at 29 999 ms after it and starts at 30 000 ms |
+| `…::mem3_9_while_a_rung_asked_before_its_stop_is_stopping_and_starting_nothing_else_starts` | fix round 1, the other case: the rung passes before its Stop, nothing stamped, and is held after its Stop before its Start (the mark across the Stop); another instance's rung (asked after its Stop) is held the same way and that instance sleeps after `stop_emulator`; the automatic start as in `mem3_8` |
+| `…::mem3_10_a_rung_that_failed_between_its_pass_and_its_start_leaves_no_mark` | fix round 1: the rung passes before its Stop, the Stop fails (its tool exits non-zero), the rung fails, no Start, nothing stamped; another rung's ask passes and an automatic start goes on at its first read |
+| `…::mem3_11_an_instance_woken_after_a_stop_of_its_emulator_is_handed_back_owing_its_wake` | the review's untested path, §1.561's known limit: an instance asleep after the rung is woken, its wake's claim (granted, the test queueing a drill behind it) passes the gate and ends without its Start on a failed status read; the drill's rung, held after its Stop, hands the still woken instance back (`wake_held`): two Stops, no Start, no hand-off refused, the instance owing its wake at the time it was woken; that wake starts it through the gate at the reserve |
+| `…::mem3_12_an_instance_whose_idle_plan_may_not_stop_its_emulator_is_skipped_before_its_stop` | fix round 1, ruling 3: idle action `close_app` (startup package, `start_emulator` on, no fence, active), 8 GiB: skipped before its Stop with `recovery_rung_skipped_start_held` caused by `recovery_emulator_start_commit_short`, nothing stopped, nothing asleep |
+| `…::mem3_13_a_start_the_gate_held_that_goes_on_because_the_hand_off_is_refused_is_told` | fix round 1, ruling 4: a person sets the instance's own `idle.action` to `close_app` (fix round 2) while the rung is held by the test hook before its Stop; 8 GiB: held after the Stop, the hand-off refused, the Start goes on and the rung restarts; one `recovery_emulator_start_hand_off_refused` under the instance with its alias, caused by `recovery_emulator_start_commit_short`; nothing asleep; the Start stamps the spacing |
+
+Adapted: `gate_503_mem::mem_3_a_persons_start_a_stop_and_the_ladders_rung_are_never_held_with_the_headroom_short`
+is now `gate_503_mem::mem_3_a_persons_start_and_stop_are_never_held_with_the_headroom_short`
+(`ci/retired-gates.toml`). It pinned that a device drill's rung is never held while an automatic
+start waits short at the gate; from this slice on that rung is held there (the waiting claim holds
+the turn). Its drill part leaves it; its two person's controls stay, with the person's Stop and
+Start of one instance now counted (one each) and the stamp read after the person's Start of the
+waiting one. What it proved of a person's controls is still proved there; what it proved of the
+rung is replaced by `mem3_2` (held behind a claim that holds the turn) and `mem3_4` (skipped before
+its Stop). Woken after `close_app` and failed (the second and third phases) are argued by reading
+only: reaching them needs a dispatch queued behind a wake's startup package and a failed idle action
+ahead of a ladder, which no fixture of this gate builds. So is ruling 6's position of the mark: a
+drill is no climb of a stretch, and the entry fixture that builds one is private to its gate; the
+mark's one writer now sits after the Stop's `command.received`, and `entry_m4` still pins it after
+a rung that ran its Stop.
+
+**At deploy.** Nothing to configure. What a person sees: an instance whose ladder reached its
+emulator restart while memory was short, or while another emulator was starting, is asleep after
+the rung (its `recovery_rung_finished` failed with `recovery_ladder_interrupted` caused by
+`recovery_emulator_start_commit_short` or `recovery_emulator_start_behind_another`, its ladder
+`exhausted` at warning) and starts again by its idle wake, held at the gate as every automatic
+start; an instance its wake could not bring back has its emulator rung skipped
+(`recovery_rung_skipped_start_held`) and keeps running. While a rung restarts an emulator, the
+automatic starts whose turn has come wait without a record until its Start has returned and then
+the spacing; another instance's rung meanwhile ends as behind another start. Rarely, a rung that
+was held after its Stop starts the emulator all the same and says so
+(`recovery_emulator_start_hand_off_refused`, warning: a person changed the instance's configuration
+or a fence came while it stopped). On production, after a short episode the gate's
+`emulator_autostart_commit_short` may name a ladder's instance; the time from a rung's
+`recovery_instance_stopped` to its Start's `command.validated` and the next automatic Start show
+the mark's length.
+
+**Rollback.** An earlier build restores the sleeping instance from `host.idle_state` as after its own
+`stop_emulator` (asleep, owing its wake; from 0.12.102 that wake waits at the gate, before it the
+wake starts with no gate) and reads the four codes as text it does not know. The turn, the stamp
+and the mark of a rung's Start under way were memory only. In the release notes' language: 恢复阶梯的重启模拟器一档现在先问启动闸：内存不足或另一台正在自动启动时，能被空闲唤醒带回的实例在停机后保持停止、转交空闲规划器，由唤醒（同样过闸）再启动；带不回的实例在停机前就跳过这一档、不停机。这一档放行以后到它的启动返回为止，自动启动和别的实例的这一档都不放行，间隔从它的启动返回时算起。新码 `recovery_emulator_start_commit_short`、`recovery_emulator_start_behind_another`、`recovery_rung_skipped_start_held`、`recovery_emulator_start_hand_off_refused`。
+
+**Fix round 1** (the coordinator's rulings of 11-29 on the slice's one independent review, work
+order `rd-1123/brief-503-mem3-fix1.md`; on the first build `1205d156`, main not merged).
+
+*What the review found.* A pass of the rung's ask stamped the spacing at its own time and the rung
+held nothing afterwards. The provider's Start is not short: its control has a 60 s bound and its
+readiness wait up to 120 s (`emulator_instance.rs`, the operator bounds). Were the rung's Start not
+back within the 30 s spacing, a claim taking the turn after the pass would pass the gate at the pass
+plus 30 s, reading a commit the new emulator had not yet taken, and the two would start together;
+the same between two rungs. Two automatic starts do not meet so, since a claim holds the turn until
+its Start returns. On an instance no wake can bring back the rung asked before its Stop, stamped
+then, and asked nothing after: an automatic start taking the turn during its Stop could take what
+the Stop freed. And the catalogue's and the contract's "never" said more than that.
+
+*The rulings, as built.*
+- *1, a rung's Start under way counts as a start under way, in both cases.* The start turn's memory
+  (`StartGateMemory::rung_starting`, the instance whose rung passed) holds the mark. It is set under
+  the turn's lock in the same section that decides the pass (`start_gate`), and its guard
+  (`RungStartMark`) is made at once, before the gate's record can fail. Where the Start returns
+  (`perform_control_phase`, `note_emulator_start_returned`, now told the instance) the stamp of the
+  spacing and the clearing of that instance's mark happen under one lock, so there is no instant
+  in which neither holds a claim; the rung then drops the guard (`drop(under_way.take())`). Every
+  other way out of the rung (a holding check's interruption, a refused renewal, a failed Stop or
+  Start, an error by `?`, a panic's unwinding) drops the guard, whose `Drop` clears the mark if it
+  is still its own (a poisoned lock is cleared through, since every other caller of the turn
+  reports the poison). No lock is held between the pass and the release: the guard holds a
+  reference, and the turn's lock is taken for a moment at each end.
+  While the mark is set: a claim is held after the headroom check, where the spacing holds it
+  (`GateVerdict::RungStarting`), with nothing told, as the spacing tells nothing; a rung is held
+  as behind a turn, before it reads and again under the lock (`AutostartTurn::rung_behind`), and
+  ends as one (`recovery_emulator_start_behind_another`, no `retry_after_ms`; asleep or skipped).
+  Where the wake can bring the instance back the pass is after the Stop, as built; where it cannot,
+  the pass is before the Stop and the mark is held across the Stop and the Start. The stamp at the
+  pass is removed in both cases: nothing else needed it; the spacing is stamped when the Start
+  returns, as every Start stamps it.
+- *Neither stop condition held.* The mark is released by a guard and the Start's own stamp; no lock
+  is held across the Stop or the Start that a claim's ask needs (the rung holds its own instance's
+  admission guard and key across them, as before, which no other instance's claim takes). A claim
+  held by the mark keeps the turn and its key and ticks on as it does behind the spacing or the
+  headroom: it has no deadline (§1.556), its key is renewed at every tick, and the network wait's
+  600 s bound ends before the turn is taken; nothing ends it as failed for waiting.
+- *2, the words.* The catalogue's entries, [emulator-control.md](emulator-control.md) ("Rungs",
+  "Commit headroom and spacing", the hysteresis) and [runtime-config.md](runtime-config.md) say, for
+  each case, what holds: between a rung's pass and its Start's return no automatic start and no
+  other rung passes; a person's, an agent's and the Lab's starts are not held and can still
+  coincide; a failed read lets a start go on.
+- *3, what relief asks.* The condition gains relief's own: the idle plan may stop the instance's
+  emulator (`IdleView::may_stop_emulator` on its configured action: `stop_emulator`, or `auto`
+  allowing that tier; never `none` or `close_app`), on the view's own members, which the idle
+  check's view and the rung now read through one function (`wakeable_view`). It replaces the
+  separate startup package and `start_emulator` checks, which it holds. One function
+  (`rung_wake_config`) says it for the look before the Stop and for the hand-off, which asks again:
+  a person's instruction or a fence since the Stop can change the answer, the planner's phase
+  cannot. An instance that fails it takes the other case (asked before its Stop; held, skipped).
+- *4, a Start the gate held that goes on is told.* Where the hand-off refuses the stopped instance
+  and the rung starts it so that it is not left stopped, one `runtime.failed` record at warning
+  under the instance: `recovery_emulator_start_hand_off_refused` (`alias`, caused by what held the
+  Start). No existing code said that cause; it is the one more code the order approved.
+- *5, the comment* of `sleep_after_rung` now says what `false` leaves: nothing changed when the
+  look again says no; the queued startup claims cancelled and the planner unchanged when its phase
+  were to change between the look and the hand-off (unreachable by reading); in both the rung
+  starts the emulator and runs the startup package itself.
+- *6, tests:* `mem3_8` to `mem3_13` above, and `mem3_3` adapted (its stamp at the pass no longer
+  exists). A rung is held where the test wants it by a test hook on the host
+  (`run_before_rung_control_for_test`, kept in the turn's memory in test builds only), and a wake's
+  claim by the existing granted hook, so nothing depends on which thread wins: an automatic start
+  held by the mark cannot start until the test lets the rung go. One place tolerates an order it
+  cannot fix: in `mem3_11` the rung may ask before the ended claim has left the turn, so it is held
+  by the commit or by the turn, and either is asserted; and the owed wake may be taken by a check
+  of the host before the test's own, which leaves the same kept wake time.
+- *7, unchanged:* everything else the first build did; with no rung under way, an automatic start's
+  reads, records and turn order are byte for byte its first build's; no interface revision moves.
+
+**Fix round 2** (work order `rd-1123/brief-503-mem3-fix2.md`; on `1b800c82`, main not merged; no
+code changed). `mem3_13` lacked an instruction the configuration admits: it turned `start_emulator`
+off while the instance's own `idle.action` was `stop_emulator`, which the instance's whole-section
+check refuses (`config_value_invalid`, `section_check` on `instance.<id>.idle.action`: a
+`stop_emulator` instance has its emulator started by the Runtime), so it never reached the hand-off;
+it now sets that `idle.action` to `close_app`, which is admitted and is an idle plan that may not
+stop the emulator, so the hand-off's look after the Stop refuses the instance.
+
+**Known limits** (not provable without a device).
+- That the commit is free when the Stop is confirmed, and how fast a new emulator commits: the
+  window in which a rung's ask after its Stop could still meet another program's growth. A rung's
+  mark holds only the Runtime's own automatic starts; it does not hold another program, nor a
+  person's start.
+- That a woken instance's startup package recovers what the rung's own readiness wait and startup
+  run would have.
+- How long the provider's Start takes on production: while it lasts, the automatic starts wait.
+- (Closed by fix round 1: for an instance no wake can bring back, the race after its Stop with the
+  gate open.)
+
 ## 2 Removals and changes of option 丙 (M-PKG §4.3, §4.4)
 
 Deleted outright, no old-version reader (M-PKG §7). The slice named deletes the field and its

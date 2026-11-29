@@ -4,8 +4,9 @@
 //! spacing"): an automatic emulator start waits, with the start turn and its key in hand, until the
 //! host's available commit is at or above `emulator_control.start_commit_reserve_bytes` and
 //! `emulator_control.start_spacing_ms` has passed since the latest emulator Start of any kind
-//! returned. A person's, an agent's or the Lab's control, any stop and the ladder's restart rung
-//! are never held; their Starts only stamp the spacing.
+//! returned. A person's, an agent's or the Lab's control and any stop are never held; their Starts
+//! only stamp the spacing (#503 MEM-3: the ladder's restart rung asks the gate since 0.12.108, in
+//! `gate_503_mem3`).
 //!
 //! Every host here takes the commit seam (`with_commit_sample_for_test`: a scripted read, each read
 //! also sent to the test), the Runtime's manual clock, internet access and instances
@@ -14,18 +15,15 @@
 //! early would leave an earlier stamp. Every wait returns as soon as what it waits for is read,
 //! reported or recorded; `GATE_WAIT` only bounds a broken run. No clock is read in this file.
 
-use super::gate_369_s6c::{
-    GATE_WAIT, connectivity, control, instance_scope, of_request, pause, send, stop,
-};
+use super::gate_369_s6c::{GATE_WAIT, connectivity, control, instance_scope, pause, send, stop};
 use super::gate_idle1p::{emulator_starts, stops, x_state};
-use super::instance_workers::{ladder_finished, wait_until};
+use super::instance_workers::wait_until;
 use super::*;
 use crate::codes::HostCode;
 use crate::host::{CommitReadForTest, CommitSampleForTest};
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
-    ConfigSettingChange, EmulatorInstanceAction, RecoveryDrillMode, RuntimeConfigManifest,
-    RuntimePayload,
+    ConfigSettingChange, EmulatorInstanceAction, RuntimeConfigManifest, RuntimePayload,
 };
 use actingcommand_host_metrics::{CommitSample, HostMetricsCode, NetworkConnectivity};
 use actingcommand_runtime_config::emulator_control::{
@@ -420,12 +418,14 @@ fn mem_2_the_spacing_holds_an_automatic_start_after_a_persons_start_for_its_leng
     host.close().expect("close host");
 }
 
-// Never held: while A's automatic start waits for headroom, a person's stop and start of B, a
-// device drill of B's ladder (its emulator-restart rung's Stop and Start) and a person's start of
-// A itself are driven at once; each Start stamps the spacing. A's claim, still waiting after them,
-// yields to the person's control of A as it yields today.
+// Never held: while A's automatic start waits for headroom, a person's stop and start of B and a
+// person's start of A itself are driven at once; each Start stamps the spacing. A's claim, still
+// waiting after them, yields to the person's control of A as it yields today. #503 MEM-3 (0.12.108,
+// register §1.573): the ladder's emulator-restart rung asks the gate since then, so the device
+// drill of B's ladder this test drove here moved to `gate_503_mem3` (`mem3_2` holds a rung behind
+// a claim that holds the turn, `mem3_4` skips one before its Stop).
 #[test]
-fn mem_3_a_persons_start_a_stop_and_the_ladders_rung_are_never_held_with_the_headroom_short() {
+fn mem_3_a_persons_start_and_stop_are_never_held_with_the_headroom_short() {
     let root = TempDir::new().expect("tempdir");
     let (a, b) = (instance_id(), instance_id());
     let (a_state, b_state) = (x_state(), x_state());
@@ -455,48 +455,15 @@ fn mem_3_a_persons_start_a_stop_and_the_ladders_rung_are_never_held_with_the_hea
         RuntimeReceiptState::Completed,
         "{started_by_hand:?}"
     );
-    assert_eq!(emulator_starts(&b_state), 1, "the person's Start of B");
-    assert_eq!(stamp(&host), Some(0));
-    // The drill comes a second later (`LATER_MS`): its rung's Stop records B's `device.connected`
-    // after the person's Start did. Waited out as the drill gates wait for a drill: its
-    // `recovery_ladder_finished` recorded and its key released.
-    clock.advance(LATER_MS);
-    let receipt = send(
-        &host,
-        RuntimeOperation::DrillRecoveryLadder {
-            instance_alias: B.to_owned(),
-            mode: RecoveryDrillMode::Device,
-        },
-        5_024,
-    );
-    assert_eq!(
-        receipt.state(),
-        RuntimeReceiptState::Completed,
-        "{receipt:?}"
-    );
-    let Some(RuntimeResult::RecoveryLadderDrillQueued { drill }) = receipt.result() else {
-        panic!("a drill's receipt names the drill: {receipt:?}");
-    };
-    let ladder = drill.ladder_request_id;
-    wait_until("the drill's end and its release", || {
-        ladder_finished(&of_request(&host, ladder)).is_some()
-            && host
-                .instance_claims_for_test(B)
-                .expect("instance claims")
-                .0
-                .is_none()
-    });
-    let ended =
-        ladder_finished(&of_request(&host, ladder)).map(|(_, result, rungs)| (result, rungs));
     assert_eq!(
         (stops(&b_state), emulator_starts(&b_state)),
-        (2, 2),
-        "the person's Stop and Start of B, then the rung's: {ended:?}"
+        (1, 1),
+        "the person's Stop and Start of B"
     );
     assert_eq!(
         stamp(&host),
-        Some(LATER_MS),
-        "the rung's Start stamped the spacing"
+        Some(0),
+        "the person's Start stamped the spacing"
     );
 
     clock.advance(5_000);
@@ -514,7 +481,7 @@ fn mem_3_a_persons_start_a_stop_and_the_ladders_rung_are_never_held_with_the_hea
             .any(|line| of_alias(line, HostCode::EmulatorAutostartSuperseded, A))
     });
     assert_eq!(emulator_starts(&a_state), 1, "the person's Start of A");
-    assert_eq!(stamp(&host), Some(LATER_MS + 5_000));
+    assert_eq!(stamp(&host), Some(5_000));
     assert_eq!(count(&lines, HostCode::EmulatorAutostartCommitShort), 1);
     assert_eq!(count(&lines, HostCode::EmulatorAutostartStarted), 0);
     assert_eq!(gate_records(&host).len(), 1, "the short record alone");
