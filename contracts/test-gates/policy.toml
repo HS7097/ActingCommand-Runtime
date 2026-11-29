@@ -1940,3 +1940,18 @@ tests = [
     "actingcommand-policy::lib::tests::gate_503_spc1::spc1_p5_one_composed_schedule_gives_the_same_references_by_both_collecting_paths",
 ]
 incident = ["#503 SPC-1"]
+
+# #503 RST-C (0.12.107; register §1.568; brief rd-1123/brief-503-rstc.md after the read-only study rd-1123/study-reset-dependency-1129.md; contracts/scheduling/README.md, "Runtime Enforcement", "Reset exclusions and the task's own last result"; contracts/standard-pack-schedule.md, step 4 "Ids"): in the time-validity projection a reset's key prefix that names a rule by the file's id reaches each instance's copy of the rule, no clock read. One neutral schedule.json composed for two instances of one game on one server (rules due on and stopping on their own success, one stopping on its own outcome; a full-day window; every run settled before the reset's occurrence, half an hour before the round). Exclusions task.<rule>. and outcome.<rule>. under a reset of task. and outcome. keep both copies Blocked with feedback_stop_true, which the build before the slice made due (t1); without the member both are task_eligible (t2); composed for one instance the ids are the file's and the rule decides with and without the member as before, its run standing as given or losing its terminal state and window result alone (t3); an invalidation entry task.<rule>. alone clears each copy's window result, both due (t4); with the event's copy for one instance taken out of the composed timeline, the other's copy clears its own instance's copy only (t5); an outcome-keyed window result is kept by outcome.<rule>. in each copy and cleared without it (t6); task.<a.b>. reaches the copies of a.b and not those of a (t7); facts, pool row lists and progress lists are matched by their keys as written: a fact keyed by the copy's id is cleared, one keyed by the file's id kept, a list below the excluded prefix kept and the other missing (t8).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-policy::lib::tests::gate_503_rstc::rstc_t1_a_rules_excluded_keys_keep_each_instance_copy_stopped_through_the_reset",
+    "actingcommand-policy::lib::tests::gate_503_rstc::rstc_t2_without_the_exclusions_each_copy_is_due_after_the_reset",
+    "actingcommand-policy::lib::tests::gate_503_rstc::rstc_t3_one_instance_keeps_the_files_ids_and_decides_as_before_with_and_without_the_member",
+    "actingcommand-policy::lib::tests::gate_503_rstc::rstc_t4_an_invalidation_entry_that_names_the_rule_clears_each_copys_window_result",
+    "actingcommand-policy::lib::tests::gate_503_rstc::rstc_t5_the_events_copy_for_one_instance_does_not_touch_the_other_instances_copy",
+    "actingcommand-policy::lib::tests::gate_503_rstc::rstc_t6_an_outcome_keyed_window_result_is_kept_by_its_exclusion_in_each_copy",
+    "actingcommand-policy::lib::tests::gate_503_rstc::rstc_t7_a_dotted_ids_entry_reaches_its_own_copies_and_not_the_shorter_ids",
+    "actingcommand-policy::lib::tests::gate_503_rstc::rstc_t8_facts_pool_row_lists_and_progress_lists_are_matched_by_their_keys_as_written",
+]
+incident = ["#503 RST-C"]
