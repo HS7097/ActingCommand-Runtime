@@ -181,6 +181,10 @@ pub struct RemedyDeclarations {
     /// its press steps read their counts from (`operations[].presses.fact_key`), in operation
     /// order, which a count reads as a cap is read.
     pub cap_fact_keys: Vec<String>,
+    /// #503 SPC-1 (register §1.567): the outcome keys its `scheduling_outcome` mappings declare,
+    /// in mapping order (`SchedulingOutcomeDeclaration::outcome_keys`); empty without the member.
+    /// `standard-pack check` and the scheduler workbench hold the keys a rule names to them.
+    pub outcome_keys: Vec<String>,
 }
 
 impl RemedyDeclarations {
@@ -295,6 +299,12 @@ impl PreparedContainedTask {
             .collect::<Vec<_>>();
         // Workflow #477 LR-1: a press count read from a dispatch parameter is read as a cap is.
         cap_fact_keys.extend(press_fact_keys(bundle.operation())?);
+        // #503 SPC-1: the keys a catalogue may name of the outcome of the package's runs.
+        let outcome_keys = scheduling
+            .iter()
+            .flat_map(|declaration| declaration.outcome_keys())
+            .map(str::to_owned)
+            .collect();
         Ok(RemedyDeclarations {
             store_update: control.store_update.is_some(),
             package_id: control.package_id,
@@ -310,6 +320,7 @@ impl PreparedContainedTask {
             provides: control.provides,
             variables: control.variables,
             cap_fact_keys,
+            outcome_keys,
         })
     }
 

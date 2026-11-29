@@ -3186,3 +3186,26 @@ tests = [
     "actingcommand-actinglab::bin:actinglab::tests::gate_506_t1::t1_an_archived_recording_reopens_with_the_answer_it_had",
 ]
 incident = ["#506 T1"]
+
+# #503 SPC-1 (0.12.106; register §1.567; contracts/standard-pack-schedule.md, "Outcome keys a rule names"), the resource tools' half, on installed game roots of two source packages that declare completed, no clock read: standard-pack check fails, standard_pack_rule_outcome_undeclared (usage_validation), naming game, schedule.json, the member's pointer, the rule, its package and the key, for an open rule's feedback_stop (r1), a held rule's feedback_stop (r2) and a trigger that names the key through any (r3); a root whose rules name declared keys is checked (r4); fix round 1: a business adoption whose own rule names only its package's declared key, into a checkout whose existing rule stops on an undeclared key, is refused standard_pack_rule_outcome_undeclared at the existing rule with path the checkout's schedule.json, nothing written or kept (r5).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-resource-tooling::lib::gate_503_spc1::spc1_r1_a_rules_stop_on_an_undeclared_key_fails_the_check_naming_rule_member_key_package",
+    "actingcommand-resource-tooling::lib::gate_503_spc1::spc1_r2_a_held_rules_stop_on_an_undeclared_key_fails_the_check_alike",
+    "actingcommand-resource-tooling::lib::gate_503_spc1::spc1_r3_a_trigger_that_names_an_undeclared_key_through_any_fails_the_check",
+    "actingcommand-resource-tooling::lib::gate_503_spc1::spc1_r4_a_root_whose_rules_name_declared_keys_is_checked",
+    "actingcommand-resource-tooling::lib::gate_503_spc1::spc1_r5_an_adoption_is_refused_when_another_rule_names_an_undeclared_key",
+]
+incident = ["#503 SPC-1"]
+
+# #503 SPC-1 (0.12.106; register §1.567; contracts/install-cli.md, "The Lab's rescue module", place), the installer's half, on fixture.rs's fake host, fake Runtime and fake clock: a bundle whose rule stops on a key its pack's entry task does not declare is refused by place --plan and by place, install_command_refused pack_invalid caused by standard_pack_rule_outcome_undeclared with game, the zip's schedule.json, the member's pointer, the rule, its pack and the key; no pause, no journal, nothing in the game root (l1); a held rule's alike (l2); a bundle whose rule names the declared key is planned, its pack, bundle.json and schedule.json new (l3); fix round 1: a bundle whose rule names its pack's outcome while the pack's entry task holds a scheduling_outcome that does not read is refused by place --plan and by place, install_command_refused pack_invalid with the pack, the game and the entry task's document as path, no pause, no journal, nothing in the game root (l4).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-rescue::lib::install::gate_503_spc1::spc1_l1_a_rule_stopping_on_an_undeclared_key_refuses_the_plan_and_place_writes_nothing",
+    "actingcommand-lab-rescue::lib::install::gate_503_spc1::spc1_l2_a_held_rule_stopping_on_an_undeclared_key_is_refused_alike",
+    "actingcommand-lab-rescue::lib::install::gate_503_spc1::spc1_l3_a_bundle_whose_rule_names_a_declared_key_is_planned",
+    "actingcommand-lab-rescue::lib::install::gate_503_spc1::spc1_l4_a_pack_whose_declaration_cannot_be_read_is_refused_in_the_plan",
+]
+incident = ["#503 SPC-1"]

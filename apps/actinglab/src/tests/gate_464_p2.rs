@@ -865,6 +865,18 @@ fn cv2_resource_verify_carries_a_switched_roots_catalog() {
             "packs": [entry(PACK_A), entry(PACK_B)]
         }),
     );
+    // #503 SPC-1 fix round 1: each pack's entry task declares the outcome its rule stops on, on
+    // its target page; the TOOL-1 directory the fixture copies is not changed.
+    for package_id in [PACK_A, PACK_B] {
+        let task_path = format!("packs/{package_id}/resources/operations/task/task.json");
+        let mut task: Value =
+            serde_json::from_slice(&fs::read(fixture.repo().join(&task_path)).unwrap()).unwrap();
+        task["scheduling_outcome"] = json!({"mappings": [
+            {"outcome_key": "completed", "effect": "no_designated_effect",
+             "terminal_pages": ["terminal"]}
+        ]});
+        fixture.write_json(&task_path, &task);
+    }
     let catalog = fs::read(fixture.repo().join("pack-catalog.json")).unwrap();
     let head = fixture.commit("a root cut over");
     let (verified, report) = fixture.verify("switched");

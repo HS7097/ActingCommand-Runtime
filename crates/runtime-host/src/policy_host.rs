@@ -57,11 +57,11 @@ use actingcommand_policy::{
     DetectionSuggestion, DispatchIntent, DispatchPrerequisites, EligibilityState, EvaluationFacts,
     EvaluationResources, EvaluationTime, FACT_REFRESH_TASK_ID, FactRefreshInputs,
     FactRefreshReader, InstanceSnapshot, KeptEpisode, MAX_EVALUATION_INSTANCES,
-    MAX_TASK_FAILURE_STREAK, MAX_TASK_LAST_DURATION_MS, NoProgressMemory, PolicyEvaluation,
-    REMEDY_JOURNAL_MAX_RUNS, RemedyInputs, RemedyJournal, RemedyPlan, RemedyRun, RemedySettlement,
-    RunSlots, SchedulingDecisionState, ScopeSelector, TaskDecision, TaskRuntimeSnapshot,
-    TaskTerminalState, activity_window_at, compile_catalog, evaluate_with_goal_needs,
-    instance_valued_pool_ids, plan_remedies,
+    MAX_TASK_FAILURE_STREAK, MAX_TASK_LAST_DURATION_MS, NoProgressMemory, OutcomeKeyReference,
+    PolicyEvaluation, REMEDY_JOURNAL_MAX_RUNS, RemedyInputs, RemedyJournal, RemedyPlan, RemedyRun,
+    RemedySettlement, RunSlots, SchedulingDecisionState, ScopeSelector, TaskDecision,
+    TaskRuntimeSnapshot, TaskTerminalState, activity_window_at, compile_catalog,
+    evaluate_with_goal_needs, instance_valued_pool_ids, plan_remedies,
 };
 use actingcommand_runtime_state::{PlanningQuotaUsage as DetectionQuotaUsage, RuntimeStateStore};
 use serde::{Deserialize, Serialize};
@@ -7079,6 +7079,20 @@ impl PolicyHost {
         &self,
         context: &PolicyRunContext,
     ) -> RuntimeHostResult<BTreeSet<String>> {
+        Ok(self
+            .outcome_key_references(context)?
+            .into_iter()
+            .map(|reference| reference.outcome_key)
+            .collect())
+    }
+
+    /// #503 SPC-1 (register §1.567): every place the catalog pinned for `context`'s dispatch names
+    /// an outcome key of its task, by the policy crate's one collector; the dispatch holds them to
+    /// what the run's package declares by the one comparison (`undeclared_outcome_keys`).
+    pub(crate) fn outcome_key_references(
+        &self,
+        context: &PolicyRunContext,
+    ) -> RuntimeHostResult<Vec<OutcomeKeyReference>> {
         self.validate_run_context(context)?;
         let loaded = self.store.load_generation(context.catalog.catalog_hash())?;
         if loaded.generation() != &context.catalog {
@@ -7089,7 +7103,7 @@ impl PolicyHost {
         }
         Ok(loaded
             .compiled()
-            .referenced_outcome_keys(context.catalog_task_id()))
+            .outcome_key_references(Some(context.catalog_task_id())))
     }
 
     pub(crate) fn referenced_outcome_keys_for_completed_run(

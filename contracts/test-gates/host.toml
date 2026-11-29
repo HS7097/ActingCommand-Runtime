@@ -5278,3 +5278,12 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_506_s3::s3_h2_an_opted_in_run_holds_the_boolean_fact_and_one_without_the_opt_in_none",
 ]
 incident = ["#506 S3"]
+
+# #503 SPC-1 (0.12.106; register §1.567; contracts/standard-pack-schedule.md, "Outcome keys a rule names"), the host's half, on gate_455_gr2s's game root over a manual Runtime clock and one fake instance, no clock read: a rule whose stop names a key its package does not declare is recorded once, standard_pack_rule_outcome_undeclared with game, rule, package, key and the member's pointer, and both rules are composed and activated; the root read again with the rule unchanged records nothing more (h1); the same root with the stop on a clock records none (h2).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_503_spc1::spc1_h1_a_rule_naming_an_undeclared_key_is_recorded_once_and_the_rules_are_activated",
+    "actingcommand-runtime-host::lib::tests::gate_503_spc1::spc1_h2_rules_that_name_no_undeclared_key_record_nothing",
+]
+incident = ["#503 SPC-1"]

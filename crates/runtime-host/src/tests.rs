@@ -319,6 +319,9 @@ mod gate_503_memr;
 // #503 NOISE-A (0.12.102; register §1.552): an application step's completion, which has no intent,
 // writes no degraded or recovered monitor record.
 mod gate_503_noise_a;
+// #503 SPC-1 (0.12.106; register §1.567): the scheduler workbench records a rule whose outcome a
+// member names by a key its package does not declare once per rule, and activates as without it.
+mod gate_503_spc1;
 
 // #503 PACE (0.12.100; register §1.545): a pair whose scheduled runs keep failing waits a growing
 // interval between its dispatches from its second failure in a row on, and is set aside for its

@@ -30,7 +30,10 @@
 //!   carries none; its business part is read as every reader reads it (the contract crate's reader
 //!   against the zip's `bundle.json` and `schedule.json`), a wrong one refused like a root file;
 //!   `ui.json`, which no program reads any more, is no root file of a zip, and an installed one is
-//!   set aside by every placement.
+//!   set aside by every placement. #503 SPC-1 (register §1.567): a rule of the zip's
+//!   `schedule.json`, held or not, whose outcome a member names by a key the rule's pack does not
+//!   declare refuses the placement in the plan ([`check_rule_outcomes`]), and so does (fix round
+//!   1) such a rule's pack whose declaration cannot be read.
 //! - **The packages that enter or leave scheduling** (Workflow #463 S3-1, read only): the plan
 //!   classifies the packages of the bundle's game on the installed game root and on the zip's
 //!   root with the contract crate's own functions ([`standard_pack_maintenance_packages`],
@@ -140,14 +143,16 @@ use actingcommand_contract::{
     STANDARD_PACK_DISPLAY_LAYOUT_FILE, STANDARD_PACK_GOAL_TABLES_FILE, STANDARD_PACK_GOALS_FILE,
     STANDARD_PACK_INTERRUPTS_FILE, STANDARD_PACK_LOADING_DIRECTORY, STANDARD_PACK_LOADING_FILE,
     STANDARD_PACK_NAVIGATION_FILE, STANDARD_PACK_NOTICES_DIRECTORY, STANDARD_PACK_PAGES_FILE,
-    STANDARD_PACK_RETIRED_UI_FILE, STANDARD_PACK_SCHEDULE_FILE, StandardPackProblem,
-    StandardPackRegistry, StandardPackRoot, StandardPackRootBytes, StandardPackRootIssue,
-    StandardPackSchedule, check_notice_listing, check_notice_pack_ids, check_notice_size,
-    check_notice_text, classify_standard_pack_packages, control_declares_variables,
-    notice_relative_path, package_edge_holds, parse_standard_pack_catalog_with,
-    parse_standard_pack_loading, parse_standard_pack_schedule, read_standard_pack_root,
-    standard_pack_maintenance_packages, validate_standard_pack_schedule_references,
+    STANDARD_PACK_RETIRED_UI_FILE, STANDARD_PACK_SCHEDULE_FILE, SchedulingOutcomeDeclaration,
+    StandardPackProblem, StandardPackRegistry, StandardPackRoot, StandardPackRootBytes,
+    StandardPackRootIssue, StandardPackSchedule, check_notice_listing, check_notice_pack_ids,
+    check_notice_size, check_notice_text, classify_standard_pack_packages,
+    control_declares_variables, notice_relative_path, package_edge_holds,
+    parse_standard_pack_catalog_with, parse_standard_pack_loading, parse_standard_pack_schedule,
+    read_standard_pack_root, standard_pack_maintenance_packages,
+    validate_standard_pack_schedule_references,
 };
+use actingcommand_policy::standard_pack_undeclared_outcomes;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -165,6 +170,9 @@ const INTERFACES_FILE: &str = "interfaces.json";
 const PACKS_DIRECTORY: &str = "packs";
 /// The file every pack carries.
 const PACK_CONTROL_FILE: &str = "control.json";
+/// #503 SPC-1: the one resource root of a pack's `control.json` the Runtime's package reader
+/// takes, and its default (the pack containment's), below which a pack's entry task lies.
+const PACK_RESOURCE_ROOT: &str = "resources";
 /// The configuration's standard-pack root (`contracts/runtime-config.md`).
 const ROOT_KEY: &str = "standard_packs.root";
 /// The least time between two checks of the scheduler workbench.
@@ -1035,6 +1043,121 @@ fn check_catalog(
     }
 }
 
+/// #503 SPC-1 (register §1.567; contracts/install-cli.md, "The Lab's rescue module", `place`): the
+/// zip's `schedule.json` (`schedule`, its bytes) names, of the outcome of each of its rules, held
+/// or not, only outcome keys the rule's pack declares, by the policy crate's one comparison
+/// (`standard_pack_undeclared_outcomes`) over the declarations the zip's packs carry
+/// ([`declared_outcome_keys`], each read once, only for a rule whose outcome something names).
+/// The first that it does not refuses the placement before anything is held or written:
+/// `pack_invalid` caused by `standard_pack_rule_outcome_undeclared` (`path` the zip's
+/// `schedule.json`, the key's `json_pointer`, the rule, its pack and the key). A file the reader
+/// refuses is not judged here (the placement's post check refuses it), as [`check_catalog`] leaves
+/// it. Fix round 1 (ruling 3): a pack of the zip whose declaration cannot be read refuses the
+/// placement here too, before anything is held or written ([`declared_outcome_keys`]).
+fn check_rule_outcomes(
+    archive: &mut Archive,
+    zip: &Path,
+    game: &str,
+    schedule: &[u8],
+    pack_members: &BTreeMap<String, BTreeMap<String, String>>,
+) -> Result<(), Outcome> {
+    let Ok(schedule) = parse_standard_pack_schedule(schedule) else {
+        return Ok(());
+    };
+    let undeclared = standard_pack_undeclared_outcomes(&schedule, |package_id| {
+        declared_outcome_keys(
+            &mut *archive,
+            zip,
+            game,
+            package_id,
+            pack_members.get(package_id),
+        )
+    })?;
+    match undeclared.first() {
+        Some(first) => Err(invalid(zip).caused_by(
+            Outcome::new(SharedCode::StandardPackRuleOutcomeUndeclared)
+                .game(game)
+                .path(zip.join(STANDARD_PACK_SCHEDULE_FILE))
+                .json_pointer(first.reference.file_pointer())
+                .task_id(first.reference.task_id.as_str())
+                .package_id(first.package_id.as_str())
+                .outcome_key(first.reference.outcome_key.as_str()),
+        )),
+        None => Ok(()),
+    }
+}
+
+/// #503 SPC-1: the outcome keys the pack `package_id` of the zip `zip` of `game` declares
+/// (`members`, its files below `packs/<package_id>/` by their path there), as the Runtime's
+/// package reader reads its entry task: the pack's `control.json` names the task
+/// (`entry_task_id`) under its resource root (`resource_root`, [`PACK_RESOURCE_ROOT`] when it
+/// writes none; the reader takes no other), whose document
+/// `<resource root>/operations/<task>/task.json` declares them in its `scheduling_outcome`
+/// mappings, none without the member. Fix round 1 (ruling 3): a declaration that cannot be read
+/// refuses the placement in the plan, `pack_invalid` with `package_id`, `game` and `path` the
+/// pack's file that does not say: the pack's directory when it has no `control.json` (as the
+/// plan's count of the pack's files refuses it), its `control.json` when that is no JSON naming
+/// the entry task under the one resource root, the entry task's document when it is missing, no
+/// JSON, or holds a `scheduling_outcome` that does not read. This is a second reader of the
+/// declaration beside the Runtime's metadata reader, which `standard-pack check` runs: the plan
+/// reads the zip in memory and writes nothing before its checks pass, while that reader reads a
+/// package directory on disk and lives in the execution kernel, which the rescue module does not
+/// link; both read the declaration as the contract crate's `SchedulingOutcomeDeclaration` and its
+/// `outcome_keys`. `None` only when the zip's `bundle.json` lists no pack `package_id`
+/// (`members` `None`): a rule of such a package is the composer's reference check's
+/// (`rule_package_unregistered`, which the post check runs), not judged here.
+fn declared_outcome_keys(
+    archive: &mut Archive,
+    zip: &Path,
+    game: &str,
+    package_id: &str,
+    members: Option<&BTreeMap<String, String>>,
+) -> Result<Option<BTreeSet<String>>, Outcome> {
+    let Some(members) = members else {
+        return Ok(None);
+    };
+    let pack = zip.join(PACKS_DIRECTORY).join(package_id);
+    let unreadable = |path: PathBuf| {
+        super::refusal(PLACE, InstallRefusal::PackInvalid)
+            .path(path)
+            .package_id(package_id)
+            .game(game)
+    };
+    let Some(control_member) = members.get(PACK_CONTROL_FILE) else {
+        return Err(unreadable(pack));
+    };
+    let control_path = pack.join(PACK_CONTROL_FILE);
+    let control = archive.read(control_member)?;
+    let Ok(control) = serde_json::from_slice::<Value>(files::without_bom(&control)) else {
+        return Err(unreadable(control_path));
+    };
+    let resource_root = match control.get("resource_root") {
+        None => PACK_RESOURCE_ROOT,
+        Some(Value::String(root)) if root == PACK_RESOURCE_ROOT => PACK_RESOURCE_ROOT,
+        Some(_) => return Err(unreadable(control_path)),
+    };
+    let Some(task) = control.get("entry_task_id").and_then(Value::as_str) else {
+        return Err(unreadable(control_path));
+    };
+    let relative = format!("{resource_root}/operations/{task}/task.json");
+    let task_path = relative.split('/').fold(pack, |path, part| path.join(part));
+    let Some(task_member) = members.get(&relative) else {
+        return Err(unreadable(task_path));
+    };
+    let document = archive.read(task_member)?;
+    let Ok(document) = serde_json::from_slice::<Value>(files::without_bom(&document)) else {
+        return Err(unreadable(task_path));
+    };
+    match document.get("scheduling_outcome") {
+        None | Some(Value::Null) => Ok(Some(BTreeSet::new())),
+        Some(declaration) => {
+            serde_json::from_value::<SchedulingOutcomeDeclaration>(declaration.clone())
+                .map(|declaration| Some(declaration.outcome_keys().map(str::to_owned).collect()))
+                .map_err(|_| unreadable(task_path))
+        }
+    }
+}
+
 /// `pack_invalid` of the bundle `zip` of `game` for a root file's problem `issue`, caused by
 /// `standard_pack_root_invalid` with `path` the file below the zip, its problem and its pointer.
 fn root_refusal(zip: &Path, game: &str, issue: &StandardPackRootIssue) -> Outcome {
@@ -1674,6 +1797,11 @@ pub(crate) fn plan(
             &root.registry,
             bytes_of(STANDARD_PACK_SCHEDULE_FILE),
         )?;
+    }
+    // #503 SPC-1: every outcome key the zip's rules name of a rule's outcome, held or not, is one
+    // the rule's pack declares.
+    if let Some(schedule) = bytes_of(STANDARD_PACK_SCHEDULE_FILE) {
+        check_rule_outcomes(&mut archive, &zip, &game, schedule, &pack_members)?;
     }
     // Each pack: its files as `bundle.json` counts them, its `control.json` among them.
     for pack in &bundle.packs {

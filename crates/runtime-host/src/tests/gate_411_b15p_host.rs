@@ -158,6 +158,8 @@ fn b15p_provides_with_parameters_is_admitted_and_read_without_preparing() {
             // Workflow #463 V1: the package declares no variable and no designated effect.
             variables: Vec::new(),
             cap_fact_keys: Vec::new(),
+            // #503 SPC-1: the key of its one mapping.
+            outcome_keys: vec!["blocked_k".to_owned()],
         }
     );
     let (reversible, irreversible) = (&read.provides[0], &read.provides[1]);

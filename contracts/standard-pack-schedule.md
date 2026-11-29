@@ -330,6 +330,56 @@ example the recognition maintenance package's, or one no package reads):
 content and the Runtime's compiler checks only what it can see (an instance scope, which the
 composer fills; a `resource.` or `inventory.` key; a place in the trigger outside every `not`).
 
+### Outcome keys a rule names
+
+#503 SPC-1 (register §1.567, since 0.12.106). A rule's dispatch is refused before it reaches the
+device when the catalogue names an outcome key of the rule's task that the rule's package does not
+declare (`policy_run_outcome_declaration_mismatch`, [scheduling/README.md](scheduling/README.md),
+the outcome declaration). The same comparison now runs wherever a `schedule.json` is met, so such
+a rule is a defect told before it is placed, not at every dispatch.
+
+- **What names an outcome key** (the definition): a rule's `trigger` and `feedback_stop`, an
+  `outcome` predicate in them through `all`, `any` and `not`; a pool's `observation` of the kind
+  `outcome`; the `metric` of the kind `outcome` of a goal of an activity profile. Each names a task
+  (`task_id`, a rule of the file) and a key (`outcome_key`). Nothing else a rule writes names one:
+  `dependency_completed` names terminal states, and a remedy is a mapping of the package's own
+  declaration.
+- **What a package declares**: the keys of the `scheduling_outcome` mappings of its entry task
+  (the task its `control.json` names, `resources/operations/<task>/task.json`); none without the
+  member. A package may declare keys nothing names.
+- **The comparison** is one function of the policy crate (`undeclared_outcome_keys`) over one
+  collector of the references (the one `referenced_outcome_keys` reads): at dispatch over the
+  catalogue the dispatch was admitted under; over the file (`standard_pack_outcome_key_references`)
+  for every rule, **held or not**, each as the composer hands it to the compiler, a pool's and a
+  profile's members as written. A member that does not read as the compiler reads it names
+  nothing there; where the composer composes it the compiler refuses it, and a held rule's
+  `trigger` or `feedback_stop` that does not read, which no compiler meets while the hold lasts,
+  fails `standard-pack check` (and `package bundle --schedule`) as `standard_pack_root_invalid`,
+  `schedule_invalid` at the member (fix round 1). Of a compiled catalogue the policy host asks
+  only the keys of a task (`referenced_outcome_keys`), by the same walk, which then builds no
+  reference: nothing is built for a member that names another task.
+- **`actinglab standard-pack check`** reads each named rule's package with the Runtime's metadata
+  reader (`read_remedy_declarations`, its `outcome_keys`) after the probe check above, and fails
+  at the first undeclared key, rule by rule in file order: `standard_pack_rule_outcome_undeclared`
+  (an error, exit status 2) with `game`, `path` the file, `json_pointer` the key's member (for
+  example `/rules/0/feedback_stop/outcome_key`), `task_id` the rule, `package_id` its package and
+  `outcome_key`. A root without such a rule is checked as before, its answer unchanged.
+  `standard-pack adopt` checks its tree the same way, the adopted rule's keys first at its
+  decision's pointer (`decision_invalid`, [standard-pack-authoring.md](standard-pack-authoring.md)),
+  then the first other rule's by this code, its `path` the checkout's `schedule.json` (fix round
+  1). `package bundle --schedule` runs the same step after its probe check (fix round 1) and
+  writes no `--out` on such a file; the adoption's own bundle of its tree leaves it to the tree's
+  check, so that the adopted rule's keys are judged first.
+- **The installer's `place`** refuses such a bundle in its plan, before anything is held or
+  written ([install-cli.md](install-cli.md), "The Lab's rescue module", `place`), and (fix round
+  1) a bundle whose pack's declaration it cannot read for such a judgement, `pack_invalid` naming
+  the pack and its file.
+- **The Runtime's scheduler workbench**, when it composes a game, records the first such member of
+  each rule once, `standard_pack_rule_outcome_undeclared` with the same values (its `path` the
+  game root's file), while the rule names it, and again only after a composition in which it does
+  not: a warning beside the problems it records today. The generation is activated as without
+  it; every dispatch of the rule stays refused.
+
 ### A run's consumption read from a fact
 
 SCHED-C1f (register §1.303; SCHED-C1f1, since 0.12.54; the coordinator's work order of 11-11 and the

@@ -9001,11 +9001,11 @@ impl HostShared {
         }
         // Workflow #373 NAV-6: the run's shared interrupt pages were read in its preparation
         // (Workflow #373 NAV-5: before its prerequisite chain, `prepare_scheduled_package`).
-        let expected_outcome_keys = lock(
+        let outcome_references = lock(
             self.policy()?,
             HostLocation::ValidatePolicyOutcomeDeclaration,
         )?
-        .referenced_outcome_keys(context)
+        .outcome_key_references(context)
         .map_err(|error| {
             if error.is_fatal() {
                 RequestFailure::poison_without_terminal(error)
@@ -9016,12 +9016,20 @@ impl HostShared {
         let declared_outcome_keys = prepared
             .scheduling_outcome()
             .into_iter()
-            .flat_map(|declaration| declaration.mappings())
-            .map(|mapping| mapping.outcome_key().to_owned())
+            .flat_map(|declaration| declaration.outcome_keys())
+            .map(str::to_owned)
             .collect::<BTreeSet<_>>();
         // Workflow #390 OUT-1 (FCM O-03): the catalog may reference a subset of the outcomes the
-        // package declares; it is refused only for a key the package does not declare.
-        if !expected_outcome_keys.is_subset(&declared_outcome_keys) {
+        // package declares; it is refused only for a key the package does not declare. #503 SPC-1
+        // (register §1.567): by the policy crate's one comparison, which the standard pack's
+        // check, the installer's placement and the workbench's activation call too.
+        if !actingcommand_policy::undeclared_outcome_keys(
+            &outcome_references,
+            context.catalog_task_id(),
+            &declared_outcome_keys,
+        )
+        .is_empty()
+        {
             return Err(RequestFailure::request(
                 RuntimeHostError::request(
                     HostCode::PolicyRunOutcomeDeclarationMismatch,

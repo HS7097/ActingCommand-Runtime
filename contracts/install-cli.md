@@ -1316,7 +1316,21 @@ the rescue face:
   `pack_invalid` caused by `standard_pack_root_invalid` (the file's error at its pointer), in the
   plan, before the hold; `ui.json`, which `pack-catalog.json` replaced, is no root file of the
   layout any more: a zip that carries it is refused as a member no layout knows, and every
-  placement sets an installed one aside as `ui.json.old-<ms>`;
+  placement sets an installed one aside as `ui.json.old-<ms>`; from 0.12.106 (#503 SPC-1, register
+  §1.567; [standard-pack-schedule.md](standard-pack-schedule.md), "Outcome keys a rule names") a
+  zip whose `schedule.json` names, in a member of any rule, held or not, a pool or a profile, an
+  outcome key of a rule that the rule's pack does not declare (its `control.json`'s
+  `entry_task_id`, that task's `resources/operations/<task>/task.json`, its `scheduling_outcome`
+  mappings) is refused `pack_invalid` caused by `standard_pack_rule_outcome_undeclared` (`path` the
+  zip's `schedule.json`, the member's `json_pointer`, `task_id` the rule, `package_id` its pack,
+  `outcome_key`), in the plan, before the hold, by the policy crate's one comparison; since fix
+  round 1 a pack of such a rule whose files do not say what it declares is refused there too,
+  `pack_invalid` with `package_id`, `game` and `path` the file that does not say (the pack's
+  directory without a `control.json`, its `control.json` when it is no JSON naming its entry task
+  under `resources`, the entry task's document when it is missing, no JSON or holds a
+  `scheduling_outcome` that does not read), before the hold; the plan reads these from the zip
+  itself, a second reader beside the Runtime's metadata reader that `standard-pack check` runs,
+  both through the contract crate's declaration; no interface revision moves;
   `alive [--wait]`
   is the watchdog's status of the root; `instance add <alias> …` (Workflow #421 INST-5, first
   slice; "Configuration, instances, packs and a fresh root", "Instances, the first slice") composes
