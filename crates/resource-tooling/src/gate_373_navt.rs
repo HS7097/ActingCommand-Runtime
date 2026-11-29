@@ -1241,7 +1241,10 @@ fn upd1_a10_a_named_result_is_accepted_on_end_run_only_and_a_store_pack_may_hold
 }
 
 // One `schedule.json` rule `id` running the pack `package_id` on `trigger`, waiting `cooldown_ms`
-// after each dispatch; every other member as the game's other rules write it.
+// after each dispatch; every other member as the game's other rules write it. #503 SPC-1: it
+// never stops by feedback (a clock past every run of a test) and names no outcome key: the gate's
+// packs are navigation parts and declare no outcome, and a mapping in their one writer would
+// change the admission of the roles the gate is about (a feature package refuses one).
 fn schedule_rule(id: &str, package_id: &str, trigger: Value, cooldown_ms: u64) -> Value {
     json!({
         "id": id,
@@ -1249,11 +1252,12 @@ fn schedule_rule(id: &str, package_id: &str, trigger: Value, cooldown_ms: u64) -
         "priority": 100,
         "trigger": trigger,
         "feedback_stop": {
-            "kind": "outcome",
-            "task_id": id,
-            "outcome_key": "completed",
-            "comparison": "eq",
-            "value": {"type": "boolean", "value": true}
+            "kind": "clock",
+            "schedule": {
+                "kind": "at",
+                "clock_source": {"kind": "local"},
+                "at_ms": 4_102_444_800_000_u64
+            }
         },
         "consumes": [],
         "produces": [],

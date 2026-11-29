@@ -5032,6 +5032,14 @@ impl SchedulingOutcomeDeclaration {
         &self.mappings
     }
 
+    /// #503 SPC-1 (register §1.567): the outcome keys the mappings declare, in mapping order: the
+    /// keys a catalogue may name of the outcome of a task that runs the package.
+    pub fn outcome_keys(&self) -> impl Iterator<Item = &str> {
+        self.mappings
+            .iter()
+            .map(|mapping| mapping.outcome_key.as_str())
+    }
+
     pub fn validate(&self) -> Result<(), SanitizationError> {
         if let Some(operation) = &self.designated_operation {
             validate_task_semantic_label(operation, "designated_operation")?;

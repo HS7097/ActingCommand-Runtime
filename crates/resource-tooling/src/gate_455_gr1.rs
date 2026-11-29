@@ -140,7 +140,12 @@ fn write_pack(directory: &Path, pack: &Pack) {
             "id": "go", "from": "home", "to": "page_b",
             "click": {"kind": "point", "x": 1, "y": 0},
             "unguarded_trusted_coordinate": true, "retryable": false
-        }]
+        }],
+        // #503 SPC-1: the outcome every rule of the fixture names (`rule`).
+        "scheduling_outcome": {"mappings": [
+            {"outcome_key": "completed", "effect": "no_designated_effect",
+             "terminal_pages": ["page_b"]}
+        ]}
     });
     for (path, value) in [
         ("control.json", control),

@@ -55939,6 +55939,150 @@ sizes they measure; l1's padding has no expiry; h4, h5, c4 and l2 are new. *Lint
 the frame write is read only by the observation points, so a build without the feature
 `test-observation` says so to the compiler. Nothing persisted, no revision and no setting moves.
 
+### 1.567 Slice #503 SPC-1 (0.12.106): a rule that names an outcome key its package does not declare is caught by the standard pack's check, by the installer's placement and at the workbench's activation, by the one comparison the dispatch-time refusal runs (board #503; the rulings are the coordinator's of 11-29, from what was seen on production, and their rulings on this slice's stop report, not the owner's words; coordinator work order `rd-1123/brief-503-spc1.md`; on main `a05d13d5`, v0.12.105; three slices built beside it write §1.564 to §1.566)
+
+[standard-pack-schedule.md](standard-pack-schedule.md) ("Outcome keys a rule names"),
+[install-cli.md](install-cli.md) (`place`), [scheduling/README.md](scheduling/README.md) (the
+outcome declaration), [standard-pack-authoring.md](standard-pack-authoring.md) (the adoption's
+outcome rows) and the catalogue's entry `standard_pack_rule_outcome_undeclared` are the contract.
+
+**What was seen** (production, 11-29, in neutral words). A package was replaced by a newer one that
+no longer declares one of its outcomes; a rule's stop condition still named that outcome. The
+resource repository's validation passed, the standard pack's check passed, the placement's plan
+passed and the placement was made. From then on every dispatch of the rule was refused before it
+reached the device, `policy_run_outcome_declaration_mismatch`, and the only sign was a task failing
+again and again at the pace its failure interval allows. Nothing was pressed and nothing was lost,
+but a rule that could never run was placed without a word.
+
+**The definition** (ruling 1, read where the refusal is decided: `CompiledCatalog::referenced_outcome_keys`
+and the dispatch in `crates/runtime-host/src/host/contained_task.rs`):
+
+| Member | Of | Names |
+|---|---|---|
+| `trigger` | a rule (a task) | an `outcome` predicate, through `all`, `any` (`predicates`) and `not` (`predicate`): `task_id`, `outcome_key` |
+| `feedback_stop` | a rule (a task) | alike |
+| `observation` of the kind `outcome` | a pool | `task_id`, `outcome_key` |
+| `goals[].metric` of the kind `outcome` | an activity profile | `task_id`, `outcome_key` |
+
+Nothing else names an outcome key: `dependency_completed` names terminal states, a remedy is a
+mapping of the package's own declaration (keys it declares by construction), and what a result
+enables is declared by effects, not keys. **What a package declares**: the `outcome_key` of each
+mapping of the `scheduling_outcome` of its entry task (the task its `control.json` names,
+`resources/operations/<task>/task.json`), none without the member; the dispatch reads it from the
+prepared package, the check and the workbench from the Runtime's metadata reader
+(`read_remedy_declarations`, which gains `outcome_keys`), the placement from the zip's two files;
+all three through the contract's `SchedulingOutcomeDeclaration::outcome_keys`.
+
+**The rulings, as built.**
+- *2, one function in three places, and one collector* (and the stop report's ruling 3). The
+  collector is `referenced_outcome_keys` lifted into `collect_outcome_key_references`
+  (`crates/policy/src/compiler.rs`): one walk of the four members, which names each reference by
+  its holder, member, pointer, task and key; `CompiledCatalog::outcome_key_references` hands it the
+  compiled tasks, pools and profiles, and `referenced_outcome_keys` is its keys (the same set as
+  before). `standard_pack_outcome_key_references` (`compose.rs`) hands it the rules of a
+  `schedule.json`, **held ones included** (a held rule is no task of the compiled catalogue): each
+  rule's `trigger` and `feedback_stop` as the composer's own `predicate` hands them to the
+  compiler for one instance (scopes filled, ids the file's), read as the compiler's `PredicateSpec`;
+  each pool's and profile's member as written. So a held rule's references reach the collector
+  through the composer's instantiation of the rule, not through a second walk. The comparison is
+  `undeclared_outcome_keys(references, task, declared)`; `standard_pack_undeclared_outcomes` runs
+  it rule by rule over a file, asking each package's declaration once. The dispatch calls the
+  collector and the comparison over the pinned catalogue (its refusal unchanged), the check,
+  placement and workbench call `standard_pack_undeclared_outcomes`.
+- *(a) the check*: `standard-pack check` fails at the first, after the probe check, with the new
+  code naming the member's pointer, the rule, its package and the key. `package bundle --schedule`
+  does not run it (the root it lays out is checked by `standard-pack check` in the build's bundle
+  step and in the placement's post check).
+- *(b) the placement*: the plan refuses, `pack_invalid` caused by the new code, before the hold, as
+  for its other failed checks; a pack whose files do not say what it declares is left to the post
+  check. No interface revision moves: the refusal is the plan's own and an installer of 0.12.105
+  places the same zip as before.
+- *3*: every rule of the file is judged, held or not, whatever its schedule or its instances.
+- *4*: one new code (below); `policy_run_outcome_declaration_mismatch` stays the dispatch's, a
+  refusal of a run of another component (`runtime-host`), and says nothing of a file.
+- *5, activation*: the workbench already records declaration problems of the roots it composes
+  (`standard_pack_root_invalid`, `standard_pack_package_unclassified`,
+  `standard_pack_package_unreadable`, the compile warnings), so the new code is recorded there,
+  once per rule (its first member), with `operation` the workbench's read, while the rule names it,
+  again only after a composition without it; the generation is activated as without it.
+- *6, unchanged*: a catalogue without such a rule: the check's answer, the plan, the placement, the
+  activation's records, every dispatch.
+- *The stop report's ruling 2, the adoption*: `outcome_keys_declared` (`adopt.rs`) compares the same
+  two things, so it calls the one comparison over the one collector (the compiled references of the
+  adopted rule's own outcome, the file's references for where a key is read and what the rule
+  reads; its own walk of the file's `outcome` objects is gone). Its check tree runs the root check
+  with the new step deferred (`RuleOutcomes::Deferred`): the adopted rule's keys are refused first
+  at its decision's pointer as before (`decision_invalid`), then the first other rule's by the new
+  code; no adoption passes what `standard-pack check` refuses.
+
+**The code.**
+
+| Code | Situation | Refuses or warns | Exit |
+|---|---|---|---|
+| `standard_pack_rule_outcome_undeclared` (contract, `declaration_error`) | a member of `schedule.json` names an outcome key of a rule, held or not, that the rule's package does not declare; `game`, `path`, `json_pointer`, `task_id`, `package_id`, `outcome_key`. Operation: declare the outcome in the package, or take the key out of the member | refuses `standard-pack check` (usage_validation) and, as the cause of `pack_invalid`, the placement; warns at the workbench's activation | 2 on actinglab's line; the installer's refusal's own |
+
+**The fixtures mended** (the stop report's ruling 1: the fixtures were wrong; every one named
+`completed` in a rule's `feedback_stop` while its package declared no outcome). A mapping
+`{"outcome_key": "completed", "effect": "no_designated_effect", "terminal_pages": [<target page>]}`
+in the fixture package's entry task, its one writer mended once; where the packages are another
+gate's or a shared helper's whose content other gates pin, the rule stops on a clock past every
+run instead. No assertion and no expected output of these gates changes.
+
+| File | Mended |
+|---|---|
+| `crates/resource-tooling/src/gate_455_gr1.rs` | `write_pack`: the mapping `completed` on `page_b` |
+| `crates/resource-tooling/src/gate_463_s36.rs` | `write_pack`: the mapping `completed` on `page_b` |
+| `crates/resource-tooling/src/gate_463_s314.rs` | `write_pack`: the mapping `completed` on `page_b` |
+| `crates/resource-tooling/src/gate_464_p3.rs` | `task_on`: `completed` on `page_b`; `linear_task`: `completed` on its `to` |
+| `crates/resource-tooling/src/gate_477_cv1.rs` | `write_pack`: the mapping `completed` on `page_b` |
+| `crates/resource-tooling/src/gate_477_pc1.rs` | `write_pack`: the mapping `completed` on `page_b` |
+| `apps/actinglab/src/tests/gate_463_s315.rs` | `write_pack`: the mapping `completed` on `page_b` |
+| `crates/resource-tooling/src/gate_373_navt.rs` | `schedule_rule`'s stop on a clock: its one pack writer builds every navigation role's package, and a mapping would change the admission the gate is about (a feature package refuses one) |
+| `apps/actinglab/src/tests/gate_463_s37.rs` | `rule`'s stop on a clock: its packs are the shared TOOL-1 content directory, which other gates pin byte for byte, and the build answers the revision their content needs |
+| `apps/actinglab/src/tests/gate_464_p2.rs` | the CV-2 test's rule's stop on a clock, for the same reason |
+
+Read and found consistent (their rules name keys their packages declare): resource-tooling
+`gate_463_s2b1`, `gate_463_s312`, `gate_464_p1`, `gate_477_cv2b`, actinglab `gate_463_s34`. The
+runtime-host workbench fixtures (`gate_rl1b`'s rule and its users) stop on a clock and name no key;
+the host's configured V2 catalogues are no standard pack. Adapted for the struct's new member:
+`gate_411_b15p_host` (`outcome_keys`).
+
+**Tests** (policy gate map row "#503 SPC-1", apps rows "#503 SPC-1", host row "#503 SPC-1"; no
+clock read in a gate file). None was run here; each was read against its path.
+
+| Test | What it shows |
+|---|---|
+| policy `gate_503_spc1::spc1_p1_every_member_that_names_an_outcome_key_is_collected_in_file_order` | the six references of a file (a trigger through `all`, a stop through `not`, a held and an open rule's stop, a pool's observation, a profile's second goal), each with member, pointer, task and key |
+| `…::spc1_p2_each_member_naming_an_undeclared_key_is_named_with_its_rule_and_package` | against packages declaring `completed`, every other key undeclared, rule by rule, with pointer, rule, package and key |
+| `…::spc1_p3_a_held_rule_and_an_open_rule_with_the_same_mismatch_are_named_alike` | the held and the open rule found by the same member, pointer form and key |
+| `…::spc1_p4_declared_keys_and_unread_packages_name_nothing_and_each_package_is_read_once` | nothing when all is declared; an unread package unjudged; one ask per package, none for a rule nothing names |
+| resource-tooling `gate_503_spc1::spc1_r1_a_rules_stop_on_an_undeclared_key_fails_the_check_naming_rule_member_key_package` | the check fails with the code and its six values for an open rule's stop |
+| `…::spc1_r2_a_held_rules_stop_on_an_undeclared_key_fails_the_check_alike` | a held rule's alike, at `/rules/1/…` |
+| `…::spc1_r3_a_trigger_that_names_an_undeclared_key_through_any_fails_the_check` | a trigger through `any`, at `/rules/0/trigger/predicates/1/outcome_key` |
+| `…::spc1_r4_a_root_whose_rules_name_declared_keys_is_checked` | a root that names declared keys is checked |
+| lab-rescue `install::gate_503_spc1::spc1_l1_a_rule_stopping_on_an_undeclared_key_refuses_the_plan_and_place_writes_nothing` | `place --plan` and `place` refused `pack_invalid` caused by the code with its values; no pause, no journal, an empty game root |
+| `…::spc1_l2_a_held_rule_stopping_on_an_undeclared_key_is_refused_alike` | a held rule's alike |
+| `…::spc1_l3_a_bundle_whose_rule_names_a_declared_key_is_planned` | the declared key planned: pack, `bundle.json`, `schedule.json` new |
+| runtime-host `gate_503_spc1::spc1_h1_a_rule_naming_an_undeclared_key_is_recorded_once_and_the_rules_are_activated` | recorded once with its values, both rules activated; read again, nothing more |
+| `…::spc1_h2_rules_that_name_no_undeclared_key_record_nothing` | a clean root records none |
+
+The dispatch: `mapped_validation::mapped_catalog_requires_the_exact_package_declaration_before_effect`
+(unchanged) still asserts the refusal before any input, now through the one comparison; the
+collector over a compiled catalogue: `compiler::tests::outcome_key_closure_finds_nested_any_references_for_the_producing_task`
+(unchanged). The clean catalogues of every existing check, place and workbench gate are those
+whose expected answers stay as they were.
+
+**At deploy.** Nothing to configure. A placement that used to pass is refused when its bundle holds
+such a rule: the refusal names the file, the member's pointer, the rule, its pack and the key; a
+person declares the outcome in the pack (a mapping of that key in its entry task) or takes the key
+out of the rule's member, rebuilds the bundle and places it again. A Runtime that already holds such
+a rule records one `standard_pack_rule_outcome_undeclared` per rule at its first composition after
+the update; its dispatches stay refused as before.
+
+**Rollback.** Nothing is stored. An earlier build checks and places such a bundle as before and
+refuses only its dispatches; a record the workbench wrote stays a record of a code that build does
+not know and reads as any other. In the release notes' language: 调度规则（含被暂缓的）若点名了它所属任务包没有声明的结局键，`standard-pack check` 现在直接失败、安装器的 `place` 在计划阶段就拒绝放置（`standard_pack_root_invalid` 之外的新码 `standard_pack_rule_outcome_undeclared`，指出规则、成员、键和任务包）；Runtime 的调度工作台在组合时每条规则记一次警告，照常激活，这类规则的派发仍像以前一样被拒绝。
+
 ## 2 Removals and changes of option 丙 (M-PKG §4.3, §4.4)
 
 Deleted outright, no old-version reader (M-PKG §7). The slice named deletes the field and its

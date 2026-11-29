@@ -803,12 +803,16 @@ fn cv2_resource_verify_carries_a_switched_roots_catalog() {
                     "anchor_ms": 0
                 }
             },
+            // #503 SPC-1: it never stops by feedback and names no outcome key: its packs are the
+            // shared TOOL-1 content directory, which declares no outcome and whose bytes other
+            // gates pin, and the zip declares the package revision their content needs.
             "feedback_stop": {
-                "kind": "outcome",
-                "task_id": id.as_str(),
-                "outcome_key": "completed",
-                "comparison": "eq",
-                "value": {"type": "boolean", "value": true}
+                "kind": "clock",
+                "schedule": {
+                    "kind": "at",
+                    "clock_source": {"kind": "local"},
+                    "at_ms": 4_102_444_800_000_u64
+                }
             },
             "on_failure": {
                 "action": "continue",

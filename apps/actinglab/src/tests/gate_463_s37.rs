@@ -232,7 +232,10 @@ fn installed(answer: &Value) -> PathBuf {
 }
 
 /// The rule `<package_id>.rule` of `package_id` on an hourly clock, producing one unit into the
-/// valued pool: a rule with a complete value (as `gate_464_p3` writes it).
+/// valued pool: a rule with a complete value (as `gate_464_p3` writes it). #503 SPC-1: it never
+/// stops by feedback (a clock past every run of a test) and names no outcome key: its packs are
+/// the shared TOOL-1 content directory, which declares no outcome and whose bytes other gates pin,
+/// and the build answers the package revision their content needs.
 fn rule(package_id: &str) -> Value {
     let id = format!("{package_id}.rule");
     json!({
@@ -249,11 +252,12 @@ fn rule(package_id: &str) -> Value {
             }
         },
         "feedback_stop": {
-            "kind": "outcome",
-            "task_id": id.as_str(),
-            "outcome_key": "completed",
-            "comparison": "eq",
-            "value": {"type": "boolean", "value": true}
+            "kind": "clock",
+            "schedule": {
+                "kind": "at",
+                "clock_source": {"kind": "local"},
+                "at_ms": 4_102_444_800_000_u64
+            }
         },
         "consumes": [],
         "produces": [{

@@ -164,35 +164,72 @@ impl CompiledCatalog {
             .map(|task| task.id.as_str())
     }
 
+    /// The outcome keys this catalog names of the outcome of `task_id`, each once: the keys of
+    /// [`Self::outcome_key_references`] of the task.
     pub fn referenced_outcome_keys(&self, task_id: &str) -> BTreeSet<String> {
-        let mut keys = BTreeSet::new();
-        for task in &self.catalog.tasks.tasks {
-            collect_predicate_outcome_keys(&task.trigger, task_id, &mut keys);
-            collect_predicate_outcome_keys(&task.feedback_stop, task_id, &mut keys);
-        }
-        for pool in &self.catalog.pools.pools {
-            if let ObservationRef::Outcome {
-                task_id: referenced_task,
-                outcome_key,
-            } = &pool.observation
-                && referenced_task == task_id
-            {
-                keys.insert(outcome_key.clone());
-            }
-        }
-        for profile in &self.catalog.activity.profiles {
-            for goal in &profile.goals {
-                if let MetricRef::Outcome {
-                    task_id: referenced_task,
-                    outcome_key,
-                } = &goal.metric
-                    && referenced_task == task_id
-                {
-                    keys.insert(outcome_key.clone());
-                }
-            }
-        }
-        keys
+        self.outcome_key_references(Some(task_id))
+            .into_iter()
+            .map(|reference| reference.outcome_key)
+            .collect()
+    }
+
+    /// #503 SPC-1 (register §1.567): every place this catalog names an outcome key of a task, of
+    /// `task_id` alone when given, by the one collector of the crate
+    /// (`collect_outcome_key_references`): its tasks, then its pools, then its activity profiles,
+    /// each in document order.
+    pub fn outcome_key_references(&self, task_id: Option<&str>) -> Vec<OutcomeKeyReference> {
+        let tasks = self
+            .catalog
+            .tasks
+            .tasks
+            .iter()
+            .enumerate()
+            .map(|(index, task)| {
+                (
+                    index,
+                    task.id.as_str(),
+                    OutcomeKeyHolder::Task {
+                        trigger: Some(&task.trigger),
+                        feedback_stop: Some(&task.feedback_stop),
+                    },
+                )
+            });
+        let pools = self
+            .catalog
+            .pools
+            .pools
+            .iter()
+            .enumerate()
+            .map(|(index, pool)| {
+                (
+                    index,
+                    pool.id.as_str(),
+                    OutcomeKeyHolder::Pool {
+                        observation: Some(&pool.observation),
+                    },
+                )
+            });
+        let profiles = self
+            .catalog
+            .activity
+            .profiles
+            .iter()
+            .enumerate()
+            .map(|(index, profile)| {
+                (
+                    index,
+                    profile.id.as_str(),
+                    OutcomeKeyHolder::Profile {
+                        metrics: profile
+                            .goals
+                            .iter()
+                            .enumerate()
+                            .map(|(goal, target)| (goal, &target.metric))
+                            .collect(),
+                    },
+                )
+            });
+        collect_outcome_key_references(tasks.chain(pools).chain(profiles), task_id)
     }
 
     pub fn dry_run_json(&self) -> Result<Vec<u8>, DryRunSerializationError> {
@@ -206,36 +243,267 @@ impl CompiledCatalog {
     }
 }
 
-fn collect_predicate_outcome_keys(
-    predicate: &PredicateSpec,
-    task_id: &str,
-    keys: &mut BTreeSet<String>,
-) {
-    match predicate {
-        PredicateSpec::All { predicates } | PredicateSpec::Any { predicates } => {
-            for predicate in predicates {
-                collect_predicate_outcome_keys(predicate, task_id, keys);
+/// #503 SPC-1 (register §1.567): the member of a task, pool or activity profile that names an
+/// outcome key of a task. These four are every member of a catalog that does (the definition the
+/// standard pack's check, the installer's placement, the workbench and the dispatch share).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum OutcomeKeyMember {
+    /// A task's (a rule's) `trigger`: an `outcome` predicate, through `all`, `any` and `not`.
+    Trigger,
+    /// A task's (a rule's) `feedback_stop`, alike.
+    FeedbackStop,
+    /// A pool's `observation` of the kind `outcome`.
+    Observation,
+    /// The `metric` of the kind `outcome` of a goal of an activity profile.
+    GoalMetric,
+}
+
+impl OutcomeKeyMember {
+    /// The list of a `schedule.json` (or of the V2 documents) that holds such a member's holder.
+    pub const fn list(self) -> &'static str {
+        match self {
+            Self::Trigger | Self::FeedbackStop => "rules",
+            Self::Observation => "pools",
+            Self::GoalMetric => "activity",
+        }
+    }
+}
+
+/// #503 SPC-1: one place a catalog names an outcome key of a task.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutcomeKeyReference {
+    /// The holder's index in its list (tasks or rules, pools, activity profiles).
+    pub holder_index: usize,
+    /// The id of the task (rule), pool or activity profile whose member names the key.
+    pub holder_id: String,
+    pub member: OutcomeKeyMember,
+    /// The JSON pointer of the `outcome_key` member below the holder (for example
+    /// `/feedback_stop/predicates/1/outcome_key`).
+    pub pointer: String,
+    /// The task whose outcome it names.
+    pub task_id: String,
+    pub outcome_key: String,
+}
+
+impl OutcomeKeyReference {
+    /// The JSON pointer of its `outcome_key` member in a `schedule.json` whose rule, pool or
+    /// activity profile at the holder's index is its holder (for example
+    /// `/rules/0/feedback_stop/outcome_key`).
+    pub fn file_pointer(&self) -> String {
+        format!(
+            "/{}/{}{}",
+            self.member.list(),
+            self.holder_index,
+            self.pointer
+        )
+    }
+}
+
+/// #503 SPC-1: one holder of members that can name an outcome key, as the compiler reads them;
+/// a member that does not read as the compiler reads it is `None` (it names nothing here).
+pub(crate) enum OutcomeKeyHolder<'a> {
+    /// A task (a rule): its `trigger` and `feedback_stop`.
+    Task {
+        trigger: Option<&'a PredicateSpec>,
+        feedback_stop: Option<&'a PredicateSpec>,
+    },
+    /// A pool: its `observation`.
+    Pool {
+        observation: Option<&'a ObservationRef>,
+    },
+    /// An activity profile: each goal's `metric` that reads, with the goal's index in `goals`.
+    Profile {
+        metrics: Vec<(usize, &'a MetricRef)>,
+    },
+}
+
+/// Where a predicate node lies below the member that holds it: the child of `all` or `any` at
+/// `Some(index)` of its `predicates`, or the child of `not` (`None`, its `predicate`). Written
+/// out only for a node that names a key, so the walk allocates nothing for the others.
+struct Below<'p> {
+    parent: Option<&'p Below<'p>>,
+    child: Option<usize>,
+}
+
+/// The JSON pointer of the node at `below` relative to its member.
+fn below_pointer(below: Option<&Below<'_>>, pointer: &mut String) {
+    if let Some(below) = below {
+        below_pointer(below.parent, pointer);
+        match below.child {
+            Some(index) => {
+                pointer.push_str("/predicates/");
+                pointer.push_str(&index.to_string());
+            }
+            None => pointer.push_str("/predicate"),
+        }
+    }
+}
+
+/// The references one walk collects, of one task alone when `only` names one.
+struct OutcomeKeyCollector<'q> {
+    only: Option<&'q str>,
+    references: Vec<OutcomeKeyReference>,
+}
+
+impl OutcomeKeyCollector<'_> {
+    fn add(
+        &mut self,
+        holder: (usize, &str),
+        member: OutcomeKeyMember,
+        pointer: String,
+        named: (&str, &str),
+    ) {
+        let (task_id, outcome_key) = named;
+        if self.only.is_some_and(|only| only != task_id) {
+            return;
+        }
+        self.references.push(OutcomeKeyReference {
+            holder_index: holder.0,
+            holder_id: holder.1.to_owned(),
+            member,
+            pointer,
+            task_id: task_id.to_owned(),
+            outcome_key: outcome_key.to_owned(),
+        });
+    }
+
+    fn predicate(
+        &mut self,
+        holder: (usize, &str),
+        member: OutcomeKeyMember,
+        below: Option<&Below<'_>>,
+        predicate: &PredicateSpec,
+    ) {
+        match predicate {
+            PredicateSpec::All { predicates } | PredicateSpec::Any { predicates } => {
+                for (index, child) in predicates.iter().enumerate() {
+                    let at = Below {
+                        parent: below,
+                        child: Some(index),
+                    };
+                    self.predicate(holder, member, Some(&at), child);
+                }
+            }
+            PredicateSpec::Not { predicate } => {
+                let at = Below {
+                    parent: below,
+                    child: None,
+                };
+                self.predicate(holder, member, Some(&at), predicate);
+            }
+            PredicateSpec::Outcome {
+                task_id,
+                outcome_key,
+                ..
+            } => {
+                let mut pointer = match member {
+                    OutcomeKeyMember::FeedbackStop => "/feedback_stop".to_owned(),
+                    _ => "/trigger".to_owned(),
+                };
+                below_pointer(below, &mut pointer);
+                pointer.push_str("/outcome_key");
+                self.add(
+                    holder,
+                    member,
+                    pointer,
+                    (task_id.as_str(), outcome_key.as_str()),
+                );
+            }
+            PredicateSpec::Clock { .. }
+            | PredicateSpec::TimelineActive { .. }
+            | PredicateSpec::ResourceProjection { .. }
+            | PredicateSpec::Fact { .. }
+            | PredicateSpec::RecordDeadline { .. }
+            | PredicateSpec::FactTimeReached { .. }
+            | PredicateSpec::DependencyCompleted { .. } => {}
+        }
+    }
+}
+
+/// #503 SPC-1 (register §1.567): THE collector of the outcome keys a catalog names, in the order
+/// of `holders` and, within a holder, a task's `trigger` before its `feedback_stop`, a predicate's
+/// children in order, a profile's goals in order; of the task `only` alone when given. The
+/// compiled catalog hands it its tasks, pools and profiles
+/// ([`CompiledCatalog::outcome_key_references`]); the standard packs' `schedule.json` hands it
+/// every rule, held or not, as the composer hands a rule to the compiler
+/// ([`crate::standard_pack_outcome_key_references`]).
+pub(crate) fn collect_outcome_key_references<'a>(
+    holders: impl IntoIterator<Item = (usize, &'a str, OutcomeKeyHolder<'a>)>,
+    only: Option<&str>,
+) -> Vec<OutcomeKeyReference> {
+    let mut collector = OutcomeKeyCollector {
+        only,
+        references: Vec::new(),
+    };
+    for (index, id, holder) in holders {
+        let at = (index, id);
+        match holder {
+            OutcomeKeyHolder::Task {
+                trigger,
+                feedback_stop,
+            } => {
+                for (member, predicate) in [
+                    (OutcomeKeyMember::Trigger, trigger),
+                    (OutcomeKeyMember::FeedbackStop, feedback_stop),
+                ] {
+                    if let Some(predicate) = predicate {
+                        collector.predicate(at, member, None, predicate);
+                    }
+                }
+            }
+            OutcomeKeyHolder::Pool { observation } => {
+                if let Some(ObservationRef::Outcome {
+                    task_id,
+                    outcome_key,
+                }) = observation
+                {
+                    collector.add(
+                        at,
+                        OutcomeKeyMember::Observation,
+                        "/observation/outcome_key".to_owned(),
+                        (task_id.as_str(), outcome_key.as_str()),
+                    );
+                }
+            }
+            OutcomeKeyHolder::Profile { metrics } => {
+                for (goal, metric) in metrics {
+                    if let MetricRef::Outcome {
+                        task_id,
+                        outcome_key,
+                    } = metric
+                    {
+                        collector.add(
+                            at,
+                            OutcomeKeyMember::GoalMetric,
+                            format!("/goals/{goal}/metric/outcome_key"),
+                            (task_id.as_str(), outcome_key.as_str()),
+                        );
+                    }
+                }
             }
         }
-        PredicateSpec::Not { predicate } => {
-            collect_predicate_outcome_keys(predicate, task_id, keys);
-        }
-        PredicateSpec::Outcome {
-            task_id: referenced_task,
-            outcome_key,
-            ..
-        } if referenced_task == task_id => {
-            keys.insert(outcome_key.clone());
-        }
-        PredicateSpec::Clock { .. }
-        | PredicateSpec::TimelineActive { .. }
-        | PredicateSpec::ResourceProjection { .. }
-        | PredicateSpec::Fact { .. }
-        | PredicateSpec::RecordDeadline { .. }
-        | PredicateSpec::FactTimeReached { .. }
-        | PredicateSpec::DependencyCompleted { .. }
-        | PredicateSpec::Outcome { .. } => {}
     }
+    collector.references
+}
+
+/// #503 SPC-1 (register §1.567): THE comparison. Of `references`, those that name an outcome of
+/// `task_id` with a key `declared` does not hold, in their order; `declared` is what the task's
+/// package declares, the keys of its entry task's `scheduling_outcome` mappings
+/// (`SchedulingOutcomeDeclaration::outcome_keys`). Workflow #390 OUT-1 (FCM O-03): a package may
+/// declare keys nothing names; a key named and not declared is a rule whose every dispatch is
+/// refused (`policy_run_outcome_declaration_mismatch`). The dispatch, the standard pack's check,
+/// the installer's placement and the workbench's activation all call this function.
+pub fn undeclared_outcome_keys<'r>(
+    references: &'r [OutcomeKeyReference],
+    task_id: &str,
+    declared: &BTreeSet<String>,
+) -> Vec<&'r OutcomeKeyReference> {
+    references
+        .iter()
+        .filter(|reference| {
+            reference.task_id == task_id && !declared.contains(&reference.outcome_key)
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

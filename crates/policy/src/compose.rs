@@ -63,6 +63,7 @@
 //! compiler diagnostic is mapped back to the rule or item it came from. #428 CW-1: so is each
 //! compile warning the compiled catalog carries ([`StandardPackComposition::compile_warnings`]).
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt;
@@ -84,13 +85,15 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::canonical::canonical_serialized;
+use crate::compiler::{OutcomeKeyHolder, collect_outcome_key_references};
 use crate::{
     ActivityProfile, BENEFIT_FIXED_VALUE_SUBSYSTEM, CATALOG_BUSINESS_SUBSYSTEM,
     CONSUMPTION_FACT_SUBSYSTEM, CatalogDiagnosticCode, CatalogDocumentSource, CatalogSources,
     CompiledCatalog, FACT_REFERENCE_SUBSYSTEM, FACT_REFERENCE_TYPE, FACT_UNKNOWN_PROBE_SUBSYSTEM,
-    POOL_FACT_REFERENCE_SUBSYSTEM, POOL_LINES_SUBSYSTEM, PoolSpec, PredicateSpec,
-    RESET_EXCLUSIONS_SUBSYSTEM, SCHEDULING_SCHEMA_VERSION_V2, SchedulingDocumentKind, TaskSpec,
-    TaskTerminalState, TimelineEvent, compile_composed_catalog,
+    MetricRef, ObservationRef, OutcomeKeyReference, POOL_FACT_REFERENCE_SUBSYSTEM,
+    POOL_LINES_SUBSYSTEM, PoolSpec, PredicateSpec, RESET_EXCLUSIONS_SUBSYSTEM,
+    SCHEDULING_SCHEMA_VERSION_V2, SchedulingDocumentKind, TaskSpec, TaskTerminalState,
+    TimelineEvent, compile_composed_catalog, undeclared_outcome_keys,
 };
 
 /// The catalog id of every composition (model §3.2 step 4).
@@ -2493,6 +2496,165 @@ pub fn standard_pack_fact_probes(schedule: &StandardPackSchedule) -> Vec<Standar
 
 /// SS-5: the `fact` predicate member of a probe.
 const FACT_ON_UNKNOWN: &str = "on_unknown";
+
+/// #503 SPC-1 (register §1.567): the instance alias a file's rules are composed under for their
+/// outcome references ([`standard_pack_outcome_key_references`]): one instance, so every id stays
+/// the file's; the alias fills a fact node's scope and reaches no reference.
+const OUTCOME_REFERENCE_ALIAS: &str = "outcome-references";
+
+/// #503 SPC-1 (register §1.567): every place `schedule` names an outcome key of a task, by the
+/// crate's one collector (the one [`CompiledCatalog::outcome_key_references`] runs at dispatch):
+/// every rule, held or not (a held rule is no task of the compiled catalog), its `trigger` and
+/// `feedback_stop` as the composer hands them to the compiler for one instance (the composer's
+/// own `predicate`, which fills the scopes); every pool's `observation`; every goal `metric` of
+/// every activity profile; in file order. A member that does not read as the compiler reads it
+/// names nothing here: where the composer composes it, the compiler refuses it.
+pub fn standard_pack_outcome_key_references(
+    schedule: &StandardPackSchedule,
+) -> Vec<OutcomeKeyReference> {
+    let copies = Copies {
+        tasks: BTreeMap::new(),
+        pools: BTreeMap::new(),
+        profiles: BTreeMap::new(),
+        events: BTreeMap::new(),
+    };
+    let read = |rule: &ScheduleRule, member: &str| {
+        rule.body.get(member).and_then(|value| {
+            serde_json::from_value::<PredicateSpec>(predicate(
+                value,
+                OUTCOME_REFERENCE_ALIAS,
+                &copies,
+            ))
+            .ok()
+        })
+    };
+    let predicates = schedule
+        .rules
+        .iter()
+        .map(|rule| (read(rule, "trigger"), read(rule, "feedback_stop")))
+        .collect::<Vec<_>>();
+    let observations = schedule
+        .pools
+        .iter()
+        .map(|pool| {
+            pool.body
+                .get("observation")
+                .and_then(|value| serde_json::from_value::<ObservationRef>(value.clone()).ok())
+        })
+        .collect::<Vec<_>>();
+    let goal_metrics = schedule
+        .activity
+        .iter()
+        .map(|profile| {
+            profile
+                .body
+                .get("goals")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .enumerate()
+                .filter_map(|(goal, target)| {
+                    target
+                        .get("metric")
+                        .and_then(|metric| serde_json::from_value::<MetricRef>(metric.clone()).ok())
+                        .map(|metric| (goal, metric))
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    let rules = schedule.rules.iter().zip(&predicates).enumerate().map(
+        |(index, (rule, (trigger, feedback_stop)))| {
+            (
+                index,
+                rule.id.as_str(),
+                OutcomeKeyHolder::Task {
+                    trigger: trigger.as_ref(),
+                    feedback_stop: feedback_stop.as_ref(),
+                },
+            )
+        },
+    );
+    let pools =
+        schedule
+            .pools
+            .iter()
+            .zip(&observations)
+            .enumerate()
+            .map(|(index, (pool, observation))| {
+                (
+                    index,
+                    pool.id.as_str(),
+                    OutcomeKeyHolder::Pool {
+                        observation: observation.as_ref(),
+                    },
+                )
+            });
+    let profiles =
+        schedule
+            .activity
+            .iter()
+            .zip(&goal_metrics)
+            .enumerate()
+            .map(|(index, (profile, goals))| {
+                (
+                    index,
+                    profile.id.as_str(),
+                    OutcomeKeyHolder::Profile {
+                        metrics: goals.iter().map(|(goal, metric)| (*goal, metric)).collect(),
+                    },
+                )
+            });
+    collect_outcome_key_references(rules.chain(pools).chain(profiles), None)
+}
+
+/// #503 SPC-1 (register §1.567): one key a member of a `schedule.json` names of the outcome of a
+/// rule whose package does not declare it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StandardPackUndeclaredOutcome {
+    /// Where it is named; its `task_id` is the rule.
+    pub reference: OutcomeKeyReference,
+    /// The rule's package.
+    pub package_id: String,
+}
+
+/// #503 SPC-1 (register §1.567): every key `schedule` names of the outcome of one of its rules,
+/// held or not, that the rule's package does not declare, by the one comparison
+/// ([`undeclared_outcome_keys`]) over [`standard_pack_outcome_key_references`]: rule by rule in
+/// file order, each rule's in the order of the references. `declared` answers what a package
+/// declares (the outcome keys of its entry task's `scheduling_outcome` mappings), asked once per
+/// package and only for a package of a rule whose outcome something names; `Ok(None)`, a package
+/// whose declaration could not be read, leaves its rules unjudged here; its error ends the walk.
+/// The standard pack's check, the installer's placement and the workbench's activation call it.
+pub fn standard_pack_undeclared_outcomes<E>(
+    schedule: &StandardPackSchedule,
+    mut declared: impl FnMut(&str) -> Result<Option<BTreeSet<String>>, E>,
+) -> Result<Vec<StandardPackUndeclaredOutcome>, E> {
+    let references = standard_pack_outcome_key_references(schedule);
+    let mut read = BTreeMap::<&str, Option<BTreeSet<String>>>::new();
+    let mut found = Vec::new();
+    for rule in &schedule.rules {
+        if !references
+            .iter()
+            .any(|reference| reference.task_id == rule.id)
+        {
+            continue;
+        }
+        let keys = match read.entry(rule.package_id.as_str()) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => entry.insert(declared(&rule.package_id)?),
+        };
+        let Some(keys) = keys else {
+            continue;
+        };
+        for reference in undeclared_outcome_keys(&references, &rule.id, keys) {
+            found.push(StandardPackUndeclaredOutcome {
+                reference: reference.clone(),
+                package_id: rule.package_id.clone(),
+            });
+        }
+    }
+    Ok(found)
+}
 
 /// The pointer of the first fact reference at or below the predicate node `node` at `pointer`,
 /// the `value` of a node of `kind`, through the children of `all`, `any` (`predicates`) and

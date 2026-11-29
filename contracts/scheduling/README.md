@@ -4172,7 +4172,14 @@ outcome keys (Workflow #390 OUT-1, forced compromise O-03): a package may declar
 outcomes the catalog does not read, and a run may produce one of them. A
 referenced key the package does not declare refuses the run before any effect
 (`policy_run_outcome_declaration_mismatch`). Package validity and execution
-evidence requirements apply in both cases.
+evidence requirements apply in both cases. #503 SPC-1 (register §1.567, since
+0.12.106): the references are collected by the policy crate's one collector
+(`CompiledCatalog::outcome_key_references`, which `referenced_outcome_keys`
+reads) and compared by its one function (`undeclared_outcome_keys`), the ones
+the standard pack's check, the installer's placement and the scheduler
+workbench run over a `schedule.json`, held rules included
+([../standard-pack-schedule.md](../standard-pack-schedule.md), "Outcome keys a
+rule names"); the dispatch's answer is unchanged.
 
 ## Per-Instance Lanes
 

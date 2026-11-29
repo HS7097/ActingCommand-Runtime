@@ -1316,7 +1316,17 @@ the rescue face:
   `pack_invalid` caused by `standard_pack_root_invalid` (the file's error at its pointer), in the
   plan, before the hold; `ui.json`, which `pack-catalog.json` replaced, is no root file of the
   layout any more: a zip that carries it is refused as a member no layout knows, and every
-  placement sets an installed one aside as `ui.json.old-<ms>`;
+  placement sets an installed one aside as `ui.json.old-<ms>`; from 0.12.106 (#503 SPC-1, register
+  §1.567; [standard-pack-schedule.md](standard-pack-schedule.md), "Outcome keys a rule names") a
+  zip whose `schedule.json` names, in a member of any rule, held or not, a pool or a profile, an
+  outcome key of a rule that the rule's pack does not declare (its `control.json`'s
+  `entry_task_id`, that task's `resources/operations/<task>/task.json`, its `scheduling_outcome`
+  mappings) is refused `pack_invalid` caused by `standard_pack_rule_outcome_undeclared` (`path` the
+  zip's `schedule.json`, the member's `json_pointer`, `task_id` the rule, `package_id` its pack,
+  `outcome_key`), in the plan, before the hold, by the policy crate's one comparison; a pack whose
+  files do not say what it declares (no such task document, one that is no JSON, a declaration
+  that does not read) is not judged there, and the post check's `standard-pack check` refuses it;
+  no interface revision moves;
   `alive [--wait]`
   is the watchdog's status of the root; `instance add <alias> …` (Workflow #421 INST-5, first
   slice; "Configuration, instances, packs and a fresh root", "Instances, the first slice") composes

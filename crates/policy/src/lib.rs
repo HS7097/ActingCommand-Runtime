@@ -272,6 +272,10 @@ mod tests {
     // units they take from below it, the more for each unit the farther below.
     mod gate_455_sl3;
 
+    // #503 SPC-1 (0.12.106; register §1.567): the one collector of the outcome keys a catalogue
+    // names and the one comparison with what a rule's package declares, held rules included.
+    mod gate_503_spc1;
+
     /// Workflow #455 G-R2s: the composer's required input for `root` when every package its
     /// registry lists reads and provides nothing, so nothing is warned unreadable: the gate tests'
     /// roots hold no package files.
