@@ -3007,6 +3007,10 @@
     "relief_cause": {
       "type": "vocab:relief_cause",
       "description": "Why relief chose the instance whose emulator it stopped, on emulator_stopped_commit_short: the instance was blocked at its entry, or it was idle between its tasks (#503 MEM-R, contracts/emulator-control.md \"Relief below the start gate\", since 0.12.105)."
+    },
+    "spend_bounded": {
+      "type": "boolean",
+      "description": "Whether anything of the evaluation bounds what this dispatch may spend: true when it carries spend values (a pool it consumes that it reserves or whose lines take part, a pool it produces whose goal gap is known), when a pool it consumes on net has a spend line in effect, and in doubt (a reserve on a pool it does not consume, a reserve any task declares on a pool it consumes, a pool it consumes that declares a valuation or its pending marker, a goal in force on a pool it consumes whatever the goal covers, a goal on a pool it produces whose gap is not known, a goal record that cannot be read, goals left out because its game's root cannot be composed); false only when none of these holds. Handed to every selected dispatch of a task that opts in with dispatch_parameters (#506 S3, contracts/remedies.md section 4, since 0.12.106)."
     }
   },
   "vocabularies": {

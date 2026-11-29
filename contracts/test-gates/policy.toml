@@ -1905,3 +1905,26 @@ tests = [
     "actingcommand-policy::lib::tests::gate_455_sl3::rr4b2_l2_the_tasks_a_line_pressed_are_the_decisions_that_carry_spend_line_pressed",
 ]
 incident = ["#455 RR4b-2"]
+
+# #506 S3 (0.12.106; register §1.565; brief rd-1123/brief-506-s3.md, rulings 1 to 4; contracts/remedies.md section 4, "Schedule values"), the policy's half, no clock read: a selected dispatch of a task opted in to dispatch_parameters carries spend_bounded on policy_dispatch_parameters, true when anything of the evaluation bounds what it may spend, false only when nothing does, from the one answer that also decides whether the dispatch carries SS-6's spend values. One instance, one task on an hourly clock, five pools that do not regenerate. True for a reserve on a consumed pool, read at 1000, told the allowance 900 and run_cap 9 (t1); for a judged consumer of a valued pool whose stop and hard lines are written, told an allowance and a run_cap (t2); for a producer under an active v2 goal of 100 read at 45, told the gap 55 and no run_cap (t3); for a judged consumer under a spend line of 400 read at 600 and at 500 (pressed), told no spend value, and the same in a catalog of that pool alone, where the score stage computes no spend values (t4); in doubt, for a reserve on a pool the task does not consume (t5), a priced pool with default lines, unjudged and judged (t6), a goal whose pool is not read (t7) and a goal record that cannot be read, false without it (t8). False for a plain consumer, a spend line pool with no line in effect and a net of 0 under a line, each told no spend value (t9). Without the opt-in the reserving task's reason is, byte for byte, SS-6's of 900 and 9 alone, no spend_bounded, and a plain task, with the member absent or false, carries no policy_dispatch_parameters (t10). Where the spend values carry no run_cap (a reserved pool consumed by its expectation, told 900; the producer told its gap) spend_bounded is still true (t11). Fix round 1 (brief rd-1123/brief-506-s3-fix1.md, rulings 1 to 3 and 6), each told no spend value: true for a consumer of a pool on which an active v2 goal, met, covers only a task beside it, false without the record (t12); for t3's producer in a round where its instance's game root cannot be composed, so its goals are left out, false on an instance without a record (t13); for a consumer of a pool another task reserves, false alone (t14); for t12's consumer under an active v1 target that names only the task beside it (t15); for an unjudged consumer of a pool whose valuation is the pending marker, in a catalog of that pool alone (the score stage's shortcut) and beside the five pools (t16). Adapted, the requirement handing the opt-in one more value: gate_ss6's ss6_t7, whose opted-in reason is B8's values and spend_bounded false.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-policy::lib::tests::gate_506_s3::s3_t1_a_reserve_on_a_pool_the_task_consumes_bounds_its_spend",
+    "actingcommand-policy::lib::tests::gate_506_s3::s3_t2_a_valued_pools_written_lines_bound_a_judged_consumers_spend",
+    "actingcommand-policy::lib::tests::gate_506_s3::s3_t3_a_goal_with_a_known_gap_on_a_pool_the_task_produces_bounds_its_spend",
+    "actingcommand-policy::lib::tests::gate_506_s3::s3_t4_a_spend_line_in_effect_bounds_a_spend_it_tells_no_turns",
+    "actingcommand-policy::lib::tests::gate_506_s3::s3_t5_a_reserve_on_a_pool_the_task_does_not_consume_counts_as_a_bound",
+    "actingcommand-policy::lib::tests::gate_506_s3::s3_t6_a_priced_pool_whose_lines_take_no_part_counts_as_a_bound",
+    "actingcommand-policy::lib::tests::gate_506_s3::s3_t7_a_goal_whose_gap_is_not_known_counts_as_a_bound",
+    "actingcommand-policy::lib::tests::gate_506_s3::s3_t8_a_goal_record_that_cannot_be_read_counts_as_a_bound",
+    "actingcommand-policy::lib::tests::gate_506_s3::s3_t9_with_none_of_these_the_spend_is_unbounded",
+    "actingcommand-policy::lib::tests::gate_506_s3::s3_t10_without_the_opt_in_nothing_is_handed_and_the_reason_is_ss6s_alone",
+    "actingcommand-policy::lib::tests::gate_506_s3::s3_t11_the_spend_values_and_spend_bounded_are_one_answer",
+    "actingcommand-policy::lib::tests::gate_506_s3::s3_t12_a_goal_on_a_pool_the_task_consumes_bounds_its_spend",
+    "actingcommand-policy::lib::tests::gate_506_s3::s3_t13_a_candidate_whose_goals_were_left_out_counts_as_a_bound",
+    "actingcommand-policy::lib::tests::gate_506_s3::s3_t14_another_tasks_reserve_on_a_pool_the_task_consumes_counts_as_a_bound",
+    "actingcommand-policy::lib::tests::gate_506_s3::s3_t15_an_older_goal_on_a_pool_the_task_consumes_bounds_its_spend",
+    "actingcommand-policy::lib::tests::gate_506_s3::s3_t16_a_pool_whose_valuation_is_pending_counts_as_a_bound",
+]
+incident = ["#506 S3"]

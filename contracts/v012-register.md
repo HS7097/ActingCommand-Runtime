@@ -55939,6 +55939,201 @@ sizes they measure; l1's padding has no expiry; h4, h5, c4 and l2 are new. *Lint
 the frame write is read only by the observation points, so a build without the feature
 `test-observation` says so to the compiler. Nothing persisted, no revision and no setting moves.
 
+### 1.565 Slice #506 S3 (0.12.106): the evaluation tells the run of a task that opts in whether anything bounds what it may spend (`spend_bounded`) (board #506, an approved feature; the rulings are the coordinator's of 11-29, which adopt the study's B3.4 with their own decisions, not the owner's words; coordinator work order `rd-1123/brief-506-s3.md` after the read-only study `rd-1123/study-506-shop-loop-1129.md`; on main `a05d13d5`, v0.12.105; §1.564 is slice S1 of the same issue, built beside it, and whichever merges later keeps the sections in order)
+
+It ships in 0.12.106. [remedies.md](remedies.md) (section 4, the schedule values' table and its row
+`spend_bounded`; section 12, the codes' table and the new keys),
+[scheduling/v2/README.md](scheduling/v2/README.md) (`dispatch_parameters`),
+[selection-policy.md](selection-policy.md) and [instance-fact-store.md](instance-fact-store.md)
+(the schedule values a run's overlay holds) and the catalogue are the contract: one key is new,
+`spend_bounded` (boolean), an optional value of `policy_dispatch_parameters`, whose text says what it
+now also carries; no code, word, setting, record, request or `requires` name is added, and no
+interface revision moves (`runtime-outcomes` stays 1 with the key added, as SS-6 added its keys).
+
+**The problem.** A pack will soon buy more than once in one run (#506 S1, a bounded loop) and press
+a dialog's maximum (a later slice). Inside a run nothing says whether the evaluation limited the
+spending: a dispatch told `run_cap` is bounded by it, but one told no `run_cap` may be either "nothing
+governs this spending" or "something governs the pool and nothing was handed" (a spend line in
+effect with no other term of `run_cap`, §1.559 ruling 7; a reserve whose pool is consumed by its
+expectation, SS-2g; a goal with no consumption to cap). The kernel must never read an absence as
+permission, so the evaluation says it outright, for the tasks that ask.
+
+**The rulings, as built.**
+- *1, the value* (`crates/policy/src/evaluator.rs`: `DispatchSchedule::spend_bounded`,
+  `dispatch_schedule`, `dispatch_parameters_reason`; `crates/runtime-host/src/fact_refresh.rs`:
+  `DISPATCH_SCHEDULE_KEYS`). A Boolean `spend_bounded` on the dispatch's
+  `policy_dispatch_parameters`, after Workflow #411 B8's values and before SS-6's, on every selected
+  dispatch of a task that opts in with the existing `dispatch_parameters: true`, always (so such a
+  dispatch now always carries the reason, where before a dispatch with no known schedule value
+  carried none). The host reads it as a schedule value of kind boolean and overlays it as the fact
+  `session.dispatch.schedule.spend_bounded` (`boolean`; instance scope; confidence 1000; observed at
+  the dispatch's admission; no expiry), beside the opt-in's other values, never stored. That exact
+  key is the one slice S1 reads.
+- *2, one answer* (`crates/policy/src/evaluator/spend_bounded.rs`: `spend_bounds`, `SpendBounds`;
+  `crates/policy/src/evaluator.rs`: `apply_priority_selection`, `CandidateSpends`). For every
+  candidate the score stage keeps, `spend_bounds` reads what the spend values read (the reserve
+  views the reserve gate judged it by, the pools whose lines take part, its resolved goals) and the
+  lines in effect and the pools' declarations, and answers two things: whether SS-6's condition holds
+  (a pool it consumes that it reserves or whose lines take part, a pool it produces whose goal's gap is
+  known), and whether any bound of the list below holds. The spend values are computed only where the
+  first holds: before, a candidate without it got values that were all absent, so nothing a dispatch
+  carries changes, and a term later added to the spend values that the function does not name is never
+  computed, so the two cannot drift apart. `spend_bounded` is the second, so a dispatch that carries a
+  spend value is never told false. A candidate the stage did not answer for is told true. The stage's
+  shortcut (no selection document, value, offset, goal record, reserve or declared valuation)
+  computes no spend values, as before, and still answers the second, where only a line in effect and
+  a consumed pool whose valuation is the pending marker can hold. Fix round 1 (ruling 4, below): the
+  second is read only for a task that opts in, and only where the first does not hold.
+- *3, the list* (the table below, in the function's module text and the catalogue's text of the
+  key): every mechanism of the evaluation that caps the turns a task is told or what it may take of a
+  pool, each with its answer; a doubt is a bound, since a wrong true makes a run buy once and a wrong
+  false lets it spend without a bound. Coverage of a goal whose gap is not known is
+  `InstanceTargets::goal_may_bound` (`crates/policy/src/resource_targets.rs`), beside `goal_gap`.
+- *4, a catalog that does not opt in*: no value is handed; its reasons, records and decisions are
+  byte for byte as before (test t10), the catalogue's bytes and hash too (no catalogue member moves).
+- *5, not this slice*: the kernel (the loop reads the key in S1, the maximum's press is a later
+  slice), any pack or catalogue, any ledger record, and LF-1's rule for a run told `run_cap`.
+
+**Fix round 1** (the coordinator's rulings of 11-29 after the independent review, which they adopt;
+work order `rd-1123/brief-506-s3-fix1.md`). The first build answered false in two places a doubt
+holds, and the review named a third:
+- *1, a goal on a pool the task consumes bounds it* (`InstanceTargets::goal_may_bound`): under a v2
+  or v3 record any goal in force on a pool the task consumes, whether or not it covers the task and
+  whatever its gap reads; under v1 any target whose pool, resolved on the instance, the task consumes,
+  whatever it names (the v1 resolution now keeps the pools its targets resolve to). A person who
+  asked for a pool to be kept or accumulated never sees it spent without a bound by a run told false.
+  The first build read only goals on pools the task produces, so a candidate the benefit gate does not
+  judge (a chain rider, a manual request, an unmarked task) consuming an unvalued pool a goal drives
+  was told false.
+- *2, a candidate whose goals were left out is in doubt* (`SpendBounds::goals_left_out`): a
+  candidate judged with the goals of an instance without a record because its game's root cannot be
+  composed (G-R2s, §1.369) is told true; its spend values stay those of the goals it was judged with.
+  The mark is set on the answer where the score stage leaves the candidate out, so the answer stays
+  one function's and its parameters do not grow.
+- *3, another task's reserve on a pool the task consumes is a doubt*: a reserve says someone wants
+  that much kept; the reserve gate holds only the task that declares it, so a consumer that declares
+  none was told false.
+- *4, nothing more for a task that does not opt in*: what only `spend_bounded` reads (the reserves of
+  the catalog, the pools' declarations, the lines in effect and their reading, the goal record's
+  coverage) is read only for a task that opts in, and only where SS-6's condition does not already
+  hold; `spend_bounds` still answers both, so they cannot diverge. Per candidate of a task that does
+  not opt in, 0.12.105 computed the spend values in full (empty where nothing is carried); the first
+  build computed SS-6's condition and the whole list; now SS-6's condition alone (a pass over its
+  consumptions against its reserve views and the lines that take part, and over its productions
+  against `goal_gap`), and the spend values only where it holds; in the stage's shortcut nothing.
+  Per instance under a v1 record, one entry per target whose pool resolves.
+- *5, words*: [scheduling/v2/README.md](scheduling/v2/README.md) says what the code judges (a goal in
+  force that covers the task on a pool it produces, not every goal on such a pool) and rulings 1 to 3;
+  the remedies table's row, the catalogue's text of the key and the table below follow.
+- *6, the tests the review found unproven*: the older goal form (t15) and a pool whose valuation is
+  the pending marker (t16); the default true for a candidate the stage did not answer for is not
+  tested (a fact refresh's reader is no catalogue task, so no schedule value is built for it; a
+  chain's successor added after the hand-over needs B41's whole hand-over fixture).
+- *7, unchanged*: everything else of the first build; the key; no interface revision.
+
+**Ruling 3's list** (as corrected by fix round 1).
+
+| Mechanism of the evaluation | What it caps, and where | `spend_bounded` |
+|---|---|---|
+| A reserve (`reserves[].at_least`) on a pool the task consumes | what a run may leave: the reserve gate; `spend_allowance` and `run_cap`'s spend term | true (SS-6's condition) |
+| A valued pool's written lines (the instance's set or the catalogue's) on a pool a judged candidate consumes | the lines' gate and its hard line, the capped order's head to its stop line, `spend_allowance` and `run_cap` (LF-1) | true (SS-6's condition) |
+| A goal in force covering a pool the task produces, its gap known | `gap_remaining` and `run_cap`'s goal term | true (SS-6's condition) |
+| A pool the task consumes on net that writes `spend_line` and has a line in effect on its instance, judged or not | the pressing (`spend_line_pressed`) and the line's turns among other terms (SL3) | true |
+| A reserve on a pool the task does not consume | the reserve gate holds the candidate by what a run leaves there | true, in doubt |
+| A reserve another task of the catalogue declares on a pool the task consumes (fix round 1, ruling 3) | the reserve gate holds only the task that declares it; someone wants that much kept | true, in doubt |
+| A pool the task consumes that declares a valuation (or its pending marker) whose lines do not take part: the default lines (hard line 0, spent one run at a time at its cap by the capped order), or a candidate the lines do not constrain (a manual request, a chain rider, an unjudged task) | the benefit gate prices each unit of one judged run; the capped order at the cap | true, in doubt |
+| A goal in force covering a pool the task produces, its gap not known (its inventory pending or its weight unresolved; under v1 the target that names the task, applied, met or pending) | nothing is told | true, in doubt |
+| The instance's goal record that cannot be read | the instance runs base scheduling; what the record would bound is not known | true, in doubt |
+| A record withdrawn or past its lifetime, a target past its own lifetime | nothing is in effect | false |
+| A pool that writes `spend_line` with no line in effect, or with a line where the task's production of it covers its consumption (a net of 0) | nothing is pressed and no turn is told | false |
+| A goal in force on a pool the task consumes that is no line, whatever it covers and whatever its gap reads; under v1 a target whose pool the task consumes, whatever it names (fix round 1, ruling 1; the first build said false) | a goal raises the tasks that produce its pool and caps no consumer, but a person asked for the pool to be kept or accumulated | true, in doubt |
+| The goals of a candidate whose game's root cannot be composed (G-R2s; fix round 1, ruling 2; the first build said false) | the candidate reads its instance as without the record, its gaps too; what the record would bound is not known | true, in doubt; its spend values stay those of an instance without the record |
+| `run_cap`'s ceiling of 1000 | only a `run_cap` another term gives | follows that term |
+| The net benefit of a consumption that costs nothing (an unvalued pool without a line), a fixed value, the zero band | whether one run is worth it; no turn and no amount | false |
+| Run counts (`loop_budget`, a profile's `daily_budget` and `max_window_iterations`), cooldowns, activity windows, shared run limits, the no-progress guard, the Runtime's admission (failure pacing, holds) | how often and when a run starts, not what one run spends | false |
+| LF-1's and RR3c's unread pools | a pool's reading is unknown, so the gates above that read it hold the candidate | the gate that holds counts, above |
+| The task's timeout, `max_runtime_ms` | how long a run takes | false |
+
+No mechanism bounds a spend outside the evaluation's selection: the Runtime's admission and the
+kernel's own bounds (a press count, `max_steps`, the timeout) count runs, steps and time, and a
+package's own reading of its screen is the package's (the work order's second stop condition does not
+hold). The stop conditions were read before building: the opt-in's other values are computed at the
+selection and the spend values in the score stage, and the one function answers in the score stage
+and hands its answer to the selection beside the spend values, so one function does answer both
+(the first); a new optional value of an info outcome moves no interface, and a reader of 0.12.105
+relays it as a value it does not use (the third, below); the overlay's key list already holds
+booleans (the fourth).
+
+**Known limits.** The list above is a second enumeration beside the gates themselves: the reserve
+gate, the lines, the benefit gate, the pressing and the goals' resolution each bound a spend in their
+own code, and `spend_bounds` names them again. A bound added to the evaluation later must be added to
+the list (the table, the function and its module text, the catalogue's text of the key) in the same
+slice, and until it is, a doubt it raises counts as a bound: a slice that cannot tell whether its new
+mechanism caps what a run spends makes the answer true for the candidates it touches. A reading that
+the list does not name answers false, so a mechanism left off the list is a wrong `false`, the costly
+side; the review of every slice that adds a gate, a line or a goal term checks the list.
+
+**Tests** (policy gate map row "#506 S3", `crates/policy/src/tests/gate_506_s3.rs`; host gate map row
+"#506 S3", `crates/runtime-host/src/tests/gate_506_s3.rs`; no clock read). The policy fixture: one
+instance, one task on an hourly clock, five pools that do not regenerate (plain; a currency that
+writes `spend_line`; a valued pool with its stop and hard lines written; a valued pool on the default
+lines; a goal's pool without a valuation).
+
+| Test | What it shows |
+|---|---|
+| `s3_t1_a_reserve_on_a_pool_the_task_consumes_bounds_its_spend` | reserving 100 of a pool read at 1000 and consuming 100 a run: told 900 and `run_cap` 9, `spend_bounded` true |
+| `s3_t2_a_valued_pools_written_lines_bound_a_judged_consumers_spend` | a judged consumer of the lined pool: told an allowance and a `run_cap` from the lines, true |
+| `s3_t3_a_goal_with_a_known_gap_on_a_pool_the_task_produces_bounds_its_spend` | a producer under a v2 goal of 100 read at 45: told the gap 55 and no `run_cap`, true |
+| `s3_t4_a_spend_line_in_effect_bounds_a_spend_it_tells_no_turns` | a judged consumer of 150 under a line of 400, read at 600 and at 500 (pressed): told no spend value, true; the same in a catalogue of the currency alone (the stage's shortcut): true |
+| `s3_t5_a_reserve_on_a_pool_the_task_does_not_consume_counts_as_a_bound` | no spend value, true |
+| `s3_t6_a_priced_pool_whose_lines_take_no_part_counts_as_a_bound` | a consumer of the priced pool on the default lines, unjudged and judged: no spend value, true |
+| `s3_t7_a_goal_whose_gap_is_not_known_counts_as_a_bound` | t3 with the goal's pool not read: no gap told, true |
+| `s3_t8_a_goal_record_that_cannot_be_read_counts_as_a_bound` | a record that holds no record list: true; without it false |
+| `s3_t9_with_none_of_these_the_spend_is_unbounded` | a plain consumer, a currency consumer with no line, the same producing what it consumes under a line: each told no spend value, false |
+| `s3_t10_without_the_opt_in_nothing_is_handed_and_the_reason_is_ss6s_alone` | t1 without the member: the reason, byte for byte, SS-6's of 900 and 9 alone, no `spend_bounded`; a plain task with the member absent or false: no `policy_dispatch_parameters` |
+| `s3_t11_the_spend_values_and_spend_bounded_are_one_answer` | a reserve on a pool consumed by its expectation: told 900 and no `run_cap`, true; t3's producer, told its gap and no `run_cap`, true: where "bounded" read as "told a `run_cap`" would have said false |
+| `s3_t12_a_goal_on_a_pool_the_task_consumes_bounds_its_spend` | fix round 1, ruling 1: a consumer of the goal pool read at 1000 and a maker beside it, ranked behind, under an active v2 goal of 100 that covers the maker alone: told no spend value, true; without the record false |
+| `s3_t13_a_candidate_whose_goals_were_left_out_counts_as_a_bound` | ruling 2: t3's producer in a round where its instance's game root cannot be composed: told no gap, true; the producer on an instance without a record false |
+| `s3_t14_another_tasks_reserve_on_a_pool_the_task_consumes_counts_as_a_bound` | ruling 3: a consumer of the plain pool and a task beside it that reserves 100 of it and consumes nothing: told no spend value, true; the consumer alone false |
+| `s3_t15_an_older_goal_on_a_pool_the_task_consumes_bounds_its_spend` | ruling 6: t12's two tasks under an active v1 target of 100 on the pool naming the maker alone: told no spend value, true |
+| `s3_t16_a_pool_whose_valuation_is_pending_counts_as_a_bound` | ruling 6: an unjudged consumer of a pool whose valuation is the pending marker, in a catalogue of that pool alone (the stage's shortcut) and beside the five: told no spend value, true |
+| runtime-host `s3_h1_the_reasons_spend_bounded_is_read_as_a_boolean_schedule_value` | true and false read as the boolean `spend_bounded` after `daily_remaining` and `run_cap`; a reason without it gives none |
+| `s3_h2_an_opted_in_run_holds_the_boolean_fact_and_one_without_the_opt_in_none` | a policy run of `gate_411_b8`'s catalogue task, opted in: the reason's `spend_bounded` false and one overlay record under `session.dispatch.schedule.spend_bounded`, the boolean false; without the opt-in no reason and no schedule value in the overlay; both runs complete |
+
+Adapted, the requirement handing the opt-in one more value: `gate_ss6::ss6_t7` (policy), whose
+opted-in reason is now B8's values and `spend_bounded` false (its task spends nothing), the key
+allowed beside B8's; its name stays. Read and unchanged: the policy gates `gate_ss6` (t1 to t5 and
+t8; t2's opted-in task asserts only that no SS-6 value is carried), `gate_411_b8` (t1 reads its five
+keys, t3 opts out), `gate_477_lf1`, `gate_455_sl3`, `gate_455_rr3b`, `gate_455_rr3c`,
+`gate_455_rr3d`, `gate_455_b1`, `gate_503_fixv` and `gate_455_make` (none opts in; their spend values
+come from `spend_values_with_lines`, unchanged, which the evaluation now calls only where SS-6's
+condition holds, the cases where values are carried), and the host gates `gate_ss6` (its reasons
+carry no `spend_bounded`, and the key is last in the table), `gate_411_b8` (its reason is present and
+its select reads `last_in_window`), `gate_477_lf1` and `gate_455_sl3`. Not verified by reading
+alone: that t2's lined pool passes the lines' gate and the benefit gate as LF-1's t1 shows for its
+own; that t7's pending goal holds no unjudged producer; that h2's runs complete as `gate_411_b8`'s
+does with the policy reading no fact; fix round 1: that the task beside the consumer in t12, t14 and
+t15 ranks behind it by its lower priority as `gate_ss6`'s task of priority 50 does, and that t13's
+voided candidate is dispatched as on an instance without a record. Fix round 1 read again, unchanged:
+`gate_ss6::ss6_t7` (its task N consumes nothing, so neither a goal nor task A's reserve touches it)
+and the host's `s3_h2` (its task consumes no pool). CI is the first build.
+
+**What is not changed.** Every evaluation of a catalogue without the opt-in, byte for byte; the
+spend values and `run_cap` of every task; the score stage's shortcut; the reserve gate, the lines,
+the benefit gate and the pressing; LF-1's and RR3c's unread rules; every record shape, request,
+stored member and interface revision. No game, package, pool or alias is named in code.
+
+**At deploy.** Nothing to configure. For a catalogue that does not opt in nothing changes. A task
+that opts in gets, on every selected dispatch, `spend_bounded` on its `policy_dispatch_parameters`
+(a dispatch whose schedule values were all unknown now carries the reason with this value alone) and
+the fact `session.dispatch.schedule.spend_bounded` in its run's overlay; no package reads it until
+slice S1. In the release notes' language: 选择了 `dispatch_parameters` 的任务，每次被选中派发时，`policy_dispatch_parameters` 上都多带一个布尔值 `spend_bounded`，运行时读作 `session.dispatch.schedule.spend_bounded`：评估里有任何东西限制这次能花多少（消耗的池子有预留、带价值池子的水位线参与、产出的池子有目标、消耗的池子有生效的花费线，拿不准的也算，比如消耗的池子上有目标、别的任务在它上面留了预留、目标因游戏根组不起来被搁置）就是 true，什么都不限制时才是 false；带花费值的派发一定是 true。没有选择的目录，原因、记录和决定一字节不变。
+
+**Rollback.** Nothing is stored. 0.12.105 decodes a recorded reason that carries the value as any
+outcome (its values a map, a received outcome never checked as an emission) and relays it; its host's
+key list does not hold `spend_bounded`, so a run it admits reads no such fact, and its evaluations
+hand none.
+
 ### 1.566 Slice #506 T1 (0.12.106): `record reopen` also takes a stopped recording whose session header a later recording replaced, and writes its header `stopped`, never `active` (board #506, an approved feature; the rulings are the coordinator's of 11-29, adopting the part on packs already recorded of a read-only study of a purchase that keeps buying within one run; coordinator work order `rd-1123/brief-506-t1.md`; on main `a05d13d5`, v0.12.105; §1.564 and §1.565 are slices built beside it)
 
 It ships in 0.12.106. [lab-recording.md](lab-recording.md) ("record reopen", "Marking after stop",

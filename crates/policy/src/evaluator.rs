@@ -59,6 +59,8 @@ mod consumption;
 mod device_order;
 // #455 RR3e (register §1.560): the reading a run left owed to the task that reads a list.
 mod list_reading;
+// #506 S3 (register §1.565): whether anything of the evaluation bounds what a dispatch may spend.
+mod spend_bounded;
 
 use benefit::KnownBenefit;
 pub(crate) use benefit::manual_request;
@@ -3965,7 +3967,8 @@ fn evaluate_round<E: From<PolicyEvaluationError>>(
         }
         let mut reasons = work[candidate.work_index].reasons.clone();
         // Workflow #411 B15 R2: the read-only parameters the run receives; Workflow #411 B8: a
-        // task that opts in adds its schedule values to the same reason, with or without one.
+        // task that opts in adds its schedule values to the same reason, with or without one;
+        // #506 S3 (register §1.565): `spend_bounded` among them, from the score stage's answer.
         let remedy_parameters = remedies
             .and_then(|plan| plan.dispatch_parameters(&candidate.task_id, &candidate.instance_id));
         let schedule = catalog_bundle
@@ -3986,6 +3989,7 @@ fn evaluate_round<E: From<PolicyEvaluationError>>(
                         .find(|profile| profile.id == intent.prerequisites.activity_profile_id),
                     time,
                     daily_remaining,
+                    spends.bounded(candidate.work_index),
                 )
             })
             .transpose()?;
@@ -3993,7 +3997,7 @@ fn evaluate_round<E: From<PolicyEvaluationError>>(
         if let Some(parameters) = dispatch_parameters_reason(
             remedy_parameters,
             schedule,
-            spends.get(&candidate.work_index),
+            spends.values.get(&candidate.work_index),
         ) {
             reasons.push(parameters);
         }
@@ -4294,7 +4298,8 @@ fn finish_remedy_holds(plan: &RemedyPlan, work: &mut [TaskWork]) {
 /// Workflow #411 B8 (`contracts/remedies.md` section 4; `contracts/scheduling/v2/README.md`):
 /// the schedule values one selected dispatch of a task that opts in to `dispatch_parameters`
 /// hands its run. A value that cannot be known is absent, so the run's policy reads it as
-/// unknown and its `on_unknown` decides.
+/// unknown and its `on_unknown` decides. #506 S3 (register §1.565): `spend_bounded` is always
+/// known, so every such dispatch carries at least it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct DispatchSchedule {
     /// The least next occurrence of the task's counted clocks (as `clock_slot_view` counts
@@ -4308,17 +4313,20 @@ struct DispatchSchedule {
     last_daily_slot: Option<bool>,
     /// The runs the daily budgets still allow today after this one.
     daily_remaining: Option<u32>,
+    /// #506 S3: whether anything of the evaluation bounds what the dispatch may spend.
+    spend_bounded: bool,
 }
 
 /// The [`DispatchSchedule`] of a selected dispatch of `task` at `time`, `profile` the activity
-/// profile its intent names and `daily_remaining` what the eligibility callback counted (none
-/// when it counted nothing).
+/// profile its intent names, `daily_remaining` what the eligibility callback counted (none
+/// when it counted nothing) and `spend_bounded` the score stage's answer for the candidate.
 fn dispatch_schedule(
     task: &TaskSpec,
     state: Option<&TaskRuntimeSnapshot>,
     profile: Option<&ActivityProfile>,
     time: EvaluationTime,
     daily_remaining: Option<u32>,
+    spend_bounded: bool,
 ) -> PolicyEvaluationResult<DispatchSchedule> {
     // `None` without a counted clock; `Some(None)` when no counted clock occurs again.
     let next_occurrence = clock_slot_view(task, state, time)?.map(|view| view.next_occurrence);
@@ -4336,25 +4344,20 @@ fn dispatch_schedule(
         last_in_window,
         last_daily_slot: daily_remaining.map(|remaining| remaining == 0),
         daily_remaining,
+        spend_bounded,
     })
 }
 
 /// The `policy_dispatch_parameters` reason of a selected dispatch: the remedy plan's (Workflow
 /// #411 B15 R2) with the schedule values of Workflow #411 B8 and the spend values of SS-6 added,
-/// or a reason of those values alone when the plan gives none. A schedule with no known value
-/// and an empty spend add nothing, so the reason is then exactly the plan's, or none.
+/// or a reason of those values alone when the plan gives none. Without a schedule (a task that
+/// does not opt in) an empty spend adds nothing, so the reason is then exactly the plan's, or
+/// none. #506 S3 (register §1.565): a schedule always adds its `spend_bounded`, after B8's values.
 fn dispatch_parameters_reason(
     parameters: Option<&DecisionReason>,
     schedule: Option<DispatchSchedule>,
     spend: Option<&crate::resource_targets::SpendValues>,
 ) -> Option<DecisionReason> {
-    let schedule = schedule.filter(|schedule| {
-        schedule.next_occurrence_unix_ms.is_some()
-            || schedule.window_end_unix_ms.is_some()
-            || schedule.last_in_window.is_some()
-            || schedule.last_daily_slot.is_some()
-            || schedule.daily_remaining.is_some()
-    });
     let spend = spend.filter(|spend| !spend.is_empty());
     if schedule.is_none() && spend.is_none() {
         return parameters.cloned();
@@ -4379,6 +4382,7 @@ fn dispatch_parameters_reason(
         if let Some(remaining) = schedule.daily_remaining {
             outcome = outcome.daily_remaining(remaining);
         }
+        outcome = outcome.spend_bounded(schedule.spend_bounded);
     }
     if let Some(spend) = spend {
         outcome = spend.add_to(outcome);
@@ -5675,7 +5679,10 @@ impl LeftOutWhy {
 /// SS-6 (register §1.218): the third item holds, by work index, the spend values of every
 /// candidate the stage keeps that has any: its reserves' allowances, read from the reserve
 /// gate's own views and pending consumption, and its goals' gaps; a selected dispatch hands them
-/// its run.
+/// its run. #506 S3 (register §1.565): and, for every candidate the stage keeps of a task that opts
+/// in, whether anything of the evaluation bounds what its dispatch may spend, from the one answer
+/// that decides whether it carries spend values ([`spend_bounded::spend_bounds`]); a selected
+/// dispatch hands it its run as `spend_bounded`.
 ///
 /// SS-2h (register §1.289): the benefit gate reads and updates the capped episodes `memory`;
 /// SCHED-C1d (register §1.299): an episode is kept by its pool's consumers, not by the catalog
@@ -5707,7 +5714,7 @@ fn apply_priority_selection(
 ) -> PolicyEvaluationResult<(
     Vec<PlacementCandidate>,
     Vec<AffectedCandidate>,
-    BTreeMap<usize, crate::resource_targets::SpendValues>,
+    CandidateSpends,
 )> {
     let time = context.time;
     let policy = catalog.selection_policy();
@@ -5759,7 +5766,33 @@ fn apply_priority_selection(
         // #455 SL3 (register §1.559, as corrected on 11-29): no spend values here, a line in
         // effect or not: the line's turns are a term only among other terms, and with no reserve
         // and no valued pool there is none; a run is one turn, counted by the amount's reading.
-        return Ok((ranked, affected, BTreeMap::new()));
+        // #506 S3 (register §1.565): whether anything bounds the spending of a candidate of a task
+        // that opts in is still answered, by the one function the spend values read; of its list
+        // only a line in effect and a pool whose valuation is the pending marker can hold here (no
+        // reserve, no declared valuation, no goal record). Fix round 1 (ruling 4): nothing for a
+        // task that does not opt in.
+        let mut spends = CandidateSpends::default();
+        for candidate in &ranked {
+            let Some((_, task)) = context.tasks.get(candidate.task_id.as_str()) else {
+                continue;
+            };
+            if !spend_bounded::opts_in(task) {
+                continue;
+            }
+            let bounds = spend_bounded::spend_bounds(
+                task,
+                &candidate.instance_id,
+                facts,
+                context,
+                None,
+                |_| None,
+                None,
+            );
+            if let Some(bounded) = bounds.bounded() {
+                spends.bounded.insert(candidate.work_index, bounded);
+            }
+        }
+        return Ok((ranked, affected, spends));
     }
     // Each instance's stored policy is resolved once: every target's pool and named tasks
     // against the catalog, its inventory in the time-validity projected facts; with a valued
@@ -6380,23 +6413,46 @@ fn apply_priority_selection(
     // instance's resolved goals; LF-1: and the lines of the pools they consume; #455 SL3 (register
     // §1.559): and the lines in effect on the pools whose spending a line governs.
     let line_views = line_allowances(catalog, facts, context, &ranked)?;
-    let mut spends = BTreeMap::new();
+    let mut spends = CandidateSpends::default();
     for candidate in &ranked {
         let task = catalog_task(catalog, &candidate.task_id)?;
         // G-R2s: a left-out candidate's gaps are those of an instance without a record.
         let targets = targets_for(candidate.work_index, candidate.instance_id.as_str());
         let candidate_lines = lines.get(&candidate.work_index);
         let candidate_line_views = line_views.get(&candidate.work_index).map(Vec::as_slice);
+        // SCHED-C1f1: the views hold the candidate's consumption in effect on its instance, which
+        // `run_cap` reads as one run's amount.
+        let views = reserves.get(&candidate.work_index).map(Vec::as_slice);
+        let line_view = |pool_id: &str| {
+            candidate_lines
+                .and_then(|taking_part| taking_part.iter().find(|(id, _)| *id == pool_id))
+                .map(|(_, view)| *view)
+        };
+        // #506 S3 (register §1.565): one answer says whether the dispatch carries spend values
+        // and, for a task that opts in, whether anything of the evaluation bounds what it may
+        // spend; fix round 1 (ruling 2): a candidate whose goals were left out is in doubt.
+        let mut bounds = spend_bounded::spend_bounds(
+            task,
+            &candidate.instance_id,
+            facts,
+            context,
+            views,
+            line_view,
+            targets,
+        );
+        if left_out.contains_key(&candidate.work_index) {
+            bounds = bounds.goals_left_out();
+        }
+        if let Some(bounded) = bounds.bounded() {
+            spends.bounded.insert(candidate.work_index, bounded);
+        }
+        if !bounds.carries_spend_values() {
+            continue;
+        }
         let spend = crate::resource_targets::spend_values_with_lines(
             task,
-            // SCHED-C1f1: the views hold the candidate's consumption in effect on its instance,
-            // which `run_cap` reads as one run's amount.
-            reserves.get(&candidate.work_index).map(Vec::as_slice),
-            |pool_id| {
-                candidate_lines
-                    .and_then(|views| views.iter().find(|(id, _)| *id == pool_id))
-                    .map(|(_, view)| *view)
-            },
+            views,
+            line_view,
             |pool_id| line_allowance_of(candidate_line_views, pool_id),
             |pool_id| {
                 crate::resource_targets::pending_total(
@@ -6410,10 +6466,29 @@ fn apply_priority_selection(
             |pool_id| targets.and_then(|targets| targets.goal_gap(task, pool_id)),
         );
         if !spend.is_empty() {
-            spends.insert(candidate.work_index, spend);
+            spends.values.insert(candidate.work_index, spend);
         }
     }
     Ok((ranked, affected, spends))
+}
+
+/// What the score stage hands the selection of each candidate it keeps (SS-6, register §1.218;
+/// #506 S3, register §1.565).
+#[derive(Debug, Default)]
+struct CandidateSpends {
+    /// SS-6: by work index, the spend values of every candidate that has any.
+    values: BTreeMap<usize, crate::resource_targets::SpendValues>,
+    /// #506 S3: by work index, for every candidate of a task that opts in, whether anything of the
+    /// evaluation bounds what its dispatch may spend ([`spend_bounded::SpendBounds::bounded`]).
+    bounded: BTreeMap<usize, bool>,
+}
+
+impl CandidateSpends {
+    /// #506 S3: `spend_bounded` of the candidate `work_index` of a task that opts in; true for one
+    /// the stage did not answer for, since only a `false` lets a run spend without a bound.
+    fn bounded(&self, work_index: usize) -> bool {
+        self.bounded.get(&work_index).copied().unwrap_or(true)
+    }
 }
 
 /// Workflow #411 B16 part 2: the reserve views of every candidate whose task declares

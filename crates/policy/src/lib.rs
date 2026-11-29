@@ -272,6 +272,10 @@ mod tests {
     // units they take from below it, the more for each unit the farther below.
     mod gate_455_sl3;
 
+    // #506 S3 (0.12.106; register §1.565): a dispatch of a task that opts in is told whether
+    // anything of the evaluation bounds what it may spend (`spend_bounded`).
+    mod gate_506_s3;
+
     /// Workflow #455 G-R2s: the composer's required input for `root` when every package its
     /// registry lists reads and provides nothing, so nothing is warned unreadable: the gate tests'
     /// roots hold no package files.

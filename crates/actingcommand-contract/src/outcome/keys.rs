@@ -960,4 +960,8 @@ outcome_keys! {
     // ---- #503 MEM-R (register §1.561; contracts/emulator-control.md "Relief below the start
     // gate"): why relief stopped this instance's emulator (`emulator_stopped_commit_short`). ----
     relief_cause: vocab(relief_cause),
+    // ---- #506 S3 (register §1.565; contracts/remedies.md section 4, "Schedule values"): whether
+    // anything of the evaluation bounds what a dispatch may spend (`policy_dispatch_parameters`
+    // of a task that opts in). ----
+    spend_bounded: boolean,
 }

@@ -5252,3 +5252,12 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_503_factp::factp_h5_a_record_that_enters_behind_the_cursor_is_not_seen_and_none_that_stayed_is_lost",
 ]
 incident = ["#503 FACT-P"]
+
+# #506 S3 (0.12.106; register §1.565; brief rd-1123/brief-506-s3.md, rulings 1 and 4; contracts/remedies.md section 4, "Schedule values"), the host's half, on a manual Runtime clock, no clock read. A reason's spend_bounded, true or false, beside daily_remaining and run_cap, is read as the boolean schedule value spend_bounded after them, and a reason without it gives none (h1). A policy run of gate_411_b8's catalog task (nothing bounds what it spends), opted in: its dispatch carries spend_bounded false and its snapshots' overlay holds one record under session.dispatch.schedule.spend_bounded, the boolean false; the same task without the opt-in: no policy_dispatch_parameters and no schedule value in the overlay; both runs complete (h2).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_506_s3::s3_h1_the_reasons_spend_bounded_is_read_as_a_boolean_schedule_value",
+    "actingcommand-runtime-host::lib::tests::gate_506_s3::s3_h2_an_opted_in_run_holds_the_boolean_fact_and_one_without_the_opt_in_none",
+]
+incident = ["#506 S3"]

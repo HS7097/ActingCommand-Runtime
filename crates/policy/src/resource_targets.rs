@@ -3067,6 +3067,10 @@ enum ResolvedPolicy {
         /// `(target, task, why)` of named tasks that can have no candidate on the instance
         /// (unknown, out of scope or disabled), in target and task order.
         unevaluable: Vec<(String, String, &'static str)>,
+        /// #506 S3 fix round 1 (register §1.565): the pool of every target whose pool resolves on
+        /// the instance, whatever its tasks map to, which a consumer's `spend_bounded` reads
+        /// ([`InstanceTargets::goal_may_bound`]).
+        pools: BTreeSet<String>,
     },
     ActiveV2(Box<ResolvedV2>),
 }
@@ -3384,12 +3388,14 @@ pub(crate) fn resolve_instance_targets(
             };
             let mut effects = BTreeMap::new();
             let mut unevaluable = Vec::new();
+            let mut pools = BTreeSet::new();
             for target in targets {
-                target_effects(&context, target, &mut effects, &mut unevaluable)?;
+                target_effects(&context, target, &mut effects, &mut unevaluable, &mut pools)?;
             }
             ResolvedPolicy::Active {
                 effects,
                 unevaluable,
+                pools,
             }
         }
         Some(TargetPolicyState::ExpiredV2 {
@@ -4007,12 +4013,14 @@ pub(crate) fn pool_makers<'a>(
         .collect()
 }
 
-/// Resolves one active target (T1) and records the effect of each task it names.
+/// Resolves one active target (T1) and records the effect of each task it names; #506 S3 fix
+/// round 1 (register §1.565): and, when its pool resolves on the instance, that pool in `pools`.
 fn target_effects(
     context: &TargetContext<'_>,
     target: &ResourceTargetSpec,
     effects: &mut BTreeMap<String, TargetEffect>,
     unevaluable: &mut Vec<(String, String, &'static str)>,
+    pools: &mut BTreeSet<String>,
 ) -> Result<(), &'static str> {
     use ResourceTargetsRejectionReason as Reason;
     let TargetContext {
@@ -4047,6 +4055,7 @@ fn target_effects(
             return Ok(());
         }
     };
+    pools.insert(pool.id.clone());
     let mut mapped = Vec::with_capacity(target.tasks.len());
     // SS-1 one-way guard: the yield of a named task an instance override disables still counts
     // for `U`, so disabling one task never changes another task's target score.
@@ -4217,6 +4226,44 @@ impl InstanceTargets {
             ResolvedPolicy::None
             | ResolvedPolicy::Unreadable(_)
             | ResolvedPolicy::Expired { .. } => None,
+        }
+    }
+
+    /// #506 S3 (register §1.565; `contracts/remedies.md` section 4, "Schedule values"): whether
+    /// this instance's goal record may bound what a dispatch of `task` spends, its gap known or
+    /// not: under a v2 policy a goal on a pool the task produces that covers it as
+    /// [`Self::goal_gap`] finds it, whatever its gap reads (pending included), and, fix round 1
+    /// (ruling 1), any goal on a pool the task consumes, whatever it covers and whatever its gap
+    /// reads (a person asked for that pool to be kept or accumulated); under a v1 policy the target
+    /// that names the task, applied, met or pending, and any target whose pool, resolved on the
+    /// instance, the task consumes; and a record that cannot be read, since what it would bound is
+    /// not known. Without a record, and under a withdrawn or expired one, none.
+    pub(crate) fn goal_may_bound(&self, task: &TaskSpec) -> bool {
+        match &self.policy {
+            ResolvedPolicy::ActiveV2(resolved) => resolved.gaps.iter().any(|target| {
+                task.consumes
+                    .iter()
+                    .any(|effect| target.pool == effect.pool_id)
+                    || task.produces.iter().any(|effect| {
+                        target.pool == effect.pool_id
+                            && target.covers(&task.id, per_run_production(task, &effect.pool_id))
+                    })
+            }),
+            ResolvedPolicy::Active { effects, pools, .. } => {
+                matches!(
+                    effects.get(&task.id),
+                    Some(
+                        TargetEffect::Applied(_)
+                            | TargetEffect::Satisfied { .. }
+                            | TargetEffect::Pending { .. }
+                    )
+                ) || task
+                    .consumes
+                    .iter()
+                    .any(|effect| pools.contains(&effect.pool_id))
+            }
+            ResolvedPolicy::Unreadable(_) => true,
+            ResolvedPolicy::None | ResolvedPolicy::Expired { .. } => false,
         }
     }
 
