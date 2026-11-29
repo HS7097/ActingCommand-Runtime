@@ -1049,7 +1049,7 @@ pub(super) static TOOLS: &[ToolDef] = &[
         title: "Reopen a recording",
         tier: Tier::Author,
         description: concat!(
-            "Runs actinglab --json record reopen: makes an archived recording of the instance (record_id, or the one the session header names) its active recording again, so that its steps can be marked and ac_record_stop can build its package; refused while another recording is active. The answer is verbatim. It changes the session header only: no Runtime connection, no client.action.",
+            "Runs actinglab --json record reopen: makes an archived recording of the instance (record_id, or the one the session header names) its active recording again, so that its steps can be marked and ac_record_stop can build its package; a stopped recording it makes reachable again, its header written stopped and never active, so that it can be marked after its stop and ac_record_stop can regenerate its package; refused while another recording is active. The answer is verbatim. It changes the session header only: no Runtime connection, no client.action.",
             lab_errors!(),
             lab_job!()
         ),
