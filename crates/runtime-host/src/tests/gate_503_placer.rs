@@ -236,7 +236,9 @@ fn choice_record(value: &str, observed_at_unix_ms: u64) -> FactRecord {
         ttl_policy: None,
         confidence_milli: 1_000,
         source_detector: "agent.fixture".to_owned(),
-        source_snapshot_id: "snapshot:placer-remedy-choices".to_owned(),
+        // One snapshot per observation: a second value under the first's snapshot id is refused
+        // (`fact_source_snapshot_identity_conflict`).
+        source_snapshot_id: format!("snapshot:placer-remedy-choices:{observed_at_unix_ms}"),
         schema_version: "fact.v1".to_owned(),
         resource_bundle_hash: "a".repeat(64),
         invalidate_on: Vec::new(),
