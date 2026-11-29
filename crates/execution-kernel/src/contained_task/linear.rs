@@ -106,6 +106,17 @@
 //! ([`PreparedContainedTask::run_linear_presses`]); a press whose page does not come ends the run
 //! as a click step's last attempt does. A count of 0 presses nothing. Nothing reads the count the
 //! screen shows. A task without the member is admitted and run as before.
+//!
+//! Workflow #506 S4 (`contracts/linear-steps.md`, "The maximum"; register §1.572; the
+//! coordinator's rulings in the work order of board #506): a third form of `presses`,
+//! `{"maximum": true}`, one press of the control that sets a dialog's quantity to its maximum,
+//! every rule of a press step holding for it; `false` is refused (the declaration gate first,
+//! admission `reason=presses_maximum` behind it). It is pressed only where nothing bounds the run's
+//! spending: the run's rounds' source, by the loop's one judgement
+//! ([`super::linear_loop`], `RunTold::rounds_source`), is `unbounded` or `requested`; every other
+//! run ends before its first capture with `contained_task_spend_unbounded_refused`
+//! ([`PreparedContainedTask::refuse_maximum_press`]). A task without the form is admitted and
+//! run as before.
 
 use super::designated_effects::CapFacts;
 use super::loading::{Charge, FrameRow, LoadingAllowance, LoadingFrame, LoadingLimit};
@@ -191,15 +202,31 @@ pub(super) struct TaskOptional {
 /// page.
 pub(super) const PRESSES_MEMBER: &str = "presses";
 
+/// Workflow #506 S4, fix round 1 (`contracts/linear-steps.md`, "The maximum"): the incompatibility
+/// word of a package whose step plan holds a press of a dialog's maximum, as `linear_loop` is the
+/// word of one with a loop.
+pub(super) const PRESSES_MAXIMUM: &str = "presses_maximum";
+
 /// Workflow #477 LR-1 (`contracts/linear-steps.md`, "Pressing on one page"): how often a press
 /// step that stays on its page presses, as the package writes it: a whole number, or the value of a
 /// fact key a page graph's fact cap takes less `minus`. The declaration gate holds its form and its
-/// ranges; admission takes it into the plan ([`LinearPresses`]).
+/// ranges; admission takes it into the plan ([`LinearPresses`]). Workflow #506 S4: or the third
+/// form, `{"maximum": true}` ([`TaskPressesMaximum`]).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(untagged)]
 pub(super) enum TaskPresses {
     Constant(u32),
     Parameter(TaskPressesParameter),
+    Maximum(TaskPressesMaximum),
+}
+
+/// Workflow #506 S4 (`contracts/linear-steps.md`, "The maximum"): `{"maximum": true}`, one press of
+/// the control that sets the dialog's quantity to its maximum; the member is written only to ask
+/// for it, so `false` is refused (the declaration gate first, admission behind it).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct TaskPressesMaximum {
+    maximum: bool,
 }
 
 /// `{"fact_key": "session.dispatch.schedule.run_cap", "minus"?: <whole number>}`, or another key a
@@ -213,12 +240,18 @@ pub(super) struct TaskPressesParameter {
 }
 
 impl TaskPresses {
-    /// The fact key the count is read from, when it is no constant.
+    /// The fact key the count is read from, when it is no constant (Workflow #506 S4: and no
+    /// maximum, which reads no count).
     pub(super) fn fact_key(&self) -> Option<&str> {
         match self {
-            Self::Constant(_) => None,
+            Self::Constant(_) | Self::Maximum(_) => None,
             Self::Parameter(parameter) => Some(parameter.fact_key.as_str()),
         }
+    }
+
+    /// Workflow #506 S4: whether the step presses the dialog's maximum, `{"maximum": true}`.
+    pub(super) fn asks_maximum(&self) -> bool {
+        matches!(self, Self::Maximum(maximum) if maximum.maximum)
     }
 }
 
@@ -258,10 +291,12 @@ pub(super) struct LinearStep {
 
 /// Workflow #477 LR-1: an admitted press step's count: a constant, or the value read under
 /// `fact_key` before the run's first capture less `minus` (0 when the package declares none),
-/// never below 0.
+/// never below 0. Workflow #506 S4: or one press of the dialog's maximum, which a run makes only
+/// where nothing bounds its spending ([`PreparedContainedTask::refuse_maximum_press`]).
 pub(super) enum LinearPresses {
     Constant(u32),
     Parameter { fact_key: String, minus: u32 },
+    Maximum,
 }
 
 /// A maximal run of consecutive optional operations (Workflow #339 §3.1). The operation before
@@ -1144,6 +1179,14 @@ impl TaskProgram {
                     fact_key: parameter.fact_key.clone(),
                     minus: parameter.minus.unwrap_or(0),
                 }),
+                // Workflow #506 S4 (`contracts/linear-steps.md`, "The maximum"): the member is
+                // written only to ask for it; the declaration gate refuses `false` first.
+                Some(maximum @ TaskPresses::Maximum(_)) => {
+                    if !maximum.asks_maximum() {
+                        return Err(invalid("presses_maximum", Some(operation)));
+                    }
+                    Some(LinearPresses::Maximum)
+                }
             };
             let from = if operation.from == ANY_PAGE {
                 if index != 0 {
@@ -1615,6 +1658,9 @@ impl PreparedContainedTask {
             counts.push(match &step.presses {
                 None => None,
                 Some(LinearPresses::Constant(count)) => Some(*count),
+                // Workflow #506 S4: one press of the maximum; the run that reaches it was not
+                // refused before its first capture ([`Self::refuse_maximum_press`]).
+                Some(LinearPresses::Maximum) => Some(1),
                 Some(LinearPresses::Parameter { fact_key, minus }) => {
                     let read = match facts.take() {
                         Some(read) => read,

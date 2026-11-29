@@ -616,6 +616,8 @@ fn dispatched(
 // (`policy`), counts how often the snapshot was asked for and keeps each end of the loop it is told.
 // Workflow #506 S2, fix round 1: and each row of a round's readings it is told, with the number of
 // inputs made when it was told.
+// Workflow #506 S4: and, for each input it is sent, how many effect intents the run had recorded by
+// then.
 struct Device {
     script: ScriptedRuntime,
     policy: bool,
@@ -623,6 +625,7 @@ struct Device {
     fact_reads: usize,
     exits: Vec<Outcome>,
     rounds: Vec<(usize, Outcome)>,
+    intents_at_input: Vec<usize>,
 }
 
 impl Device {
@@ -635,6 +638,7 @@ impl Device {
             fact_reads: 0,
             exits: Vec::new(),
             rounds: Vec::new(),
+            intents_at_input: Vec::new(),
         }
     }
 
@@ -726,6 +730,14 @@ impl ContainedTaskRuntime for Device {
         action: InputAction,
         frame: Option<InputFrameContext>,
     ) -> Result<(), Self::Error> {
+        // Workflow #506 S4: the effect intents on record when this input is sent.
+        let intents = self
+            .script
+            .traces()
+            .iter()
+            .filter(|trace| matches!(trace, ContainedTaskTrace::EffectIntent { .. }))
+            .count();
+        self.intents_at_input.push(intents);
         self.script.input(action, frame)
     }
 
@@ -2521,5 +2533,378 @@ fn s2_fix1_a_marks_capacity_key_is_overlaid_for_the_round() {
     assert_eq!(
         rounds_told(&device),
         [(1, 1, json!([held(BALANCE_KEY, 30), held(CAPACITY_KEY, 50)]))]
+    );
+}
+
+// ---- Workflow #506 S4 (0.12.108; register §1.572; contracts/linear-steps.md, "The maximum"; the
+// coordinator's rulings 1 to 9 in the work order of board #506): a press step may press the control
+// that sets a dialog's quantity to its maximum, `{"maximum": true}`. The maximum path taps from home
+// into the list (`open`), from the list into the detail page (`buy`), presses the maximum on the
+// detail page (`max`, a trusted point at pixel 1 that stays there), taps back to the list (`ok`)
+// and from the list to done (`close`); with a loop, the loop runs `buy` to `ok` while the list's
+// mark shows. The maximum is pressed once in a run without a dispatch and in a policy dispatch told
+// `spend_bounded` false, and every other policy dispatch is refused before its first capture.
+
+const SPEND_REFUSED: &str = ExecutionKernelCode::ContainedTaskSpendUnboundedRefused.as_str();
+
+// The press step `max` on the detail page, a trusted point at pixel 1 that stays there, pressing as
+// `presses` says.
+fn maximum_step(presses: Value) -> Value {
+    json!({"id": "max", "from": "detail", "to": "detail",
+           "click": {"kind": "point", "x": 1, "y": 0},
+           "unguarded_trusted_coordinate": true,
+           "expect_after": {"page_id": "detail", "timeout_ms": ARRIVAL_MS},
+           "presses": presses})
+}
+
+// The maximum path, `max` pressing as `presses` says, with the loop from `buy` to `ok`, `at_most`
+// rounds of `ROUND_MS` while the mark shows, where `at_most` is given.
+fn maximum_task(presses: Value, at_most: Option<u32>) -> Value {
+    task(
+        "done",
+        vec![
+            tap("open", "home", "list"),
+            tap("buy", "list", "detail"),
+            maximum_step(presses),
+            tap("ok", "detail", "list"),
+            tap("close", "list", "done"),
+        ],
+        at_most.map(|at_most| loop_of(("buy", "ok"), at_most, ROUND_MS, Some(MARK))),
+    )
+}
+
+// The maximum path's screens: home, the list with the mark, the detail page after `buy` and again
+// after `max`, the list after `ok` with the mark gone (the second round of a loop ends there),
+// done after `close`.
+fn maximum_screens() -> Vec<Vec<ScriptedFrame>> {
+    vec![
+        vec![plain(HOME)],
+        vec![shop(true)],
+        vec![plain(DETAIL)],
+        vec![plain(DETAIL)],
+        vec![shop(false)],
+        vec![plain(DONE)],
+    ]
+}
+
+// One step of the maximum path's records: a trusted tap at pixel 0 (as `lines_of` writes it), or
+// `max`'s one press at pixel 1 on the detail page.
+enum MaximumLine {
+    Tap(Step),
+    Pressed,
+}
+
+// The lines of `steps`, step `n` the `n`-th of them.
+fn maximum_lines(steps: &[MaximumLine]) -> Vec<String> {
+    let mut lines = Vec::new();
+    for (index, step) in steps.iter().enumerate() {
+        match step {
+            MaximumLine::Tap((operation, from, to)) => {
+                lines.push(format!("step_started {index} {operation} {from}"));
+                match to {
+                    Some(to) => {
+                        lines.push(format!(
+                            r#"effect_intent {index} {operation} {{"kind":"tap","x":0,"y":0}} sampling=none guard=trusted_coordinate"#
+                        ));
+                        lines.push(format!("effect_completed {index} {operation}"));
+                        lines.push(format!("step_finished {index} {operation} {to}"));
+                    }
+                    None => lines.push(format!("step_finished {index} {operation} {from}")),
+                }
+            }
+            MaximumLine::Pressed => {
+                lines.push(format!("step_started {index} max {DETAIL_PAGE}"));
+                lines.push(format!(
+                    r#"effect_intent {index} max {{"kind":"tap","x":1,"y":0}} sampling=none guard=trusted_coordinate"#
+                ));
+                lines.push(format!("effect_completed {index} max"));
+                lines.push(format!("step_finished {index} max {DETAIL_PAGE}"));
+            }
+        }
+    }
+    lines
+}
+
+// Ruling 3: a policy dispatch of `prepared` whose snapshot holds `records` is refused with
+// `contained_task_spend_unbounded_refused`, detail `operation=max`, naming `max` and the source
+// found (`source`), after `RunStarted` and before anything touches the device: the snapshot read
+// once, no capture, no input, no step started, no effect intent, no end of a loop told.
+fn assert_refused(
+    case: &str,
+    prepared: &PreparedContainedTask,
+    records: Vec<FactRecord>,
+    source: &str,
+) {
+    let mut device = Device::dispatched(maximum_screens(), records);
+
+    let error = failed(case, prepared.run(&mut device));
+
+    assert_eq!(error.code().as_str(), SPEND_REFUSED, "{case}: {error}");
+    assert_eq!(error.detail(), Some("operation=max"), "{case}");
+    assert_eq!(
+        Value::Object(error.outcome().values().clone()),
+        json!({"pack_operation_id": "max", "rounds_source": source}),
+        "{case}"
+    );
+    assert_eq!(device.fact_reads, 1, "{case}");
+    assert_eq!(device.script.captures(), 0, "{case}");
+    assert!(device.script.inputs().is_empty(), "{case}");
+    assert!(step_lines(&device).is_empty(), "{case}");
+    assert!(device.intents_at_input.is_empty(), "{case}");
+    assert!(device.ends().is_empty(), "{case}");
+    assert!(
+        device
+            .script
+            .traces()
+            .contains(&ContainedTaskTrace::RunStarted),
+        "{case}"
+    );
+}
+
+// Rulings 1 and 2, without a loop: a run without a dispatch (`requested`) and a policy dispatch
+// told `spend_bounded` false and no `run_cap` (`unbounded`) each press `max` once: one start, one
+// effect intent and its completion at pixel 1, its end on the detail page; Completed on done after
+// five steps and five inputs, each input sent with its own effect intent already on record. The
+// direct run reads no fact; the dispatch reads its snapshot once. No loop, so no end is told.
+#[test]
+fn s4_a_maximum_press_presses_once_in_a_direct_run_and_where_nothing_bounds_the_spend() {
+    let prepared = admitted(
+        "the maximum path",
+        &maximum_task(json!({"maximum": true}), None),
+    );
+    let unbounded = dispatched(&prepared, vec![(SPEND_BOUNDED, FactValue::Boolean(false))]);
+    for (case, mut device, reads) in [
+        ("a direct run", Device::direct(maximum_screens()), 0),
+        (
+            "spend_bounded false",
+            Device::dispatched(maximum_screens(), unbounded),
+            1,
+        ),
+    ] {
+        let outcome = prepared
+            .run(&mut device)
+            .unwrap_or_else(|error| panic!("{case}: expected a normal end, got {error:?}"));
+
+        assert_eq!(outcome, completed(DONE_PAGE, 5), "{case}");
+        assert_eq!(
+            step_lines(&device),
+            maximum_lines(&[
+                MaximumLine::Tap(OPEN),
+                MaximumLine::Tap(BUY),
+                MaximumLine::Pressed,
+                MaximumLine::Tap(OK),
+                MaximumLine::Tap(CLOSE),
+            ]),
+            "{case}"
+        );
+        assert_eq!(device.intents_at_input, [1, 2, 3, 4, 5], "{case}");
+        assert_eq!(device.fact_reads, reads, "{case}");
+        assert!(device.ends().is_empty(), "{case}");
+    }
+}
+
+// Ruling 3, without a loop: a policy dispatch told `run_cap` 3 (`run_cap`), one told
+// `spend_bounded` true (`one_run`) and one told neither (`one_run`, a task that does not opt in to
+// its dispatch's values) are each refused before any capture (`assert_refused`): nothing of the
+// package runs, `open` and `buy` before the press included.
+#[test]
+fn s4_a_maximum_press_is_refused_before_any_capture_where_the_spend_may_be_bounded() {
+    let prepared = admitted(
+        "the maximum path",
+        &maximum_task(json!({"maximum": true}), None),
+    );
+    assert_refused(
+        "run_cap 3",
+        &prepared,
+        dispatched(&prepared, vec![(RUN_CAP, FactValue::Integer(3))]),
+        "run_cap",
+    );
+    assert_refused(
+        "spend_bounded true",
+        &prepared,
+        dispatched(&prepared, vec![(SPEND_BOUNDED, FactValue::Boolean(true))]),
+        "one_run",
+    );
+    assert_refused("told neither", &prepared, Vec::new(), "one_run");
+}
+
+// Rulings 2 and 5, inside a loop (`buy` to `ok`, at most three rounds while the mark shows): a
+// round that holds the maximum is a round as any other. A run without a dispatch (`requested`) and
+// a policy dispatch told `spend_bounded` false (`unbounded`) each press `max` once in the first
+// round; on the list the second round starts on the mark is gone, so `buy` sends nothing there and
+// the loop ends by its condition, `contained_task_loop_condition_not_met` (one round made of three),
+// and `close` runs: six steps, five inputs, each with its effect intent on record before it. The
+// direct run reads no fact; the dispatch reads its snapshot twice, once for the maximum and once for
+// the loop's rounds, by the same reading.
+#[test]
+fn s4_inside_a_loop_the_maximum_is_pressed_in_its_round_and_the_loop_ends_by_its_condition() {
+    let prepared = admitted(
+        "the maximum loop",
+        &maximum_task(json!({"maximum": true}), Some(3)),
+    );
+    let unbounded = dispatched(&prepared, vec![(SPEND_BOUNDED, FactValue::Boolean(false))]);
+    for (case, mut device, reads, source) in [
+        (
+            "a direct run",
+            Device::direct(maximum_screens()),
+            0,
+            "requested",
+        ),
+        (
+            "spend_bounded false",
+            Device::dispatched(maximum_screens(), unbounded),
+            2,
+            "unbounded",
+        ),
+    ] {
+        let outcome = prepared
+            .run(&mut device)
+            .unwrap_or_else(|error| panic!("{case}: expected a normal end, got {error:?}"));
+
+        assert_eq!(outcome, completed(DONE_PAGE, 6), "{case}");
+        assert_eq!(
+            step_lines(&device),
+            maximum_lines(&[
+                MaximumLine::Tap(OPEN),
+                MaximumLine::Tap(BUY),
+                MaximumLine::Pressed,
+                MaximumLine::Tap(OK),
+                MaximumLine::Tap(BUY_NOT_MET),
+                MaximumLine::Tap(CLOSE),
+            ]),
+            "{case}"
+        );
+        assert_eq!(device.intents_at_input, [1, 2, 3, 4, 5], "{case}");
+        assert_eq!(device.ends(), [end(NOT_MET, 1, 3, source)], "{case}");
+        assert_eq!(device.fact_reads, reads, "{case}");
+    }
+}
+
+// Ruling 3, inside the loop: a policy dispatch told `run_cap` 2, one told `spend_bounded` true and
+// one told neither are each refused before any capture, as without a loop (`assert_refused`): the
+// snapshot read once, for the maximum, and no round made or ended.
+#[test]
+fn s4_inside_a_loop_a_maximum_press_is_refused_before_any_capture_alike() {
+    let prepared = admitted(
+        "the maximum loop",
+        &maximum_task(json!({"maximum": true}), Some(3)),
+    );
+    assert_refused(
+        "run_cap 2",
+        &prepared,
+        dispatched(&prepared, vec![(RUN_CAP, FactValue::Integer(2))]),
+        "run_cap",
+    );
+    assert_refused(
+        "spend_bounded true",
+        &prepared,
+        dispatched(&prepared, vec![(SPEND_BOUNDED, FactValue::Boolean(true))]),
+        "one_run",
+    );
+    assert_refused("told neither", &prepared, Vec::new(), "one_run");
+}
+
+// Ruling 1: the declaration gate, which the whole admission runs first, refuses
+// `{"maximum": false}` (`InvalidValue` at `/operations/2/presses/maximum`), a maximum that is no
+// Boolean (`InvalidType` there) and the member beside the other form's members (`UnknownField` at
+// `/operations/2/presses/fact_key` and at `/operations/2/presses/minus`); linear admission, behind
+// the gate, refuses `false` too (`reason=presses_maximum operation=max`). `{"maximum": true}` is
+// admitted, and so are the two other forms on the same step.
+#[test]
+fn s4_maximum_false_and_the_member_beside_another_form_are_refused_at_validation() {
+    let cases: Vec<(&str, Value, &str, ResourceDeclarationReason)> = vec![
+        (
+            "maximum false",
+            json!({"maximum": false}),
+            "/operations/2/presses/maximum",
+            ResourceDeclarationReason::InvalidValue,
+        ),
+        (
+            "a maximum that is no Boolean",
+            json!({"maximum": 1}),
+            "/operations/2/presses/maximum",
+            ResourceDeclarationReason::InvalidType,
+        ),
+        (
+            "beside a fact key",
+            json!({"maximum": true, "fact_key": RUN_CAP_KEY}),
+            "/operations/2/presses/fact_key",
+            ResourceDeclarationReason::UnknownField,
+        ),
+        (
+            "beside a minus",
+            json!({"maximum": true, "minus": 1}),
+            "/operations/2/presses/minus",
+            ResourceDeclarationReason::UnknownField,
+        ),
+    ];
+    for (case, presses, pointer, reason) in cases {
+        let error = match load(&control(5), &maximum_task(presses, None)) {
+            Ok(_) => panic!("{case}: admitted"),
+            Err(error) => error,
+        };
+        assert_eq!(
+            error.code().as_str(),
+            SharedCode::ResourceDeclarationInvalid.as_str(),
+            "{case}: {error}"
+        );
+        let issue = error
+            .declaration_issue()
+            .unwrap_or_else(|| panic!("{case}: the declaration issue"));
+        assert_eq!(issue.field_path, pointer, "{case}");
+        assert_eq!(issue.reason, reason, "{case}");
+    }
+
+    let error = linear_admission(&maximum_task(json!({"maximum": false}), None))
+        .expect_err("maximum false behind the gate");
+    assert_eq!(error.code().as_str(), LINEAR_INVALID, "{error}");
+    assert_eq!(error.detail(), Some("reason=presses_maximum operation=max"));
+
+    for (case, presses) in [
+        ("the maximum", json!({"maximum": true})),
+        ("a constant", json!(3)),
+        ("the run cap", json!({"fact_key": RUN_CAP_KEY, "minus": 1})),
+    ] {
+        admitted(case, &maximum_task(presses, None));
+    }
+}
+
+// Fix round 1: a package that presses a dialog's maximum is no prerequisite, return-home, entry
+// recovery or startup package (`presses_maximum`), as a package with a loop is none: a layer and a
+// run the host starts itself spend nothing, and neither is a policy dispatch that could be told
+// that nothing bounds its spending. The same path with a counted press is each.
+#[test]
+fn s4_fix1_a_package_with_a_maximum_press_is_no_layer_or_startup_package() {
+    let with = admitted(
+        "with a maximum press",
+        &maximum_task(json!({"maximum": true}), None),
+    );
+    assert_eq!(with.prerequisite_incompatibility(), Some("presses_maximum"));
+    assert!(!with.is_prerequisite_compatible());
+    assert!(!with.is_entry_recovery_compatible());
+    assert_eq!(with.startup_incompatibility(), Some("presses_maximum"));
+    let descriptor = with.package_descriptor();
+    assert_eq!(
+        descriptor.use_incompatibility(MaintenanceUse::ReturnHome),
+        Some("presses_maximum")
+    );
+    assert_eq!(
+        descriptor.use_incompatibility(MaintenanceUse::Startup),
+        Some("presses_maximum")
+    );
+
+    let without = admitted("with a counted press", &maximum_task(json!(3), None));
+    assert_eq!(without.prerequisite_incompatibility(), None);
+    assert!(without.is_prerequisite_compatible());
+    assert!(without.is_entry_recovery_compatible());
+    assert_eq!(without.startup_incompatibility(), None);
+    let descriptor = without.package_descriptor();
+    assert_eq!(
+        descriptor.use_incompatibility(MaintenanceUse::ReturnHome),
+        None
+    );
+    assert_eq!(
+        descriptor.use_incompatibility(MaintenanceUse::Startup),
+        None
     );
 }

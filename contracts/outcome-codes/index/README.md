@@ -22,9 +22,9 @@ here.
 
 | Status | Codes |
 |---|---:|
-| active | 4016 |
+| active | 4018 |
 | retired | 91 |
-| all | 4107 |
+| all | 4109 |
 
 ## Active codes by category
 
@@ -32,20 +32,20 @@ here.
 |---|---:|
 | success | 125 |
 | info | 248 |
-| warning | 204 |
-| error | 3424 |
+| warning | 205 |
+| error | 3425 |
 | fatal | 15 |
 
 ## Text and review of the active codes
 
 | Active codes | Codes |
 |---|---:|
-| `common_causes` and `handling` both written | 864 |
+| `common_causes` and `handling` both written | 866 |
 | one of the two written, the other `TBD` or empty | 4 |
 | neither written (`TBD` or empty) | 3148 |
 | `settled` | 154 |
-| `pending` | 3862 |
-| all active codes | 4016 |
+| `pending` | 3864 |
+| all active codes | 4018 |
 
 ## By owner
 
@@ -57,10 +57,10 @@ here.
 | [actinglab-mcp](actinglab-mcp.md) | 3 | 2 | 2 | 0 |
 | [actingledger](actingledger.md) | 4 | 4 | 0 | 0 |
 | [artifact-store](artifact-store.md) | 77 | 77 | 2 | 0 |
-| [contract](contract.md) | 928 | 904 | 163 | 32 |
+| [contract](contract.md) | 929 | 905 | 164 | 32 |
 | [device](device.md) | 33 | 33 | 27 | 23 |
 | [display-adapter](display-adapter.md) | 2 | 2 | 0 | 0 |
-| [execution-kernel](execution-kernel.md) | 213 | 210 | 39 | 0 |
+| [execution-kernel](execution-kernel.md) | 214 | 211 | 40 | 0 |
 | [host-metrics](host-metrics.md) | 17 | 17 | 0 | 0 |
 | [lab](lab.md) | 34 | 34 | 32 | 0 |
 | [ledger](ledger.md) | 293 | 292 | 26 | 0 |
@@ -81,4 +81,4 @@ here.
 | [scheduler](scheduler.md) | 14 | 14 | 0 | 0 |
 | [selection-policy](selection-policy.md) | 27 | 27 | 0 | 0 |
 | [vision-ffi](vision-ffi.md) | 4 | 4 | 1 | 0 |
-| all | 4107 | 4016 | 864 | 154 |
+| all | 4109 | 4018 | 866 | 154 |

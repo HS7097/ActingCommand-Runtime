@@ -2699,6 +2699,70 @@ pub fn standard_pack_undeclared_outcomes<E>(
     Ok(found)
 }
 
+/// Workflow #506 S4 (register §1.572): the member of a rule (a V2 task) that opts it in to the
+/// schedule values of its dispatch, among them `spend_bounded`; the composer copies it into the
+/// composed task as written, and the evaluation hands the values only where it is `true`.
+const DISPATCH_PARAMETERS_MEMBER: &str = "dispatch_parameters";
+
+/// Workflow #506 S4 (register §1.572): one rule of a `schedule.json` whose package presses a
+/// dialog's maximum and that does not opt in to the schedule values of its dispatch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StandardPackMaximumNotOptedIn {
+    /// The rule's index in the file's `rules`.
+    pub index: usize,
+    /// The rule.
+    pub task_id: String,
+    /// The rule's package.
+    pub package_id: String,
+    /// The operation of the package's entry task whose press step presses the maximum.
+    pub pack_operation_id: String,
+}
+
+impl StandardPackMaximumNotOptedIn {
+    /// The JSON pointer of the rule in the file, `/rules/<i>`.
+    pub fn file_pointer(&self) -> String {
+        format!("/rules/{}", self.index)
+    }
+}
+
+/// Workflow #506 S4 (register §1.572; `contracts/standard-pack-schedule.md`, "A maximum press
+/// and the opt-in"): every rule of `schedule`, held or not, in file order, that does not opt in to
+/// the schedule values of its dispatch (its `dispatch_parameters` is not `true`, the one test the
+/// evaluation makes of the copied member) and whose package presses a dialog's maximum: the
+/// evaluation never tells such a rule's dispatch `spend_bounded`, so every scheduled run of it is
+/// refused before it touches the device (`contained_task_spend_unbounded_refused`); a direct run of
+/// the package still presses. `maximum_press` answers the operation of a package that presses the
+/// maximum (its entry task's first such step, `None` for a package without one), asked once per
+/// package and only for a rule that does not opt in; `Ok(None)` also stands for a package whose
+/// declaration could not be read, whose rules are not judged here; its error ends the walk. The
+/// standard pack's check and the workbench's activation call it, beside
+/// [`standard_pack_undeclared_outcomes`].
+pub fn standard_pack_maximum_not_opted_in<E>(
+    schedule: &StandardPackSchedule,
+    mut maximum_press: impl FnMut(&str) -> Result<Option<String>, E>,
+) -> Result<Vec<StandardPackMaximumNotOptedIn>, E> {
+    let mut read = BTreeMap::<&str, Option<String>>::new();
+    let mut found = Vec::new();
+    for (index, rule) in schedule.rules.iter().enumerate() {
+        if rule.body.get(DISPATCH_PARAMETERS_MEMBER) == Some(&Value::Bool(true)) {
+            continue;
+        }
+        let step = match read.entry(rule.package_id.as_str()) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => entry.insert(maximum_press(&rule.package_id)?),
+        };
+        if let Some(step) = step {
+            found.push(StandardPackMaximumNotOptedIn {
+                index,
+                task_id: rule.id.clone(),
+                package_id: rule.package_id.clone(),
+                pack_operation_id: step.clone(),
+            });
+        }
+    }
+    Ok(found)
+}
+
 /// The pointer of the first fact reference at or below the predicate node `node` at `pointer`,
 /// the `value` of a node of `kind`, through the children of `all`, `any` (`predicates`) and
 /// `not` (`predicate`).

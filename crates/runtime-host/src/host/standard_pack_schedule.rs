@@ -106,7 +106,8 @@ use actingcommand_policy::{
     STANDARD_PACK_OPERATION_ID, STANDARD_PACKS_CATALOG_ID, StandardPackBinding,
     StandardPackCompileWarning, StandardPackComposeInput, StandardPackComposition,
     StandardPackGameFiles, StandardPackRuleIssue, VariableTable, compose_standard_pack_rules,
-    standard_pack_schedule_takes_catalog, standard_pack_undeclared_outcomes,
+    standard_pack_maximum_not_opted_in, standard_pack_schedule_takes_catalog,
+    standard_pack_undeclared_outcomes,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -565,6 +566,10 @@ const GOAL_TABLES_UNREADABLE_KEY: &str = "goal-tables:unreadable";
 /// does not declare is recorded once (`report_once`), the rule's id after it; cleared when the
 /// game is composed without it.
 const UNDECLARED_OUTCOME_KEY: &str = "outcome-undeclared:";
+/// Workflow #506 S4: the prefix of the key under which a rule whose package presses a dialog's
+/// maximum and that does not opt in to its dispatch's values is recorded once, the rule's id after
+/// it; cleared when the game is composed without it.
+const MAXIMUM_NOT_OPTED_IN_KEY: &str = "maximum-not-opted-in:";
 
 /// Workflow #463 V2 fix round 1: the workbench's variable table as the policy cycle holds it,
 /// shared with the workbench until its next read of a root replaces it.
@@ -740,6 +745,10 @@ struct RootDeclarations {
     /// entry task's `scheduling_outcome` mappings), by package id; a package it could not read
     /// has none here, and its rules are not judged.
     outcome_keys: BTreeMap<String, BTreeSet<String>>,
+    /// Workflow #506 S4 (register §1.572): of each package the reader read, the operation of its
+    /// entry task that presses a dialog's maximum, `None` for one without; a package it could not
+    /// read is not here, and its rules are not judged.
+    maximum_presses: BTreeMap<String, Option<String>>,
 }
 
 /// G-R2s: one package's directory and the marks of its declaration files.
@@ -783,6 +792,7 @@ fn read_declarations(
     let mut variables = Vec::new();
     let mut unreadable = BTreeMap::new();
     let mut outcome_keys = BTreeMap::new();
+    let mut maximum_presses = BTreeMap::new();
     for package_id in root.registry.package_ids() {
         let Some(entry) = root.registry.get(package_id) else {
             declared.insert(package_id.to_owned(), None);
@@ -812,6 +822,8 @@ fn read_declarations(
                             .cloned()
                             .collect::<BTreeSet<_>>(),
                     );
+                    // Workflow #506 S4: and the step that presses a dialog's maximum, if any.
+                    maximum_presses.insert(package_id.to_owned(), declarations.maximum_press);
                     // Workflow #463 V2 fix round 1: and what it declares of variables.
                     variables.push(RootPackageVariables {
                         package_id: package_id.to_owned(),
@@ -853,6 +865,7 @@ fn read_declarations(
         variables: judgement,
         goal_tables,
         outcome_keys,
+        maximum_presses,
     }
 }
 
@@ -1743,6 +1756,15 @@ impl HostShared {
                     files,
                     schedules.get(game).map(Vec::as_slice),
                 )?;
+                // Workflow #506 S4 (register §1.572): and a rule whose package presses a dialog's
+                // maximum and that does not opt in to its dispatch's values, once per rule.
+                self.report_maximum_not_opted_in(
+                    state,
+                    root,
+                    game,
+                    files,
+                    schedules.get(game).map(Vec::as_slice),
+                )?;
             }
         }
         if !failed_roots.is_empty() {
@@ -2239,6 +2261,63 @@ impl HostShared {
         }
         state.reported.retain(|(reported, key)| {
             reported != game || !key.starts_with(UNDECLARED_OUTCOME_KEY) || named.contains(key)
+        });
+        Ok(())
+    }
+
+    /// Workflow #506 S4 (register §1.572; `contracts/standard-pack-schedule.md`, "A maximum press
+    /// and the opt-in"): one `standard_pack_rule_maximum_not_opted_in` per rule of `game`'s
+    /// composed `schedule.json` (`schedule`, its bytes; the root `files` as this check read it,
+    /// below `root`), held or not, that does not opt in to its dispatch's values while its package
+    /// presses a dialog's maximum, by the policy crate's one comparison over the steps `files`'
+    /// declarations read: recorded once while the rule does ([`Self::report_once`]), and again
+    /// only after a composition of the game in which it does not. A warning: nothing is refused
+    /// and the generation is activated as without it; every scheduled run of the rule is refused
+    /// before it touches the device (`contained_task_spend_unbounded_refused`). A package whose
+    /// declaration could not be read is recorded as such above, and its rules are not judged.
+    fn report_maximum_not_opted_in(
+        &self,
+        state: &mut WorkbenchState,
+        root: &Path,
+        game: &str,
+        files: &ScheduleGame,
+        schedule: Option<&[u8]>,
+    ) -> RuntimeHostResult<()> {
+        let (Some(declarations), Some(bytes)) = (&files.declarations, schedule) else {
+            return Ok(());
+        };
+        let Ok(schedule) = parse_standard_pack_schedule(bytes) else {
+            return Ok(());
+        };
+        let found = standard_pack_maximum_not_opted_in(&schedule, |package_id| {
+            Ok::<_, Infallible>(
+                declarations
+                    .maximum_presses
+                    .get(package_id)
+                    .cloned()
+                    .flatten(),
+            )
+        })
+        .unwrap_or_else(|never| match never {});
+        let path = root.join(game).join(STANDARD_PACK_SCHEDULE_FILE);
+        let mut named = BTreeSet::new();
+        for rule in &found {
+            let key = format!("{MAXIMUM_NOT_OPTED_IN_KEY}{}", rule.task_id);
+            if !named.insert(key.clone()) {
+                continue;
+            }
+            let outcome = Outcome::new(SharedCode::StandardPackRuleMaximumNotOptedIn)
+                .operation(HostLocation::StandardPackRead)
+                .game(game)
+                .path(&path)
+                .json_pointer(rule.file_pointer())
+                .task_id(rule.task_id.as_str())
+                .package_id(rule.package_id.as_str())
+                .pack_operation_id(rule.pack_operation_id.as_str());
+            self.report_once(state, game, &key, outcome)?;
+        }
+        state.reported.retain(|(reported, key)| {
+            reported != game || !key.starts_with(MAXIMUM_NOT_OPTED_IN_KEY) || named.contains(key)
         });
         Ok(())
     }

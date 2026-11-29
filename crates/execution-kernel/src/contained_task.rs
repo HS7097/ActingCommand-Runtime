@@ -3939,6 +3939,10 @@ impl PreparedContainedTask {
         } else if self.program.linear_loop.is_some() {
             // Workflow #506 S1: a host-scheduled run buys nothing.
             Some(linear_loop::LINEAR_LOOP)
+        } else if self.presses_maximum() {
+            // Workflow #506 S4, fix round 1: nor does it press a dialog's maximum. It is no policy
+            // dispatch, so its rounds' source would read `requested` and the press would be made.
+            Some(linear::PRESSES_MAXIMUM)
         } else {
             // Workflow #450 FL-1b: so is a field list.
             self.program
@@ -4054,6 +4058,8 @@ impl PreparedContainedTask {
         self.scheduling_outcome_incompatibility().is_none()
             // Workflow #506 S1: nor is a package with a loop.
             && self.program.linear_loop.is_none()
+            // Workflow #506 S4, fix round 1: nor one that presses a dialog's maximum.
+            && !self.presses_maximum()
             && self.control.stability_termination.is_none()
             && self.post_admission_ocr.is_none()
             && self.post_admission_fields.is_none()
@@ -4246,9 +4252,25 @@ impl PreparedContainedTask {
             // Workflow #506 S1 (`contracts/linear-steps.md`, "A bounded loop"): a loop buys round
             // after round; a layer runs to its dependent package's entry and nothing more.
             Some(linear_loop::LINEAR_LOOP)
+        } else if self.presses_maximum() {
+            // Workflow #506 S4, fix round 1 (`contracts/linear-steps.md`, "The maximum"): a layer
+            // runs to its dependent package's entry and spends nothing; the refusal before the
+            // run's first capture asks the run's own package only.
+            Some(linear::PRESSES_MAXIMUM)
         } else {
             self.scheduling_outcome_incompatibility()
         }
+    }
+
+    /// Workflow #506 S4, fix round 1: whether the task's step plan holds a press of a dialog's
+    /// maximum (`"presses": {"maximum": true}`).
+    fn presses_maximum(&self) -> bool {
+        self.program.operations.iter().any(|operation| {
+            operation
+                .presses
+                .as_ref()
+                .is_some_and(linear::TaskPresses::asks_maximum)
+        })
     }
 
     /// #433 RH-1 (board #433 A2, register §1.269): the one rule an entry layer's
@@ -5449,6 +5471,10 @@ impl PreparedContainedTask {
             // Workflow #463 KP-1 (`contracts/linear-steps.md`, "Key steps"): a key the instance's
             // input cannot send refuses the run here, before any capture, input or effect intent.
             self.refuse_unsendable_key(runtime, &plan)?;
+            // Workflow #506 S4 (`contracts/linear-steps.md`, "The maximum"): a press of a dialog's
+            // maximum in a run whose spending something may bound refuses the run here, before any
+            // capture, input or effect intent.
+            self.refuse_maximum_press(runtime)?;
             return self.run_linear_steps(
                 runtime,
                 ocr_collector,

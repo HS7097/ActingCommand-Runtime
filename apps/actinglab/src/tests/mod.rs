@@ -371,6 +371,10 @@ mod gate_506_t1;
 // `package` 34, and nothing else so.
 #[path = "gate_506_s2.rs"]
 mod gate_506_s2;
+// Workflow #506 S4: the revision table counts a press step's `maximum` in a `linear_steps` pack as
+// `package` 36, and nothing else so.
+#[path = "gate_506_s4.rs"]
+mod gate_506_s4;
 // Workflow #506 S5: the revision table counts a dictionary's `words`, a feature's
 // `integer.dictionary` and `when_seen` of a mark and of a feature's `integer` as `package` 35, in a
 // pack of either mode, and nothing else so.

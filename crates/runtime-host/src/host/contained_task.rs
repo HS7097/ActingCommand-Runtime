@@ -9454,11 +9454,19 @@ impl HostShared {
         let mut execution = if let Err(failure) = runtime
             .begin_diagnostic()
             .and_then(|()| runtime.record_initial_configuration(task_request, &prepared))
-            .and_then(|()| match store_application_id {
-                Some(store) => {
-                    self.admit_store_foreground(control.instance_id, instance_alias, store)
-                }
-                None => Ok(()),
+        {
+            Err(ContainedTaskRunError::Boundary(failure))
+        } else if let Err(error) = prepared.refuse_maximum_press(&mut runtime) {
+            // Workflow #506 S4 (`contracts/linear-steps.md`, "The maximum"): a package that presses
+            // a dialog's maximum, in a run whose spending something may bound, is refused once the
+            // run's start is recorded and before anything touches the device: the store's
+            // foreground, a handset's start gate, an entry gate's first capture, a prerequisite or
+            // navigation layer, the package's own first capture. The kernel's own run asks the
+            // same again before its first capture, with the same answer.
+            Err(error)
+        } else if let Err(failure) = store_application_id
+            .map_or(Ok(()), |store| {
+                self.admit_store_foreground(control.instance_id, instance_alias, store)
             })
             .and_then(|()| {
                 self.device_state_gate(

@@ -116,8 +116,12 @@ valuation or its pending marker; no pool it consumes on net has a line in
 effect; no goal in force is on a pool it consumes, whatever the goal covers; no
 goal in force on a pool it produces covers it; its instance's goal record can be
 read; and its goals were not left out because its game's root cannot be
-composed. It is read as `session.dispatch.schedule.spend_bounded`. With `false`
-the task carries none,
+composed. It is read as `session.dispatch.schedule.spend_bounded`. #506 S4
+(since 0.12.108; register §1.572): a press of a dialog's maximum reads it as a
+loop reads its rounds' source, and is pressed in a dispatch's run only where it
+is `false` and no `run_cap` is carried (`../../linear-steps.md`, "The maximum"),
+so a task whose package presses the maximum and that does not opt in never runs
+under the scheduler. With `dispatch_parameters` `false` the task carries none,
 as without the member. A V1 document that names it is refused as an unknown
 member. A task without `dispatch_parameters` serializes, and hashes, exactly as
 before.

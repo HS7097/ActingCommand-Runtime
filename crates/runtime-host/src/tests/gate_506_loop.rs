@@ -1211,3 +1211,340 @@ fn loop_h_s2_a_round_judges_by_its_own_balance_and_the_end_publishes_the_last_re
     assert_eq!(integer_of(balance), Some(10), "{balance:?}");
     assert_eq!(balance.source_detector, "resource_reading:task/balance");
 }
+
+// ---- Workflow #506 S4 (0.12.108; register §1.572; contracts/linear-steps.md, "The maximum"): a
+// press of a dialog's maximum, through the host.
+
+const SPEND_REFUSED: &str =
+    actingcommand_execution_kernel::ExecutionKernelCode::ContainedTaskSpendUnboundedRefused
+        .as_str();
+
+// The maximum package of `game` and `server`: `open` taps from `shop` into `reward`, `max` presses
+// the dialog's maximum on `reward` (a trusted point at the second pixel that stays there,
+// `{"maximum": true}`), `leave` taps from `reward` to `done`; no loop, no mark, no scheduling
+// outcome.
+fn maximum_package(game: &str, server: &str) -> Vec<u8> {
+    let space = json!({"width": 2, "height": 1});
+    let control = json!({
+        "schema_version": "Lab-1y.control.v2",
+        "package_id": "neutral.maximum.buy",
+        "execution_mode": "linear_steps",
+        "game": game,
+        "server": server,
+        "resolution": space,
+        "entry_task_id": "task",
+        "capture_interval_ms": 1,
+        "step_timeout_ms": 2_000,
+        "timeout_ms": 20_000,
+        "max_steps": 3
+    });
+    let tap = |id: &str, from: &str, to: &str| {
+        json!({"id": id, "from": from, "to": to,
+               "click": {"kind": "point", "x": 1, "y": 0},
+               "unguarded_trusted_coordinate": true,
+               "expect_after": {"page_id": to, "timeout_ms": 1_000}})
+    };
+    let mut maximum = tap("max", "reward", "reward");
+    maximum["presses"] = json!({"maximum": true});
+    let task = json!({
+        "schema_version": "0.9",
+        "task_id": "task",
+        "game": game,
+        "server_scope": [server],
+        "coordinate_space": space,
+        "entry_page": "shop",
+        "target_page": "done",
+        "max_steps": 3,
+        "operations": [tap("open", "shop", "reward"), maximum, tap("leave", "reward", "done")]
+    });
+    let color = |id: &str, expected: [u8; 3]| {
+        json!({"type": "color", "id": id,
+               "region": {"x": 0, "y": 0, "width": 1, "height": 1}, "expected": expected})
+    };
+    let pack = json!({
+        "schema_version": "0.7",
+        "game": game,
+        "server": server,
+        "coordinate_space": space,
+        "defaults": {"color_max_distance": 0.0},
+        "targets": [
+            color("page/shop", [255, 0, 0]),
+            color("page/reward", [0, 0, 255]),
+            color("page/done", [255, 255, 255])
+        ]
+    });
+    let page = |id: &str| {
+        json!({"id": format!("{game}/{id}"), "required": [format!("page/{id}")],
+               "optional": [], "forbidden": []})
+    };
+    let pages = json!({
+        "schema_version": "0.3",
+        "pages": [page("shop"), page("reward"), page("done")]
+    });
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    let options = FileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for (name, value) in [
+        ("control.json".to_owned(), control),
+        (
+            "resources/manifest.json".to_owned(),
+            json!({"schema_version": "0.3", "entry_task_id": "task"}),
+        ),
+        ("resources/operations/task/task.json".to_owned(), task),
+        (
+            format!("resources/recognition/{game}.{server}.pack.json"),
+            pack,
+        ),
+        (
+            format!("resources/recognition/{game}.{server}.pages.json"),
+            pages,
+        ),
+    ] {
+        zip.start_file(name, options).expect("package entry");
+        zip.write_all(&serde_json::to_vec(&value).expect("package JSON"))
+            .expect("package content");
+    }
+    zip.finish().expect("finish package").into_inner()
+}
+
+// The device of the maximum package over its own frame (`shop`): `reward` after one and two inputs
+// (`open`, then `max`'s press), `done` after three.
+fn maximum_screens(_: usize, inputs: usize) -> Vec<(usize, [u8; 3])> {
+    match inputs {
+        0 => Vec::new(),
+        1 | 2 => vec![(0, [0, 0, 255])],
+        _ => vec![(0, [255, 255, 255])],
+    }
+}
+
+// Rulings 1 and 2, through the host: a direct run of the maximum package (`requested`) presses the
+// maximum once: Completed on `done` after three steps and three taps, no row of the phase `loop`.
+#[test]
+fn s4_h_a_direct_run_presses_the_maximum_once() {
+    let run = direct_run_of(
+        &|path: &Path| {
+            fs::write(path, maximum_package("neutral", "test")).expect("write the package");
+        },
+        Vec::new(),
+        ReadsTwenty::default(),
+        maximum_screens,
+    );
+
+    assert_eq!(
+        run.receipt.state(),
+        RuntimeReceiptState::Completed,
+        "{:?}",
+        run.receipt.outcome()
+    );
+    assert!(
+        matches!(
+            run.receipt.result(),
+            Some(RuntimeResult::ContainedTaskCompleted {
+                task_result: TaskOutcome::Success,
+                final_page: Some(page),
+                executed_steps: 3,
+                ..
+            }) if page == "neutral/done"
+        ),
+        "{:?}",
+        run.receipt.result()
+    );
+    assert_eq!(run.inputs, 3);
+    assert!(run.rows.is_empty(), "{:?}", run.rows);
+}
+
+// What a policy run of the maximum package left: the receipt's state where the scheduled run
+// returned one (a run that failed returns its failure), the codes of the ledger's failed terminals
+// in order, the device's inputs and captures during the run, and the ledger's effect intents.
+struct MaximumPolicyRun {
+    receipt_state: Option<RuntimeReceiptState>,
+    failed: Vec<String>,
+    inputs: usize,
+    captures: usize,
+    intents: usize,
+}
+
+// A policy run of the maximum package of the policy instance's game and server, as `policy_run`
+// runs the loop package: `policy_catalog(capped)`'s task, with `dispatch_parameters: true` where
+// `opted_in`, its dispatch admitted with the reason chain its evaluation recorded and run by the
+// host's own function for a scheduled contained task. What the dispatch carries is asserted as the
+// fixture's: the capped task `run_cap` 3; the opted-in task, which nothing bounds, `spend_bounded`
+// false and no `run_cap`; the plain task neither.
+fn maximum_policy_run(capped: bool, opted_in: bool) -> MaximumPolicyRun {
+    let root = TempDir::new().expect("tempdir");
+    let package = root.path().join("maximum-policy.zip");
+    fs::write(&package, maximum_package(POLICY_GAME, POLICY_SERVER)).expect("write the package");
+    let state = Arc::new(FakeState::default());
+    *state.pixel_script.lock().expect("pixel script") = Some(Arc::new(maximum_screens));
+    let clock = Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0));
+    let manifest = ProcedureManifest::new([ProcedureBinding::new(
+        POLICY_PROCEDURE,
+        "operation.observe",
+        vec!["after_observation".to_owned()],
+    )
+    .expect("procedure binding")
+    .with_package_path(package.to_string_lossy())])
+    .expect("procedure manifest");
+    let host = RuntimeHost::start(
+        config(&root)
+            .with_runtime_clock(clock.clone())
+            .with_procedure_manifest(manifest),
+        Arc::new(
+            FakeProvider::one(POLICY_INSTANCE_ALIAS, instance_id(), Arc::clone(&state))
+                .fixture_simulation(),
+        ),
+    )
+    .expect("runtime host");
+    let mut sources = policy_catalog(capped);
+    if opted_in {
+        let mut tasks: serde_json::Value =
+            serde_json::from_slice(&sources.tasks.bytes).expect("fixture tasks");
+        tasks["tasks"][0]["dispatch_parameters"] = json!(true);
+        sources.tasks.bytes = serde_json::to_vec_pretty(&tasks).expect("fixture task bytes");
+    }
+    host.activate_policy_catalog(&sources)
+        .expect("activate the catalog");
+    let mut facts = policy_facts();
+    facts.outcomes.clear();
+    let mut resources = policy_resources();
+    let time = EvaluationTime {
+        unix_ms: POLICY_NOW_UNIX_MS,
+        monotonic_ms: POLICY_NOW_UNIX_MS,
+    };
+    let trigger = if capped {
+        PolicyTrigger::Recovery
+    } else {
+        PolicyTrigger::FactsChanged
+    };
+    if capped {
+        resources.pools.clear();
+        host.capacity_sampler_for_test().expect("capacity owner")()
+            .expect("capacity sample before the list is read");
+        host.evaluate_policy_cycle_with_test_inputs(&facts, &resources, time, 7, trigger)
+            .expect("evaluate the policy before the list is read")
+            .evaluation
+            .expect("a full evaluation before the list is read");
+        host.publish_list_reading_for_test(listed_read())
+            .expect("the pool's list");
+        host.capacity_sampler_for_test().expect("capacity owner")()
+            .expect("capacity sample after the list is read");
+    }
+    let evaluation: PolicyEvaluation = host
+        .evaluate_policy_cycle_with_test_inputs(&facts, &resources, time, 7, trigger)
+        .expect("evaluate the policy")
+        .evaluation
+        .expect("a full evaluation");
+    let intent = evaluation
+        .dispatch_intents
+        .iter()
+        .find(|intent| intent.task_id == POLICY_TASK && intent.instance_id == POLICY_INSTANCE_ALIAS)
+        .unwrap_or_else(|| panic!("a dispatch of {POLICY_TASK}: {evaluation:#?}"))
+        .clone();
+    let chain = evaluation
+        .reason_chains
+        .iter()
+        .find(|chain| chain.id == intent.reason_chain_id)
+        .expect("the intent's reason chain")
+        .clone();
+    let told = chain
+        .reasons
+        .iter()
+        .find(|reason| reason.outcome.is(PolicyCode::PolicyDispatchParameters))
+        .map(|reason| &reason.outcome);
+    let told_value = |key: &str| told.and_then(|outcome| outcome.value(key)).cloned();
+    let expected = match (capped, opted_in) {
+        (true, _) => (Some(json!(3)), None),
+        (false, true) => (None, Some(json!(false))),
+        (false, false) => (None, None),
+    };
+    assert_eq!(
+        (told_value("run_cap"), told_value("spend_bounded")),
+        expected,
+        "what the dispatch is told: {chain:?}"
+    );
+    host.capacity_sampler_for_test().expect("capacity owner")()
+        .expect("capacity sample at the admission time");
+    record_policy_approval(&host, &intent);
+    let request = ContainedTaskRequest::new(package.to_string_lossy().into_owned())
+        .expect("contained task request");
+    let PolicyDispatchAdmission::Granted { context } = host
+        .admit_scheduled_policy_dispatch(&intent, &chain, &policy_context(&host, &intent), &request)
+        .expect("policy admission")
+    else {
+        panic!("expected one policy run context")
+    };
+    let captures_before = state.capture_count.load(Ordering::Acquire);
+    let result = host.run_scheduled_contained_task(&context, &request);
+    let inputs = state.input_count.load(Ordering::Acquire);
+    let captures = state.capture_count.load(Ordering::Acquire) - captures_before;
+    let receipt_state = match result {
+        Ok(receipt) => {
+            let receipt_state = receipt.state();
+            host.complete_scheduled_policy_run(&context, &receipt)
+                .expect("the run settles");
+            Some(receipt_state)
+        }
+        Err(error) => {
+            assert!(!error.is_fatal(), "{error:?}");
+            None
+        }
+    };
+    let mut events = super::instance_workers::all_events(&host);
+    events.sort_by_key(PersistedEvent::sequence);
+    let failed = events
+        .iter()
+        .filter(|event| event.event_type() == EventType::TaskFailed)
+        .filter_map(|event| match event.payload() {
+            EventPayload::Task(TaskPayload::Semantic(payload)) => match payload.fact() {
+                TaskSemanticFact::TerminalCommitted {
+                    outcome: Some(outcome),
+                    ..
+                } => Some(outcome.code().as_str().to_owned()),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    let intents = events
+        .iter()
+        .filter(|event| event.event_type() == EventType::TaskEffectIntent)
+        .count();
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close the runtime host");
+    MaximumPolicyRun {
+        receipt_state,
+        failed,
+        inputs,
+        captures,
+        intents,
+    }
+}
+
+// Rulings 2 and 3, through the host's own path of a scheduled contained task: a dispatch of a task
+// that opts in to its dispatch's values and that nothing bounds is told `spend_bounded` false
+// (`unbounded`), and its run presses the maximum: Completed, three taps, three effect intents, no
+// failed terminal. A dispatch told neither (a task that does not opt in) and one told `run_cap` 3
+// are each refused once the run's start is recorded: the run's failed terminal is
+// `contained_task_spend_unbounded_refused`, and nothing touched the device: no capture, no tap, no
+// effect intent on the ledger.
+#[test]
+fn s4_h_a_scheduled_run_presses_the_maximum_only_where_it_is_told_nothing_bounds_it() {
+    let pressed = maximum_policy_run(false, true);
+    assert_eq!(pressed.receipt_state, Some(RuntimeReceiptState::Completed));
+    assert_eq!(pressed.inputs, 3);
+    assert_eq!(pressed.intents, 3);
+    assert!(pressed.failed.is_empty(), "{:?}", pressed.failed);
+
+    for (case, capped) in [("told neither", false), ("told run_cap 3", true)] {
+        let refused = maximum_policy_run(capped, false);
+        assert_eq!(refused.receipt_state, None, "{case}");
+        assert_eq!(
+            refused.failed.last().map(String::as_str),
+            Some(SPEND_REFUSED),
+            "{case}: {:?}",
+            refused.failed
+        );
+        assert_eq!(refused.captures, 0, "{case}");
+        assert_eq!(refused.inputs, 0, "{case}");
+        assert_eq!(refused.intents, 0, "{case}");
+    }
+}

@@ -149,8 +149,8 @@ use actingcommand_execution_kernel::{
 };
 use actingcommand_policy::{
     CATALOG_BUSINESS_SUBSYSTEM, CompiledCatalog, StandardPackUndeclaredOutcome,
-    standard_pack_fact_probes, standard_pack_undeclared_outcomes,
-    standard_pack_unread_held_predicate,
+    standard_pack_fact_probes, standard_pack_maximum_not_opted_in,
+    standard_pack_undeclared_outcomes, standard_pack_unread_held_predicate,
 };
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
@@ -530,6 +530,16 @@ pub(crate) fn check_standard_pack_root_with_catalog(
         {
             return Err(rule_outcome_undeclared(&game, &schedule_path, first));
         }
+        // Workflow #506 S4 (register §1.572): a rule, held or not, whose package presses a
+        // dialog's maximum and that does not opt in to its dispatch's values never runs under the
+        // scheduler; one warning per rule, the package may be meant for direct runs.
+        warnings.extend(maximum_rules_not_opted_in(
+            &game,
+            &checked,
+            schedule,
+            &schedule_path,
+            &|directory: &str| root.join(directory),
+        )?);
     }
     // Workflow #463 V1 (register §1.378): the root check of the variables the packages declare,
     // before the goal declaration that places them. Each problem is one
@@ -1331,6 +1341,53 @@ pub(crate) fn undeclared_rule_outcomes(
         .map(|read| Some(read.outcome_keys.into_iter().collect()))
         .map_err(|error| LabError::package_invalid(format!("{}: {error}", package.display())))
     })
+}
+
+/// Workflow #506 S4 (register §1.572; contracts/standard-pack-schedule.md, "A maximum press and
+/// the opt-in"): one `standard_pack_rule_maximum_not_opted_in` warning per rule of `schedule` (the
+/// bytes of `schedule.json` at `path`, already composed by `report_schedule`), held or not, in
+/// file order, that does not opt in to the schedule values of its dispatch while its package
+/// presses a dialog's maximum, by the policy crate's one comparison
+/// (`standard_pack_maximum_not_opted_in`), each package's step read by the Runtime's metadata
+/// reader (`read_remedy_declarations`, its `maximum_press`, which the remedy report has already
+/// read for every package of the registry), once, and only for a rule that does not opt in:
+/// `game`, `path`, `json_pointer` the rule, `task_id`, `package_id` and `pack_operation_id` the
+/// step. A warning: nothing is refused.
+pub(crate) fn maximum_rules_not_opted_in(
+    game: &str,
+    root: &StandardPackRoot,
+    schedule: &[u8],
+    path: &Path,
+    pack_directory: &dyn Fn(&str) -> PathBuf,
+) -> LabResult<Vec<Outcome>> {
+    let schedule =
+        parse_standard_pack_schedule(schedule).map_err(|issue| root_invalid(game, path, &issue))?;
+    let found = standard_pack_maximum_not_opted_in(&schedule, |package_id| {
+        // A rule of a package the registry does not list is the composer's to refuse.
+        let Some(entry) = root.registry.get(package_id) else {
+            return Ok(None);
+        };
+        let package = pack_directory(&entry.directory);
+        PreparedContainedTask::read_remedy_declarations(
+            CHECK_LABEL,
+            &package,
+            Instant::now() + PACK_DEADLINE,
+        )
+        .map(|read| read.maximum_press)
+        .map_err(|error| LabError::package_invalid(format!("{}: {error}", package.display())))
+    })?;
+    Ok(found
+        .iter()
+        .map(|rule| {
+            Outcome::new(SharedCode::StandardPackRuleMaximumNotOptedIn)
+                .game(game)
+                .path(path)
+                .json_pointer(rule.file_pointer())
+                .task_id(rule.task_id.as_str())
+                .package_id(rule.package_id.as_str())
+                .pack_operation_id(rule.pack_operation_id.as_str())
+        })
+        .collect())
 }
 
 /// #503 SPC-1: `standard_pack_rule_outcome_undeclared` of `undeclared`, a member of the

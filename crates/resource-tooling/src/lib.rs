@@ -211,6 +211,11 @@ mod gate_463_s2b1;
 #[cfg(test)]
 mod gate_503_spc1;
 
+// Workflow #506 S4 (register §1.572): standard-pack check warns of a rule, held or not, whose
+// package presses a dialog's maximum and that does not opt in to its dispatch's values.
+#[cfg(test)]
+mod gate_506_s4;
+
 mod maa_task_graph;
 // Workflow #444 NOTICES-3: a notices directory on disk, held to the contract crate's rules.
 mod notices_directory;

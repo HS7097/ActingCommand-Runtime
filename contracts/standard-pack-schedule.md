@@ -388,6 +388,37 @@ a rule is a defect told before it is placed, not at every dispatch.
   not: a warning beside the problems it records today. The generation is activated as without
   it; every dispatch of the rule stays refused.
 
+### A maximum press and the opt-in
+
+Workflow #506 S4 (register §1.572, since 0.12.108). A press step that presses a dialog's maximum
+(`"presses": {"maximum": true}`, [linear-steps.md](linear-steps.md), "The maximum") is pressed in a
+dispatch's run only where the evaluation told it `spend_bounded` false and no `run_cap`; every other
+dispatch's run is refused before it touches the device (`contained_task_spend_unbounded_refused`).
+Whether a dispatch is bounded is the evaluation's to say, but one case is certain from the files: a
+rule that does not opt in to the schedule values of its dispatch is never told `spend_bounded`
+([scheduling/v2/README.md](scheduling/v2/README.md), `dispatch_parameters`), so a rule whose
+package presses the maximum and that does not opt in can never run under the scheduler.
+
+- **The comparison** is one function of the policy crate (`standard_pack_maximum_not_opted_in`):
+  every rule of the file, **held or not**, in file order, whose `dispatch_parameters` is not `true`
+  (the one test the evaluation makes of the member the composer copies into the rule's task),
+  against its package's entry task: the first operation whose `presses` is `{"maximum": true}`
+  (the Runtime's metadata reader, `read_remedy_declarations`, its `maximum_press`; a package whose
+  declaration cannot be read is not judged here). A rule that opts in is not judged, and its
+  package is not read for it.
+- **`actinglab standard-pack check`** lists one `standard_pack_rule_maximum_not_opted_in` per such
+  rule among its warnings, after the comparison of the outcome keys above, with `game`, `path` the
+  file, `json_pointer` the rule (`/rules/<i>`), `task_id` the rule, `package_id` its package and
+  `pack_operation_id` the step. A warning, not a refusal: the root is checked, its answer otherwise
+  unchanged; the package may be meant for direct runs, which press the maximum.
+- **The Runtime's scheduler workbench**, when it composes a game, records the same warning once per
+  rule (its `path` the game root's file), while the rule stays so, and again only after a
+  composition in which it does not, beside the outcome keys' records. The generation is activated
+  as without it.
+- A rule whose task opts in may still be refused at a dispatch, where something of the evaluation
+  bounds what it may spend (`spend_bounded` true or `run_cap` carried); the files do not settle
+  that, so nothing warns of it.
+
 ### A run's consumption read from a fact
 
 SCHED-C1f (register §1.303; SCHED-C1f1, since 0.12.54; the coordinator's work order of 11-11 and the
