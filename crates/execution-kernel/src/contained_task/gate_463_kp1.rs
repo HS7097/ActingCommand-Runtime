@@ -690,8 +690,9 @@ fn kp1_a_package_with_a_key_step_needs_revision_17_and_one_without_keeps_its_rev
     // (register §1.544) 31, a layout's own budget of OCR and NN evaluations, Workflow #455 RR4a
     // (register §1.546) 32, a root's `goal-tables.json` that writes the names a person reads,
     // Workflow #506 S1 (register §1.564) 33, a linear task's loop, Workflow #506 S2 (register
-    // §1.570) 34, the readings of a loop's round, and Workflow #506 S4 (register §1.572) 36, a
-    // press of a dialog's maximum (35 is another slice's).
+    // §1.570) 34, the readings of a loop's round, Workflow #506 S5 (register §1.571) 35, what
+    // stands for a reading's number, and Workflow #506 S4 (register §1.572) 36, a press of a
+    // dialog's maximum.
     assert_eq!(own, [3, KEY_REVISION + 19]);
     assert!(package_edge_holds(own, with_key));
     assert!(!package_edge_holds(earlier, with_key));

@@ -2237,8 +2237,10 @@ impl HostShared {
         // Workflow #336 L6 (§12.7): a paused pair is judged against the startup configuration;
         // PKG-S3: a due paused pair's packages are measured (at most once per interval).
         let suspension_lift = self.suspension_lift_view(&procedure_manifest)?;
-        // Workflow #384 D2-S4: the fact refresh pace in effect as this cycle starts.
+        // Workflow #384 D2-S4: the fact refresh pace in effect as this cycle starts. #503 PLACE-R
+        // (register §1.569): with the recognition maintenance packages' marks as last read.
         let fact_refresh_settings = self.fact_refresh_settings()?;
+        let refresh_bindings = self.fact_refresh_bindings(HostLocation::EvaluatePolicyCycle)?;
         // Workflow #411 B15 R4: the remedy keys in effect as this cycle starts.
         let remedy_aliases = facts
             .instances
@@ -2338,7 +2340,7 @@ impl HostShared {
                     pack_admission: &self.pack_admission,
                     fact_refresh: FactRefreshContext {
                         settings: fact_refresh_settings,
-                        bindings: &self.fact_refresh_bindings,
+                        bindings: &refresh_bindings,
                         instance_facts_loaded_at_unix_ms: self.instance_facts_loaded_at_unix_ms,
                         idle_closed: &idle_closed,
                         left_out: &left_out,

@@ -4438,7 +4438,7 @@
       },
       "review": "pending",
       "status": "active",
-      "since": "0.12.107",
+      "since": "0.12.108",
       "description": "Workflow #506 S2: the result: a round of a linear_steps task's loop that declares reads judged the marks reads names on a frame; the operation: the select that opens the round (pack_operation_id, the loop's first) judging them on the frame its layout is projected on, before it decides. count is the round's number (the first round is 1), page_id the page that frame showed, observed_at_unix_ms its capture time, and round_readings one record per key a mark of reads publishes: the mark, the key, and the value the selects of the round are given with its confidence, or why the key is unknown that round. Written as a recognition error row of the task diagnostic, phase loop, without a target, on that frame, before the round's first input, so it stands whether the round then selects, ends the loop or fails the run; a judgement on a later frame of the same attempt (a fresh observation) writes a row of its own. No ledger record; the readings are not stored or published, the marks' own readings are published at the run's end as before.",
       "common_causes": "A loop with reads ran a round: one row per round, more where the select observed again.",
       "handling": "Nothing is needed. To see what a purchase of the loop was decided by, read this row of its round; a reading that differs from the screen in the row's frame means the mark's target reads the region wrongly, which is the package's to fix."

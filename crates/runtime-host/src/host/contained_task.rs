@@ -5149,6 +5149,23 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
         recorded
     }
 
+    /// Workflow #506 S5: a joined reading's check (a target of its mark's `when_seen`),
+    /// recorded against the frame it was judged on.
+    fn record_reading_check(
+        &mut self,
+        captured_at: SystemTime,
+        target_id: &str,
+        result: &actingcommand_recognition_pack::RecognitionPackResult<
+            actingcommand_recognition_pack::TargetEvaluation,
+        >,
+    ) -> Result<(), Self::Error> {
+        let frame_id = self.joined_reading_frame(captured_at)?;
+        self.diagnostic_frame = Some(frame_id);
+        let recorded = self.diagnostic_reading_check(target_id, result);
+        self.diagnostic_frame = None;
+        recorded
+    }
+
     /// Workflow #384 D2-S3: a joined adjustment amount's evaluation, recorded against the frame
     /// its operation was confirmed on.
     fn record_adjustment_evaluation(

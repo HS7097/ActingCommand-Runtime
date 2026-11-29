@@ -322,6 +322,10 @@ mod gate_503_noise_a;
 // #503 SPC-1 (0.12.106; register §1.567): the scheduler workbench records a rule whose outcome a
 // member names by a key its package does not declare once per rule, and activates as without it.
 mod gate_503_spc1;
+// #503 PLACE-R (0.12.107; register §1.569): a placement that changes a package and not the
+// catalogue is read at the workbench's next check: the remedy table and the recognition
+// maintenance packages' marks are read again.
+mod gate_503_placer;
 
 // #503 PACE (0.12.100; register §1.545): a pair whose scheduled runs keep failing waits a growing
 // interval between its dispatches from its second failure in a row on, and is set aside for its
@@ -951,6 +955,9 @@ mod gate_503_factr;
 // #506 S1 (0.12.106; register §1.564): a linear package's loop buys round after round through the
 // host, each round confirmed and read, and its end is a row of the run's diagnostic.
 mod gate_506_loop;
+// #506 S5 fix round 1 (0.12.108; register §1.571): a run writes a reading mark's check as a
+// target row of the post-admission phase and publishes the number the check stands for.
+mod gate_506_s5;
 mod home_entry;
 mod input;
 mod input_failure;

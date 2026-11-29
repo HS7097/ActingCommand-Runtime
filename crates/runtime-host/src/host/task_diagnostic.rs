@@ -852,6 +852,63 @@ impl RuntimeContainedTask<'_> {
         ppocr_diagnostic::finish_task_ppocr_record(recorded, reports, primary)
     }
 
+    /// Workflow #506 S5 (`contracts/resource-readings.md`, "A check that stands for the number"):
+    /// one evaluation of a check of a reading mark's `when_seen` on the frame handed to
+    /// recognition, written as a target row of the post-admission phase (the check's id, its
+    /// verdict and its evidence), or, when its evaluation failed (the check could not be judged and
+    /// counted as not seen), as a recognition error row of that phase, with the PP-OCR reports it
+    /// made, as a guard's evaluation is written.
+    pub(super) fn diagnostic_reading_check(
+        &mut self,
+        target: &str,
+        result: &RecognitionPackResult<TargetEvaluation>,
+    ) -> Result<(), RequestFailure> {
+        let reports = match result {
+            Ok(value) => value.ppocr_diagnostics().to_vec(),
+            Err(error) => error.ppocr_diagnostics().clone(),
+        };
+        let primary = result.as_ref().err().map(|error| {
+            ppocr_diagnostic::attach_ppocr_source(
+                ppocr_diagnostic::task_ppocr_failure(
+                    actingcommand_execution_kernel::target_evaluation_failure_code(
+                        error,
+                        SharedCode::ContainedTaskPostAdmissionOcrFailed.code(),
+                    ),
+                    error.to_string(),
+                    &reports,
+                ),
+                crate::error::PpocrFailureSource::Recognition(Box::new(error.clone())),
+            )
+        });
+        self.archive_task_ppocr_diagnostics(
+            &reports,
+            "post_admission",
+            Some(target),
+            primary.clone(),
+        )?;
+        let recorded = match result {
+            Ok(value) => self.diagnostic_target(
+                None,
+                value,
+                TaskDiagnosticTargetSource::Guard {
+                    phase: "post_admission".to_owned(),
+                },
+                None,
+            ),
+            Err(error) => self
+                .diagnostic(
+                    None,
+                    Payload::Error(Box::new(TaskDiagnosticErrorData::Recognition {
+                        phase: "post_admission".to_owned(),
+                        target_id: Some(target.to_owned()),
+                        error: recognition_error(error),
+                    })),
+                )
+                .map(|_| ()),
+        };
+        ppocr_diagnostic::finish_task_ppocr_record(recorded, &reports, primary)
+    }
+
     /// Workflow #384 D2-S2 (model §3.5): a reading mark that gave no reading on the frame
     /// `frame_id` handed to recognition, written as a recognition error row of the
     /// post-admission phase whose outcome is the warning

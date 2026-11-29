@@ -104,7 +104,7 @@ one operation is at fault; an existing check keeps its existing code.
 | the select-step rules of "Select steps" below (Workflow #463 K1) | `select_optional`, `select_retry`, `expect_identity`, `any_requires_application`, `select_on_empty_target`, `select_on_empty_terminal` |
 | the key-step rules of "Key steps" below (Workflow #463 KP-1, since 0.12.69) | `key_unknown`, `key_retry`, `any_requires_application` |
 | the list-reading rules of "List reading steps" below (Workflow #428 S168-LK, since 0.12.78) | `read_list_before_optional`, `read_list_last`, `any_requires_application`, `when` |
-| the loop rules of "A bounded loop" below (Workflow #506 S1, since 0.12.106): once every operation and the runs of optional steps are admitted, before the rules that read the whole plan (the loading pages' second check, the scheduling outcome's and the endings'); then (fix round 1) `loop_continue` where the task's targets are checked, and `loop_select_fact` among the select steps' rules; (Workflow #506 S2, since 0.12.107) the rules of `reads` after `loop_first_retry` | `loop_bounds`, `loop_page`, `loop_last`, `loop_rounds`, `loop_round_ms`, `loop_condition`, `loop_member`, `loop_optional`, `loop_select_on_empty`, `loop_first_retry`, `loop_reads_first`, `loop_reads_duplicate`, `loop_reads_mark`, `loop_reads_agreement`, `loop_continue`, `loop_select_fact` |
+| the loop rules of "A bounded loop" below (Workflow #506 S1, since 0.12.106): once every operation and the runs of optional steps are admitted, before the rules that read the whole plan (the loading pages' second check, the scheduling outcome's and the endings'); then (fix round 1) `loop_continue` where the task's targets are checked, and `loop_select_fact` among the select steps' rules; (Workflow #506 S2, since 0.12.108) the rules of `reads` after `loop_first_retry` | `loop_bounds`, `loop_page`, `loop_last`, `loop_rounds`, `loop_round_ms`, `loop_condition`, `loop_member`, `loop_optional`, `loop_select_on_empty`, `loop_first_retry`, `loop_reads_first`, `loop_reads_duplicate`, `loop_reads_mark`, `loop_reads_agreement`, `loop_continue`, `loop_select_fact` |
 | (Workflow #506 S4, since 0.12.108) a press of the maximum is written `{"maximum": true}`, where the step's operation is admitted ("The maximum" below; the declaration gate refuses `false` first) | `presses_maximum` |
 
 Every operation still passes the existing operation checks (guard or trusted coordinate, click
@@ -942,7 +942,7 @@ only, `UnconsumedField` before it; the gate reads no mode, and `loop: null` is n
 
 | Rule | Pointer | Reason |
 |---|---|---|
-| `loop` is an object of `first`, `last`, `rounds`, `round_ms` and at most `continue` and (Workflow #506 S2, since 0.12.107) `reads`; any other member is refused | `/loop/<member>` | `UnknownField`; a missing one `MissingField`; no object `InvalidType` |
+| `loop` is an object of `first`, `last`, `rounds`, `round_ms` and at most `continue` and (Workflow #506 S2, since 0.12.108) `reads`; any other member is refused | `/loop/<member>` | `UnknownField`; a missing one `MissingField`; no object `InvalidType` |
 | `first` and `last` are strings | `/loop/first`, `/loop/last` | `InvalidType` |
 | `rounds` is an object holding `at_most` alone, a whole number from 1 to 1000 | `/loop/rounds/at_most`, the other member | `InvalidValue`; no unsigned integer `InvalidType`; `MissingField`, `UnknownField` |
 | `round_ms` is a whole number from 1 | `/loop/round_ms` | `InvalidValue`; no unsigned integer `InvalidType` |
@@ -1060,7 +1060,7 @@ no mark of `reads` publishes; the dispatch's own values (`session.dispatch.`, it
 and its variables) are the same for the whole run, and no write of the run reaches them. What the
 screen showed for the round before says nothing of what is left now.
 
-Workflow #506 S2 (since 0.12.107, [v012-register.md](v012-register.md) §1.570; the coordinator's
+Workflow #506 S2 (since 0.12.108, [v012-register.md](v012-register.md) §1.570; the coordinator's
 rulings 1 to 7 in the work order of board #506): a loop whose `first` is a select step may name the
 numbers a round reads for itself, `reads`, the ids of 1 to 16 reading marks of the task
 ([resource-readings.md](resource-readings.md)) whose page is the loop page:
@@ -1215,7 +1215,12 @@ interval, a wait before the frame `first` judges on: `last`'s `post_delay_ms` (o
 `min_ms`), after which the arrival on the loop page is taken, and where the installation sets one
 the step gap (ACT-2), after which `first` takes a fresh frame and judges on it; a mark that asks
 several frames to agree cannot be named in `reads` (`loop_reads_agreement`), so agreement is no way
-to hold it off here.
+to hold it off here. And one from the release's other slice (Workflow #506 S5, register §1.571): a
+round judges a mark of `reads` by its text, with the words its dictionary declares; a check the
+mark declares to stand for its number (`when_seen`) is judged only by the reading the run's end
+gives, not in a round. A mark whose number a check can hide is therefore unknown in a round where
+the check would have given it, and the run fails before that round's input, never buying; such a
+mark is not to be named in `reads` until the two are joined.
 
 A task without a loop is admitted, run and recorded byte for byte as before; so is a loop without
 `reads`, but that `loop_select_fact` now holds every select step of its body, not `first` alone, to
@@ -2123,7 +2128,7 @@ the `package` row 33). That 33 is written by the resource repository's packaging
 `linear_steps` pack as 33, [resource-verify.md](resource-verify.md), "The `package` revision"), and
 checked by nothing when a bundle is placed or a package is admitted, so an earlier installer places
 such a bundle that declares less, and an earlier Runtime refuses its package at every run.
-A build before Workflow #506 S2 (below 0.12.107) refuses a loop's `reads` before `PackageAdmitted`:
+A build before Workflow #506 S2 (below 0.12.108) refuses a loop's `reads` before `PackageAdmitted`:
 0.12.106's declaration gate does not know the member (`resource_declaration_invalid`,
 `UnknownField` at `/loop/reads`), whatever it holds, at every run, loudly, and every build before it
 refuses `/loop` itself. A bundle whose packs declare one declares `package` [34, 34], which the

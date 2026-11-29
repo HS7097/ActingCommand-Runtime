@@ -449,6 +449,15 @@ actingcommand_contract::outcome_codes! {
         /// `line_at_least`, `pool_reading`, `consumption`, `line_shortfall`, `pressing_milli`).
         SpendLinePressed => "spend_line_pressed": info / none,
         // ---- #455 SL3: end ----
+        // ---- #503 PLACE-R fix round 1 (register §1.569; `contracts/remedies.md` sections 3.3
+        // and 7.1): begin ----
+        /// Warning. A provider's dispatch by its own rule is withheld at position 8a: a value
+        /// stored for one of its parameters (the target record's or a configuration row) names
+        /// no option its package declares for it, so its run would read the declared default
+        /// instead. No wake of its own; it ends at the first evaluation where the value resolves
+        /// (keys `task_id`, `remedy_source`, `capability`, `parameter_name`).
+        PolicyRemedyParameterInvalid => "policy_remedy_parameter_invalid": warning / none,
+        // ---- #503 PLACE-R fix round 1: end ----
     }
 }
 

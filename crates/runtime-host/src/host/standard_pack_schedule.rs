@@ -74,6 +74,13 @@
 //!   it, once per sha256 of a refused file and once until an unreadable one reads again; the root
 //!   runs and every other entry of `goals.json` applies as before. Nothing reads the tables in an
 //!   evaluation yet.
+//! - **What the Runtime keeps beside the workbench** (#503 PLACE-R, register §1.569). The check
+//!   that finds the files of a game in use's packages changed (the comparison that frees the entry
+//!   pairs) also has the rest of what the Runtime keeps in memory of those files read again,
+//!   whether or not a catalogue is activated: the remedy table at the next evaluation, the
+//!   recognition maintenance packages' marks at once (`reread_package_files`). Fix round 1
+//!   (ruling 3): every other check reads again the marks of a binding that could not be read,
+//!   until they read.
 
 use super::standard_pack::{RootFailure, read_root_file};
 use super::*;
@@ -1445,6 +1452,7 @@ impl HostShared {
         // game root is broken or a composition refused too; a game whose root failed at this
         // check keeps its last marks. Before the check's early return: the recognition files are
         // none of the composition's marks.
+        let mut bindings_read = false;
         if let Some(root) = &root {
             let now = marks
                 .iter()
@@ -1465,7 +1473,18 @@ impl HostShared {
                 // #503 PACE (register §1.545, ruling 5): every pair whose scheduled runs keep
                 // failing is freed the same way.
                 self.clear_failure_pairs()?;
+                // #503 PLACE-R (register §1.569, rulings 1 and 2): and what the Runtime keeps in
+                // memory of the packages' files beside this workbench is read again.
+                self.reread_package_files()?;
+                bindings_read = true;
             }
+        }
+        // #503 PLACE-R fix round 1 (register §1.569, ruling 3): at every other check, a
+        // recognition maintenance package whose marks could not be read is read again until they
+        // read, so a package half written while it was placed does not stay unbound until the next
+        // change or start. A read that fails again records nothing.
+        if !bindings_read {
+            self.reread_fact_refresh_bindings(false)?;
         }
         // G-R2s round 2: while a game is noted uncomposed, the check reads and composes again
         // even when nothing changed, so a root that reads again ends it.
@@ -1941,6 +1960,57 @@ impl HostShared {
         // now; the goals of a game noted uncomposed are in effect again.
         state.uncomposed.clear();
         Ok(())
+    }
+
+    /// #503 PLACE-R (register §1.569, rulings 1 and 2): after a check that found the files of a
+    /// game in use's packages changed ([`PairMarks::changed_since`], the one comparison; the check
+    /// that frees the entry pairs), whether or not it activates a catalogue, what the Runtime keeps
+    /// in memory of those files beside this workbench's own reads is what the files say: the remedy
+    /// table (each remedy, each provider's capabilities and parameters with their options and
+    /// default, the store update tasks, each task's package) is built again by the next evaluation,
+    /// and no reader takes the old one for the table in force meanwhile; the recognition
+    /// maintenance packages' marks are read again now ([`Self::reread_fact_refresh_bindings`]).
+    /// The runs in flight keep what they were admitted with.
+    fn reread_package_files(&self) -> RuntimeHostResult<()> {
+        lock(self.policy()?, HostLocation::StandardPackRead)?.note_package_files_changed();
+        self.reread_fact_refresh_bindings(true)
+    }
+
+    /// #503 PLACE-R (register §1.569): the marks of the recognition maintenance packages the start
+    /// kept, read again as the start reads them (`crate::fact_refresh::read_bindings`), each binding
+    /// at its own location: every binding when `every` (the files of a game in use's packages
+    /// changed), else (fix round 1, ruling 3) only those whose marks could not be read, until they
+    /// read; the others keep the marks they hold. Nothing is recorded: a package whose marks cannot
+    /// be read binds no key, and every candidate that needs it says so (`fact_refresh_unbound`,
+    /// `package_unreadable`), as after the first failed read. Only the marks are read: the start's
+    /// judgement of a binding whose marks write a key the configuration's facts also declare, and
+    /// its row of `config.subsystems`, are not applied here (register §1.569, known limits). The
+    /// files are read under the workbench's state lock, which the check holds, as the check's own
+    /// reads of the game roots are; the bindings' own lock is taken only to take and put the map.
+    fn reread_fact_refresh_bindings(&self, every: bool) -> RuntimeHostResult<()> {
+        let held = self.fact_refresh_bindings(HostLocation::StandardPackRead)?;
+        let locations = held
+            .iter()
+            .filter(|(_, binding)| every || binding.marks.is_none())
+            .map(|(alias, binding)| (alias.clone(), binding.path.clone()))
+            .collect::<BTreeMap<_, _>>();
+        if locations.is_empty() {
+            return Ok(());
+        }
+        let mut bindings = held.as_ref().clone();
+        bindings.extend(crate::fact_refresh::read_bindings(&locations));
+        *lock(&self.fact_refresh_bindings, HostLocation::StandardPackRead)? = Arc::new(bindings);
+        Ok(())
+    }
+
+    /// Workflow #384 D2-S4: the recognition maintenance packages the start kept, by instance alias,
+    /// with their marks as last read; #503 PLACE-R (register §1.569): read again by
+    /// [`Self::reread_fact_refresh_bindings`]. One leaf lock, held only to take the shared map.
+    pub(super) fn fact_refresh_bindings(
+        &self,
+        operation: impl Into<Location>,
+    ) -> RuntimeHostResult<Arc<crate::fact_refresh::FactRefreshBindings>> {
+        Ok(Arc::clone(&*lock(&self.fact_refresh_bindings, operation)?))
     }
 
     /// Workflow #455 G-R2s round 2 (register §1.369): the games in use whose root the

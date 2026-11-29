@@ -2948,6 +2948,30 @@
       "description": "Scheduling decision reason (#455 SL3, register section 1.559; contracts/scheduling/README.md \"A pool whose spending a line governs\"): a judged candidate consumes a pool whose spending a line governs (the pool writes spend_line), a line is in effect on its instance (line_at_least, the stored goal's at_least on the pool), and its run would leave the pool below it: the pool's reading pool_reading less the run's net consumption in whole units consumption (its consumption less its production of the pool, a run's) leaves line_shortfall below the line. Its net benefit was charged pressing_milli for the units it takes from below the line, min(consumption, line_shortfall), each at the pool's spend_line price of scale units times min(1, line_shortfall / scale): the farther below, the dearer each unit. It runs if what is left is positive: the codes that decide are the ones of before (policy_benefit_nonpositive, benefit_within_tolerance, pool_line_held, capped_spend, or a dispatch). One reason for each such pool, in the order its consumption is declared, after benefit_fixed_value and before the decision's other reasons. A dispatch told turns by another term (a reserve, a valued pool's lines) is told at most the turns that keep the pool at or above the line, or the one turn judged (run_cap on policy_dispatch_parameters; the line adds no spend allowance of its own, and a consumption of the pool declared by expectation takes run_cap away); one told none runs once, and the pool's reading counts its consumption.",
       "common_causes": "The pool is below, or near, the line a person set on it, and the task spends it.",
       "handling": "None. To stop the pressing, raise the pool's amount, lower the line or clear it on the goal page; the price and its slope are the pool's spend_line in the resource root's schedule.json (price_milli, scale)."
+    },
+    "policy_remedy_parameter_invalid": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "policy",
+      "layer": "policy",
+      "uncertain": false,
+      "values": {
+        "task_id": "required",
+        "remedy_source": "required",
+        "capability": "required",
+        "parameter_name": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.107",
+      "description": "Scheduling decision reason (#503 PLACE-R fix round 1, register section 1.569; contracts/remedies.md sections 3.3 and 7.1): the policy evaluation did not dispatch task_id, a task whose package provides capability, by its own rule on the instance whose decision carries this reason, because a value stored for the capability's parameter parameter_name names no option the package declares for it (remedy_source target: the instance's session.remedy.choices; configuration: a row of scheduling.remedy.choices; the option is no longer declared, or the capability no longer declares the parameter), so its run would read the package's declared default instead of the stored value. The task is deferred at position 8a with no wake of its own, unless a remedy round already holds it; the stored value is not rewritten and nothing is recorded: the reason stands on the instance's not-running row (ac_overview, ac_schedule) for as long as the value does not resolve, and ends by itself at the first evaluation where it does (chosen again, cleared, or the option declared again). The same value also makes the provider not requestable by a round (policy_remedy_unchosen, parameter_invalid). Never the recovery ladder.",
+      "common_causes": "A placement changed the provider's package: the option a person or the configuration chose for the parameter is no longer declared.",
+      "handling": "Choose one of the options the goal page lists for the parameter (actingctl remedy set, ac_remedy_set) or clear the value so the package default is read on purpose; for a configuration row, change scheduling.remedy.choices."
     }
   }
 }

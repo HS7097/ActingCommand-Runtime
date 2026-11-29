@@ -47,7 +47,8 @@ fn own_package_range() -> [u64; 2] {
 /// Workflow #503 LIST-B, register §1.536, to 29, Workflow #503 LIST-C, register §1.541, to 30,
 /// Workflow #503 LIST-D, register §1.544, to 31, Workflow #455 RR4a, register §1.546, to 32,
 /// Workflow #506 S1, register §1.564, to 33, Workflow #506 S2, register §1.570, to 34, and
-/// Workflow #506 S4, register §1.572, to 36) and places both; an installer of [3, 23] refuses the
+/// Workflow #506 S5, register §1.571, to 35, and Workflow #506 S4, register §1.572, to 36) and
+/// places both; an installer of [3, 23] refuses the
 /// zip of 24 at its edge and places the zip of 16.
 #[test]
 fn cv1_a_zip_with_a_version_2_catalog_needs_package_24_and_one_with_version_1_keeps_16() {

@@ -124,7 +124,8 @@ pub(in crate::contained_task) struct TaskLoop {
     condition: Option<TaskWhen>,
     /// Workflow #506 S2: the ids of the reading marks a round reads for the selects of its body;
     /// none without `reads`. Fix round 1 (ruling 1): `reads: null` is none, as the declaration
-    /// gate, the contract and the revision table read it ([`Self::reads`]).
+    /// gate and the contract read it ([`Self::reads`]); the revision table counts the member's
+    /// name whatever it holds.
     #[serde(default)]
     reads: Option<Vec<String>>,
 }

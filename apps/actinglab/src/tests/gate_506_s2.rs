@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Workflow #506 S2 (0.12.107; register §1.570; contracts/component-interfaces.md, the `package`
+// Workflow #506 S2 (0.12.108; register §1.570; contracts/component-interfaces.md, the `package`
 // row 34; contracts/resource-verify.md, "The `package` revision"; contracts/linear-steps.md, "What
 // a round reads"): a loop's `reads` in a `linear_steps` pack is refused by a Runtime of 0.12.106 at
 // its declaration gate (`UnknownField` at `/loop/reads`), so such a pack takes the `package`
