@@ -110,10 +110,14 @@ remedies, carries its schedule values on `policy_dispatch_parameters`
 as the read-only facts `session.dispatch.schedule.<key>`
 (`../../remedies.md`, section 4). #506 S3 (since 0.12.106; register §1.565):
 always also `spend_bounded`, a boolean, false only when nothing of the
-evaluation bounds what the dispatch may spend (no reserve, no valued pool it
-consumes, no line in effect on a pool it consumes on net, no goal on a pool it
-produces, a goal record that can be read), read as
-`session.dispatch.schedule.spend_bounded`. With `false` the task carries none,
+evaluation bounds what the dispatch may spend: the task reserves nothing; no
+task of the catalog reserves a pool it consumes; no pool it consumes declares a
+valuation or its pending marker; no pool it consumes on net has a line in
+effect; no goal in force is on a pool it consumes, whatever the goal covers; no
+goal in force on a pool it produces covers it; its instance's goal record can be
+read; and its goals were not left out because its game's root cannot be
+composed. It is read as `session.dispatch.schedule.spend_bounded`. With `false`
+the task carries none,
 as without the member. A V1 document that names it is refused as an unknown
 member. A task without `dispatch_parameters` serializes, and hashes, exactly as
 before.

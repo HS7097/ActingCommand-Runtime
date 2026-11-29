@@ -5679,10 +5679,10 @@ impl LeftOutWhy {
 /// SS-6 (register §1.218): the third item holds, by work index, the spend values of every
 /// candidate the stage keeps that has any: its reserves' allowances, read from the reserve
 /// gate's own views and pending consumption, and its goals' gaps; a selected dispatch hands them
-/// its run. #506 S3 (register §1.565): and, for every candidate the stage keeps, whether anything
-/// of the evaluation bounds what its dispatch may spend, from the one answer that decides whether
-/// it carries spend values ([`spend_bounded::spend_bounds`]); a selected dispatch of a task that
-/// opts in hands it its run as `spend_bounded`.
+/// its run. #506 S3 (register §1.565): and, for every candidate the stage keeps of a task that opts
+/// in, whether anything of the evaluation bounds what its dispatch may spend, from the one answer
+/// that decides whether it carries spend values ([`spend_bounded::spend_bounds`]); a selected
+/// dispatch hands it its run as `spend_bounded`.
 ///
 /// SS-2h (register §1.289): the benefit gate reads and updates the capped episodes `memory`;
 /// SCHED-C1d (register §1.299): an episode is kept by its pool's consumers, not by the catalog
@@ -5766,14 +5766,19 @@ fn apply_priority_selection(
         // #455 SL3 (register §1.559, as corrected on 11-29): no spend values here, a line in
         // effect or not: the line's turns are a term only among other terms, and with no reserve
         // and no valued pool there is none; a run is one turn, counted by the amount's reading.
-        // #506 S3 (register §1.565): whether a line in effect bounds a candidate's spending is
-        // still answered, by the one function the spend values read; nothing else of its list can
-        // hold here (no reserve, no valued pool, no goal record).
+        // #506 S3 (register §1.565): whether anything bounds the spending of a candidate of a task
+        // that opts in is still answered, by the one function the spend values read; of its list
+        // only a line in effect and a pool whose valuation is the pending marker can hold here (no
+        // reserve, no declared valuation, no goal record). Fix round 1 (ruling 4): nothing for a
+        // task that does not opt in.
         let mut spends = CandidateSpends::default();
         for candidate in &ranked {
             let Some((_, task)) = context.tasks.get(candidate.task_id.as_str()) else {
                 continue;
             };
+            if !spend_bounded::opts_in(task) {
+                continue;
+            }
             let bounds = spend_bounded::spend_bounds(
                 task,
                 &candidate.instance_id,
@@ -5783,9 +5788,9 @@ fn apply_priority_selection(
                 |_| None,
                 None,
             );
-            spends
-                .bounded
-                .insert(candidate.work_index, bounds.bounded());
+            if let Some(bounded) = bounds.bounded() {
+                spends.bounded.insert(candidate.work_index, bounded);
+            }
         }
         return Ok((ranked, affected, spends));
     }
@@ -6424,26 +6429,30 @@ fn apply_priority_selection(
                 .map(|(_, view)| *view)
         };
         // #506 S3 (register §1.565): one answer says whether the dispatch carries spend values
-        // and whether anything of the evaluation bounds what it may spend.
-        let bounds = spend_bounded::spend_bounds(
+        // and, for a task that opts in, whether anything of the evaluation bounds what it may
+        // spend; fix round 1 (ruling 2): a candidate whose goals were left out is in doubt.
+        let mut bounds = spend_bounded::spend_bounds(
             task,
             &candidate.instance_id,
             facts,
             context,
             views,
-            &line_view,
+            line_view,
             targets,
         );
-        spends
-            .bounded
-            .insert(candidate.work_index, bounds.bounded());
+        if left_out.contains_key(&candidate.work_index) {
+            bounds = bounds.goals_left_out();
+        }
+        if let Some(bounded) = bounds.bounded() {
+            spends.bounded.insert(candidate.work_index, bounded);
+        }
         if !bounds.carries_spend_values() {
             continue;
         }
         let spend = crate::resource_targets::spend_values_with_lines(
             task,
             views,
-            &line_view,
+            line_view,
             |pool_id| line_allowance_of(candidate_line_views, pool_id),
             |pool_id| {
                 crate::resource_targets::pending_total(
@@ -6469,14 +6478,14 @@ fn apply_priority_selection(
 struct CandidateSpends {
     /// SS-6: by work index, the spend values of every candidate that has any.
     values: BTreeMap<usize, crate::resource_targets::SpendValues>,
-    /// #506 S3: by work index, whether anything of the evaluation bounds what the candidate's
-    /// dispatch may spend ([`spend_bounded::SpendBounds::bounded`]).
+    /// #506 S3: by work index, for every candidate of a task that opts in, whether anything of the
+    /// evaluation bounds what its dispatch may spend ([`spend_bounded::SpendBounds::bounded`]).
     bounded: BTreeMap<usize, bool>,
 }
 
 impl CandidateSpends {
-    /// #506 S3: `spend_bounded` of the candidate `work_index`; true for a candidate the stage did
-    /// not answer for, since only a `false` lets a run spend without a bound.
+    /// #506 S3: `spend_bounded` of the candidate `work_index` of a task that opts in; true for one
+    /// the stage did not answer for, since only a `false` lets a run spend without a bound.
     fn bounded(&self, work_index: usize) -> bool {
         self.bounded.get(&work_index).copied().unwrap_or(true)
     }

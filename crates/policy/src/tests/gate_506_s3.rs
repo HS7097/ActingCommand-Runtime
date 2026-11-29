@@ -19,13 +19,22 @@
 // - where the spend values carry no `run_cap` the answer is still true: a reading of "bounded" as
 //   "told a `run_cap`" would have said false there (t11).
 //
+// Fix round 1 (the coordinator's rulings of 11-29 in work order `rd-1123/brief-506-s3-fix1.md`,
+// after the independent review): a goal in force on a pool the task consumes, whatever it covers,
+// makes it true (t12, ruling 1), in the older goal form too (t15, ruling 6); so do a candidate whose
+// goals were left out because its game's root cannot be composed (t13, ruling 2), another task's
+// reserve on a pool the task consumes (t14, ruling 3) and a consumed pool whose valuation is the
+// pending marker, on both paths of the score stage (t16, ruling 6).
+//
 // The fixture: one instance, the window open all day, one task `task_s3` on an hourly clock, due at
-// NOW, opted in unless a test says otherwise; five pools of the instance that do not regenerate,
-// each read a minute before NOW where a test reads it: `pool.plain` (no valuation, no line),
-// `pool.currency` (no valuation, `spend_line` 100 000 milli of 100 units), `pool.lined` (1000 milli
-// a unit at the step 1, its stop line 4000 and hard line 1000 written), `pool.priced` (valued as
-// `pool.lined`, no lines written) and `pool.goal` (no valuation, produced toward a goal). Names are
-// made up; no clock is read.
+// NOW, opted in unless a test says otherwise, and where a test says so one task beside it, of a lower
+// priority and declared after it, so the round dispatches `task_s3`; five pools of the instance that
+// do not regenerate, each read a minute before NOW where a test reads it: `pool.plain` (no
+// valuation, no line), `pool.currency` (no valuation, `spend_line` 100 000 milli of 100 units),
+// `pool.lined` (1000 milli a unit at the step 1, its stop line 4000 and hard line 1000 written),
+// `pool.priced` (valued as `pool.lined`, no lines written) and `pool.goal` (no valuation, produced
+// toward a goal); t16 adds `pool.pending`, whose valuation is the pending marker. Names are made up;
+// no clock is read.
 
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{Initiator, RESOURCE_TARGETS_FACT_KEY, RuntimeChannel};
@@ -36,9 +45,10 @@ use super::selection_catalog::{DAY_MS, HOUR_MS, NOW, fact, instance};
 use crate::resource_targets::SpendValues;
 use crate::{
     CatalogDocumentSource, CatalogSources, CompiledCatalog, DecisionReason, EvaluationFacts,
-    EvaluationResources, EvaluationTime, FactValue, HostResourceSnapshot, ObservedFact, PolicyCode,
-    PolicyEvaluation, SCHEDULING_SCHEMA_VERSION_V2, ScopeSelector, TargetSetter,
-    check_resource_targets, compile_catalog, evaluate, parse_resource_targets, project_fact_pools,
+    EvaluationResources, EvaluationTime, FactValue, HostResourceSnapshot, LeftOutFacts,
+    ObservedFact, PolicyCode, PolicyEvaluation, SCHEDULING_SCHEMA_VERSION_V2, ScopeSelector,
+    TargetSetter, check_resource_targets, compile_catalog, evaluate, parse_resource_targets,
+    project_fact_pools,
 };
 
 const A: &str = "instance-a";
@@ -56,6 +66,12 @@ const LINED: &str = "pool.lined";
 const PRICED: &str = "pool.priced";
 /// No valuation; a goal drives it.
 const GOAL: &str = "pool.goal";
+/// Its valuation is the pending marker (t16 alone).
+const PENDING: &str = "pool.pending";
+/// A task beside [`TASK`] that produces the goal pool (t12, t15).
+const MAKER: &str = "task_maker";
+/// A task beside [`TASK`] that reserves the plain pool and consumes nothing (t14).
+const KEEPER: &str = "task_keeper";
 /// The line on the currency.
 const LINE: u64 = 400;
 /// The values SS-6 adds to `policy_dispatch_parameters`.
@@ -321,6 +337,105 @@ fn s3_t11_the_spend_values_and_spend_bounded_are_one_answer() {
     assert_eq!(spend_bounded(&evaluation), Some(true), "{told:?}");
 }
 
+// t12 (fix round 1, ruling 1: a goal on a pool the task consumes, whatever it covers). The task
+// consumes 10 of the goal pool a run, read at 1000, and produces nothing; the maker beside it
+// produces 10 of it. An active v2 goal of 100 on the pool, met, covers the maker and not the task,
+// and the pool has no valuation and no line: the task is told no spend value, and `spend_bounded` is
+// true; without the goal record it is false.
+#[test]
+fn s3_t12_a_goal_on_a_pool_the_task_consumes_bounds_its_spend() {
+    let compiled = consumer_and_maker();
+    let record = stored(&compiled, &goals(&[goal(GOAL, 100)]), NOW - HOUR_MS);
+    let evaluation = round(&compiled, &[(GOAL, 1_000)], Some(record));
+    assert!(!carries_spend_values(&evaluation), "{evaluation:#?}");
+    assert_eq!(spend_bounded(&evaluation), Some(true), "{evaluation:#?}");
+    let evaluation = round(&compiled, &[(GOAL, 1_000)], None);
+    assert_eq!(spend_bounded(&evaluation), Some(false), "{evaluation:#?}");
+}
+
+// t13 (fix round 1, ruling 2: a candidate whose goals were left out). t3's producer and goal, the
+// goal pool read at 45, in a round where the instance's game's root cannot be composed: the candidate
+// is judged as on an instance without a record, so it is told no gap; what the record would bound is
+// not known, and `spend_bounded` is true. The same producer on an instance without a record is false.
+#[test]
+fn s3_t13_a_candidate_whose_goals_were_left_out_counts_as_a_bound() {
+    let compiled = catalog(vec![opted(json!([]), json!([produce(GOAL, 10)]))]);
+    let record = stored(&compiled, &goals(&[goal(GOAL, 100)]), NOW - HOUR_MS);
+    let mut voided = LeftOutFacts::default();
+    voided.void_targets(A);
+    let evaluation = round_left_out(&compiled, &[(GOAL, 45)], Some(record), &voided);
+    assert!(!carries_spend_values(&evaluation), "{evaluation:#?}");
+    assert_eq!(spend_bounded(&evaluation), Some(true), "{evaluation:#?}");
+    let evaluation = round(&compiled, &[(GOAL, 45)], None);
+    assert_eq!(spend_bounded(&evaluation), Some(false), "{evaluation:#?}");
+}
+
+// t14 (fix round 1, ruling 3: another task's reserve on a pool the task consumes). The task consumes
+// 10 of the plain pool a run, read at 1000, and reserves nothing; the keeper beside it consumes
+// nothing and reserves 100 of the pool. The reserve gate holds only the task that declares the
+// reserve, so the task is told no spend value; someone wants 100 kept there, and `spend_bounded` is
+// true. The task alone is false.
+#[test]
+fn s3_t14_another_tasks_reserve_on_a_pool_the_task_consumes_counts_as_a_bound() {
+    let consumer = || opted(json!([consume(PLAIN, 10)]), json!([]));
+    let kept = catalog(vec![
+        consumer(),
+        reserving(beside(KEEPER, json!([]), json!([])), PLAIN, 100),
+    ]);
+    let evaluation = round(&kept, &[(PLAIN, 1_000)], None);
+    assert!(!carries_spend_values(&evaluation), "{evaluation:#?}");
+    assert_eq!(spend_bounded(&evaluation), Some(true), "{evaluation:#?}");
+    let evaluation = round(&catalog(vec![consumer()]), &[(PLAIN, 1_000)], None);
+    assert_eq!(spend_bounded(&evaluation), Some(false), "{evaluation:#?}");
+}
+
+// t15 (fix round 1, ruling 6: the older goal form). t12's two tasks under an active v1 document of
+// one target of 100 on the goal pool that names the maker alone, the pool read at 1000 (met): the
+// task, which the target does not name, consumes its pool, is told no spend value, and
+// `spend_bounded` is true.
+#[test]
+fn s3_t15_an_older_goal_on_a_pool_the_task_consumes_bounds_its_spend() {
+    let compiled = consumer_and_maker();
+    let record = stored(&compiled, &v1_goal(GOAL, 100, MAKER), NOW - HOUR_MS);
+    let evaluation = round(&compiled, &[(GOAL, 1_000)], Some(record));
+    assert!(!carries_spend_values(&evaluation), "{evaluation:#?}");
+    assert_eq!(spend_bounded(&evaluation), Some(true), "{evaluation:#?}");
+}
+
+// t16 (fix round 1, ruling 6: a pool whose valuation is the pending marker). The task, unjudged,
+// consumes 10 of the pending pool a run, read at 1000. In a catalog of that pool alone the score
+// stage takes its shortcut (no declared valuation, reserve, goal record or selection document);
+// beside the five pools it does not. Either way the task is told no spend value, and
+// `spend_bounded` is true: the evaluation prices what a run takes of the pool once its worth is
+// declared.
+#[test]
+fn s3_t16_a_pool_whose_valuation_is_pending_counts_as_a_bound() {
+    let consumer = || opted(json!([consume(PENDING, 10)]), json!([]));
+    let mut beside_five = pools();
+    beside_five
+        .as_array_mut()
+        .expect("the fixture's pools")
+        .push(pending_pool());
+    for (label, compiled) in [
+        (
+            "alone",
+            catalog_of(vec![consumer()], json!([pending_pool()])),
+        ),
+        ("beside the five", catalog_of(vec![consumer()], beside_five)),
+    ] {
+        let evaluation = round(&compiled, &[(PENDING, 1_000)], None);
+        assert!(
+            !carries_spend_values(&evaluation),
+            "{label}: {evaluation:#?}"
+        );
+        assert_eq!(
+            spend_bounded(&evaluation),
+            Some(true),
+            "{label}: {evaluation:#?}"
+        );
+    }
+}
+
 // ---- The round ----
 
 /// The fact key a pool of the fixture is read from: `resource.` and its id without `pool.`.
@@ -336,6 +451,37 @@ fn round(
     readings: &[(&str, i64)],
     record: Option<ObservedFact>,
 ) -> PolicyEvaluation {
+    let (facts, resources) = round_inputs(catalog, readings, record);
+    evaluate(catalog, &facts, &resources, time(NOW), 11)
+        .unwrap_or_else(|error| panic!("the round evaluates: {error}"))
+}
+
+/// [`round`] through the entry point that takes what the Runtime's projection left out,
+/// `left_out` (the forward projection's; with nothing left out it is [`evaluate`]).
+fn round_left_out(
+    catalog: &CompiledCatalog,
+    readings: &[(&str, i64)],
+    record: Option<ObservedFact>,
+    left_out: &LeftOutFacts,
+) -> PolicyEvaluation {
+    let (facts, resources) = round_inputs(catalog, readings, record);
+    crate::evaluator::evaluate_with_given_readings(
+        catalog,
+        &facts,
+        &resources,
+        time(NOW),
+        11,
+        left_out,
+    )
+    .unwrap_or_else(|error| panic!("the round evaluates: {error}"))
+}
+
+/// The facts and the projected resources of [`round`].
+fn round_inputs(
+    catalog: &CompiledCatalog,
+    readings: &[(&str, i64)],
+    record: Option<ObservedFact>,
+) -> (EvaluationFacts, EvaluationResources) {
     let mut facts = EvaluationFacts {
         ledger_position: 7,
         fact_snapshot_id: "snapshot:fixture-506-s3".to_owned(),
@@ -367,8 +513,7 @@ fn round(
             }],
         },
     );
-    evaluate(catalog, &facts, &resources, time(NOW), 11)
-        .unwrap_or_else(|error| panic!("the round evaluates: {error}"))
+    (facts, resources)
 }
 
 fn time(at: u64) -> EvaluationTime {
@@ -425,6 +570,26 @@ fn line_target(pool: &str, at_least: u64) -> Value {
         "resource": pool,
         "condition": {"kind": "at_least", "amount": at_least},
         "apply": {"mode": "adjust", "weight": "score_stage"}
+    })
+}
+
+/// The active v1 document of one target of `at_least` on `pool` naming `task_id` alone, with its
+/// own step 1 and importance 1000, valid for a day.
+fn v1_goal(pool: &str, at_least: u64, task_id: &str) -> Value {
+    json!({
+        "schema_version": "actingcommand.resource-targets.v1",
+        "instance": A,
+        "valid_until_unix_ms": NOW + DAY_MS,
+        "targets": [{
+            "id": "older",
+            "resource": pool,
+            "condition": {"kind": "at_least", "amount": at_least},
+            "scale": 1,
+            "importance_milli": 1000,
+            "rule": "shortfall_linear",
+            "apply": {"mode": "adjust", "weight": "score_stage"},
+            "tasks": [task_id]
+        }]
     })
 }
 
@@ -578,6 +743,26 @@ fn reserving(mut task: Value, pool: &str, at_least: u64) -> Value {
     task
 }
 
+/// A task `task_id` beside [`TASK`], as [`opted`] builds it but of priority 50 and not opted in, so
+/// a round in which both are due dispatches [`TASK`] (declared first, too).
+fn beside(task_id: &str, consumes: Value, produces: Value) -> Value {
+    let mut task = unopted(opted(consumes, produces));
+    task["id"] = json!(task_id);
+    task["procedure_ref"] = json!(format!("procedure.{task_id}"));
+    task["priority"] = json!(50);
+    task["feedback_stop"]["task_id"] = json!(task_id);
+    task
+}
+
+/// t12's and t15's catalog: [`TASK`] consuming 10 of the goal pool a run, the maker beside it
+/// producing 10 of it.
+fn consumer_and_maker() -> CompiledCatalog {
+    catalog(vec![
+        opted(json!([consume(GOAL, 10)]), json!([])),
+        beside(MAKER, json!([]), json!([produce(GOAL, 10)])),
+    ])
+}
+
 /// A pool of the instance that does not regenerate, read from [`key_of`] its id, of capacity
 /// 10 000, without a valuation.
 fn declared_pool(id: &str) -> Value {
@@ -595,6 +780,13 @@ fn declared_pool(id: &str) -> Value {
 /// 1000 milli a unit at the step 1.
 fn valuation() -> Value {
     json!({"name": "Fixture", "unit": "unit", "scale": 1, "base_weight_milli": 1000})
+}
+
+/// The pending pool: no worth known yet, its valuation the pending marker.
+fn pending_pool() -> Value {
+    let mut pending = declared_pool(PENDING);
+    pending["valuation"] = json!(crate::PENDING_MARKER);
+    pending
 }
 
 /// The currency: `spend_line` 100 000 milli of 100 units.
