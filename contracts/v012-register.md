@@ -56968,12 +56968,14 @@ failed run.
 **Fix round 1** (the one independent review of the slice and the coordinator's disposition of it,
 11-29: its two must-fixes, one of its "may change" findings made a must, and its words, as rulings 1
 to 8 of the fix round; still 0.12.107, still `package` 34).
-- *1, `reads: null` is no `reads` everywhere.* The declaration gate, the contract's table and the
-  revision table read it so; the first round's kernel did not (`TaskLoop.reads` a `Vec` that a
-  `null` fails to load into, a `contained_task_program_invalid` without details). The kernel's
-  member is now an `Option` read through one accessor, and the revision table's row 34 counts only
-  a `reads` that is not `null` (a new `Holds::NotNull`), so such a pack keeps row 33's revision. A
-  Runtime of 0.12.106 still refuses that name at its gate, loudly.
+- *1, `reads: null` is no `reads` to the gate, the kernel and the contract.* The declaration gate
+  and the contract's table read it so; the first round's kernel did not (`TaskLoop.reads` a `Vec`
+  that a `null` fails to load into, a `contained_task_program_invalid` without details). The
+  kernel's member is now an `Option` read through one accessor. The revision table's row 34 stays
+  as the first round wrote it and counts the member whatever it holds, `null` too: a Runtime of
+  0.12.106 refuses that name at its gate, so a pack that writes it needs 34 (the coordinator's
+  correction of its own ruling: a first version of this round counted `null` as 33, and was put
+  back before the merge).
 - *2, what a round judged by is on record before the round's first input.* Each frame the select
   that opens a round judges the marks of `reads` on is written at once, before that select decides,
   as one row of the run's task diagnostic stream in the manner of the loop's ends (phase `loop`, a
@@ -57037,7 +57039,6 @@ without `scheduling_outcome` (`resource_declaration_invalid`, `MissingField` at
 | `…::s2_fix1_a_marks_capacity_key_is_overlaid_for_the_round` | a `current_capacity` mark's capacity key replaces the store's for the round (10 by 50), the card of 20 tapped, the row naming both keys |
 | adapted: the three S2 kernel runs | each asserts the rows told, their inputs, numbers and records; the first that each row's capture time is the frame handed off on its arrival; the run that fails has told both of its rounds |
 | adapted: `…::s2_admission_refuses_reads_by_each_rule_with_its_reason` | the three refusals of an entry name it (`reading_id`) |
-| adapted: actinglab `…::s2_a_loops_reads_in_a_linear_steps_pack_needs_revision_34_and_nothing_else_does` | `reads: null` 33, a `reads` of any other value 34 |
 | adapted: runtime-host `…::loop_h_s2_a_round_judges_by_its_own_balance_and_the_end_publishes_the_last_reading` | through the host, the run's diagnostic holds a row per round (30, then 10) before the loop's end |
 
 Not verified by reading: the scripted provider's confidence as the row's `score_milli` (taken from

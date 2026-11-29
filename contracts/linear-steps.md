@@ -1138,8 +1138,9 @@ numbers a round reads for itself, `reads`, the ids of 1 to 16 reading marks of t
   (`substitute_milli`). A policy may not turn an unknown reading of the round into a purchase; S1's
   rule beside it stands, that a decision of `first` other than a selection, or an empty one with
   nothing unknown, fails the run before the round's first input.
-- **`reads: null`** (fix round 1, ruling 1) is no `reads`: the declaration gate passes it, the kernel
-  loads it as a loop without `reads`, and the revision table counts no `package` 34 for it.
+- **`reads: null`** (fix round 1, ruling 1) is no `reads`: the declaration gate passes it and the
+  kernel loads it as a loop without `reads`. The revision table still counts `package` 34 for it,
+  as for the member whatever it holds: a Runtime of 0.12.106 refuses the member's name.
 
 A select step outside the body, and every select step of a loop without `reads`, reads the run's
 fact snapshot as before; a page graph's select step is unchanged.
