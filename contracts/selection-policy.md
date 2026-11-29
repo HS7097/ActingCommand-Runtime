@@ -797,6 +797,15 @@ A select step of a contained task (see [the selection graph](selection-graph.md)
   policy run whose dispatch carries spend values also holds `spend_allowance.<i>`,
   `gap_remaining.<j>` and `run_cap` under the same prefix, each read as `integer`
   ([remedies.md](remedies.md), section 4, "Spend values").
+- Workflow #506 S2 (since 0.12.107; [linear-steps.md](linear-steps.md), "A bounded loop", "What a
+  round reads"): for a select step of the body of a linear loop that declares `reads`, the kernel
+  then puts the round's readings in place of the snapshot's records of their keys: each key a mark
+  of `reads` publishes is the mark's reading of the frame the round's first select decided on
+  (observed at that frame's capture, valid for the mark's `valid_for_ms`, at its confidence), or,
+  where the mark gave no reading, unknown (`fact_missing`, or `fact_low_confidence` where its
+  confidence missed), whatever the store held for the key. Nothing of this is stored; the snapshot
+  keeps its identity, and `input_sha256` covers the readings as it covers the dispatch's overlay.
+  Every other key, and every other select step, reads the snapshot as above.
 - A document that declares a record list needs a layout whose `unknown_identity` is
   `reject`, so the evaluator never meets an unknown key; admission and the parser refuse it
   otherwise (`contained_task_select_policy_mismatch`, `resource_declaration_invalid`).

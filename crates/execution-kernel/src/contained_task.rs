@@ -5993,13 +5993,15 @@ impl PreparedContainedTask {
                                 // confirms it on a fresh frame, whose input context then binds
                                 // the tap; a click is guarded on the step's own frame.
                                 let pre_input = if operation.select.is_some() {
+                                    // Workflow #506 S2: a page graph has no loop, so no round's
+                                    // readings.
                                     match self.select_attempt(
                                         runtime,
                                         operation,
                                         observed,
-                                        step_index,
-                                        step_timing,
+                                        (step_index, step_timing),
                                         (&retries, step_timeout),
+                                        None,
                                     ) {
                                         Ok(selection::SelectAttempt::Selected(selected)) => {
                                             Ok((selected.guard.clone(), None, Some(*selected)))

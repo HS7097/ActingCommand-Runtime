@@ -33,19 +33,42 @@
 //! - **Every end** goes to the operation after `last`, on the frame of the loop page it was decided
 //!   on, and is written as an info row of the run's diagnostics: the condition not met, the rounds
 //!   reached, the time short. Nothing persists between rounds but the run's own memory.
+//!
+//! Workflow #506 S2 (`contracts/linear-steps.md`, "What a round reads"; register §1.570; the
+//! coordinator's rulings 1 to 7 in the work order of board #506): a loop whose `first` is a select
+//! may name reading marks of the task on the loop page, `reads`. The select that opens a round
+//! judges each named mark on the frame its layout is projected on, by the judgement the run's end
+//! gives a mark's reading ([`judge_resource_reading`], one function), and every select of the body
+//! decides that round with each mark's keys holding that reading in place of the store's record of
+//! them ([`RoundReadings`]); a mark that gives no reading makes its keys unknown for the round,
+//! never the store's older value. The round's readings are the run's memory: nothing records,
+//! stores or publishes them, and the marks' own readings are handed off and published at the run's
+//! end as before. Admission refuses a select of the body whose policy declares a stored fact no
+//! mark of `reads` publishes (`loop_select_fact`, in the select steps' admission), and a `reads`
+//! beside a `first` that is no select (`loop_reads_first`), an entry named twice
+//! (`loop_reads_duplicate`), one that names no reading mark of the loop page (`loop_reads_mark`)
+//! and one whose mark declares an agreement of frames (`loop_reads_agreement`), which one frame of
+//! a round cannot give.
 
 use super::linear::{LinearEffect, LinearFrom, LinearPresses, LinearStep, OptionalRun};
+use super::readings::{ResourceReadingProblem, judge_resource_reading};
 use crate::codes::{ExecutionKernelCode, RoundsSource};
 use crate::contained_task::candidates::{TaskWhen, definitely_failed};
 use crate::contained_task::{
     ContainedTaskError, ContainedTaskGuardEvaluation, ContainedTaskRunError, ContainedTaskRuntime,
-    ContainedTaskTimingContext, PageObservation, PreparedContainedTask, TaskOperation, budget_now,
-    target_evaluation_failure_code,
+    ContainedTaskTimingContext, PageObservation, PreparedContainedTask, ResourceReadingValue,
+    TaskOperation, budget_now, target_evaluation_failure_code,
 };
+use actingcommand_contract::ResourceReadingDeclaration;
 use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::{Code, Outcome};
+use actingcommand_selection_policy::{
+    ScalarValue, SelectionFactEntry, SelectionFactSnapshot, UnknownReason,
+};
 use serde::Deserialize;
-use std::time::Duration;
+use std::collections::BTreeSet;
+use std::ops::RangeInclusive;
+use std::time::{Duration, UNIX_EPOCH};
 
 /// The task member that declares a step plan's loop.
 pub(in crate::contained_task) const LOOP_MEMBER: &str = "loop";
@@ -72,6 +95,10 @@ pub(in crate::contained_task) struct TaskLoop {
     round_ms: u64,
     #[serde(default, rename = "continue")]
     condition: Option<TaskWhen>,
+    /// Workflow #506 S2: the ids of the reading marks a round reads for the selects of its body;
+    /// empty without `reads`.
+    #[serde(default)]
+    reads: Vec<String>,
 }
 
 /// A loop's `rounds`: `{"at_most": 1..=1000}`.
@@ -88,6 +115,8 @@ pub(super) struct LinearLoop {
     at_most: u32,
     round_ms: Duration,
     pub(super) condition: Option<TaskWhen>,
+    /// Workflow #506 S2: the reading marks `reads` names, in its order; empty without `reads`.
+    pub(super) reads: Vec<ResourceReadingDeclaration>,
 }
 
 /// The rounds a run of a loop makes, and which bound gave them.
@@ -106,6 +135,66 @@ pub(super) struct RoundGate<'p> {
     pub(super) rounds: LoopRounds,
 }
 
+/// Workflow #506 S2: one round's readings, each key a mark of `reads` publishes with what a policy
+/// reads for it this round: the mark's reading of the round's frame, or why it gave none. In the
+/// run's memory only: never recorded, stored or published.
+pub(super) struct RoundReadings {
+    facts: Vec<(String, SelectionFactEntry)>,
+}
+
+impl RoundReadings {
+    /// The facts a select of the round decides with: each key the round read holds the round's
+    /// entry for it in place of whatever `facts`, the snapshot of the store and the dispatch's
+    /// values, held for it; every other key stays as it is.
+    pub(super) fn overlay(&self, facts: &mut SelectionFactSnapshot) {
+        for (key, entry) in &self.facts {
+            facts.facts.insert(key.clone(), entry.clone());
+        }
+    }
+}
+
+/// Workflow #506 S2: what a step of the body of a loop that declares `reads` takes of its round:
+/// the marks, and the round's readings (`slot`), which the select that opens the round judges and
+/// every select of the body reads.
+pub(super) struct RoundReads<'p, 'r> {
+    marks: &'p [ResourceReadingDeclaration],
+    slot: &'r mut Option<RoundReadings>,
+}
+
+impl<'p, 'r> RoundReads<'p, 'r> {
+    pub(super) fn new(
+        marks: &'p [ResourceReadingDeclaration],
+        slot: &'r mut Option<RoundReadings>,
+    ) -> Self {
+        Self { marks, slot }
+    }
+
+    /// The round's readings a select of the body decides with. The select that opens the round
+    /// (`opens`, its condition's gate given) judges them first on `frame`, the frame its layout is
+    /// projected on, in place of any it judged on an earlier frame; a later select of the round
+    /// reads them as they are. `None` where no select of the round judged them, which admission
+    /// rules out (`reads` stands only beside a select `first`, which opens every round).
+    pub(super) fn for_select(
+        &mut self,
+        prepared: &PreparedContainedTask,
+        opens: bool,
+        frame: &PageObservation,
+    ) -> Option<&RoundReadings> {
+        if opens {
+            *self.slot = Some(prepared.judge_round_readings(self.marks, frame));
+        }
+        self.slot.as_ref()
+    }
+}
+
+/// What a step of a loop's body takes of its round: the round's gate, for the step that opens it
+/// (Workflow #506 S1), and (S2) the round's readings, for a step of the body of a loop that
+/// declares `reads`.
+pub(super) struct RoundStep<'p, 'r> {
+    pub(super) gate: Option<RoundGate<'p>>,
+    pub(super) reads: Option<RoundReads<'p, 'r>>,
+}
+
 impl TaskLoop {
     /// The id of the operation that opens each round.
     pub(in crate::contained_task) fn first(&self) -> &str {
@@ -121,6 +210,30 @@ impl TaskLoop {
     fn positions(&self, operations: &[TaskOperation]) -> Option<(usize, usize)> {
         let position = |id: &str| operations.iter().position(|operation| operation.id == id);
         Some((position(&self.first)?, position(&self.last)?))
+    }
+
+    /// Workflow #506 S2: the indexes of the loop's body among `operations`, `first` to `last`, when
+    /// both name one in that order.
+    pub(in crate::contained_task) fn body_indexes(
+        &self,
+        operations: &[TaskOperation],
+    ) -> Option<RangeInclusive<usize>> {
+        let (first, last) = self.positions(operations)?;
+        (first <= last).then_some(first..=last)
+    }
+
+    /// Workflow #506 S2: the fact keys the marks `reads` names publish, among the task's marks
+    /// `marks`: each one's key and (Workflow #390 READ-1) its capacity key.
+    pub(in crate::contained_task) fn read_keys(
+        &self,
+        marks: &[ResourceReadingDeclaration],
+    ) -> BTreeSet<String> {
+        marks
+            .iter()
+            .filter(|mark| self.reads.contains(&mark.id))
+            .flat_map(|mark| mark.fact_keys())
+            .map(str::to_owned)
+            .collect()
     }
 
     /// The most operations a run of a plan of `operations` with this loop dispatches: each one
@@ -154,12 +267,17 @@ impl TaskLoop {
     /// the body), `loop_select_on_empty` (a select `first` declares no `on_empty`: its empty
     /// decision is the loop's exit) and (fix round 1, ruling 3) `loop_first_retry` (`first`
     /// declares no retry: the round's condition is judged on its first attempt, so a second would
-    /// press on a new frame without it).
+    /// press on a new frame without it). Then (Workflow #506 S2, ruling 5) its `reads`, among the
+    /// task's reading marks `marks` of the game `game`: `loop_reads_first` (`reads` beside a `first`
+    /// that is no select, which nothing of a round would read), and for each entry in its order
+    /// `loop_reads_duplicate` (named before), `loop_reads_mark` (no reading mark of the task of that
+    /// id lies on the loop page) and `loop_reads_agreement` (its mark declares an agreement, whose
+    /// frames one frame of a round cannot give).
     pub(super) fn admit(
         &self,
         operations: &[TaskOperation],
-        steps: &[LinearStep],
-        runs: &[OptionalRun],
+        (steps, runs): (&[LinearStep], &[OptionalRun]),
+        (marks, game): (&[ResourceReadingDeclaration], &str),
         task_timeout_ms: u64,
         invalid: impl Fn(&'static str, Option<&TaskOperation>) -> ContainedTaskError,
     ) -> Result<LinearLoop, ContainedTaskError> {
@@ -239,12 +357,35 @@ impl TaskLoop {
         {
             return Err(invalid("loop_first_retry", Some(opening)));
         }
+        // Workflow #506 S2 (ruling 5): the marks a round reads, each once, each a reading mark of
+        // the task on the loop page that one frame judges, and only where a select opens the round.
+        if !self.reads.is_empty() && !select_first {
+            return Err(invalid("loop_reads_first", Some(opening)));
+        }
+        // The loop page: `last`'s destination, which `loop_page` held to be `first`'s page.
+        let loop_page = steps[last].to.as_str();
+        let mut reads = Vec::with_capacity(self.reads.len());
+        for (index, id) in self.reads.iter().enumerate() {
+            if self.reads[..index].contains(id) {
+                return Err(invalid("loop_reads_duplicate", None));
+            }
+            let Some(mark) = marks.iter().find(|mark| {
+                mark.id == *id && crate::page_anchor_matches(game, loop_page, &mark.page_id)
+            }) else {
+                return Err(invalid("loop_reads_mark", None));
+            };
+            if mark.agreement.is_some() {
+                return Err(invalid("loop_reads_agreement", None));
+            }
+            reads.push(mark.clone());
+        }
         Ok(LinearLoop {
             first,
             last,
             at_most: self.rounds.at_most,
             round_ms: Duration::from_millis(self.round_ms),
             condition: self.condition.clone(),
+            reads,
         })
     }
 }
@@ -432,4 +573,87 @@ impl PreparedContainedTask {
                 .into()
         })
     }
+
+    /// Workflow #506 S2 (`contracts/linear-steps.md`, "What a round reads"; rulings 2 and 3): the
+    /// readings of a round, each mark of `marks` judged on `frame` at once by the judgement the
+    /// run's end gives its reading ([`judge_resource_reading`]): the mark's OCR target evaluated on
+    /// the frame, its text trimmed and parsed as the mark declares, its confidence held to the
+    /// mark's floor. A mark that held gives each key it publishes that reading ([`round_entry`]);
+    /// one that gave no reading makes each of its keys unknown for the round ([`round_miss`]),
+    /// never the store's older value. Nothing is recorded, stored or published here: the frames
+    /// the run reaches the mark's page on are handed off and published at its end as before.
+    fn judge_round_readings(
+        &self,
+        marks: &[ResourceReadingDeclaration],
+        frame: &PageObservation,
+    ) -> RoundReadings {
+        let observed_at_unix_ms = frame
+            .captured_at
+            .duration_since(UNIX_EPOCH)
+            .ok()
+            .and_then(|since| u64::try_from(since.as_millis()).ok());
+        let mut facts = Vec::new();
+        for mark in marks {
+            let result = self
+                .evaluator
+                .evaluate_ocr_observation(&frame.scene, &mark.target_id);
+            let judged = judge_resource_reading(mark, &result);
+            for key in mark.fact_keys() {
+                let entry = match &judged {
+                    Ok(readings) => readings
+                        .iter()
+                        .find(|reading| reading.fact_key == key)
+                        .map_or_else(
+                            || round_miss(None),
+                            |reading| round_entry(reading, observed_at_unix_ms),
+                        ),
+                    Err(problem) => round_miss(Some(*problem)),
+                };
+                facts.push((key.to_owned(), entry));
+            }
+        }
+        RoundReadings { facts }
+    }
+}
+
+/// Workflow #506 S2: what a policy reads for one reading of a round, as the reading's record would
+/// read once the run's end published it: the value (a completion time the frame's capture time
+/// plus the countdown, in Unix ms), observed at the frame's capture (`observed_at_unix_ms`), valid
+/// for the mark's `valid_for_ms` after it, at the reading's confidence. A value or a lifetime no
+/// fact record holds, or a capture time that is no Unix instant, is `fact_missing`, as the key of
+/// a reading that is never published.
+fn round_entry(
+    reading: &ResourceReadingValue,
+    observed_at_unix_ms: Option<u64>,
+) -> SelectionFactEntry {
+    let declaration = &reading.declaration;
+    let published = observed_at_unix_ms.and_then(|observed| {
+        let value = if declaration.value.is_timestamp() {
+            observed.checked_add(reading.value.checked_mul(1_000)?)?
+        } else {
+            reading.value
+        };
+        Some(SelectionFactEntry::Published {
+            value: ScalarValue::Integer(i64::try_from(value).ok()?),
+            published_at_unix_ms: observed,
+            expires_at_unix_ms: Some(observed.checked_add(declaration.valid_for_ms)?),
+            confidence_milli: reading.confidence_milli,
+        })
+    });
+    published.unwrap_or_else(|| round_miss(None))
+}
+
+/// Workflow #506 S2 (ruling 3): the unknown a key of a mark is for a round in which the mark gave
+/// no reading (`problem`, the word of its miss, or none where its reading cannot be held): in the
+/// reasons a policy already knows, `fact_low_confidence` where the mark's confidence missed
+/// (`low_confidence`, `confidence_missing`), `fact_missing` for every other miss, as for a key the
+/// store holds no record of.
+fn round_miss(problem: Option<ResourceReadingProblem>) -> SelectionFactEntry {
+    let reason = match problem {
+        Some(ResourceReadingProblem::LowConfidence | ResourceReadingProblem::ConfidenceMissing) => {
+            UnknownReason::FactLowConfidence
+        }
+        _ => UnknownReason::FactMissing,
+    };
+    SelectionFactEntry::Unusable { reason }
 }

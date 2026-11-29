@@ -143,7 +143,8 @@ use std::time::{Duration, Instant};
 #[cfg(test)]
 mod gate_469_k1;
 // Workflow #506 S1: a bounded loop of the step plan, each round decided on its own frame.
-use super::linear_loop::{LinearLoop, RoundGate, loop_end};
+// Workflow #506 S2: and the selects of its body by the round's own readings.
+use super::linear_loop::{LinearLoop, RoundGate, RoundReadings, RoundReads, RoundStep, loop_end};
 
 /// The control `execution_mode` of a linear task.
 pub(super) const LINEAR_STEPS: &str = "linear_steps";
@@ -1377,13 +1378,17 @@ impl TaskProgram {
             .map_err(|(reason, index)| invalid(reason, Some(&self.operations[index])))?;
         // Workflow #506 S1 (`contracts/linear-steps.md`, "A bounded loop"): the loop, once every
         // step and its runs of optional operations are admitted.
-        // Fix round 1: its refusals are this admission's own, built by `invalid`.
+        // Fix round 1: its refusals are this admission's own, built by `invalid`. Workflow #506 S2:
+        // its `reads` names reading marks of the task.
         let linear_loop = match &self.linear_loop {
             None => None,
             Some(declared) => Some(declared.admit(
                 &self.operations,
-                &steps,
-                &runs,
+                (steps.as_slice(), runs.as_slice()),
+                (
+                    self.resource_readings.as_deref().unwrap_or_default(),
+                    control.game.as_str(),
+                ),
                 control.task_timeout().milliseconds,
                 invalid,
             )?),
@@ -1780,6 +1785,9 @@ impl PreparedContainedTask {
         let mut handled = BTreeSet::new();
         // Workflow #506 S1: the rounds the loop made so far, in the run's memory only.
         let mut rounds_made = 0_u32;
+        // Workflow #506 S2: the round's readings of a loop that declares `reads`, in the run's
+        // memory only: none when a round starts, judged by the select that opens it.
+        let mut round_readings: Option<RoundReadings> = None;
         loop {
             if let Some(after) = unread_segments.get(&current) {
                 if *after >= plan.steps.len() {
@@ -1813,11 +1821,24 @@ impl PreparedContainedTask {
                         current = body.last + 1;
                         continue;
                     }
+                    // Workflow #506 S2: no reading of an earlier round stands in this one.
+                    round_readings = None;
                     Some(RoundGate {
                         condition: body.condition.as_ref(),
                         made: rounds_made,
                         rounds,
                     })
+                }
+                _ => None,
+            };
+            // Workflow #506 S2 (`contracts/linear-steps.md`, "What a round reads"): a step of the
+            // body of a loop that declares `reads` takes the round's readings, which the select that
+            // opens the round judges and every select of the body decides with.
+            let reads = match plan.linear_loop.as_ref() {
+                Some(body)
+                    if !body.reads.is_empty() && (body.first..=body.last).contains(&current) =>
+                {
+                    Some(RoundReads::new(&body.reads, &mut round_readings))
                 }
                 _ => None,
             };
@@ -1849,7 +1870,7 @@ impl PreparedContainedTask {
                     step,
                     &candidates,
                     observation,
-                    round,
+                    RoundStep { gate: round, reads },
                 )?,
             };
             let reached = match ended {
@@ -1994,9 +2015,10 @@ impl PreparedContainedTask {
     /// the next step's page, or a page of a run of optional operations). #385 P-k: `run` takes
     /// the step's pacing and budget clock, for this step and for the run after it. Workflow #463
     /// K1: or, for a select step that declares `on_empty`, to its empty end on its own page.
-    /// Workflow #506 S1: or, for the step that opens a round of the loop (`round`), to the end of
-    /// the loop on its own page where the round's condition does not hold on the frame its first
-    /// attempt decides on.
+    /// Workflow #506 S1: or, for the step that opens a round of the loop (`round`'s gate), to the
+    /// end of the loop on its own page where the round's condition does not hold on the frame its
+    /// first attempt decides on. Workflow #506 S2: a select step of the body of a loop that declares
+    /// `reads` decides with the round's readings (`round`'s reads).
     #[allow(clippy::too_many_arguments)]
     fn run_linear_step<R: ContainedTaskRuntime>(
         &self,
@@ -2007,7 +2029,7 @@ impl PreparedContainedTask {
         step: &LinearStep,
         candidates: &LinearCandidates<'_>,
         mut observation: Option<PageObservation>,
-        round: Option<RoundGate<'_>>,
+        mut round: RoundStep<'_, '_>,
     ) -> Result<LinearStepEnd, ContainedTaskRunError<R::Error>> {
         let deadline = run.timing.deadline();
         // Workflow #386 SR-1 (scheduling model §2.1 item 4): the step's pacing, taken once at
@@ -2071,7 +2093,7 @@ impl PreparedContainedTask {
             // Workflow #506 S1: the round's condition is judged by the step's first attempt alone;
             // a retry follows an input the round already made. Fix round 1 (ruling 3): admission
             // refuses a `first` that declares a retry (`loop_first_retry`), so there is none.
-            let gate = round.filter(|_| attempt == 1);
+            let gate = round.gate.filter(|_| attempt == 1);
             match step.effect {
                 LinearEffect::Click => {
                     let frame = observation.as_ref().ok_or_else(|| {
@@ -2132,7 +2154,7 @@ impl PreparedContainedTask {
                         step_index,
                         operation,
                         frame,
-                        (step_timing, gate),
+                        (step_timing, gate, round.reads.as_mut()),
                     )? {
                         LinearSelected::Tapped => {}
                         LinearSelected::Empty(empty) => {
@@ -3090,7 +3112,9 @@ impl PreparedContainedTask {
     /// #506 S1: with `round`, the step opens a round of the loop: the loop's `continue`, where it
     /// declares one, is judged on each frame the attempt is about to decide on, before it, and the
     /// step's own empty decision with nothing unknown is the loop's exit; either taps nothing and
-    /// returns the frame decided on.
+    /// returns the frame decided on. Workflow #506 S2: with `reads`, the step is a select of the
+    /// body of a loop that declares `reads`: each attempt decides with the round's readings, which
+    /// the step that opens the round first judges on the frame the attempt decides on.
     fn linear_select_input<R: ContainedTaskRuntime>(
         &self,
         runtime: &mut R,
@@ -3098,7 +3122,11 @@ impl PreparedContainedTask {
         step_index: u32,
         operation: &TaskOperation,
         observation: &PageObservation,
-        (step_timing, round): (ContainedTaskTimingContext, Option<RoundGate<'_>>),
+        (step_timing, round, mut reads): (
+            ContainedTaskTimingContext,
+            Option<RoundGate<'_>>,
+            Option<&mut RoundReads<'_, '_>>,
+        ),
     ) -> Result<LinearSelected, ContainedTaskRunError<R::Error>> {
         let pace = run.timing.pace();
         // As on the page-graph path: a select over a scan observes within its `max_ms` (capped by
@@ -3139,13 +3167,22 @@ impl PreparedContainedTask {
             {
                 return Ok(LinearSelected::NotMet(again.map(Box::new)));
             }
+            // Workflow #506 S2 (`contracts/linear-steps.md`, "What a round reads"): the round's
+            // readings, judged first by the step that opens the round on this frame, the one its
+            // layout is projected on; admission rules out a body select before them.
+            let readings = match reads.as_deref_mut() {
+                None => None,
+                Some(reads) => Some(reads.for_select(self, round.is_some(), frame).ok_or_else(
+                    || invariant_broken(|outcome| outcome.pack_operation_id(operation.id.as_str())),
+                )?),
+            };
             let selected = match self.select_attempt(
                 runtime,
                 operation,
                 frame,
-                step_index,
-                step_timing,
+                (step_index, step_timing),
                 (&retries, run.step_timeout),
+                readings,
             ) {
                 Ok(selection::SelectAttempt::Selected(selected)) => *selected,
                 // Workflow #506 S1: the empty decision of the step that opens a round is the

@@ -170,8 +170,11 @@ const INPUT_RECHECK_OPTIONAL: &[(&str, &[&str], &[&str])] =
     &[("still_frames", &["max_distance_milli"], &["region"])];
 /// Workflow #390 EXEC-1: an operation's `when` names its target under exactly one of these.
 const WHEN_MEMBERS: &[&str] = &["present", "absent"];
-/// Workflow #506 S1: the members of a task's `loop`.
-const LOOP_MEMBERS: &[&str] = &["first", "last", "rounds", "round_ms", "continue"];
+/// Workflow #506 S1: the members of a task's `loop`; Workflow #506 S2 (package revision 34) adds
+/// `reads`.
+const LOOP_MEMBERS: &[&str] = &["first", "last", "rounds", "round_ms", "continue", "reads"];
+/// Workflow #506 S2: how many reading marks a loop's `reads` names, at most (and at least one).
+const MAX_LOOP_READS: usize = 16;
 /// Workflow #390 EXEC-1: the one value of an operation's `on_guard_refused`.
 const GUARD_REFUSAL_NEXT_CANDIDATE: &str = "next_candidate";
 /// Workflow #407 LOAD-2: the value of `expect_after.loading` that takes no loading page.
@@ -1213,7 +1216,10 @@ impl Declaration<'_> {
     /// (a whole number from 1) and the optional `continue`, of the form of an operation's `when`
     /// ([`Self::when`]); `UnknownField`, `MissingField` and `InvalidType` at their members, a
     /// number out of its range `InvalidValue` at it. Runtime admission holds the mode, the ids, the
-    /// pages, the steps and the bounds.
+    /// pages, the steps and the bounds. Workflow #506 S2: and the optional `reads`, an array of 1
+    /// to [`MAX_LOOP_READS`] strings, the ids of reading marks (`InvalidType` at an entry that is no
+    /// string or at a member that is no array, `InvalidValue` at an array of no entry or of more);
+    /// runtime admission holds that each names a reading mark of the loop page, once.
     fn task_loop(&self, value: &Value, pointer: &str) -> CliOutcome<()> {
         if self.schema_before(TaskSchema::V0_9) {
             return Err(self.error(pointer, ResourceDeclarationReason::UnconsumedField));
@@ -1251,6 +1257,13 @@ impl Declaration<'_> {
         }
         if let Some(condition) = object.get("continue").filter(|value| !value.is_null()) {
             self.when(condition, &child(pointer, "continue"))?;
+        }
+        if let Some(reads) = object.get("reads").filter(|value| !value.is_null()) {
+            let reads_pointer = child(pointer, "reads");
+            self.strings(reads, &reads_pointer)?;
+            if !(1..=MAX_LOOP_READS).contains(&self.array(reads, &reads_pointer)?.len()) {
+                return Err(invalid(&reads_pointer));
+            }
         }
         Ok(())
     }
