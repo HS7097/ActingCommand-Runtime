@@ -137,7 +137,10 @@ pub(super) fn kept_remedy_table(
 
 /// Workflow #455 RR4b-2 fix round 1 (register §1.562): whether `table` is the remedy table the
 /// next evaluation keeps, the judgement [`kept_remedy_table`] filters by; the parts `needs`,
-/// `items` and `lines` make it on the table where the policy keeps it, without a copy.
+/// `items` and `lines` make it on the table where the policy keeps it, without a copy. #503
+/// PLACE-R (register §1.569): a table whose packages' files the workbench's check found changed
+/// since it was built is not kept: the next evaluation builds it again, and the page is not
+/// checked yet until then.
 pub(super) fn remedy_table_kept(
     table: &BuiltTable,
     catalog: Option<&LoadedCatalog>,
@@ -146,6 +149,7 @@ pub(super) fn remedy_table_kept(
     catalog.is_some_and(|catalog| {
         table.catalog_hash() == catalog.compiled().catalog_hash()
             && table.manifest_digest() == manifest_digest
+            && !table.files_changed()
     })
 }
 

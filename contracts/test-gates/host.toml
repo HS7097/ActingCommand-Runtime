@@ -5287,3 +5287,15 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_503_spc1::spc1_h2_rules_that_name_no_undeclared_key_record_nothing",
 ]
 incident = ["#503 SPC-1"]
+
+# #503 PLACE-R (0.12.107; register §1.569; contracts/remedies.md section 7.1; contracts/standard-pack-schedule.md, "The workbench reads the declarations again"), in composer mode over one game root on disk, a manual Runtime clock and one fake instance, every declaration file's modification time set by the test, no clock read. A placement that changes the provider's control.json (a fourth option, the default moved to it) and not the catalogue is read at the workbench's next check: the dispatch carries the new default and the goal page lists the new options, default and value, nothing activated (h1, which fails on the build before the slice). A stored value naming an option the new declaration removed stays the person's: the round stops policy_remedy_unchosen (parameter_invalid, remedy_source target) and the page shows no value in effect (h2). A check that finds nothing changed keeps the table it has (h3); a placement that changes the catalogue activates it as before (h4). The recognition maintenance package's marks are read again at that check, not at a cycle between two checks (h5).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_503_placer::placer_h1_a_package_placed_without_a_new_catalogue_is_read_at_the_next_check",
+    "actingcommand-runtime-host::lib::tests::gate_503_placer::placer_h2_a_stored_value_naming_a_removed_option_stays_and_stops_the_round_unchosen",
+    "actingcommand-runtime-host::lib::tests::gate_503_placer::placer_h3_a_check_that_finds_nothing_changed_keeps_the_table_built_before",
+    "actingcommand-runtime-host::lib::tests::gate_503_placer::placer_h4_a_placement_that_changes_the_catalogue_activates_it_as_before",
+    "actingcommand-runtime-host::lib::tests::gate_503_placer::placer_h5_the_recognition_package_marks_are_read_again_at_the_check",
+]
+incident = ["#503 PLACE-R"]

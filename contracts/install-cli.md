@@ -1409,6 +1409,14 @@ the rescue face:
   began, resumed by this one) keeps the wait for a catalog other than the one read before the
   hold, reading again every 500 ms within the same time: `pass` with `expected` `new`, else
   `fail` with `waited_ms`. A catalog that cannot be read is `not_evaluated`, as before.
+
+  #503 PLACE-R (Runtime 0.12.107, register §1.569; this command is unchanged): a placement that
+  changes a package and not the composition is read by the Runtime at its scheduler workbench's
+  next check, within `standard_packs.check_interval_ms` of the placement, whatever this row
+  answers: beside the declarations the workbench reads itself, the remedy table (a provider's
+  parameters, their options and default) and the recognition maintenance packages' marks
+  ([remedies.md](remedies.md) section 7.1). The row does not wait for that check, so the
+  placement can answer before it.
 - **`place` while the Runtime is stopped** (Workflow #453 S6, since 0.12.59; register §1.345; the
   coordinator's rulings of 11-13 on board #453, not the owner's words; fix 1 after the
   independent review). With no Runtime answering, `place` no longer refuses

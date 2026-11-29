@@ -504,7 +504,28 @@ Built at start and when a catalog is activated; rebuilt at once when the procedu
 place is not the one the table was built from (the table keeps that manifest's digest, or that
 there was none); rebuilt at most once per `scheduling.suspension.lift_check_min_interval_ms` while
 a round is open or a stop is recorded, so a package fixed in place is seen without a restart; and,
-once Workflow #389 U-3 implements them, at `LoadPack` and `UnloadPack`. In composer mode the
+once Workflow #389 U-3 implements them, at `LoadPack` and `UnloadPack`. #503 PLACE-R (since
+0.12.107, [v012-register.md](v012-register.md) §1.569): in composer mode also at the first
+evaluation after a check of the scheduler workbench that found the files of a game in use's
+packages changed, the check that frees the entry pairs ([policy-suspension.md](policy-suspension.md),
+"A failure at the entry"; [standard-pack-schedule.md](standard-pack-schedule.md), "The workbench
+reads the declarations again"), whether or not that check activates a catalog. So a
+placement that changes a package's declaration (a parameter's options, its default, a remedy,
+`provides`, `store_update`) and not the catalog's hash is read at the workbench's next check, at
+most `standard_packs.check_interval_ms` after the files changed, not at the next start. Until that
+evaluation the table in effect is still the one the runs in flight were admitted with, and their
+settlements read it; the goal page takes it for no table in force (`not_checked_yet`), and the
+pack schedule's view reads the packages itself. A run in flight keeps the parameters its dispatch
+carries. A value a person stored for a parameter (`session.remedy.choices`, or a configuration
+row) is never rewritten: when the new declaration no longer has the option it names, the provider
+resolves no parameters, so a round that needs it stops for a person, `policy_remedy_unchosen`
+with `remedy_problem` `parameter_invalid`, `remedy_source` where the value is stored and the
+`capability` (section 5.5), and the goal page lists the parameter's new options and default with
+no value in effect; a dispatch of the provider by its own rule then carries no parameters and its
+run reads the package's declared default, as for a configuration row that names no declared
+option. A package the new table cannot read contributes nothing and is named, as at any build
+(below); the workbench's read of the same root records it, `standard_pack_package_unreadable`. In
+configured mode (no workbench) nothing compares the files, as before. In composer mode the
 procedure manifest is the active composed generation's: the start puts its bindings in place
 before it builds the table, as the scheduler workbench's first check would, and that check does
 not adopt the generation again; a start without a composed generation builds from a manifest

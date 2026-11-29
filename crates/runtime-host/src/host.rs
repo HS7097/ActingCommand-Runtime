@@ -2511,7 +2511,7 @@ impl RuntimeHost {
             ladder_hand_offs_withheld_for_test: AtomicU64::new(0),
             #[cfg(test)]
             monitor_loop_held_for_test: AtomicBool::new(false),
-            fact_refresh_bindings,
+            fact_refresh_bindings: Mutex::new(Arc::new(fact_refresh_bindings)),
             instance_facts_loaded_at_unix_ms,
             start_facts: Mutex::new(start_report_read::StartFacts::new(
                 started_at_unix_ms,
@@ -4084,6 +4084,20 @@ impl RuntimeHost {
             .standard_pack_schedule_reads(game)
     }
 
+    /// #503 PLACE-R, test only: the recognition maintenance package the host holds bound to
+    /// `instance_alias`, with its marks as last read; `None` when none is bound.
+    #[cfg(test)]
+    pub(crate) fn fact_refresh_binding_for_test(
+        &self,
+        instance_alias: &str,
+    ) -> RuntimeHostResult<Option<crate::fact_refresh::FactRefreshBinding>> {
+        Ok(self
+            .shared_ref(HostLocation::StandardPackRead)?
+            .fact_refresh_bindings(HostLocation::StandardPackRead)?
+            .get(instance_alias)
+            .cloned())
+    }
+
     /// ROUT-L RL-1b, test only (acceptance A3): what the catalog memory holds, and a handle that
     /// upgrades only while the active generation's compiled catalog is still in memory.
     #[cfg(test)]
@@ -4196,9 +4210,10 @@ impl RuntimeHost {
             return Ok(None);
         }
         let shared = self.shared_ref(HostLocation::AdmitPolicyDispatch)?;
-        let binding = shared
-            .fact_refresh_bindings
+        let path = shared
+            .fact_refresh_bindings(HostLocation::AdmitPolicyDispatch)?
             .get(&intent.instance_id)
+            .map(|binding| binding.path.clone())
             .ok_or_else(|| {
                 RuntimeHostError::request(
                     HostCode::PolicyTaskMissing,
@@ -4208,7 +4223,7 @@ impl RuntimeHost {
             })?;
         // The binding names a location only, and the request names the package by its path
         // (M-PKG §4.5, PKG-S4).
-        ContainedTaskRequest::new(binding.path.display().to_string())
+        ContainedTaskRequest::new(path.display().to_string())
             .map(Some)
             .map_err(|_| {
                 RuntimeHostError::request(
@@ -7837,8 +7852,10 @@ struct HostShared {
     #[cfg(test)]
     monitor_loop_held_for_test: AtomicBool,
     // Workflow #384 D2-S4: by instance alias, the recognition maintenance package the start kept
-    // and the keys its marks write, read once at startup.
-    fact_refresh_bindings: BTreeMap<String, crate::fact_refresh::FactRefreshBinding>,
+    // and the keys its marks write, read at startup; #503 PLACE-R (register §1.569): read again by
+    // the scheduler workbench's check that finds the files of a game in use's packages changed
+    // (`HostShared::fact_refresh_bindings`). A leaf lock, held only to take or put the map.
+    fact_refresh_bindings: Mutex<Arc<crate::fact_refresh::FactRefreshBindings>>,
     // Workflow #384 D2-S4: L (D2 model §3.1), when this start finished loading the instance
     // facts.
     instance_facts_loaded_at_unix_ms: u64,
