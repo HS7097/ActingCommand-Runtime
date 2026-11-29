@@ -310,6 +310,18 @@ actingcommand_contract::outcome_codes! {
         /// Error. An environment detection value is older than its declared lifetime
         /// (`EnvironmentStateErrorKind::Expired`; Workflow #378 A2-P).
         EnvironmentValueExpired => "environment_value_expired": error / none,
+        // Workflow #506 S1 (`contracts/linear-steps.md`, "A bounded loop"): the three ends of a
+        // linear loop, each a task diagnostic row of the phase `loop`, and the failure of a round
+        // whose condition could not be judged (keys `pack_operation_id`, `page_id`, `count`,
+        // `limit_count`, `rounds_source`; `required_ms` and `remaining_ms`, `failure_code`).
+        /// Info. A round's condition was read on its frame and does not hold.
+        ContainedTaskLoopConditionNotMet => "contained_task_loop_condition_not_met": info / none,
+        /// Info. The rounds in effect were made.
+        ContainedTaskLoopRoundsReached => "contained_task_loop_rounds_reached": info / none,
+        /// Info. Before a round after the first, the task's time left is below `round_ms`.
+        ContainedTaskLoopTimeShort => "contained_task_loop_time_short": info / none,
+        /// Error. A round's `continue` could not be judged on its frame.
+        ContainedTaskLoopConditionUnresolved => "contained_task_loop_condition_unresolved": error / none,
     }
 }
 
@@ -519,5 +531,21 @@ actingcommand_contract::outcome_vocabulary! {
         TargetNotPassed => "target_not_passed",
         /// The page changed during the wait before a trusted-coordinate input.
         PageMoved => "page_moved",
+    }
+}
+
+actingcommand_contract::outcome_vocabulary! {
+    /// Workflow #506 S1 (vocabulary `rounds_source`, since 0.12.106; `contracts/linear-steps.md`,
+    /// "A bounded loop"): which bound gave a linear loop's rounds in effect, the value of its
+    /// three ends and of `contained_task_loop_condition_unresolved`.
+    pub enum RoundsSource: "rounds_source" {
+        /// A policy dispatch that carries `run_cap`: the lesser of it and `at_most`.
+        RunCap => "run_cap",
+        /// A policy dispatch whose spending nothing bounds (`spend_bounded` false): `at_most`.
+        Unbounded => "unbounded",
+        /// Any other policy dispatch: one round, the one run the evaluation judged.
+        OneRun => "one_run",
+        /// A run without a dispatch (a direct run, a Lab run, a trial): `at_most`.
+        Requested => "requested",
     }
 }

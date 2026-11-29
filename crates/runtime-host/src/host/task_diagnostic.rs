@@ -955,6 +955,28 @@ impl RuntimeContainedTask<'_> {
         .map(|_| ())
     }
 
+    /// Workflow #506 S1 (`contracts/linear-steps.md`, "A bounded loop"): one end of a linear loop
+    /// (`contained_task_loop_condition_not_met`, `contained_task_loop_rounds_reached` or
+    /// `contained_task_loop_time_short`, info), written on the frame the run captured last, the one
+    /// the end was decided on, as a recognition error row of the phase `loop`, as ACT-2's rows of the
+    /// phase `action_gap` are: no new row shape, no ledger record.
+    pub(super) fn diagnostic_loop_exit(&mut self, outcome: Outcome) -> Result<(), RequestFailure> {
+        self.diagnostic(
+            None,
+            Payload::Error(Box::new(TaskDiagnosticErrorData::Recognition {
+                phase: "loop".to_owned(),
+                target_id: None,
+                error: TaskDiagnosticRecognitionError {
+                    region: None,
+                    timing: None,
+                    sample: None,
+                    outcome,
+                },
+            })),
+        )
+        .map(|_| ())
+    }
+
     /// LOAD-3 (Workflow #407, register §1.260): one `contained_task_loading_recorded`, a transition
     /// of a wait's loading pages (`entered`, `left`, `limit_reached`), written on the frame just
     /// captured as a recognition error row of the phase `loading`, as ACT-2's rows are: no new row

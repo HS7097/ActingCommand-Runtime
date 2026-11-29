@@ -267,6 +267,9 @@ crate::outcome_vocabulary! {
         /// gives (`given_by: "rule"`); a fact refresh runs it with no rule, so the variable could
         /// never be given a value and it has no default.
         RuleGivenVariable => "rule_given_variable",
+        /// Workflow #506 S1 (since 0.12.106): the bound package's step plan declares a `loop`,
+        /// whose rounds a reader's run has no use for.
+        LinearLoop => "linear_loop",
     }
 }
 

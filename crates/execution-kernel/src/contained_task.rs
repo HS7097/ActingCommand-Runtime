@@ -139,6 +139,9 @@ mod gate_463_kp1;
 // Workflow #477 LR-1: a press step of a linear plan presses its count on its page.
 #[cfg(test)]
 mod gate_477_lr1;
+// Workflow #506 S1: a bounded loop of a linear plan, each round decided on its own frame.
+#[cfg(test)]
+mod gate_506_loop;
 // Workflow #463 V1: a package's declared variables at kernel admission.
 #[cfg(test)]
 mod gate_463_v1;
@@ -3226,6 +3229,23 @@ pub trait ContainedTaskRuntime {
     fn standard_pack_table(&mut self, _path: &str) -> Option<Arc<LoadedTable>> {
         None
     }
+
+    /// Workflow #506 S1 (`contracts/linear-steps.md`, "A bounded loop"): whether the run is a
+    /// policy dispatch's, read once by a run of a package with a loop, before its first capture,
+    /// to choose its rounds in effect. A policy dispatch's rounds come from what the dispatch
+    /// carries; a run without one (a direct run, a Lab run, a trial) makes the rounds its package
+    /// asks for. A runtime that dispatches nothing (offline simulation, fixtures) answers `false`.
+    fn policy_dispatch(&self) -> bool {
+        false
+    }
+
+    /// Workflow #506 S1: a linear loop ended (`contained_task_loop_condition_not_met`,
+    /// `contained_task_loop_rounds_reached` or `contained_task_loop_time_short`, `outcome`), on the
+    /// frame the run captured last, the one the end was decided on. A runtime writes it into the
+    /// run's diagnostics; the default records nothing.
+    fn record_loop_exit(&mut self, _outcome: Outcome) -> Result<(), Self::Error> {
+        Ok(())
+    }
 }
 
 /// Workflow #463 U1b: which code a linear step's closing decision ends the run with when it finds
@@ -3826,6 +3846,9 @@ impl PreparedContainedTask {
             .any(actingcommand_contract::PackageVariable::rule_given)
         {
             Some(ReaderProblem::RuleGivenVariable)
+        } else if self.program.linear_loop.is_some() {
+            // Workflow #506 S1: a reader only navigates and reads; a loop buys round after round.
+            Some(ReaderProblem::LinearLoop)
         } else {
             None
         }
@@ -3862,6 +3885,9 @@ impl PreparedContainedTask {
         } else if self.program.declares_list_readings() {
             // Workflow #428 S168-4: a list reading is refused as readings are.
             Some(list_reading::READ_LIST_MEMBER)
+        } else if self.program.linear_loop.is_some() {
+            // Workflow #506 S1: a host-scheduled run buys nothing.
+            Some(linear::linear_loop::LINEAR_LOOP)
         } else {
             // Workflow #450 FL-1b: so is a field list.
             self.program
@@ -3975,6 +4001,8 @@ impl PreparedContainedTask {
     /// operation (`scheduling_outcome_incompatibility`).
     pub fn is_entry_recovery_compatible(&self) -> bool {
         self.scheduling_outcome_incompatibility().is_none()
+            // Workflow #506 S1: nor is a package with a loop.
+            && self.program.linear_loop.is_none()
             && self.control.stability_termination.is_none()
             && self.post_admission_ocr.is_none()
             && self.post_admission_fields.is_none()
@@ -4163,6 +4191,10 @@ impl PreparedContainedTask {
             Some("stability_termination")
         } else if self.post_admission_ocr.is_some() || self.post_admission_fields.is_some() {
             Some("post_admission_ocr")
+        } else if self.program.linear_loop.is_some() {
+            // Workflow #506 S1 (`contracts/linear-steps.md`, "A bounded loop"): a loop buys round
+            // after round; a layer runs to its dependent package's entry and nothing more.
+            Some(linear::linear_loop::LINEAR_LOOP)
         } else {
             self.scheduling_outcome_incompatibility()
         }
@@ -4245,7 +4277,16 @@ impl PreparedContainedTask {
         if self.control.execution_mode == "recognize_only" || self.program.operations.is_empty() {
             0
         } else {
-            self.control.max_steps.unwrap_or(DEFAULT_MAX_STEPS)
+            // Workflow #506 S1 (`contracts/linear-steps.md`, "A bounded loop"): a step plan with a
+            // loop dispatches its body again in each round after the first, at most the bound its
+            // admission held to 1000; every other package its declared `max_steps`.
+            let declared = self.control.max_steps.unwrap_or(DEFAULT_MAX_STEPS);
+            self.program
+                .linear_loop
+                .as_ref()
+                .and_then(|linear_loop| linear_loop.step_bound(&self.program.operations))
+                .and_then(|bound| u32::try_from(bound).ok())
+                .unwrap_or(declared)
         }
     }
 
@@ -5966,6 +6007,7 @@ impl PreparedContainedTask {
                                         Ok(selection::SelectAttempt::Empty {
                                             outcome_key,
                                             page_label,
+                                            ..
                                         }) => {
                                             return self.finish_keyed_end(
                                                 runtime,
@@ -9628,6 +9670,10 @@ struct TaskProgram {
     #[serde(default)]
     defaults: TaskOperationDefaults,
     operations: Vec<TaskOperation>,
+    /// Workflow #506 S1 (`contracts/linear-steps.md`, "A bounded loop"): a bounded loop of a
+    /// `linear_steps` task's operations; linear admission reads it (`TaskProgram::validate_linear`).
+    #[serde(default, rename = "loop")]
+    linear_loop: Option<linear::linear_loop::TaskLoop>,
 }
 
 impl TaskProgram {
@@ -9758,6 +9804,17 @@ impl TaskProgram {
         if control.execution_mode == linear::LINEAR_STEPS {
             self.validate_loading(control, detector, bundle.operation_path())?;
             return self.validate_linear(control, detector).map(|_| ());
+        }
+        // Workflow #506 S1: a loop is a `linear_steps` declaration.
+        if self.linear_loop.is_some() {
+            return Err(ContainedTaskError::with_detail(
+                ExecutionKernelCode::ContainedTaskProgramInvalid.code(),
+                format!(
+                    "{} requires {}",
+                    linear::linear_loop::LOOP_MEMBER,
+                    linear::LINEAR_STEPS
+                ),
+            ));
         }
         validate_stability_contract(control, self)?;
         // Workflow #373 NAV-3b: an entry page set is checked and resolved first.
@@ -16865,6 +16922,7 @@ mod retry_wiring_tests {
             recovery: None,
             defaults: TaskOperationDefaults::default(),
             operations: vec![task_operation],
+            linear_loop: None,
         };
         let pack: RecognitionPack = serde_json::from_value(json!({
             "schema_version": "0.3",

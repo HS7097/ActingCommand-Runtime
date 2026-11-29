@@ -170,6 +170,8 @@ const INPUT_RECHECK_OPTIONAL: &[(&str, &[&str], &[&str])] =
     &[("still_frames", &["max_distance_milli"], &["region"])];
 /// Workflow #390 EXEC-1: an operation's `when` names its target under exactly one of these.
 const WHEN_MEMBERS: &[&str] = &["present", "absent"];
+/// Workflow #506 S1: the members of a task's `loop`.
+const LOOP_MEMBERS: &[&str] = &["first", "last", "rounds", "round_ms", "continue"];
 /// Workflow #390 EXEC-1: the one value of an operation's `on_guard_refused`.
 const GUARD_REFUSAL_NEXT_CANDIDATE: &str = "next_candidate";
 /// Workflow #407 LOAD-2: the value of `expect_after.loading` that takes no loading page.
@@ -1203,6 +1205,54 @@ impl Declaration<'_> {
             (None, _) => Err(self.error(pointer, ResourceDeclarationReason::MissingField)),
             (Some(_), Some(_)) => Err(self.error(pointer, ResourceDeclarationReason::InvalidValue)),
         }
+    }
+
+    /// Workflow #506 S1 (`contracts/linear-steps.md`, "A bounded loop"): a task's `loop` at
+    /// `pointer`, task schema `0.9` only (`UnconsumedField` before it): an object of `first` and
+    /// `last` (strings, the ids of operations), `rounds` (`{"at_most": <1 to 1000>}`), `round_ms`
+    /// (a whole number from 1) and the optional `continue`, of the form of an operation's `when`
+    /// ([`Self::when`]); `UnknownField`, `MissingField` and `InvalidType` at their members, a
+    /// number out of its range `InvalidValue` at it. Runtime admission holds the mode, the ids, the
+    /// pages, the steps and the bounds.
+    fn task_loop(&self, value: &Value, pointer: &str) -> CliOutcome<()> {
+        if self.schema_before(TaskSchema::V0_9) {
+            return Err(self.error(pointer, ResourceDeclarationReason::UnconsumedField));
+        }
+        let invalid = |at: &str| self.error(at, ResourceDeclarationReason::InvalidValue);
+        let object = self.object(value, pointer, LOOP_MEMBERS)?;
+        for field in ["first", "last"] {
+            self.string(
+                self.required(object, pointer, field)?,
+                &child(pointer, field),
+            )?;
+        }
+        let rounds_pointer = child(pointer, "rounds");
+        let rounds = self.object(
+            self.required(object, pointer, "rounds")?,
+            &rounds_pointer,
+            &["at_most"],
+        )?;
+        let at_most_pointer = child(&rounds_pointer, "at_most");
+        let at_most = self.required(rounds, &rounds_pointer, "at_most")?;
+        self.unsigned(at_most, &at_most_pointer)?;
+        // The most rounds, the most repeats a step or an effect set may make.
+        let most = u64::from(actingcommand_contract::MAX_DESIGNATED_EFFECT_REPEATS);
+        if !at_most
+            .as_u64()
+            .is_some_and(|count| (1..=most).contains(&count))
+        {
+            return Err(invalid(&at_most_pointer));
+        }
+        let round_ms_pointer = child(pointer, "round_ms");
+        let round_ms = self.required(object, pointer, "round_ms")?;
+        self.unsigned(round_ms, &round_ms_pointer)?;
+        if round_ms.as_u64() == Some(0) {
+            return Err(invalid(&round_ms_pointer));
+        }
+        if let Some(condition) = object.get("continue").filter(|value| !value.is_null()) {
+            self.when(condition, &child(pointer, "continue"))?;
+        }
+        Ok(())
     }
 
     /// Workflow #390 EXEC-1: an operation's `on_guard_refused`, task schema `0.9` only
@@ -5266,6 +5316,8 @@ impl Declaration<'_> {
                 "candidate_layouts",
                 "target_consensus",
                 "page_rules",
+                // Workflow #506 S1 (package revision 33).
+                "loop",
             ],
         )?;
         for field in ["schema_version", "task_id", "game"] {
@@ -5415,6 +5467,7 @@ impl Declaration<'_> {
                         self.page_rule(rule, &child(&pointer, page))?;
                     }
                 }
+                "loop" if !value.is_null() => self.task_loop(value, &pointer)?,
                 _ => {}
             }
         }

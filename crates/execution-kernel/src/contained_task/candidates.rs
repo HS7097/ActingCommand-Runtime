@@ -289,31 +289,74 @@ impl TaskProgram {
             let target = when.target_id();
             let entry_application =
                 index == 0 && operation.from == "any" && operation.application.is_some();
-            let judged = evaluator
-                .target_kind(target)
-                .is_ok_and(|kind| kind != TargetKind::ClickOnly)
-                && !evaluator.pack().target_consensus.contains_key(target);
-            if entry_application || !judged {
+            if entry_application || !judged_on_one_frame(evaluator, target) {
                 return Err(invalid(operation, "when"));
             }
-            let mut count = actingcommand_recognition_pack::TextReadCount::default();
-            if let Err(overrun) = evaluator.count_text_reads(&mut count, target) {
-                let mut refused = ContainedTaskError::with_detail(
-                    SharedCode::ResourceDeclarationInvalid.code(),
-                    format!(
-                        "operation={} text_read_budget={} used={} limit={}",
-                        operation.id, overrun.budget, overrun.used, overrun.limit
-                    ),
-                );
-                refused.declaration_issue =
-                    Some(Box::new(actingcommand_contract::ResourceDeclarationIssue {
-                        declaration_file: operation_path.to_owned(),
-                        field_path: format!("/operations/{index}/when"),
-                        schema_version: Some(self.schema_version.clone()),
-                        reason: actingcommand_contract::ResourceDeclarationReason::InvalidValue,
-                    }));
-                return Err(refused);
+            self.text_reads_within_budget(
+                evaluator,
+                target,
+                (
+                    format!("operation={}", operation.id),
+                    operation_path,
+                    format!("/operations/{index}/when"),
+                ),
+            )?;
+        }
+        // Workflow #506 S1 (`contracts/linear-steps.md`, "A bounded loop"): a linear loop's
+        // `continue` names its target by the same rule, judged on the round's one frame; a target
+        // it refuses is `contained_task_linear_invalid`, `reason=loop_continue`.
+        if let Some(condition) = self
+            .linear_loop
+            .as_ref()
+            .and_then(super::linear::linear_loop::TaskLoop::condition)
+        {
+            let target = condition.target_id();
+            if !judged_on_one_frame(evaluator, target) {
+                return Err(ContainedTaskError::with_detail(
+                    ExecutionKernelCode::ContainedTaskLinearInvalid.code(),
+                    "reason=loop_continue",
+                ));
             }
+            self.text_reads_within_budget(
+                evaluator,
+                target,
+                (
+                    super::linear::linear_loop::LOOP_MEMBER.to_owned(),
+                    operation_path,
+                    format!("/{}/continue", super::linear::linear_loop::LOOP_MEMBER),
+                ),
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Workflow #390 EXEC-1: the text reads of `target` stay within the static budget, as a guard's
+    /// do; an exceeded budget is a refused declaration at the member `field_path` of the task file
+    /// `operation_path`, its detail naming `subject` (Workflow #506 S1: a `when`'s operation, or the
+    /// loop whose `continue` names the target).
+    fn text_reads_within_budget(
+        &self,
+        evaluator: &RecognitionEvaluator,
+        target: &str,
+        (subject, operation_path, field_path): (String, &str, String),
+    ) -> Result<(), ContainedTaskError> {
+        let mut count = actingcommand_recognition_pack::TextReadCount::default();
+        if let Err(overrun) = evaluator.count_text_reads(&mut count, target) {
+            let mut refused = ContainedTaskError::with_detail(
+                SharedCode::ResourceDeclarationInvalid.code(),
+                format!(
+                    "{subject} text_read_budget={} used={} limit={}",
+                    overrun.budget, overrun.used, overrun.limit
+                ),
+            );
+            refused.declaration_issue =
+                Some(Box::new(actingcommand_contract::ResourceDeclarationIssue {
+                    declaration_file: operation_path.to_owned(),
+                    field_path,
+                    schema_version: Some(self.schema_version.clone()),
+                    reason: actingcommand_contract::ResourceDeclarationReason::InvalidValue,
+                }));
+            return Err(refused);
         }
         Ok(())
     }
@@ -347,6 +390,18 @@ impl TaskProgram {
         }
         Ok(())
     }
+}
+
+/// Workflow #390 EXEC-1: whether `target` is judged on one frame, the rule a `when` target is held
+/// to and (Workflow #506 S1) a linear loop's `continue` target too: a target of the recognition pack
+/// that is not `click_only` and not under target consensus (a value test whose side declares an
+/// agreement is sampled under target consensus, so it is refused; one without an agreement is
+/// admitted).
+fn judged_on_one_frame(evaluator: &RecognitionEvaluator, target: &str) -> bool {
+    evaluator
+        .target_kind(target)
+        .is_ok_and(|kind| kind != TargetKind::ClickOnly)
+        && !evaluator.pack().target_consensus.contains_key(target)
 }
 
 /// #411 B22: `failed` is the guard target itself or one member of it, a composite of the pack

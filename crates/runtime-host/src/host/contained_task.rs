@@ -811,6 +811,9 @@ pub(super) struct ContainedRunControl {
     /// reads in memory instead of the ledger ([`RunEntry`]).
     entry_checked: std::sync::OnceLock<()>,
     entry_started: std::sync::OnceLock<()>,
+    /// Workflow #506 S1 (`contracts/linear-steps.md`, "A bounded loop"): set once, before a run
+    /// the policy dispatched executes: its package's loop takes its rounds from the dispatch.
+    policy_dispatch: std::sync::OnceLock<()>,
 }
 
 /// Workflow #490 ENTRY-A fix round 3 (ruling 6; `contracts/policy-suspension.md`, "Where a block's
@@ -1061,6 +1064,7 @@ impl ContainedRunControl {
             package_began: std::sync::OnceLock::new(),
             entry_checked: std::sync::OnceLock::new(),
             entry_started: std::sync::OnceLock::new(),
+            policy_dispatch: std::sync::OnceLock::new(),
         }
     }
 
@@ -1239,6 +1243,16 @@ impl ContainedRunControl {
     /// break-in of the package content it runs.
     fn note_past_break_in(&self) {
         let _ = self.past_break_in.set(());
+    }
+
+    /// Workflow #506 S1: notes, before a run the policy dispatched executes, that it is one.
+    fn note_policy_dispatch(&self) {
+        let _ = self.policy_dispatch.set(());
+    }
+
+    /// Workflow #506 S1: what [`Self::note_policy_dispatch`] noted.
+    fn policy_dispatch(&self) -> bool {
+        self.policy_dispatch.get().is_some()
     }
 
     /// Workflow #463 U1b fix round 2 (review item 3): notes that the run's kernel run of its
@@ -4914,6 +4928,18 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
     /// Workflow #463 U1b: what the run's scheduled path noted of its pair's break-in.
     fn unrecorded_screen_end(&self) -> actingcommand_execution_kernel::UnrecordedScreenEnd {
         self.control.unrecorded_screen_end()
+    }
+
+    /// Workflow #506 S1 (`contracts/linear-steps.md`, "A bounded loop"): whether the policy
+    /// dispatched the run, as its scheduled path noted before it executed; a direct run, a Lab run
+    /// and a trial are none.
+    fn policy_dispatch(&self) -> bool {
+        self.control.policy_dispatch()
+    }
+
+    /// Workflow #506 S1: a loop's end, a row of the task diagnostic on the frame captured last.
+    fn record_loop_exit(&mut self, outcome: Outcome) -> Result<(), Self::Error> {
+        self.diagnostic_loop_exit(outcome)
     }
 
     /// Workflow #463 U1, fix round 2 (rule 6): the Runtime-clock time left before the earlier of
@@ -9108,6 +9134,9 @@ impl HostShared {
         {
             active_run.control.note_past_break_in();
         }
+        // Workflow #506 S1 (`contracts/linear-steps.md`, "A bounded loop"): the run is the policy's
+        // dispatch, so its package's loop takes its rounds from what the dispatch carries.
+        active_run.control.note_policy_dispatch();
         // Workflow #429 R-0b (register §1.238): the policy run shows while it executes, with the
         // request it runs as (the one `contained_runs` tracks) and its package; its guard drops
         // however the run returns.

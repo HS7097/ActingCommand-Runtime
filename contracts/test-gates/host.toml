@@ -5252,3 +5252,11 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_503_factp::factp_h5_a_record_that_enters_behind_the_cursor_is_not_seen_and_none_that_stayed_is_lost",
 ]
 incident = ["#503 FACT-P"]
+
+# Workflow #506 S1 (0.12.106; register §1.564; brief rd-1123/brief-506-s1.md, rulings 2, 4, 5 and 6; contracts/linear-steps.md, "A bounded loop"), the host's half, through the host with the fake device and a vision provider that reads 20 everywhere, no clock read. A linear_steps package (shop, reward, done; buy shop to reward and close back, the loop's first and last, at_most 3, continue present of a mark of shop; leave shop to done) whose buy declares an adjustment consuming the amount its confirmation frame reads from resource.loop_spent, 100 before the run, and whose mark stock reads resource.loop_stock on shop: a direct run, the mark shown on shop for two rounds and gone on the third's, buys twice, then buy taps nothing, the loop ends and leave runs. Completed on done after six steps and five taps; the adjustment confirmed in each round and its two writes planned in order, resource.loop_spent 60 (100 less 20, less 20) from resource_adjustment:task/spent; the reading of shop on each arrival publishes resource.loop_stock 20; the run's task diagnostic holds one row of the phase loop, contained_task_loop_condition_not_met naming buy, neutral/shop, two rounds of three and requested
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_506_loop::loop_h_a_direct_run_buys_round_after_round_and_writes_its_end_in_the_diagnostic",
+]
+incident = ["#506 S1"]

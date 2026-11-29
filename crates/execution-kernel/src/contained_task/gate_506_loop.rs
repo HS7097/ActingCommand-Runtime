@@ -1,0 +1,1427 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// Workflow #506 S1 (0.12.106; register §1.564; contracts/linear-steps.md, "A bounded loop"; the
+// coordinator's rulings 1 to 10 in the work order of board #506, not the owner's words): the entry
+// task of a `linear_steps` package may declare one `loop` over a contiguous body of its operations,
+// `first` to `last`, which leaves the loop page and comes back to it. Its rounds in effect are
+// decided once, before the first capture: a policy dispatch that carries `run_cap` makes the lesser
+// of it and `at_most`, one whose `spend_bounded` is false `at_most`, any other policy dispatch one
+// round, a run without a dispatch `at_most`. Each round is decided on its own frame: before a round
+// after the first, a task budget below `round_ms` ends the loop; then `continue` on the frame the
+// first operation decides on, then a select `first`'s own decision. A condition read and not
+// holding ends the loop; one that cannot be judged fails the run before the round's first input.
+// Every end goes to the operation after `last`, on the frame it was decided on, and is told to the
+// runtime as an info outcome (`contained_task_loop_*`).
+//
+// Every expected value comes from those rulings and the package values below, never from the code.
+// The packages are synthetic `neutral` packages admitted by the kernel's whole admission
+// (`PreparedContainedTask::load_with_vision_provider`, the declaration gate included), or by linear
+// admission alone for its reasons. A frame is 7 x 1: pixel 0 names the page (home, list, detail,
+// extra, done), pixel 1 is the "can buy" mark (green) and the select step's guard, pixel 2 a text
+// code an OCR target reads, pixels 3-4 and 5-6 two cards (a name code and an open mark), K1's
+// fixed slots (`gate_463_k1`). A scripted OCR provider reads the text of the code in the pixel its
+// region starts on, and fails for one code. The click path taps from home into the list (`open`),
+// from the list into the detail page (`buy`, the loop's first), back to the list (`ok`, its last)
+// and from the list to done (`close`). The runs play scripted frames on the kernel's scripted clock
+// (EXEC-I4): the device shows `screens[n]` after `n` inputs, each segment's last frame repeating;
+// the runtime around it answers the run's fact snapshot as the host does, says whether a policy
+// dispatched the run, and keeps every end of the loop it is told.
+
+use super::tests::scripted::{ScriptedFrame, ScriptedRuntime};
+use super::*;
+use actingcommand_contract::{
+    FactRecord, FactValue, InstanceFactContext, InstanceFactSnapshot, MaintenanceUse,
+    ReaderProblem, ResourceDeclarationReason, TaskSelectionOutcome,
+};
+use actingcommand_recognition_pack::{
+    NnProviderRequest, NnProviderResult, OcrProviderRequest, OcrProviderResult,
+    OcrProviderTextBlock, VisionProviderError, VisionProviderErrorCode,
+};
+use serde_json::{Value, json};
+use std::io::{Cursor, Write};
+use zip::{ZipWriter, write::FileOptions};
+
+const LINEAR_INVALID: &str = ExecutionKernelCode::ContainedTaskLinearInvalid.as_str();
+const NOT_MET: &str = ExecutionKernelCode::ContainedTaskLoopConditionNotMet.as_str();
+const REACHED: &str = ExecutionKernelCode::ContainedTaskLoopRoundsReached.as_str();
+const TIME_SHORT: &str = ExecutionKernelCode::ContainedTaskLoopTimeShort.as_str();
+const UNRESOLVED: &str = ExecutionKernelCode::ContainedTaskLoopConditionUnresolved.as_str();
+
+const WIDTH: u32 = 7;
+const STEP_MS: u64 = 5_000;
+const ARRIVAL_MS: u64 = 1_000;
+const TASK_MS: u64 = 60_000;
+const ROUND_MS: u64 = 1_000;
+const NOW_UNIX_MS: u64 = 1_000_000;
+const INSTANCE: &str = "neutral.instance";
+const MODEL_SHA256: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+// The schedule values a policy dispatch hands its run (SS-6; and slice S3's, which this build only
+// reads).
+const RUN_CAP: &str = "run_cap";
+const SPEND_BOUNDED: &str = "spend_bounded";
+const RUN_CAP_KEY: &str = "session.dispatch.schedule.run_cap";
+// The detector pages.
+const HOME_PAGE: &str = "neutral/home";
+const LIST_PAGE: &str = "neutral/list";
+const DETAIL_PAGE: &str = "neutral/detail";
+const EXTRA_PAGE: &str = "neutral/extra";
+const DONE_PAGE: &str = "neutral/done";
+// The targets a loop's `continue` names: the mark (a colour) and the text code (an OCR read).
+const MARK: &str = "mark/can_buy";
+const TEXT: &str = "text/can_buy";
+
+const HOME: [u8; 3] = [255, 0, 255];
+const LIST: [u8; 3] = [255, 0, 0];
+const DETAIL: [u8; 3] = [0, 0, 255];
+const EXTRA: [u8; 3] = [0, 255, 255];
+const DONE: [u8; 3] = [255, 255, 0];
+const GREEN: [u8; 3] = [0, 255, 0];
+const BLACK: [u8; 3] = [0, 0, 0];
+// The codes a name or text pixel shows, and the text each one reads as; `FAILING` makes the
+// provider fail.
+const UNREAD: u8 = 0;
+const ALPHA: u8 = 1;
+const BRAVO: u8 = 2;
+const YES: u8 = 3;
+const FAILING: u8 = 9;
+const TEXTS: [&str; 4] = ["", "alpha", "bravo", "yes"];
+
+type RunResult = Result<ContainedTaskOutcome, ContainedTaskRunError<&'static str>>;
+// One step of a run's records: its operation, the page it starts on and the page it finishes on
+// after its tap, or `None` where it made no input and finished on the page it started on.
+type Step = (&'static str, &'static str, Option<&'static str>);
+
+const OPEN: Step = ("open", HOME_PAGE, Some(LIST_PAGE));
+const BUY: Step = ("buy", LIST_PAGE, Some(DETAIL_PAGE));
+const OK: Step = ("ok", DETAIL_PAGE, Some(LIST_PAGE));
+const BUY_NOT_MET: Step = ("buy", LIST_PAGE, None);
+const CLOSE: Step = ("close", LIST_PAGE, Some(DONE_PAGE));
+
+// Reads the text of the code in the pixel its region starts on, at confidence 0.99 (an unread code
+// gives no text and no confidence); `FAILING` fails as a provider that is unavailable does.
+#[derive(Debug)]
+struct Shown;
+
+impl VisionProvider for Shown {
+    fn require_ocr_model(
+        &self,
+        _model_ref: &str,
+        _model_sha256: &str,
+    ) -> Result<(), VisionProviderError> {
+        Ok(())
+    }
+
+    fn require_nn_model(
+        &self,
+        _model_ref: &str,
+        _model_sha256: &str,
+    ) -> Result<(), VisionProviderError> {
+        Err(VisionProviderError::new(
+            VisionProviderErrorCode::Unavailable,
+            "no NN model in this fixture",
+        ))
+    }
+
+    fn read_text(
+        &self,
+        request: OcrProviderRequest<'_>,
+    ) -> Result<OcrProviderResult, VisionProviderError> {
+        let pixel = usize::try_from(request.region.x).expect("a region on the frame") * 3;
+        let code = request.frame.rgb8_pixels[pixel];
+        if code == FAILING {
+            return Err(VisionProviderError::new(
+                VisionProviderErrorCode::Unavailable,
+                "the scripted provider fails on this code",
+            ));
+        }
+        let text = TEXTS.get(usize::from(code)).copied().unwrap_or_default();
+        let (blocks, confidence) = if text.is_empty() {
+            (Vec::new(), None)
+        } else {
+            (
+                vec![OcrProviderTextBlock {
+                    text: text.to_owned(),
+                    rect: request.region,
+                    confidence: Some(0.99),
+                }],
+                Some(0.99),
+            )
+        };
+        Ok(OcrProviderResult {
+            ppocr_diagnostics: Vec::new(),
+            text: text.to_owned(),
+            blocks,
+            confidence,
+            detection: None,
+        })
+    }
+
+    fn classify(
+        &self,
+        _request: NnProviderRequest<'_>,
+    ) -> Result<NnProviderResult, VisionProviderError> {
+        Err(VisionProviderError::new(
+            VisionProviderErrorCode::Unavailable,
+            "no NN model in this fixture",
+        ))
+    }
+}
+
+// One screen: the page's colour, the mark shown or not, the text code, then each card's name code
+// and open mark.
+fn screen(
+    page: [u8; 3],
+    (mark, text): (bool, u8),
+    first: (u8, bool),
+    second: (u8, bool),
+) -> ScriptedFrame {
+    let lit = |shown: bool| if shown { GREEN } else { BLACK };
+    ScriptedFrame::rgb(
+        WIDTH,
+        1,
+        &[
+            page,
+            lit(mark),
+            [text, 0, 0],
+            [first.0, 0, 0],
+            lit(first.1),
+            [second.0, 0, 0],
+            lit(second.1),
+        ],
+    )
+}
+
+// A screen of `page` with nothing else on it.
+fn plain(page: [u8; 3]) -> ScriptedFrame {
+    screen(page, (false, UNREAD), (UNREAD, false), (UNREAD, false))
+}
+
+// The list (the loop page) with the mark shown or not, its text reading `yes`.
+fn shop(mark: bool) -> ScriptedFrame {
+    screen(LIST, (mark, YES), (UNREAD, false), (UNREAD, false))
+}
+
+// The list with its two cards, the mark shown (the select step's guard).
+fn cards(first: (u8, bool), second: (u8, bool)) -> ScriptedFrame {
+    screen(LIST, (true, YES), first, second)
+}
+
+// The click path's screens: home, then `rounds` times the list with the mark and the detail page,
+// then `last` (the list the next round starts on), then done.
+fn bought(rounds: usize, last: ScriptedFrame) -> Vec<Vec<ScriptedFrame>> {
+    let mut screens = vec![vec![plain(HOME)]];
+    for _ in 0..rounds {
+        screens.push(vec![shop(true)]);
+        screens.push(vec![plain(DETAIL)]);
+    }
+    screens.push(vec![last]);
+    screens.push(vec![plain(DONE)]);
+    screens
+}
+
+// The linear control of a path of `max_steps` operations.
+fn control(max_steps: usize) -> Value {
+    json!({
+        "schema_version": "Lab-1y.control.v2",
+        "package_id": "neutral.linear.loop",
+        "execution_mode": "linear_steps",
+        "game": "neutral",
+        "server": "test",
+        "resolution": {"width": WIDTH, "height": 1},
+        "entry_task_id": "task",
+        "capture_interval_ms": 50,
+        "step_timeout_ms": STEP_MS,
+        "timeout_ms": TASK_MS,
+        "max_steps": max_steps
+    })
+}
+
+// A trusted tap `id` at pixel 0 from `from` to `to`, expected within the arrival budget.
+fn tap(id: &str, from: &str, to: &str) -> Value {
+    json!({"id": id, "from": from, "to": to,
+           "click": {"kind": "point", "x": 0, "y": 0},
+           "unguarded_trusted_coordinate": true,
+           "expect_after": {"page_id": to, "timeout_ms": ARRIVAL_MS}})
+}
+
+// The loop from `first` to `last`, `at_most` rounds of `round_ms`, with `continue` `present` of
+// `condition` where one is given.
+fn loop_of(
+    (first, last): (&str, &str),
+    at_most: u32,
+    round_ms: u64,
+    condition: Option<&str>,
+) -> Value {
+    let mut declared = json!({"first": first, "last": last,
+                              "rounds": {"at_most": at_most}, "round_ms": round_ms});
+    if let Some(target) = condition {
+        declared["continue"] = json!({"present": target});
+    }
+    declared
+}
+
+// A task from home to `target` over `operations`, with `linear_loop` as its `loop` where given.
+fn task(target: &str, operations: Vec<Value>, linear_loop: Option<Value>) -> Value {
+    let max_steps = operations.len();
+    let mut task = json!({
+        "schema_version": "0.9",
+        "task_id": "task",
+        "game": "neutral",
+        "server_scope": ["test"],
+        "coordinate_space": {"width": WIDTH, "height": 1},
+        "entry_page": "home",
+        "target_page": target,
+        "max_steps": max_steps,
+        "operations": operations
+    });
+    if let Some(declared) = linear_loop {
+        task["loop"] = declared;
+    }
+    task
+}
+
+// The click path: `open`, `buy`, `ok`, `close`.
+fn click_path() -> Vec<Value> {
+    vec![
+        tap("open", "home", "list"),
+        tap("buy", "list", "detail"),
+        tap("ok", "detail", "list"),
+        tap("close", "list", "done"),
+    ]
+}
+
+// The click path with its loop from `buy` to `ok`, `at_most` rounds of `round_ms`, while
+// `condition` is present.
+fn click_task(at_most: u32, round_ms: u64, condition: &str) -> Value {
+    task(
+        "done",
+        click_path(),
+        Some(loop_of(("buy", "ok"), at_most, round_ms, Some(condition))),
+    )
+}
+
+// The list's two cards as fixed slots (K1's), each reading the business identity `member` of its
+// name and whether it is `open`.
+fn cards_layout() -> Value {
+    let slot = |x: u32, name: &str, open: &str| {
+        json!({"rect": {"x": x, "y": 0, "width": 2, "height": 1},
+               "click": {"x": x, "y": 0, "width": 2, "height": 1},
+               "targets": {"member": name, "open": open}})
+    };
+    json!({
+        "id": "layout/cards", "page_id": LIST_PAGE, "kind": "fixed_slots",
+        "features": [
+            {"name": "member", "value": "identity", "identity": {
+                "entries": [{"id": "member-a", "aliases": ["alpha"]},
+                            {"id": "member-b", "aliases": ["bravo"]}],
+                "recognition": {"kind": "ocr_aliases", "max_distance": 1, "minimum_margin": 1,
+                                "minimum_confidence_milli": 800}}},
+            {"name": "open", "value": "passed"}
+        ],
+        "slots": [slot(3, "card/first_name", "card/first_open"),
+                  slot(5, "card/second_name", "card/second_open")]
+    })
+}
+
+// K1's member set over the cards: every open card is a member, of equal score, `none_allowed`, the
+// lowest candidate ID first.
+fn member_policy() -> Value {
+    json!({
+        "schema_version": "actingcommand.selection-policy.v1",
+        "policy_id": "cards",
+        "applies_to": {
+            "candidate_layout_id": "layout/cards",
+            "outcome_keys": {"selected": "card_selected", "empty": "card_empty",
+                             "insufficient": "card_insufficient",
+                             "ambiguous": "card_ambiguous", "unknown": "card_unknown"}
+        },
+        "fields": [
+            {"name": "member",
+             "value_type": {"type": "enum_string", "allowed": ["member-a", "member-b"]}},
+            {"name": "open", "value_type": {"type": "boolean"}}
+        ],
+        "facts": [],
+        "gates": [{"gate_id": "open",
+                   "predicate": {"kind": "boolean_equals",
+                                 "value": {"source": "field", "field": "open"},
+                                 "expected": true},
+                   "on_unknown": {"kind": "drop_candidate"}}],
+        "scoring": [],
+        "selection": {"mode": "none_allowed", "required_count": 1},
+        "tie_break": [{"kind": "candidate_id", "direction": "lowest_first"}]
+    })
+}
+
+// The select step `pick` (K1's): from the list, guarded by the mark, it taps the chosen card into
+// the detail page.
+fn pick() -> Value {
+    json!({
+        "id": "pick", "from": "list", "to": "detail",
+        "expect_after": {"page_id": "detail", "timeout_ms": ARRIVAL_MS},
+        "guard": {"page_id": "list", "target_id": MARK,
+                  "expected_rect": {"x": 1, "y": 0, "width": 1, "height": 1},
+                  "color_probe": MARK},
+        "select": {"layout_id": "layout/cards", "policy": {"path": "policies/select.json"}}
+    })
+}
+
+// The select path, `open`, `pick`, `ok`, `close`, with its loop from `pick` to `ok`, `at_most`
+// rounds and no `continue`: the select step's decision is the round's condition.
+fn select_task(at_most: u32) -> Value {
+    let mut task = task(
+        "done",
+        vec![
+            tap("open", "home", "list"),
+            pick(),
+            tap("ok", "detail", "list"),
+            tap("close", "list", "done"),
+        ],
+        Some(loop_of(("pick", "ok"), at_most, ROUND_MS, None)),
+    );
+    task["candidate_layouts"] = json!([cards_layout()]);
+    task
+}
+
+// The page set: home, list, detail, extra and done, each told by pixel 0.
+fn pages() -> Value {
+    let pages = ["home", "list", "detail", "extra", "done"].map(|page| {
+        json!({"id": format!("neutral/{page}"), "required": [format!("page/{page}")],
+               "optional": [], "forbidden": []})
+    });
+    json!({"schema_version": "0.3", "pages": pages})
+}
+
+// The recognition pack: the pages' colours on pixel 0, the mark on pixel 1, the text on pixel 2,
+// each card's name (OCR) and open mark, and the task's candidate layouts where it declares some.
+fn pack(layouts: Option<&Value>) -> Value {
+    let colour = |id: &str, x: u32, expected: [u8; 3]| {
+        json!({"type": "color", "id": id,
+               "region": {"x": x, "y": 0, "width": 1, "height": 1}, "expected": expected})
+    };
+    let text = |id: &str, x: u32, expected: &str, minimum: f64| {
+        json!({"type": "ocr", "id": id, "region": {"x": x, "y": 0, "width": 1, "height": 1},
+               "languages": ["en"], "timeout_ms": 1000, "match_mode": "exact",
+               "expected": [expected], "case_sensitive": false, "minimum_confidence": minimum,
+               "model_ref": "PP-OCRv6_medium", "model_sha256": MODEL_SHA256})
+    };
+    let mut pack = json!({
+        "schema_version": "0.7",
+        "game": "neutral",
+        "server": "test",
+        "coordinate_space": {"width": WIDTH, "height": 1},
+        "defaults": {"color_max_distance": 0.0},
+        "targets": [
+            colour("page/home", 0, HOME),
+            colour("page/list", 0, LIST),
+            colour("page/detail", 0, DETAIL),
+            colour("page/extra", 0, EXTRA),
+            colour("page/done", 0, DONE),
+            colour(MARK, 1, GREEN),
+            text(TEXT, 2, "yes", 0.9),
+            text("card/first_name", 3, "0", 0.0),
+            colour("card/first_open", 4, GREEN),
+            text("card/second_name", 5, "0", 0.0),
+            colour("card/second_open", 6, GREEN)
+        ]
+    });
+    if let Some(layouts) = layouts {
+        pack["candidate_layouts"] = layouts.clone();
+    }
+    pack
+}
+
+fn bytes(value: &Value) -> Vec<u8> {
+    serde_json::to_vec(value).expect("JSON bytes")
+}
+
+// The package of `task` under `control`, with K1's member policy where the task declares
+// candidate layouts.
+fn package(control: &Value, task: &Value) -> Vec<u8> {
+    let layouts = task.get("candidate_layouts");
+    let mut entries = vec![
+        ("control.json", bytes(control)),
+        (
+            "resources/manifest.json",
+            bytes(&json!({"schema_version": "0.3", "entry_task_id": "task"})),
+        ),
+        ("resources/operations/task/task.json", bytes(task)),
+        (
+            "resources/recognition/neutral.test.pack.json",
+            bytes(&pack(layouts)),
+        ),
+        (
+            "resources/recognition/neutral.test.pages.json",
+            bytes(&pages()),
+        ),
+    ];
+    if layouts.is_some() {
+        entries.push((
+            "resources/operations/task/policies/select.json",
+            bytes(&member_policy()),
+        ));
+    }
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    let options = FileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for (path, content) in entries {
+        zip.start_file(path, options).expect("zip entry");
+        zip.write_all(&content).expect("zip bytes");
+    }
+    zip.finish().expect("finish zip").into_inner()
+}
+
+// The package as contained task admission prepares it, with the scripted OCR provider, or its
+// refusal.
+fn load(control: &Value, task: &Value) -> Result<PreparedContainedTask, ContainedTaskError> {
+    PreparedContainedTask::load_with_vision_provider(
+        INSTANCE,
+        &package(control, task),
+        Arc::new(Shown),
+    )
+}
+
+fn admitted(case: &str, task: &Value) -> PreparedContainedTask {
+    let operations = task["operations"].as_array().map_or(0, Vec::len);
+    load(&control(operations), task).unwrap_or_else(|error| panic!("{case}: refused: {error}"))
+}
+
+// The step plan of `task` as linear admission reads it: its refusal, if any.
+fn linear_admission(task: &Value) -> Result<(), ContainedTaskError> {
+    let operations = task["operations"].as_array().map_or(0, Vec::len);
+    let control = parse_task_control_declaration(control(operations)).expect("a valid control");
+    let program: TaskProgram = serde_json::from_value(task.clone()).expect("a task program");
+    let page_set: PageSet = serde_json::from_value(pages()).expect("page set");
+    let detector = PageDetector::new(page_set).expect("page detector");
+    program.validate_linear(&control, &detector).map(drop)
+}
+
+fn failed(case: &str, result: RunResult) -> ContainedTaskError {
+    match result {
+        Err(ContainedTaskRunError::Task(error)) => error,
+        Err(other) => panic!("{case}: expected a task failure, got {other:?}"),
+        Ok(outcome) => panic!("{case}: expected a task failure, the run ended {outcome:?}"),
+    }
+}
+
+// The run's normal end on `page` after `executed_steps`, with no key of the kernel's.
+fn completed(page: &str, executed_steps: u32) -> ContainedTaskOutcome {
+    ContainedTaskOutcome {
+        outcome: TaskOutcome::Success,
+        final_page: Some(page.to_owned()),
+        executed_steps,
+        selected_scheduling_outcome: None,
+        designated_effect_caps: Vec::new(),
+    }
+}
+
+// The records of the run's fact snapshot as the host overlays a policy dispatch's schedule values
+// `schedule` on the instance's records (`RunParameters::overlay`), here on none.
+fn dispatched(
+    package: &PreparedContainedTask,
+    schedule: Vec<(&str, FactValue)>,
+) -> Vec<FactRecord> {
+    let mut snapshot = InstanceFactSnapshot {
+        snapshot_id: "snapshot:506".to_owned(),
+        ledger_position: 1,
+        context: InstanceFactContext {
+            instance_id: INSTANCE.to_owned(),
+            server_id: "test".to_owned(),
+            game_id: "neutral".to_owned(),
+        },
+        records: Vec::new(),
+    };
+    package
+        .dispatched_run_parameters(Vec::new(), NOW_UNIX_MS - 1_000)
+        .with_dispatch_schedule(
+            schedule
+                .into_iter()
+                .map(|(key, value)| (key.to_owned(), value))
+                .collect(),
+            NOW_UNIX_MS - 1_000,
+        )
+        .overlay(&mut snapshot, NOW_UNIX_MS);
+    snapshot.records
+}
+
+// The scripted device behind a runtime that answers the run's fact snapshot as the host does
+// (`records` on the run's instance at `NOW_UNIX_MS`), says whether a policy dispatched the run
+// (`policy`), counts how often the snapshot was asked for and keeps each end of the loop it is told.
+struct Device {
+    script: ScriptedRuntime,
+    policy: bool,
+    records: Vec<FactRecord>,
+    fact_reads: usize,
+    exits: Vec<Outcome>,
+}
+
+impl Device {
+    // A run without a dispatch.
+    fn direct(screens: Vec<Vec<ScriptedFrame>>) -> Self {
+        Self {
+            script: ScriptedRuntime::new(screens),
+            policy: false,
+            records: Vec::new(),
+            fact_reads: 0,
+            exits: Vec::new(),
+        }
+    }
+
+    // A policy dispatch's run, its snapshot holding `records`.
+    fn dispatched(screens: Vec<Vec<ScriptedFrame>>, records: Vec<FactRecord>) -> Self {
+        Self {
+            policy: true,
+            records,
+            ..Self::direct(screens)
+        }
+    }
+
+    // Each end of the loop: its code and its values.
+    fn ends(&self) -> Vec<(String, Value)> {
+        self.exits
+            .iter()
+            .map(|outcome| {
+                (
+                    outcome.code().as_str().to_owned(),
+                    Value::Object(outcome.values().clone()),
+                )
+            })
+            .collect()
+    }
+
+    // Each decision record of a select step: its step index and its result.
+    fn decisions(&self) -> Vec<(u32, TaskSelectionOutcome)> {
+        self.script
+            .traces()
+            .iter()
+            .filter_map(|trace| match trace {
+                ContainedTaskTrace::SelectionEvaluated {
+                    step_index,
+                    selection,
+                    ..
+                } => Some((*step_index, selection.selection_result.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    // Each `StepFinished`: its step index, its operation and its page.
+    fn finished(&self) -> Vec<(u32, &str, &str)> {
+        self.script
+            .traces()
+            .iter()
+            .filter_map(|trace| match trace {
+                ContainedTaskTrace::StepFinished {
+                    step_index,
+                    operation_label,
+                    page_label,
+                    ..
+                } => Some((*step_index, operation_label.as_str(), page_label.as_str())),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+impl ContainedTaskRuntime for Device {
+    type Error = &'static str;
+
+    fn capture(&mut self) -> Result<ObservedFrame, Self::Error> {
+        self.script.capture()
+    }
+
+    fn selection_state(
+        &mut self,
+        request: SelectionStateRequest,
+    ) -> Result<SelectionState, Self::Error> {
+        self.fact_reads += 1;
+        Ok(SelectionState::Snapshot {
+            snapshot: InstanceFactSnapshot {
+                snapshot_id: "snapshot:506".to_owned(),
+                ledger_position: 1,
+                context: InstanceFactContext {
+                    instance_id: INSTANCE.to_owned(),
+                    server_id: request.server,
+                    game_id: request.game,
+                },
+                records: self.records.clone(),
+            },
+            now_unix_ms: NOW_UNIX_MS,
+        })
+    }
+
+    fn input(
+        &mut self,
+        action: InputAction,
+        frame: Option<InputFrameContext>,
+    ) -> Result<(), Self::Error> {
+        self.script.input(action, frame)
+    }
+
+    fn record(&mut self, trace: ContainedTaskTrace) -> Result<(), Self::Error> {
+        self.script.record(trace)
+    }
+
+    fn sampling_supported(&self) -> bool {
+        self.script.sampling_supported()
+    }
+
+    fn step_pacing(&mut self) -> Result<StepPacing, Self::Error> {
+        self.script.step_pacing()
+    }
+
+    fn step_action_gap(&mut self) -> Result<Duration, Self::Error> {
+        self.script.step_action_gap()
+    }
+
+    fn is_bookkeeping_failure(error: &Self::Error) -> bool {
+        <ScriptedRuntime as ContainedTaskRuntime>::is_bookkeeping_failure(error)
+    }
+
+    fn monotonic_now(&mut self) -> Instant {
+        self.script.monotonic_now()
+    }
+
+    fn pause(&mut self, duration: Duration) {
+        self.script.pause(duration);
+    }
+
+    fn policy_dispatch(&self) -> bool {
+        self.policy
+    }
+
+    fn record_loop_exit(&mut self, outcome: Outcome) -> Result<(), Self::Error> {
+        self.exits.push(outcome);
+        Ok(())
+    }
+}
+
+// What the run's records show of its steps, by the members the step and effect records carry, one
+// line each in order (LR-1's lines): a step's start (its index, its operation and its page), each
+// effect intent (the input as its JSON, whether it was drawn, the guard it was decided under), each
+// effect completion, and a step's end on the page that passed.
+fn step_lines(device: &Device) -> Vec<String> {
+    device
+        .script
+        .traces()
+        .iter()
+        .filter_map(|trace| match trace {
+            ContainedTaskTrace::StepStarted {
+                step_index,
+                operation_label,
+                from_page,
+                ..
+            } => Some(format!(
+                "step_started {step_index} {operation_label} {from_page}"
+            )),
+            ContainedTaskTrace::EffectIntent {
+                step_index,
+                operation_label,
+                action,
+                sampling,
+                guard,
+            } => Some(format!(
+                "effect_intent {step_index} {operation_label} {} sampling={} guard={}",
+                serde_json::to_string(action).expect("the input as JSON"),
+                if sampling.is_some() { "drawn" } else { "none" },
+                if matches!(guard, ContainedTaskGuardOutcome::TrustedCoordinate) {
+                    "trusted_coordinate"
+                } else {
+                    "evaluated"
+                }
+            )),
+            ContainedTaskTrace::EffectCompleted {
+                step_index,
+                operation_label,
+            } => Some(format!("effect_completed {step_index} {operation_label}")),
+            ContainedTaskTrace::StepFinished {
+                step_index,
+                operation_label,
+                page_label,
+                ..
+            } => Some(format!(
+                "step_finished {step_index} {operation_label} {page_label}"
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+// The lines of `steps`, step `n` the `n`-th of them: a trusted tap at pixel 0 from its page and
+// its end on the page it reached, or its end on its own page with no input.
+fn lines_of(steps: &[Step]) -> Vec<String> {
+    let mut lines = Vec::new();
+    for (index, (operation, from, to)) in steps.iter().enumerate() {
+        lines.push(format!("step_started {index} {operation} {from}"));
+        match to {
+            Some(to) => {
+                lines.push(format!(
+                    r#"effect_intent {index} {operation} {{"kind":"tap","x":0,"y":0}} sampling=none guard=trusted_coordinate"#
+                ));
+                lines.push(format!("effect_completed {index} {operation}"));
+                lines.push(format!("step_finished {index} {operation} {to}"));
+            }
+            None => lines.push(format!("step_finished {index} {operation} {from}")),
+        }
+    }
+    lines
+}
+
+// The steps of the click path that made `rounds` rounds and then ended its loop at the start of
+// the next one, with no input (`not_met`) or before it.
+fn click_steps(rounds: usize, not_met: bool) -> Vec<Step> {
+    let mut steps = vec![OPEN];
+    for _ in 0..rounds {
+        steps.extend([BUY, OK]);
+    }
+    if not_met {
+        steps.push(BUY_NOT_MET);
+    }
+    steps.push(CLOSE);
+    steps
+}
+
+// An end of the loop: its code and the values each end carries.
+fn end(code: &str, made: u32, limit: u32, source: &str) -> (String, Value) {
+    (
+        code.to_owned(),
+        json!({"pack_operation_id": "buy", "page_id": LIST_PAGE, "count": made,
+               "limit_count": limit, "rounds_source": source}),
+    )
+}
+
+// Rulings 2, 3 (a run without a dispatch), 5 and 6, records per round: a direct run of the click
+// path with `at_most` 5 buys three rounds while the mark shows. On the list the fourth round starts
+// on, the mark is gone: `buy` starts there, judges `continue` on that frame, makes no input and
+// finishes on the list; the loop ends with `contained_task_loop_condition_not_met` (three rounds
+// made of five, `requested`) and `close` decides on that frame. Every operation of every round has
+// its own step index, start, effect intent and completion and end, the steps of every round
+// counted: Completed on done after nine steps and eight inputs, no fact read.
+#[test]
+fn loop_three_rounds_then_the_condition_not_met_ends_the_loop_and_every_round_is_recorded() {
+    let prepared = admitted("the click loop", &click_task(5, ROUND_MS, MARK));
+    let mut device = Device::direct(bought(3, shop(false)));
+
+    let outcome = prepared
+        .run(&mut device)
+        .unwrap_or_else(|error| panic!("expected a normal end, got {error:?}"));
+
+    assert_eq!(outcome, completed(DONE_PAGE, 9));
+    assert_eq!(step_lines(&device), lines_of(&click_steps(3, true)));
+    assert_eq!(
+        device.script.inputs().len(),
+        8,
+        "{:?}",
+        device.script.inputs()
+    );
+    assert_eq!(device.ends(), [end(NOT_MET, 3, 5, "requested")]);
+    assert_eq!(device.fact_reads, 0);
+}
+
+// Ruling 3, the row `run_cap`: a policy dispatch that hands `run_cap` 2 makes two of the five rounds
+// asked for, the mark showing all along: after the second round the loop ends with
+// `contained_task_loop_rounds_reached` (2 of 2, `run_cap`) before any step of a third, and `close`
+// runs: six steps, six inputs, one fact read.
+#[test]
+fn loop_a_run_cap_below_at_most_makes_that_many_rounds() {
+    let prepared = admitted("the click loop", &click_task(5, ROUND_MS, MARK));
+    let records = dispatched(&prepared, vec![(RUN_CAP, FactValue::Integer(2))]);
+    let mut device = Device::dispatched(bought(2, shop(true)), records);
+
+    let outcome = prepared
+        .run(&mut device)
+        .unwrap_or_else(|error| panic!("expected a normal end, got {error:?}"));
+
+    assert_eq!(outcome, completed(DONE_PAGE, 6));
+    assert_eq!(step_lines(&device), lines_of(&click_steps(2, false)));
+    assert_eq!(device.script.inputs().len(), 6);
+    assert_eq!(device.ends(), [end(REACHED, 2, 2, "run_cap")]);
+    assert_eq!(device.fact_reads, 1);
+}
+
+// Ruling 3, the row `run_cap` at 0: no round is made; the loop ends before `buy` ever starts, and
+// `close` decides on the frame `open` arrived on: two steps, two inputs.
+#[test]
+fn loop_a_run_cap_of_zero_makes_no_round() {
+    let prepared = admitted("the click loop", &click_task(5, ROUND_MS, MARK));
+    let records = dispatched(&prepared, vec![(RUN_CAP, FactValue::Integer(0))]);
+    let mut device = Device::dispatched(bought(0, shop(true)), records);
+
+    let outcome = prepared
+        .run(&mut device)
+        .unwrap_or_else(|error| panic!("expected a normal end, got {error:?}"));
+
+    assert_eq!(outcome, completed(DONE_PAGE, 2));
+    assert_eq!(step_lines(&device), lines_of(&[OPEN, CLOSE]));
+    assert_eq!(device.script.inputs().len(), 2);
+    assert_eq!(device.ends(), [end(REACHED, 0, 0, "run_cap")]);
+}
+
+// Ruling 3, the row `one_run`: a policy dispatch that carries neither `run_cap` nor
+// `spend_bounded` makes one round, whatever `at_most` asks: four steps, `one_run`.
+#[test]
+fn loop_a_dispatch_without_run_cap_makes_one_round() {
+    let prepared = admitted("the click loop", &click_task(5, ROUND_MS, MARK));
+    let mut device = Device::dispatched(bought(1, shop(true)), Vec::new());
+
+    let outcome = prepared
+        .run(&mut device)
+        .unwrap_or_else(|error| panic!("expected a normal end, got {error:?}"));
+
+    assert_eq!(outcome, completed(DONE_PAGE, 4));
+    assert_eq!(step_lines(&device), lines_of(&click_steps(1, false)));
+    assert_eq!(device.ends(), [end(REACHED, 1, 1, "one_run")]);
+    assert_eq!(device.fact_reads, 1);
+}
+
+// Ruling 4, the row `requested`: a run without a dispatch makes `at_most` rounds, three, the mark
+// showing all along, and reads no fact: eight steps, `requested`.
+#[test]
+fn loop_a_run_without_a_dispatch_makes_at_most_rounds() {
+    let prepared = admitted("the click loop", &click_task(3, ROUND_MS, MARK));
+    let mut device = Device::direct(bought(3, shop(true)));
+
+    let outcome = prepared
+        .run(&mut device)
+        .unwrap_or_else(|error| panic!("expected a normal end, got {error:?}"));
+
+    assert_eq!(outcome, completed(DONE_PAGE, 8));
+    assert_eq!(step_lines(&device), lines_of(&click_steps(3, false)));
+    assert_eq!(device.ends(), [end(REACHED, 3, 3, "requested")]);
+    assert_eq!(device.fact_reads, 0);
+}
+
+// Ruling 3, the row `unbounded`: a policy dispatch whose snapshot holds `spend_bounded` false and no
+// `run_cap` makes `at_most` rounds (`unbounded`); one that holds it true makes one round, as one
+// that holds nothing (`one_run`): the value changes nothing there.
+#[test]
+fn loop_spend_bounded_false_makes_at_most_rounds_and_true_changes_nothing() {
+    let prepared = admitted("the click loop", &click_task(3, ROUND_MS, MARK));
+    for (bounded, rounds, source) in [(false, 3, "unbounded"), (true, 1, "one_run")] {
+        let records = dispatched(
+            &prepared,
+            vec![(SPEND_BOUNDED, FactValue::Boolean(bounded))],
+        );
+        let mut device = Device::dispatched(bought(rounds, shop(true)), records);
+
+        let outcome = prepared.run(&mut device).unwrap_or_else(|error| {
+            panic!("spend_bounded {bounded}: expected a normal end, got {error:?}")
+        });
+
+        let made = u32::try_from(rounds).expect("rounds");
+        assert_eq!(
+            outcome,
+            completed(DONE_PAGE, 2 + 2 * made),
+            "spend_bounded {bounded}"
+        );
+        assert_eq!(
+            step_lines(&device),
+            lines_of(&click_steps(rounds, false)),
+            "spend_bounded {bounded}"
+        );
+        assert_eq!(
+            device.ends(),
+            [end(REACHED, made, made, source)],
+            "spend_bounded {bounded}"
+        );
+    }
+}
+
+// Ruling 2: `continue` names the OCR text, which reads `yes` on the list of the first round; on the
+// list of the second, the provider fails. `buy` starts there and the run fails with
+// `contained_task_loop_condition_unresolved` before the round's effect intent, naming `buy`, the
+// list, one round made of five, `requested` and the target's reason
+// (`contained_task_vision_provider_failed`): three inputs, the first round's alone after `open`.
+#[test]
+fn loop_an_unresolved_condition_fails_the_run_before_the_rounds_first_input() {
+    let prepared = admitted("the text loop", &click_task(5, ROUND_MS, TEXT));
+    let failing = screen(LIST, (true, FAILING), (UNREAD, false), (UNREAD, false));
+    let mut device = Device::direct(bought(1, failing));
+
+    let error = failed("an unread condition", prepared.run(&mut device));
+
+    assert_eq!(error.code().as_str(), UNRESOLVED, "{error}");
+    assert_eq!(
+        Value::Object(error.outcome().values().clone()),
+        json!({"pack_operation_id": "buy", "page_id": LIST_PAGE, "count": 1, "limit_count": 5,
+               "rounds_source": "requested",
+               "failure_code": ExecutionKernelCode::ContainedTaskVisionProviderFailed.as_str()})
+    );
+    // The lines of `open`, `buy` and `ok`, then the start of the second round's `buy` alone.
+    let mut lines = lines_of(&[OPEN, BUY, OK]);
+    lines.push("step_started 3 buy neutral/list".to_owned());
+    assert_eq!(step_lines(&device), lines);
+    assert_eq!(device.script.inputs().len(), 3);
+    assert!(device.ends().is_empty());
+}
+
+// Ruling 5 (`round_ms`): `round_ms` is the task's whole timeout and `ok` waits 10 ms after its tap,
+// so after the first round the task's time left is below `round_ms`: the loop ends with
+// `contained_task_loop_time_short` (one round made of five, `requested`, `required_ms` 60000 and
+// the time left, under it) before a second round, and `close` runs.
+#[test]
+fn loop_too_little_time_for_another_round_ends_the_loop_time_short() {
+    let mut task = click_task(5, TASK_MS, MARK);
+    task["operations"][2]["post_delay_ms"] = json!(10);
+    let prepared = admitted("a round of the whole timeout", &task);
+    let mut device = Device::direct(bought(1, shop(true)));
+
+    let outcome = prepared
+        .run(&mut device)
+        .unwrap_or_else(|error| panic!("expected a normal end, got {error:?}"));
+
+    assert_eq!(outcome, completed(DONE_PAGE, 4));
+    assert_eq!(step_lines(&device), lines_of(&click_steps(1, false)));
+    let ends = device.ends();
+    let [(code, values)] = ends.as_slice() else {
+        panic!("one end of the loop: {ends:?}");
+    };
+    assert_eq!(code, TIME_SHORT);
+    let remaining = values["remaining_ms"].as_u64().expect("remaining_ms");
+    assert!(remaining < TASK_MS, "{values}");
+    let (_, mut expected) = end(TIME_SHORT, 1, 5, "requested");
+    expected["required_ms"] = json!(TASK_MS);
+    expected["remaining_ms"] = json!(remaining);
+    assert_eq!(values, &expected);
+}
+
+// Rulings 2 and 8: a select step opens each round. The first two rounds' lists show the first card
+// open: `pick` decides `selected`, confirms and taps it, and `ok` brings the list back. On the third
+// round's list both cards are closed, both read: the policy decides `empty` with nothing unknown,
+// which is the loop's exit: `pick` taps nothing and finishes on the list, the loop ends
+// `contained_task_loop_condition_not_met` (two rounds made of five) and `close` runs. A decision
+// record per round, at its own step index. Where the second round's list shows a card open whose
+// name reads nothing, its identity unknown, the `empty` decision does not stand: the run fails
+// `selection_result_blocked`, nothing tapped in that round.
+#[test]
+fn loop_a_select_first_that_decides_empty_ends_the_loop_and_an_unknown_card_blocks_it() {
+    let prepared = admitted("the select loop", &select_task(5));
+    let open = || cards((ALPHA, true), (BRAVO, false));
+    let screens = vec![
+        vec![plain(HOME)],
+        vec![open()],
+        vec![plain(DETAIL)],
+        vec![open()],
+        vec![plain(DETAIL)],
+        vec![cards((ALPHA, false), (BRAVO, false))],
+        vec![plain(DONE)],
+    ];
+    let mut device = Device::direct(screens);
+
+    let outcome = prepared
+        .run(&mut device)
+        .unwrap_or_else(|error| panic!("expected a normal end, got {error:?}"));
+
+    assert_eq!(outcome, completed(DONE_PAGE, 7));
+    assert_eq!(
+        device.decisions(),
+        [
+            (1, TaskSelectionOutcome::Selected { count: 1 }),
+            (3, TaskSelectionOutcome::Selected { count: 1 }),
+            (5, TaskSelectionOutcome::Empty)
+        ]
+    );
+    assert_eq!(
+        device.finished(),
+        [
+            (0, "open", LIST_PAGE),
+            (1, "pick", DETAIL_PAGE),
+            (2, "ok", LIST_PAGE),
+            (3, "pick", DETAIL_PAGE),
+            (4, "ok", LIST_PAGE),
+            (5, "pick", LIST_PAGE),
+            (6, "close", DONE_PAGE)
+        ]
+    );
+    assert_eq!(device.script.inputs().len(), 6);
+    let (_, mut values) = end(NOT_MET, 2, 5, "requested");
+    values["pack_operation_id"] = json!("pick");
+    assert_eq!(device.ends(), [(NOT_MET.to_owned(), values)]);
+
+    let blocked = vec![
+        vec![plain(HOME)],
+        vec![open()],
+        vec![plain(DETAIL)],
+        vec![cards((ALPHA, false), (UNREAD, true))],
+    ];
+    let mut device = Device::direct(blocked);
+
+    let error = failed("an unknown card", prepared.run(&mut device));
+
+    assert_eq!(
+        error.code().as_str(),
+        ExecutionKernelCode::SelectionResultBlocked.as_str(),
+        "{error}"
+    );
+    assert_eq!(
+        device.decisions(),
+        [
+            (1, TaskSelectionOutcome::Selected { count: 1 }),
+            (3, TaskSelectionOutcome::Empty)
+        ]
+    );
+    assert_eq!(device.script.inputs().len(), 3);
+    assert!(device.ends().is_empty());
+}
+
+// The work order's case: an optional step inside the body. `buy` leads to the extra page, where the
+// optional `show` runs, in the first round; in the second the detail page comes at once and `show`
+// is skipped. Two rounds of two asked for, then `close`: seven steps.
+#[test]
+fn loop_an_optional_step_of_the_body_taken_in_one_round_is_skipped_in_the_next() {
+    let mut show = tap("show", "extra", "detail");
+    show["optional"] = json!({"settle_ms": 100});
+    let looped = task(
+        "done",
+        vec![
+            tap("open", "home", "list"),
+            tap("buy", "list", "extra"),
+            show,
+            tap("ok", "detail", "list"),
+            tap("close", "list", "done"),
+        ],
+        Some(loop_of(("buy", "ok"), 2, ROUND_MS, Some(MARK))),
+    );
+    let prepared = admitted("an optional step in the body", &looped);
+    let screens = vec![
+        vec![plain(HOME)],
+        vec![shop(true)],
+        vec![plain(EXTRA)],
+        vec![plain(DETAIL)],
+        vec![shop(true)],
+        vec![plain(DETAIL)],
+        vec![shop(true)],
+        vec![plain(DONE)],
+    ];
+    let mut device = Device::direct(screens);
+
+    let outcome = prepared
+        .run(&mut device)
+        .unwrap_or_else(|error| panic!("expected a normal end, got {error:?}"));
+
+    assert_eq!(outcome, completed(DONE_PAGE, 7));
+    assert_eq!(
+        step_lines(&device),
+        lines_of(&[
+            OPEN,
+            ("buy", LIST_PAGE, Some(EXTRA_PAGE)),
+            ("show", EXTRA_PAGE, Some(DETAIL_PAGE)),
+            OK,
+            ("buy", LIST_PAGE, Some(DETAIL_PAGE)),
+            OK,
+            CLOSE
+        ])
+    );
+    assert_eq!(device.ends(), [end(REACHED, 2, 2, "requested")]);
+}
+
+// Ruling 7: linear admission refuses a loop by each rule with its reason
+// (`contained_task_linear_invalid`) and, where one is at fault, the operation; the click loop
+// itself is admitted.
+#[test]
+fn loop_linear_admission_refuses_a_loop_by_each_rule_with_its_reason() {
+    linear_admission(&click_task(3, ROUND_MS, MARK)).expect("the click loop is admitted");
+    let looped = |declared: Value| task("done", click_path(), Some(declared));
+    let mut press = tap("plus", "detail", "detail");
+    press["click"]["x"] = json!(1);
+    press["presses"] = json!({"fact_key": RUN_CAP_KEY});
+    let mut optional_after = tap("show", "list", "extra");
+    optional_after["optional"] = json!({"settle_ms": 100});
+    let mut on_empty = select_task(3);
+    on_empty["operations"][1]["select"]["on_empty"] = json!({"outcome_key": "card_empty"});
+    let cases: Vec<(&str, Value, &str)> = vec![
+        (
+            "a first that names no operation",
+            looped(loop_of(("nothing", "ok"), 3, ROUND_MS, Some(MARK))),
+            "reason=loop_bounds",
+        ),
+        (
+            "a first after the last",
+            looped(loop_of(("ok", "buy"), 3, ROUND_MS, Some(MARK))),
+            "reason=loop_bounds",
+        ),
+        (
+            "a last that arrives on another page",
+            looped(loop_of(("buy", "buy"), 3, ROUND_MS, Some(MARK))),
+            "reason=loop_page operation=buy",
+        ),
+        (
+            "no operation after the last",
+            task(
+                "list",
+                vec![
+                    tap("open", "home", "list"),
+                    tap("buy", "list", "detail"),
+                    tap("ok", "detail", "list"),
+                ],
+                Some(loop_of(("buy", "ok"), 3, ROUND_MS, Some(MARK))),
+            ),
+            "reason=loop_last operation=ok",
+        ),
+        (
+            "no round",
+            looped(loop_of(("buy", "ok"), 0, ROUND_MS, Some(MARK))),
+            "reason=loop_rounds",
+        ),
+        (
+            "a round of no time",
+            looped(loop_of(("buy", "ok"), 3, 0, Some(MARK))),
+            "reason=loop_round_ms",
+        ),
+        (
+            "a round longer than the task",
+            looped(loop_of(("buy", "ok"), 3, TASK_MS + 1, Some(MARK))),
+            "reason=loop_round_ms",
+        ),
+        (
+            "a click first without continue",
+            looped(loop_of(("buy", "ok"), 3, ROUND_MS, None)),
+            "reason=loop_condition operation=buy",
+        ),
+        (
+            "a press step reading a fact in the body",
+            task(
+                "done",
+                vec![
+                    tap("open", "home", "list"),
+                    tap("buy", "list", "detail"),
+                    press,
+                    tap("ok", "detail", "list"),
+                    tap("close", "list", "done"),
+                ],
+                Some(loop_of(("buy", "ok"), 3, ROUND_MS, Some(MARK))),
+            ),
+            "reason=loop_member operation=plus",
+        ),
+        (
+            "an optional operation after the last",
+            task(
+                "done",
+                vec![
+                    tap("open", "home", "list"),
+                    tap("buy", "list", "detail"),
+                    tap("ok", "detail", "list"),
+                    optional_after,
+                    tap("close", "extra", "done"),
+                ],
+                Some(loop_of(("buy", "ok"), 3, ROUND_MS, Some(MARK))),
+            ),
+            "reason=loop_optional operation=show",
+        ),
+        (
+            "a select first that declares on_empty",
+            on_empty,
+            "reason=loop_select_on_empty operation=pick",
+        ),
+    ];
+    for (case, task, detail) in cases {
+        let error = linear_admission(&task).expect_err(case);
+        assert_eq!(error.code().as_str(), LINEAR_INVALID, "{case}: {error}");
+        assert_eq!(error.detail(), Some(detail), "{case}");
+    }
+}
+
+// Ruling 6 (the step budget): every operation once and the body again in each round after the
+// first stays within the 1000 steps a run may execute: four operations and a body of two admit 499
+// rounds (1000 steps, the package's most executed steps) and refuse 500 (1002) with `loop_rounds`.
+#[test]
+fn loop_the_step_bound_admits_1000_steps_and_refuses_more() {
+    let prepared = admitted("1000 steps", &click_task(499, ROUND_MS, MARK));
+    assert_eq!(prepared.maximum_executed_steps(), 1000);
+    let error =
+        linear_admission(&click_task(500, ROUND_MS, MARK)).expect_err("1002 steps are refused");
+    assert_eq!(error.code().as_str(), LINEAR_INVALID, "{error}");
+    assert_eq!(error.detail(), Some("reason=loop_rounds"));
+}
+
+// Rulings 1 and 7, the whole admission: the declaration gate refuses a malformed loop at its
+// pointer (`resource_declaration_invalid`): `reads`, which is not in this slice, and any other
+// unknown member (`UnknownField`), a missing `last` (`MissingField`), a `first` that is no string
+// (`InvalidType`), `at_most` 0 and 1001, `round_ms` 0 and a `continue` of both forms
+// (`InvalidValue`); a task member the gate does not know is refused the same way (`UnknownField` at
+// `/loops`), which is what every build before this one does with `/loop`. A `continue` whose target
+// the pack does not have is refused by linear admission (`reason=loop_continue`), and a page-graph
+// task that declares a loop at admission (`contained_task_program_invalid`, `loop requires
+// linear_steps`).
+#[test]
+fn loop_the_declaration_gate_and_admission_refuse_a_malformed_loop_at_its_place() {
+    let base = || click_task(3, ROUND_MS, MARK);
+    let with = |change: &dyn Fn(&mut Value)| {
+        let mut task = base();
+        change(&mut task);
+        task
+    };
+    let cases: Vec<(&str, Value, &str, ResourceDeclarationReason)> = vec![
+        (
+            "reads",
+            with(&|task: &mut Value| task["loop"]["reads"] = json!(["stock"])),
+            "/loop/reads",
+            ResourceDeclarationReason::UnknownField,
+        ),
+        (
+            "an unknown member",
+            with(&|task: &mut Value| task["loop"]["again"] = json!(true)),
+            "/loop/again",
+            ResourceDeclarationReason::UnknownField,
+        ),
+        (
+            "no last",
+            with(&|task: &mut Value| {
+                task["loop"]
+                    .as_object_mut()
+                    .expect("the loop")
+                    .remove("last");
+            }),
+            "/loop/last",
+            ResourceDeclarationReason::MissingField,
+        ),
+        (
+            "a first that is no string",
+            with(&|task: &mut Value| task["loop"]["first"] = json!(1)),
+            "/loop/first",
+            ResourceDeclarationReason::InvalidType,
+        ),
+        (
+            "no round",
+            with(&|task: &mut Value| task["loop"]["rounds"]["at_most"] = json!(0)),
+            "/loop/rounds/at_most",
+            ResourceDeclarationReason::InvalidValue,
+        ),
+        (
+            "1001 rounds",
+            with(&|task: &mut Value| task["loop"]["rounds"]["at_most"] = json!(1001)),
+            "/loop/rounds/at_most",
+            ResourceDeclarationReason::InvalidValue,
+        ),
+        (
+            "a round of no time",
+            with(&|task: &mut Value| task["loop"]["round_ms"] = json!(0)),
+            "/loop/round_ms",
+            ResourceDeclarationReason::InvalidValue,
+        ),
+        (
+            "a continue of both forms",
+            with(&|task: &mut Value| {
+                task["loop"]["continue"] = json!({"present": MARK, "absent": TEXT})
+            }),
+            "/loop/continue",
+            ResourceDeclarationReason::InvalidValue,
+        ),
+        (
+            "a task member the gate does not know",
+            with(&|task: &mut Value| task["loops"] = json!({})),
+            "/loops",
+            ResourceDeclarationReason::UnknownField,
+        ),
+    ];
+    for (case, task, pointer, reason) in cases {
+        let error = match load(&control(4), &task) {
+            Ok(_) => panic!("{case}: admitted"),
+            Err(error) => error,
+        };
+        assert_eq!(
+            error.code().as_str(),
+            SharedCode::ResourceDeclarationInvalid.as_str(),
+            "{case}: {error}"
+        );
+        let issue = error
+            .declaration_issue()
+            .unwrap_or_else(|| panic!("{case}: the declaration issue"));
+        assert_eq!(issue.field_path, pointer, "{case}");
+        assert_eq!(issue.reason, reason, "{case}");
+    }
+
+    let unknown_target =
+        with(&|task: &mut Value| task["loop"]["continue"] = json!({"present": "nothing"}));
+    let error = match load(&control(4), &unknown_target) {
+        Ok(_) => panic!("a continue of no target: admitted"),
+        Err(error) => error,
+    };
+    assert_eq!(error.code().as_str(), LINEAR_INVALID, "{error}");
+    assert_eq!(error.detail(), Some("reason=loop_continue"));
+
+    let mut page_graph = control(4);
+    page_graph["execution_mode"] = json!("navigable_route");
+    let error = match load(&page_graph, &base()) {
+        Ok(_) => panic!("a page graph with a loop: admitted"),
+        Err(error) => error,
+    };
+    assert_eq!(
+        error.code().as_str(),
+        ExecutionKernelCode::ContainedTaskProgramInvalid.as_str(),
+        "{error}"
+    );
+    assert_eq!(error.detail(), Some("loop requires linear_steps"));
+}
+
+// Ruling 7: a package with a loop is no prerequisite, return-home, entry recovery or startup
+// package (`linear_loop`), and, with a reading mark, no recognition package (`linear_loop`); the
+// same path without its loop is each.
+#[test]
+fn loop_a_package_with_a_loop_is_no_layer_startup_or_reader_package() {
+    let with = admitted("with a loop", &click_task(3, ROUND_MS, MARK));
+    assert_eq!(with.prerequisite_incompatibility(), Some("linear_loop"));
+    assert!(!with.is_entry_recovery_compatible());
+    assert_eq!(with.startup_incompatibility(), Some("linear_loop"));
+    let descriptor = with.package_descriptor();
+    assert_eq!(
+        descriptor.use_incompatibility(MaintenanceUse::ReturnHome),
+        Some("linear_loop")
+    );
+    assert_eq!(
+        descriptor.use_incompatibility(MaintenanceUse::Startup),
+        Some("linear_loop")
+    );
+
+    let mark = json!([{
+        "id": "stock", "fact_key": "resource.loop_stock", "page_id": "list",
+        "target_id": TEXT, "trim": "whitespace_v1",
+        "value": {"type": "unsigned_integer", "min": 0, "max": 100000},
+        "minimum_confidence_milli": 900, "valid_for_ms": 60000
+    }]);
+    let mappings = json!({"mappings": [{"outcome_key": "task_done",
+                                        "effect": "no_designated_effect",
+                                        "terminal_pages": ["done"]}]});
+    let mut reader = click_task(3, ROUND_MS, MARK);
+    reader["resource_readings"] = mark.clone();
+    reader["scheduling_outcome"] = mappings.clone();
+    let reader = admitted("a reader with a loop", &reader);
+    assert_eq!(
+        reader.recognition_incompatibility(),
+        Some(ReaderProblem::LinearLoop)
+    );
+    assert_eq!(
+        reader
+            .package_descriptor()
+            .use_incompatibility(MaintenanceUse::Recognition),
+        Some("linear_loop")
+    );
+
+    let mut plain_reader = task("done", click_path(), None);
+    plain_reader["resource_readings"] = mark;
+    plain_reader["scheduling_outcome"] = mappings;
+    let plain_reader = admitted("a reader without a loop", &plain_reader);
+    assert_eq!(plain_reader.recognition_incompatibility(), None);
+    let without = admitted("without a loop", &task("done", click_path(), None));
+    assert_eq!(without.prerequisite_incompatibility(), None);
+    assert!(without.is_entry_recovery_compatible());
+    assert_eq!(without.startup_incompatibility(), None);
+    assert_eq!(without.maximum_executed_steps(), 4);
+}
+
+// The work order's "byte for byte": the click path without its loop runs as a step plan ran before
+// it: each operation once, in order, four steps and four inputs, no end of a loop told and no fact
+// read, its step and effect records the lines of a plain run.
+#[test]
+fn loop_a_package_without_a_loop_runs_and_records_as_before() {
+    let prepared = admitted("without a loop", &task("done", click_path(), None));
+    let mut device = Device::direct(bought(1, shop(true)));
+
+    let outcome = prepared
+        .run(&mut device)
+        .unwrap_or_else(|error| panic!("expected a normal end, got {error:?}"));
+
+    assert_eq!(outcome, completed(DONE_PAGE, 4));
+    assert_eq!(step_lines(&device), lines_of(&click_steps(1, false)));
+    assert_eq!(device.script.inputs().len(), 4);
+    assert!(device.ends().is_empty());
+    assert_eq!(device.fact_reads, 0);
+}

@@ -258,6 +258,10 @@ pub(super) struct PreparedSelect {
     confirm: SelectConfirm,
     /// Workflow #404 FS-3: the admitted `track_px` of a step that confirms by tracking.
     track_px: Option<u32>,
+    /// Workflow #506 S1 (`contracts/linear-steps.md`, "A bounded loop"): the step opens each round
+    /// of its task's linear loop, so its `empty` decision with nothing unknown is the loop's exit,
+    /// decided as a step that declares `on_empty` decides it.
+    exits_loop: bool,
 }
 
 impl PreparedSelect {
@@ -297,6 +301,7 @@ impl PreparedSelect {
             identity_feature: None,
             confirm: SelectConfirm::default(),
             track_px: None,
+            exits_loop: false,
         }
     }
 
@@ -333,10 +338,13 @@ pub(super) enum SelectAttempt {
     Selected(Box<SelectedCandidate>),
     /// Nobody listed is present and nothing is unknown, and the step declares `on_empty` (S0
     /// §1.4, path P4): the run ends Completed with `outcome_key`, on the page `page_label` of
-    /// the step's last frame.
+    /// the step's last frame. Workflow #506 S1: or the step opens a round of its task's linear
+    /// loop, whose exit this is. `last_frame` is that last frame when a scan's moves took it
+    /// (boxed, as `Selected` is), `None` when it is the frame the attempt was handed.
     Empty {
         outcome_key: String,
         page_label: String,
+        last_frame: Option<Box<PageObservation>>,
     },
 }
 
@@ -374,10 +382,16 @@ pub(super) fn prepare_select_steps(
 ) -> Result<(), ContainedTaskError> {
     let task_id = program.task_id.clone();
     let scheduled = program.scheduling_outcome.is_some();
+    // Workflow #506 S1: the operation that opens each round of the task's linear loop, if any.
+    let loop_first = program
+        .linear_loop
+        .as_ref()
+        .map(|linear_loop| linear_loop.first().to_owned());
     for operation in &mut program.operations {
         let Some(select) = &operation.select else {
             continue;
         };
+        let exits_loop = loop_first.as_deref() == Some(operation.id.as_str());
         let failure = |code: Code, detail: String| {
             ContainedTaskError::with_detail(code, format!("operation={} {detail}", operation.id))
         };
@@ -460,7 +474,32 @@ pub(super) fn prepare_select_steps(
                 ));
             }
         }
-        if select.scan.is_some() || select.on_empty.is_some() {
+        // Workflow #506 S1 (`contracts/linear-steps.md`, "A bounded loop"): a select step that
+        // opens each round of a linear loop decides `empty` as one that declares `on_empty` does,
+        // its empty decision with nothing unknown being the loop's exit: a `none_allowed` policy,
+        // which alone decides `empty`; over a scan one that reads to its `end`, which alone covers
+        // its list; on a single frame `fixed_slots`, whose slots a projection reads every time.
+        if exits_loop {
+            if policy.selection.mode != SelectionMode::NoneAllowed {
+                return Err(failure(
+                    SELECT_INVALID,
+                    "loop mode=not_none_allowed".to_owned(),
+                ));
+            }
+            match &select.scan {
+                Some(scan) if !scan.declares_end() => {
+                    return Err(failure(SELECT_INVALID, "loop scan_end=absent".to_owned()));
+                }
+                None if layout.kind != CandidateLayoutKind::FixedSlots => {
+                    return Err(failure(
+                        SELECT_INVALID,
+                        "loop layout=not_fixed_slots".to_owned(),
+                    ));
+                }
+                _ => {}
+            }
+        }
+        if select.scan.is_some() || select.on_empty.is_some() || exits_loop {
             bound_inputs(layout, &policy, identity_feature.as_deref())
                 .map_err(|detail| failure(SELECT_INVALID, format!("upper_bound {detail}")))?;
         }
@@ -481,6 +520,7 @@ pub(super) fn prepare_select_steps(
             identity_feature,
             confirm: select.confirm(),
             track_px: select.track_px,
+            exits_loop,
         };
         operation.prepared_select = Some(Box::new(prepared));
     }
@@ -1605,16 +1645,18 @@ impl PreparedContainedTask {
         let mut record =
             selection_record(prepared, &projection, &snapshot, now_unix_ms, &decision)?;
         // Workflow #308 SEL-L4b: rules 2 and 3 of S0 §3.2 apply to a single-frame select that
-        // declares `on_empty`, whose record then carries `unknown_check` (§1.9).
-        let unknown_check = match &prepared.on_empty_key {
-            Some(_) => Some(single_frame_unknown_check(
+        // declares `on_empty`, whose record then carries `unknown_check` (§1.9). Workflow #506
+        // S1: and to one that opens a round of a linear loop.
+        let unknown_check = if prepared.on_empty_key.is_some() || prepared.exits_loop {
+            Some(single_frame_unknown_check(
                 prepared,
                 layout,
                 &projection,
                 &decision,
                 (&facts, &tables, now_unix_ms),
-            )?),
-            None => None,
+            )?)
+        } else {
+            None
         };
         record.unknown_check = unknown_check;
         let not_attempted = TaskSelectionConfirmation::NotAttempted;
@@ -1629,6 +1671,7 @@ impl PreparedContainedTask {
                 Ok(SelectAttempt::Empty {
                     outcome_key: prepared.on_empty_key.clone().unwrap_or_default(),
                     page_label: observation.page_label.clone(),
+                    last_frame: None,
                 }),
             ),
             (None, _) => (
@@ -2205,7 +2248,12 @@ impl PreparedContainedTask {
             (step_index, timing, deadline, draw),
             false,
         );
-        let selection = session.select(&mut source, prepared.on_empty_key.is_some());
+        // Workflow #506 S1: a step that opens a round of a linear loop ends empty as one that
+        // declares `on_empty` does.
+        let selection = session.select(
+            &mut source,
+            prepared.on_empty_key.is_some() || prepared.exits_loop,
+        );
         let (latest, guard) = source.into_parts();
         let ScanSelection {
             decision,
@@ -2251,8 +2299,13 @@ impl PreparedContainedTask {
             },
             ScanSelectEnd::Empty => Ok(SelectAttempt::Empty {
                 outcome_key: prepared.on_empty_key.clone().unwrap_or_default(),
-                page_label: latest
-                    .map_or_else(|| first.page_label.clone(), |frame| frame.page_label),
+                page_label: latest.as_ref().map_or_else(
+                    || first.page_label.clone(),
+                    |frame| frame.page_label.clone(),
+                ),
+                // Workflow #506 S1: the scan's last viewport, which a loop's next operation
+                // decides on.
+                last_frame: latest.map(Box::new),
             }),
             ScanSelectEnd::Failed(error) => Err(error),
         };
@@ -2926,6 +2979,7 @@ mod tests {
             identity_feature: None,
             confirm: SelectConfirm::CandidateSet,
             track_px: None,
+            exits_loop: false,
         }));
         let mut pack: actingcommand_recognition_pack::RecognitionPack =
             serde_json::from_value(serde_json::json!({

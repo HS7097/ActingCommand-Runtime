@@ -1444,3 +1444,369 @@ fn kc_a_list_readings_scan_without_an_end_is_refused_as_before() {
         );
     }
 }
+
+// Workflow #506 S1 (0.12.106; register §1.564; contracts/linear-steps.md, "A bounded loop"; the
+// coordinator's ruling 8 in the work order of board #506): a select over a scan may open each round
+// of a linear loop, and each round's scan starts anew from the frame its round starts on. On this
+// fixture's list (K-b's), `pick` (the first kind, wanting card 1) opens the loop's rounds, `ok`
+// taps on the detail page and brings the list back at its top, as one shop's list goes back to its
+// top after every purchase (the loop's last), and `close` taps on the list to the done page. The
+// stand-in is K-b's, but for those two taps at one point of their own: on the detail page it shows
+// the list at its top, on the list the done page (white at row 0).
+mod loop_rounds {
+    use super::*;
+
+    const DONE_PAGE: &str = "neutral/done";
+    // The point `ok` and `close` tap.
+    const POINT: (i32, i32) = (62, 94);
+
+    // What the loop's stand-in shows: K-b's list or detail page, or the done page.
+    #[derive(Clone, Copy)]
+    enum Showing {
+        Shop(Shown),
+        Done,
+    }
+
+    // The done page: white at row 0's first pixel, the background elsewhere.
+    fn done_frame() -> Frame {
+        image(WIDTH, HEIGHT, |x, y| {
+            if (x, y) == (0, 0) {
+                [255, 255, 255]
+            } else {
+                BACKGROUND
+            }
+        })
+    }
+
+    // The loop's task: `pick` over the first kind, then the trusted taps `ok` (the detail page to
+    // the list) and `close` (the list to done), the loop from `pick` to `ok` making at most
+    // `at_most` rounds, the select step's decision its condition.
+    fn loop_task(at_most: u32) -> Value {
+        let tap = |id: &str, from: &str, to: &str| {
+            json!({"id": id, "from": from, "to": to,
+                   "click": {"kind": "point", "x": POINT.0, "y": POINT.1},
+                   "unguarded_trusted_coordinate": true,
+                   "expect_after": {"page_id": to, "timeout_ms": 5000, "interval_ms": 200}})
+        };
+        json!({
+            "schema_version": "0.9",
+            "task_id": "task",
+            "game": "neutral",
+            "server_scope": ["test"],
+            "coordinate_space": {"width": WIDTH, "height": HEIGHT},
+            "entry_page": "list",
+            "target_page": "done",
+            "max_steps": 3,
+            "candidate_layouts": [card_layout()],
+            "loop": {"first": "pick", "last": "ok", "rounds": {"at_most": at_most},
+                     "round_ms": 1000},
+            "operations": [pick(first_kind(), false), tap("ok", "detail", "list"),
+                           tap("close", "list", "done")]
+        })
+    }
+
+    // K-b's package of `task` (`package_of`), with three operations and the done page, its
+    // variable's default `wanted`.
+    fn loop_package(task: &Value, wanted: &[&str]) -> Vec<u8> {
+        let options = IDS
+            .iter()
+            .zip(NAMES)
+            .map(|(id, name)| json!({"value": id, "title": {"en": name}}))
+            .collect::<Vec<_>>();
+        let control = json!({
+            "schema_version": "Lab-1y.control.v2",
+            "package_id": "neutral.linear.scan.loop",
+            "execution_mode": "linear_steps",
+            "game": "neutral",
+            "server": "test",
+            "resolution": {"width": WIDTH, "height": HEIGHT},
+            "entry_task_id": "task",
+            "capture_interval_ms": 100,
+            "step_timeout_ms": 32_000,
+            "timeout_ms": 300_000,
+            "max_steps": 3,
+            "variables": [{"name": VARIABLE, "type": "ordered", "title": {"en": "Card"},
+                           "options": options, "min_count": 1, "max_count": IDS.len(),
+                           "default": wanted}]
+        });
+        let colour = |id: &str, x: u32, expected: [u8; 3]| {
+            json!({"type": "color", "id": id,
+                   "region": {"x": x, "y": 0, "width": 1, "height": 1}, "expected": expected})
+        };
+        let pack = json!({
+            "schema_version": "0.7",
+            "game": "neutral",
+            "server": "test",
+            "coordinate_space": {"width": WIDTH, "height": HEIGHT},
+            "defaults": {"match_metric": "ccoeff_normed", "color_max_distance": 0.0},
+            "targets": [
+                colour("page/list", 0, [255, 0, 0]),
+                colour("page/detail", 0, [0, 0, 255]),
+                colour("page/done", 0, [255, 255, 255]),
+                colour("check/list_start", 1, [0, 255, 0]),
+                colour("check/list_end", 2, [0, 0, 255]),
+                colour("guard/list", 3, [0, 255, 0]),
+                {"type": "template", "id": "ui/card", "template_path": "assets/card.png",
+                 "region": "full_frame", "threshold": 0.95},
+                {"type": "ocr", "id": "card/name",
+                 "region": {"x": 0, "y": 0, "width": 12, "height": 4},
+                 "languages": ["en"], "timeout_ms": 2000, "match_mode": "exact",
+                 "expected": ["alpha"], "case_sensitive": true, "minimum_confidence": 0.8,
+                 "model_ref": "PP-OCRv6_medium", "model_sha256": MODEL_SHA256}
+            ],
+            "candidate_layouts": [card_layout()]
+        });
+        let pages = ["list", "detail", "done"].map(|page| {
+            json!({"id": format!("neutral/{page}"), "required": [format!("page/{page}")],
+                   "optional": [], "forbidden": []})
+        });
+        zip_entries(&[
+            ("control.json", bytes(&control)),
+            (
+                "resources/manifest.json",
+                bytes(&json!({"schema_version": "0.3", "entry_task_id": "task"})),
+            ),
+            ("resources/operations/task/task.json", bytes(task)),
+            ("resources/assets/card.png", marker_png()),
+            ("resources/recognition/neutral.test.pack.json", bytes(&pack)),
+            (
+                "resources/recognition/neutral.test.pages.json",
+                bytes(&json!({"schema_version": "0.3", "pages": pages})),
+            ),
+            (
+                "resources/operations/task/policies/select.json",
+                bytes(&policy()),
+            ),
+        ])
+    }
+
+    // The loop's stand-in: K-b's list, moved by every swipe and opened by a tap on a card, its
+    // detail page, and the done page; every frame committed with a reference of its own. The
+    // kernel's scripted runtime keeps the clock, the inputs and the traces; the stand-in keeps each
+    // end of the loop it is told.
+    struct LoopDevice {
+        clock: ScriptedRuntime,
+        showing: Showing,
+        facts: InstanceFactSnapshot,
+        ids: IdentifierIssuer,
+        captured: Vec<InputFrameReference>,
+        exits: Vec<Outcome>,
+    }
+
+    impl LoopDevice {
+        // The stand-in for a run without a dispatch of `task`, its list at its top.
+        fn new(task: &PreparedContainedTask) -> Self {
+            let mut facts = snapshot();
+            task.default_run_values().overlay(&mut facts, NOW_UNIX_MS);
+            Self {
+                clock: ScriptedRuntime::new(vec![vec![ScriptedFrame::rgb(1, 1, &[BACKGROUND])]]),
+                showing: Showing::Shop(Shown::List(0)),
+                facts,
+                ids: IdentifierIssuer::new().expect("identifier issuer"),
+                captured: Vec::new(),
+                exits: Vec::new(),
+            }
+        }
+    }
+
+    impl ContainedTaskRuntime for LoopDevice {
+        type Error = &'static str;
+
+        fn capture(&mut self) -> Result<ObservedFrame, Self::Error> {
+            let frame = match self.showing {
+                Showing::Shop(shown) => screen(shown, PLAIN),
+                Showing::Done => done_frame(),
+            };
+            let mut observed = ObservedFrame::from(frame);
+            let frame_id = *self
+                .ids
+                .mint_frame_id()
+                .map_err(|_| "a frame id")?
+                .transport();
+            let reference = InputFrameReference {
+                frame_id,
+                width: observed.frame.width,
+                height: observed.frame.height,
+            };
+            observed.input_reference = Some(reference);
+            self.captured.push(reference);
+            Ok(observed)
+        }
+
+        fn committed_input_frame(
+            &mut self,
+            reference: InputFrameReference,
+        ) -> Result<Option<InputFrameContext>, Self::Error> {
+            Ok(self
+                .captured
+                .contains(&reference)
+                .then(|| InputFrameContext::for_test(reference)))
+        }
+
+        fn input(
+            &mut self,
+            action: InputAction,
+            frame: Option<InputFrameContext>,
+        ) -> Result<(), Self::Error> {
+            self.showing = match (self.showing, &action) {
+                (Showing::Shop(Shown::List(_)), InputAction::Tap { x, y }) if (*x, *y) == POINT => {
+                    Showing::Done
+                }
+                (Showing::Shop(Shown::Detail), InputAction::Tap { .. }) => {
+                    Showing::Shop(Shown::List(0))
+                }
+                (Showing::Shop(Shown::List(offset)), InputAction::Swipe { y1, y2, .. }) => {
+                    Showing::Shop(Shown::List(moved(offset, *y1 - *y2)))
+                }
+                (Showing::Shop(Shown::List(_)), InputAction::Tap { .. }) => {
+                    Showing::Shop(Shown::Detail)
+                }
+                (showing, _) => showing,
+            };
+            self.clock.input(action, frame)
+        }
+
+        fn record(&mut self, trace: ContainedTaskTrace) -> Result<(), Self::Error> {
+            self.clock.record(trace)
+        }
+
+        fn sampling_supported(&self) -> bool {
+            self.clock.sampling_supported()
+        }
+
+        fn step_pacing(&mut self) -> Result<StepPacing, Self::Error> {
+            self.clock.step_pacing()
+        }
+
+        fn step_action_gap(&mut self) -> Result<Duration, Self::Error> {
+            self.clock.step_action_gap()
+        }
+
+        fn monotonic_now(&mut self) -> Instant {
+            self.clock.monotonic_now()
+        }
+
+        fn pause(&mut self, duration: Duration) {
+            self.clock.pause(duration);
+        }
+
+        fn selection_state(
+            &mut self,
+            _request: SelectionStateRequest,
+        ) -> Result<SelectionState, Self::Error> {
+            Ok(SelectionState::Snapshot {
+                snapshot: self.facts.clone(),
+                now_unix_ms: NOW_UNIX_MS,
+            })
+        }
+
+        fn is_bookkeeping_failure(error: &Self::Error) -> bool {
+            <ScriptedRuntime as ContainedTaskRuntime>::is_bookkeeping_failure(error)
+        }
+
+        fn record_loop_exit(&mut self, outcome: Outcome) -> Result<(), Self::Error> {
+            self.exits.push(outcome);
+            Ok(())
+        }
+    }
+
+    // Ruling 8: a direct run of the loop asking for two rounds. In each round `pick` starts on the
+    // list at its top and its scan starts anew there: it reads to the end check (coverage
+    // `complete`, the start check on its first viewport, the viewports at 0, 24, 48, 72 and 76),
+    // decides `selected` with `layout/cards#00`, returns to card 1 and taps it, the moves of the
+    // second round the first's; `ok` brings the list back at its top. After the second round the
+    // loop ends with `contained_task_loop_rounds_reached` (two of two, `requested`) and `close`
+    // runs: five steps, a decision record at step 0 and at step 2.
+    #[test]
+    fn s1_a_select_over_a_scan_opens_each_round_and_scans_anew() {
+        let task = PreparedContainedTask::load_with_vision_provider(
+            INSTANCE,
+            &loop_package(&loop_task(2), &[CARD_B]),
+            Arc::new(CardNames),
+        )
+        .unwrap_or_else(|error| panic!("the scan loop: refused: {error}"));
+        let mut device = LoopDevice::new(&task);
+
+        let outcome = task
+            .run(&mut device)
+            .unwrap_or_else(|error| panic!("expected a normal end, got {error:?}"));
+
+        assert_eq!(
+            outcome,
+            ContainedTaskOutcome {
+                outcome: TaskOutcome::Success,
+                final_page: Some(DONE_PAGE.to_owned()),
+                executed_steps: 5,
+                selected_scheduling_outcome: None,
+                designated_effect_caps: Vec::new(),
+            }
+        );
+        let records = device
+            .clock
+            .traces()
+            .iter()
+            .filter_map(|trace| match trace {
+                ContainedTaskTrace::SelectionEvaluated {
+                    step_index,
+                    selection,
+                    ..
+                } => Some((*step_index, selection.as_ref())),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            records.iter().map(|(step, _)| *step).collect::<Vec<_>>(),
+            [0, 2]
+        );
+        for (step, record) in &records {
+            assert_eq!(
+                record.selection_result,
+                TaskSelectionOutcome::Selected { count: 1 },
+                "step {step}"
+            );
+            assert_eq!(record.selected, ["layout/cards#00"], "step {step}");
+            let scan = projection(record);
+            assert_eq!(
+                scan.coverage().state,
+                ScanCoverageState::Complete,
+                "step {step}"
+            );
+            assert_eq!(
+                scan.coverage().start,
+                Some(ScanStartEvidence::StartCheck),
+                "step {step}"
+            );
+            assert_eq!(offsets(scan), [0, 24, 48, 72, 76], "step {step}");
+        }
+        let moves = [ADVANCE, ADVANCE, ADVANCE, ADVANCE, REWIND, BACK];
+        let tapped = InputAction::Tap {
+            x: POINT.0,
+            y: POINT.1,
+        };
+        let inputs = device.clock.inputs();
+        assert_eq!(inputs.len(), 17, "{inputs:?}");
+        assert_eq!(inputs[..6], moves);
+        assert_eq!(inputs[8..14], moves);
+        assert_eq!([&inputs[7], &inputs[15], &inputs[16]], [&tapped; 3]);
+        let ends = device
+            .exits
+            .iter()
+            .map(|outcome| {
+                (
+                    outcome.code().as_str().to_owned(),
+                    Value::Object(outcome.values().clone()),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            ends,
+            [(
+                ExecutionKernelCode::ContainedTaskLoopRoundsReached
+                    .as_str()
+                    .to_owned(),
+                json!({"pack_operation_id": "pick", "page_id": LIST_PAGE, "count": 2,
+                       "limit_count": 2, "rounds_source": "requested"})
+            )]
+        );
+    }
+}
