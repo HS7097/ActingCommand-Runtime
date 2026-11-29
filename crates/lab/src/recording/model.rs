@@ -2917,14 +2917,15 @@ pub struct RecordArchiveOutcome {
 /// Workflow #449 REC-ARCH: `record reopen` options.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RecordReopenOptions {
-    /// The archived recording named by its id (`--record-id`); `None` names the one the session
-    /// header names.
+    /// The archived recording named by its id (`--record-id`), #506 T1 or a stopped one; `None`
+    /// names the one the session header names.
     pub record_id: Option<String>,
 }
 
 /// Workflow #449 REC-ARCH: the archived recording `record reopen` makes active again. The Lab
 /// writes nothing: the `record` command writes the session header, `names_it` saying whether the
 /// header already names the recording (its status alone changes) or a new header replaces it.
+/// #506 T1: or the stopped recording whose header it writes `stopped` again (`state`).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct RecordReopenOutcome {
     /// `reopened`.
@@ -2935,11 +2936,26 @@ pub struct RecordReopenOutcome {
     pub record_started_at_unix_ms: u64,
     /// The recording's own directory.
     pub path: String,
-    /// The latest manifest of the recording, which stays as a file.
+    /// The latest manifest of the recording, which stays as a file. #506 T1: empty, and left out
+    /// of the answer, for a stopped recording, which is reopened from its step table alone.
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub manifest: String,
     pub steps: usize,
     /// The recording the session header named before, when the new header replaces it.
     pub replaced_record_id: Option<String>,
+    /// #506 T1: `stopped` for a stopped recording, whose session header stays `stopped`; `None`,
+    /// and left out of the answer, for an archived one, whose answer is as before.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
     #[serde(skip)]
     pub names_it: bool,
+}
+
+impl RecordReopenOutcome {
+    /// #506 T1: the status the `record` command writes into the session header it writes: the
+    /// recording's `state` for a stopped one (`stopped`: it never becomes active), `active` for an
+    /// archived one.
+    pub fn header_status(&self) -> &str {
+        self.state.as_deref().unwrap_or("active")
+    }
 }

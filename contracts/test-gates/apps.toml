@@ -3175,3 +3175,14 @@ tests = [
     "actingcommand-actinglab::bin:actinglab::tests::gate_503_factp::factp_l2_a_view_that_changed_between_its_pages_is_answered_with_its_warning",
 ]
 incident = ["#503 FACT-P"]
+
+# #506 T1 (0.12.106; register §1.566; the coordinator's rulings 1 to 5 in its work order; contracts/lab-recording.md, "record reopen" and "Marking after stop"; contracts/lab-operations.json, the row record reopen), on actinglab's command line over temporary roots, the steps recorded through the Lab's recording API, no Runtime: a stopped recording whose session header a later stopped recording replaced is reopened by its id, the answer's state stopped and replaced_record_id the later one, no manifest, its header written stopped from its step table, which stays as it was; a mark after the stop is taken and record stop regenerates its package with the mark; the later one is reopened again by its id the same way (1); on the reopened recording a new frame is refused with the code, message and details a stopped recording's was refused with, and record step too, nothing written (2); a stopped recording of another instance is refused record_instance_mismatch, and while another recording is active on the instance record_session_active naming both, nothing written (3); an archived recording whose header another archived one replaced reopens active, its answer's lab exactly the nine members of the build before, its manifest named, no state (4)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actinglab::bin:actinglab::tests::gate_506_t1::t1_a_stopped_recording_whose_header_was_replaced_is_reopened_marked_and_regenerated",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_506_t1::t1_the_reopened_recording_refuses_a_new_device_step_as_a_stopped_one_does",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_506_t1::t1_reopen_is_refused_while_another_is_active_and_for_another_instance",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_506_t1::t1_an_archived_recording_reopens_with_the_answer_it_had",
+]
+incident = ["#506 T1"]

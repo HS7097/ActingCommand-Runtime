@@ -4374,7 +4374,9 @@ tapped or swiped, while they operate by hand. Such a recording cannot pass `reco
 builds a package and so requires a mark on every step and a last step without an effect; and while
 it stays active every later `--record` action on the instance, whoever sends it, adds a step to it.
 `record archive` ends exactly such a recording and keeps all of it; `record reopen` makes it active
-again, so that it can be marked and stopped later.
+again, so that it can be marked and stopped later. #506 T1: `record reopen` also names again a
+stopped recording whose session header a later recording replaced, which stays stopped ("record
+reopen").
 
 ```
 record archive [--record-id <id>] [--copy-to <dir> [--all-frames]] [--state-dir <dir>]
@@ -4676,14 +4678,44 @@ Makes an archived recording of the instance its active recording again:
   is guessed, and the package is built from the step table alone.
 - Then `record mark` takes marks on its steps and `record stop` builds the package the same
   recording would have built had it never been archived.
+- #506 T1 (0.12.106; board #506, the coordinator's rulings): **a stopped recording** (its step
+  table `stopped`) is taken too, named by `--record-id`, or by the session header when that names
+  it `stopped`. Everything "Marking after stop" takes, and `record stop`'s regeneration, act on the
+  recording the session header names; a stopped recording whose header a later `record start`
+  replaced is reached again so. The command writes a header of the recording as for an archived
+  one (when the header already names it, only `updated_at_unix_ms` changes), **with the status
+  `stopped`**, never `active`: the four values the step table holds are all a header needs, and
+  the regeneration reads of a header only those four, its status and its hold, the package being
+  regenerated from the step table and its artifact. The step table, the frames and the package
+  stay as they are. The hold is as for an archived recording: an own pause the replaced header
+  kept stays named, and the next `record stop`, the end of the recording, releases it.
+- A stopped recording reopened so takes no new device step and nothing else a stopped recording
+  does not take, exactly as before: every command that needs an active recording reads the
+  header's status and the step table's, and both say `stopped`. A frame of a `--record` device
+  command (`observe --capture --record`, `do --capture --record`), an application operation,
+  `record step` and `record amend` stay `record_session_not_active`; a new step or a step
+  operation other than `fold_scan` and `unfold_scan` through `record mark` stays
+  `record_session_not_active` with `details{reason: "recording_stopped", change}`; `record
+  archive --record-id` of it stays `record_not_archived` (`stopped`), and `record archive` without
+  it `record_session_not_active`. A stopped recording without a package (stopped with no step) is
+  reopened as well, and `record mark` refuses it as it refuses every such recording.
+- The recording whose header the reopen replaced keeps its directory and its step table and is
+  named again by its id with this same command, `record reopen --record-id <id>`, archived or
+  stopped, under the same rules.
 - Refused, nothing written: while another recording is active on the instance,
   `record_session_active` (exit 3, `details{instance, active_record_id, record_id}`); on a
-  recording that is not archived, `record_not_archived` (`state` `active` for the instance's active
-  recording, `stopped`, `missing`, `unarchived`); on another instance's, `record_instance_mismatch`.
+  recording that is neither archived nor stopped, `record_not_archived` (`state` `active` for the
+  instance's active recording, `missing`, `unarchived`; `stopped` only where the session header and
+  the step table disagree: a header that names the recording `stopped` over a step table that is
+  missing or not stopped, or `archived` over one that is stopped); on another instance's,
+  `record_instance_mismatch`. No code is added.
 - The answer is `{status: "reopened", record, path, lab}`: `record` the session header as written;
   `lab` `{status, record_id, task_id, instance, record_started_at_unix_ms, path, manifest (the latest
   manifest's file name), steps, replaced_record_id}`, `replaced_record_id` the recording the
-  replaced header named, `null` when the header named this one or there was none.
+  replaced header named, `null` when the header named this one or there was none. #506 T1: of an
+  archived recording byte for byte so; of a stopped one `lab` has no `manifest` (it is reopened from
+  its step table alone) and adds `state: "stopped"` after `replaced_record_id`, and `record.status`
+  is `stopped`.
 
 ### Other commands on an archived recording
 
@@ -5040,9 +5072,13 @@ other missing step means recording again.
 
 Workflow #390 LAB-2 (compromise L-02). A stopped recording whose package was generated (the
 session file stopped too, as `record stop` leaves it) takes `record mark` on its existing
-effective steps: marks (added, reused, removed, forbidden, an anchor), samples, pages, clicks,
-click guards and retries (an executed click is still replaced by another click only after
-`--reopen-step`, which is a step operation), transitions and optional steps, under the usual rules.
+effective steps. All of this section, and the regeneration at `record stop`, acts on the recording
+the instance's session header names; #506 T1: a stopped recording whose header a later `record
+start` replaced is named again with `record reopen --record-id <id>`, which writes its header
+`stopped`, not `active` ("record reopen"), and then takes all of it as before. It takes: marks
+(added, reused, removed, forbidden, an anchor), samples, pages, clicks, click guards and retries
+(an executed click is still replaced by another click only after `--reopen-step`, which is a step
+operation), transitions and optional steps, under the usual rules.
 #463 R1 (fix 1): it also takes a select ("Selecting in a list"), declared or declared again: on a
 step whose tap has an outcome on record the select turns that tap into its click, without
 recording again, when the tap lies in the slot the pressed name selects on the primary frame
