@@ -371,6 +371,11 @@ mod gate_455_make;
 // pool's spender until a higher reading, and an instance that can sleep is not woken for a pressed
 // spender.
 mod gate_455_sl3;
+
+// #503 FACT-P (0.12.105; register §1.563): an instance's facts read in pages, a subscription batch
+// cut by its bytes, and a read past the frame refused with its code instead of a dropped
+// connection.
+mod gate_503_factp;
 // SS-2d (0.12.35, register §1.235): a decision within its rounding error is neither due nor a
 // wake of the idle plan.
 mod gate_ss2d;

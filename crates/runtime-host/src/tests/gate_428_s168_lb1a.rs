@@ -115,6 +115,7 @@ fn fact_read(client: &mut TestClient, key_prefix: Option<&str>) -> RuntimeReceip
     let request = client.request(RuntimeOperation::InstanceFactSnapshot {
         instance: POLICY_INSTANCE_ALIAS.to_owned(),
         key_prefix: key_prefix.map(str::to_owned),
+        page: None,
     });
     client.send(&request)
 }

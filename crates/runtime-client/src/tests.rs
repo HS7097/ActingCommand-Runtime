@@ -44,6 +44,8 @@ mod gate_434_lab6s1a;
 mod gate_480_pg2d;
 // Workflow #455 RR4b-1 (register §1.557): the goal page in pages, `runtime-client` 15.
 mod gate_455_rr4b1;
+// Workflow #503 FACT-P (register §1.563): the instance fact read in pages, `runtime-client` 16.
+mod gate_503_factp;
 use crate::client::{
     MAX_OFFICIAL_OCR_ARTIFACT_BYTES, OCR_COMPARISON_ENVELOPE_SCHEMA, OCR_COMPARISON_SCHEMA_V2,
     OCR_OBSERVATION_SCHEMA, canonical_sha256, resolve_official_ocr_projection,

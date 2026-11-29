@@ -350,6 +350,36 @@ returns the failure without latching its connection; `actinglab lab watch` repor
 ends that call; actingctl and MCP read events by `QueryEvents` pages and hold no
 subscription.
 
+**A batch larger than one frame** (#503 FACT-P, register §1.563, since 0.12.105; no revision
+moves). A `SubscribeEvents` batch counts its events (`max_events`) and, before its receipt is
+written, its bytes: a batch whose receipt, encoded as its connection writes it, would pass the
+frame is cut there, through its own cursor. It keeps its first events, as many as keep the
+receipt within the frame, and its `next_cursor` is the sequence before the first event it leaves
+out, so the next request from that cursor reads that event first: no event is lost at the cut and
+none is answered twice. `timed_out` stays false and no member is added. A batch that fits the frame
+is answered byte for byte as before. The cut batch is measured once more before it is written (fix
+round 1); one that still passed the frame would be answered as any read past the frame (below),
+never by an ended connection. A batch whose first event alone passes the frame is answered as any
+read past the frame, its refusal naming that event's sequence (`ledger_sequence`, under the same
+code); a narrower query or a profile without payloads reads past it, and a subscriber that skips
+it subscribes again with `after_sequence` at that sequence.
+
+**An answer larger than one frame** (#503 FACT-P, register §1.563, since 0.12.105; no revision
+moves: a code is a string to every client). Every receipt is encoded once, before anything is
+written. Before FACT-P a receipt whose body passed the frame failed the frame write: the
+connection ended without a receipt, one connection failure was recorded, and a client that reads
+through its unsupported-kind check reported `runtime_operation_unsupported`, which was false. Now
+a read that changes nothing (class read, no G14 copy) whose answer passes the frame is answered
+Denied `runtime_read_too_large_for_frame` (`actual_bytes` the answer's bytes as written,
+`limit_bytes` the frame's), with no result, and the connection goes on; the reads that measure
+their own answer keep their codes (`instance_fact_snapshot_too_large_for_frame`,
+`runtime_fact_snapshot_too_large_for_frame`, `runtime_schedule_explanation_too_large_for_frame`,
+`runtime_fact_refresh_status_too_large_for_frame`). Nothing is recorded and nothing is changed. An
+instruction's or a recorded read's receipt is never replaced, since its effect or its record
+happened: past the frame it ends the connection as before. To read less: the instance fact read's
+`key_prefix` or `page`, an event page's cursor (`QueryEvents`), a part and a cursor of
+`GoalPageView`, a narrower query or a profile without payloads for a subscription.
+
 **General instructions (12)**
 
 | Kind | Block | Class | Sent by | G14 |
@@ -458,7 +488,7 @@ application is in front; text and the reset are not checked. The handset's wake 
 | `BindChannel{channel, via?, initiator?}` (`initiator` Workflow #434 LAB-6S1a, `runtime-client` 8: one of the five Lab words, on `lab` only, never with `via`; answered `ChannelBound{channel, via?, initiator?}`) | handshake | — | the runtime client's handshake, once on every new TCP connection | no |
 | `UpgradeState{target, action}` (`enter`, `cancel`, `leave`; never built past `not_implemented`, deleted by Workflow #434 LAB-6S4a (0.12.63)) | general | instruction (upgrades only) | cli: `actingctl upgrade-state`, used by acsetup. The gate takes it from mcp and ui too, but neither frontend maps it | yes |
 | `UpgradeStateStatus{transition_id}` (never built past `not_implemented`, deleted by Workflow #434 LAB-6S4a (0.12.63)) | general | read | cli | no |
-| `InstanceFactSnapshot{instance, key_prefix?}` (#389 MCP-4; `key_prefix` and the answer's `records_total` #428 S168-LB1a, since 0.12.55, `runtime-client` 7: the prefix's records kept before the view is built and measured against the frame, `records_total` the instance's records before the filter, both absent unless a prefix is sent) | general | read (one instance's facts, from memory) | cli `facts --instance [--key-prefix]`; mcp `ac_facts` (scope instance, `key_prefix`) | no |
+| `InstanceFactSnapshot{instance, key_prefix?, page?}` (#389 MCP-4; `key_prefix` and the answer's `records_total` #428 S168-LB1a, since 0.12.55, `runtime-client` 7: the prefix's records kept before the view is built and measured against the frame, `records_total` the instance's records before the filter, both absent unless a prefix is sent; `page: {after?: {key, scope}}` and the answer's `page: {view_records, next?}` #503 FACT-P, since 0.12.105, `runtime-client` 16: the records after `after` in the view's order, cut by their bytes at 768 KiB, at least one, each page read from the store as it is then, both absent unless a page is asked; [instance-fact-store.md](instance-fact-store.md), "The frame bound with long lists") | general | read (one instance's facts, from memory) | cli `facts --instance [--key-prefix]` (since FACT-P fix round 1 the read without `page` first, every page only after its refusal past the frame), `remedy get`, `remedy lift` (the prefix `session.remedy.choices`); mcp `ac_facts` (scope instance, `key_prefix`), `ac_remedy_get` | no |
 | `DrillRecoveryLadder{instance_alias, mode}` (#390 DRILL-1; `mode` `plan` or `device`) | option two | operation (a drill of one physical instance's stuck-recovery ladder, recorded like a real one and tagged `drill`; [emulator-control.md](emulator-control.md), "Drills") | cli `ladder-drill`; mcp `ac_ladder_drill` (operator before U-3); the emulator control origin gate (User+Ui, Cli+Cli) until Workflow #434 LAB-6S1b deleted it | yes |
 | `LoadPack`, `UnloadPack` | option two | operation (pack load and unload) | actinglab `pack load`, `pack unload` (new) | yes |
 | `AgentWakeTest{to, instance_alias?}` (#432 AGT-1b; `runtime-client` 5; [agent-wake.md](agent-wake.md)) | general | instruction (a person's test of the delivery to a registered channel; origins User+Ui and Cli+Cli only, `invalid_agent_wake_test_origin`, until Workflow #434 LAB-6S1b deleted the gate) | cli `agent-wake-test`; the Lab's `wake-test`; **no tool of `actingctl mcp-serve`** | yes |

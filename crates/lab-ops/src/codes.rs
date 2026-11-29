@@ -193,6 +193,9 @@ actingcommand_contract::outcome_codes! {
         RunListReported => "run_list_reported": success / none,
         // Workflow #389 MCP-4: `facts --instance`.
         InstanceFactsReported => "instance_facts_reported": success / none,
+        // Workflow #503 FACT-P fix round 1 (since 0.12.105): a warning beside the answer of
+        // `facts --instance` read in pages while the instance's view changed.
+        InstanceFactsViewChanged => "instance_facts_view_changed": warning / none,
         RuntimeDiagnosisReported => "runtime_diagnosis_reported": success / none,
         // Workflow #389 MCP-8: `overview`.
         RuntimeOverviewReported => "runtime_overview_reported": success / none,

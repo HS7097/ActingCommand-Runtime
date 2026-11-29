@@ -136,10 +136,9 @@ pub fn set(
 /// the read; `null` when none is).
 pub fn get(client: &RuntimeClient, selector: &str) -> Result<Value, Failure> {
     let alias = resolve(client, selector)?;
-    let (view, source) = client
-        .instance_fact_snapshot(&alias)
-        .map_err(Failure::Runtime)?;
-    let read_at_unix_ms = source.sampled_completed_at_unix_ms;
+    let read = remedy_records(client, &alias)?;
+    let read_at_unix_ms = read.source.sampled_completed_at_unix_ms;
+    let view = read.snapshot;
     let mut records = view
         .records
         .iter()
@@ -193,9 +192,7 @@ pub fn within_budget(answer: Value, budget: Option<&Budget<'_>>) -> Result<Fitte
 /// observation, strictly newer than the one it replaces.
 pub fn lift(client: &RuntimeClient, selector: &str, detector: &str) -> Result<Value, Failure> {
     let alias = resolve(client, selector)?;
-    let (view, _) = client
-        .instance_fact_snapshot(&alias)
-        .map_err(Failure::Runtime)?;
+    let view = remedy_records(client, &alias)?.snapshot;
     let scope = FactScope::Instance { instance_id: alias };
     let previous = view
         .records
@@ -255,6 +252,19 @@ fn publish(client: &RuntimeClient, record: FactRecord) -> Result<Value, Failure>
         .map_err(Failure::Runtime)?;
     answer["event_id"] = json!(event_id);
     Ok(answer)
+}
+
+/// Workflow #503 FACT-P (ruling 4): the instance's facts whose key starts with
+/// `session.remedy.choices`, the key `get` and `lift` read, which the Runtime keeps before it
+/// measures the answer (the prefix of `runtime-client` 7), so an instance whose other facts pass
+/// one frame is answered; each caller keeps the records of the key itself.
+fn remedy_records(
+    client: &RuntimeClient,
+    alias: &str,
+) -> Result<actingcommand_runtime_client::InstanceFactRead, Failure> {
+    client
+        .instance_fact_snapshot_by_prefix(alias, Some(REMEDY_CHOICES_FACT_KEY))
+        .map_err(Failure::Runtime)
 }
 
 /// The alias of the one instance `selector` names, with one status read.

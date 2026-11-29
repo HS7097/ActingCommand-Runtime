@@ -45,6 +45,7 @@ fn instance_fact_read(client: &TestClient, instance: &str) -> RuntimeRequest {
     client.request(RuntimeOperation::InstanceFactSnapshot {
         instance: instance.to_owned(),
         key_prefix: None,
+        page: None,
     })
 }
 

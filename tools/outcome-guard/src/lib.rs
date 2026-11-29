@@ -746,6 +746,12 @@ pub const ALLOW_LIST: &[AllowEntry] = &[
         reason: "standing: the task schema member read_list shares its spelling with the kernel's stage location read_list (Workflow #428 S168-4, register section 1.291 S168C-3); pack-containment, which the kernel depends on, spells the member in this one function",
     },
     AllowEntry {
+        path: "crates/runtime-client/src/client.rs",
+        item: Some("RuntimeClient::instance_fact_snapshot_whole"),
+        checks: &[Check::G5],
+        reason: "standing: the whole instance fact read asks for pages only after the read without pages was refused with its own refusal past the frame (Workflow #503 FACT-P fix round 1, ruling 1; register section 1.563), a code of the runtime host, which the runtime client does not depend on; this one function spells it",
+    },
+    AllowEntry {
         path: "crates/runtime-host/src/host/ui_gate.rs",
         item: Some("kind_location"),
         checks: &[Check::G5],

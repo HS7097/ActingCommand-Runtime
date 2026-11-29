@@ -851,6 +851,7 @@ impl Scene {
         let request = client.request(RuntimeOperation::InstanceFactSnapshot {
             instance: alias.to_owned(),
             key_prefix: Some(GOAL_RECORDS_FACT_KEY.to_owned()),
+            page: None,
         });
         let receipt = client.send(&request);
         let Some(RuntimeResult::InstanceFactSnapshot { snapshot, .. }) = receipt.result() else {

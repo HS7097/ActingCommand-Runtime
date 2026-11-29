@@ -853,7 +853,7 @@ fn facts_line(
     request: &facts::FactsRequest,
     success: ActingctlCode,
 ) -> Result<Done, ActingctlError> {
-    let answer = facts::read(client, request).map_err(|failure| match failure {
+    let answered = facts::read(client, request).map_err(|failure| match failure {
         facts::Failure::Selector {
             miss: SelectorMiss::Unknown,
             selector,
@@ -866,10 +866,13 @@ fn facts_line(
         facts::Failure::Runtime(error) => ActingctlError::Runtime(error),
         facts::Failure::Output(error) => ActingctlError::Output(error),
     })?;
-    Ok(Done::new(
-        result_members(&answer, RESULT_MEMBER)?,
-        Outcome::new(success),
-    ))
+    let mut members = result_members(&answered.answer, RESULT_MEMBER)?;
+    // Workflow #503 FACT-P fix round 1: the read's own warnings, as the Lab's line gives them.
+    if !answered.warnings.is_empty() {
+        let warnings = answered.warnings.iter().map(cli_line::warning).collect();
+        members.insert("warnings".to_owned(), Value::Array(warnings));
+    }
+    Ok(Done::new(members, Outcome::new(success)))
 }
 
 /// A refused request whose receipt the subcommand prints: `{receipt, outcome}` with the

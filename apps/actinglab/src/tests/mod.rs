@@ -354,6 +354,11 @@ mod gate_503_list_d;
 // `resource verify`'s declarations step takes a diff that changes `goals.json`.
 #[path = "gate_503_noise_b.rs"]
 mod gate_503_noise_b;
+// Workflow #503 FACT-P: the Lab's `facts` of an instance reads every page of a view larger than
+// one frame, and `remedy get` and `lift` ask the remedy key's records alone; fix round 1: a view
+// that changed between its pages is answered with its warning.
+#[path = "gate_503_factp.rs"]
+mod gate_503_factp;
 use actingcommand_contract::{IdentifierIssuer, InstanceId};
 use actingcommand_device::{CaptureBackend, DeviceError, DeviceResult, InputBackend};
 use actingcommand_runtime_host::{

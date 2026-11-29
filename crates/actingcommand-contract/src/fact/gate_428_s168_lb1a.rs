@@ -215,6 +215,7 @@ fn lb1a_the_instance_fact_read_names_its_new_members_only_when_used() {
     let without = RuntimeOperation::InstanceFactSnapshot {
         instance: INSTANCE.to_owned(),
         key_prefix: None,
+        page: None,
     };
     let before = json!({"operation": "instance_fact_snapshot", "instance": INSTANCE});
     assert_eq!(
@@ -232,6 +233,7 @@ fn lb1a_the_instance_fact_read_names_its_new_members_only_when_used() {
     let with = RuntimeOperation::InstanceFactSnapshot {
         instance: INSTANCE.to_owned(),
         key_prefix: Some("inventory.list.".to_owned()),
+        page: None,
     };
     let wire = serde_json::to_value(&with).expect("request JSON");
     assert_eq!(wire["key_prefix"], json!("inventory.list."));
@@ -243,6 +245,7 @@ fn lb1a_the_instance_fact_read_names_its_new_members_only_when_used() {
         let refused = RuntimeOperation::InstanceFactSnapshot {
             instance: INSTANCE.to_owned(),
             key_prefix: Some(prefix),
+            page: None,
         }
         .validate()
         .expect_err(case);
@@ -264,6 +267,7 @@ fn lb1a_the_instance_fact_read_names_its_new_members_only_when_used() {
         snapshot: Box::new(view_of(Vec::new())),
         source: source.clone(),
         records_total,
+        page: None,
     };
     let plain = serde_json::to_value(answer(None)).expect("answer JSON");
     assert!(plain.get("records_total").is_none(), "{plain}");

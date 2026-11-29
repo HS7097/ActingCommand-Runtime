@@ -110,10 +110,13 @@ pub use goals::*;
 // of 12 or lower refuses; `min` stays 12, declared [12, 13]. Revision 15 (Workflow #455 RR4b-1,
 // since 0.12.104): the request kind `GoalPageView` with its result (`goals.rs`), which no client of
 // 14 sends; every earlier request is answered as before, `GoalView` byte for byte, declared
-// [12, 15]. Revision 16 (Workflow #455 RR4b-2 with RR4b-L, since 0.12.105): the parts `needs`,
-// `items` and `lines` of `GoalPageView` with their rows, the cursor's `set_sha256` and the page's
-// `evaluated_at_unix_ms` and `kept_state`, which no client of 15 sends or is answered; every part
-// of 15 is answered as before, declared [12, 16].
+// [12, 15]. Revision 16 (since 0.12.105; two slices share it): Workflow #455 RR4b-2 with RR4b-L,
+// the parts `needs`, `items` and `lines` of `GoalPageView` with their rows, the cursor's
+// `set_sha256` and the page's `evaluated_at_unix_ms` and `kept_state`, which no client of 15
+// sends or is answered; and Workflow #503 FACT-P, the request member `InstanceFactSnapshot.page`
+// (`InstanceFactPage`) and the answer member `page` (`InstanceFactPageAnswer`), which only a
+// request with the member gets. Every part and every request of 15 is answered byte for byte as
+// before, declared [12, 16].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";
@@ -4106,6 +4109,13 @@ pub enum RuntimeOperation {
         /// Absent, the request serializes and is answered as before.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         key_prefix: Option<String>,
+        /// Workflow #503 FACT-P (since 0.12.105, `runtime-client` 16;
+        /// `contracts/instance-fact-store.md`, "The frame bound with long lists"): one page of the
+        /// view, the records after `page.after` in the view's order, cut by bytes, and the answer's
+        /// `page`. Absent, the request serializes and is answered as before, its refusal past the
+        /// frame included; a Runtime before 0.12.105 cannot decode it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        page: Option<crate::InstanceFactPage>,
     },
     /// Reads the shadow measurement's state (Workflow #385 P-m, PERF §4.6; register §1.61 W15):
     /// a general read from memory that reads and records nothing in the ledger. The answer is
@@ -4733,15 +4743,24 @@ impl RuntimeOperation {
                 }
             }
             // Workflow #428 S168-LB1a: a key prefix is a non-empty start of an instance fact key.
+            // Workflow #503 FACT-P: a page's cursor names a record's place, a key and a scope.
             Self::InstanceFactSnapshot {
                 instance,
                 key_prefix,
+                page,
             } => {
                 validate_instance_alias(instance)?;
                 key_prefix.as_deref().map_or(Ok(()), |prefix| {
                     crate::fact::validate_fact_key_prefix(prefix)
                         .map_err(|error| RuntimeContractError::new(error.code()))
-                })
+                })?;
+                page.as_ref()
+                    .and_then(|page| page.after.as_ref())
+                    .map_or(Ok(()), |after| {
+                        after
+                            .validate()
+                            .map_err(|error| RuntimeContractError::new(error.code()))
+                    })
             }
             Self::ScheduleExplanation { instance, .. } => {
                 instance.as_deref().map_or(Ok(()), validate_instance_alias)
@@ -5702,6 +5721,10 @@ pub enum RuntimeResult {
         /// before the request's `key_prefix` kept some of them; absent for a request without one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         records_total: Option<u32>,
+        /// Workflow #503 FACT-P (since 0.12.105, `runtime-client` 16): the page's view count and
+        /// next cursor; present exactly when the request asked for a page.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        page: Option<Box<crate::InstanceFactPageAnswer>>,
     },
     /// `PerformanceStatus` (Workflow #385 P-m, register §1.61 W15): the shadow measurement's
     /// host row and one row per registered instance, from memory.
@@ -6658,6 +6681,7 @@ impl RuntimeReceipt {
                 snapshot,
                 source,
                 records_total,
+                page,
             }) => {
                 snapshot
                     .validate()
@@ -6672,6 +6696,26 @@ impl RuntimeReceipt {
                     return Err(RuntimeContractError::new(
                         crate::codes::SanitizationCode::InvalidFactSnapshot,
                     ));
+                }
+                // Workflow #503 FACT-P: a page's view holds the records it answers and no more
+                // than the records before the prefix, and its next page starts after its last
+                // record.
+                if let Some(page) = page {
+                    let answered = snapshot.records.len();
+                    let next_after_last = page.next.as_ref().is_none_or(|next| {
+                        snapshot
+                            .records
+                            .last()
+                            .is_some_and(|last| next == &crate::InstanceFactCursor::of(last))
+                    });
+                    if usize::try_from(page.view_records).is_ok_and(|view| view < answered)
+                        || records_total.is_some_and(|total| total < page.view_records)
+                        || !next_after_last
+                    {
+                        return Err(RuntimeContractError::new(
+                            crate::codes::SanitizationCode::InvalidFactSnapshot,
+                        ));
+                    }
                 }
             }
             Some(RuntimeResult::PerformanceStatus { status }) => {

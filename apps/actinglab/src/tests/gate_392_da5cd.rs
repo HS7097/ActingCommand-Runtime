@@ -129,6 +129,7 @@ pub(super) fn display_known(
                     sampled_completed_at_unix_ms: 1,
                 },
                 records_total: Some(total),
+                page: None,
             },
         )
     }

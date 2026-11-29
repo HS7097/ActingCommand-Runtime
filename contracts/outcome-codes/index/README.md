@@ -22,9 +22,9 @@ here.
 
 | Status | Codes |
 |---|---:|
-| active | 4003 |
+| active | 4005 |
 | retired | 91 |
-| all | 4094 |
+| all | 4096 |
 
 ## Active codes by category
 
@@ -32,26 +32,26 @@ here.
 |---|---:|
 | success | 125 |
 | info | 242 |
-| warning | 200 |
-| error | 3421 |
+| warning | 201 |
+| error | 3422 |
 | fatal | 15 |
 
 ## Text and review of the active codes
 
 | Active codes | Codes |
 |---|---:|
-| `common_causes` and `handling` both written | 851 |
+| `common_causes` and `handling` both written | 853 |
 | one of the two written, the other `TBD` or empty | 4 |
 | neither written (`TBD` or empty) | 3148 |
 | `settled` | 154 |
-| `pending` | 3849 |
-| all active codes | 4003 |
+| `pending` | 3851 |
+| all active codes | 4005 |
 
 ## By owner
 
 | Owner | Codes | Active | Text written | Settled |
 |---|---:|---:|---:|---:|
-| [actingctl](actingctl.md) | 209 | 204 | 41 | 8 |
+| [actingctl](actingctl.md) | 210 | 205 | 42 | 8 |
 | [actingd](actingd.md) | 156 | 154 | 99 | 85 |
 | [actinglab](actinglab.md) | 47 | 46 | 46 | 0 |
 | [actinglab-mcp](actinglab-mcp.md) | 3 | 2 | 2 | 0 |
@@ -76,9 +76,9 @@ here.
 | [runtime-client](runtime-client.md) | 211 | 209 | 5 | 0 |
 | [runtime-config](runtime-config.md) | 11 | 11 | 11 | 0 |
 | [runtime-database](runtime-database.md) | 51 | 51 | 2 | 0 |
-| [runtime-host](runtime-host.md) | 1213 | 1166 | 246 | 6 |
+| [runtime-host](runtime-host.md) | 1214 | 1167 | 247 | 6 |
 | [runtime-state](runtime-state.md) | 176 | 176 | 0 | 0 |
 | [scheduler](scheduler.md) | 14 | 14 | 0 | 0 |
 | [selection-policy](selection-policy.md) | 27 | 27 | 0 | 0 |
 | [vision-ffi](vision-ffi.md) | 4 | 4 | 1 | 0 |
-| all | 4094 | 4003 | 851 | 154 |
+| all | 4096 | 4005 | 853 | 154 |

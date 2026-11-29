@@ -266,9 +266,11 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   instance and `min` stays until the release that answers it, so [12, 14]. Workflow #455 RR4b-1
 ///   (0.12.104, register §1.557) raises `max` to 15: the request kind `GoalPageView` with its
 ///   result, which no client of 14 sends; every earlier request is answered as before, `GoalView`
-///   byte for byte, so [12, 15]. Workflow #455 RR4b-2 (0.12.105, register §1.562) raises `max` to
-///   16: the parts `needs`, `items` and `lines` of `GoalPageView`, which no client of 15 sends;
-///   every part of 15 is answered as before, so [12, 16].
+///   byte for byte, so [12, 15]. Workflow #455 RR4b-2 (0.12.105, register §1.562) and Workflow
+///   #503 FACT-P (0.12.105, register §1.563) raise `max` to 16 together: the parts `needs`,
+///   `items` and `lines` of `GoalPageView`, which no client of 15 sends, and the request member
+///   `InstanceFactSnapshot.page` with the answer's `page`, which only a request with the member
+///   gets; every part and every request of 15 is answered byte for byte as before, so [12, 16].
 /// - `runtime-outcomes` [1, 1]: the new interface of model-378 §10.
 const V0120: &[(&str, [u64; 2])] = &[
     ("actingd-config", [5, 37]),
