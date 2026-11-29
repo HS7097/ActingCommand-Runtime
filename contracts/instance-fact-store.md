@@ -1548,8 +1548,9 @@ Written ahead of its code (B15 R0); slice R5 implements it.
   the record `session.dispatch.schedule.<key>` with its type: `next_occurrence_unix_ms` and
   `window_end_unix_ms` as `timestamp_ms`, `last_in_window` and `last_daily_slot` as `boolean`,
   `daily_remaining` as `integer` (instance scope; confidence 1000; observed at the dispatch's
-  admission; no expiry). A run without a dispatch holds none of them, so a policy that reads one
-  meets an unknown fact and its `on_unknown` decides ([remedies.md](remedies.md), section 4).
+  admission; no expiry); #506 S3 (since 0.12.106): always `spend_bounded` as `boolean`. A run
+  without a dispatch holds none of them, so a policy that reads one meets an unknown fact and its
+  `on_unknown` decides ([remedies.md](remedies.md), section 4).
   SS-6 (since 0.12.31): a policy run whose dispatch carries spend values (a task that reserves a
   pool it consumes, or produces a pool an active goal covers; no opt-in) also holds
   `session.dispatch.schedule.spend_allowance.<i>`, `session.dispatch.schedule.gap_remaining.<j>`

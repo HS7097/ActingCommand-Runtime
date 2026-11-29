@@ -4220,6 +4220,34 @@ impl InstanceTargets {
         }
     }
 
+    /// #506 S3 (register §1.565; `contracts/remedies.md` section 4, "Schedule values"): whether
+    /// this instance's goal record may bound what a dispatch of `task` spends, its gap known or
+    /// not: under a v2 policy a goal on a pool the task produces that covers it as
+    /// [`Self::goal_gap`] finds it, whatever its gap reads (pending included); under a v1 policy
+    /// the target that names the task, applied, met or pending; and a record that cannot be read,
+    /// since what it would bound is not known. Without a record, and under a withdrawn or expired
+    /// one, none.
+    pub(crate) fn goal_may_bound(&self, task: &TaskSpec) -> bool {
+        match &self.policy {
+            ResolvedPolicy::ActiveV2(resolved) => task.produces.iter().any(|effect| {
+                resolved.gaps.iter().any(|target| {
+                    target.pool == effect.pool_id
+                        && target.covers(&task.id, per_run_production(task, &effect.pool_id))
+                })
+            }),
+            ResolvedPolicy::Active { effects, .. } => matches!(
+                effects.get(&task.id),
+                Some(
+                    TargetEffect::Applied(_)
+                        | TargetEffect::Satisfied { .. }
+                        | TargetEffect::Pending { .. }
+                )
+            ),
+            ResolvedPolicy::Unreadable(_) => true,
+            ResolvedPolicy::None | ResolvedPolicy::Expired { .. } => false,
+        }
+    }
+
     /// #455 RR3e ruling 1 (register §1.560; `contracts/resource-targets.md`, "A pool a run was told
     /// enough to close the gap on"): the pools of `unread`, those the production told under a
     /// goal's gap since their reading left unread ([`crate::evaluator::produced_unread`]), on which

@@ -437,7 +437,8 @@ fn ss6_t5_an_allowance_of_zero_coincides_with_the_reserve_gate_holding_the_candi
 // first, reserves pool A (2000, read at 1000) and produces pool B under an active goal, and is
 // held, so the evaluation computes spend values. Task N is dispatched: without the opt-in its chain
 // has no `policy_dispatch_parameters`, as before; with Workflow #411 B8's opt-in the reason is,
-// byte for byte, the one B8 builds from its own values, and no reason of the chain names an SS-6
+// byte for byte, the one B8 builds from its own values (#506 S3, register §1.565: and the opt-in's
+// `spend_bounded`, false for a task that spends nothing), and no reason of the chain names an SS-6
 // value.
 #[test]
 fn ss6_t7_a_task_that_declares_none_of_these_keeps_its_dispatch_chain() {
@@ -486,7 +487,7 @@ fn ss6_t7_a_task_that_declares_none_of_these_keeps_its_dispatch_chain() {
                 .outcome
                 .values()
                 .keys()
-                .all(|key| B8_KEYS.contains(&key.as_str())),
+                .all(|key| B8_KEYS.contains(&key.as_str()) || key == "spend_bounded"),
             "{reason:?}"
         );
     }
@@ -983,7 +984,9 @@ pub(super) fn parameters<'a>(
 }
 
 /// The reason Workflow #411 B8 builds from the schedule values `reason` carries: a fresh
-/// `policy_dispatch_parameters` with each value set in B8's order, its detail the outcome's text.
+/// `policy_dispatch_parameters` with each value set in B8's order, its detail the outcome's text;
+/// #506 S3 (register §1.565): then the opt-in's `spend_bounded`, false for task N, which spends
+/// nothing.
 fn b8_reason(reason: &DecisionReason) -> DecisionReason {
     let value = |key: &str| reason.outcome.value(key);
     let mut outcome = Outcome::new(PolicyCode::PolicyDispatchParameters);
@@ -1002,6 +1005,7 @@ fn b8_reason(reason: &DecisionReason) -> DecisionReason {
     if let Some(remaining) = value("daily_remaining").and_then(Value::as_u64) {
         outcome = outcome.daily_remaining(remaining);
     }
+    outcome = outcome.spend_bounded(false);
     DecisionReason {
         detail: outcome.to_string(),
         outcome,
