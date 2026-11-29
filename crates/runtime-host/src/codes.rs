@@ -227,6 +227,11 @@ actingcommand_contract::outcome_codes! {
         /// Start (`caused_by` what held it); nothing was stopped (the rung's
         /// `recovery_rung_finished` outcome, `skipped`).
         RecoveryRungSkippedStartHeld => "recovery_rung_skipped_start_held": info / none,
+        /// Warning (#503 MEM-3 fix round 1). The start gate held the Start of the recovery
+        /// ladder's emulator-restart rung after its Stop, and the idle planner would not take
+        /// the stopped instance, so the rung starts the emulator all the same (keys `alias`;
+        /// `caused_by` what held the Start). A `runtime.failed` record under the instance.
+        RecoveryEmulatorStartHandOffRefused => "recovery_emulator_start_hand_off_refused": warning / none,
         // #503 MEM-3 end
         /// Info. A configured start was performed and the connection preparation after it passed
         /// (Workflow #369 S6c; keys `alias`). A report line.

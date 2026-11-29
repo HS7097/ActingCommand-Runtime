@@ -3,14 +3,19 @@
 //! #503 MEM-3 (0.12.108; register §1.573; `contracts/emulator-control.md`, "Rungs" and "Commit
 //! headroom and spacing"): the recovery ladder's emulator-restart rung asks the start gate before
 //! its Start, through the one gate function the automatic starts call. On an instance its idle wake
-//! can bring back (the idle check plans for it, a startup package, `start_emulator` on, no fence,
-//! and the idle planner holding it active, rested or woken after `stop_emulator`) it asks after its
-//! Stop; held, the emulator stays stopped, the instance sleeps after `stop_emulator` (relief's own
-//! hand-off, kept in `host.idle_state`), the rung is failed with `recovery_ladder_interrupted`
-//! caused by what held it and the climb ends as an interrupted climb; the wake is an automatic
-//! start, which waits at the gate and in the turn. On any other instance it asks before its Stop;
-//! held, it is skipped with `recovery_rung_skipped_start_held` and stops nothing. A pass stamps the
-//! spacing at once.
+//! can bring back (the idle check plans for it, its idle plan may stop its emulator, which needs a
+//! startup package and `start_emulator` on, no fence, and the idle planner holding it active,
+//! rested or woken after `stop_emulator`) it asks after its Stop; held, the emulator stays stopped,
+//! the instance sleeps after `stop_emulator` (relief's own hand-off, kept in `host.idle_state`),
+//! the rung is failed with `recovery_ladder_interrupted` caused by what held it and the climb ends
+//! as an interrupted climb; the wake is an automatic start, which waits at the gate and in the
+//! turn. On any other instance it asks before its Stop; held, it is skipped with
+//! `recovery_rung_skipped_start_held` and stops nothing. Fix round 1: a pass marks the rung's Start
+//! under way until it returns (across the Stop too where the rung asked before it); meanwhile no
+//! automatic start goes on and no other rung passes, and the spacing counts from the Start's
+//! return. The pass itself stamps nothing. A Start that goes on although the gate held it, because
+//! the idle planner would not take the stopped instance, is told
+//! (`recovery_emulator_start_hand_off_refused`).
 //!
 //! Every host here takes #503 MEM's commit seam (`with_commit_sample_for_test`: the value a test
 //! sets, or scripted reads in order, each read counted), the Runtime's manual clock, internet
@@ -19,10 +24,13 @@
 //! restart, and respecting no cool-down, so a test drills an instance twice, and the emulator watch
 //! off. The rung is reached by a person's device drill (`DrillRecoveryLadder`), waited out as the
 //! drill gates wait for one. The manual clock moves a second before a drill's Stop, so the Stop's
-//! records come after the start's. Every wait returns as soon as what it waits for has happened;
-//! `GATE_WAIT` only bounds a broken run. No clock is read in this file.
+//! records come after the start's. A rung is held just before its Stop or its Start by the host's
+//! test hook (`run_before_rung_control_for_test`) until the test lets it go, so what happens while
+//! it is under way is the test's to drive, not a thread's to win. Every wait returns as soon as
+//! what it waits for has happened; `GATE_WAIT` only bounds a broken run. No clock is read in this
+//! file.
 
-use super::emulator_controller::stopped_state;
+use super::emulator_controller::{ScriptedControl, stopped_state};
 use super::gate_369_s6c::{GATE_WAIT, connectivity, control, of_request, send, stop};
 use super::gate_idle1p::{emulator_starts, kept_rows, stops, x_state};
 use super::instance_workers::{ladder_end_code, ladder_finished, phases, wait_until};
@@ -32,13 +40,18 @@ use crate::host::{CommitReadForTest, CommitSampleForTest};
 use crate::idle_action::IdlePlan;
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
-    EmulatorInstanceAction, FactScalar, RecoveryDrillMode, RecoveryLadderOutcome, RecoveryRung,
-    RecoveryRungOutcome, RuntimeConfigManifest, RuntimeLifecyclePhase, RuntimePayload,
+    ConfigSettingChange, EmulatorInstanceAction, FactScalar, RecoveryDrillMode,
+    RecoveryLadderOutcome, RecoveryRung, RecoveryRungOutcome, RequestId, RuntimeConfigManifest,
+    RuntimeLifecyclePhase, RuntimePayload,
 };
+use actingcommand_device::DeviceProcessPresence;
+use actingcommand_device::codes::DeviceStage;
 use actingcommand_host_metrics::{CommitSample, HostMetricsCode, NetworkConnectivity};
 use actingcommand_runtime_config::{
-    DefaultsFile, annotate_settable, mechanism_rows, render_parameters,
+    DefaultsFile, START_EMULATOR, annotate_settable, instance_key, mechanism_rows,
+    render_parameters,
 };
+use actingcommand_scheduler::ClaimKind;
 use serde_json::{Value, json};
 
 const A: &str = "mem3.instance.a";
@@ -211,6 +224,13 @@ fn mem3_host(
 /// A person's device drill of `alias`'s ladder, waited out as the drill gates wait for one: its
 /// `recovery_ladder_finished` recorded and its key released. The ladder's own records.
 fn drill(host: &RuntimeHost, alias: &str, connection: u64) -> Vec<PersistedEvent> {
+    let ladder = drill_sent(host, alias, connection);
+    drill_ended(host, alias, ladder)
+}
+
+/// A person's device drill of `alias`'s ladder, sent: its receipt, completed once the drill is
+/// admitted and its claim queued, names the ladder's request.
+fn drill_sent(host: &RuntimeHost, alias: &str, connection: u64) -> RequestId {
     let receipt = send(
         host,
         RuntimeOperation::DrillRecoveryLadder {
@@ -227,7 +247,12 @@ fn drill(host: &RuntimeHost, alias: &str, connection: u64) -> Vec<PersistedEvent
     let Some(RuntimeResult::RecoveryLadderDrillQueued { drill: queued }) = receipt.result() else {
         panic!("a drill's receipt names the drill: {receipt:?}");
     };
-    let ladder = queued.ladder_request_id;
+    queued.ladder_request_id
+}
+
+/// The drill `ladder` of `alias`, waited out: its `recovery_ladder_finished` recorded and the
+/// instance's key released. The ladder's own records.
+fn drill_ended(host: &RuntimeHost, alias: &str, ladder: RequestId) -> Vec<PersistedEvent> {
     wait_until("the drill's end and its release", || {
         ladder_finished(&of_request(host, ladder)).is_some()
             && host
@@ -237,6 +262,60 @@ fn drill(host: &RuntimeHost, alias: &str, connection: u64) -> Vec<PersistedEvent
                 .is_none()
     });
     of_request(host, ladder)
+}
+
+/// The next emulator control `action` of any emulator-restart rung waits, just before it is driven
+/// (on the ladder's worker, which holds the instance's key and admission guard), until the test
+/// lets it go: the first receiver says it got there, the sender lets it go.
+fn hold_rung_before(
+    host: &RuntimeHost,
+    action: EmulatorInstanceAction,
+) -> (mpsc::Receiver<()>, mpsc::Sender<()>) {
+    let (at_tx, at_rx) = mpsc::channel::<()>();
+    let (go_tx, go_rx) = mpsc::channel::<()>();
+    host.run_before_rung_control_for_test(
+        action,
+        Box::new(move || {
+            let _ = at_tx.send(());
+            let _ = go_rx.recv_timeout(GATE_WAIT);
+        }),
+    )
+    .expect("the rung's hook");
+    (at_rx, go_tx)
+}
+
+/// The next automatic start's claim, once granted and holding its instance's key, waits before its
+/// first check until the test lets it go: the first receiver says it got there, the sender lets it
+/// go.
+fn hold_claim_granted(host: &RuntimeHost) -> (mpsc::Receiver<()>, mpsc::Sender<()>) {
+    let (at_tx, at_rx) = mpsc::channel::<()>();
+    let (go_tx, go_rx) = mpsc::channel::<()>();
+    host.run_when_autostart_claim_granted_for_test(Box::new(move || {
+        let _ = at_tx.send(());
+        let _ = go_rx.recv_timeout(GATE_WAIT);
+    }))
+    .expect("the claim's hook");
+    (at_rx, go_tx)
+}
+
+/// One `ConfigureSettings` of `key` to `value`, as `actingctl config set` sends it; completed.
+fn configure_key(host: &RuntimeHost, key: &str, value: Value, connection: u64) {
+    let receipt = send(
+        host,
+        RuntimeOperation::ConfigureSettings {
+            changes: vec![ConfigSettingChange {
+                key: key.to_owned(),
+                value: Some(value),
+            }],
+            expected_version: None,
+        },
+        connection,
+    );
+    assert_eq!(
+        receipt.state(),
+        RuntimeReceiptState::Completed,
+        "{receipt:?}"
+    );
 }
 
 /// The emulator rung's `recovery_rung_finished` among `events`: its result and its outcome.
@@ -591,11 +670,12 @@ fn mem3_2_a_rung_never_starts_while_an_automatic_start_holds_the_turn() {
 
 // The spacing. A person starts C's emulator (it stamps the spacing at 1 s); A's drill 10 s later is
 // held after its Stop by the spacing, recovery_emulator_start_behind_another with retry_after_ms
-// 20 000, and A sleeps. With the spacing passed, the rung's ask passes and stamps the spacing at
-// once, at the pass's time, without any Start; C's automatic start, whose turn comes 1 s later,
-// waits out the spacing from that pass: held at 29 999 ms after it, started at 30 000 ms.
+// 20 000, and A sleeps. With the spacing passed, the rung's ask passes and (fix round 1) stamps
+// nothing: the spacing counts from Starts that returned, and the pass's mark of a Start under way
+// ends with the ask here. C's automatic start, whose turn comes 1 s later, goes on at its first
+// read, and its Start is the stamp.
 #[test]
-fn mem3_3_the_spacing_holds_the_rung_and_a_pass_stamps_it() {
+fn mem3_3_the_spacing_holds_the_rung_and_a_pass_alone_stamps_nothing() {
     let root = TempDir::new().expect("tempdir");
     let (a, c) = (instance_id(), instance_id());
     let (a_state, c_state) = (x_state(), x_state());
@@ -634,36 +714,24 @@ fn mem3_3_the_spacing_holds_the_rung_and_a_pass_stamps_it() {
     assert_eq!(held.value("commit_available_bytes"), None);
     assert_eq!(kept_rows(&host), Some(vec![kept(A, STOP, None)]));
 
-    // A pass stamps the spacing at once.
+    // A pass alone stamps nothing.
     clock.advance(SPACING_MS);
-    let passed_at = LATER_MS + 10_000 + SPACING_MS;
     assert!(
         host.rung_start_held_for_test(C)
             .expect("the rung's ask")
             .is_none(),
         "the gate is open"
     );
-    assert_eq!(
-        stamp(&host),
-        Some(passed_at),
-        "the pass stamped the spacing"
-    );
+    assert_eq!(stamp(&host), Some(LATER_MS), "still the person's Start");
 
-    // C's automatic start waits the spacing from the pass.
+    // C's automatic start goes on at its first read.
     clock.advance(LATER_MS);
+    let started_at = LATER_MS + 10_000 + SPACING_MS + LATER_MS;
     stop(&host, C, 7_304);
-    let before = reads(&commit);
     assert_eq!(host.enqueue_emulator_autostart().expect("enqueue"), 1);
-    wait_until("C's first read", || reads(&commit) > before);
-    assert_eq!(emulator_starts(&c_state), 1, "the person's Start alone");
-    let before = reads(&commit);
-    clock.advance(SPACING_MS - LATER_MS - 1);
-    wait_until("C's read at 29 999 ms", || reads(&commit) > before);
-    assert_eq!(emulator_starts(&c_state), 1, "held at 29 999 ms");
-    clock.advance(1);
     await_started(&host, C);
     assert_eq!(emulator_starts(&c_state), 2, "the automatic Start");
-    assert_eq!(stamp(&host), Some(passed_at + SPACING_MS));
+    assert_eq!(stamp(&host), Some(started_at), "C's Start");
     assert_eq!(gate_count(&host), 0, "the spacing alone tells nothing");
     assert!(host.fatal_error().expect("runtime health").is_none());
     host.close().expect("close host");
@@ -831,7 +899,8 @@ fn mem3_6_an_entry_blocked_instance_sleeps_and_its_wake_through_the_gate_ends_th
 // The fifth condition: an instance asleep after close_app. A start after an older build that kept
 // no idle state restores A closed after close_app, owing its wake to the start. With the commit
 // 8 GiB, A's drill reaches the rung while the gate would hold its Start: A's planner phase is one
-// relief's hand-off does not take, so the rung asks before its Stop and is skipped
+// relief's hand-off does not take (and, since fix round 1, close_app is an idle action that may not
+// stop its emulator, which mem3_12 shows alone), so the rung asks before its Stop and is skipped
 // (recovery_rung_skipped_start_held caused by recovery_emulator_start_commit_short), nothing stopped,
 // A kept closed after close_app as it was. With the commit at 32 GiB, a second drill restarts A's
 // emulator as before this slice.
@@ -890,6 +959,417 @@ fn mem3_7_an_instance_asleep_after_close_app_is_skipped_before_its_stop_and_rest
         "restarted with the gate open"
     );
     assert!(restarted(&events), "the rung restarted as before");
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close host");
+}
+
+/// `held`, what held a rung, is `recovery_emulator_start_behind_another` without `retry_after_ms`:
+/// held as behind another start under way, not by the spacing.
+fn assert_behind_a_start_under_way(held: &Outcome) {
+    assert!(
+        held.is(HostCode::RecoveryEmulatorStartBehindAnother),
+        "{held:?}"
+    );
+    assert_eq!(held.value("retry_after_ms"), None, "{held:?}");
+    assert_eq!(held.value("commit_available_bytes"), None, "{held:?}");
+}
+
+/// With A's or B's rung held just before its Start and C's emulator stopped by a person: C's
+/// automatic start, its turn taken, reads the commit and is held, telling nothing.
+fn automatic_start_held(host: &RuntimeHost, commit: &Commit, c_state: &FakeState, connection: u64) {
+    stop(host, C, connection);
+    let before = reads(commit);
+    host.enqueue_emulator_autostart().expect("enqueue");
+    wait_until("C's first read", || reads(commit) > before);
+    assert_eq!(
+        emulator_starts(c_state),
+        0,
+        "C held while the rung's Start has not returned"
+    );
+    assert_eq!(
+        gate_count(host),
+        0,
+        "held as the spacing holds: nothing told"
+    );
+}
+
+/// The rung's Start returned at 1 s and stamped the spacing: C's automatic start is held at
+/// 29 999 ms after it and starts at 30 000 ms.
+fn automatic_start_spaced_from_the_rung(
+    host: &RuntimeHost,
+    clock: &ManualRuntimeClock,
+    commit: &Commit,
+    c_state: &FakeState,
+) {
+    assert_eq!(
+        stamp(host),
+        Some(LATER_MS),
+        "the rung's Start returned at 1 s"
+    );
+    assert_eq!(emulator_starts(c_state), 0, "C held by the spacing");
+    let before = reads(commit);
+    clock.advance(SPACING_MS - 1);
+    wait_until("C's read at 29 999 ms", || reads(commit) > before);
+    assert_eq!(emulator_starts(c_state), 0, "held at 29 999 ms");
+    clock.advance(1);
+    await_started(host, C);
+    assert_eq!(emulator_starts(c_state), 1, "C's Start");
+    assert_eq!(
+        stamp(host),
+        Some(LATER_MS + SPACING_MS),
+        "30 s after the rung's Start returned"
+    );
+}
+
+// Fix round 1, ruling 1: a rung under way, asked after its Stop. A's idle wake can bring it back,
+// B's cannot, C has its emulator started by the Runtime; the commit is 32 GiB. A's drill: after its
+// Stop its rung's ask passes, which stamps nothing, and the rung is held just before its Start.
+// Meanwhile B's drill is skipped before its Stop with recovery_emulator_start_behind_another and
+// no retry_after_ms, as a rung behind a turn is, stopping nothing; and C's automatic start, its
+// turn taken, reads the commit and is held, telling nothing. A's Start then returns and stamps the
+// spacing: C is held at 29 999 ms after it and starts at 30 000 ms.
+#[test]
+fn mem3_8_while_a_rung_asked_after_its_stop_is_starting_no_automatic_start_or_other_rung_passes() {
+    let root = TempDir::new().expect("tempdir");
+    let (a, b, c) = (instance_id(), instance_id(), instance_id());
+    let (a_state, b_state, c_state) = (x_state(), x_state(), x_state());
+    let clock = Arc::new(ManualRuntimeClock::new(NOW, 0));
+    let commit = commit_at(32 * GIB);
+    let host = mem3_host(
+        &root,
+        &clock,
+        &commit,
+        &[
+            (A, a, &a_state, Some(STOP)),
+            (B, b, &b_state, None),
+            (C, c, &c_state, None),
+        ],
+        json!({}),
+        |config| config,
+    );
+    clock.advance(LATER_MS);
+    let (at, go) = hold_rung_before(&host, EmulatorInstanceAction::Start);
+    let ladder = drill_sent(&host, A, 7_801);
+    at.recv_timeout(GATE_WAIT)
+        .expect("A's rung passed the gate after its Stop and is about to start");
+    assert_eq!((stops(&a_state), emulator_starts(&a_state)), (1, 0));
+    assert_eq!(stamp(&host), None, "the pass stamps nothing");
+
+    let skipped = drill(&host, B, 7_802);
+    assert_behind_a_start_under_way(&held_before_the_stop(&skipped));
+    assert_eq!(stops(&b_state), 0, "B's rung stopped nothing");
+    automatic_start_held(&host, &commit, &c_state, 7_803);
+
+    go.send(()).expect("A's rung goes on");
+    let events = drill_ended(&host, A, ladder);
+    assert!(restarted(&events), "A's rung restarted");
+    assert_eq!(emulator_starts(&a_state), 1, "A's Start");
+    automatic_start_spaced_from_the_rung(&host, &clock, &commit, &c_state);
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close host");
+}
+
+// Fix round 1, ruling 1: a rung under way, asked before its Stop. B's idle wake cannot bring it
+// back; the commit is 32 GiB. B's drill: its rung's ask before the Stop passes, stamping nothing,
+// and the mark of its Start under way holds across its Stop: the rung is held just before its
+// Start with its emulator stopped. Meanwhile A's drill is held after its Stop with
+// recovery_emulator_start_behind_another and no retry_after_ms, as a rung behind a turn is, and A
+// sleeps after stop_emulator; and C's automatic start is held, telling nothing. B's Start then
+// returns and stamps the spacing: C is held at 29 999 ms after it and starts at 30 000 ms.
+#[test]
+fn mem3_9_while_a_rung_asked_before_its_stop_is_stopping_and_starting_nothing_else_starts() {
+    let root = TempDir::new().expect("tempdir");
+    let (a, b, c) = (instance_id(), instance_id(), instance_id());
+    let (a_state, b_state, c_state) = (x_state(), x_state(), x_state());
+    let clock = Arc::new(ManualRuntimeClock::new(NOW, 0));
+    let commit = commit_at(32 * GIB);
+    let host = mem3_host(
+        &root,
+        &clock,
+        &commit,
+        &[
+            (A, a, &a_state, Some(STOP)),
+            (B, b, &b_state, None),
+            (C, c, &c_state, None),
+        ],
+        json!({}),
+        |config| config,
+    );
+    clock.advance(LATER_MS);
+    let (at, go) = hold_rung_before(&host, EmulatorInstanceAction::Start);
+    let ladder = drill_sent(&host, B, 7_901);
+    at.recv_timeout(GATE_WAIT)
+        .expect("B's rung passed the gate before its Stop, stopped and is about to start");
+    assert_eq!((stops(&b_state), emulator_starts(&b_state)), (1, 0));
+    assert_eq!(stamp(&host), None, "the pass stamps nothing");
+
+    let slept = drill(&host, A, 7_902);
+    assert_eq!((stops(&a_state), emulator_starts(&a_state)), (1, 0));
+    assert_behind_a_start_under_way(&held_after_the_stop(&slept));
+    assert_eq!(
+        kept_rows(&host),
+        Some(vec![kept(A, STOP, None)]),
+        "A sleeps after stop_emulator"
+    );
+    automatic_start_held(&host, &commit, &c_state, 7_903);
+
+    go.send(()).expect("B's rung goes on");
+    let events = drill_ended(&host, B, ladder);
+    assert!(restarted(&events), "B's rung restarted");
+    assert_eq!(emulator_starts(&b_state), 1, "B's Start");
+    automatic_start_spaced_from_the_rung(&host, &clock, &commit, &c_state);
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close host");
+}
+
+// Fix round 1, ruling 1: no mark is left by a rung that failed before its Start. B's idle wake
+// cannot bring it back, the commit is 32 GiB, and B's Stop fails (the tool exits non-zero, as
+// gate_381b scripts it). B's drill: the ask before the Stop passes, the Stop fails and the rung
+// with it, no Start, nothing stamped. Then another rung's ask passes, and C's automatic start goes
+// on at its first read, its Start the first stamp.
+#[test]
+fn mem3_10_a_rung_that_failed_between_its_pass_and_its_start_leaves_no_mark() {
+    let root = TempDir::new().expect("tempdir");
+    let (b, c) = (instance_id(), instance_id());
+    let (b_state, c_state) = (x_state(), x_state());
+    let clock = Arc::new(ManualRuntimeClock::new(NOW, 0));
+    let commit = commit_at(32 * GIB);
+    let host = mem3_host(
+        &root,
+        &clock,
+        &commit,
+        &[(B, b, &b_state, None), (C, c, &c_state, None)],
+        json!({}),
+        |config| config,
+    );
+    clock.advance(LATER_MS);
+    b_state.emulator.script_control(
+        EmulatorInstanceAction::Stop,
+        ScriptedControl::Failed {
+            stage: DeviceStage::MumuManagerControlExit.location(),
+            exit_code: Some(1),
+            last_state: None,
+            device_process_present: Some(DeviceProcessPresence::Unknown),
+        },
+    );
+
+    let events = drill(&host, B, 8_001);
+    assert_eq!(
+        (stops(&b_state), emulator_starts(&b_state)),
+        (1, 0),
+        "the failed Stop and no Start"
+    );
+    let (result, outcome) = emulator_rung(&events);
+    assert_eq!(result, RecoveryRungOutcome::Failed, "{outcome:?}");
+    assert_eq!(stamp(&host), None, "nothing stamped");
+
+    assert!(
+        host.rung_start_held_for_test(C)
+            .expect("another rung's ask")
+            .is_none(),
+        "another rung passes"
+    );
+    stop(&host, C, 8_002);
+    assert_eq!(host.enqueue_emulator_autostart().expect("enqueue"), 1);
+    await_started(&host, C);
+    assert_eq!(stamp(&host), Some(LATER_MS), "C's Start, at its first read");
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close host");
+}
+
+// The review's untested path, the one §1.561 left as a known limit: an instance woken after a stop
+// of its emulator is handed back. A's idle wake can bring it back; the commit reads 8 GiB, then
+// 32 GiB once, then 8 GiB. A's first drill is held after its Stop, and A sleeps after
+// stop_emulator. A's wake: its claim, granted, waits until A's second drill is queued behind it,
+// then passes the gate at its read of 32 GiB; its read of the emulator's status fails (none is
+// scripted), so it ends without its Start and the key goes to the ladder behind it, A still woken
+// after stop_emulator. That rung is held after its Stop (by the read of 8 GiB, or, should it ask
+// before the ended claim left the turn, by that turn) and hands A back by relief's hand-off for a
+// woken instance: no Start, no hand-off refused, and A owes its wake at the time it was woken (a
+// later idle check may have woken it again already, at that same time). That wake then waits at
+// the gate and starts at the reserve.
+#[test]
+fn mem3_11_an_instance_woken_after_a_stop_of_its_emulator_is_handed_back_owing_its_wake() {
+    let root = TempDir::new().expect("tempdir");
+    let a = instance_id();
+    let a_state = x_state();
+    let clock = Arc::new(ManualRuntimeClock::new(NOW, 0));
+    let commit = commit_scripted(vec![Some(8 * GIB), Some(32 * GIB)], 8 * GIB);
+    let host = mem3_host(
+        &root,
+        &clock,
+        &commit,
+        &[(A, a, &a_state, Some(STOP))],
+        json!({}),
+        |config| config,
+    );
+    clock.advance(LATER_MS);
+    let woken_at = NOW + LATER_MS;
+
+    let events = drill(&host, A, 8_101);
+    assert_commit_short(&held_after_the_stop(&events), 8 * GIB);
+    assert_eq!(kept_rows(&host), Some(vec![kept(A, STOP, None)]));
+
+    let (granted, go) = hold_claim_granted(&host);
+    host.check_idle_instances_for_test(&plans(&[(A, due_plan(woken_at))]))
+        .expect("the idle check");
+    granted
+        .recv_timeout(GATE_WAIT)
+        .expect("the wake's claim holds A's key");
+    let ladder = drill_sent(&host, A, 8_102);
+    let (holder, queued) = host.instance_claims_for_test(A).expect("A's claims");
+    assert_eq!(holder, Some(ClaimKind::Autostart), "the wake's claim");
+    assert!(
+        queued.contains(&ClaimKind::Ladder),
+        "the drill waits behind it: {queued:?}"
+    );
+    go.send(()).expect("the wake's claim goes on");
+
+    // The ladder's end and its release; the owed wake's claim may take the key at once.
+    wait_until("the second drill's end and its release", || {
+        ladder_finished(&of_request(&host, ladder)).is_some()
+            && host.instance_claims_for_test(A).expect("A's claims").0 != Some(ClaimKind::Ladder)
+    });
+    let events = of_request(&host, ladder);
+    assert_eq!(
+        (stops(&a_state), emulator_starts(&a_state)),
+        (2, 0),
+        "two Stops and no Start"
+    );
+    let held = held_after_the_stop(&events);
+    assert!(
+        held.is(HostCode::RecoveryEmulatorStartCommitShort)
+            || held.is(HostCode::RecoveryEmulatorStartBehindAnother),
+        "{held:?}"
+    );
+    assert!(
+        gate_records(&host, HostCode::RecoveryEmulatorStartHandOffRefused).is_empty(),
+        "the planner took A"
+    );
+    let rows = kept_rows(&host).expect("host.idle_state");
+    let [row] = &rows[..] else {
+        panic!("A's row alone: {rows:?}");
+    };
+    assert_eq!(
+        row.get("action"),
+        Some(&FactScalar::String(STOP.to_owned()))
+    );
+    assert_eq!(
+        row.get("wake_at_unix_ms"),
+        Some(&FactScalar::TimestampMs(woken_at)),
+        "the wake owed at the time A was woken"
+    );
+
+    host.check_idle_instances_for_test(&plans(&[]))
+        .expect("the idle check");
+    wait_until("the owed wake's claim holds A's key", || {
+        host.instance_claims_for_test(A).expect("A's claims").0 == Some(ClaimKind::Autostart)
+    });
+    assert_eq!(emulator_starts(&a_state), 0, "the wake held at the gate");
+    a_state.emulator.script_read(stopped_state());
+    commit.available.store(RESERVE, Ordering::Release);
+    clock.advance(GATE_READ_MS);
+    await_started(&host, A);
+    assert_eq!(emulator_starts(&a_state), 1, "the wake's Start");
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close host");
+}
+
+// Fix round 1, ruling 3: an instance whose idle plan may not stop its emulator. A's idle action is
+// close_app; it has a startup package, start_emulator is on, no fence lies on it and the planner
+// holds it active, so only relief's own condition fails. With the commit at 8 GiB, A's drill asks
+// before its Stop and is skipped (recovery_rung_skipped_start_held caused by
+// recovery_emulator_start_commit_short): nothing stopped or started, nothing asleep.
+#[test]
+fn mem3_12_an_instance_whose_idle_plan_may_not_stop_its_emulator_is_skipped_before_its_stop() {
+    let root = TempDir::new().expect("tempdir");
+    let a = instance_id();
+    let a_state = x_state();
+    let clock = Arc::new(ManualRuntimeClock::new(NOW, 0));
+    let commit = commit_at(8 * GIB);
+    let host = mem3_host(
+        &root,
+        &clock,
+        &commit,
+        &[(A, a, &a_state, Some(CLOSE))],
+        json!({}),
+        |config| config,
+    );
+    clock.advance(LATER_MS);
+
+    let events = drill(&host, A, 8_201);
+    assert_eq!(
+        (stops(&a_state), emulator_starts(&a_state)),
+        (0, 0),
+        "nothing stopped or started"
+    );
+    assert_commit_short(&held_before_the_stop(&events), 8 * GIB);
+    assert!(
+        kept_rows(&host).unwrap_or_default().is_empty(),
+        "nothing sleeps"
+    );
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close host");
+}
+
+// Fix round 1, ruling 4: a Start that goes on although the gate held it is told. A's idle wake can
+// bring it back when its drill's rung judges it before the Stop; the commit is 8 GiB. Held just
+// before its Stop, a person turns A's start_emulator off: after the Stop the gate holds the Start,
+// the hand-off asks again and the planner may no longer take A, so the rung starts the emulator as
+// before this slice and restarts. One recovery_emulator_start_hand_off_refused, under A with its
+// alias, caused by recovery_emulator_start_commit_short; nothing asleep; the Start stamps the
+// spacing.
+#[test]
+fn mem3_13_a_start_the_gate_held_that_goes_on_because_the_hand_off_is_refused_is_told() {
+    let root = TempDir::new().expect("tempdir");
+    let a = instance_id();
+    let a_state = x_state();
+    let clock = Arc::new(ManualRuntimeClock::new(NOW, 0));
+    let commit = commit_at(8 * GIB);
+    let host = mem3_host(
+        &root,
+        &clock,
+        &commit,
+        &[(A, a, &a_state, Some(STOP))],
+        json!({}),
+        |config| config,
+    );
+    clock.advance(LATER_MS);
+    let (at, go) = hold_rung_before(&host, EmulatorInstanceAction::Stop);
+    let ladder = drill_sent(&host, A, 8_301);
+    at.recv_timeout(GATE_WAIT)
+        .expect("A's rung judged its wake and is about to stop");
+    configure_key(
+        &host,
+        &instance_key(&id_text(a), START_EMULATOR),
+        json!(false),
+        8_302,
+    );
+    go.send(()).expect("A's rung goes on");
+
+    let events = drill_ended(&host, A, ladder);
+    assert_eq!(
+        (stops(&a_state), emulator_starts(&a_state)),
+        (1, 1),
+        "the Start went on"
+    );
+    assert!(restarted(&events), "the rung restarted as before");
+    let refused = gate_records(&host, HostCode::RecoveryEmulatorStartHandOffRefused);
+    let [record] = &refused[..] else {
+        panic!("one recovery_emulator_start_hand_off_refused");
+    };
+    assert_eq!(record.instance, Some(a), "under A");
+    assert_eq!(record.outcome.value("alias"), Some(&json!(A)));
+    assert_commit_short(&cause(&record.outcome), 8 * GIB);
+    assert!(
+        kept_rows(&host).unwrap_or_default().is_empty(),
+        "nothing sleeps"
+    );
+    assert_eq!(
+        stamp(&host),
+        Some(LATER_MS),
+        "the Start stamped the spacing"
+    );
     assert!(host.fatal_error().expect("runtime health").is_none());
     host.close().expect("close host");
 }

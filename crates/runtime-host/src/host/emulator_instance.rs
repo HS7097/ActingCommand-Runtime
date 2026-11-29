@@ -1424,9 +1424,10 @@ impl HostShared {
             .execution()?
             .control_instance(&resolved.instance_alias, action);
         // #503 MEM (register §1.556): every Start of any kind returns here, whatever its result;
-        // the automatic starts' spacing counts from it. Nothing waits here.
+        // the automatic starts' spacing counts from it. Nothing waits here. #503 MEM-3 fix round
+        // 1: a ladder rung's mark of this Start under way ends here with the stamp.
         if action == EmulatorInstanceAction::Start {
-            self.note_emulator_start_returned()?;
+            self.note_emulator_start_returned(instance_id)?;
         }
         let outcome = match controlled {
             Ok(outcome) => outcome,

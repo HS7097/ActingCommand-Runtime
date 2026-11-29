@@ -1262,21 +1262,35 @@ impl HostShared {
             Err(TryLockError::WouldBlock) => true,
             Err(TryLockError::Poisoned(_)) => return Err(lock_poison_error(IdleLocation::Check)),
         };
-        let startup_package = self.startup_packages()?.contains_key(&instance_id);
-        // Workflow #429 R-3: the configured emulator start as `start_emulator` is in effect now.
-        let configured_start = self.start_emulator_in_effect(instance_id)?;
+        let wakeable = self.wakeable_view(instance_id)?;
         Ok(IdleView {
             leased,
             queued,
             manual,
             paused,
             emulator_on,
-            app_wakeable: startup_package,
-            emulator_wakeable: startup_package && configured_start,
             start_held,
             run_uncounted,
             // #486 ASLEEP-1 (ruling 6): the check sets the latest admission it read with the plan.
             latest_admission: None,
+            ..wakeable
+        })
+    }
+
+    /// What can bring the instance back after an idle action, as the idle check's view says it:
+    /// after `close_app` its startup package (`IdleView::app_wakeable`), after `stop_emulator`
+    /// that package and its configured emulator start (`IdleView::emulator_wakeable`); every other
+    /// member of the view is its default. #503 MEM-3 fix round 1 (register §1.573, ruling 3): the
+    /// idle check's view (`idle_view`, which relief judges by) and the ladder rung's judgement
+    /// (`rung_wake_config`) read it here alike.
+    fn wakeable_view(&self, instance_id: InstanceId) -> RuntimeHostResult<IdleView> {
+        let startup_package = self.startup_packages()?.contains_key(&instance_id);
+        // Workflow #429 R-3: the configured emulator start as `start_emulator` is in effect now.
+        let configured_start = self.start_emulator_in_effect(instance_id)?;
+        Ok(IdleView {
+            app_wakeable: startup_package,
+            emulator_wakeable: startup_package && configured_start,
+            ..IdleView::default()
         })
     }
 
@@ -2004,35 +2018,57 @@ impl HostShared {
 
     /// #503 MEM-3 (register §1.573, ruling 3 with the coordinator's fifth condition): whether the
     /// idle planner's wake could bring `instance_id` (`alias`) back if the ladder's
-    /// emulator-restart rung left its emulator stopped: the idle check plans for it (its idle keys
-    /// are in effect, `idle_settings`), it has a startup package, its `start_emulator` is on in
-    /// effect, no fence lies on it, and the planner holds it in a phase relief's hand-off takes as
-    /// it is (`IdlePlanner::takes_relief_hand_off`: active or rested, or woken after
-    /// `stop_emulator`). Judged once, at the rung's holding check before its Stop, on the ladder's
-    /// key and under the instance's admission guard (the planner's lock is taken there as the
-    /// rung's owed startup run takes it, `keep_startup_package`). While the ladder holds the key
-    /// the planner's phase of the instance can only go from failed or rested to active (an idle
-    /// check that finds it in use; relief, an idle action and a wake's claim need the key or a free
-    /// instance), so the judgement still holds at the hand-off.
+    /// emulator-restart rung left its emulator stopped (`rung_wake_config`). Judged at the rung's
+    /// holding check before its Stop, on the ladder's key and under the instance's admission guard,
+    /// and asked again by the hand-off (`sleep_after_rung`).
     pub(super) fn rung_wake_brings_back(
         &self,
         instance_id: InstanceId,
         alias: &str,
     ) -> RuntimeHostResult<bool> {
-        if self.idle_settings(instance_id)?.is_none()
-            || !self.startup_packages()?.contains_key(&instance_id)
-            || !self.start_emulator_in_effect(instance_id)?
+        Ok(self.rung_wake_config(instance_id, alias)?.is_some())
+    }
+
+    /// #503 MEM-3 (register §1.573, ruling 3): the idle keys in effect of `instance_id` (`alias`)
+    /// when the idle planner's wake could bring it back after the ladder's emulator-restart rung
+    /// left its emulator stopped, none when it could not. It asks what relief asks of an instance
+    /// it stops, with relief's own functions: the idle check plans for it (its idle keys are in
+    /// effect, `idle_settings`); fix round 1, the idle plan may stop its emulator
+    /// (`IdleView::may_stop_emulator` of its configured action on the view's own members,
+    /// `wakeable_view`: `stop_emulator`, or `auto` allowing that tier, with a startup package and
+    /// its `start_emulator` on in effect; never `none` or `close_app`); no fence lies on it; and
+    /// (the coordinator's fifth condition) the planner holds it in a phase relief's hand-off takes
+    /// as it is (`IdlePlanner::takes_relief_hand_off`: active or rested, or woken after
+    /// `stop_emulator`). The planner's lock is taken here as the rung's owed startup run takes it
+    /// under the same guard (`keep_startup_package`). While the ladder holds the key the planner's
+    /// phase of the instance can only go from failed or rested to active (an idle check that finds
+    /// it in use; relief, an idle action and a wake's claim need the key or a free instance); what
+    /// can change between the look before the Stop and the hand-off is the configuration (a
+    /// person's instruction) and a fence, which the hand-off's own look sees.
+    fn rung_wake_config(
+        &self,
+        instance_id: InstanceId,
+        alias: &str,
+    ) -> RuntimeHostResult<Option<actingcommand_runtime_config::IdleConfig>> {
+        let Some(config) = self.idle_settings(instance_id)? else {
+            return Ok(None);
+        };
+        if !self
+            .wakeable_view(instance_id)?
+            .may_stop_emulator(config.action)
             || self.resource_fenced(instance_id)?
+            || !lock(&self.idle, IdleLocation::Check)?.takes_relief_hand_off(alias)
         {
-            return Ok(false);
+            return Ok(None);
         }
-        Ok(lock(&self.idle, IdleLocation::Check)?.takes_relief_hand_off(alias))
+        Ok(Some(config))
     }
 
     /// #503 MEM-3 (register §1.573, ruling 3): the ladder's emulator-restart rung, whose Start the
     /// start gate held after its Stop, leaves the emulator of `instance_id` (`alias`) stopped and
     /// hands the instance to the idle planner exactly as relief's stop does, by relief's own
-    /// hand-off: the instance's queued startup claims are cancelled
+    /// hand-off. It first asks again whether the planner's wake could bring the instance back
+    /// (`rung_wake_config`, fix round 1). Then the instance's queued startup claims are cancelled
     /// (`cancel_queued_startup_claims`, as a stop's hold cancels them), then an active or rested
     /// instance takes the idle plan's stop (`IdlePlanner::relieve`, its wake planned as relief
     /// plans it, `stop_wake_at`, from the scheduler's latest plan read without waiting as relief
@@ -2042,19 +2078,20 @@ impl HostShared {
     /// `host.idle_state`. Called on the ladder's worker before the ladder releases its key, under
     /// the instance's admission guard: it takes the policy without waiting, and the scheduler, the
     /// planner and the fact store as the rung's owed startup run takes them there. `true` when the
-    /// planner took the instance; `false` (unreachable by reading, `rung_wake_brings_back`) when
-    /// it would not, and then nothing was cancelled or changed.
+    /// planner took the instance. `false` when it would not: when the look again says no (an
+    /// instruction or a fence since the Stop), nothing was cancelled or changed; when the planner
+    /// refused it after the startup claims were cancelled (its phase changed between the look and
+    /// the hand-off, which by reading cannot happen while the ladder holds the key), those claims
+    /// stay cancelled and the planner is as it was. On `false` the rung starts the emulator and
+    /// runs the startup package itself, and says so (`recovery_emulator_start_hand_off_refused`).
     pub(super) fn sleep_after_rung(
         &self,
         instance_id: InstanceId,
         alias: &str,
     ) -> RuntimeHostResult<bool> {
-        let Some(config) = self.idle_settings(instance_id)? else {
+        let Some(config) = self.rung_wake_config(instance_id, alias)? else {
             return Ok(false);
         };
-        if !lock(&self.idle, IdleLocation::Check)?.takes_relief_hand_off(alias) {
-            return Ok(false);
-        }
         let plan = match self.policy()?.try_lock() {
             Ok(policy) => policy.idle_plan(alias),
             Err(TryLockError::WouldBlock) => None,
