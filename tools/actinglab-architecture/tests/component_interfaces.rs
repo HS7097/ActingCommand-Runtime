@@ -222,7 +222,7 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   entry); a file without it keeps its revision, so [3, 32]. Workflow #506 S1 (0.12.106,
 ///   register §1.564) raises it to 33: a `linear_steps` task's `loop`, which every Runtime before
 ///   it refuses at its declaration gate (`UnknownField` at `/loop`); a pack without one keeps its
-///   revision, so [3, 33]. Workflow #506 S2 (0.12.107, register §1.570) raises it to 34: a loop's
+///   revision, so [3, 33]. Workflow #506 S2 (0.12.108, register §1.570) raises it to 34: a loop's
 ///   `reads`, which a Runtime of 0.12.106 refuses at its declaration gate (`UnknownField` at
 ///   `/loop/reads`); a pack without it keeps its revision, so [3, 34].
 /// - `runtime-client` [2, 2]: request v4, receipt v2; requests v1 to v3 are refused. Workflow

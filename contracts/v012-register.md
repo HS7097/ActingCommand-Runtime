@@ -57037,9 +57037,11 @@ default. In the release notes' language: 放置只改了任务包内容、目录
 值照旧保留，需要它的补救轮次以 `policy_remedy_unchosen`（`parameter_invalid`）停下等人，
 提供者按自己的规则也不派，实例卡片上显示 `policy_remedy_parameter_invalid`，值改对、清掉或选项重新声明后自己恢复。
 
-### 1.570 Slice #506 S2 (0.12.107): a round of a loop reads its own numbers, and the selects of that round judge by them (board #506, an approved feature; the rulings are the coordinator's of 11-29, which adopt the design study's B2.5 with their own decisions, not the owner's words; coordinator work order `rd-1123/brief-506-s2.md`; on main `a14efd07`, v0.12.106; slices built beside it write §1.568, §1.569 and §1.571)
+### 1.570 Slice #506 S2 (0.12.108): a round of a loop reads its own numbers, and the selects of that round judge by them (board #506, an approved feature; the rulings are the coordinator's of 11-29, which adopt the design study's B2.5 with their own decisions, not the owner's words; coordinator work order `rd-1123/brief-506-s2.md`; on main `a14efd07`, v0.12.106; slices built beside it write §1.568, §1.569 and §1.571)
 
-It ships in 0.12.107. [linear-steps.md](linear-steps.md) ("A bounded loop": the declaration gate's
+It ships in 0.12.108 (it was built for 0.12.107, which went out with §1.568 and §1.569 alone
+while this slice's kernel gate had its fixture mended; every label of the slice was moved by the
+coordinator before the merge). [linear-steps.md](linear-steps.md) ("A bounded loop": the declaration gate's
 row of `reads`, the admission rows `loop_reads_first`, `loop_reads_duplicate`, `loop_reads_mark`
 and `loop_reads_agreement`, `loop_select_fact` for every select step of the body, "What a round
 reads", "Known limits of `reads`"; "Older builds"), [selection-policy.md](selection-policy.md) (what
@@ -57164,7 +57166,7 @@ failed run.
 
 **Fix round 1** (the one independent review of the slice and the coordinator's disposition of it,
 11-29: its two must-fixes, one of its "may change" findings made a must, and its words, as rulings 1
-to 8 of the fix round; still 0.12.107, still `package` 34).
+to 8 of the fix round; still 0.12.108, still `package` 34).
 - *1, `reads: null` is no `reads` to the gate, the kernel and the contract.* The declaration gate
   and the contract's table read it so; the first round's kernel did not (`TaskLoop.reads` a `Vec`
   that a `null` fails to load into, a `contained_task_program_invalid` without details). The

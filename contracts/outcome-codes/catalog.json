@@ -3025,7 +3025,7 @@
         "score_milli": "optional",
         "unknown_reason": "optional"
       },
-      "description": "What a round of a linear loop that declares reads judged by, on contained_task_loop_round_read: one record per fact key a mark of reads publishes, in the order of reads and of each mark's keys: the mark (reading_id), the key, and either the value the round's selects are given (reading_value, its canonical JSON) with its confidence in milli (score_milli), or the reason the key is unknown that round (unknown_reason, the word the policy is given); no text read, no region, no image (#506 S2, contracts/linear-steps.md \"What a round reads\", since 0.12.107)."
+      "description": "What a round of a linear loop that declares reads judged by, on contained_task_loop_round_read: one record per fact key a mark of reads publishes, in the order of reads and of each mark's keys: the mark (reading_id), the key, and either the value the round's selects are given (reading_value, its canonical JSON) with its confidence in milli (score_milli), or the reason the key is unknown that round (unknown_reason, the word the policy is given); no text read, no region, no image (#506 S2, contracts/linear-steps.md \"What a round reads\", since 0.12.108)."
     }
   },
   "vocabularies": {

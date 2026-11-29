@@ -27,7 +27,7 @@
 // the runtime around it answers the run's fact snapshot as the host does, says whether a policy
 // dispatched the run, and keeps every end of the loop it is told.
 //
-// Workflow #506 S2 (0.12.107; register §1.570; contracts/linear-steps.md, "What a round reads"; the
+// Workflow #506 S2 (0.12.108; register §1.570; contracts/linear-steps.md, "What a round reads"; the
 // coordinator's rulings 1 to 7 in the work order of board #506), at the end of this file: a loop
 // whose select `first` names the list's balance mark in `reads` decides each round, and every
 // select of its body, by the balance read on the frame that select's layout is projected on, in
