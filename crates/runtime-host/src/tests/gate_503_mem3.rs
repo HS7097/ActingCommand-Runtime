@@ -48,8 +48,7 @@ use actingcommand_device::DeviceProcessPresence;
 use actingcommand_device::codes::DeviceStage;
 use actingcommand_host_metrics::{CommitSample, HostMetricsCode, NetworkConnectivity};
 use actingcommand_runtime_config::{
-    DefaultsFile, START_EMULATOR, annotate_settable, instance_key, mechanism_rows,
-    render_parameters,
+    DefaultsFile, annotate_settable, idle, instance_key, mechanism_rows, render_parameters,
 };
 use actingcommand_scheduler::ClaimKind;
 use serde_json::{Value, json};
@@ -1314,11 +1313,13 @@ fn mem3_12_an_instance_whose_idle_plan_may_not_stop_its_emulator_is_skipped_befo
 
 // Fix round 1, ruling 4: a Start that goes on although the gate held it is told. A's idle wake can
 // bring it back when its drill's rung judges it before the Stop; the commit is 8 GiB. Held just
-// before its Stop, a person turns A's start_emulator off: after the Stop the gate holds the Start,
-// the hand-off asks again and the planner may no longer take A, so the rung starts the emulator as
-// before this slice and restarts. One recovery_emulator_start_hand_off_refused, under A with its
-// alias, caused by recovery_emulator_start_commit_short; nothing asleep; the Start stamps the
-// spacing.
+// before its Stop, a person sets A's own idle.action to close_app, an idle plan that may not stop
+// its emulator (fix round 2: turning A's start_emulator off instead is refused by the
+// configuration's check while A's action is stop_emulator): after the Stop the gate holds the
+// Start, the hand-off asks again and the planner may no longer take A, so the rung starts the
+// emulator as before this slice and restarts. One recovery_emulator_start_hand_off_refused, under A
+// with its alias, caused by recovery_emulator_start_commit_short; nothing asleep; the Start stamps
+// the spacing.
 #[test]
 fn mem3_13_a_start_the_gate_held_that_goes_on_because_the_hand_off_is_refused_is_told() {
     let root = TempDir::new().expect("tempdir");
@@ -1341,8 +1342,8 @@ fn mem3_13_a_start_the_gate_held_that_goes_on_because_the_hand_off_is_refused_is
         .expect("A's rung judged its wake and is about to stop");
     configure_key(
         &host,
-        &instance_key(&id_text(a), START_EMULATOR),
-        json!(false),
+        &instance_key(&id_text(a), idle::ACTION),
+        json!(CLOSE),
         8_302,
     );
     go.send(()).expect("A's rung goes on");

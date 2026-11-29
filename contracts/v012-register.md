@@ -57052,7 +57052,7 @@ clock read; none was run here, each was read against its path).
 | `…::mem3_10_a_rung_that_failed_between_its_pass_and_its_start_leaves_no_mark` | fix round 1: the rung passes before its Stop, the Stop fails (its tool exits non-zero), the rung fails, no Start, nothing stamped; another rung's ask passes and an automatic start goes on at its first read |
 | `…::mem3_11_an_instance_woken_after_a_stop_of_its_emulator_is_handed_back_owing_its_wake` | the review's untested path, §1.561's known limit: an instance asleep after the rung is woken, its wake's claim (granted, the test queueing a drill behind it) passes the gate and ends without its Start on a failed status read; the drill's rung, held after its Stop, hands the still woken instance back (`wake_held`): two Stops, no Start, no hand-off refused, the instance owing its wake at the time it was woken; that wake starts it through the gate at the reserve |
 | `…::mem3_12_an_instance_whose_idle_plan_may_not_stop_its_emulator_is_skipped_before_its_stop` | fix round 1, ruling 3: idle action `close_app` (startup package, `start_emulator` on, no fence, active), 8 GiB: skipped before its Stop with `recovery_rung_skipped_start_held` caused by `recovery_emulator_start_commit_short`, nothing stopped, nothing asleep |
-| `…::mem3_13_a_start_the_gate_held_that_goes_on_because_the_hand_off_is_refused_is_told` | fix round 1, ruling 4: a person turns `start_emulator` off while the rung is held by the test hook before its Stop; 8 GiB: held after the Stop, the hand-off refused, the Start goes on and the rung restarts; one `recovery_emulator_start_hand_off_refused` under the instance with its alias, caused by `recovery_emulator_start_commit_short`; nothing asleep; the Start stamps the spacing |
+| `…::mem3_13_a_start_the_gate_held_that_goes_on_because_the_hand_off_is_refused_is_told` | fix round 1, ruling 4: a person sets the instance's own `idle.action` to `close_app` (fix round 2) while the rung is held by the test hook before its Stop; 8 GiB: held after the Stop, the hand-off refused, the Start goes on and the rung restarts; one `recovery_emulator_start_hand_off_refused` under the instance with its alias, caused by `recovery_emulator_start_commit_short`; nothing asleep; the Start stamps the spacing |
 
 Adapted: `gate_503_mem::mem_3_a_persons_start_a_stop_and_the_ladders_rung_are_never_held_with_the_headroom_short`
 is now `gate_503_mem::mem_3_a_persons_start_and_stop_are_never_held_with_the_headroom_short`
@@ -57161,6 +57161,14 @@ the Stop freed. And the catalogue's and the contract's "never" said more than th
   of the host before the test's own, which leaves the same kept wake time.
 - *7, unchanged:* everything else the first build did; with no rung under way, an automatic start's
   reads, records and turn order are byte for byte its first build's; no interface revision moves.
+
+**Fix round 2** (work order `rd-1123/brief-503-mem3-fix2.md`; on `1b800c82`, main not merged; no
+code changed). `mem3_13` lacked an instruction the configuration admits: it turned `start_emulator`
+off while the instance's own `idle.action` was `stop_emulator`, which the instance's whole-section
+check refuses (`config_value_invalid`, `section_check` on `instance.<id>.idle.action`: a
+`stop_emulator` instance has its emulator started by the Runtime), so it never reached the hand-off;
+it now sets that `idle.action` to `close_app`, which is admitted and is an idle plan that may not
+stop the emulator, so the hand-off's look after the Stop refuses the instance.
 
 **Known limits** (not provable without a device).
 - That the commit is free when the Stop is confirmed, and how fast a new emulator commits: the
