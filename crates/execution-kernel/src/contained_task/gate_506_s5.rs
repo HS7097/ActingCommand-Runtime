@@ -401,18 +401,22 @@ fn pack_json(layout: Option<Value>) -> Value {
     pack
 }
 
-// The page definitions: `terminal` names the two OCR checks and the colour check as optional.
+// The page definitions: `terminal` names the two OCR checks and the colour check as optional, and
+// (fix round 1) forbids `home`'s colour, which never shows on it.
 fn page_definitions() -> Vec<Value> {
     PAGES
         .iter()
         .map(|(page, _)| {
-            let optional = if *page == "terminal" {
-                json!(["check/stamp", "check/veil", "check/tint"])
+            let (optional, forbidden) = if *page == "terminal" {
+                (
+                    json!(["check/stamp", "check/veil", "check/tint"]),
+                    json!(["page/home"]),
+                )
             } else {
-                json!([])
+                (json!([]), json!([]))
             };
             json!({"id": format!("neutral/{page}"), "required": [format!("page/{page}")],
-                   "optional": optional, "forbidden": []})
+                   "optional": optional, "forbidden": forbidden})
         })
         .collect()
 }
@@ -1104,4 +1108,108 @@ fn s5_k7_a_selects_policy_reads_the_zero_as_a_number() {
         matches!(decide(false).outcome, SelectionOutcome::Unknown { .. }),
         "without the members the counts are unknown"
     );
+}
+
+// Fix round 1, ruling 3: admission refuses a reading that a check would make constant, each with
+// its reason at the entry's target: a check an earlier entry names, the mark's own target, a target
+// the page requires (it passes on every frame of the page, so the text would never be read) and
+// one the page forbids (it never passes). The first entry, an optional check, is admitted in each.
+#[test]
+fn s5_k8_admission_refuses_a_constant_reading_each_with_its_reason() {
+    for (case, second, refusal) in [
+        (
+            "a check named twice",
+            "check/stamp",
+            "left:seen_target_repeated",
+        ),
+        (
+            "the mark's own target",
+            "count/left",
+            "left:seen_target_mark_target",
+        ),
+        (
+            "a target the page requires",
+            "page/terminal",
+            "left:seen_target_required",
+        ),
+        (
+            "a target the page forbids",
+            "page/home",
+            "left:seen_target_forbidden",
+        ),
+    ] {
+        let error = match admit(open_task(vec![mark(
+            count_value(None),
+            Some(json!([seen("check/stamp", 0), seen(second, 1)])),
+        )])) {
+            Ok(_) => panic!("{case} is refused"),
+            Err(error) => error,
+        };
+        assert_eq!(
+            error.code().as_str(),
+            ExecutionKernelCode::ContainedTaskResourceReadingInvalid.as_str(),
+            "{case}"
+        );
+        assert_eq!(error.detail(), Some(refusal), "{case}");
+        assert_eq!(
+            error
+                .declaration_issue()
+                .map(|issue| issue.field_path.as_str()),
+            Some("/resource_readings/0/when_seen/1/target_id"),
+            "{case}"
+        );
+    }
+}
+
+// Fix round 1, rulings 4 and 5, through the declaration gate: a word whose text the mark already
+// reads as a number (by its format, or after its dictionary's confusions) and a word with a blank
+// at either end are refused at the word's text; a mark whose range is reversed is refused at the
+// range, not at a word or a check the reversed range would put outside it.
+#[test]
+fn s5_k9_the_gate_refuses_words_that_cannot_be_right_and_a_reversed_range_at_the_range() {
+    let words = |dictionary: Value| count_value(Some(dictionary));
+    let word = |text: &str| json!({"words": [{"text": text, "value": 0}]});
+    let text_at = "/resource_readings/0/value/dictionary/words/0/text";
+    let reversed = json!({"type": "unsigned_integer", "min": 5, "max": 1,
+                          "dictionary": nil_words()});
+    for (case, declared, pointer) in [
+        (
+            "a text the format reads as a number",
+            mark(words(word("12")), None),
+            text_at,
+        ),
+        (
+            "a text the confusions make a number",
+            mark(
+                words(json!({"confusions": [["O", "0"]],
+                             "words": [{"text": "1O", "value": 0}]})),
+                None,
+            ),
+            text_at,
+        ),
+        (
+            "a blank before the text",
+            mark(words(word(" STOCK-NIL")), None),
+            text_at,
+        ),
+        (
+            "a blank after the text",
+            mark(words(word("STOCK-NIL ")), None),
+            text_at,
+        ),
+        (
+            "a reversed range with a word and a check",
+            mark(reversed, Some(json!([seen("check/stamp", 0)]))),
+            "/resource_readings/0/value/min",
+        ),
+    ] {
+        assert_eq!(
+            refused_at(admit(open_task(vec![declared]))),
+            (
+                pointer.to_owned(),
+                format!("{:?}", ResourceDeclarationReason::InvalidValue)
+            ),
+            "{case}"
+        );
+    }
 }

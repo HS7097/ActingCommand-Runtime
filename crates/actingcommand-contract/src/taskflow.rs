@@ -1370,8 +1370,9 @@ impl IntegerDictionary {
     /// (`/confusions/<i>/1`); a `prefix` or `suffix` of 1..=64 bytes (`/affix/prefix`,
     /// `/affix/suffix`); `digits.min` in 1..=20 (`/digits/min`) and `digits.max` in
     /// `min..=20` (`/digits/max`); (Workflow #506 S5) `words` 1..=16 entries (`/words`), each
-    /// text 1..=64 bytes and not declared before (`/words/<i>/text`). The rules a word's reading
-    /// adds are [`Self::refused_beside`]'s.
+    /// text 1..=64 bytes, not declared before and (fix round 1) with no blank at either end, which
+    /// the trim removes before a text is compared, so that it could never match
+    /// (`/words/<i>/text`). The rules a word's reading adds are [`Self::refused_beside`]'s.
     pub fn refused_member(&self) -> Option<String> {
         if let Some(confusions) = &self.confusions {
             if !(1..=MAX_INTEGER_CONFUSIONS).contains(&confusions.len()) {
@@ -1414,6 +1415,7 @@ impl IntegerDictionary {
             }
             for (index, word) in words.iter().enumerate() {
                 if !(1..=MAX_INTEGER_WORD_BYTES).contains(&word.text.len())
+                    || word.text.trim().len() != word.text.len()
                     || words[..index]
                         .iter()
                         .any(|earlier| earlier.text == word.text)
@@ -1427,9 +1429,12 @@ impl IntegerDictionary {
 
     /// Workflow #506 S5 (register §1.571): the member the rules of the reading that holds the
     /// dictionary refuse below it, or `None`: words beside a format no word can stand in
-    /// ([`OcrUnsignedIntegerFormat::admits_stand_in`]) at `/words`, and a word whose number lies
-    /// outside the reading's `min..=max` at `/words/<i>/value`. A dictionary without words has
-    /// none.
+    /// ([`OcrUnsignedIntegerFormat::admits_stand_in`]) at `/words`; (fix round 1) a word whose
+    /// text the reading already reads as a number without its words (this dictionary's
+    /// [`Self::apply`], then `format`'s parser, the range aside), whose number it would replace,
+    /// at `/words/<i>/text`; and a word whose number lies outside the reading's `min..=max` at
+    /// `/words/<i>/value`. The words are judged in their order, each text before its number. The
+    /// caller has checked `min <= max` before. A dictionary without words has none.
     pub fn refused_beside(
         &self,
         format: OcrUnsignedIntegerFormat,
@@ -1439,10 +1444,18 @@ impl IntegerDictionary {
         if !format.admits_stand_in() {
             return Some("/words".to_owned());
         }
-        words
-            .iter()
-            .position(|word| !(min..=max).contains(&word.value))
-            .map(|index| format!("/words/{index}/value"))
+        words.iter().enumerate().find_map(|(index, word)| {
+            if self
+                .apply(&word.text)
+                .is_ok_and(|text| format.parse_parts(&text).is_ok())
+            {
+                Some(format!("/words/{index}/text"))
+            } else if !(min..=max).contains(&word.value) {
+                Some(format!("/words/{index}/value"))
+            } else {
+                None
+            }
+        })
     }
 
     /// Workflow #506 S5: the number `text`, already trimmed, stands for when it equals a declared
@@ -1972,13 +1985,16 @@ impl ResourceReadingDeclaration {
 
     /// Workflow #506 S5 (register §1.571): the member of this mark that the rules of what stands
     /// for its number refuse, as a JSON pointer below the mark, or `None`: its dictionary's words
-    /// beside its format or outside its range ([`IntegerDictionary::refused_beside`], at
-    /// `/value/dictionary/words` or `/value/dictionary/words/<i>/value`); a `when_seen` of other
-    /// than 1..=4 entries, on a completion time or beside a format no check can stand in
+    /// beside its format, read as a number by its format or outside its range
+    /// ([`IntegerDictionary::refused_beside`], at `/value/dictionary/words`,
+    /// `/value/dictionary/words/<i>/text` or `/value/dictionary/words/<i>/value`); a `when_seen`
+    /// of other than 1..=4 entries, on a completion time or beside a format no check can stand in
     /// ([`OcrUnsignedIntegerFormat::admits_stand_in`]) at `/when_seen`, an entry whose `target_id`
     /// is no identifier at `/when_seen/<i>/target_id`, and one whose `value` lies outside the
-    /// range at `/when_seen/<i>/value`. Whether each target is one of the mark's page is the
-    /// Runtime's admission's rule, which holds the page set.
+    /// range at `/when_seen/<i>/value`. It reads the range, so (fix round 1) [`Self::validate`]
+    /// runs it after the range's own rule, and a mark whose `min` exceeds its `max` is refused
+    /// at the range. Whether each target is one of the mark's page, and one that can change the
+    /// reading, is the Runtime's admission's rule, which holds the page set.
     pub fn refused_member(&self) -> Option<String> {
         let (format, range, dictionary) = match &self.value {
             ResourceReadingType::UnsignedInteger {

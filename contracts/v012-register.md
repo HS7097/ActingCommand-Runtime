@@ -56972,6 +56972,84 @@ own features: a check of the whole page is no check of a card. A check of a mark
 evaluation of its target on each frame the mark reads, on the reading thread; the page gate's
 evaluation of the same frame is not reused.
 
+**Fix round 1** (the coordinator's rulings of 11-29 on the slice's one independent review;
+coordinator work order `rd-1123/brief-506-s5-fix1.md`). No code, record, setting or interface
+revision is added; `package` stays 35.
+- *1, a check that carries no score may stand on a card (kept, and written).* Real screens show
+  sold out as a grey veil with no text, which only a colour check sees; refusing it would leave
+  such a shop's list unpublished for ever. The rule of both forms, now in
+  business-identity-consensus.md and resource-readings.md: a check counts as seen by its own pass
+  rule; the reading it gives carries the check's score where the check has one and none where it
+  has none; a page's reading mark, whose value is published as a fact and must carry a score,
+  refuses a check that has none (`seen_target_no_confidence`, as the first build did), and that
+  difference is deliberate. The code already did exactly this (`seen_integer` keeps the check's
+  confidence, none included; `judge_mark` gives `confidence_missing` for none, which admission
+  makes unreachable): nothing changed. A list's row takes the lowest confidence of the features
+  that carry one, and its key identity always carries one, so a card a colour check read is a row.
+- *2, a card's evidence naming the feature that gave its integer: not built, left open.* The
+  evidence travels in records of the ledger (the evaluated and the confirming projections of a
+  select, `task.selection_evaluated`), and its `scalar` input denies unknown members; a member that
+  names the feature is a member added to a record, which the `ledger` table's rule (revision 5's
+  row) makes a new `ledger` revision, one way, that the console must read. This round moves no
+  `ledger` revision. Until then the evidence's input is the check's own value, and the check is
+  the first entry of `when_seen` the card carries as true.
+- *3, a constant reading is refused.* On a mark, at admission (`seen_target_refusal`, where the
+  page set is held: the stop question is answered, the page's declaration being the
+  `PageDetector`'s that already judged a check's page), in this order, each a detail word of
+  `contained_task_resource_reading_invalid` at `…/when_seen/<k>/target_id`: a target an earlier
+  entry names (`seen_target_repeated`); the mark's own target (`seen_target_mark_target`); not of
+  the page (`seen_target_not_of_page`); required by every declaration of the page, in `required`
+  or alone in an `any_of` group, so it passes on every frame of the page and the text would never
+  be read (`seen_target_required`); forbidden by each, so it never passes
+  (`seen_target_forbidden`); no confidence (`seen_target_no_confidence`). On a card
+  (`CandidateLayout::misplaced_seen_feature`, which now gives why): a feature an earlier entry
+  names, and a check that reads the integer's own target at the same place (the same `target` at
+  the same `offset`, or one target a slot maps to both), each `InvalidValue` at
+  `…/integer/when_seen/<k>/feature` with its own message; a card carries no page declaration, so
+  required and forbidden do not apply there.
+- *4, words that cannot be right.* `IntegerDictionary::refused_member` refuses a text with a blank
+  at either end (the trim removes it before a text is compared); `refused_beside` refuses a text
+  the reading already reads as a number without its words (the dictionary's `apply`, then the
+  format's parser, the range aside), whose read number the word would replace, judged before the
+  word's number; both at `…/words/<j>/text`. Decided here: a value-test side whose `trim` is
+  `whitespace_all_v1` also refuses a word with a blank anywhere in it, for the same reason under
+  that trim.
+- *5, the range before what reads it.* The declaration gate of a mark ran
+  `ResourceReadingDeclaration::refused_member` before `validate`, so a reversed range with a word
+  or a check was refused at the word or the entry; now `validate` runs first, its range rule before
+  `refused_member`, and the member's pointer is given only where `validate` refused for it. A
+  value-test side and a layout's integer already judged the range first.
+- *6, a card's check whose evaluation fails (accepted as built).* The first work order's letter
+  says a check that cannot be judged counts as not seen. On a card it fails the projection, as
+  every feature's evaluation error does, and this round keeps that: the step that needed the card
+  (a list, a select) fails visibly and nothing is published, decided or bought on it, where taking
+  the check as not seen would let the card's text decide while a check the layout declared gave
+  no verdict (a stale number left readable under a veil the check could not judge would read as
+  stock). That is the safe direction. On a page's mark an erroring check counts as not seen and
+  the text is read, as built: a mark publishes an integer fact only, which expires.
+- *7, the contracts' words.* resource-readings.md's list of the admission's detail words names
+  the six of a check; selection-graph.md's table of a layout's rules gains the row of an
+  integer's `dictionary` and `when_seen`; business-identity-consensus.md and ocr-fields.md say
+  where each refusal points: the recognition pack's reader at the member, the containment crate's
+  declaration gate, which reads a layout whole, at the layout (`InvalidType` for a wrong shape,
+  `InvalidValue` for the integer's rules), but an entry's check at its member.
+
+**Tests of fix round 1** (exec gate map, the row "#506 S5"; none was run here).
+
+| Test | What it shows |
+|---|---|
+| recognition-pack `candidate_layout::gate_506_s5::s5_r6_words_that_cannot_be_right_are_refused_and_a_reversed_range_first` | on a layout's integer a word the format reads as a number and a word with a blank at either end are refused, and a reversed range with a check is refused as a range; on a value-test side a word read as a number, a trailing blank, a blank inside under `whitespace_all_v1` at the word's text, and a reversed range with a word at `…/value/min` |
+| `…::s5_r7_a_card_whose_colour_check_passed_reads_the_declared_number_with_no_confidence` | a colour check that passed gives the integer 0 with no confidence and the count is not read; the evidence's input is the check's value with no confidence; a card without the check reads its count |
+| `…::s5_r8_a_layout_refuses_a_check_named_twice_and_one_that_reads_the_integers_own_target` | an entry naming a check named before, and one whose check a slot maps to the integer's own target, each refused at the entry's feature with its message |
+| execution-kernel `contained_task::readings::gate_506_s5::s5_k8_admission_refuses_a_constant_reading_each_with_its_reason` | a check named twice, the mark's own target, the page's required target and its forbidden target: `seen_target_repeated`, `seen_target_mark_target`, `seen_target_required`, `seen_target_forbidden` at `…/when_seen/1/target_id` |
+| `…::s5_k9_the_gate_refuses_words_that_cannot_be_right_and_a_reversed_range_at_the_range` | through the declaration gate: a word `12`, a word the confusions make `10`, a leading and a trailing blank at the word's text; a reversed range with a word and a check at `…/value/min` |
+| runtime-host `tests::gate_506_s5::s5_h_a_run_writes_the_marks_check_as_a_post_admission_target_row` | a run whose terminal page shows the check publishes 0 under the mark's key where the count reads `##`, and its diagnostic holds the check's target row of the phase `post_admission` that passed (the host's `diagnostic_reading_check`, which no test reached) |
+
+Adapted: the kernel gate's page definitions forbid `home`'s colour on `terminal`, where it never
+shows (no detection changes; the tests before read the same frames); the messages of a word's
+refusal on a layout's integer and on a value-test side name the new rules, and the first build's
+assertions read parts the new messages keep.
+
 ## 2 Removals and changes of option 丙 (M-PKG §4.3, §4.4)
 
 Deleted outright, no old-version reader (M-PKG §7). The slice named deletes the field and its

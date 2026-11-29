@@ -10648,14 +10648,11 @@ impl TaskProgram {
             // Workflow #506 S5 (`contracts/resource-readings.md`, "A check that stands for the
             // number"): each check of `when_seen` is a target the declaration of the mark's page
             // names, so it is judged on the very frame the mark reads, and one whose evaluation
-            // gives a confidence, which the reading then carries.
-            for (entry, seen) in reading.when_seen.iter().flatten().enumerate() {
-                let refusal = seen_target_refusal(
-                    detector,
-                    evaluator,
-                    (self.game.as_str(), reading.page_id.as_str()),
-                    &seen.target_id,
-                );
+            // gives a confidence, which the reading then carries; (fix round 1) and one whose
+            // verdict can change the reading.
+            for entry in 0..reading.when_seen.as_ref().map_or(0, Vec::len) {
+                let refusal =
+                    seen_target_refusal(detector, evaluator, self.game.as_str(), reading, entry);
                 if let Some(refusal) = refusal {
                     let mut error = invalid(refusal);
                     if let Some(issue) = error.declaration_issue.as_mut() {
@@ -11074,31 +11071,65 @@ fn reading_target_refusal(
     }
 }
 
-/// Workflow #506 S5 (`contracts/resource-readings.md`, "A check that stands for the number"): a
-/// check of a mark's `when_seen` is a target that the declaration of the mark's page names (as a
-/// required, an `any_of`, an optional or a forbidden target), else `seen_target_not_of_page`; and
-/// it is exactly one template, OCR or NN target, the kinds whose evaluation gives a confidence,
-/// else `seen_target_no_confidence`. `None` when both hold.
+/// Workflow #506 S5 (`contracts/resource-readings.md`, "A check that stands for the number"): why
+/// admission refuses the check at `entry` of `reading`'s `when_seen`, in this order, or `None`.
+/// Fix round 1, a reading that a check would make constant, or that no check would judge: a
+/// check an earlier entry names (`seen_target_repeated`); the mark's own target, whose read the
+/// check would stand beside (`seen_target_mark_target`). Then a target that the declaration of the
+/// mark's page names (as a required, an `any_of`, an optional or a forbidden target), else
+/// `seen_target_not_of_page`; fix round 1: one that every declaration of the page requires (in
+/// `required`, or alone in an `any_of` group), which passes on every frame of the page, so that
+/// the text would never be read (`seen_target_required`), and one that each forbids, which never
+/// passes (`seen_target_forbidden`); and exactly one template, OCR or NN target, the kinds whose
+/// evaluation gives a confidence, else `seen_target_no_confidence`.
 fn seen_target_refusal(
     detector: &PageDetector,
     evaluator: &RecognitionEvaluator,
-    (game, page_id): (&str, &str),
-    target_id: &str,
+    game: &str,
+    reading: &ResourceReadingDeclaration,
+    entry: usize,
 ) -> Option<&'static str> {
-    let of_page = detector
+    let seen = reading.when_seen.as_deref().unwrap_or_default();
+    let target_id = seen.get(entry)?.target_id.as_str();
+    if seen[..entry]
+        .iter()
+        .any(|earlier| earlier.target_id == target_id)
+    {
+        return Some("seen_target_repeated");
+    }
+    if target_id == reading.target_id {
+        return Some("seen_target_mark_target");
+    }
+    let pages = detector
         .page_definitions()
         .iter()
-        .filter(|page| crate::page_anchor_matches(game, &page.id, page_id))
-        .any(|page| {
-            page.required
-                .iter()
-                .chain(page.any_of.iter().flatten())
-                .chain(&page.optional)
-                .chain(&page.forbidden)
-                .any(|named| named == target_id)
-        });
+        .filter(|page| crate::page_anchor_matches(game, &page.id, &reading.page_id))
+        .collect::<Vec<_>>();
+    let of_page = pages.iter().any(|page| {
+        page.required
+            .iter()
+            .chain(page.any_of.iter().flatten())
+            .chain(&page.optional)
+            .chain(&page.forbidden)
+            .any(|named| named == target_id)
+    });
     if !of_page {
         return Some("seen_target_not_of_page");
+    }
+    if pages.iter().all(|page| {
+        page.required.iter().any(|named| named == target_id)
+            || page
+                .any_of
+                .iter()
+                .any(|group| matches!(group.as_slice(), [only] if only == target_id))
+    }) {
+        return Some("seen_target_required");
+    }
+    if pages
+        .iter()
+        .all(|page| page.forbidden.iter().any(|named| named == target_id))
+    {
+        return Some("seen_target_forbidden");
     }
     let matching = evaluator
         .pack()

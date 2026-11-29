@@ -286,7 +286,19 @@ none declared twice) and `value`; a refused entry is `InvalidValue` at `…/dict
 `UnknownField` at its pointer. A word stands for one number, so `words` is refused
 (`InvalidValue` at `…/dictionary/words`) beside `current_capacity` (two numbers) and `clock_hms`
 (a time), and a word whose `value` lies outside the reading's `min..=max` is refused at its
-`value` (`IntegerDictionary::refused_beside`). The evidence is that of any dictionary: the read
+`value` (`IntegerDictionary::refused_beside`). Fix round 1, words that cannot be right, each
+refused at its `…/words/<j>/text`: a text with a blank at either end, which the trim removes
+before a text is compared, so that it could never match (`IntegerDictionary::refused_member`; on a
+value-test side whose `trim` is `whitespace_all_v1`, a blank anywhere in it); and a text the
+reading already reads as a number without its words (the dictionary's affix, confusions and digit
+count, then the format's parser, the range aside), whose read number the word would replace
+(`refused_beside`, which judges each word's text before its number). The range is judged before
+the words: a reading whose `min` exceeds its `max` is refused at `…/value/min` (a feature's
+`integer` at `…/integer`). On a candidate layout's feature these pointers are the recognition
+pack's reader's; the containment crate's declaration gate, which reads the layout whole, refuses
+the same at the layout (`/candidate_layouts/<i>`: `InvalidType` for a wrong shape, `InvalidValue`
+for a rule; [business-identity-consensus.md](business-identity-consensus.md), "A check that stands
+for a number"). The evidence is that of any dictionary: the read
 text stays verbatim (`raw_text` `STOCK-NIL`) and the value is the word's number. A published `0` from
 a word is an ordinary integer fact; nothing records that a word gave it but the read text. A
 Runtime before 0.12.107 refuses a dictionary that declares `words` at its declaration gate

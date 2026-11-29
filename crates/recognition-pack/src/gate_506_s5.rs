@@ -598,3 +598,180 @@ fn s5_r5_validation_refuses_each_rule_at_its_member() {
         assert!(refused.contains(pointer), "{case}: {refused}");
     }
 }
+
+// Fix round 1, rulings 4 and 5: a word whose text the format already reads as a number and a word
+// with a blank at either end are refused, on a layout's integer and on a value-test side (whose
+// `whitespace_all_v1` trim refuses a blank anywhere in a word); a reversed range is refused as a
+// range, on the integer and on the side, before the words and checks it would put outside it.
+#[test]
+fn s5_r6_words_that_cannot_be_right_are_refused_and_a_reversed_range_first() {
+    let words = |text: &str| json!({"dictionary": {"words": [{"text": text, "value": 0}]}});
+    let in_order =
+        |members: Value| shelf_pack(vec![check("stamp"), check("veil"), left(integer(members))]);
+    let integer_at = "/candidate_layouts/0/features/2/integer";
+    for (case, pack, expected) in [
+        (
+            "a text the format reads as a number",
+            in_order(words("12")),
+            (
+                integer_at,
+                "its text one the format does not read as a number",
+            ),
+        ),
+        (
+            "a blank before the text",
+            in_order(words(" STOCK-NIL")),
+            ("/integer/dictionary/words/0/text", "is refused"),
+        ),
+        (
+            "a blank after the text",
+            in_order(words("STOCK-NIL ")),
+            ("/integer/dictionary/words/0/text", "is refused"),
+        ),
+        (
+            "a reversed range with a check",
+            in_order(json!({"min": 5, "max": 1,
+                            "when_seen": [{"feature": "stamp", "value": 0}]})),
+            (integer_at, "invalid OCR integer bounds or confidence"),
+        ),
+    ] {
+        let refused = refusal(&pack);
+        assert!(
+            refused.contains(expected.0) && refused.contains(expected.1),
+            "{case}: {refused}"
+        );
+    }
+
+    let side = |trim: &str, value: Value| {
+        json!({
+            "schema_version": "0.7",
+            "coordinate_space": {"width": FRAME_WIDTH, "height": FRAME_HEIGHT},
+            "targets": [
+                ocr_target("ocr/left".to_owned(), count(0), "unused"),
+                {"type": "value_test", "id": "check/values", "op": "parses",
+                 "left": {"target_id": "ocr/left", "trim": trim, "value": value}}
+            ]
+        })
+    };
+    let side_words = |text: &str, value: u64| {
+        json!({"type": "unsigned_integer", "min": 0, "max": 9,
+               "dictionary": {"words": [{"text": text, "value": value}]}})
+    };
+    let text_at = "/targets/1/left/value/dictionary/words/0/text";
+    for (case, trim, value, pointer) in [
+        (
+            "a side's text the format reads as a number",
+            "whitespace_v1",
+            side_words("7", 0),
+            text_at,
+        ),
+        (
+            "a side's blank after the text",
+            "whitespace_v1",
+            side_words("STOCK-NIL ", 0),
+            text_at,
+        ),
+        (
+            "a side's blank inside the text under whitespace_all_v1",
+            "whitespace_all_v1",
+            side_words("STOCK NIL", 0),
+            text_at,
+        ),
+        (
+            "a side's reversed range with a word",
+            "whitespace_v1",
+            json!({"type": "unsigned_integer", "min": 9, "max": 0,
+                   "dictionary": {"words": [{"text": NIL_WORD, "value": 5}]}}),
+            "/targets/1/left/value/min",
+        ),
+    ] {
+        let refused = refusal(&side(trim, value));
+        assert!(refused.contains(pointer), "{case}: {refused}");
+    }
+}
+
+// Fix round 1, rulings 1 and 2: a card whose colour check passed (a check whose kind gives no
+// confidence) reads the declared number with no confidence, its count never read; its evidence's
+// one sample takes the check's own value, with no confidence, as its input. A card that carries no
+// such check reads its count.
+#[test]
+fn s5_r7_a_card_whose_colour_check_passed_reads_the_declared_number_with_no_confidence() {
+    let tint = PackRect {
+        x: 100,
+        y: 10,
+        width: 10,
+        height: 10,
+    };
+    let mut pack = shelf_pack(vec![
+        check("stamp"),
+        check("veil"),
+        check("tint"),
+        left(integer(
+            json!({"when_seen": [{"feature": "tint", "value": 0}]}),
+        )),
+    ]);
+    pack["targets"]
+        .as_array_mut()
+        .expect("the pack's targets")
+        .push(
+            json!({"type": "color", "id": "s0/tint", "region": rect(tint),
+                     "expected": [0, 0, 0]}),
+        );
+    pack["candidate_layouts"][0]["slots"][0]["targets"]["tint"] = json!("s0/tint");
+    let provider = shown(&[(count(0), "##", 0.9375), (count(1), "3", 0.9375)]);
+    let projection = project(&pack, provider.clone());
+
+    assert_eq!(
+        left_of(&projection, 0),
+        CandidateFeature::Integer {
+            value: 0,
+            confidence: None,
+        }
+    );
+    assert_eq!(
+        left_input(&projection, 0),
+        CandidateRecognitionInput::Scalar {
+            value: Some(CandidateFeature::Boolean {
+                value: true,
+                confidence: None,
+            }),
+        }
+    );
+    assert_eq!(provider.reads_of(count(0)), 0, "the count under the veil");
+    assert_eq!(left_of(&projection, 1), integer_of(3, 937));
+}
+
+// Fix round 1, ruling 3 on a card: an entry that names a check an earlier entry names, and one
+// whose check reads the integer's own target (a slot maps both names to one target), are refused
+// at the entry's feature, each with its reason.
+#[test]
+fn s5_r8_a_layout_refuses_a_check_named_twice_and_one_that_reads_the_integers_own_target() {
+    let seen = |feature: &str, value: u64| json!({"feature": feature, "value": value});
+    let twice = shelf_pack(vec![
+        check("stamp"),
+        check("veil"),
+        left(integer(json!({"when_seen": [
+            seen("stamp", 0), seen("veil", 1), seen("stamp", 2)
+        ]}))),
+    ]);
+    let refused = refusal(&twice);
+    assert!(
+        refused.contains("/candidate_layouts/0/features/2/integer/when_seen/2/feature")
+            && refused.contains("is named by one entry only"),
+        "{refused}"
+    );
+
+    let mut own = shelf_pack(vec![
+        check("stamp"),
+        check("veil"),
+        check("same"),
+        left(integer(json!({"when_seen": [seen("same", 0)]}))),
+    ]);
+    own["candidate_layouts"][0]["slots"][1]["targets"]["same"] = json!("s1/left");
+    let refused = refusal(&own);
+    assert!(
+        refused.contains("/candidate_layouts/0/features/3/integer/when_seen/0/feature")
+            && refused.contains("reads another target than the integer's own text"),
+        "{refused}"
+    );
+}

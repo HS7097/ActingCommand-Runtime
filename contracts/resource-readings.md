@@ -53,7 +53,7 @@ file. The following is the member only, not a complete task:
 | `minimum_confidence_milli` | `1..=1000` | `InvalidValue` @ `…/minimum_confidence_milli` |
 | `valid_for_ms` | `1..=31_536_000_000` | `InvalidValue` @ `…/valid_for_ms` |
 | `agreement` | optional (Workflow #411 B1): `{"frames", "interval_ms", "k"?}`, `frames` `2..=5`, `interval_ms` `1..=1000`, and `k`, when present, equal to `frames`: a mark writes a fact, so every frame must read its value ("Kernel reading" below) | `InvalidValue` @ `…/agreement/frames`, `…/agreement/k`, `…/agreement/interval_ms`; `MissingField`, `InvalidType` and `UnknownField` at their member |
-| `when_seen` | optional (Workflow #506 S5, since 0.12.107): 1 to 4 entries of exactly `target_id` and `value`, the checks of the mark's page that stand for its number ("A check that stands for the number" below); only beside a `value` of type `unsigned_integer` whose `format` is not `current_capacity` or `clock_hms`; each `value` in `min..=max` | `InvalidValue` @ `…/when_seen` (count, a completion time, a format), `…/when_seen/<k>/target_id`, `…/when_seen/<k>/value`; `MissingField`, `InvalidType` and `UnknownField` at their member; before any input `contained_task_resource_reading_invalid` `<id>:seen_target_not_of_page` or `<id>:seen_target_no_confidence` naming `…/when_seen/<k>/target_id` |
+| `when_seen` | optional (Workflow #506 S5, since 0.12.107): 1 to 4 entries of exactly `target_id` and `value`, the checks of the mark's page that stand for its number ("A check that stands for the number" below); only beside a `value` of type `unsigned_integer` whose `format` is not `current_capacity` or `clock_hms`; each `value` in `min..=max` | `InvalidValue` @ `…/when_seen` (count, a completion time, a format), `…/when_seen/<k>/target_id`, `…/when_seen/<k>/value`; `MissingField`, `InvalidType` and `UnknownField` at their member; a mark whose `min` exceeds its `max` is refused at `…/value/min` before any entry or word is judged (fix round 1); before any input `contained_task_resource_reading_invalid` `<id>:<reason>` naming `…/when_seen/<k>/target_id`, the reason one of `seen_target_repeated`, `seen_target_mark_target`, `seen_target_not_of_page`, `seen_target_required`, `seen_target_forbidden` (the four of fix round 1 and two of the first build) or `seen_target_no_confidence` |
 | any other member | none | `UnknownField` @ `…/<member>` |
 
 Wrong JSON types are `InvalidType` and absent members `MissingField` at their own pointer. The
@@ -157,10 +157,26 @@ by identity already reads as no row. A mark says which check stands for which nu
   whose target is not one the declaration of the mark's page names (as a required, an `any_of`,
   an optional or a forbidden target: `seen_target_not_of_page`), so it is evaluated on the very
   frame the mark reads, and one that is not exactly one template, OCR or NN target, the kinds
-  whose evaluation gives a confidence the reading can carry (`seen_target_no_confidence`); both
-  are `contained_task_resource_reading_invalid` with the detail `<id>:<reason>` and the
+  whose evaluation gives a confidence the reading can carry (`seen_target_no_confidence`); each
+  refusal is `contained_task_resource_reading_invalid` with the detail `<id>:<reason>` and the
   declaration issue at `/resource_readings/<i>/when_seen/<k>/target_id`, as the mark's own target
   is checked.
+- **A constant reading is refused** (fix round 1), each with its reason, before the two above and
+  in this order: an entry that names the same target as an earlier entry
+  (`seen_target_repeated`); an entry that names the mark's own `target_id`, whose read the check
+  would stand beside (`seen_target_mark_target`); then, of a target the page's declaration names,
+  one that every declaration of the page requires (in `required`, or alone in an `any_of`
+  group), which passes on every frame of the page, so that the text would never be read
+  (`seen_target_required`), and one that each forbids, which never passes
+  (`seen_target_forbidden`). A check stands only where its verdict can go either way: an
+  `optional` target, or one of an `any_of` group of two or more.
+- **A check counts as seen by its own pass rule** (fix round 1, the rule of both forms): the
+  reading it gives carries the check's score where the check has one and none where it has none;
+  a page's reading mark, whose value is published as a fact and must carry a score, refuses a
+  check that has none (`seen_target_no_confidence`), and that difference is deliberate. A card's
+  integer may stand on such a check and then carries no confidence
+  ([business-identity-consensus.md](business-identity-consensus.md), "A check that stands for a
+  number").
 - **Judging.** On each frame the mark reads (its handed-off frame and, with an agreement, each
   frame its agreement reads), the recognition evaluates the checks in their order, before the
   mark's text, until one passes. The first that passes holds: the reading is its `value`, checked
@@ -174,7 +190,8 @@ by identity already reads as no row. A mark says which check stands for which nu
   its provider fails) counts as not seen, and the next entry, then the text, is judged: a number
   that is readable is still read, and a number hidden under a stamp the check could not see fails
   as it does without the member (`invalid_integer` or the read's own problem). A failed check never
-  gives a number, and never fails the run.
+  gives a number, and never fails the run. A card's check is judged otherwise: its failed
+  evaluation fails the card's projection, as every feature's does (register §1.571, fix round 1).
 - **Evidence.** Each check evaluated is recorded on its frame, at the join, before the mark's
   text's evaluation: a task diagnostic target row of the phase `post_admission` that names the
   check's id and its verdict (or, when its evaluation failed, a recognition error row of that
@@ -304,8 +321,12 @@ the frames it reaches their pages on:
 Before any input, the Runtime refuses a package whose reading target is not one OCR target,
 locates text, or is marked personal by the projection metadata, with
 `contained_task_resource_reading_invalid` and the detail `<id>:<reason>` (`target_not_ocr`,
-`target_locates_text`, `target_personal`). A program that violates the declaration rules is
-refused with the same code and the rule's reason as detail; from Workflow #428 S168-4 (0.12.50) a
+`target_locates_text`, `target_personal`), and (Workflow #506 S5, "A check that stands for the
+number") an entry of `when_seen` with `seen_target_repeated`, `seen_target_mark_target`,
+`seen_target_not_of_page`, `seen_target_required`, `seen_target_forbidden` or
+`seen_target_no_confidence` at `/resource_readings/<index>/when_seen/<k>/target_id`. A program
+that violates the declaration rules is refused with the same code and the rule's reason as
+detail; from Workflow #428 S168-4 (0.12.50) a
 mark's own rule (`ResourceReadingDeclaration::validate`) is `<id>:<reason>`, the mark's id before
 its reason, and the rules of the marks together (their count, a repeated id or key) keep the
 reason alone.

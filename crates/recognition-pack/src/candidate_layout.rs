@@ -164,6 +164,15 @@ const SHARED_OCR_FIELDS: &[&str] = &[
 const SHARED_OCR_LINES_FIELDS: &[&str] = &["max", "line_height"];
 /// The longest OCR timeout a shared read declares, as for an OCR target.
 const MAX_SHARED_OCR_TIMEOUT_MS: u64 = 60_000;
+/// Workflow #506 S5: why a layout refuses an entry of an integer's `when_seen`
+/// ([`CandidateLayout::misplaced_seen_feature`]): it names no `passed` feature declared before the
+/// integer; (fix round 1) it names a check an earlier entry names; it names a check that reads the
+/// integer's own target at the same place, the very text it would stand beside.
+const SEEN_FEATURE_NOT_A_CHECK: &str = "a check that stands for a number is a passed feature of the same layout declared before the \
+     integer";
+const SEEN_FEATURE_REPEATED: &str = "a check that stands for a number is named by one entry only";
+const SEEN_FEATURE_OWN_TARGET: &str =
+    "a check that stands for a number reads another target than the integer's own text";
 
 /// One candidate layout of the pack's top-level `candidate_layouts` (schema `0.7`).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -627,7 +636,7 @@ impl CandidateIntegerDeclaration {
             Err(
                 "a dictionary declares 1..=32 confusions of one character to one ASCII digit, \
                  none repeated, affixes of 1..=64 bytes, digits within 1..=20 and 1..=16 words of \
-                 1..=64 bytes, none repeated",
+                 1..=64 bytes, none repeated and none with a blank at either end",
             )
         } else if self.dictionary.as_ref().is_some_and(|dictionary| {
             dictionary
@@ -635,8 +644,8 @@ impl CandidateIntegerDeclaration {
                 .is_some()
         }) {
             Err(
-                "a word stands for a number within min..=max, never beside format \
-                 current_capacity or clock_hms",
+                "a word stands for a number within min..=max, its text one the format does not \
+                 read as a number, never beside format current_capacity or clock_hms",
             )
         } else if self.when_seen.as_deref().is_some_and(|seen| {
             !(1..=actingcommand_contract::MAX_WHEN_SEEN).contains(&seen.len())
@@ -2993,25 +3002,56 @@ impl CandidateLayout {
     }
 
     /// Workflow #506 S5 (`contracts/business-identity-consensus.md`, "A check that stands for a
-    /// number"): the first entry of an `ocr_integer` feature's `when_seen` that names no `passed`
-    /// feature of this layout declared before that feature, as (the feature's index, the entry's
-    /// index); `None` when every entry names one. A card's features are judged in their declared
-    /// order, so the check an entry names has its verdict for the same card when the integer is
-    /// judged.
-    pub fn misplaced_seen_feature(&self) -> Option<(usize, usize)> {
+    /// number"): the first entry of an `ocr_integer` feature's `when_seen` the layout refuses, as
+    /// (the feature's index, the entry's index, why); `None` when every entry holds. An entry
+    /// names a `passed` feature of this layout declared before that feature: a card's features are
+    /// judged in their declared order, so the check an entry names has its verdict for the same
+    /// card when the integer is judged. Fix round 1, a reading that is not judged at all: no two
+    /// entries name the same check, and a check does not read the integer's own target at the
+    /// same place (`reads_one_target`).
+    pub fn misplaced_seen_feature(&self) -> Option<(usize, usize, &'static str)> {
         self.features
             .iter()
             .enumerate()
             .find_map(|(index, feature)| {
                 let seen = feature.integer.as_ref()?.when_seen.as_deref()?;
-                seen.iter()
-                    .position(|entry| {
-                        !self.features[..index].iter().any(|earlier| {
-                            earlier.name == entry.feature
-                                && earlier.value == CandidateFeatureValue::Passed
-                        })
-                    })
-                    .map(|entry| (index, entry))
+                seen.iter().enumerate().find_map(|(entry, named)| {
+                    let check = self.features[..index].iter().find(|earlier| {
+                        earlier.name == named.feature
+                            && earlier.value == CandidateFeatureValue::Passed
+                    });
+                    let refused = match check {
+                        None => Some(SEEN_FEATURE_NOT_A_CHECK),
+                        Some(_)
+                            if seen[..entry]
+                                .iter()
+                                .any(|earlier| earlier.feature == named.feature) =>
+                        {
+                            Some(SEEN_FEATURE_REPEATED)
+                        }
+                        Some(check) if self.reads_one_target(check, feature) => {
+                            Some(SEEN_FEATURE_OWN_TARGET)
+                        }
+                        Some(_) => None,
+                    };
+                    refused.map(|why| (index, entry, why))
+                })
+            })
+    }
+
+    /// Workflow #506 S5 fix round 1: whether the features `check` and `integer` read one target at
+    /// one place of a card: both declare the same `target` at the same `offset`, or a slot maps
+    /// both names to one target.
+    fn reads_one_target(
+        &self,
+        check: &CandidateFeatureDeclaration,
+        integer: &CandidateFeatureDeclaration,
+    ) -> bool {
+        (check.target.is_some() && check.target == integer.target && check.offset == integer.offset)
+            || self.slots.iter().any(|slot| {
+                slot.targets
+                    .get(&check.name)
+                    .is_some_and(|target| slot.targets.get(&integer.name) == Some(target))
             })
     }
 
@@ -3869,10 +3909,11 @@ pub(crate) fn validate_candidate_layouts(pack: &RecognitionPack, errors: &mut Ve
             }
         }
         // Workflow #506 S5: each check an integer's `when_seen` names is a `passed` feature of
-        // this layout declared before it, judged first on the same card.
-        if let Some((feature_index, entry)) = layout.misplaced_seen_feature() {
+        // this layout declared before it, judged first on the same card; (fix round 1) named
+        // once, and not one that reads the integer's own target.
+        if let Some((feature_index, entry, why)) = layout.misplaced_seen_feature() {
             errors.push(format!(
-                "{pointer}/features/{feature_index}/integer/when_seen/{entry}/feature: a check that stands for a number is a passed feature of the same layout declared before the integer"
+                "{pointer}/features/{feature_index}/integer/when_seen/{entry}/feature: {why}"
             ));
         }
         match layout.kind {

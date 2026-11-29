@@ -3320,13 +3320,15 @@ impl Declaration<'_> {
                 }
             }
             // Workflow #506 S5: each check an integer's `when_seen` names is a `passed` feature of
-            // the same layout declared before the integer, refused at the entry's `feature`.
-            if let Some((feature_index, entry)) = typed.misplaced_seen_feature() {
-                return Err(self.error(
+            // the same layout declared before the integer, (fix round 1) named once and not one
+            // that reads the integer's own target, refused at the entry's `feature` with why.
+            if let Some((feature_index, entry, why)) = typed.misplaced_seen_feature() {
+                return Err(self.refuse(
                     &format!(
                         "{features_pointer}/{feature_index}/integer/when_seen/{entry}/feature"
                     ),
                     ResourceDeclarationReason::InvalidValue,
+                    why,
                 ));
             }
         }
@@ -4973,16 +4975,19 @@ impl Declaration<'_> {
             let declaration: actingcommand_contract::ResourceReadingDeclaration =
                 serde_json::from_value(reading.clone())
                     .map_err(|_| self.error(&pointer, ResourceDeclarationReason::InvalidValue))?;
-            // Workflow #506 S5: a word or a check that stands for the mark's number, refused by the
-            // mark's own rules (`ResourceReadingDeclaration::refused_member`, which `validate`
-            // runs last), at the member they name. A mark that declares neither has none.
-            if let Some(member) = declaration.refused_member() {
-                return Err(self.error(
-                    &format!("{pointer}{member}"),
-                    ResourceDeclarationReason::InvalidValue,
-                ));
-            }
             if let Err(reason) = declaration.validate() {
+                // Workflow #506 S5: a word or a check that stands for the mark's number, refused
+                // by the mark's own rules (`ResourceReadingDeclaration::refused_member`, which
+                // `validate` runs last, after the range: fix round 1), at the member they name. A
+                // mark that declares neither has none; every rule before it names its field below.
+                if let Some(member) = declaration.refused_member()
+                    && reason == SharedCode::ResourceDeclarationInvalid.code()
+                {
+                    return Err(self.error(
+                        &format!("{pointer}{member}"),
+                        ResourceDeclarationReason::InvalidValue,
+                    ));
+                }
                 let refused = TaskflowCode::ALL
                     .iter()
                     .copied()

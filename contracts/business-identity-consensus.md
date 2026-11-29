@@ -244,8 +244,26 @@ or a grey veil over the whole card. Such a card is read by a check of the card, 
   when the integer is judged (else `InvalidValue` at `…/integer/when_seen/<k>/feature`). `value`
   lies in the feature's `min..=max`; the member is refused beside `current_capacity` and
   `clock_hms`, and with other than 1 to 4 entries (the layout's rule,
-  `CandidateIntegerDeclaration::validate`). A wrong JSON type is `InvalidType` and another member
-  `UnknownField`, at its pointer.
+  `CandidateIntegerDeclaration::validate`, which judges the range first, so a reversed range is
+  refused as a range).
+- **Refusals of a reading no check would judge** (fix round 1). An entry that names the same
+  `feature` as an earlier entry, and one whose check reads the integer's own target at the same
+  place (both declare the same `target` at the same `offset`, or a slot maps both names to one
+  target: the check would stand beside the very text it stands for), are refused, each
+  `InvalidValue` at `…/integer/when_seen/<k>/feature` with its own message
+  (`CandidateLayout::misplaced_seen_feature`). A card's features carry no page declaration, so
+  the page's required and forbidden targets that refuse a mark's check
+  ([resource-readings.md](resource-readings.md), "A check that stands for the number") have no
+  counterpart here.
+- **Where each refusal points.** The recognition pack's reader (`validate_candidate_layouts_wire`,
+  then the pack's rules) refuses a wrong JSON type (`InvalidType`) or another member
+  (`UnknownField`) of `dictionary`, of a word or of an entry at its own pointer, the rules of
+  `CandidateIntegerDeclaration::validate` at `…/features/<j>/integer`, and an entry's check at
+  `…/integer/when_seen/<k>/feature`. The declaration gate of the containment crate reads a layout
+  whole: it refuses a wrong shape of either member at the layout (`InvalidType` at
+  `/candidate_layouts/<i>`, with the parser's message) and the rules of `validate` at
+  the layout too (`InvalidValue` at `/candidate_layouts/<i>`); only an entry's check it refuses at
+  `…/integer/when_seen/<k>/feature`.
 - **Judging.** For each actionable card, the entries are judged in their order before the text is
   read. The first whose `passed` feature the card carries as `true` holds: the feature is
   `Integer {value, confidence}`, the entry's number at the check's own confidence (none for a check
@@ -254,7 +272,16 @@ or a grey veil over the whole card. Such a card is read by a check of the card, 
   card does not carry (a slot that maps no target to it). Where no entry holds, the text is read as
   before: a number that is readable is still read, and a number hidden under a stamp the check did
   not see stays `out_of_domain` as before. A `passed` feature has a verdict wherever its target
-  was evaluated; an evaluation error fails the projection as before.
+  was evaluated; an evaluation error fails the projection as before: a card's check whose
+  evaluation fails is not taken as not seen (a mark's is; register §1.571, fix round 1, says why
+  the card's is the safe direction).
+- **A check counts as seen by its own pass rule** (fix round 1, the rule of both forms): the
+  reading it gives carries the check's score where the check has one and none where it has none;
+  a page's reading mark, whose value is published as a fact and must carry a score, refuses a
+  check that has none, and that difference is deliberate. On a card any `passed` feature may
+  stand: a colour, colour digest or composite check gives `Integer {value, confidence: null}`, and
+  the integer's own `minimum_confidence_milli`, the floor of its text's read, does not apply to
+  it. A grey veil with no text is seen only by such a check.
 - **Evidence.** A feature given by a check has one evidence sample on the transaction's current
   frame whose input is `scalar`, the check's own value (`{"type": "boolean", "value": true, ...}`),
   where a read feature's input is the OCR text; the check is the first entry of `when_seen` the
