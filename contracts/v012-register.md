@@ -57250,6 +57250,17 @@ diagnostic shows a `contained_task_loop_round_read` row per judged frame before 
 compare its value with the judged frame. **Rollback** to 0.12.106 is as above; the rows already
 written stay in their runs' diagnostic streams. In the release notes' language: 带 `reads` 的循环每一轮判读完、选择之前，先在这次运行的任务诊断里写一行 `contained_task_loop_round_read`（第几轮、每个标记发布的键、读到的值和置信度或未知的原因、采帧时刻），运行后来失败这一行也留着；`reads: null` 当作没写；策略读这些键时，门写「未知算通过」或项写「未知取替代值」的，准入拒绝（`loop_reads_substitute`）。
 
+**Fix round 2** (the CI round after fix round 1: seven kernel tests of the slice, past admission for
+the first time, failed by their fixture; no code, contract or ruling changed). The kernel gate's
+scripted OCR provider answered a read without the read's execution evidence, which
+`RecognitionEvaluator::evaluate_ocr_observation` refuses, so every reading of the balance, a round's
+and the run's end's alike, was `provider_failed` and the key `fact_missing`; it now answers with that
+evidence as the kernel's reading gates' providers do (`gate_390_read1`). The older rule of a select
+step's policy (`contained_task_select_policy_mismatch`: no gate that passes on unknown over a layout
+with an identity, `ocr_integer` or consensus feature) refused the priced cards' passing gate before
+`loop_reads_substitute`; the test now asks the older rule of it, and `loop_reads_substitute` of a
+passing gate over a layout of `passed` features alone, which the older rule admits, and of the term.
+
 ## 2 Removals and changes of option 丙 (M-PKG §4.3, §4.4)
 
 Deleted outright, no old-version reader (M-PKG §7). The slice named deletes the field and its
