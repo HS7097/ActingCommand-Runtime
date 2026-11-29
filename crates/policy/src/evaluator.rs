@@ -1931,6 +1931,9 @@ pub fn pool_projection_steps(
 /// removed, and a task whose settled run is that old loses its `terminal_state` and
 /// `completed_window` here. Workflow #411 P19: the task's own last result stays in the input; the
 /// evaluation reads it there for the task's own edges (`evaluate_predicate`'s `task_state`).
+/// #503 RST-C (0.12.107; register §1.568): an outcome or a settled run of an instance's composed
+/// copy is matched by its key and by its key in the file's id ([`copy_file_id`]); a fact by its
+/// key alone, as before.
 pub(crate) fn project_time_validity(
     catalog: &CompiledCatalog,
     facts: &EvaluationFacts,
@@ -1950,22 +1953,42 @@ pub(crate) fn project_time_validity(
         )
     });
     projected.outcomes.retain_mut(|outcome| {
-        validity(
+        let file_key = copy_file_id(
+            catalog,
+            &facts.instances,
+            &outcome.task_id,
+            &outcome.instance_id,
+        )
+        .map(|file_id| format!("outcome.{file_id}.{}", outcome.outcome_key));
+        survives_resets_in_forms(
+            &resets,
+            &facts.instances,
             &ScopeSelector::Instance {
                 instance_id: outcome.instance_id.clone(),
             },
             &format!("outcome.{}.{}", outcome.task_id, outcome.outcome_key),
+            file_key.as_deref(),
             outcome.observed_at_unix_ms,
             &mut outcome.expires_at_unix_ms,
         )
     });
     for state in &mut projected.tasks {
         if state.completed_window.as_ref().is_some_and(|completed| {
-            !validity(
+            let file_key = copy_file_id(
+                catalog,
+                &facts.instances,
+                &state.task_id,
+                &state.instance_id,
+            )
+            .map(|file_id| format!("task.{file_id}.terminal_state"));
+            !survives_resets_in_forms(
+                &resets,
+                &facts.instances,
                 &ScopeSelector::Instance {
                     instance_id: state.instance_id.clone(),
                 },
                 &format!("task.{}.terminal_state", state.task_id),
+                file_key.as_deref(),
                 completed.completed_at_unix_ms,
                 &mut None,
             )
@@ -1975,6 +1998,36 @@ pub(crate) fn project_time_validity(
         }
     }
     Ok(projected)
+}
+
+/// #503 RST-C (0.12.107; register §1.568; `contracts/scheduling/README.md`, "Runtime
+/// Enforcement"): the id the game root's files give the task `task_id` of an outcome or a settled
+/// run observed on the instance `instance_id`, when the task is that instance's composed copy
+/// `<id>@<instance_id>`: `<id>`, by which a reset's key prefix names the rule. `None` for every
+/// other task: an id without `@`, a copy of another instance, and an `@` id beside a task `<id>`
+/// of `catalog` that runs on the same instance (the composer never puts a copy beside the item it
+/// copies; there the file's id names that task, as a target's resource names the pool of that
+/// id, #503 GOAL-1).
+fn copy_file_id<'a>(
+    catalog: &CompiledCatalog,
+    instances: &[InstanceSnapshot],
+    task_id: &'a str,
+    instance_id: &str,
+) -> Option<&'a str> {
+    let file_id = task_id
+        .strip_suffix(instance_id)?
+        .strip_suffix('@')
+        .filter(|id| !id.is_empty())?;
+    let observed = ScopeSelector::Instance {
+        instance_id: instance_id.to_owned(),
+    };
+    let beside = catalog
+        .catalog()
+        .tasks
+        .tasks
+        .iter()
+        .any(|task| task.id == file_id && scope_covers(&task.scope, &observed, instances));
+    (!beside).then_some(file_id)
 }
 
 /// The timeline events that invalidate fact prefixes, each with its latest occurrence at or
@@ -2011,10 +2064,30 @@ pub(crate) fn survives_resets(
     observed: u64,
     expiry: &mut Option<u64>,
 ) -> bool {
+    survives_resets_in_forms(resets, instances, scope, key, None, observed, expiry)
+}
+
+/// [`survives_resets`] of an observation known by `key` and, when given, by `file_key` too: #503
+/// RST-C (0.12.107; register §1.568), an instance copy's outcome or settled run, keyed by the
+/// file's id ([`copy_file_id`]). An event covers it when one of its invalidated prefixes is a
+/// prefix of either key, and keeps it when one of its excluded prefixes is
+/// (`TimelineEvent::invalidates_either_key`); the event's scope is judged as for every
+/// observation.
+fn survives_resets_in_forms(
+    resets: &TimelineResets<'_>,
+    instances: &[InstanceSnapshot],
+    scope: &ScopeSelector,
+    key: &str,
+    file_key: Option<&str>,
+    observed: u64,
+    expiry: &mut Option<u64>,
+) -> bool {
     for (event, (latest, next)) in resets {
         // Workflow #411 P19: a key below one of the event's `excludes_fact_prefixes` keeps
         // its observation through the event.
-        if !scope_covers(&event.scope, scope, instances) || !event.invalidates_key(key) {
+        if !scope_covers(&event.scope, scope, instances)
+            || !event.invalidates_either_key(key, file_key)
+        {
             continue;
         }
         // Millisecond timestamps cannot order an observation at the reset instant.

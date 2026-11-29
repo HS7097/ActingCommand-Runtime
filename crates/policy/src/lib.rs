@@ -280,6 +280,10 @@ mod tests {
     // anything of the evaluation bounds what it may spend (`spend_bounded`).
     mod gate_506_s3;
 
+    // #503 RST-C (0.12.107; register §1.568): a reset's key prefix that names a rule by the file's
+    // id reaches each instance's copy of the rule, in the time-validity projection.
+    mod gate_503_rstc;
+
     /// Workflow #455 G-R2s: the composer's required input for `root` when every package its
     /// registry lists reads and provides nothing, so nothing is warned unreadable: the gate tests'
     /// roots hold no package files.

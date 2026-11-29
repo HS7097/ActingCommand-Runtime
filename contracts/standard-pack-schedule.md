@@ -295,6 +295,14 @@ reads its last result across the reset, from before it; a retry branch that must
 the current period needs, as its period gate, a `dependency_completed` on an earlier rule of the
 same period, which the reset clears.
 
+An entry of an event's `invalidates_fact_prefixes` or `excludes_fact_prefixes` names a rule by the
+file's id, the only id it can write: `task.<rule id>.` and `outcome.<rule id>.` reach the rule's
+copy on each instance when two or more instances run it (#503 RST-C, since 0.12.107; step 4 "Ids"
+below; [scheduling/README.md](scheduling/README.md), "Reset exclusions and the task's own last
+result"). An event's exclusions hold at every one of its occurrences: a rule that must stay
+stopped through a midday occurrence and be due again at the day change needs two events, the day
+change's invalidating the rule's keys and the midday's excluding them.
+
 #477 CK-2 (since 0.12.81; [scheduling/README.md](scheduling/README.md), "Clock Sources";
 [v012-register.md](v012-register.md) §1.516), advice to a resource repository on a rule's clock. A
 rule meant to run once after the game's daily refresh writes one clock occurrence at the refresh
@@ -1008,7 +1016,11 @@ pure: its caller reads the packages.
    The suffix is the composition's alone: a goal, a resource target and an instance's pool lines
    name a pool by the file's id, and the Runtime reads that id as the instance's copy (#503
    GOAL-1, since 0.12.88, [resource-targets.md](resource-targets.md), "A target's pool";
-   [scheduling/README.md](scheduling/README.md), "Lines for one instance").
+   [scheduling/README.md](scheduling/README.md), "Lines for one instance"). So does a key prefix
+   of a timeline event (`invalidates_fact_prefixes`, `excludes_fact_prefixes`), which the copy
+   carries as written: a prefix that names a rule by the file's id reaches each instance's copy
+   of the rule (#503 RST-C, since 0.12.107; [scheduling/README.md](scheduling/README.md),
+   "Reset exclusions and the task's own last result").
 5. **Join and compile**: one V2 catalog `{catalog_id: "standard-packs", catalog_version,
    approval_refs: []}` of the games in name order, compiled by the catalog compiler with the
    4 MiB catalog bound for each document instead of 1 MiB (`compile_composed_catalog`). Two
