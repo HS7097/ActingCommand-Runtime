@@ -9,6 +9,28 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.109
+
+本版是 v0.12.108 之后的 2 张 PR：#506 T2 #1970、#506 T3 #1971。都是 Lab 的制包工具，Runtime 守护进程的行为没有变。
+**写这段说明时（11-30 18:28 JST）生产上跑的是 v0.12.108（11-30 03:16 起）。这一版不带账本升级，照常自动装。**
+接口区间：都没动（`package` 仍是 [3, 36]）。新增结果码两个：`record_insert_before_invalid`（带 `insert_before_problem`）、`record_loop_invalid`（带 `loop_problem`）。`record mark` 多了九个参数（MCP 的 `ac_record_mark` 同样）。
+**使用中的安装会碰到的**：没有。不用这些新参数的录制和生成出来的包逐字节不变。
+
+- **为什么**（看板 #506）：0.12.108 让包能写「按弹窗的最大」和循环，但已经录好的包要用上它们，只能在每次重新生成之后手改包，一重新生成就丢。
+
+- **改了什么**：
+  - **给已停的录制在某一步前补一步按压**（T2）：`record mark --insert-before <k>`，配 `--maximum`（生成 `presses: {"maximum": true}`）或 `--presses <n>`（1 到 1000）。帧用录制里存着的（请求体的 `frame_id`）或一张同尺寸的 PNG（`--frame`）；要给至少一个标记（守着这一下按压）和点击矩形。生成成一步按压：进出都是第 k 步的页，排在第 k−1 步和第 k 步之间，不加新页、不重试。不碰设备。它按完以后的画面没录过，所以列进 `lab.steps_needing_review`，采用时这份录制不算核过。`--remove-inserted <n>` 撤掉它。拒绝时什么都不写：`record_insert_before_invalid`，原因有 `recording_active`、`step_unknown`、`step_first`、`step_application`、`no_marks`、`no_effect`、`with_other_change`。
+  - **在已停的录制上声明循环**（T3）：`record mark --loop-first <a> --loop-last <b> --rounds-at-most <n> --round-ms <ms>`，可选 `--continue <标记>`；`--remove-loop` 撤掉。`record stop` 重新生成时把它写成包里的 `loop`。循环体最后一步要回到第一步出发的那一页：`last` 后面那一步改用 `first` 的页名和识别标记（它自己的页标记不再生成），声明时在那一步录下的画面上自测，认不出就拒（`record_mark_rejected`，`loop_page_mismatch`）。内核循环规矩里录制判得了的，声明时和 `record stop` 时都照准入的理由词拒：`record_loop_invalid`。
+
+- **部署和退路**：
+  - 没有要配的。账本修订没动，可以退回 v0.12.103 到 v0.12.108 的任何一版。
+  - 退回以前：用过这两组参数的录制文件，旧版工具读不了（会拒绝），先撤掉插入的步和循环再退，或者留在新版上改。生成出来的包只用到 0.12.108 已有的写法，旧版 Runtime 照常跑。
+
+- **已知的、留下的**：
+  - 录制上声明不了循环的每轮读数（`reads`）：录制没有读数标记。带每轮读数的循环仍要生成后用 `package edit` 手写 `resource_readings` 和 `reads`。
+  - 第一步是选择步的循环声明不了：录出来的选择步都带 `on_empty`，和循环的规矩冲突，所以眼下循环必须给 `--continue`。
+  - 插入的按压步和循环体后面那一步，按完、回来以后的画面都只靠声明时的自测，没有实机录过：包上生产前要在实机上试跑一趟。
+
 ## v0.12.108
 
 本版是 v0.12.107 之后的 4 张 PR：#506 S2 #1964、#506 S5 #1965、#503 MEM-3 #1966、#506 S4 #1967。
