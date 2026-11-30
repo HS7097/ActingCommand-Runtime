@@ -105,11 +105,11 @@ use actingcommand_resource_tooling::{
     StandardPackAdoptRequest, StandardPackCatalogCutRequest, StandardPackCatalogRequest,
     StandardPackCheckRequest, StandardPackComposeRequest, StandardPackReadyRequest,
     StandardPackStatusRequest, StandardPackTrialAnswer, StandardPackTrialRequest,
-    StatusInstallation, TrialCollectProblem, TrialRecordPlan, TrialRunEnd, TrialRunUnconfirmed,
-    check_standard_pack_root, check_trial_run, compose_standard_packs, cut_standard_pack_catalog,
-    judge_standard_pack_readiness, plan_standard_pack_trial, standard_pack_adopt,
-    standard_pack_status_with, trial_record_of_run, write_standard_pack_catalog,
-    write_trial_record,
+    StatusInstallation, TrialCollectProblem, TrialPlan, TrialRecordPlan, TrialRunEnd,
+    TrialRunUnconfirmed, check_standard_pack_root, check_trial_run, compose_standard_packs,
+    cut_standard_pack_catalog, judge_standard_pack_readiness, plan_standard_pack_trial,
+    standard_pack_adopt, standard_pack_status_with, trial_record_of_run,
+    write_standard_pack_catalog, write_trial_record,
 };
 // Workflow #463 AC-1: the Lab's own parts adoption calls: `record ready`'s one function (#463
 // S3-17) and the one runner of a regression case; fix round 1: `resource regression`'s one reading
@@ -989,6 +989,14 @@ impl TrialRun<'_> {
         if !self.request.variables.is_empty() {
             params.insert("variable".to_owned(), variable_words(self.request));
         }
+        // Workflow #482 T: the prerequisite packages of the same checkout, each by its directory,
+        // as `run start`'s `--prerequisite` takes them; none without one.
+        if !self.answer.plan.prerequisites.is_empty() {
+            params.insert(
+                "prerequisite".to_owned(),
+                prerequisite_words(&self.answer.plan),
+            );
+        }
         let prepared = run_start_prepared(&params, client).map_err(|exit| self.not_sent(&exit))?;
         let request_id = prepared.request_id();
         let correlation_id = prepared.correlation_id();
@@ -1479,6 +1487,18 @@ fn variable_words(request: &StandardPackTrialRequest) -> Value {
             .variables
             .iter()
             .map(|(name, value)| Value::String(format!("{name}={value}")))
+            .collect(),
+    )
+}
+
+/// Workflow #482 T: the prerequisite packages the plan `plan` carries, each
+/// `<package_id>=<directory>`, outermost first: the parameter `prerequisite` of `run start`, as
+/// its command line and its MCP tool hand it on.
+fn prerequisite_words(plan: &TrialPlan) -> Value {
+    Value::Array(
+        plan.prerequisites
+            .iter()
+            .map(|carried| Value::String(format!("{}={}", carried.package_id, carried.package)))
             .collect(),
     )
 }

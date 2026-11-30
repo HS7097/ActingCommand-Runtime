@@ -26,6 +26,14 @@
 //! opened (`EntryRecoveryPackageAdmitted`) and not yet closed (`EntryRecoveryCompleted` /
 //! `EntryRecoveryFailed`), or to the dependent package when none is open; each layer's records
 //! carry its `role`, `prerequisite` or `return_home`.
+//!
+//! Workflow #482 T (since 0.12.110; `contracts/runtime-interface.md`, "The prerequisite paths of a
+//! contained run"): a direct run's request may give, by package id, the path a declared layer of
+//! its chain is read at (`HostShared::resolve_direct_prerequisite_chain`); that layer is read
+//! there in place of the registry's entry, and every other layer, a return-home one included, is
+//! the registry's as before. Each given path must be taken by one declared layer, else the run is
+//! refused `contained_task_prerequisite_path_unused`. Every other run, a scheduled one and the
+//! host's own, resolves its chain from the registry alone and never reads the request's paths.
 
 use super::contained_task::{EntryRecoveryRuntime, PackageIdentity, prepare_contained_task};
 use super::failure_settlement::ResolvedLayer;
@@ -36,13 +44,15 @@ use crate::error::spelled;
 use actingcommand_contract::codes::{ContractLocation, DeviceSelfCheckFailure, SharedCode};
 use actingcommand_contract::outcome::{Code, Outcome, StateProblem};
 use actingcommand_contract::{
-    SchedulingEffectCondition, TaskEntryRecoveryRole, TaskTimingBudgetOrigin,
+    ContainedTaskPrerequisitePath, SchedulingEffectCondition, TaskEntryRecoveryRole,
+    TaskTimingBudgetOrigin,
 };
 use actingcommand_execution_kernel::ContainedTaskError;
 pub(super) use actingcommand_execution_kernel::MAX_PREREQUISITE_DEPTH;
-use actingcommand_execution_kernel::{MAX_GATED_STEPS, PrerequisiteChain};
+use actingcommand_execution_kernel::{MAX_GATED_STEPS, PrerequisiteChain, PrerequisiteLink};
 
 const ADMISSION_FAILED: HostCode = HostCode::ContainedTaskPrerequisiteAdmissionFailed;
+const PATH_UNUSED: HostCode = HostCode::ContainedTaskPrerequisitePathUnused;
 pub(super) const INCOMPATIBLE: &str = SharedCode::ContainedTaskPrerequisiteIncompatible.as_str();
 const STEP_LIMIT: &str = SharedCode::ContainedTaskPrerequisiteStepLimit.as_str();
 const FINAL_PAGE_MISSING: &str = HostCode::ContainedTaskPrerequisiteFinalPageMissing.as_str();
@@ -55,6 +65,36 @@ fn prerequisite_refusal(code: impl Into<Code>, detail: String) -> RequestFailure
         RuntimeReceiptState::Denied,
         None,
     )
+}
+
+/// Workflow #482 T: a direct run's request gives the path of `package_id`, and no declared layer of
+/// its chain takes it (an id the chain does not declare, the id of a return-home layer, or an id
+/// given a second time): Denied in the run's preparation, before any record, claim or lease.
+fn prerequisite_path_unused(package_id: &str) -> RequestFailure {
+    RequestFailure::request(
+        RuntimeHostError::request(
+            PATH_UNUSED,
+            RESOLVE_OPERATION,
+            RuntimeErrorCode::InvalidRequest,
+        )
+        .with_native_detail(format!("package_id={package_id} source=request"))
+        .with_outcome_values(|outcome| outcome.package_id(package_id)),
+        RuntimeReceiptState::Denied,
+        None,
+    )
+}
+
+/// Workflow #482 T: where the declared layer `link` is read when the request gives its path in
+/// `given` (the first entry of its id); `None` for a return-home layer and for a layer `given`
+/// names no path of, which the registry binds.
+fn given_path(given: &[ContainedTaskPrerequisitePath], link: &PrerequisiteLink) -> Option<PathBuf> {
+    if link.return_home {
+        return None;
+    }
+    given
+        .iter()
+        .find(|entry| entry.package_id() == link.package_id)
+        .map(|entry| PathBuf::from(entry.package_path()))
 }
 
 /// A prerequisite package that is not admitted: the loader's refusal stays attached as the
@@ -240,12 +280,74 @@ impl HostShared {
 
     /// `resolve_prerequisite_chain` that also records each layer's package id and source as
     /// soon as it is known, a layer that is then refused included (Workflow #336 L6: the
-    /// scheduled path keeps them for the failure identity, §5.2.1 last item).
+    /// scheduled path keeps them for the failure identity, §5.2.1 last item). Workflow #482 T:
+    /// every layer from the registry; a scheduled run's request paths are never read.
     pub(super) fn resolve_prerequisite_chain_recorded(
         &self,
         instance_alias: &str,
         prepared: &PreparedContainedTask,
         navigated: bool,
+        material_deadline: impl FnOnce() -> Result<Instant, RequestFailure>,
+        recorded: &mut Vec<ResolvedLayer>,
+    ) -> Result<Vec<PreparedContainedTask>, RequestFailure> {
+        self.resolve_prerequisite_layers(
+            instance_alias,
+            prepared,
+            navigated,
+            &[],
+            material_deadline,
+            recorded,
+        )
+    }
+
+    /// Workflow #482 T (`contracts/runtime-interface.md`, "The prerequisite paths of a contained
+    /// run"): [`Self::resolve_prerequisite_chain`] for a direct run whose request gives the paths
+    /// `given`: a declared layer whose package id `given` names is read at its path (the first
+    /// entry of that id), every other layer as before. Then each entry of `given` must be the
+    /// first of its id and name a declared layer of the chain resolved; the first that does not
+    /// is `contained_task_prerequisite_path_unused`, after any refusal of the chain itself. A
+    /// request without paths resolves exactly as [`Self::resolve_prerequisite_chain`].
+    pub(super) fn resolve_direct_prerequisite_chain(
+        &self,
+        instance_alias: &str,
+        prepared: &PreparedContainedTask,
+        navigated: bool,
+        given: &[ContainedTaskPrerequisitePath],
+        material_deadline: impl FnOnce() -> Result<Instant, RequestFailure>,
+    ) -> Result<Vec<PreparedContainedTask>, RequestFailure> {
+        let mut layers = Vec::new();
+        let chain = self.resolve_prerequisite_layers(
+            instance_alias,
+            prepared,
+            navigated,
+            given,
+            material_deadline,
+            &mut layers,
+        )?;
+        for (index, entry) in given.iter().enumerate() {
+            let first = given
+                .iter()
+                .position(|other| other.package_id() == entry.package_id())
+                == Some(index);
+            let declared = layers
+                .iter()
+                .any(|layer| layer.return_home.is_none() && layer.package_id == entry.package_id());
+            if !first || !declared {
+                return Err(prerequisite_path_unused(entry.package_id()));
+            }
+        }
+        Ok(chain)
+    }
+
+    /// The one resolution of a chain (§5.2.1), each declared layer whose path `given` names read
+    /// there (Workflow #482 T; empty for every run but a direct one), every other layer where the
+    /// registry lists it; each layer recorded in `recorded` as soon as it is known.
+    fn resolve_prerequisite_layers(
+        &self,
+        instance_alias: &str,
+        prepared: &PreparedContainedTask,
+        navigated: bool,
+        given: &[ContainedTaskPrerequisitePath],
         material_deadline: impl FnOnce() -> Result<Instant, RequestFailure>,
         recorded: &mut Vec<ResolvedLayer>,
     ) -> Result<Vec<PreparedContainedTask>, RequestFailure> {
@@ -269,7 +371,10 @@ impl HostShared {
         let mut chain: Vec<PreparedContainedTask> = Vec::new();
         while let Some(link) = next {
             let dependent = chain.last().unwrap_or(prepared);
-            let path = registry.package_path(&link.package_id);
+            let path = match given_path(given, &link) {
+                Some(path) => Ok(path),
+                None => registry.package_path(&link.package_id),
+            };
             recorded.push(ResolvedLayer {
                 package_id: link.package_id.clone(),
                 return_home: link

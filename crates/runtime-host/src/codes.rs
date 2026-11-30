@@ -736,6 +736,11 @@ actingcommand_contract::outcome_codes! {
         ContainedTaskPostAdmissionOcrStateInvalid => "contained_task_post_admission_ocr_state_invalid": error / none,
         ContainedTaskPrerequisiteAdmissionFailed => "contained_task_prerequisite_admission_failed": error / declaration_error,
         ContainedTaskPrerequisiteFinalPageMissing => "contained_task_prerequisite_final_page_missing": error / pack_logic_mismatch,
+        /// Error (Workflow #482 T, since 0.12.110). A direct run's request gives the path of a
+        /// prerequisite package (`prerequisite_paths`) that no declared layer of its chain takes:
+        /// an id the chain does not declare, a return-home layer's or an id given twice (key
+        /// `package_id`). Denied in the run's preparation, before any record, claim or lease.
+        ContainedTaskPrerequisitePathUnused => "contained_task_prerequisite_path_unused": error / none,
         ContainedTaskPreviousAttemptIncomplete => "contained_task_previous_attempt_incomplete": error / none,
         ContainedTaskRecognitionIdentityMissing => "contained_task_recognition_identity_missing": error / none,
         ContainedTaskRecognitionStateInvalid => "contained_task_recognition_state_invalid": error / none,
