@@ -9,18 +9,22 @@ use super::crosscheck::public_self_test;
 use super::ending::{ending_page_id, ending_rule_refusals};
 use super::fold::scan_not_selected;
 use super::follow::{follow_invalid, located_page_problem};
+use super::inserted::insert_before_invalid;
 use super::key::key_invalid;
 use super::marks::{value_test_declaration, value_test_side_ocr};
 use super::model::{
     ClickFollowForm, ClickGesture, LabRecording, MarkFamily, RecordDestination, RecordRect,
     RecordSize, RecordedFrame, RecordedKey, RecordedMark, RecordingDefaults, RecordingEnding,
     RecordingStep, ScanNumber, SelectConfirmSpec, SelectNameSpec, SelectSpec, SelfTest,
-    SelfTestMargin, SelfTestStatus, StepClick, StepOptional, StepSelect, StepTransition,
+    SelfTestMargin, SelfTestStatus, StepClick, StepOptional, StepPresses, StepSelect,
+    StepTransition,
 };
 use super::select::{empty_end_key, on_empty_key, select_invalid};
 use super::steps::path_order;
 use super::store::{blocked, invalid, with_details};
-use crate::codes::{ClickFollowProblem, KeyProblem, ReadyMissing, SelectProblem};
+use crate::codes::{
+    ClickFollowProblem, InsertBeforeProblem, KeyProblem, ReadyMissing, SelectProblem,
+};
 use actingcommand_contract::{
     LabError, LabResult, MAX_FACT_TTL_MS, MAX_GOAL_ORDERED_COUNT, MAX_PACK_CATALOG_TITLE_BYTES,
     ORDERED_VARIABLE_KEY_COLUMN, ORDERED_VARIABLE_RANK_COLUMN, SEGMENTED_SWIPE_BRAKE_DISTANCE_PX,
@@ -86,6 +90,12 @@ pub(crate) struct PlanStep {
 impl PlanStep {
     pub(crate) fn is_entry(&self) -> bool {
         self.step.is_application_entry()
+    }
+
+    /// #506 T2: a press step a stopped recording inserted before a step: it presses on that step's
+    /// page (its `page`, `required` and `forbidden` are that page's) and stays there.
+    pub(crate) fn is_press(&self) -> bool {
+        self.step.inserted_before.is_some()
     }
 
     /// A click, an application operation or (#463 KR-1) a key.
@@ -275,10 +285,22 @@ impl Plan {
         } else if step.step.select.is_some() {
             // #463 R1: a select step's operation.
             "select"
+        } else if step.is_press() {
+            // #506 T2: a press step inserted before a step.
+            "press"
         } else {
             "click"
         };
         format!("step_{}_{kind}", self.numbered(step.number))
+    }
+
+    /// #506 T2: the step on whose page the press step at `index` presses: the next step that is no
+    /// press step.
+    pub(crate) fn pressed_page_step(&self, index: usize) -> Option<&PlanStep> {
+        self.steps
+            .get(index + 1..)?
+            .iter()
+            .find(|step| !step.is_press())
     }
 
     /// #463 R1: the candidate layout of the select of `step`, `layout/step_ii`.
@@ -1147,6 +1169,30 @@ pub(crate) fn survey(recording: &LabRecording, settings: &StopSettings) -> LabRe
             }
         }
     }
+    // #506 T2: a press step presses on the page of the step it was inserted before, which must be
+    // the next step on the path that is no press step; one whose step is no longer there generates
+    // no package.
+    for (position, step) in effective.iter().enumerate() {
+        let Some(before) = step.inserted_before else {
+            continue;
+        };
+        let next = effective[position + 1..]
+            .iter()
+            .find(|other| other.inserted_before.is_none());
+        if next.map(|other| other.index) != Some(before) {
+            lacks.or_refusal(insert_before_invalid(
+                InsertBeforeProblem::StepUnknown,
+                Some(before),
+                format!(
+                    "the press step {} was inserted before step {before}, which is no longer the \
+                     next step on the path; give it up with record mark --remove-inserted {}; \
+                     nothing was written",
+                    step.index, step.index
+                ),
+                json!({"press_step": step.index}),
+            ))?;
+        }
+    }
     for (position, pair) in effective.windows(2).enumerate() {
         let after_stop = pair[0]
             .application
@@ -1213,9 +1259,12 @@ pub(crate) fn survey(recording: &LabRecording, settings: &StopSettings) -> LabRe
     for (position, step) in effective.iter().enumerate() {
         let number = position + 1;
         let at = numbered_step(position, step);
-        let page = (!step.is_application_entry()).then(|| match &step.page {
-            Some(name) => format!("step_{}_{name}", numbered(number)),
-            None => format!("step_{}", numbered(number)),
+        // #506 T2: a press step has no page of its own; it takes the next step's below.
+        let page = (!step.is_application_entry() && step.inserted_before.is_none()).then(|| {
+            match &step.page {
+                Some(name) => format!("step_{}_{name}", numbered(number)),
+                None => format!("step_{}", numbered(number)),
+            }
         });
         // #463 L2 fix 1: the located-text mark a click follows is the click's guard and target,
         // and no mark of the step's page, which its other marks recognize.
@@ -1302,6 +1351,27 @@ pub(crate) fn survey(recording: &LabRecording, settings: &StopSettings) -> LabRe
             transition_page,
             transition_required,
         });
+    }
+    // #506 T2: a press step presses on the page of the step after it (another press step before
+    // the same step takes it from that one): that page's name, the marks it requires and those it
+    // forbids, which are the next step's to declare.
+    for position in (0..steps.len()).rev() {
+        if !steps[position].is_press() {
+            continue;
+        }
+        let Some((page, required, forbidden)) = steps.get(position + 1).map(|next| {
+            (
+                next.page.clone(),
+                next.required.clone(),
+                next.forbidden.clone(),
+            )
+        }) else {
+            continue;
+        };
+        let press = &mut steps[position];
+        press.page = page;
+        press.required = required;
+        press.forbidden = forbidden;
     }
     let anchor_pages = steps
         .iter()
@@ -1471,7 +1541,8 @@ pub(crate) fn survey(recording: &LabRecording, settings: &StopSettings) -> LabRe
         }));
     }
     // #463 KR-1 fix round 1 (the coordinator's ruling on the review's answer 5): a key step by the
-    // press it replaced, whose frames the steps after it come from.
+    // press it replaced, whose frames the steps after it come from. #506 T2: and every press step
+    // inserted before a step, whose screens after its presses were never recorded.
     let needs_review = steps
         .iter()
         .filter(|step| {
@@ -1483,6 +1554,7 @@ pub(crate) fn survey(recording: &LabRecording, settings: &StopSettings) -> LabRe
                     .application
                     .as_ref()
                     .is_some_and(|application| application.needs_review)
+                || step.is_press()
         })
         .map(|step| json!({"step": step.number, "record_index": step.step.index}))
         .collect();
@@ -1519,7 +1591,8 @@ pub(crate) fn survey(recording: &LabRecording, settings: &StopSettings) -> LabRe
 /// `S·[step 1 is no application entry] + Σ a·(g + w + (b − w)⁺ + p + T) + Σ_app E +
 /// Σ (a − 1)·(r + S) + Σ_runs max(settle) + 10000`, where `g` is the duration of a drag or a
 /// long press (Workflow #390 LAB-2) and 0 for a tap; #463 R1: plus `S` for each select step, its
-/// confirmation on a fresh frame.
+/// confirmation on a fresh frame; #506 T2: a press step's attempt once per press (once for the
+/// maximum).
 ///
 /// The sums before the settles take every optional step as shown, the longest path; a run
 /// settles only when it is skipped, at most once, so it adds its largest settle.
@@ -1572,7 +1645,9 @@ fn default_timeout(
             .saturating_add(upper.saturating_sub(wait))
             .saturating_add(page_timeout)
             .saturating_add(arrival_k);
-        total = total.saturating_add(attempts.saturating_mul(attempt));
+        // #506 T2: a press step makes its attempt once per press.
+        let presses = u64::from(step.step.presses.map_or(1, StepPresses::most));
+        total = total.saturating_add(attempts.saturating_mul(attempt).saturating_mul(presses));
         if application {
             total = total.saturating_add(APPLICATION_MARGIN_MS);
         }
@@ -1687,7 +1762,19 @@ pub(crate) fn follows_located_text(plan: &Plan, step: &PlanStep) -> LabResult<bo
     }
 }
 
-/// The guard target of a click step (section 4.3), only from the page's required marks:
+/// The marks the guard of `step` is chosen from: its page's required marks; #506 T2: a press
+/// step's own marks (own and reused, as a page names them), the control it presses, which the page
+/// it presses on (the next step's) does not require.
+pub(crate) fn guard_marks(plan: &Plan, step: &PlanStep) -> Vec<String> {
+    if step.is_press() {
+        page_required(&step.step, &plan.marks)
+    } else {
+        step.required.clone()
+    }
+}
+
+/// The guard target of a click step (section 4.3), only from the page's required marks (#506 T2:
+/// a press step's from its own marks, [`guard_marks`]):
 /// the declared click guard, the click source (not OCR), the first template, the first color
 /// or color digest, the first check. `None` when the page has only OCR marks: the click is
 /// then a trusted coordinate. Workflow #396 REC-4: a click that follows a template is guarded
@@ -1700,8 +1787,7 @@ pub(crate) fn guard_target<'p>(
     plan: &'p Plan,
     step: &PlanStep,
 ) -> LabResult<Option<&'p RecordedMark>> {
-    let required = step
-        .required
+    let required = guard_marks(plan, step)
         .iter()
         .map(|id| plan.mark(id))
         .collect::<LabResult<Vec<_>>>()?;
@@ -1984,7 +2070,9 @@ fn step_provenance(plan: &Plan, step: &PlanStep) -> LabResult<Value> {
                 "effect": execution.effect
             })),
             "attempts": click.attempts.len(),
-            "needs_review": click.needs_review
+            // #506 T2: a press step inserted before a step needs review: its screens after its
+            // presses were never recorded (adoption reads this member).
+            "needs_review": click.needs_review || step.is_press()
         });
         // Workflow #396 REC-4: only a click that follows a template records it.
         if let (Some(follow), Some(object)) = (&click.follow, provenance.as_object_mut()) {
@@ -2056,6 +2144,13 @@ fn step_provenance(plan: &Plan, step: &PlanStep) -> LabResult<Value> {
     // #463 R4: only a step a stopped recording inserted records the recorded step it runs after.
     if let Some(after) = step.step.inserted_after {
         entry.insert("inserted_after".into(), json!(after));
+    }
+    // #506 T2: only a press step records the recorded step it was inserted before and its presses.
+    if let Some(before) = step.step.inserted_before {
+        entry.insert("inserted_before".into(), json!(before));
+    }
+    if let Some(presses) = step.step.presses {
+        entry.insert("presses".into(), json!(presses));
     }
     match &step.step.transition {
         None => {}
@@ -2963,6 +3058,8 @@ pub(crate) fn select_probe_plan(
         select: None,
         choice: None,
         inserted_after: None,
+        inserted_before: None,
+        presses: None,
         folded_into: None,
         scan_fold: None,
         key: None,
@@ -3125,10 +3222,16 @@ fn operation_json(plan: &Plan, index: usize) -> LabResult<Value> {
                 format!("step {} has a click but no page", step.step.index),
             )
         })?;
-        operation.insert(
-            "purpose".into(),
-            json!(format!("Lab recording step {}", step.number)),
-        );
+        // #506 T2: a press step stays on its page (its `next_page` is its page, the step after it
+        // being the step it presses before) and says how often it presses.
+        let purpose = match step.step.inserted_before {
+            Some(before) => format!(
+                "Lab recording step {} (press before recorded step {before})",
+                step.number
+            ),
+            None => format!("Lab recording step {}", step.number),
+        };
+        operation.insert("purpose".into(), json!(purpose));
         operation.insert("from".into(), json!(page));
         operation.insert("to".into(), json!(next_page));
         operation.insert("click".into(), click_json(plan, click)?);
@@ -3159,6 +3262,9 @@ fn operation_json(plan: &Plan, index: usize) -> LabResult<Value> {
             operation.insert("retryable".into(), json!(true));
             operation.insert("max_attempts".into(), json!(retry.max_attempts));
             operation.insert("retry_interval_ms".into(), json!(retry.interval_ms));
+        }
+        if let Some(presses) = step.step.presses {
+            operation.insert("presses".into(), json!(presses));
         }
     }
     // Workflow #339: the step's page may not appear; the operation is then skipped.
@@ -3315,7 +3421,8 @@ fn page_rules(plan: &Plan) -> Map<String, Value> {
             .collect::<Vec<_>>()
     };
     let mut rules = Map::new();
-    for step in &plan.steps {
+    // #506 T2: a press step's page is the next step's, whose rule that step writes.
+    for step in plan.steps.iter().filter(|step| !step.is_press()) {
         if let Some(page) = &step.page {
             let required = targets(step.required.as_slice(), step.anchor.as_ref());
             let forbidden = targets(step.forbidden.as_slice(), None);

@@ -270,6 +270,101 @@ pub struct OptionalAfterSpec {
     pub key: Option<KeySpec>,
 }
 
+/// #506 T2 (`contracts/lab-recording.md`, "Inserting a press before a step after stop"): the
+/// `insert_before` of a `record mark` request on a stopped recording: a press step on the page of
+/// the recorded step `step`, before its effect. Its frame (a PNG of the recording's size on the
+/// caller's machine, `frame`, or a frame the recording stored, `frame_id`; exactly one), its marks,
+/// its click (declared, never executed) and how often it presses (`presses`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InsertBeforeSpec {
+    pub step: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame_id: Option<String>,
+    #[serde(default)]
+    pub add: Vec<MarkSpec>,
+    #[serde(default)]
+    pub reuse: Vec<String>,
+    #[serde(default)]
+    pub click: Option<ClickSpec>,
+    #[serde(default)]
+    pub presses: Option<StepPresses>,
+}
+
+/// #506 T2: the most presses a press step may declare (`contracts/linear-steps.md`, "Pressing on
+/// one page").
+pub const LAB_RECORDING_MAX_PRESSES: u32 = 1_000;
+
+/// #506 T2: the forms `presses` takes, said where a value is none of them (`validation_failed`).
+pub(crate) const PRESSES_FORMS: &str =
+    "presses takes a whole number from 1 to 1000, or {\"maximum\": true}";
+
+/// #506 T2: how often a press step a stopped recording inserted presses, in the package's own form
+/// (`contracts/linear-steps.md`, "Pressing on one page" and "The maximum"): a whole number from 1
+/// to 1000, or `{"maximum": true}`, one press of the control that sets the quantity to the most.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepPresses {
+    Count(u32),
+    Maximum,
+}
+
+impl StepPresses {
+    /// The presses a run makes at most: the count, or one for the maximum.
+    pub fn most(self) -> u32 {
+        match self {
+            Self::Count(count) => count,
+            Self::Maximum => 1,
+        }
+    }
+}
+
+impl Serialize for StepPresses {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        match self {
+            Self::Count(count) => serializer.serialize_u32(*count),
+            Self::Maximum => {
+                use serde::ser::SerializeMap;
+                let mut map = serializer.serialize_map(Some(1))?;
+                map.serialize_entry("maximum", &true)?;
+                map.end()
+            }
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for StepPresses {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Maximum {
+            maximum: bool,
+        }
+
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Given {
+            Count(u32),
+            Maximum(Maximum),
+        }
+
+        match Given::deserialize(deserializer) {
+            Ok(Given::Count(count)) if (1..=LAB_RECORDING_MAX_PRESSES).contains(&count) => {
+                Ok(Self::Count(count))
+            }
+            Ok(Given::Maximum(Maximum { maximum: true })) => Ok(Self::Maximum),
+            _ => Err(<D::Error as serde::de::Error>::custom(PRESSES_FORMS)),
+        }
+    }
+}
+
 /// #463 KR-1 (`contracts/lab-recording.md`, "Key steps"): a key a step presses, `{"key": "back"}`,
 /// a word of the package's closed vocabulary of one word (the kernel's `StepKey`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -510,6 +605,16 @@ pub struct RecordingStep {
     /// byte-identical to one an earlier build wrote; an earlier build refuses one that holds it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inserted_after: Option<u32>,
+    /// #506 T2: the recorded step before whose effect a stopped recording inserted this press step
+    /// (`record mark --insert-before`): it presses on that step's page, after the steps inserted
+    /// there before it, and has no page of its own. Absent on every other step, so that a recording
+    /// without one is byte-identical to one an earlier build wrote; an earlier build refuses one
+    /// that holds it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inserted_before: Option<u32>,
+    /// #506 T2: on such a press step, how often it presses; absent on every other step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub presses: Option<StepPresses>,
     /// #463 S2-8' (`contracts/lab-recording.md`, "Folding swipes into a scrolling search"): on a
     /// recorded swipe folded into the scrolling search of a press step (`fold_scan`), that press
     /// step's serial number; such a step is no effective step. Absent on every other step, so that
@@ -1400,6 +1505,12 @@ pub struct MarkRequest {
     /// (`record mark --remove-inserted <n>`); alone in the request.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remove_inserted: Option<u32>,
+    /// #506 T2: a press step the stopped recording inserts on the page of one of its steps, before
+    /// that step's effect (`record mark --insert-before <k>`); alone in the request, and given up
+    /// with `remove_inserted`. Absent on a request without it, which is then byte for byte what it
+    /// was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub insert_before: Option<InsertBeforeSpec>,
     /// #463 S2-5 (`contracts/lab-recording.md`, "Drawing a box"): boxes drawn on the step's primary
     /// frame, each a region the step's page is recognized by or the region its click presses;
     /// absent on a request without one, which is then byte for byte what it was.
@@ -2234,6 +2345,12 @@ pub struct StepStateView {
     /// #463 R4: the recorded step an inserted optional step runs after, on such a step only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub inserted_after: Option<u32>,
+    /// #506 T2: the recorded step a press step was inserted before, and how often it presses, on
+    /// such a step only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inserted_before: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub presses: Option<StepPresses>,
 }
 
 /// `optional` of `step_state` and `record status` steps: `null` or `{settle_ms}`.
@@ -2470,6 +2587,12 @@ pub struct StepView {
     /// #463 R4: the recorded step an inserted optional step runs after, on such a step only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub inserted_after: Option<u32>,
+    /// #506 T2: the recorded step a press step was inserted before, and how often it presses, on
+    /// such a step only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inserted_before: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub presses: Option<StepPresses>,
     /// #463 S2-8': on a folded swipe, the press step it is folded into.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub folded_into: Option<u32>,

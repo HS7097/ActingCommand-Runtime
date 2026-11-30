@@ -24,6 +24,8 @@ use actingcommand_lab::{
     record_ready, record_reopen, record_review, record_start, record_start_defaults, record_status,
     record_stop, record_stop_close,
 };
+// #506 T2: a press step inserted before a step of a stopped recording.
+use actingcommand_lab::{InsertBeforeSpec, LAB_RECORDING_MAX_PRESSES, StepPresses};
 // #463 S1-R: the ruler of `record review`'s previews.
 use actingcommand_lab::PreviewRuler;
 use actingcommand_lab::RecordDestination;
@@ -603,7 +605,7 @@ fn record_reads(action: &str) -> Option<&'static FlagReads> {
 /// Workflow #434 LAB-5B4: the switches of `record mark` (read with `record_flag_switch`), which
 /// take no value from the next word but `true` or `false` (`FlagArgs::parse_switches`); the
 /// register reads them (`cli_module::own_flags`).
-pub(crate) const RECORD_MARK_SWITCHES: [&str; 9] = [
+pub(crate) const RECORD_MARK_SWITCHES: [&str; 10] = [
     "--dry-run",
     "--replace-click",
     "--replace-transition",
@@ -615,6 +617,8 @@ pub(crate) const RECORD_MARK_SWITCHES: [&str; 9] = [
     "--ending",
     // #463 KR-1.
     "--no-key",
+    // #506 T2.
+    "--maximum",
 ];
 
 /// Workflow #434 LAB-5B4: the switch of `record stop` (read with `record_flag_switch`), as
@@ -3255,6 +3259,10 @@ pub(crate) const RECORD_MARK_SHORTCUT_FLAGS: &[&str] = &[
     // #463 R4: an optional step a stopped recording inserts after a step, and one to give up.
     "--optional-after",
     "--remove-inserted",
+    // #506 T2: a press step a stopped recording inserts before a step, and how often it presses.
+    "--insert-before",
+    "--maximum",
+    "--presses",
     // #463 S2-5: a box drawn on the step's primary frame by two opposite corners.
     "--box",
     // #463 S2-8': the swipes before a press folded into its scrolling search, and unfolded.
@@ -3820,6 +3828,7 @@ fn record_mark_request_from_flags(flags: &FlagArgs) -> CliOutcome<MarkRequest> {
         remove_ending: record_flag_value(flags, "--remove-ending")?,
         optional_after: None,
         remove_inserted: number("--remove-inserted")?,
+        insert_before: None,
         // #463 S2-5: `--box <use>=x1,y1:x2,y2`, the request form's `boxes`; beside `--ending`,
         // `--optional-after` or `--transition` they stay in the request, which the Lab refuses:
         // nothing is dropped.
@@ -3887,6 +3896,62 @@ fn record_mark_request_from_flags(flags: &FlagArgs) -> CliOutcome<MarkRequest> {
             settle_ms: request.optional_settle_ms.take(),
             key,
         });
+    }
+    // #506 T2: `--insert-before <k>` makes `--frame`, the marks, `--reuse` and the click (`--click`,
+    // `--click-from`, `--click-follow`) the press step's, as the request form's `insert_before`
+    // holds them, with `--maximum` or `--presses <n>`, how often it presses. Every other flag stays
+    // the request's own, which the Lab refuses beside it (`record_insert_before_invalid`,
+    // `with_other_change`): nothing is dropped.
+    let presses = match (
+        record_flag_switch(flags, "--maximum")?,
+        record_flag_value(flags, "--presses")?,
+    ) {
+        (true, Some(_)) => {
+            return Err(CliError::usage("give one of --maximum and --presses"));
+        }
+        (true, None) => Some(StepPresses::Maximum),
+        (false, Some(value)) => {
+            let count = value
+                .parse::<u32>()
+                .ok()
+                .filter(|count| (1..=LAB_RECORDING_MAX_PRESSES).contains(count))
+                .ok_or_else(|| {
+                    CliError::usage(format!(
+                        "--presses '{value}' is not a whole number from 1 to \
+                         {LAB_RECORDING_MAX_PRESSES}"
+                    ))
+                })?;
+            Some(StepPresses::Count(count))
+        }
+        (false, None) => None,
+    };
+    if let Some(step) = number("--insert-before")? {
+        if request.ending.is_some() || request.optional_after.is_some() {
+            return Err(CliError::usage(
+                "give one of --ending, --optional-after and --insert-before",
+            ));
+        }
+        let Some(frame) = request.frame.take() else {
+            return Err(CliError::usage("--insert-before needs --frame <png>"));
+        };
+        if presses.is_none() {
+            return Err(CliError::usage(
+                "--insert-before needs --maximum or --presses <n>",
+            ));
+        }
+        request.insert_before = Some(InsertBeforeSpec {
+            step,
+            frame: Some(frame),
+            frame_id: None,
+            add: std::mem::take(&mut request.add),
+            reuse: std::mem::take(&mut request.reuse),
+            click: request.click.take(),
+            presses,
+        });
+    } else if presses.is_some() {
+        return Err(CliError::usage(
+            "--maximum and --presses need --insert-before",
+        ));
     }
     let timeout_ms = millis("--transition-timeout-ms")?;
     let min_ms = millis("--min-ms")?;
@@ -4404,6 +4469,80 @@ mod lab2_tests {
         .expect("request");
         assert!(beside.optional_after.is_some());
         assert_eq!(beside.step, Some(2), "the step stays in the request");
+    }
+
+    // #506 T2 (contracts/lab-recording.md, "Inserting a press before a step after stop"): `record
+    // mark --insert-before <k>` makes the frame, the marks, the reused marks and the click the press
+    // step's, with `--maximum` the request form's `"presses": {"maximum": true}` and `--presses 3`
+    // its `"presses": 3`, so the command line and the MCP tool give the Lab the same request; both
+    // at once, either without `--insert-before`, `--insert-before` without one of them and a count
+    // off 1..1000 are refused.
+    #[test]
+    fn t2_the_insert_before_flags_declare_the_request_forms_insert_before() {
+        for (flag, presses) in [
+            (&["--maximum"][..], json!({"maximum": true})),
+            (&["--presses", "3"][..], json!(3)),
+        ] {
+            let mut line = vec![
+                "--insert-before",
+                "2",
+                "--frame",
+                "dialog.png",
+                "--color",
+                "dialog/max=70,10,4,4",
+                "--reuse",
+                "dialog/title",
+                "--click",
+                "66,6,12,12",
+            ];
+            line.extend_from_slice(flag);
+            let shortcut = record_mark_request_from_flags(&flags(&line)).expect("request");
+            let request: MarkRequest = serde_json::from_value(json!({
+                "schema_version": LAB_RECORD_MARK_SCHEMA,
+                "insert_before": {
+                    "step": 2,
+                    "frame": "dialog.png",
+                    "add": [{"id": "dialog/max", "family": "color",
+                             "region": {"x": 70, "y": 10, "width": 4, "height": 4}}],
+                    "reuse": ["dialog/title"],
+                    "click": {"region": {"x": 66, "y": 6, "width": 12, "height": 12}},
+                    "presses": presses
+                }
+            }))
+            .expect("the request form");
+            assert_eq!(shortcut, request);
+        }
+
+        for line in [
+            &[
+                "--insert-before",
+                "2",
+                "--frame",
+                "d.png",
+                "--maximum",
+                "--presses",
+                "3",
+            ][..],
+            &["--maximum"][..],
+            &["--presses", "3"][..],
+            &["--insert-before", "2", "--frame", "d.png"][..],
+            &["--insert-before", "2", "--frame", "d.png", "--presses", "0"][..],
+            &[
+                "--insert-before",
+                "2",
+                "--frame",
+                "d.png",
+                "--presses",
+                "1001",
+            ][..],
+        ] {
+            let error = record_mark_request_from_flags(&flags(line)).expect_err("refused");
+            assert_eq!(
+                error.code, "validation_failed",
+                "{line:?}: {}",
+                error.message
+            );
+        }
     }
 
     // #463 S2-5 (contracts/lab-recording.md, "Drawing a box"): `record mark --box

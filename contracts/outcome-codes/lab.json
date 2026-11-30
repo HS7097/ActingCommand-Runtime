@@ -202,6 +202,22 @@
       "common_causes": "The recording was not stopped yet; the request also names a step, a frame, marks of a step, an ending or another change; k names a step that is not there, the last step (nothing is pressed after it) or an application step; the pop-up's request gives no mark, or neither a click nor a key; --not-optional names an inserted step; --remove-inserted names a recorded step or a step given up already.",
       "handling": "Run record stop first and insert the pop-up on the stopped recording, alone in its request: --optional-after <k> with the step after whose press the run met it, --frame of the pop-up (the pinned frame of the run, as material writes it), a mark of the pop-up's own (such as a template of its title) and the click that closes it; read record status for the steps in the order they run; give up an inserted step with record mark --remove-inserted <n>, its own serial number. Then run record stop, which checks it as every optional step."
     },
+    "record_insert_before_invalid": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "lab",
+      "layer": "process",
+      "uncertain": false,
+      "values": {
+        "insert_before_problem": "required"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.109",
+      "description": "#506 T2: a press step a stopped Lab recording inserts on the page of one of its recorded steps, before that step's effect (record mark --insert-before <k> with --maximum or --presses <n>, or a request's insert_before: a press of a control that stays on the page, such as the maximum of a quantity, taken from a frame the recording stored or a PNG of its size), cannot be inserted; insert_before_problem says why. record mark is refused (exit 3) and nothing is written. recording_active a press step inserted on an active recording; with_other_change another change beside insert_before; step_unknown the step k names no step recorded on the path (none, a dropped or converted one, or a step a stopped recording inserted), and at record stop a press step whose step is no longer the next step on the path (nothing is written there either); step_first k is the first step on the path, so no step enters its page before it; step_application k is a step whose effect is an application operation; no_marks a press step without a mark; no_effect one without a click (actinglab details step, and members for with_other_change).",
+      "common_causes": "The recording was not stopped yet; the request also names a step, a frame of a step, marks of a step or another change; k names a step that is not there, a step inserted after the stop, the first step of the path or an application step; the request gives no mark of the control it presses, or no click.",
+      "handling": "Run record stop first and insert the press on the stopped recording, alone in its request: --insert-before <k> with the recorded step on whose page the control is (its serial number, as record status shows it), --frame of that page (or the request form's frame_id of a frame the recording stored), a mark of the control (such as a template of it), its --click rectangle and --maximum or --presses <n>. A step that is the first of the path needs a step before it that enters its page: record from one screen earlier. Give up a press step with record mark --remove-inserted <n>. Then run record stop, which lists the step in steps_needing_review."
+    },
     "lab_scene_size_unsupported": {
       "category": "error",
       "ladder_class": "none",

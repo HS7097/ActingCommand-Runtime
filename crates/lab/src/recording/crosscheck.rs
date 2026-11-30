@@ -10,7 +10,9 @@
 use super::ending::ending_invalid;
 use super::follow::followed_evaluation_box;
 use super::frames::LoadedFrame;
-use super::generate::{Plan, PlanEnding, PlanStep, follows_located_text, select_policy_document};
+use super::generate::{
+    Plan, PlanEnding, PlanStep, follows_located_text, guard_marks, select_policy_document,
+};
 use super::model::{
     ClickFollow, ClickGesture, MarkFamily, RecordRect, RecordedFrame, RecordedKey, SelectDecision,
     SelectFrameDecision, SelectSelfTest, SelectSpec, SelectWantedSpec, StepSelect,
@@ -2541,7 +2543,7 @@ pub(crate) fn cross_check(
     let mut near_threshold = Vec::new();
 
     // a. every page on its own live frames
-    for step in &plan.steps {
+    for (index, step) in plan.steps.iter().enumerate() {
         let mut pages = Vec::new();
         if let Some(page) = &step.page {
             pages.push((
@@ -2553,6 +2555,21 @@ pub(crate) fn cross_check(
             ));
             if step.live_frames().len() == 1 {
                 single_sample.push(step.number);
+            }
+            // #506 T2: a press step's own marks, which guard its press, on its frames and on the
+            // live frames of the step on whose page it presses.
+            if step.is_press() {
+                let mut frames = step.live_frames();
+                if let Some(pressed) = plan.pressed_page_step(index) {
+                    frames.extend(pressed.live_frames());
+                }
+                pages.push((
+                    page.clone(),
+                    guard_marks(plan, step),
+                    Vec::new(),
+                    frames,
+                    false,
+                ));
             }
         }
         if let Some(page) = &step.transition_page {
@@ -2702,7 +2719,8 @@ pub(crate) fn cross_check(
             }
             None => plan.gate(index)?,
         };
-        if step.is_entry() {
+        // #506 T2: a press step stays on its page, whose arrival after each press is its own.
+        if step.is_entry() || step.is_press() {
             gates.push(json!({"step": step.number, "gate": gate, "result": "not_applicable"}));
             continue;
         }

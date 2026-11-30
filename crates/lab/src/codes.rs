@@ -65,6 +65,11 @@ actingcommand_contract::outcome_codes! {
         /// (`remove_inserted`), cannot be inserted or given up (key `optional_after_problem`:
         /// why); the command is refused and nothing is written (exit 3; actinglab details `step`).
         RecordOptionalAfterInvalid => "record_optional_after_invalid": error / none,
+        /// Error. #506 T2: a press step a stopped recording inserts on the page of one of its
+        /// steps, before that step's effect (`record mark --insert-before`, a request's
+        /// `insert_before`), cannot be inserted (key `insert_before_problem`: why); the command is
+        /// refused and nothing is written (exit 3; actinglab details `step`).
+        RecordInsertBeforeInvalid => "record_insert_before_invalid": error / none,
         /// Error. Workflow #392 DA-5cd: an offline scene, a stored image, cannot be brought to its
         /// package's `coordinate_space` by the frame gate the Lab's live observation uses (the
         /// train of DA-5; keys `display_problem`: the gate's word for why, `frame_width`,
@@ -420,6 +425,33 @@ actingcommand_contract::outcome_vocabulary! {
         ClearsOptional => "clears_optional",
         /// `remove_inserted` names no inserted step of the recording that is not given up yet.
         NotInserted => "not_inserted",
+    }
+}
+
+// #506 T2: why a press step a stopped recording inserts before one of its steps cannot be
+// inserted.
+actingcommand_contract::outcome_vocabulary! {
+    /// Why a press step inserted before a step after the stop cannot hold
+    /// (`insert_before_problem`).
+    pub enum InsertBeforeProblem: "insert_before_problem" {
+        /// The recording is active: a press step is inserted after `record stop`, which generated
+        /// the package of the recorded path first.
+        RecordingActive => "recording_active",
+        /// The request names another change beside `insert_before`.
+        WithOtherChange => "with_other_change",
+        /// `insert_before.step` names no step recorded on the path (none, a dropped or converted
+        /// one, or a step a stopped recording inserted); at `record stop`, the step a press step
+        /// was inserted before is no longer the next step on the path.
+        StepUnknown => "step_unknown",
+        /// `insert_before.step` names the first step on the path: no step enters its page before
+        /// it, so the presses could add to a number an earlier run left on the screen.
+        StepFirst => "step_first",
+        /// `insert_before.step` names a step whose effect is an application operation.
+        StepApplication => "step_application",
+        /// The press step adds and reuses no mark, so nothing would guard its press.
+        NoMarks => "no_marks",
+        /// The press step declares no click, so it would press nothing.
+        NoEffect => "no_effect",
     }
 }
 

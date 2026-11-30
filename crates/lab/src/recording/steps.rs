@@ -19,15 +19,18 @@ use super::frames::{
     read_stored_frame, rect_inside, scaled_to_recording,
 };
 use super::generate::{page_required, required_ids};
-use super::inserted::{optional_after_invalid, recording_active as inserted_recording_active};
+use super::inserted::{
+    insert_before_invalid, insert_before_recording_active, optional_after_invalid,
+    recording_active as inserted_recording_active,
+};
 use super::key::{apply_key, check_key_step, key_effect_exists, key_on_dropped, key_on_entry};
 use super::marks::{
     EvalFrame, MarkRejection, derive_check, evaluate_mark, prepare_mark, validate_mark_id,
 };
 use super::model::{
     ApplicationAttempt, BoxBecause, BoxFrameTaken, BoxView, ClickExecution, ClickFollow,
-    ClickFollowForm, ClickGesture, ClickSpec, EndingSpec, ForbiddenMarkView, KeyRequest,
-    LAB_RECORD_MARK_SCHEMA, LAB_RECORDING_DEFAULT_COLOR_MAX_DISTANCE,
+    ClickFollowForm, ClickGesture, ClickSpec, EndingSpec, ForbiddenMarkView, InsertBeforeSpec,
+    KeyRequest, LAB_RECORD_MARK_SCHEMA, LAB_RECORDING_DEFAULT_COLOR_MAX_DISTANCE,
     LAB_RECORDING_DEFAULT_MATCH_METRIC, LAB_RECORDING_DEFAULT_SETTLE_MS,
     LAB_RECORDING_DEFAULT_TEMPLATE_THRESHOLD, LAB_RECORDING_MAX_GESTURE_MS, LAB_RECORDING_SCHEMA,
     LabRecording, MarkFamily, MarkRequest, MarkSpec, OpaqueJson, OptionalAfterSpec,
@@ -46,7 +49,9 @@ use super::store::{
     write_content_addressed,
 };
 use crate::LabOcr;
-use crate::codes::{DropComparison, DropProblem, LabCode, OptionalAfterProblem, SelectProblem};
+use crate::codes::{
+    DropComparison, DropProblem, InsertBeforeProblem, LabCode, OptionalAfterProblem, SelectProblem,
+};
 use crate::display_base::{RECORDING_BASE_SIZE, admit_recording_frame};
 use crate::recording_api::{change_digest, unchanged_for};
 use actingcommand_contract::outcome::{Detail, Outcome};
@@ -306,22 +311,29 @@ fn attach_written(mut error: LabError, written: &[String]) -> LabError {
 /// #463 R4: the steps in the order a run meets them: the steps recorded on the path by their serial
 /// numbers, each followed by the steps a stopped recording inserted after it (`inserted_after`), by
 /// theirs. A recording without an inserted step is in serial order. An inserted step whose
-/// recorded step is not there comes last.
+/// recorded step is not there comes last. #506 T2: and each preceded by the press steps a stopped
+/// recording inserted before it (`inserted_before`), by theirs.
 pub(crate) fn path_order(recording: &LabRecording) -> Vec<&RecordingStep> {
     let mut recorded = recording
         .steps
         .iter()
-        .filter(|step| step.inserted_after.is_none())
+        .filter(|step| !inserted_on_stop(step))
         .collect::<Vec<_>>();
     recorded.sort_by_key(|step| step.index);
     let mut inserted = recording
         .steps
         .iter()
-        .filter(|step| step.inserted_after.is_some())
+        .filter(|step| inserted_on_stop(step))
         .collect::<Vec<_>>();
     inserted.sort_by_key(|step| step.index);
     let mut ordered = Vec::with_capacity(recording.steps.len());
     for step in recorded {
+        ordered.extend(
+            inserted
+                .iter()
+                .copied()
+                .filter(|other| other.inserted_before == Some(step.index)),
+        );
         ordered.push(step);
         ordered.extend(
             inserted
@@ -794,6 +806,8 @@ fn new_step(index: u32, frames: Vec<RecordedFrame>) -> RecordingStep {
         select: None,
         choice: None,
         inserted_after: None,
+        inserted_before: None,
+        presses: None,
         folded_into: None,
         scan_fold: None,
         key: None,
@@ -2782,18 +2796,152 @@ pub(crate) fn apply_optional_after(
     Ok(applied)
 }
 
+/// #506 T2 (`contracts/lab-recording.md`, "Inserting a press before a step after stop"): a stopped
+/// recording takes a press step on the page of its recorded step `spec.step` (k), before k's
+/// effect, without recording again: a press of a control that stays on that page (a "+", the
+/// maximum of a quantity). An active recording takes none (`recording_active`); a swipe folded
+/// into a scrolling search answers the fold's word, as R4's insertion does (`step_in_fold`); k is
+/// a step recorded on the path (`step_unknown`), no application step (`step_application`), and not
+/// the first step on the path, so that a step before it enters its page (`step_first`). Its frame,
+/// a PNG of the recording's size or a frame the recording stored (`frame_id`, taken as a page
+/// transition takes one: a frame entry of its own, the stored file read back with its sha256
+/// checked), is admitted as a step's; the step takes the next serial number, `inserted_before`
+/// and `presses`, and is closed as `--close-step` closes a step whose click was declared and never
+/// executed. Its marks and click then go through the marks flow of `record mark --step <n>`
+/// ([`apply_marks`]) on its frame and on k's live frames, which it lends for that self-test only:
+/// every mark must hold on both (`record_mark_rejected` otherwise), since the press is made on k's
+/// page. Returns the marks flow's result on the new step and its frame as admitted.
+pub(crate) fn apply_insert_before(
+    session: &mut Session,
+    spec: &InsertBeforeSpec,
+    ocr: &LabOcr,
+) -> LabResult<MarkApplied> {
+    let named = spec.step;
+    if !session.stopped {
+        return Err(insert_before_recording_active(named));
+    }
+    if let Some(press) = step_ref(&session.recording, named).and_then(|step| step.folded_into) {
+        return Err(in_fold(named, press));
+    }
+    let Some(step) = step_ref(&session.recording, named)
+        .filter(|step| step.is_effective() && !inserted_on_stop(step))
+    else {
+        return Err(insert_before_invalid(
+            InsertBeforeProblem::StepUnknown,
+            Some(named),
+            format!(
+                "step {named} is no step recorded on the path (none, a dropped or converted one, \
+                 or a step a stopped recording inserted); record status lists the steps in the \
+                 order they run; nothing was written"
+            ),
+            json!({}),
+        ));
+    };
+    if let Some(application) = &step.application {
+        let action = application.action.clone();
+        return Err(insert_before_invalid(
+            InsertBeforeProblem::StepApplication,
+            Some(named),
+            format!(
+                "step {named} is an application step ({action}); a press step is inserted before \
+                 the press of a step on its page; nothing was written"
+            ),
+            json!({"application": action}),
+        ));
+    }
+    let entered = path_order(&session.recording)
+        .into_iter()
+        .take_while(|other| other.index != named)
+        .any(|other| other.is_effective() && other.inserted_before.is_none());
+    if !entered {
+        return Err(insert_before_invalid(
+            InsertBeforeProblem::StepFirst,
+            Some(named),
+            format!(
+                "step {named} is the first step on the path: no step before it enters its page, so \
+                 its presses could add to a number an earlier run left on the screen; nothing was \
+                 written"
+            ),
+            json!({}),
+        ));
+    }
+    let lent = step
+        .frames
+        .iter()
+        .filter(|frame| !frame.superseded)
+        .cloned()
+        .map(|mut frame| {
+            frame.role = "sample".to_string();
+            frame
+        })
+        .collect::<Vec<_>>();
+    let frame = match (&spec.frame, &spec.frame_id) {
+        (Some(path), None) => {
+            transition_frame(session, FrameGiven::File(path.as_str()), "primary", named)?
+        }
+        (None, Some(frame_id)) => {
+            if stored_frame(&session.recording, frame_id).is_none() {
+                return Err(with_details(
+                    blocked(
+                        LabCode::RecordFrameUnknown.as_str(),
+                        format!(
+                            "insert_before names frame {frame_id}, which this recording does not \
+                             hold; record status and record frames --step <k> list its frames; \
+                             nothing was written"
+                        ),
+                    ),
+                    json!({"step": named, "frame_id": frame_id}),
+                ));
+            }
+            transition_frame(
+                session,
+                FrameGiven::Stored(frame_id.as_str()),
+                "primary",
+                named,
+            )?
+        }
+        _ => {
+            return Err(invalid(
+                "validation_failed",
+                "insert_before takes a frame or a frame_id, exactly one of the two",
+            ));
+        }
+    };
+    let index = next_step_index(&session.recording)?;
+    let mut inserted = new_step(index, std::iter::once(frame.clone()).chain(lent).collect());
+    inserted.inserted_before = Some(named);
+    inserted.presses = spec.presses;
+    inserted.closed = true;
+    inserted.closed_by = Some("author".to_string());
+    session.recording.steps.push(inserted);
+    let request = MarkRequest {
+        schema_version: LAB_RECORD_MARK_SCHEMA.to_string(),
+        step: Some(index),
+        add: spec.add.clone(),
+        reuse: spec.reuse.clone(),
+        click: spec.click.clone(),
+        ..MarkRequest::default()
+    };
+    let mut applied = apply_marks(session, &request, ocr)?;
+    // The lent frames were for the self-test: the step keeps its own frame alone.
+    step_mut(&mut session.recording, index)?.frames = vec![frame.clone()];
+    applied.frame = Some(frame);
+    Ok(applied)
+}
+
 /// #463 R4: `record mark --remove-inserted <n>`: the stopped recording gives up its inserted
 /// optional step `n`, dropped as `--drop-step` drops a step: it stays in the file with its frames,
 /// its marks free their ids, and the next `record stop` generates the package without it. A step
 /// that is no inserted step, or one given up already, is `not_inserted`; a mark of it another step
 /// or an ending reuses, or another page forbids, is `record_mark_in_use`, as for `--drop-step`.
+/// #506 T2: a press step inserted before a step (`inserted_before`) is given up so too.
 pub(crate) fn remove_inserted(session: &mut Session, index: u32) -> LabResult<()> {
     if !session.stopped {
         return Err(inserted_recording_active(index));
     }
     let recording = &session.recording;
-    let Some(step) = step_ref(recording, index)
-        .filter(|step| step.is_effective() && step.inserted_after.is_some())
+    let Some(step) =
+        step_ref(recording, index).filter(|step| step.is_effective() && inserted_on_stop(step))
     else {
         return Err(not_inserted(recording, index));
     };
@@ -2839,21 +2987,27 @@ pub(crate) fn remove_inserted(session: &mut Session, index: u32) -> LabResult<()
     Ok(())
 }
 
+/// #463 R4: whether a stopped recording inserted `step`: an optional step after a step
+/// (`inserted_after`) or (#506 T2) a press step before one (`inserted_before`).
+pub(crate) fn inserted_on_stop(step: &RecordingStep) -> bool {
+    step.inserted_after.is_some() || step.inserted_before.is_some()
+}
+
 /// #463 R4: `remove_inserted` naming no inserted step that is not given up yet: `not_inserted`,
-/// with the inserted steps there are.
+/// with the inserted steps there are (#506 T2: the press steps among them).
 fn not_inserted(recording: &LabRecording, index: u32) -> LabError {
     let inserted = recording
         .steps
         .iter()
-        .filter(|step| step.is_effective() && step.inserted_after.is_some())
+        .filter(|step| step.is_effective() && inserted_on_stop(step))
         .map(|step| step.index)
         .collect::<Vec<_>>();
     optional_after_invalid(
         OptionalAfterProblem::NotInserted,
         Some(index),
         format!(
-            "step {index} is no inserted optional step of the recording, or it was given up \
-             already; nothing was written"
+            "step {index} is no step a stopped recording inserted (an optional step after a step \
+             or a press step before one), or it was given up already; nothing was written"
         ),
         json!({"inserted": inserted}),
     )
@@ -3089,10 +3243,12 @@ struct KnownPage {
 }
 
 /// #463 R1 fix 1: the pages of `step` as the package names them (`marks`, every mark they name):
-/// its own page when it has a live primary frame, then its page transition's page.
+/// its own page when it has a live primary frame, then its page transition's page. #506 T2: a press
+/// step inserted before a step has no page of its own (it presses on that step's page, which is
+/// that step's to name).
 fn pages_of(step: &RecordingStep, marks: &BTreeMap<String, RecordedMark>) -> Vec<KnownPage> {
     let mut pages = Vec::new();
-    if live_primary_sha(step).is_some() {
+    if live_primary_sha(step).is_some() && step.inserted_before.is_none() {
         pages.push(KnownPage {
             step: step.index,
             transition: false,

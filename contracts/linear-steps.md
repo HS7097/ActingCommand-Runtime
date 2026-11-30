@@ -907,7 +907,9 @@ generates no such step, and `record amend` takes no such member (its parameters 
 active recording, not a package). A person or an agent writes it by hand into the task file, or with
 `actinglab package edit` (`--file resources/operations/<task>/task.json`, `--add
 /operations/<i>/presses` with `--value`, and `--replace` of the step's `to` and `expect_after/page_id`
-by its `from`), and builds the package again.
+by its `from`), and builds the package again. Since 0.12.109 (#506 T2) `record mark --insert-before
+<k>` also adds a press step to a stopped recording, which `record stop` then generates
+([lab-recording.md](lab-recording.md), "Inserting a press before a step after stop").
 
 A task without a press step is admitted, run and recorded as before.
 
