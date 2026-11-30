@@ -553,7 +553,7 @@ pub fn option_off_one_page(
     options.iter().find_map(|option| {
         let showing = pages
             .iter()
-            .filter(|page| page.iter().any(|shown| *shown == option.value))
+            .filter(|page| page.contains(&option.value))
             .count();
         (showing != 1).then(|| (option.value.clone(), showing))
     })

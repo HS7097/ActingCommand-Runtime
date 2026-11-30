@@ -63,7 +63,7 @@ fn revision_of(entries: &[Entry]) -> u64 {
 fn seek_a_scan_that_seeks_its_page_needs_revision_37_and_nothing_else_does() {
     let order = json!({"checks": ["check/page_0", "check/page_1"], "page_step_px": 48});
     let mut seeking = order.clone();
-    seeking["seek"] = json!({"variable": "stage", "members": [["stage-a"], ["stage-b"]]});
+    seeking["seek"] = json!({"variable": "stage", "members": [["stage_a"], ["stage_b"]]});
     let mut null = order.clone();
     null["seek"] = Value::Null;
     for (mode, without) in [("linear_steps", 13), ("navigable_route", 3)] {

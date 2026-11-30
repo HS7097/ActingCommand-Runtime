@@ -66,9 +66,9 @@ const STAGE: &str = "stage";
 const STAGE_KEY: &str = "session.dispatch.parameter.stage";
 // The stages each of the list's three pages shows, page 0 first: the scan's `members`.
 const STAGES: [[&str; 2]; 3] = [
-    ["stage-0a", "stage-0b"],
-    ["stage-1a", "stage-1b"],
-    ["stage-2a", "stage-2b"],
+    ["stage_0a", "stage_0b"],
+    ["stage_1a", "stage_1b"],
+    ["stage_2a", "stage_2b"],
 ];
 
 fn stage_ids() -> Vec<&'static str> {
@@ -162,8 +162,9 @@ fn cards(shown: &[Option<&str>]) -> Vec<ScanReadInstance> {
         .iter()
         .enumerate()
         .map(|(slot, stage)| {
-            let level = stage.map_or(250, |stage| {
-                u8::try_from(30 + 36 * stage_index(stage)).expect("level")
+            // A digest cell's bytes are 5-bit levels (at most 0x1f).
+            let level = stage.map_or(31, |stage| {
+                u8::try_from(1 + 5 * stage_index(stage)).expect("level")
             });
             ScanReadInstance {
                 rect: CandidateRect {
@@ -172,7 +173,7 @@ fn cards(shown: &[Option<&str>]) -> Vec<ScanReadInstance> {
                     width: 100,
                     height: 80,
                 },
-                signature: Some(digest([level, 40, 9])),
+                signature: Some(digest([level, 5, 9])),
                 actionable: true,
                 features: stage.map(identity).unwrap_or_default(),
                 passed_over: false,
@@ -508,8 +509,8 @@ fn assert_sought(case: &str, seeked: &Seeked, stage: &str, taps: u32) {
 // `NEXT`, viewports at 0, 500 and 1000, coverage complete.
 #[test]
 fn seek_a_first_screen_on_the_sought_page_taps_nothing() {
-    let seeked = seek_on(&stand_in_scan(|_| {}), "stage-1b", device(page(1), vec![]));
-    assert_sought("on the sought page", &seeked, "stage-1b", 0);
+    let seeked = seek_on(&stand_in_scan(|_| {}), "stage_1b", device(page(1), vec![]));
+    assert_sought("on the sought page", &seeked, "stage_1b", 0);
 
     let without = stand_in_scan(|declared| {
         declared["advance"]["page_order"]
@@ -519,7 +520,7 @@ fn seek_a_first_screen_on_the_sought_page_taps_nothing() {
     });
     let before = seek_on(
         &without,
-        "stage-1b",
+        "stage_1b",
         device(page(1), vec![page(0), page(1), page(2)]),
     );
     assert!(
@@ -555,19 +556,19 @@ fn seek_a_first_screen_on_the_sought_page_taps_nothing() {
 fn seek_taps_straight_toward_the_sought_page_either_way() {
     let after = seek_on(
         &stand_in_scan(|_| {}),
-        "stage-2a",
+        "stage_2a",
         device(page(0), vec![page(1), page(2)]),
     );
-    assert_sought("the last page, after", &after, "stage-2a", 2);
+    assert_sought("the last page, after", &after, "stage_2a", 2);
     assert_eq!(motions(&after.device), [FORWARD, FORWARD]);
     assert_eq!(inputs(&after.device), [ScanInput::Tap { rect: NEXT }; 2]);
 
     let before = seek_on(
         &stand_in_scan(|_| {}),
-        "stage-0b",
+        "stage_0b",
         device(page(2), vec![page(1), page(0)]),
     );
-    assert_sought("page 0, before", &before, "stage-0b", 2);
+    assert_sought("page 0, before", &before, "stage_0b", 2);
     assert_eq!(motions(&before.device), [BACK, BACK]);
     assert_eq!(
         inputs(&before.device),
@@ -576,10 +577,10 @@ fn seek_taps_straight_toward_the_sought_page_either_way() {
 
     let one = seek_on(
         &stand_in_scan(|_| {}),
-        "stage-1a",
+        "stage_1a",
         device(page(2), vec![page(1)]),
     );
-    assert_sought("one page before", &one, "stage-1a", 1);
+    assert_sought("one page before", &one, "stage_1a", 1);
     assert_eq!(motions(&one.device), [BACK]);
 }
 
@@ -589,15 +590,15 @@ fn seek_taps_straight_toward_the_sought_page_either_way() {
 fn seek_an_absorbed_tap_is_tapped_again_and_a_second_in_a_row_fails() {
     let once = seek_on(
         &stand_in_scan(|_| {}),
-        "stage-1a",
+        "stage_1a",
         device(page(0), vec![page(0), page(1)]),
     );
-    assert_sought("absorbed once", &once, "stage-1a", 2);
+    assert_sought("absorbed once", &once, "stage_1a", 2);
     assert_eq!(motions(&once.device), [FORWARD, FORWARD]);
 
     let twice = seek_on(
         &stand_in_scan(|_| {}),
-        "stage-1a",
+        "stage_1a",
         device(page(0), vec![page(0), page(0)]),
     );
     let error = failure("absorbed twice", &twice.result);
@@ -613,7 +614,7 @@ fn seek_an_absorbed_tap_is_tapped_again_and_a_second_in_a_row_fails() {
 fn seek_a_tap_over_two_pages_fails_unexpected_displacement() {
     let skipped = seek_on(
         &stand_in_scan(|_| {}),
-        "stage-2a",
+        "stage_2a",
         device(page(0), vec![page(2)]),
     );
     let error = failure("two pages at once", &skipped.result);
@@ -639,7 +640,7 @@ fn seek_a_first_screen_without_a_page_check_or_with_two_fails() {
     ] {
         let seeked = seek_on(
             &stand_in_scan(|_| {}),
-            "stage-1a",
+            "stage_1a",
             device(checks(pages), vec![]),
         );
         let error = failure(case, &seeked.result);
@@ -665,14 +666,14 @@ fn seek_taps_count_against_max_reposition_viewports() {
     };
     let at = seek_on(
         &bounded(2),
-        "stage-2a",
+        "stage_2a",
         device(page(0), vec![page(1), page(2)]),
     );
-    assert_sought("at the bound", &at, "stage-2a", 2);
+    assert_sought("at the bound", &at, "stage_2a", 2);
 
     let over = seek_on(
         &bounded(1),
-        "stage-2a",
+        "stage_2a",
         device(page(0), vec![page(1), page(2)]),
     );
     let error = failure("over the bound", &over.result);
@@ -691,8 +692,8 @@ fn seek_taps_count_against_max_reposition_viewports() {
 fn seek_the_wanted_stage_missing_from_its_page_is_not_selected() {
     let missing = select_on(
         &stand_in_scan(|_| {}),
-        "stage-2a",
-        device(page(0), vec![page(1), showing(2, &[Some("stage-2b")])]),
+        "stage_2a",
+        device(page(0), vec![page(1), showing(2, &[Some("stage_2b")])]),
     );
     assert_eq!(missing.coverage, ScanCoverageState::EarlyStopped);
     assert_eq!(missing.decision.outcome, SelectionOutcome::Empty);
@@ -705,10 +706,10 @@ fn seek_the_wanted_stage_missing_from_its_page_is_not_selected() {
 
     let unread = select_on(
         &stand_in_scan(|_| {}),
-        "stage-2a",
+        "stage_2a",
         device(
             page(0),
-            vec![page(1), showing(2, &[Some("stage-2b"), None])],
+            vec![page(1), showing(2, &[Some("stage_2b"), None])],
         ),
     );
     assert_eq!(unread.decision.outcome, SelectionOutcome::Empty);
@@ -994,7 +995,7 @@ fn pick_task(scan: Value) -> Value {
     })
 }
 
-// The variable `stage`: `ordered`, one of the six stages, its default `stage-1b`; `patch` changes
+// The variable `stage`: `ordered`, one of the six stages, its default `stage_1b`; `patch` changes
 // it.
 fn stage_variable(patch: impl FnOnce(&mut Value)) -> Value {
     let options = stage_ids()
@@ -1003,7 +1004,7 @@ fn stage_variable(patch: impl FnOnce(&mut Value)) -> Value {
         .collect::<Vec<_>>();
     let mut declared = json!({"name": STAGE, "type": "ordered", "title": {"en": "Stage"},
                               "options": options, "min_count": 1, "max_count": 1,
-                              "default": ["stage-1b"]});
+                              "default": ["stage_1b"]});
     patch(&mut declared);
     declared
 }
@@ -1184,11 +1185,11 @@ fn seek_admission_takes_a_scan_that_seeks_its_page_and_refuses_each_rule() {
             "a member out of the dictionary",
             declared(|_| {}),
             with_members(json!([
-                ["stage-0a", "stage-0b", "stage-9z"],
+                ["stage_0a", "stage_0b", "stage_9z"],
                 STAGES[1],
                 STAGES[2]
             ])),
-            "scan seek member=stage-9z identity=undeclared",
+            "scan seek member=stage_9z identity=undeclared",
         ),
         (
             "a variable the package does not declare",
@@ -1211,18 +1212,18 @@ fn seek_admission_takes_a_scan_that_seeks_its_page_and_refuses_each_rule() {
         (
             "an option on no page",
             declared(|_| {}),
-            with_members(json!([STAGES[0], STAGES[1], ["stage-2a"]])),
-            "scan seek option=stage-2b pages=0",
+            with_members(json!([STAGES[0], STAGES[1], ["stage_2a"]])),
+            "scan seek option=stage_2b pages=0",
         ),
         (
             "an option on two pages",
             declared(|_| {}),
             with_members(json!([
                 STAGES[0],
-                ["stage-1a", "stage-1b", "stage-0a"],
+                ["stage_1a", "stage_1b", "stage_0a"],
                 STAGES[2]
             ])),
-            "scan seek option=stage-0a pages=2",
+            "scan seek option=stage_0a pages=2",
         ),
     ];
     for (case, control, task, detail) in cases {
@@ -1375,12 +1376,12 @@ fn inside((x, y): (i32, i32), [left, top, width, height]: [i32; 4]) -> bool {
 
 // Test 9 (the slice's run in a step plan, from the first screen to the tap), the value from the
 // rule: a rule-dispatched run of the package whose `stage` only a rule gives, the rule handing
-// `stage-2a`, on a device that shows page 0 first. The scan taps `rect` twice, each tap showing the
-// next page, reads page 2, selects `stage-2a` (`layout/stages#00`, its first slot), confirms it on a
+// `stage_2a`, on a device that shows page 0 first. The scan taps `rect` twice, each tap showing the
+// next page, reads page 2, selects `stage_2a` (`layout/stages#00`, its first slot), confirms it on a
 // fresh frame and taps it; the run ends Completed on the detail page after its one step. Its inputs
 // are those three taps; its one decision record holds the v2 projection with the values a scan
 // writes: coverage `early_stopped` with the start evidence `rewind_check`, two rewind viewports and
-// no return, one coverage viewport at offset 0, and the member `stage-2a`.
+// no return, one coverage viewport at offset 0, and the member `stage_2a`.
 #[test]
 fn seek_a_linear_run_taps_from_its_first_screen_to_the_sought_page_and_presses_its_stage() {
     let task = admitted(
@@ -1390,7 +1391,7 @@ fn seek_a_linear_run_taps_from_its_first_screen_to_the_sought_page_and_presses_i
     );
     let parameters = task
         .dispatched_run_parameters(Vec::new(), NOW - 1_000)
-        .with_variables(task.dispatched_variable_values(&given("stage-2a")));
+        .with_variables(task.dispatched_variable_values(&given("stage_2a")));
     let mut device = run_device(
         &[
             Screen::Page(0),
@@ -1472,14 +1473,14 @@ fn seek_a_linear_run_taps_from_its_first_screen_to_the_sought_page_and_presses_i
             other => panic!("a stage, got {other:?}"),
         })
         .collect::<Vec<_>>();
-    assert_eq!(members, ["stage-2a"]);
+    assert_eq!(members, ["stage_2a"]);
 }
 
 // Test 10, the value's three sources off a run, on saved frames (each frame settling on two equal
-// captures). The default: the select's dry run with the package's defaults seeks `stage-1b` from
-// page 0, one tap, and chooses it. The replay's `--variable`: the scan replay given `stage-0a` seeks
-// it from page 2, two taps back, its one member `stage-0a`. The rule: the dry run of the package
-// whose `stage` only a rule gives, with the rule's `stage-2b` as a dispatch hands it, reads page 2
+// captures). The default: the select's dry run with the package's defaults seeks `stage_1b` from
+// page 0, one tap, and chooses it. The replay's `--variable`: the scan replay given `stage_0a` seeks
+// it from page 2, two taps back, its one member `stage_0a`. The rule: the dry run of the package
+// whose `stage` only a rule gives, with the rule's `stage_2b` as a dispatch hands it, reads page 2
 // at once and chooses it; without a value it is refused before the scan's first tap,
 // `contained_task_variable_value_missing` with the package and the variable.
 #[test]
@@ -1510,10 +1511,10 @@ fn seek_the_value_comes_from_the_default_the_replays_variable_or_the_rule() {
         decided.decision.outcome
     );
     let chosen = decided.chosen.expect("the default's stage");
-    assert_eq!(chosen.identity, "stage-1b");
+    assert_eq!(chosen.identity, "stage_1b");
 
     let given_values = task
-        .given_variable_values(&given("stage-0a"))
+        .given_variable_values(&given("stage_0a"))
         .unwrap_or_else(|refusal| panic!("the given value, refused: {refusal:?}"));
     let replayed = replay_scan(
         &task,
@@ -1532,7 +1533,7 @@ fn seek_the_value_comes_from_the_default_the_replays_variable_or_the_rule() {
             .iter()
             .map(|member| member.identity.as_str())
             .collect::<Vec<_>>(),
-        ["stage-0a"]
+        ["stage_0a"]
     );
 
     let rule = admitted(
@@ -1542,7 +1543,7 @@ fn seek_the_value_comes_from_the_default_the_replays_variable_or_the_rule() {
     );
     let dispatched = rule
         .dispatched_run_parameters(Vec::new(), NOW - 1_000)
-        .with_variables(rule.dispatched_variable_values(&given("stage-2b")));
+        .with_variables(rule.dispatched_variable_values(&given("stage_2b")));
     let decided = dry_run_scan_decide(
         &rule,
         "pick",
@@ -1555,7 +1556,7 @@ fn seek_the_value_comes_from_the_default_the_replays_variable_or_the_rule() {
     assert_eq!(decided.scan.rewind_viewports, 0);
     assert_eq!(decided.scan.start, Some(ScanStartEvidence::StartCheck));
     let chosen = decided.chosen.expect("the rule's stage");
-    assert_eq!(chosen.identity, "stage-2b");
+    assert_eq!(chosen.identity, "stage_2b");
 
     let error = dry_run_scan_decide(
         &rule,
