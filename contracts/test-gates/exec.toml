@@ -4764,3 +4764,17 @@ tests = [
     "actingcommand-actinglab::bin:actinglab::tests::gate_506_s4::s4_a_maximum_press_in_a_linear_steps_pack_needs_revision_36_and_nothing_else_does",
 ]
 incident = ["#506 S4"]
+
+# Workflow #506 T2 (0.12.109; contracts/lab-recording.md, "Inserting a press before a step after stop"; contracts/linear-steps.md, "Pressing on one page" and "The maximum"): a stopped Lab recording takes a press step on the page of one of its recorded steps, before that step's effect, from a frame it stored or a PNG of its size (record mark --insert-before <k> with --maximum or --presses <n>); record stop generates it as step_<nn>_press from and to that page, presses {"maximum": true} or the number, no retry, guarded by its own mark, which the 0.12.108 declaration gate and admission take, and lists it in steps_needing_review; seven refusals of record_insert_before_invalid, each with its insert_before_problem and nothing written; the step stays when the package is generated again; remove_inserted gives back the package generated before; a recording without one is as before; the flags declare the request form.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab::lib::gate_506_t2::t2_a_maximum_press_inserted_before_a_step_is_generated_on_its_page_and_admitted",
+    "actingcommand-lab::lib::gate_506_t2::t2_presses_three_from_a_stored_frame_generates_a_press_step_of_three_presses",
+    "actingcommand-lab::lib::gate_506_t2::t2_each_insert_before_problem_is_refused_with_its_word",
+    "actingcommand-lab::lib::gate_506_t2::t2_the_press_step_stays_when_the_package_is_generated_again",
+    "actingcommand-lab::lib::gate_506_t2::t2_giving_up_the_press_step_gives_back_the_package_generated_before",
+    "actingcommand-lab::lib::gate_506_t2::t2_a_recording_without_a_press_step_is_as_before",
+    "actingcommand-actinglab::bin:actinglab::commands::session_record::lab2_tests::t2_the_insert_before_flags_declare_the_request_forms_insert_before",
+]
+incident = ["#506 T2"]

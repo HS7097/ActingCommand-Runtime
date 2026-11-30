@@ -94,6 +94,8 @@ fn other_members(request: &MarkRequest) -> Vec<&'static str> {
         // #463 R4: an inserted optional step is no ending either.
         ("optional_after", request.optional_after.is_some()),
         ("remove_inserted", request.remove_inserted.is_some()),
+        // #506 T2: nor is a press step inserted before a step.
+        ("insert_before", request.insert_before.is_some()),
         (
             "remove_ending",
             request.ending.is_some() && request.remove_ending.is_some(),

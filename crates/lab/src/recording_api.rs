@@ -25,7 +25,7 @@ use crate::recording::generate::{
     application_steps_summary, key_steps_summary, optional_steps_summary, plan as generate_plan,
     render, survey, transitions_summary, validate_timeout_option,
 };
-use crate::recording::inserted::validate_optional_after_request;
+use crate::recording::inserted::{validate_insert_before_request, validate_optional_after_request};
 use crate::recording::key::validate_key_request;
 use crate::recording::marks::{declares_mark, match_metric};
 use crate::recording::model::{
@@ -52,12 +52,12 @@ use crate::recording::scan::{scan_crops, scan_screen_frames};
 use crate::recording::select::{not_evaluated_id, validate_select_request};
 use crate::recording::steps::{
     Arrival, ArrivalMode, FrameMeta, Session, application_action, application_with_click,
-    apply_ending, apply_marks, apply_optional_after, apply_step_action, apply_transition, arrive,
-    arrive_after_press, check_device_arrival, commit_application, commit_click,
-    default_recording_defaults, effective_indices, effective_step, has_marks, lab_unavailable,
-    live_primary, name_after_frame, new_recording, not_active, note_after_capture, open_session,
-    open_session_for_marks, open_step, path_order, plan_application, plan_click, plan_press,
-    remove_inserted, save, step_ref, stopped_change, to_json,
+    apply_ending, apply_insert_before, apply_marks, apply_optional_after, apply_step_action,
+    apply_transition, arrive, arrive_after_press, check_device_arrival, commit_application,
+    commit_click, default_recording_defaults, effective_indices, effective_step, has_marks,
+    lab_unavailable, live_primary, name_after_frame, new_recording, not_active, note_after_capture,
+    open_session, open_session_for_marks, open_step, path_order, plan_application, plan_click,
+    plan_press, remove_inserted, save, step_ref, stopped_change, to_json,
 };
 use crate::recording::store::{
     LabFile, OldRecordView, blocked, create_recording, invalid, lab_dir, load_lab, now_unix_ms,
@@ -928,10 +928,12 @@ fn generate_and_write(
     if !key_steps.is_empty() {
         lab.insert("key_steps".to_string(), json!(key_steps));
     }
-    // #463 R2: the endings' pages after the steps' and the transitions'.
+    // #463 R2: the endings' pages after the steps' and the transitions'. #506 T2: a press step
+    // inserted before a step names that step's page, which that step lists.
     let pages = plan
         .steps
         .iter()
+        .filter(|step| !step.is_press())
         .flat_map(|step| step.page.iter().chain(step.transition_page.iter()))
         .chain(plan.endings.iter().map(|ending| &ending.page))
         .cloned()
@@ -2102,6 +2104,10 @@ fn validate_mark_request(request: &MarkRequest) -> LabResult<()> {
     if request.optional_after.is_some() || request.remove_inserted.is_some() {
         return validate_optional_after_request(request);
     }
+    // #506 T2: and a press step inserted before a step.
+    if request.insert_before.is_some() {
+        return validate_insert_before_request(request);
+    }
     // #463 KR-1: a key's word and what stands beside it, before anything is read.
     validate_key_request(request)?;
     // #463 S2-5: boxes are members of a step: never beside a step operation or a transition, one
@@ -2371,10 +2377,29 @@ fn mark_session(
         outcome.marks = applied.added;
         outcome.reused = applied.reused;
         applied.step
+    } else if let Some(spec) = &request.insert_before {
+        // #506 T2: a press step inserted on the page of a step of the stopped recording, before
+        // its effect, from a frame; its step state names that step and how often it presses.
+        let applied = apply_insert_before(session, spec, ocr)?;
+        if !dry_run {
+            outcome.status = "press_step_inserted".to_string();
+        }
+        outcome.frame = applied.frame;
+        outcome.marks = applied.added;
+        outcome.reused = applied.reused;
+        applied.step
     } else if let Some(index) = request.remove_inserted {
         remove_inserted(session, index)?;
         if !dry_run {
-            outcome.status = "optional_step_removed".to_string();
+            // #506 T2: a press step given up says so.
+            let press = step_ref(&session.recording, index)
+                .is_some_and(|step| step.inserted_before.is_some());
+            outcome.status = if press {
+                "press_step_removed"
+            } else {
+                "optional_step_removed"
+            }
+            .to_string();
         }
         index
     } else if let Some(spec) = &request.transition {
@@ -4000,6 +4025,8 @@ fn step_state(step: &RecordingStep) -> StepStateView {
         forbidden: step.forbidden.clone(),
         anchor: step.anchor.clone(),
         inserted_after: step.inserted_after,
+        inserted_before: step.inserted_before,
+        presses: step.presses,
     }
 }
 
@@ -4068,6 +4095,9 @@ fn step_view(step: &RecordingStep, effective: &[u32]) -> StepView {
         // #463 S2-6: the choice mark, refined when the step has a select too.
         choice: step.choice.clone(),
         inserted_after: step.inserted_after,
+        // #506 T2: the step a press step was inserted before, and how often it presses.
+        inserted_before: step.inserted_before,
+        presses: step.presses,
         // #463 S2-8': what a folded swipe is folded into, and the fold of its press step.
         folded_into: step.folded_into,
         scan_fold: step.scan_fold.clone(),

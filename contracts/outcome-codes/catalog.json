@@ -682,6 +682,10 @@
       "type": "vocab:optional_after_problem",
       "description": "Why an optional step a stopped Lab recording inserts after the effect of one of its steps, a pop-up after which the path goes on (#463 R4), cannot be inserted or given up."
     },
+    "insert_before_problem": {
+      "type": "vocab:insert_before_problem",
+      "description": "Why a press step a stopped Lab recording inserts on the page of one of its steps, before that step's effect (#506 T2), cannot be inserted."
+    },
     "unknown_reason": {
       "type": "vocab:unknown_reason",
       "description": "Why an input a selection document reads could not be read as a known value."
@@ -5504,6 +5508,36 @@
         },
         "not_inserted": {
           "description": "remove_inserted names no inserted step of the recording that is not given up yet."
+        }
+      }
+    },
+    "insert_before_problem": {
+      "description": "Why a press step a stopped Lab recording inserts on the page of one of its steps, before that step's effect (#506 T2), cannot be inserted.",
+      "source": {
+        "file": "crates/lab/src/codes.rs",
+        "enum": "InsertBeforeProblem"
+      },
+      "tokens": {
+        "recording_active": {
+          "description": "The recording is active: a press step is inserted after record stop, which generated the package of the recorded path first."
+        },
+        "with_other_change": {
+          "description": "The request names another change beside insert_before."
+        },
+        "step_unknown": {
+          "description": "insert_before.step names no step recorded on the path (none, a dropped or converted one, or a step a stopped recording inserted); at record stop, the step a press step was inserted before is no longer the next step on the path."
+        },
+        "step_first": {
+          "description": "insert_before.step names the first step on the path: no step enters its page before it, so the presses could add to a number an earlier run left on the screen."
+        },
+        "step_application": {
+          "description": "insert_before.step names a step whose effect is an application operation."
+        },
+        "no_marks": {
+          "description": "The press step adds and reuses no mark, so nothing would guard its press."
+        },
+        "no_effect": {
+          "description": "The press step declares no click, so it would press nothing."
         }
       }
     },

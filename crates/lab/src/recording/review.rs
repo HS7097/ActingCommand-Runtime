@@ -49,7 +49,7 @@ use super::generate::effective_steps;
 use super::model::FoldDirection;
 use super::model::{
     AfterCaptureRecord, ClickGesture, LabRecording, RecordPoint, RecordRect, RecordedFrame,
-    RecordedMark, RecordingStep, StepChoice, StepClick,
+    RecordedMark, RecordingStep, StepChoice, StepClick, StepPresses,
 };
 use super::preview::{
     Colour, Glyph, MARK_COLOUR, Overlay, PRESS_BOX_COLOUR, PreviewRuler, RECOGNIZE_BOX_COLOUR,
@@ -242,6 +242,10 @@ pub struct RecordReviewPress {
     /// absent on every other step and on a key that replaced none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub replaced: Option<Box<RecordReviewPress>>,
+    /// #506 T2: on a press step a stopped recording inserted before a step, how often it presses
+    /// (a whole number, or `{"maximum": true}`); absent on every other step.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub presses: Option<StepPresses>,
     pub source: String,
     pub outcome: String,
 }
@@ -541,7 +545,11 @@ fn after_record(step: &RecordingStep) -> Option<(&str, Option<&AfterCaptureRecor
 /// replaced beside it.
 fn press_of(step: &RecordingStep) -> Option<RecordReviewPress> {
     if let Some(click) = &step.click {
-        return Some(click_press(click));
+        // #506 T2: a press step's click with how often it presses.
+        return Some(RecordReviewPress {
+            presses: step.presses,
+            ..click_press(click)
+        });
     }
     if let Some(key) = &step.key {
         return Some(RecordReviewPress {
@@ -556,6 +564,7 @@ fn press_of(step: &RecordingStep) -> Option<RecordReviewPress> {
                 .replaced
                 .as_ref()
                 .map(|click| Box::new(click_press(click))),
+            presses: None,
             source: DECLARED.to_owned(),
             outcome: DECLARED.to_owned(),
         });
@@ -571,6 +580,7 @@ fn press_of(step: &RecordingStep) -> Option<RecordReviewPress> {
             application: Some(application.action.clone()),
             key: None,
             replaced: None,
+            presses: None,
             source: application.source.clone(),
             outcome: application_outcome(step),
         })
@@ -588,6 +598,7 @@ fn click_press(click: &StepClick) -> RecordReviewPress {
         application: None,
         key: None,
         replaced: None,
+        presses: None,
         source: click.source.clone(),
         outcome: click_outcome(click).to_owned(),
     }

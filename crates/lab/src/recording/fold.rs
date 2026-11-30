@@ -271,6 +271,20 @@ fn planned_fold(
                 json!({"first": first, "at": step.index, "inserted_after": after}),
             ));
         }
+        // #506 T2: nor is a press step inserted before a step after the stop.
+        if let Some(before) = step.inserted_before {
+            return Err(scan_invalid(
+                press,
+                ScanProblem::InsertedInRange,
+                format!(
+                    "step {} is a press step inserted before step {before} after the stop, no step \
+                     recorded on the path; fold the swipes recorded before a recorded press; \
+                     nothing was written",
+                    step.index
+                ),
+                json!({"first": first, "at": step.index, "inserted_before": before}),
+            ));
+        }
     }
     if !one_tap(pressed) {
         return Err(range(
@@ -317,6 +331,26 @@ fn planned_fold(
                 format!(
                     "step {} has the optional step {} inserted after it after the stop, which the \
                      fold would lose: a folded step is no step of the package for it to run after; \
+                     give it up first (remove_inserted {}), or fold another range; nothing was \
+                     written",
+                    step.index, inserted.index, inserted.index
+                ),
+                json!({"first": first, "at": step.index, "inserted": inserted.index}),
+            ));
+        }
+        // #506 T2: so would a press step inserted before a swipe of the range, which presses on
+        // that swipe's page.
+        if let Some(inserted) = recording
+            .steps
+            .iter()
+            .find(|other| other.kept_on_path() && other.inserted_before == Some(step.index))
+        {
+            return Err(scan_invalid(
+                press,
+                ScanProblem::WouldLoseInserted,
+                format!(
+                    "step {} has the press step {} inserted before it after the stop, which the \
+                     fold would lose: a folded step has no page of the package for it to press on; \
                      give it up first (remove_inserted {}), or fold another range; nothing was \
                      written",
                     step.index, inserted.index, inserted.index

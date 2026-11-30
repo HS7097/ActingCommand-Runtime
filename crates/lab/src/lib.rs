@@ -70,6 +70,10 @@ mod gate_463_r2;
 // frame; record stop keeps its earlier output, refuses an installed root and answers the adoption.
 #[cfg(test)]
 mod gate_463_r4;
+// #506 T2: a stopped recording takes a press step on the page of one of its steps, before that
+// step's effect, and record stop generates it as a press step that stays on that page.
+#[cfg(test)]
+mod gate_506_t2;
 // #463 S1-1: a press is recorded by the command that makes it (`tap`, `swipe`, `long-tap
 // --record`), with the screen before it and the screen after it.
 #[cfg(test)]
