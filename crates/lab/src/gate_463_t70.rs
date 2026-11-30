@@ -1063,12 +1063,13 @@ fn t70_status_review_ready_and_the_cases_answer_a_key_a_folded_select_and_a_pres
             );
         }
         if id == "step_02" {
-            // The start mark's noise of the list at offset 0, where the press screen at offset 48
-            // shows the list's gray.
+            // #482 CROP: the select step's case holds its page's own region, the list's green
+            // square, and nothing the select reads: its start mark's area is the canvas colour.
+            assert_eq!(scene_pixel(&scene, 0, 0), GREEN, "the list's page square");
             assert_eq!(
                 scene_pixel(&scene, 64, 21),
-                noise(104, 101),
-                "the list's first screen"
+                [0, 0, 0],
+                "the select's start mark is on the scene"
             );
         }
         let verdict = run_regression_case(&package, &case_json, &scene, &bench.ocr);
