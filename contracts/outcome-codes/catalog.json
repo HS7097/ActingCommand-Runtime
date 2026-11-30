@@ -5582,8 +5582,8 @@
         "loop_optional": {
           "description": "first, last or the step after last is optional."
         },
-        "loop_select_on_empty": {
-          "description": "first is a select step that declares on_empty, whose empty decision would end the run in place of the loop."
+        "loop_scan_end_absent": {
+          "description": "#482 L1: first is a select step that scrolls straight to the wanted item and declares no end mark: its scan never reads the list to its end, so it cannot decide the empty decision that ends the loop (the kernel's loop scan_end=absent)."
         },
         "loop_first_retry": {
           "description": "first's click declares a retry."

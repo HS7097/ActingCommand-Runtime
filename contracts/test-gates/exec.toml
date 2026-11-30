@@ -4793,3 +4793,14 @@ tests = [
     "actingcommand-actinglab::bin:actinglab::commands::session_record::lab2_tests::t3_the_loop_flags_declare_the_request_forms_loop",
 ]
 incident = ["#506 T3"]
+
+# Workflow #482 L1 (0.12.110; contracts/lab-recording.md, "Declaring a loop after stop"; contracts/linear-steps.md, "A bounded loop"): a select step of a stopped Lab recording opens each round of the loop it declares, without --continue; record stop generates its select without on_empty and without its scheduling_outcome mapping (on_empty_key null in lab.selects and the provenance), which the kernel's admission takes; a select that does not open the loop is generated as the package without a loop generated it; a select that scrolls straight to the wanted item without an end mark is refused record_loop_invalid loop_scan_end_absent, with or without continue, nothing written; giving the loop up gives back the package generated before.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab::lib::gate_482_l1::l1_a_select_step_opens_each_round_without_continue_and_the_kernel_admits_the_package",
+    "actingcommand-lab::lib::gate_482_l1::l1_a_select_that_does_not_open_the_loop_is_generated_as_without_a_loop",
+    "actingcommand-lab::lib::gate_482_l1::l1_a_scan_straight_to_the_wanted_item_without_an_end_cannot_open_a_loop",
+    "actingcommand-lab::lib::gate_482_l1::l1_giving_up_the_loop_gives_back_the_package_generated_before",
+]
+incident = ["#482 L1"]

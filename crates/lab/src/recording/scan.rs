@@ -137,6 +137,10 @@ pub enum ScanAbsentEnd {
     /// The scan declares no end: the list stops moving before the early stop holds and the run
     /// fails with the kernel's code.
     Fails,
+    /// #482 L1: the select opens each round of the recording's loop: the scan reads the list to
+    /// its declared end, decides empty, and the loop ends; the run goes on with the step after the
+    /// loop's last.
+    EndsLoop,
 }
 
 /// #463 S2-9b: what `record review` says of a scrolling select: its kind (`kind`, the request's
@@ -406,8 +410,13 @@ pub(crate) fn first_screen(step: &PlanStep) -> Option<&RecordedFrame> {
 }
 
 /// #463 S2-9a: `record review`'s sheet of `step`'s scrolling select, of the recording of the task
-/// `task_id`; `None` for any other step. #463 S2-9b: with `when_absent`.
-pub(crate) fn review_sheet(step: &RecordingStep, task_id: &str) -> Option<RecordReviewScan> {
+/// `task_id`; `None` for any other step. #463 S2-9b: with `when_absent`; #482 L1: of a step that
+/// opens each round of the recording's loop (`opens_loop`), the loop's end.
+pub(crate) fn review_sheet(
+    step: &RecordingStep,
+    task_id: &str,
+    opens_loop: bool,
+) -> Option<RecordReviewScan> {
     let select = step.select.as_ref()?;
     let state = select.scan.as_ref()?;
     let (rows, scan) = rows_and_scan(&select.declaration).ok()?;
@@ -417,17 +426,32 @@ pub(crate) fn review_sheet(step: &RecordingStep, task_id: &str) -> Option<Record
         screens: state.screens.clone(),
         numbers: state.numbers.clone(),
         outcome: state.outcome.clone(),
-        when_absent: when_absent(task_id, &select.declaration, scan),
+        when_absent: when_absent(task_id, &select.declaration, scan, opens_loop),
     })
 }
 
 /// #463 S2-9b: what a run of the scrolling select `spec` (its scan `scan`) does when the wanted item
-/// is in no row: with an end mark it ends normally with the `on_empty` key; straight to the wanted
-/// item without one it fails `selection_scan_early_stop_unreached`; `None` for the kind `end`
-/// without an end mark, which generates no package.
-fn when_absent(task_id: &str, spec: &SelectSpec, scan: &SelectScanSpec) -> Option<ScanWhenAbsent> {
+/// is in no row: with an end mark it ends normally with the `on_empty` key (#482 L1: where it opens
+/// each round of the loop, `opens_loop`, the loop ends); straight to the wanted item without one it
+/// fails `selection_scan_early_stop_unreached`; `None` for the kind `end` without an end mark,
+/// which generates no package.
+fn when_absent(
+    task_id: &str,
+    spec: &SelectSpec,
+    scan: &SelectScanSpec,
+    opens_loop: bool,
+) -> Option<ScanWhenAbsent> {
     let kind = scan.stop?;
     let end_declared = scan.end.is_some();
+    if end_declared && opens_loop {
+        return Some(ScanWhenAbsent {
+            kind,
+            end_declared,
+            run: ScanAbsentEnd::EndsLoop,
+            outcome_key: None,
+            fails_with: None,
+        });
+    }
     if end_declared {
         return Some(ScanWhenAbsent {
             kind,
@@ -2645,7 +2669,9 @@ fn first_decision_failed(message: String, mut details: Value) -> LabError {
 /// [`decided_coverage`]) and read every position; a decision that selects is
 /// `{status: "would_select", operation_label, name, position, frames}` (its return, confirmation
 /// and tap follow on frames no recording holds), an empty one the run's normal end,
-/// `{status: "would_end_empty", operation_label, outcome_key, frames}`; anything else is
+/// `{status: "would_end_empty", operation_label, outcome_key, frames}` (#482 L1: on the select that
+/// opens each round of the loop, the loop's end, `{status: "would_end_loop", operation_label,
+/// frames}`); anything else is
 /// `record_artifact_admission_failed`, met by `failures` (step 1, its forward screens).
 pub(crate) fn scan_first_decision(
     prepared: &PreparedContainedTask,
@@ -2702,6 +2728,12 @@ pub(crate) fn scan_first_decision(
             "operation_label": operation,
             "name": name,
             "position": position,
+            "frames": ids
+        }),
+        // #482 L1: on the select that opens each round of the loop, the loop's end.
+        ScanDecision::Empty if plan.opens_loop(first) => json!({
+            "status": "would_end_loop",
+            "operation_label": operation,
             "frames": ids
         }),
         ScanDecision::Empty => json!({
