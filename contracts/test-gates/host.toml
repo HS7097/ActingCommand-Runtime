@@ -5339,3 +5339,19 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_503_mem3::mem3_13_a_start_the_gate_held_that_goes_on_because_the_hand_off_is_refused_is_told",
 ]
 incident = ["#503 MEM-3"]
+
+# #503 OPEN-CAUSE (0.12.110; contracts/outcome-codes, paired_backend_open_failed and the vocabulary capture_open_cause): a paired open that fails before the session writes its own report names the step that failed and how long it took, each failure through a self-check into the host's ledger record (paired_backend_open_failed with capture_open_cause, elapsed_ms, application_id and instance_index), nothing sleeping. The port check through the registry's own open, the instance rebound off its index's base port: its info read failing, or MuMu reporting another port, is port_check_failed with the time the registry measured, nothing opened and no application index read. The device layer's open as the registry's fake opener, its failure as the device layer gives it, named by the device layer's step with a 29 300 ms step time: the version read's run at its bound manager_version_timeout, a version refused manager_version_failed, a wait at the vendor stdio redirect past its bound vendor_stdio_busy, the worker unanswered within its timeout probe_timeout, the resolution probe's failure probe_failed, a connection that named itself keeps connection_failed and gets the step's time; a failure no step names stays other without elapsed_ms. On Windows, the real redirect gate held by another caller refuses a start past its bound with the wait that expired, which the paired open's probe step names vendor_stdio_busy. Adapted, CaptureOpenFailure gaining a member (elapsed None): gate_411_a50, gate_hs5
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_503_open_cause::oc_a_port_check_that_does_not_pass_names_port_check_failed_with_its_time",
+    "actingcommand-runtime-host::lib::tests::gate_503_open_cause::oc_a_version_read_past_its_bound_names_manager_version_timeout",
+    "actingcommand-runtime-host::lib::tests::gate_503_open_cause::oc_a_version_read_that_fails_names_manager_version_failed",
+    "actingcommand-runtime-host::lib::tests::gate_503_open_cause::oc_a_wait_at_the_vendor_stdio_redirect_names_vendor_stdio_busy",
+    "actingcommand-runtime-host::lib::tests::gate_503_open_cause::oc_a_probe_the_worker_did_not_answer_names_probe_timeout",
+    "actingcommand-runtime-host::lib::tests::gate_503_open_cause::oc_a_probe_that_fails_names_probe_failed",
+    "actingcommand-runtime-host::lib::tests::gate_503_open_cause::oc_a_connection_that_fails_keeps_connection_failed_with_the_steps_time",
+    "actingcommand-runtime-host::lib::tests::gate_503_open_cause::oc_a_failure_no_step_names_stays_other_without_a_time",
+    "actingcommand-device::lib::vendor_stdio::gate_503_oc::oc_a_wait_at_the_held_redirect_past_its_bound_names_vendor_stdio_busy",
+]
+incident = ["#503 OPEN-CAUSE"]
