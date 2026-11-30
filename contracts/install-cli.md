@@ -1551,7 +1551,11 @@ the rescue face:
     `navigation.json`), `handler`, `then_run` (the handlers and the `then.run` packages of
     `interrupts.json`), `prerequisite`. A package held or scheduled that has a role is `held` or
     `scheduled` with its `roles`; a package used only as a prerequisite keeps the state the
-    classification gives it (`unclassified`, say) with the role `prerequisite`.
+    classification gives it (`unclassified`, say) with the role `prerequisite`. Workflow #482 P
+    (since 0.12.110): the classification, called with the prerequisites the side's packs name, sets
+    such a package apart as `prerequisite`, which the plan's states do not split from
+    `unclassified`: it stands `unclassified`, as before, and readiness's own word `prerequisite` is
+    given by readiness's rule, not the plan's chains.
   - **The prerequisite chains** (since fix round 3). A pack's `control.json` may name, in
     `prerequisite_package_id`, the package the host runs as a layer of the pack's runs
     ([linear-steps.md](linear-steps.md), "Prerequisite packages"; the Lab's recorder writes it
