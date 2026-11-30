@@ -13,7 +13,10 @@
 //!   once with the scheduler's code, the instance is not fenced (no close was attempted, so
 //!   nothing is unconfirmed; Workflow #403 fences an unconfirmed close), the waiting entry gets
 //!   the instance and its lease end closes the session that must close, under its fenced close
-//!   (`read-session-resource-close.md`, "Device session lifetime"), and the host keeps answering;
+//!   (`read-session-resource-close.md`, "Device session lifetime"), and the host keeps answering.
+//!   Since Workflow #456's Runtime 0.12.110 an observe that holds no lease asks for no dedicated
+//!   close lease: it closes the session under the session close ahead, which the waiting entry
+//!   does not refuse, before that entry is granted, and T1 pins that instead;
 //! - T2 (host 172): a close on the same path refused for a reason of the instance's own key.
 //!   Before Workflow #456 the contract kept it fatal and T2 pinned that the host halted; since
 //!   #456 (register §1.364) the refusal of a close under a lapsed lease fences only the
@@ -138,16 +141,17 @@ fn closes(events: &[PersistedEvent], instance: InstanceId) -> Vec<ResourceQuiesc
         .collect()
 }
 
-/// T1 (host 171): a person's self-check claim arrives while a failing read-only observe holds the
-/// instance and waits in its queue, so the observe's close lease is refused
-/// `lease_transfer_not_safe`. The observe fails as a capture failure, not fatal; the Runtime is
-/// not fatal; the refusal is one `runtime.failed` record of the scheduler's code under the
-/// observe's request, naming the instance; nothing was closed and the instance is not fenced.
-/// The self-check is granted once the observe lets the instance go, and its lease end closes the
-/// session under its fenced close (one confirmed close). The host then answers the next observe,
-/// which opens the instance again.
+/// T1 (host 171), adapted by Workflow #456 (Runtime 0.12.110): a person's self-check claim arrives
+/// while a failing read-only observe holds the instance and waits in its queue. Before 0.12.110
+/// the observe's dedicated close lease was refused `lease_transfer_not_safe` and the self-check's
+/// lease end closed the session; now the observe, which holds no lease, closes the session under
+/// the session close ahead, which the waiting claim does not refuse. The observe fails as a capture
+/// failure, not fatal; the Runtime is not fatal; no refusal is recorded and the instance is not
+/// fenced; the session is closed once, under a fenced close (one confirmed close), before the
+/// self-check is granted, once the observe lets the instance go; the self-check's lease end closes
+/// nothing more. The host then answers the next observe, which opens the instance again.
 #[test]
-fn a52_t1_a_close_lease_the_queue_refuses_fails_only_the_observe_and_the_next_holder_closes() {
+fn a52_t1_a_failing_observe_closes_its_session_ahead_of_the_claim_that_waits() {
     let root = TempDir::new().expect("tempdir");
     let instance = instance_id();
     let state = Arc::new(FakeState::default());
@@ -187,28 +191,39 @@ fn a52_t1_a_close_lease_the_queue_refuses_fails_only_the_observe_and_the_next_ho
     let events = all_events(&host);
     let refusals = events
         .iter()
-        .filter_map(|event| match event.payload() {
-            EventPayload::Runtime(RuntimePayload::Failed(record))
-                if record.outcome().code().as_str()
-                    == SchedulerCode::LeaseTransferNotSafe.as_str() =>
-            {
-                Some((event, record))
+        .filter(|event| match event.payload() {
+            EventPayload::Runtime(RuntimePayload::Failed(record)) => {
+                let code = record.outcome().code().as_str();
+                code == SchedulerCode::LeaseTransferNotSafe.as_str()
+                    || code == RuntimeErrorCode::LeaseBusy.as_str()
             }
-            _ => None,
+            _ => false,
         })
-        .collect::<Vec<_>>();
-    let [(refusal, record)] = refusals.as_slice() else {
-        panic!("one recorded refusal, found {}", refusals.len());
-    };
-    assert_eq!(refusal.links().request_id(), Some(&request.request_id()));
+        .count();
+    assert_eq!(refusals, 0, "no close lease was refused");
+    assert_eq!(state.capture_close_count.load(Ordering::Acquire), 1);
     assert_eq!(
-        record
-            .lifecycle_failure()
-            .and_then(|failure| failure.instance_id()),
-        Some(instance)
+        state.unfenced_capture_close_count.load(Ordering::Acquire),
+        0
     );
-    assert_eq!(state.capture_close_count.load(Ordering::Acquire), 0);
-    assert!(closes(&events, instance).is_empty());
+    assert_eq!(
+        closes(&events, instance),
+        vec![ResourceQuiescence::Confirmed]
+    );
+    let close = phases(&events)
+        .into_iter()
+        .find_map(|(event, phase)| {
+            matches!(phase, RuntimeLifecyclePhase::ResourceQuiescence { instance_id, .. }
+                if instance_id == instance)
+            .then_some(event)
+        })
+        .expect("the session's close");
+    assert_eq!(
+        close.links().request_id(),
+        Some(&request.request_id()),
+        "the observe closed the session"
+    );
+    let closed_at = close.sequence();
     assert!(fence_records(&events).is_empty());
     assert!(status_fence(&host, ALIAS).is_none());
 
@@ -216,13 +231,21 @@ fn a52_t1_a_close_lease_the_queue_refuses_fails_only_the_observe_and_the_next_ho
         .wait_for_grant(WAIT)
         .expect("grant slot")
         .expect("the waiting self-check is granted after the observe");
+    let granted_at = all_events(&host)
+        .iter()
+        .find(|event| {
+            event.event_type() == EventType::LeaseGranted
+                && event.links().lease_id() == Some(&token.lease_id())
+        })
+        .map(PersistedEvent::sequence)
+        .expect("the self-check's lease.granted");
+    assert!(
+        closed_at < granted_at,
+        "the session is closed before the waiting self-check is granted"
+    );
     host.release_host_claim_for_test(&claim, &token)
         .expect("the self-check's lease end");
     assert_eq!(state.capture_close_count.load(Ordering::Acquire), 1);
-    assert_eq!(
-        state.unfenced_capture_close_count.load(Ordering::Acquire),
-        0
-    );
     assert_eq!(
         closes(&all_events(&host), instance),
         vec![ResourceQuiescence::Confirmed]
