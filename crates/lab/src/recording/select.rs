@@ -122,12 +122,25 @@ pub(crate) fn on_empty_key(task_id: &str, select: &SelectSpec) -> String {
         .unwrap_or_else(|| format!("{task_id}_not_found"))
 }
 
+/// #482 L1 (`contracts/linear-steps.md`, "A bounded loop"): whether an empty decision of `select`
+/// ends the whole run normally, the select declaring `on_empty`: every select that can end a run
+/// so (`scan::ends_empty`) but the one that opens each round of a loop (`opens_loop`), whose empty
+/// decision ends the loop and hands the run to the step after the loop's last.
+pub(crate) fn ends_run_empty(select: &SelectSpec, opens_loop: bool) -> bool {
+    !opens_loop && super::scan::ends_empty(select)
+}
+
 /// #463 S2-9b: the `on_empty` key of a select that ends a run normally when the wanted name is in
 /// no slot or row ([`on_empty_key`]); `None` for a scrolling select straight to the wanted item
-/// without an end mark, which declares no `on_empty` (`scan::ends_empty`), so that none of the
+/// without an end mark, which declares no `on_empty` (`scan::ends_empty`), and (#482 L1) for the
+/// select that opens each round of a loop (`opens_loop`, [`ends_run_empty`]), so that none of the
 /// key's rules applies to it.
-pub(crate) fn empty_end_key(task_id: &str, select: &SelectSpec) -> Option<String> {
-    super::scan::ends_empty(select).then(|| on_empty_key(task_id, select))
+pub(crate) fn empty_end_key(
+    task_id: &str,
+    select: &SelectSpec,
+    opens_loop: bool,
+) -> Option<String> {
+    ends_run_empty(select, opens_loop).then(|| on_empty_key(task_id, select))
 }
 
 /// `^[a-z][a-z0-9_]{0,63}$`: the parameter grammar of a name's id and of the wanted value's name.
@@ -780,8 +793,10 @@ pub(crate) fn check_step_select(
             ),
         );
     }
-    // #463 S2-9b: a select that declares no `on_empty` has no key to keep these rules.
-    let key = empty_end_key(&recording.task_id, spec);
+    // #463 S2-9b: a select that declares no `on_empty` has no key to keep these rules; #482 L1:
+    // nor does the one that opens each round of the recording's loop.
+    let opening = super::looped::loop_page_taken(recording).map(|(_, first)| first);
+    let key = empty_end_key(&recording.task_id, spec, opening == Some(index));
     if let Some(key) = &key
         && *key == done_key(&recording.task_id)
     {
@@ -799,7 +814,13 @@ pub(crate) fn check_step_select(
             continue;
         };
         if let Some(key) = &key
-            && empty_end_key(&recording.task_id, &other_select.declaration).as_ref() == Some(key)
+            && empty_end_key(
+                &recording.task_id,
+                &other_select.declaration,
+                opening == Some(other.index),
+            )
+            .as_ref()
+                == Some(key)
         {
             return refuse(
                 SelectProblem::OnEmptyKeyTaken,
