@@ -162,6 +162,8 @@ fn b15p_provides_with_parameters_is_admitted_and_read_without_preparing() {
             outcome_keys: vec!["blocked_k".to_owned()],
             // Workflow #506 S4: the package presses no dialog's maximum.
             maximum_press: None,
+            // Workflow #482 P: it names no prerequisite package.
+            prerequisite_package_id: None,
         }
     );
     let (reversible, irreversible) = (&read.provides[0], &read.provides[1]);

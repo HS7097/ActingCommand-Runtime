@@ -127,7 +127,9 @@ pub struct StandardPackGameFiles<'a> {
     /// ([`StandardPackComposition::warnings`]); nothing else of the composition depends on it.
     /// Workflow #500 SV-2 (register §1.511): but what each package declares of variables, as its
     /// reader read them ([`IrreversiblePackages::package_variables`]), which the composer holds a
-    /// rule's `variables` to.
+    /// rule's `variables` to. Workflow #482 P: and the packages a package of the root names as its
+    /// prerequisite ([`IrreversiblePackages::prerequisite_packages`]), which the classification
+    /// reads.
     pub irreversible: &'a IrreversiblePackages,
     /// Workflow #477 CV-2 (register §1.508): the root's `pack-catalog.json`'s bytes, `None` when
     /// the root holds none. Read only for a `schedule.json` that names `catalog_business` in
@@ -176,6 +178,11 @@ pub struct ComposedGame {
     pub maintenance: Vec<String>,
     pub scheduled: Vec<String>,
     pub held: Vec<String>,
+    /// Workflow #482 P: the packages another package of the root names as its prerequisite and
+    /// nothing else classifies (`StandardPackClassification::prerequisite`); absent while there is
+    /// none, so a game without one is answered as before.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub prerequisite: Vec<String>,
     pub unclassified: Vec<String>,
 }
 
@@ -1276,6 +1283,7 @@ pub fn compose_standard_pack_rules(
                 maintenance: Vec::new(),
                 scheduled: Vec::new(),
                 held: Vec::new(),
+                prerequisite: Vec::new(),
                 unclassified: Vec::new(),
             });
             continue;
@@ -1373,6 +1381,7 @@ pub fn compose_standard_pack_rules(
             maintenance: listed(&game.classification.maintenance),
             scheduled: listed(&game.classification.scheduled),
             held: listed(&game.classification.held),
+            prerequisite: listed(&game.classification.prerequisite),
             unclassified: listed(&game.classification.unclassified),
         });
     }
@@ -1982,8 +1991,14 @@ fn read_game(
         },
     )?;
     let maintenance = standard_pack_maintenance_packages(files.maintenance, files.root);
-    let classification =
-        classify_standard_pack_packages(&files.root.registry, &maintenance, &schedule);
+    // Workflow #482 P: with the packages a package of the root names as its prerequisite, as the
+    // caller's reader read every package of the root.
+    let classification = classify_standard_pack_packages(
+        &files.root.registry,
+        &maintenance,
+        files.irreversible.prerequisite_packages(),
+        &schedule,
+    );
     // SS-2d (register §1.235; design §7.3 check 1): the realization mark belongs on a judged rule
     // only; a rule whose package is maintenance-role is refused as SS-2c refuses a bad
     // declaration (the reader already refuses it beside `"maintenance": true`).
