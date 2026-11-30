@@ -1394,12 +1394,10 @@ select's layout of rows found by their anchor, whose shared read covers its read
   forward screens, read through it; a screen captured while the list still moved, its names
   smeared, reads them poorly and is refused there as any unread row is (`select_name_unread`, one
   refusal per row the band holds whole, the select counted once in the message).
-- **The regression cases** ("Regression cases written with the package") paste into their scenes the
-  regions the package's targets read: the slots' name boxes (a scrolling select's case, the name
-  region on its first screen), not the whole of `R` (or `L`). A shared read uses pixels of its region
-  outside the name boxes too (the detector's context, its padding), and a case's scene is black
-  there, so a scene does not reproduce the read the recording made, even where every name lies
-  inside its box. That does not matter today only because the case runner evaluates no candidate
+- **The regression cases** ("Regression cases written with the package") paste into a case's scene
+  only the regions its own page's targets read (#482 CROP): the slots' name boxes, which a
+  recorded page does not require, are on no case's scene, nor is the rest of `R` (or `L`). So no
+  scene reproduces the read the recording made. That does not matter today because the case runner evaluates no candidate
   layout, so no case reads through the shared read.
 - **The lines of a name box** (Workflow #463 SEL-GRID G2, since 0.12.76, register §1.491): a read
   that declares `blocks` and `line_merge` may declare `lines` too, `{"max": m, "line_height": h}`,
@@ -5734,9 +5732,9 @@ the package it came with.
   recording started without `--record-id`) holds the time the recording began and a process
   number; `source` never holds a path of the machine, an instance, an account or a device.
 - **The scene** is a canvas of the recording's size filled black (`[0, 0, 0]`, as the
-  repositories' cases are), on which are pasted, where they are in the frame, the regions every
-  recognition target of the whole package reads, each as the admitted package declares it (read
-  from the package's recognition targets, not from an evaluation):
+  repositories' cases are), on which are pasted, where they are in the frame, the regions the
+  recognition targets of the case's own page read (#482 CROP, below), each as the admitted package
+  declares it (read from the package's recognition targets, not from an evaluation):
 
   | target | the region pasted |
   |---|---|
@@ -5746,16 +5744,28 @@ the package it came with.
   | NN target | its `region` |
   | check (`all_of`, `any_of`), value test, click-only target | none of its own: a check's members and a value test's sides are targets of the package themselves, and a click-only target reads nothing |
 
-  Not only the case's page's targets: a page told apart from the case's page by a target it forbids
-  sees that target's region as on the frame. `scene_construction.rects` lists each pasted rectangle
-  once, its `content` the targets that read it; `scene_sha256` is the SHA-256 of the PNG's bytes.
-  The scene holds exactly the regions the package's recognition targets read and nothing outside
-  them, so the runner's scene rule holds without its warning. Fix round 3: where a target reads the
-  whole frame (its region, or a template's search area, is the whole frame, which `record mark`
-  accepts), that rectangle is the whole frame and so is the scene, of every case; the answer names
+  #482 CROP (0.12.110; the coordinator's ruling: a scene that held the regions of every target of
+  the whole package carried into one page's case what other pages read, an account's quantities
+  and the cards of a team among them): the targets of the case's own page are every target its
+  page requires, holds in an `any_of` group or forbids, as the package's page set declares the
+  page, and every target the case expects (its page's required and forbidden marks), with a
+  check's members and a value test's sides among them, transitively; no target of another page,
+  and no target of a select's slots that the page does not require. A page told apart from the
+  case's page only by a target outside those regions (a mark it forbids that the case's page does
+  not read, for one) passes beside it on the scene: that is the ambiguity rule below
+  (`record_case_page_ambiguous`), and no other word; and a page that the frame shows beside the
+  case's page only where the case's page reads nothing does not pass on the scene, so a case proves
+  its page on its scene, not that no other page holds on the whole frame. A case's scene is made of
+  its frame and its own page's targets alone, so the same recording generated again gives the same
+  cases, byte for byte. `scene_construction.rects` lists each pasted rectangle once, its `content`
+  the targets of the case's page that read it; `scene_sha256` is the SHA-256 of the PNG's bytes.
+  The scene holds exactly the regions its page's targets read and nothing outside them, so the
+  runner's scene rule holds without its warning. Fix round 3: where a target of the case's page
+  reads the whole frame (its region, or a template's search area, is the whole frame, which `record
+  mark` accepts), that rectangle is the whole frame and so is that case's scene; the answer names
   each such case with the warning `record_case_whole_frame` (`{code, case, page, targets,
-  message}`, `targets` the targets that read the whole frame; exit 0), so that the agent who chose
-  that region sees it. The tool proposes nothing and refuses nothing for it. A target whose region
+  message}`, `targets` the targets of its page that read the whole frame; exit 0), so that the
+  agent who chose that region sees it. The tool proposes nothing and refuses nothing for it. A target whose region
   is no fixed rectangle inside the frame (relative to a template, or the keyword `full_frame`; no
   recording generates one) cannot be pasted where it is read, and the check stops there with an
   error.
@@ -5842,8 +5852,9 @@ the package it came with.
   reading and read inside it: facts beside the cases, never a value and never a pixel, and no
   warning, since withholding is what a public recording does. `withheld` and `readings_left_out`
   are present only when they hold something: a public recording that reads no value answers as
-  before but for `destination`, and its scenes are byte for byte as before; a local recording's
-  scenes are built as before, byte for byte, and its answer has neither.
+  before but for `destination`, and its scenes are byte for byte a local recording's; a local
+  recording's scenes withhold nothing (each still holds only its own page's regions, #482 CROP),
+  and its answer has neither.
 - **The run before the write.** Each case is run by `run_regression_case_on_bundle` on the final
   package, admitted in memory from the very files `record stop` writes: no file is read for it and
   nothing is evaluated a second way. Its verdict decides: `failed`, the case is not written and is

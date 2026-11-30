@@ -143,7 +143,9 @@ it reads at an offset:
   reach (a fixed rectangle), the bound a reading with no fixed rectangle is confined to, and a
   layout's shared read that is a reading as a whole; a reading nothing confines, or confined only
   to the whole frame, gives no scene and the recording cannot be public
-  ([lab-recording.md](lab-recording.md), "Regression cases written with the package").
+  ([lab-recording.md](lab-recording.md), "Regression cases written with the package"). #482 CROP
+  (0.12.110): of the regions the list gives a scene to paste, a case's scene pastes only those its
+  own page's targets read; the withheld rectangles are filled as above.
 
 ### A reading
 
