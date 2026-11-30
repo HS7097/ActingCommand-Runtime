@@ -666,6 +666,10 @@ pub(super) fn prepare_list_readings(
         if read.scan.declares_early_stop() {
             return Err(refuse(&member("scan/early_stop")));
         }
+        // Workflow #500 SEEK: a list reading reads every page; only a select step seeks one.
+        if read.scan.declares_seek() {
+            return Err(refuse(&member("scan/advance/page_order/seek")));
+        }
         // Workflow #463 K-c: a select's scan may leave out `end` beside `early_stop`; a list
         // reading reads to its end, so its scan declares one (the declaration gate refuses it
         // first, `MissingField` at `read_list/scan/end`).
