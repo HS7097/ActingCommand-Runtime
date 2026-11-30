@@ -543,6 +543,18 @@ A package that is none of these is **unclassified**: it is not scheduled, and ea
 `standard_pack_package_unclassified` warning (keys `game`, `package_id`). The rest of the game
 still runs.
 
+**Prerequisite** (Workflow #482 P, since 0.12.110). A package that is none of the three, and that
+another package of the registry (scheduled, held or neither) names in its `control.json`
+`prerequisite_package_id`, is classified `prerequisite` instead: other packages' runs run it
+first, it is not scheduled, and it is no warning, so it needs no `held` entry. A package a rule
+names, a hold lists or a root file gives a role keeps that class; a package that names only itself
+is not counted. The composer's callers read the member with the package declarations they already
+read (the Runtime's metadata reader); the composed catalog and its rules digest do not change, and
+each game's answer (`games[]` of `standard-pack compose`, check-config's `standard_pack_schedule`)
+lists such packages in `prerequisite`, a member absent while there is none. The readiness gives
+such a pack S2 and S3 by `prerequisite_role` and the role `prerequisite` (it answers
+`not_scheduled`), and `standard-pack status` shows it `supporting`.
+
 **Judged rules** (SS-2b, since 0.12.32; Alice's rulings 104 point 3 and 116; register §1.225).
 The composer marks every composed rule whose package is not maintenance-role (item 1)
 `benefit_judged: true`: a business rule, ranked in the business tier and judged by its net
@@ -1618,7 +1630,7 @@ elsewhere, and answered `holds` (with its `basis` where more than one way exists
 | Id | `readiness_item` | Judged by | Fails with `readiness_problem` |
 |---|---|---|---|
 | S1 | `admitted` | the Runtime's loader, the admission `standard-pack check` runs for every pack | `admission_refused`, caused by `package_invalid` with the loader's refusal |
-| S2 | `classified` | the composer's classification ("Classification"), after it accepted the file | `schedule_missing` (no `schedule.json` and no root file gives a role), `unclassified` (caused by `standard_pack_package_unclassified`), `held` |
+| S2 | `classified` | the composer's classification ("Classification"), after it accepted the file; Workflow #482 P: a pack classified `prerequisite` holds by `prerequisite_role`, and so does its S3 | `schedule_missing` (no `schedule.json` and no root file gives a role), `unclassified` (caused by `standard_pack_package_unclassified`), `held` |
 | S3 | `valued` | the composer's coverage of each rule of the pack ("Judged rules"): complete or a follower holds, the maintenance tier is exempt; a follower is not ahead of its head (below) | `value_pending` (`task_id`), `value_undeclared` (`task_id`, `pool_id`; caused by `standard_pack_benefit_undeclared`), `head_waiting` (`task_id` the follower, `blocking_package_id` the head's pack) |
 | S4 | `composed` | the composer with one instance per server, as the tools compose ("Tools"), and `standard-pack check`'s refusals of `schedule.json` (a store update rule without a cooldown, a probe on a key no reading mark of its package writes) | `composition_refused`, caused by `standard_pack_root_invalid` at the file's pointer |
 | S5 | `entry_reachable` | fix round 1: first the pack's prerequisite chain through the kernel's own predicate (`PrerequisiteChain`: `next` with the server's return-home package, `begin`, `admit`, `finish`), as the Runtime admits it before a run: its declared prerequisite packages, or, for a pack whose entry the navigation does not take and that may fall back, its server's return-home package, each layer the package the loader admitted here; then the admitted package's entry as the Runtime's gate resolves it ([linear-steps.md](linear-steps.md), "Return-home fallback"): an application entry or no page entry to check, else a declared prerequisite package of the root, else navigation data whose page list lists the entry, else the return-home package of its server (not the pack itself); fix round 2: a page-graph pack run as the run's own package keeps its home entry, which takes that package through no chain (R23), so it holds only when the Runtime's entry would run the package: the package the loader admitted, the kernel's `require_configured_package_id`, then its `prerequisite_incompatibility_with` for a configured return-home package (the host's `configured_return_home_incompatibility`) | `prerequisite_unregistered` (caused by the kernel's `contained_task_prerequisite_unbound`), `prerequisite_refused` (a layer of another game, server or resolution or one that cannot be a layer, a cycle, more than three declared layers, the step limit, or a layer the loader refuses; the kernel's code or the layer's `package_invalid` the cause), each with `blocking_package_id` the layer; `return_home_refused` (the home entry's return-home package of another game, server or resolution, one that cannot be a layer, one that declares a prerequisite package of its own, or one the loader refuses; the kernel's code or the package's `package_invalid` the cause, `blocking_package_id` the package); `entry_unreachable` (`server`, `page_ids`) |
@@ -1662,7 +1674,8 @@ pack answers one of four words:
 - `not_scheduled`: the pack plays a supporting part a root file gives it (its `roles`, vocabulary
   `readiness_role`: `startup`, `return_home`, `recognition` of a `bundle.json` `maintenance[]`
   entry, `features` of `pages.json`, `edge` and `chain` of `navigation.json`, `handler` and
-  `then_run` of `interrupts.json`) and no rule dispatches it (maintenance-role and not scheduled,
+  `then_run` of `interrupts.json`; Workflow #482 P: `prerequisite`, another pack's `control.json`)
+  and no rule dispatches it (maintenance-role and not scheduled, or classified `prerequisite`,
   "Classification"): other packs' runs use it. A failing item makes it `waiting` first.
 
 `dispatchable` does not include a positive net benefit: a judged rule's candidates are not

@@ -46,6 +46,7 @@ use super::archive::{PERFORMED, display, outcome_of, step_kind, stored_frame_pat
 use super::around::{FRAME_FILE_MISSING, RecordFramesWarning, Stored, located, sequence_of};
 use super::boxes::box_mark_id;
 use super::generate::effective_steps;
+use super::looped::loop_page_taken;
 use super::model::FoldDirection;
 use super::model::{
     AfterCaptureRecord, ClickGesture, LabRecording, RecordPoint, RecordRect, RecordedFrame,
@@ -284,6 +285,8 @@ pub(crate) fn review_outcome(
         None => effective.iter().copied().enumerate().collect(),
     };
     let sequence = sequence_of(recording);
+    // #482 L1: the step that opens each round of the recording's loop, a loop that holds.
+    let opening = loop_page_taken(recording).map(|(_, first)| first);
     let mut planned = Vec::new();
     let mut missing = Vec::new();
     let mut steps = Vec::with_capacity(listed.len());
@@ -377,7 +380,7 @@ pub(crate) fn review_outcome(
             marks: step.marks.clone(),
             choice: step.choice.clone(),
             folded,
-            scan: super::scan::review_sheet(step, &recording.task_id),
+            scan: super::scan::review_sheet(step, &recording.task_id, opening == Some(step.index)),
             missing: ready
                 .missing
                 .iter()

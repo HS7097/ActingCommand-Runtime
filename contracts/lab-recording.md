@@ -4389,11 +4389,22 @@ step's live frames (`record_mark_rejected`, reason `loop_page_mismatch`, otherwi
 kernel's loop rules the recording decides are refused by their words, `record_loop_invalid` (exit 3,
 `details{step, loop_problem, outcome}`), nothing written: `recording_active`, `with_other_change`,
 `not_declared`, `loop_bounds`, `loop_page`, `loop_last`, `loop_rounds`, `loop_condition`,
-`loop_member`, `loop_optional`, `loop_select_on_empty` (every recorded select declares `on_empty`, so
-a select step cannot open a round in this build: give `--continue`), `loop_first_retry`,
+`loop_member`, `loop_optional`, `loop_scan_end_absent` (#482 L1, in place of `loop_select_on_empty`:
+a is a select step that scrolls straight to the wanted item without an end mark, which never reads
+its list to an end, the kernel's `loop scan_end=absent`), `loop_first_retry`,
 `loop_continue`. `record stop` judges them again; the kernel's other rules are its admission's
-(`record_artifact_admission_failed`). `reads` is not declared here: a recording has no reading marks,
-so a loop with `reads` is still written by hand into the generated package.
+(`record_artifact_admission_failed`).
+
+#482 L1 (since 0.12.110): a select step a (fixed slots, or a scan with its end mark) opens each
+round, with or without `--continue`: its decision is the round's condition, and an empty one ends
+the loop, the step after b deciding on that frame and the run going on to its usual end. `record
+stop` generates a's select without `on_empty` and without its `scheduling_outcome` mapping (its
+`on_empty_key` in `lab.selects[]` and the provenance is `null`, and no rule of the key holds for it);
+an empty first decision at step 1 is `{status: "would_end_loop", operation_label, frame|frames}`,
+and `record review`'s `when_absent.run` of such a scan `ends_loop`. A recording without a loop, or
+whose loop does not open at a select, generates the bytes it generated before. `reads` is not
+declared here: a recording has no reading marks, so a loop with `reads` is still written by hand
+into the generated package.
 
 ## Recording lock
 

@@ -11,7 +11,7 @@
 //! The kernel's loop admission rules that the recording decides are judged on it, by their words,
 //! when the loop is declared and again where `record stop` generates it ([`loop_holds`]): the
 //! bounds, the loop page, the step after `last`, the step bound, the condition, the members, the
-//! optional steps, a select `first`'s `on_empty`, `first`'s retry and the `continue` mark. The step
+//! optional steps, a select `first`'s scan end, `first`'s retry and the `continue` mark. The step
 //! after `last` (the first one after it that is no press step inserted before a step) takes the loop
 //! page, `first`'s (its name, the marks it requires and those it forbids), as a press step takes
 //! the page it presses on; its own marks are not generated, so a mark of it that anything else
@@ -226,10 +226,12 @@ pub(crate) fn loop_page_taken(recording: &LabRecording) -> Option<(u32, u32)> {
 /// takes the loop page have an effect of their own), `loop_rounds` (the operations and the body
 /// again for every round after the first, at most 1000), `loop_condition` (`continue`, or a select
 /// step as `first`), `loop_member` (no application step from `first` to `last`), `loop_optional`
-/// (`first`, `last` and the step after `last` are not optional), `loop_select_on_empty` (a select
-/// `first` declares no `on_empty`: every select a recording generates declares one but a scrolling
-/// one straight to the wanted item without an end, which the kernel refuses as a loop's `first`
-/// too), `loop_first_retry` (`first`'s click declares no retry) and `loop_continue` (`continue`
+/// (`first`, `last` and the step after `last` are not optional), `loop_scan_end_absent` (#482 L1:
+/// a select `first` reads its whole list, so that its empty decision, the loop's exit, can be made:
+/// not a scrolling select straight to the wanted item without an end mark, the kernel's `loop
+/// scan_end=absent`; every other select `first` is generated without `on_empty`, the kernel's
+/// `loop_select_on_empty` holding so, [`super::select::ends_run_empty`]), `loop_first_retry`
+/// (`first`'s click declares no retry) and `loop_continue` (`continue`
 /// names a mark the package declares: an own mark of an effective step other than the step that
 /// takes the loop page, a mark of a page transition or of an ending). The rest of the kernel's rules
 /// are its admission's at `record stop` (`record_artifact_admission_failed`).
@@ -370,18 +372,22 @@ pub(crate) fn loop_places(
             ),
         ));
     }
+    // #482 L1: a select that cannot end a run empty is the scrolling one straight to the wanted
+    // item without an end mark, which never reads its list to an end.
     if effective[first]
         .select
         .as_ref()
-        .is_some_and(|select| super::scan::ends_empty(&select.declaration))
+        .is_some_and(|select| !super::scan::ends_empty(&select.declaration))
     {
         return Err(refused(
-            LoopProblem::LoopSelectOnEmpty,
+            LoopProblem::LoopScanEndAbsent,
             step,
             format!(
-                "step {} is a select step that ends the run when the wanted name is in no slot \
-                 (on_empty): a loop's empty decision ends the loop, not the run; give --continue \
-                 and let a click step open each round; nothing was written",
+                "step {} is a select step that scrolls straight to the wanted item and declares \
+                 no end mark: its scan never reads the list to its end, so it cannot decide that \
+                 nothing is left to choose, the decision that ends a loop it opens; record the \
+                 list's end once and declare its end mark, or let another step open each round; \
+                 nothing was written",
                 declared.first
             ),
         ));
