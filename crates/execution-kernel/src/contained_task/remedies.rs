@@ -190,6 +190,10 @@ pub struct RemedyDeclarations {
     /// one. `standard-pack check` and the scheduler workbench warn of a rule of such a package
     /// that does not opt in to its dispatch's values, whose every scheduled run is refused.
     pub maximum_press: Option<String>,
+    /// Workflow #482 P (`contracts/standard-pack-schedule.md`, "Classification"): the package its
+    /// control declaration names in `prerequisite_package_id`, `None` when it names none. The
+    /// standard-pack composer's classification reads it ([`DeclaredCapabilities::prerequisite`]).
+    pub prerequisite_package_id: Option<String>,
 }
 
 impl RemedyDeclarations {
@@ -199,7 +203,8 @@ impl RemedyDeclarations {
     /// capability a remedy of its mappings lists, the default or not. The one reading the
     /// Runtime's workbench, check-config and the resource tools give the rule. Workflow #500 SV-2
     /// (register §1.511): with the variables it declares, which the standard-pack composer holds a
-    /// rule's values to.
+    /// rule's values to. Workflow #482 P: and the package it names as its prerequisite, which the
+    /// composer's classification reads.
     pub fn declared_capabilities(&self) -> DeclaredCapabilities {
         let mut provides = BTreeMap::new();
         for provided in &self.provides {
@@ -216,6 +221,7 @@ impl RemedyDeclarations {
                 .cloned()
                 .collect(),
             variables: Some(self.variables.clone()),
+            prerequisite: self.prerequisite_package_id.clone(),
         }
     }
 }
@@ -340,6 +346,7 @@ impl PreparedContainedTask {
             cap_fact_keys,
             outcome_keys,
             maximum_press,
+            prerequisite_package_id: control.prerequisite_package_id,
         })
     }
 

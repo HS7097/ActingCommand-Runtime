@@ -536,7 +536,8 @@ actingcommand_contract::outcome_vocabulary! {
         AdmissionRefused => "admission_refused",
         /// S2: the game root holds no `schedule.json` and no root file gives the pack a role.
         ScheduleMissing => "schedule_missing",
-        /// S2: no rule names the pack and no root file gives it a role.
+        /// S2: no rule names the pack, no root file gives it a role and (Workflow #482 P) no other
+        /// pack names it as its prerequisite.
         Unclassified => "unclassified",
         /// S2: `schedule.json` holds the pack (`held`).
         Held => "held",
@@ -647,7 +648,7 @@ actingcommand_contract::outcome_vocabulary! {
 actingcommand_contract::outcome_vocabulary! {
     /// Fix round 1: the supporting part a root file gives a pack (the vocabulary
     /// `readiness_role`, the member `roles`), the parts of
-    /// `standard_pack_maintenance_packages`.
+    /// `standard_pack_maintenance_packages`; Workflow #482 P: or another pack's `control.json`.
     pub enum ReadinessRole: "readiness_role" {
         /// A `bundle.json` `maintenance[]` entry's use `startup`.
         Startup => "startup",
@@ -665,6 +666,10 @@ actingcommand_contract::outcome_vocabulary! {
         Handler => "handler",
         /// A package an `interrupts.json` `then.run` names.
         ThenRun => "then_run",
+        /// Workflow #482 P: a package another pack of the root names in its `control.json`
+        /// `prerequisite_package_id`, which no rule names, no hold lists and no root file gives a
+        /// role: other packs' runs run it first.
+        Prerequisite => "prerequisite",
     }
 }
 // ---- Workflow #464 P3: end ----

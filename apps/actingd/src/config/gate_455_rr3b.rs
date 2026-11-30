@@ -153,6 +153,7 @@ fn rr3b_this_runtime_names_pool_goal_tiers_and_composes_a_file_that_requires_it(
             provides: BTreeMap::new(),
             remedies: BTreeSet::new(),
             variables: Some(Vec::new()),
+            prerequisite: None,
         }),
     )]));
     let schedule_bytes = schedule_file();

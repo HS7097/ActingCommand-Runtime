@@ -284,6 +284,10 @@ mod tests {
     // id reaches each instance's copy of the rule, in the time-validity projection.
     mod gate_503_rstc;
 
+    // #482 P (0.12.110): a package only another package names as its prerequisite is classified
+    // `prerequisite`, not unclassified; nothing composed moves.
+    mod gate_482_p;
+
     /// Workflow #455 G-R2s: the composer's required input for `root` when every package its
     /// registry lists reads and provides nothing, so nothing is warned unreadable: the gate tests'
     /// roots hold no package files.
@@ -300,6 +304,7 @@ mod tests {
                             provides: std::collections::BTreeMap::new(),
                             remedies: std::collections::BTreeSet::new(),
                             variables: Some(Vec::new()),
+                            prerequisite: None,
                         }),
                     )
                 })
