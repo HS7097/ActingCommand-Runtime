@@ -163,6 +163,7 @@ fn compose(
                         provides: BTreeMap::new(),
                         remedies: BTreeSet::new(),
                         variables: Some(declared.to_vec()),
+                        prerequisite: None,
                     }),
                 )
             })

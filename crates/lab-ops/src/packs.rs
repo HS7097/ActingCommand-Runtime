@@ -1064,10 +1064,12 @@ impl Rows {
             // than the Runtime); its reading of `control.json` gives none. Workflow #500 SV-2
             // (register §1.511): nor does it read the variables, so the rows' composition holds no
             // rule's values to the package's declaration; the Runtime's own composition does.
+            // Workflow #482 P: nor the prerequisite: the rows answer no classification.
             let declaration = capabilities.map(|provided| DeclaredCapabilities {
                 provides: provided,
                 remedies: BTreeSet::new(),
                 variables: None,
+                prerequisite: None,
             });
             provides.insert(package_id.to_owned(), declaration);
         }

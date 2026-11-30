@@ -1955,3 +1955,13 @@ tests = [
     "actingcommand-policy::lib::tests::gate_503_rstc::rstc_t8_facts_pool_row_lists_and_progress_lists_are_matched_by_their_keys_as_written",
 ]
 incident = ["#503 RST-C"]
+
+# #482 P (0.12.110; contracts/standard-pack-schedule.md, "Classification"): a package no rule names, no hold lists and no root file gives a role, which another package of the root names in its control.json prerequisite_package_id, is classified prerequisite (the game's prerequisite list) and is no standard_pack_package_unclassified; a held package's prerequisite counts; a package a rule names keeps its rule and class; a package that names only itself stays unclassified; the composed catalog, rules digest and manifest do not move, and a root without such a package composes and answers byte for byte as read without any prerequisite
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-policy::lib::tests::gate_482_p::p_t1_a_package_only_another_names_as_its_prerequisite_is_classified_prerequisite",
+    "actingcommand-policy::lib::tests::gate_482_p::p_t2_a_ruled_package_keeps_its_rule_a_held_one_names_and_one_naming_itself_does_not",
+    "actingcommand-policy::lib::tests::gate_482_p::p_t3_a_root_without_such_a_package_composes_and_answers_byte_for_byte_as_before",
+]
+incident = ["#482 P"]
