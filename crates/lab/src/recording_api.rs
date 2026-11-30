@@ -27,6 +27,7 @@ use crate::recording::generate::{
 };
 use crate::recording::inserted::{validate_insert_before_request, validate_optional_after_request};
 use crate::recording::key::validate_key_request;
+use crate::recording::looped::{loop_page_taken, take_loop, validate_loop_request};
 use crate::recording::marks::{declares_mark, match_metric};
 use crate::recording::model::{
     AfterCapture, AfterCaptureRecord, AfterFrame, ApplicationPlan, AttachFrameOutcome,
@@ -52,12 +53,13 @@ use crate::recording::scan::{scan_crops, scan_screen_frames};
 use crate::recording::select::{not_evaluated_id, validate_select_request};
 use crate::recording::steps::{
     Arrival, ArrivalMode, FrameMeta, Session, application_action, application_with_click,
-    apply_ending, apply_insert_before, apply_marks, apply_optional_after, apply_step_action,
-    apply_transition, arrive, arrive_after_press, check_device_arrival, commit_application,
-    commit_click, default_recording_defaults, effective_indices, effective_step, has_marks,
-    lab_unavailable, live_primary, name_after_frame, new_recording, not_active, note_after_capture,
-    open_session, open_session_for_marks, open_step, path_order, plan_application, plan_click,
-    plan_press, remove_inserted, save, step_ref, stopped_change, to_json,
+    apply_ending, apply_insert_before, apply_loop, apply_marks, apply_optional_after,
+    apply_step_action, apply_transition, arrive, arrive_after_press, check_device_arrival,
+    commit_application, commit_click, default_recording_defaults, effective_indices,
+    effective_step, has_marks, lab_unavailable, live_primary, name_after_frame, new_recording,
+    not_active, note_after_capture, open_session, open_session_for_marks, open_step, path_order,
+    plan_application, plan_click, plan_press, remove_inserted, save, step_ref, stopped_change,
+    to_json,
 };
 use crate::recording::store::{
     LabFile, OldRecordView, blocked, create_recording, invalid, lab_dir, load_lab, now_unix_ms,
@@ -170,11 +172,18 @@ pub fn record_status(state_dir: &Path, instance: &str) -> LabResult<Option<LabSt
         LabFile::Unavailable(reason) => Ok(unavailable(reason)),
         LabFile::Ready(recording) => {
             let numbers = effective_indices(&recording);
+            // #506 T3: the step that takes the loop page, with the loop's first step.
+            let loop_page = loop_page_taken(&recording);
             // #463 R4: the steps in the order they run, a step inserted after the stop in its
             // place.
             let steps = path_order(&recording)
                 .into_iter()
-                .map(|step| step_view(step, &numbers))
+                .map(|step| {
+                    let loop_page_of = loop_page
+                        .filter(|(returning, _)| *returning == step.index)
+                        .map(|(_, first)| first);
+                    step_view(step, &numbers, loop_page_of)
+                })
                 .collect();
             // Workflow #449 REC-ARCH: an archived recording's session is ended; its step table,
             // which archiving never rewrites, still says active.
@@ -194,6 +203,7 @@ pub fn record_status(state_dir: &Path, instance: &str) -> LabResult<Option<LabSt
                 destination: recording.destination,
                 amended_at_unix_ms: recording.amended_at_unix_ms,
                 endings: recording.endings.clone(),
+                step_loop: recording.step_loop.clone(),
             }))))
         }
     }
@@ -929,15 +939,19 @@ fn generate_and_write(
         lab.insert("key_steps".to_string(), json!(key_steps));
     }
     // #463 R2: the endings' pages after the steps' and the transitions'. #506 T2: a press step
-    // inserted before a step names that step's page, which that step lists.
-    let pages = plan
-        .steps
-        .iter()
-        .filter(|step| !step.is_press())
-        .flat_map(|step| step.page.iter().chain(step.transition_page.iter()))
-        .chain(plan.endings.iter().map(|ending| &ending.page))
-        .cloned()
-        .collect::<Vec<_>>();
+    // inserted before a step names that step's page, which that step lists. #506 T3: the step after
+    // the loop's last names the loop page, which the loop's first step lists.
+    let mut pages = Vec::new();
+    for (index, step) in plan.steps.iter().enumerate() {
+        if step.is_press() {
+            continue;
+        }
+        if !plan.takes_loop_page(index) {
+            pages.extend(step.page.iter().cloned());
+        }
+        pages.extend(step.transition_page.iter().cloned());
+    }
+    pages.extend(plan.endings.iter().map(|ending| ending.page.clone()));
     lab.insert("pages".to_string(), json!(pages));
     lab.insert("transitions".to_string(), json!(transitions_summary(&plan)));
     lab.insert(
@@ -2108,6 +2122,10 @@ fn validate_mark_request(request: &MarkRequest) -> LabResult<()> {
     if request.insert_before.is_some() {
         return validate_insert_before_request(request);
     }
+    // #506 T3: and a loop declared over steps of the path, or one to give up.
+    if request.step_loop.is_some() || request.remove_loop {
+        return validate_loop_request(request);
+    }
     // #463 KR-1: a key's word and what stands beside it, before anything is read.
     validate_key_request(request)?;
     // #463 S2-5: boxes are members of a step: never beside a step operation or a transition, one
@@ -2338,7 +2356,27 @@ fn mark_session(
         choice: None,
         scan_fold: None,
         key: None,
+        step_loop: None,
+        removed_loop: None,
     };
+    // #506 T3: a loop declared over steps of the stopped recording, or given up; it is no step, so
+    // the answer names none.
+    if let Some(declared) = &request.step_loop {
+        apply_loop(session, declared, ocr)?;
+        if !dry_run {
+            outcome.status = "loop_declared".to_string();
+        }
+        outcome.step_loop.clone_from(&session.recording.step_loop);
+        return Ok(outcome);
+    }
+    if request.remove_loop {
+        let removed = take_loop(&mut session.recording, session.stopped)?;
+        if !dry_run {
+            outcome.status = "loop_removed".to_string();
+        }
+        outcome.removed_loop = Some(removed);
+        return Ok(outcome);
+    }
     // #463 R2: an ending of the stopped recording, taken from its frame or given up; it is no
     // step, so the answer names none.
     if let Some(spec) = &request.ending {
@@ -4036,7 +4074,8 @@ fn optional_view(step: &RecordingStep) -> Option<StepOptionalView> {
     })
 }
 
-fn step_view(step: &RecordingStep, effective: &[u32]) -> StepView {
+/// #506 T3: `loop_page_of`, on the step that takes the loop page, the loop's first step.
+fn step_view(step: &RecordingStep, effective: &[u32], loop_page_of: Option<u32>) -> StepView {
     let artifact_step = effective
         .iter()
         .position(|index| *index == step.index)
@@ -4103,5 +4142,7 @@ fn step_view(step: &RecordingStep, effective: &[u32]) -> StepView {
         scan_fold: step.scan_fold.clone(),
         // #463 KR-1: the key with the click it replaced.
         key: step.key.clone(),
+        // #506 T3: the step whose page this step takes, after the loop's last.
+        loop_page_of,
     }
 }

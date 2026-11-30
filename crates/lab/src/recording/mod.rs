@@ -33,6 +33,8 @@ pub(crate) mod inserted;
 // #463 KR-1: a step that presses the back key in place of a click, declared after the fact.
 pub(crate) mod key;
 pub(crate) mod lock;
+// #506 T3: a bounded loop a stopped recording declares over steps of its path.
+pub(crate) mod looped;
 pub(crate) mod marks;
 pub(crate) mod model;
 // #463 RM-1: a template mark whose score lies nearer its threshold than a bound, on the side a

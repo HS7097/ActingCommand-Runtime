@@ -96,6 +96,9 @@ fn other_members(request: &MarkRequest) -> Vec<&'static str> {
         ("remove_inserted", request.remove_inserted.is_some()),
         // #506 T2: nor is a press step inserted before a step.
         ("insert_before", request.insert_before.is_some()),
+        // #506 T3: nor a loop, or giving one up.
+        ("loop", request.step_loop.is_some()),
+        ("remove_loop", request.remove_loop),
         (
             "remove_ending",
             request.ending.is_some() && request.remove_ending.is_some(),

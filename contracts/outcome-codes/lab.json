@@ -218,6 +218,22 @@
       "common_causes": "The recording was not stopped yet; the request also names a step, a frame of a step, marks of a step or another change; k names a step that is not there, a step inserted after the stop, the first step of the path or an application step; the request gives no mark of the control it presses, or no click.",
       "handling": "Run record stop first and insert the press on the stopped recording, alone in its request: --insert-before <k> with the recorded step on whose page the control is (its serial number, as record status shows it), --frame of that page (or the request form's frame_id of a frame the recording stored), a mark of the control (such as a template of it), its --click rectangle and --maximum or --presses <n>. A step that is the first of the path needs a step before it that enters its page: record from one screen earlier. Give up a press step with record mark --remove-inserted <n>. Then run record stop, which lists the step in steps_needing_review."
     },
+    "record_loop_invalid": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "lab",
+      "layer": "process",
+      "uncertain": false,
+      "values": {
+        "loop_problem": "required"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.109",
+      "description": "#506 T3: a loop a stopped Lab recording declares over steps of its path (record mark --loop-first <a> --loop-last <b> --rounds-at-most <n> --round-ms <ms>, optionally --continue <mark>, or a request's loop; record stop generates it as the entry task's loop, the step after b taking the loop page, a's), or gives up (record mark --remove-loop), cannot be declared, given up or generated; loop_problem says why. record mark is refused (exit 3) and nothing is written; at record stop, a loop that no longer holds on the path as it stands generates nothing. recording_active a loop declared on an active recording; with_other_change another change beside loop or remove_loop; not_declared remove_loop without a loop; then the word of the kernel's loop admission rule (contracts/linear-steps.md, A bounded loop) the recording breaks: loop_bounds a or b no step recorded on the path or a after b; loop_page a the application entry step; loop_last no step after b, or the step after it without an effect of its own; loop_rounds the steps a run may execute past 1000; loop_condition no continue and a no select step; loop_member an application step from a to b; loop_optional a, b or the step after b optional; loop_select_on_empty a a select step that declares on_empty; loop_first_retry a's click declares a retry; loop_continue continue naming no mark the package declares (actinglab details step, and members for with_other_change).",
+      "common_causes": "The recording was not stopped yet; the request also names a step, marks or another change; a or b names a step that is not there or was inserted after the stop, or a comes after b; b is the last step, or the step after b only recognizes its screen; a step of the body restarts the application; no --continue is given and a is no select step; a's click declares a retry; --continue names a mark of the step after b.",
+      "handling": "Run record stop first and declare the loop on the stopped recording, alone in its request: --loop-first <a> with the step whose screen each round starts on and --loop-last <b> with the step whose press comes back to it (their serial numbers, as record status shows them), --rounds-at-most <n> and --round-ms <ms>, and --continue <mark> with a mark of a's screen that shows while a round can go on. The step after b must show a's screen again and press on to leave it; record from there on if it does not. Give the loop up with record mark --remove-loop. Then run record stop, which generates the loop and checks a's page on the frames of the step after b."
+    },
     "lab_scene_size_unsupported": {
       "category": "error",
       "ladder_class": "none",

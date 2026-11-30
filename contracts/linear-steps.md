@@ -937,7 +937,9 @@ naming a target, the form of a page-graph operation's `when`. One member per tas
 a loop cannot be written. The body's first step's `from` is the loop page; `last`'s destination is
 that page, and the operation after `last` is the first step after the loop. The recorded chain is
 unchanged: a recording shows one purchase and the chain rules of "Admission" hold as written; the
-loop only runs the body again.
+loop only runs the body again. Since 0.12.109 (#506 T3) a stopped Lab recording declares it with
+`record mark --loop-first <a> --loop-last <b>` and `record stop` generates it, without `reads`
+([lab-recording.md](lab-recording.md), "Declaring a loop after stop").
 
 **The declaration gate** (`resource_declaration_invalid`, each at its pointer, task schema `0.9`
 only, `UnconsumedField` before it; the gate reads no mode, and `loop: null` is no loop):

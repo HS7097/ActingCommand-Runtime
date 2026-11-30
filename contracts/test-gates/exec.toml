@@ -4778,3 +4778,18 @@ tests = [
     "actingcommand-actinglab::bin:actinglab::commands::session_record::lab2_tests::t2_the_insert_before_flags_declare_the_request_forms_insert_before",
 ]
 incident = ["#506 T2"]
+
+# Workflow #506 T3 (0.12.109; contracts/lab-recording.md, "Declaring a loop after stop"; contracts/linear-steps.md, "A bounded loop"): a stopped Lab recording declares a bounded loop over steps of its path (record mark --loop-first <a> --loop-last <b> --rounds-at-most <n> --round-ms <ms>, --continue <mark>); record stop generates the entry task's loop from a's operation to b's, the step after b taking a's page (its own marks not generated), which the kernel's admission takes; a range the admission refuses is refused at the declaration by its word (loop_bounds, loop_member, loop_last, record_loop_invalid), and a loop page that fails on the step after b record_mark_rejected loop_page_mismatch, nothing written; the loop stays when the package is generated again; remove_loop gives back the package generated before; a recording without one is as before; the flags declare the request form.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab::lib::gate_506_t3::t3_a_loop_with_continue_is_generated_from_its_first_step_to_its_last_and_admitted",
+    "actingcommand-lab::lib::gate_506_t3::t3_an_invalid_range_is_refused_by_the_admissions_word_and_nothing_is_written",
+    "actingcommand-lab::lib::gate_506_t3::t3_a_last_step_without_a_step_that_leaves_the_loop_page_is_refused_loop_last",
+    "actingcommand-lab::lib::gate_506_t3::t3_a_loop_page_that_fails_on_the_step_after_the_last_is_refused_and_nothing_is_written",
+    "actingcommand-lab::lib::gate_506_t3::t3_the_loop_stays_when_the_package_is_generated_again",
+    "actingcommand-lab::lib::gate_506_t3::t3_giving_up_the_loop_gives_back_the_package_generated_before",
+    "actingcommand-lab::lib::gate_506_t3::t3_a_recording_without_a_loop_is_as_before",
+    "actingcommand-actinglab::bin:actinglab::commands::session_record::lab2_tests::t3_the_loop_flags_declare_the_request_forms_loop",
+]
+incident = ["#506 T3"]

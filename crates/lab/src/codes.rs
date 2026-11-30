@@ -70,6 +70,12 @@ actingcommand_contract::outcome_codes! {
         /// `insert_before`), cannot be inserted (key `insert_before_problem`: why); the command is
         /// refused and nothing is written (exit 3; actinglab details `step`).
         RecordInsertBeforeInvalid => "record_insert_before_invalid": error / none,
+        /// Error. #506 T3: a loop a stopped recording declares over steps of its path (`record
+        /// mark --loop-first`, a request's `loop`), or gives up (`remove_loop`), cannot be
+        /// declared, given up or generated (key `loop_problem`: why, the word of the kernel's loop
+        /// admission rule where one applies); the command is refused and nothing is written (exit
+        /// 3; actinglab details `step`).
+        RecordLoopInvalid => "record_loop_invalid": error / none,
         /// Error. Workflow #392 DA-5cd: an offline scene, a stored image, cannot be brought to its
         /// package's `coordinate_space` by the frame gate the Lab's live observation uses (the
         /// train of DA-5; keys `display_problem`: the gate's word for why, `frame_width`,
@@ -452,6 +458,46 @@ actingcommand_contract::outcome_vocabulary! {
         NoMarks => "no_marks",
         /// The press step declares no click, so it would press nothing.
         NoEffect => "no_effect",
+    }
+}
+
+// #506 T3: why a loop a stopped recording declares over steps of its path cannot hold; the words
+// after the first three are the kernel's loop admission rules (`contracts/linear-steps.md`, "A
+// bounded loop"), judged on the recording.
+actingcommand_contract::outcome_vocabulary! {
+    /// Why a loop declared on a stopped recording cannot hold (`loop_problem`).
+    pub enum LoopProblem: "loop_problem" {
+        /// The recording is active: a loop is declared after `record stop`, which generated the
+        /// package of the recorded path first.
+        RecordingActive => "recording_active",
+        /// The request names another change beside `loop` or `remove_loop`.
+        WithOtherChange => "with_other_change",
+        /// `remove_loop` on a recording that declares no loop.
+        NotDeclared => "not_declared",
+        /// `first` or `last` names no step recorded on the path (none, a dropped or converted
+        /// one, or a step a stopped recording inserted), or `first` comes after `last`.
+        LoopBounds => "loop_bounds",
+        /// `first` is the application entry step, which has no page.
+        LoopPage => "loop_page",
+        /// No step follows `last` on the path, or the step after it has no effect of its own.
+        LoopLast => "loop_last",
+        /// The steps a run may execute, the operations and the body again for every round after
+        /// the first, pass 1000.
+        LoopRounds => "loop_rounds",
+        /// The loop has no condition: no `continue`, and `first` is no select step.
+        LoopCondition => "loop_condition",
+        /// A step from `first` to `last` is an application step.
+        LoopMember => "loop_member",
+        /// `first`, `last` or the step after `last` is optional.
+        LoopOptional => "loop_optional",
+        /// `first` is a select step that declares `on_empty`, whose empty decision would end the
+        /// run in place of the loop.
+        LoopSelectOnEmpty => "loop_select_on_empty",
+        /// `first`'s click declares a retry.
+        LoopFirstRetry => "loop_first_retry",
+        /// `continue` names no mark the package would declare (none, or an own mark of the step
+        /// after `last`, which takes the loop page).
+        LoopContinue => "loop_continue",
     }
 }
 

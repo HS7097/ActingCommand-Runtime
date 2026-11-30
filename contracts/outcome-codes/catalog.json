@@ -686,6 +686,10 @@
       "type": "vocab:insert_before_problem",
       "description": "Why a press step a stopped Lab recording inserts on the page of one of its steps, before that step's effect (#506 T2), cannot be inserted."
     },
+    "loop_problem": {
+      "type": "vocab:loop_problem",
+      "description": "Why a loop a stopped Lab recording declares over steps of its path (#506 T3) cannot be declared, given up or generated; past its first three words, the word of the kernel's loop admission rule the recording breaks."
+    },
     "unknown_reason": {
       "type": "vocab:unknown_reason",
       "description": "Why an input a selection document reads could not be read as a known value."
@@ -5538,6 +5542,54 @@
         },
         "no_effect": {
           "description": "The press step declares no click, so it would press nothing."
+        }
+      }
+    },
+    "loop_problem": {
+      "description": "Why a loop a stopped Lab recording declares over steps of its path (#506 T3) cannot be declared, given up or generated; past its first three words, the word of the kernel's loop admission rule the recording breaks.",
+      "source": {
+        "file": "crates/lab/src/codes.rs",
+        "enum": "LoopProblem"
+      },
+      "tokens": {
+        "recording_active": {
+          "description": "The recording is active: a loop is declared after record stop, which generated the package of the recorded path first."
+        },
+        "with_other_change": {
+          "description": "The request names another change beside loop or remove_loop."
+        },
+        "not_declared": {
+          "description": "remove_loop on a recording that declares no loop."
+        },
+        "loop_bounds": {
+          "description": "first or last names no step recorded on the path (none, a dropped or converted one, or a step a stopped recording inserted), or first comes after last."
+        },
+        "loop_page": {
+          "description": "first is the application entry step, which has no page."
+        },
+        "loop_last": {
+          "description": "No step follows last on the path, or the step after it has no effect of its own."
+        },
+        "loop_rounds": {
+          "description": "The steps a run may execute, the operations and the body again for every round after the first, pass 1000."
+        },
+        "loop_condition": {
+          "description": "The loop has no condition: no continue, and first is no select step."
+        },
+        "loop_member": {
+          "description": "A step from first to last is an application step."
+        },
+        "loop_optional": {
+          "description": "first, last or the step after last is optional."
+        },
+        "loop_select_on_empty": {
+          "description": "first is a select step that declares on_empty, whose empty decision would end the run in place of the loop."
+        },
+        "loop_first_retry": {
+          "description": "first's click declares a retry."
+        },
+        "loop_continue": {
+          "description": "continue names no mark the package would declare (none, or an own mark of the step after last, which takes the loop page)."
         }
       }
     },
