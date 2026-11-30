@@ -146,6 +146,7 @@ fn ck1_this_runtime_names_clock_monthly_and_composes_a_file_that_requires_it() {
             provides: BTreeMap::new(),
             remedies: BTreeSet::new(),
             variables: Some(Vec::new()),
+            prerequisite: None,
         }),
     )]));
     let file = schedule();

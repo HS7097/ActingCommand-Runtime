@@ -182,6 +182,7 @@ fn compose_with(
                         provides: BTreeMap::new(),
                         remedies: BTreeSet::new(),
                         variables: Some(variables()),
+                        prerequisite: None,
                     }),
                 )
             })

@@ -526,6 +526,10 @@ pub struct IrreversiblePackages {
     /// of variables, by id, when its reader read them ([`DeclaredCapabilities::variables`]): the
     /// standard-pack composer holds a rule's values to it ([`Self::package_variables`]).
     variables: BTreeMap<String, Vec<PackageVariable>>,
+    /// Workflow #482 P: the packages a package of the root whose declaration was read names as its
+    /// prerequisite, by id ([`crate::standard_pack_prerequisite_packages`]), which the composer's
+    /// classification reads ([`Self::prerequisite_packages`]).
+    prerequisites: BTreeSet<String>,
 }
 
 /// Workflow #455 G-R2s fix round 3 (register §1.369; contracts/standard-pack-goals.md,
@@ -549,6 +553,12 @@ pub struct DeclaredCapabilities {
     /// to its declaration, and the Runtime's own composition, which reads them, is the one that
     /// decides.
     pub variables: Option<Vec<PackageVariable>>,
+    /// Workflow #482 P (`contracts/standard-pack-schedule.md`, "Classification"): the package its
+    /// control declaration names in `prerequisite_package_id`; `None` when it names none, and where
+    /// the reader reads no prerequisite (the offline pack rows and `standard-pack catalog --cut`,
+    /// whose compositions answer no classification). The composer's classification reads it
+    /// ([`IrreversiblePackages::prerequisite_packages`]).
+    pub prerequisite: Option<String>,
 }
 
 impl IrreversiblePackages {
@@ -570,6 +580,7 @@ impl IrreversiblePackages {
         let mut packages = BTreeMap::new();
         let mut unreadable = BTreeSet::new();
         let mut variables = BTreeMap::new();
+        let mut named = Vec::new();
         for (package_id, declaration) in declared {
             match declaration {
                 Some(declaration) => {
@@ -584,6 +595,10 @@ impl IrreversiblePackages {
                     if let Some(declared_variables) = declaration.variables {
                         variables.insert(package_id.clone(), declared_variables);
                     }
+                    // Workflow #482 P: the package it names as its prerequisite, if any.
+                    if let Some(prerequisite) = declaration.prerequisite {
+                        named.push((package_id.clone(), prerequisite));
+                    }
                     packages.insert(package_id, reached);
                 }
                 None => {
@@ -591,11 +606,26 @@ impl IrreversiblePackages {
                 }
             }
         }
+        let prerequisites = crate::standard_pack_prerequisite_packages(
+            named
+                .iter()
+                .map(|(package_id, prerequisite)| (package_id.as_str(), prerequisite.as_str())),
+        );
         Self {
             packages,
             unreadable,
             variables,
+            prerequisites,
         }
+    }
+
+    /// Workflow #482 P (`contracts/standard-pack-schedule.md`, "Classification"): the packages a
+    /// package of the root whose declaration was read names as its prerequisite (its control
+    /// declaration's `prerequisite_package_id`), a held or unclassified package's too, a package
+    /// that names itself left out; the composer's classification sets apart those of them nothing
+    /// else classifies (`classify_standard_pack_packages`).
+    pub fn prerequisite_packages(&self) -> &BTreeSet<String> {
+        &self.prerequisites
     }
 
     /// Workflow #500 SV-2 (register §1.511; contracts/standard-pack-schedule.md, "A rule's

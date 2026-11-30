@@ -4794,6 +4794,14 @@ tests = [
 ]
 incident = ["#506 T3"]
 
+# #482 P (0.12.110; contracts/standard-pack-schedule.md, "Classification", "Readiness"): a pack only the business pack names as its prerequisite holds S2 and S3 by prerequisite_role, plays the role prerequisite and answers not_scheduled with no item failing; standard-pack check warns no standard_pack_package_unclassified; the business pack stays dispatchable by its rule; standard-pack status shows the pack supporting (enabled.state not_scheduled)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-resource-tooling::lib::gate_464_p3::p_482_a_pack_only_another_names_as_its_prerequisite_stands_supporting",
+]
+incident = ["#482 P"]
+
 # Workflow #482 L1 (0.12.110; contracts/lab-recording.md, "Declaring a loop after stop"; contracts/linear-steps.md, "A bounded loop"): a select step of a stopped Lab recording opens each round of the loop it declares, without --continue; record stop generates its select without on_empty and without its scheduling_outcome mapping (on_empty_key null in lab.selects and the provenance), which the kernel's admission takes; a select that does not open the loop is generated as the package without a loop generated it; a select that scrolls straight to the wanted item without an end mark is refused record_loop_invalid loop_scan_end_absent, with or without continue, nothing written; giving the loop up gives back the package generated before.
 [[gate]]
 coverage = "Y"

@@ -246,6 +246,7 @@ pub(super) fn readable_root(
                         provides: BTreeMap::new(),
                         remedies: BTreeSet::new(),
                         variables: Some(Vec::new()),
+                        prerequisite: None,
                     }),
                 )
             })

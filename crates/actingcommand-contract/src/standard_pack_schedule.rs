@@ -226,7 +226,7 @@ impl StandardPackSchedule {
 
 /// How the packages of one game root's registry are classified (§3.1, R6, R7). A package may be
 /// maintenance-role and scheduled at once; `unclassified` holds the packages in none of the other
-/// three sets, which are not scheduled (`standard_pack_package_unclassified`, a warning).
+/// four sets, which are not scheduled (`standard_pack_package_unclassified`, a warning).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct StandardPackClassification {
     /// Maintenance-role by the root files ([`standard_pack_maintenance_packages`]).
@@ -235,6 +235,11 @@ pub struct StandardPackClassification {
     pub scheduled: BTreeSet<String>,
     /// Held, with a reason.
     pub held: BTreeSet<String>,
+    /// Workflow #482 P (`contracts/standard-pack-schedule.md`, "Classification"): in none of the
+    /// three sets above, and named by another package of the root as its prerequisite
+    /// ([`standard_pack_prerequisite_packages`]): other packages' runs use it, and it is not
+    /// scheduled; no warning.
+    pub prerequisite: BTreeSet<String>,
     pub unclassified: BTreeSet<String>,
 }
 
@@ -664,12 +669,32 @@ pub fn standard_pack_maintenance_packages(
     packages
 }
 
+/// Workflow #482 P (`contracts/standard-pack-schedule.md`, "Classification"): the packages the
+/// packages of one game root name as their prerequisite, from each package's id and the package its
+/// `control.json` names in `prerequisite_package_id` (`declared`, as the caller's reader read it):
+/// every package another package names, whether that package is scheduled, held or neither. A
+/// package that names itself names no other package, and is left out for it.
+pub fn standard_pack_prerequisite_packages<'a>(
+    declared: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> BTreeSet<String> {
+    declared
+        .into_iter()
+        .filter(|(package_id, prerequisite)| package_id != prerequisite)
+        .map(|(_, prerequisite)| prerequisite.to_owned())
+        .collect()
+}
+
 /// Classifies every package of `registry` (§3.1, R6, R7): maintenance-role (`maintenance`, from
 /// [`standard_pack_maintenance_packages`]), held, named by a rule that is not held (scheduled), or
-/// none of these (unclassified, not scheduled).
+/// none of these (unclassified, not scheduled). Workflow #482 P: a package of none of these that
+/// another package of the root names as its prerequisite (`prerequisites`, from
+/// [`standard_pack_prerequisite_packages`]) is classified `prerequisite` instead of unclassified;
+/// nothing else changes: a package a rule names, a hold lists or a root file gives a role keeps
+/// its class, whoever names it as a prerequisite.
 pub fn classify_standard_pack_packages(
     registry: &StandardPackRegistry,
     maintenance: &BTreeSet<String>,
+    prerequisites: &BTreeSet<String>,
     schedule: &StandardPackSchedule,
 ) -> StandardPackClassification {
     let mut classification = StandardPackClassification::default();
@@ -689,7 +714,11 @@ pub fn classify_standard_pack_packages(
             classification.scheduled.insert(package_id.to_owned());
         }
         if !maintained && !held && !named {
-            classification.unclassified.insert(package_id.to_owned());
+            if prerequisites.contains(package_id) {
+                classification.prerequisite.insert(package_id.to_owned());
+            } else {
+                classification.unclassified.insert(package_id.to_owned());
+            }
         }
     }
     classification
