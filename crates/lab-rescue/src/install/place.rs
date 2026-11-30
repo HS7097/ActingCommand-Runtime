@@ -150,7 +150,7 @@ use actingcommand_contract::{
     control_declares_variables, notice_relative_path, package_edge_holds,
     parse_standard_pack_catalog_with, parse_standard_pack_loading, parse_standard_pack_schedule,
     read_standard_pack_root, standard_pack_maintenance_packages,
-    validate_standard_pack_schedule_references,
+    standard_pack_prerequisite_packages, validate_standard_pack_schedule_references,
 };
 use actingcommand_policy::standard_pack_undeclared_outcomes;
 use serde::{Deserialize, Serialize};
@@ -364,7 +364,9 @@ enum Standing {
     Held,
     /// A maintenance role only: neither named by a rule nor held.
     MaintenanceRole,
-    /// In none of the other sets: not scheduled.
+    /// In none of the other sets: not scheduled. Workflow #482 P: also a package the
+    /// classification sets apart as another package's prerequisite; the plan's own role
+    /// `prerequisite`, of its chains, says when the scheduler uses it.
     Unclassified,
     /// Not a package of the root's registry (a game's first root, a pack the zip does not carry).
     Absent,
@@ -1483,7 +1485,15 @@ fn classified_side(
         }
     };
     let all = standard_pack_maintenance_packages(maintenance, root);
-    let classification = classify_standard_pack_packages(&root.registry, &all, &schedule);
+    // Workflow #482 P: with the prerequisites the side's packs name, as every reader classifies.
+    // A package the classification sets apart for it stands `unclassified` here, as before: the
+    // plan says its use by its own role `prerequisite`, of its chains (`with_prerequisites`).
+    let named = standard_pack_prerequisite_packages(
+        prerequisites
+            .iter()
+            .map(|(package_id, prerequisite)| (package_id.as_str(), prerequisite.as_str())),
+    );
+    let classification = classify_standard_pack_packages(&root.registry, &all, &named, &schedule);
     let mut parts = root
         .registry
         .package_ids()

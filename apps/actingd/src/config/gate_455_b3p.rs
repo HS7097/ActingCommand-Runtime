@@ -154,6 +154,7 @@ fn b3p_this_runtime_names_pool_target_defaults_and_composes_a_file_that_requires
             provides: BTreeMap::new(),
             remedies: BTreeSet::new(),
             variables: Some(Vec::new()),
+            prerequisite: None,
         }),
     )]));
     let schedule_bytes = schedule_file();

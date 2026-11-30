@@ -5582,8 +5582,8 @@
         "loop_optional": {
           "description": "first, last or the step after last is optional."
         },
-        "loop_select_on_empty": {
-          "description": "first is a select step that declares on_empty, whose empty decision would end the run in place of the loop."
+        "loop_scan_end_absent": {
+          "description": "#482 L1: first is a select step that scrolls straight to the wanted item and declares no end mark: its scan never reads the list to its end, so it cannot decide the empty decision that ends the loop (the kernel's loop scan_end=absent)."
         },
         "loop_first_retry": {
           "description": "first's click declares a retry."
@@ -10361,7 +10361,7 @@
           "description": "S2: the game root holds no schedule.json, and no root file gives the pack a maintenance role."
         },
         "unclassified": {
-          "description": "S2: no rule names the pack and no root file gives it a role; standard_pack_package_unclassified is the cause."
+          "description": "S2: no rule names the pack, no root file gives it a role and (Workflow #482 P, since 0.12.110) no other pack names it as its prerequisite; standard_pack_package_unclassified is the cause."
         },
         "held": {
           "description": "S2: schedule.json lists the pack in held."
@@ -10479,7 +10479,7 @@
       }
     },
     "readiness_role": {
-      "description": "The supporting part a root file gives a pack, the parts of standard_pack_maintenance_packages (its member roles in the readiness; Workflow #464 P3 fix round 1, since 0.12.61).",
+      "description": "The supporting part a root file gives a pack, the parts of standard_pack_maintenance_packages (its member roles in the readiness; Workflow #464 P3 fix round 1, since 0.12.61); Workflow #482 P (since 0.12.110): or another pack's control.json, prerequisite.",
       "review": "pending",
       "source": {
         "file": "crates/resource-tooling/src/codes.rs",
@@ -10509,6 +10509,9 @@
         },
         "then_run": {
           "description": "A package an interrupts.json then.run names."
+        },
+        "prerequisite": {
+          "description": "Workflow #482 P (since 0.12.110): a package another pack of the root names in its control.json prerequisite_package_id, which no rule names, no hold lists and no root file gives a role: other packs' runs run it first."
         }
       }
     },

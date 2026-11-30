@@ -411,10 +411,13 @@ pub fn cut_standard_pack_catalog(
             .map(|package_id| {
                 // Workflow #500 SV-2 (register §1.511): the cut reads no package, so it holds no
                 // rule's values to a declaration; both compositions it compares read the same.
+                // Workflow #482 P: nor a prerequisite: the cut compares rules digests, which no
+                // classification enters.
                 let declared = DeclaredCapabilities {
                     provides: BTreeMap::new(),
                     remedies: BTreeSet::new(),
                     variables: None,
+                    prerequisite: None,
                 };
                 (package_id.to_owned(), Some(declared))
             })

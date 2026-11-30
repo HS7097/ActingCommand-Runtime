@@ -12,12 +12,17 @@
 //!   case expects its page (`expect.observe.page`, as the package's page detection names it) and
 //!   every recognition target that page requires to pass (`expect.recognize`).
 //! - **The scene** is a black canvas of the recording's size on which are pasted, where they are in
-//!   the frame, the regions every recognition target of the whole package reads, as the admitted
-//!   package declares them ([`read_regions`]), each rectangle once with the targets that read it,
-//!   and nothing outside those regions, so that a page told apart from the case's page by a target
-//!   it forbids sees that target's region as on the frame. Fix round 3: where a target's region or
-//!   search area is the whole frame, the scene is the whole frame; each case is then named with the
-//!   warning `record_case_whole_frame` and the targets that read it, and nothing is refused.
+//!   the frame, the regions the targets of the case's own page read, as the admitted package
+//!   declares them ([`read_regions`]), each rectangle once with the targets of that page that read
+//!   it, and nothing outside those regions. #482 CROP (the coordinator's ruling: a scene of the
+//!   whole package's regions carried into one page's case what other pages read): the targets of
+//!   its page are every target the page requires, holds in an `any_of` group or forbids, and every
+//!   target the case expects, with a check's members and a value test's sides among them
+//!   ([`case_readers`]); no other page's. A page told apart from the case's page only by a target
+//!   outside those regions is recognised beside it on the scene, which the ambiguity rule below
+//!   answers. Fix round 3: where a region or search area of a target of the case's page is the
+//!   whole frame, the scene is the whole frame; that case is then named with the warning
+//!   `record_case_whole_frame` and the targets that read it, and nothing is refused.
 //! - **Each case is run before it is written**, by [`run_regression_case_on_bundle`] on the final
 //!   package admitted in memory: `failed` is a failure of the self-check `cases` and the case is
 //!   not written; `passed` is written; `partial` and `not_run` are written and named with the
@@ -127,7 +132,8 @@ const AMBIGUOUS_MESSAGE: &str = "This case's page is recognised on its screen, b
     after its press (record_select_page_passes_after_press). This case states that its page holds \
     on this screen (every target the page requires passes, every target it forbids does not), \
     which it passes. To make it prove its page too, tell the screens apart with a mark of this \
-    screen or a forbidden mark on the other page.";
+    screen that the other page's screen does not show: the scene holds only the regions this \
+    page reads, so a mark the other page forbids is on it only where this page reads too.";
 /// The text of the warning `record_case_ambiguous_not_written` (fix round 3).
 const AMBIGUOUS_UNWRITTEN_MESSAGE: &str = "This case's page is recognised on its screen, but so \
     are the other pages named here, and the page has no recognition target to pin: without \
@@ -140,10 +146,10 @@ const READING_UNWRITTEN_MESSAGE: &str = "This case's page is recognised only by 
     not written. The package still reads the value at run time. Mark a target of the page that \
     reads no value (a template or a colour of a fixed element) to have the case written.";
 /// The text of the warning `record_case_whole_frame` (fix round 3).
-const WHOLE_FRAME_MESSAGE: &str = "A recognition target of the package reads the whole frame \
-    (the targets named here), so this case's scene is the whole frame, not patches of it: it holds \
-    everything the screen showed. Nothing is refused for it; a target with a smaller region gives \
-    a scene of patches.";
+const WHOLE_FRAME_MESSAGE: &str = "A recognition target of this case's page reads the whole \
+    frame (the targets named here), so this case's scene is the whole frame, not patches of it: it \
+    holds everything the screen showed. Nothing is refused for it; a target with a smaller region \
+    gives a scene of patches.";
 /// The text of the warning `record_cases_ocr_unavailable` (fix round 3).
 const PAGES_UNJUDGED_MESSAGE: &str = "No case's page was judged: the Lab has no text-recognition \
     model and the package's page detection reads text, so every case was written without its page \
@@ -429,13 +435,6 @@ pub(crate) fn regression_cases(
         RecordDestination::Local => PackReadingDeclarations::default(),
     };
     let built = scene_regions(evaluator.pack(), &declarations, plan.size, plan.destination)?;
-    let regions = &built.pasted;
-    // Fix round 3: the targets whose region or search area is the whole frame, which make every
-    // scene the whole frame.
-    let whole_frame = regions
-        .get(&Patch::whole(plan.size))
-        .cloned()
-        .unwrap_or_default();
     let bare = bare_canvas_pages(plan, bundle, ocr)?;
     let sources = sources(plan)?;
     let mut set = CaseSet {
@@ -484,7 +483,10 @@ pub(crate) fn regression_cases(
                 format!("frame {} was not loaded", source.frame.frame_id),
             )
         })?;
-        let scene = built.scene(loaded, plan.size)?;
+        // #482 CROP: the scene holds the regions the targets of the case's own page read, nothing
+        // another page reads.
+        let regions = built.pasted_for(&case_readers(evaluator.pack(), detector, &page, &source));
+        let scene = built.scene(loaded, &regions, plan.size)?;
         // Fix round 3: a target the page forbids that a scene cannot evaluate (a click-only
         // target) is left out of a case made without the page judgement, and named.
         let (forbidden, left_out): (Vec<String>, Vec<String>) =
@@ -509,7 +511,7 @@ pub(crate) fn regression_cases(
                 plan,
                 &source.id,
                 &source.source,
-                regions,
+                &regions,
                 &scene,
                 expectation(Some(page.as_str()), &required, &[]),
             )?;
@@ -525,7 +527,7 @@ pub(crate) fn regression_cases(
                     continue;
                 };
                 document =
-                    case_document(plan, &source.id, &source.source, regions, &scene, expect)?;
+                    case_document(plan, &source.id, &source.source, &regions, &scene, expect)?;
                 verdict = run_regression_case_on_bundle(bundle, &document, &scene, ocr);
             }
             (document, verdict, others)
@@ -536,7 +538,7 @@ pub(crate) fn regression_cases(
                 continue;
             };
             let document =
-                case_document(plan, &source.id, &source.source, regions, &scene, expect)?;
+                case_document(plan, &source.id, &source.source, &regions, &scene, expect)?;
             let verdict = run_regression_case_on_bundle(bundle, &document, &scene, ocr);
             (document, verdict, None)
         };
@@ -565,7 +567,7 @@ pub(crate) fn regression_cases(
                             plan,
                             &source.id,
                             &source.source,
-                            regions,
+                            &regions,
                             &scene,
                             expectation(None, &[], std::slice::from_ref(target)),
                         )?;
@@ -623,8 +625,9 @@ pub(crate) fn regression_cases(
                 "message": BARE_CANVAS_MESSAGE
             }));
         }
-        // Fix round 3: a scene that is the whole frame is named, with the targets that read it.
-        if !whole_frame.is_empty() {
+        // Fix round 3: a scene that is the whole frame is named, with the targets that read it;
+        // #482 CROP: of a case whose own page reads the whole frame, those targets of its page.
+        if let Some(whole_frame) = regions.get(&Patch::whole(plan.size)) {
             set.warnings.push(json!({
                 "code": LabCode::RecordCaseWholeFrame.as_str(),
                 "case": source.id,
@@ -753,6 +756,60 @@ fn detected_page(detector: &PageDetector, game: &str, page: &str) -> LabResult<S
     }
 }
 
+/// #482 CROP (`contracts/lab-recording.md`, "Regression cases written with the package"; the
+/// coordinator's ruling: a case's scene holds what its own page reads and nothing another page
+/// reads): the targets of `pack` whose regions the scene of the case `source` pastes. They are
+/// every target its page `page` (as the page detection names it) requires, holds in an `any_of`
+/// group or forbids in the page set `detector`, every target the case expects its page to require
+/// or forbid, and, transitively, the members of a check (`all_of`, `any_of`) and the sides of a
+/// value test among them. A select's slots and every target of another page are none of them.
+fn case_readers(
+    pack: &RecognitionPack,
+    detector: &PageDetector,
+    page: &str,
+    source: &Source<'_>,
+) -> BTreeSet<String> {
+    let mut pending = detector
+        .page_definitions()
+        .iter()
+        .filter(|definition| definition.id == page)
+        .flat_map(|definition| {
+            definition
+                .required
+                .iter()
+                .chain(definition.any_of.iter().flatten())
+                .chain(&definition.forbidden)
+        })
+        .chain(&source.targets)
+        .chain(&source.forbidden)
+        .cloned()
+        .collect::<Vec<_>>();
+    let mut readers = BTreeSet::new();
+    while let Some(id) = pending.pop() {
+        if readers.contains(&id) {
+            continue;
+        }
+        match pack
+            .targets
+            .iter()
+            .find(|target| target_id(target) == id.as_str())
+        {
+            Some(RecognitionTarget::Composite(check)) => {
+                pending.extend(check.members.iter().cloned());
+            }
+            Some(RecognitionTarget::ValueTest(test)) => {
+                pending.push(test.left.target_id.clone());
+                if let Some(ValueTestRight::Operand(operand)) = &test.right {
+                    pending.push(operand.target_id.clone());
+                }
+            }
+            _ => {}
+        }
+        readers.insert(id);
+    }
+    readers
+}
+
 /// Every rectangle the recognition targets of the admitted package `pack` read, each once with the
 /// targets that read it in the package's order: of the one list of a package's read regions (#463
 /// PRIV-1, `RecognitionPack::reads`, which marks no reading here), the regions a target declares
@@ -782,8 +839,10 @@ pub(crate) fn read_regions(
 
 /// #463 PRIV-3: what the scenes of a recording's regression cases are built of.
 pub(crate) struct SceneRegions {
-    /// Every rectangle pasted, each once with the targets that read it: [`read_regions`]'s, and
-    /// of a public recording without the regions that are readings.
+    /// Every rectangle a scene may paste, each once with the targets that read it:
+    /// [`read_regions`]'s, and of a public recording without the regions that are readings. #482
+    /// CROP: a case's scene pastes those its own page's targets read
+    /// ([`SceneRegions::pasted_for`]).
     pub(crate) pasted: BTreeMap<Patch, Vec<String>>,
     /// Of a public recording, every rectangle withheld (filled with the canvas colour after the
     /// patches are pasted), each once with the reading targets it belongs to.
@@ -812,14 +871,36 @@ impl SceneRegions {
             .partition(|target| !self.needs.contains(target))
     }
 
-    /// The scene of the frame `loaded`: the patches pasted ([`scene_of`]), then each withheld
-    /// rectangle filled with the canvas colour. Without a withheld rectangle it is [`scene_of`]'s,
-    /// byte for byte.
-    pub(crate) fn scene(&self, loaded: &LoadedFrame, size: RecordSize) -> LabResult<Vec<u8>> {
+    /// #482 CROP (`contracts/lab-recording.md`, "Regression cases written with the package"): of
+    /// the rectangles a scene may paste, those the targets `readers` read (a case's own page's,
+    /// [`case_readers`]), each once with those of its readers that are among them, in their order.
+    pub(crate) fn pasted_for(&self, readers: &BTreeSet<String>) -> BTreeMap<Patch, Vec<String>> {
+        self.pasted
+            .iter()
+            .filter_map(|(patch, read_by)| {
+                let own = read_by
+                    .iter()
+                    .filter(|target| readers.contains(*target))
+                    .cloned()
+                    .collect::<Vec<_>>();
+                (!own.is_empty()).then_some((*patch, own))
+            })
+            .collect()
+    }
+
+    /// The scene of the frame `loaded`: the patches `pasted` pasted ([`scene_of`]; #482 CROP: a
+    /// case's own, [`Self::pasted_for`]), then each withheld rectangle filled with the canvas
+    /// colour. Without a withheld rectangle it is [`scene_of`]'s, byte for byte.
+    pub(crate) fn scene(
+        &self,
+        loaded: &LoadedFrame,
+        pasted: &BTreeMap<Patch, Vec<String>>,
+        size: RecordSize,
+    ) -> LabResult<Vec<u8>> {
         if self.withheld.is_empty() {
-            return scene_of(loaded, &self.pasted, size);
+            return scene_of(loaded, pasted, size);
         }
-        let mut pixels = pasted_pixels(loaded, &self.pasted, size)?;
+        let mut pixels = pasted_pixels(loaded, pasted, size)?;
         let width = size.width as usize;
         for patch in self.withheld.keys() {
             let canvas = CANVAS_FILL.repeat(patch.width as usize);

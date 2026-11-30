@@ -1768,6 +1768,21 @@ ruling = "#503 MEM-3 (0.12.108; register §1.573; the coordinator's work order r
 reason = "Its requirement changed on purpose: it pinned that a device drill's emulator-restart rung is never held while an automatic start waits short at the gate; from MEM-3 on that rung is held there (the waiting claim holds the turn), so the drill part leaves this test and the test keeps its two person's controls under a name that says so."
 covered_by = "actingcommand-runtime-host::lib::tests::gate_503_mem::mem_3_a_persons_start_and_stop_are_never_held_with_the_headroom_short, in the same host.toml row (a person's Stop and Start of one instance and a person's Start of the waiting one, never held, each stamping the spacing, the claim yielding as today); the rung behind a claim that holds the turn in gate_503_mem3::mem3_2_a_rung_never_starts_while_an_automatic_start_holds_the_turn and the drill's rung skipped before its Stop in gate_503_mem3::mem3_4_an_instance_no_wake_can_bring_back_is_skipped_before_its_stop (host.toml, row #503 MEM-3)."
 
+# exec.toml, the row of #463 S2-10, two of whose tests #482 CROP changes and renames into its own row.
+[[retired]]
+fragment = "exec"
+test = "actingcommand-lab::lib::gate_463_s210::s210_a_page_told_apart_by_another_pages_forbidden_target_passes"
+ruling = "#482 CROP (0.12.110; the coordinator's work order rd-1123/brief-onestep-crop.md: a regression case's scene pastes only the regions its own page reads, and another page that passes on the narrowed scene takes the existing ambiguity rule)"
+reason = "Its requirement changed on purpose: it pinned that step 1's case holds the region of a mark another page forbids, so that the other page does not pass there and the case keeps its observe; from CROP on that region is not on step 1's scene, the other page passes beside step 1's, and the case is written without observe and named record_case_page_ambiguous, so the name said what no longer holds."
+covered_by = "actingcommand-lab::lib::gate_463_s210::crop_a_page_told_apart_only_by_another_pages_forbidden_target_is_ambiguous, in the exec.toml row of #482 CROP: the same recording, step 1's case written without observe with its two targets, named record_case_page_ambiguous with step 2's page, passing from disk; step 2's case holding the forbidden mark's region and keeping its observe."
+
+[[retired]]
+fragment = "exec"
+test = "actingcommand-lab::lib::gate_463_s210::s210_a_target_that_reads_the_whole_frame_makes_each_scene_the_whole_frame_and_names_it"
+ruling = "#482 CROP (0.12.110; the coordinator's work order rd-1123/brief-onestep-crop.md: a regression case's scene pastes only the regions its own page reads)"
+reason = "Its requirement changed on purpose: it pinned that a mark over the whole frame on one page makes every case's scene the whole frame and names every case record_case_whole_frame; from CROP on only the case of the page that reads the whole frame is so, so the name said what no longer holds."
+covered_by = "actingcommand-lab::lib::gate_463_s210::crop_a_target_that_reads_the_whole_frame_makes_only_its_pages_scene_the_whole_frame, in the exec.toml row of #482 CROP: the same recording, the final case's scene its whole frame and named record_case_whole_frame with whole_4 alone, the other cases holding their squares alone, every case passing."
+
 # apps.toml, the row of Workflow #429 R-0b (the build's runtime-client range; Workflow #482 T).
 [[retired]]
 fragment = "apps"

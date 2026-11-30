@@ -53,16 +53,23 @@
 //   `standard_pack_root_invalid` `variable_undeclared` naming it, and the return-home package
 //   fails I2 alone with it (`place` refuses the bundle whole); declaring [14, 14] within [3, 14],
 //   I2 holds and the pack is dispatchable.
+// - Workflow #482 P (0.12.110; contracts/standard-pack-schedule.md, "Classification"): a pack that
+//   only the business pack names as its prerequisite (`control.json` `prerequisite_package_id`),
+//   which no rule names and no hold lists, holds S2 and S3 by `prerequisite_role`, plays the role
+//   `prerequisite` and answers `not_scheduled`, no item failing; `standard-pack check` warns no
+//   `standard_pack_package_unclassified`; the business pack stays dispatchable by its rule;
+//   `standard-pack status` shows the pack `supporting` (`enabled.state` `not_scheduled`).
 // Made-up packs only; no device, no Runtime, no clock read, no sleep.
 
 use crate::codes::{
-    ReadinessItem, ReadinessProblem, ReadinessRole, ReadinessState, ReadinessUnjudged,
-    ResourceToolingCode,
+    EnabledState, ReadinessItem, ReadinessProblem, ReadinessRole, ReadinessState,
+    ReadinessUnjudged, ResourceToolingCode, StageState,
 };
 use crate::{
     InstallationRead, ItemState, PackReadiness, ReadinessBasis, ReadinessBinding,
     ReadinessInstallation, ReadinessModel, ReadinessSuspension, StandardPackReadiness,
-    StandardPackReadyRequest, judge_standard_pack_readiness,
+    StandardPackReadyRequest, StandardPackStatusRequest, judge_standard_pack_readiness,
+    standard_pack_status,
 };
 use actingcommand_contract::StandardPackProblem;
 use actingcommand_contract::codes::SharedCode;
@@ -114,6 +121,8 @@ const FOLLOWER: &str = "neutral.test.follower";
 const FOLLOW_RULE: &str = "neutral.test.follower.rule";
 /// Fix round 2: a pack the return-home package declares its prerequisite package.
 const BEFORE_HOME: &str = "neutral.test.before_home";
+/// Workflow #482 P: a pack only the business pack declares its prerequisite package.
+const LEAD: &str = "neutral.test.lead";
 
 fn rect(x: u32, y: u32, width: u32, height: u32) -> Value {
     json!({"x": x, "y": y, "width": width, "height": height})
@@ -1557,4 +1566,70 @@ fn p3_fr2_s5_a_return_home_package_that_declares_a_prerequisite_is_refused() {
     let readiness = judge(&root, Some(installation()));
 
     return_home_refused(&readiness);
+}
+
+// ---- Workflow #482 P.
+
+// A pack only the business pack names as its prerequisite, which no rule names and no hold lists,
+// is classified by that role: S2 and S3 hold by `prerequisite_role`, its role is `prerequisite`
+// and it answers `not_scheduled`, no item failing; the check warns no unclassified package; the
+// business pack stays dispatchable by its rule; the status shows the pack `supporting`.
+#[test]
+fn p_482_a_pack_only_another_names_as_its_prerequisite_stands_supporting() {
+    let temp = TempDir::new().expect("temporary directory");
+    let mut fixture = Fixture::complete();
+    fixture.control = control_after(CLAIM, LEAD);
+    fixture.extra.push(extra(LEAD, control(LEAD)));
+    let root = fixture.write(&temp);
+
+    let readiness = judge(&root, Some(installation()));
+
+    let lead = pack(&readiness, LEAD);
+    assert_eq!(lead.readiness, ReadinessState::NotScheduled, "{lead:?}");
+    assert_eq!(lead.roles, [ReadinessRole::Prerequisite], "{lead:?}");
+    for item in [ReadinessItem::Classified, ReadinessItem::Valued] {
+        assert_eq!(
+            basis(lead, item),
+            Some(ReadinessBasis::PrerequisiteRole),
+            "{}: {lead:?}",
+            item.as_str()
+        );
+    }
+    assert!(in_state(lead, ItemState::Fails).is_empty(), "{lead:?}");
+    let row = serde_json::to_value(lead).expect("the row");
+    assert_eq!(row["roles"], json!(["prerequisite"]), "{row}");
+    assert!(
+        !readiness
+            .warnings
+            .iter()
+            .any(|warning| warning.is(SharedCode::StandardPackPackageUnclassified)),
+        "{:?}",
+        readiness.warnings
+    );
+    let business = claim(&readiness);
+    assert_eq!(
+        basis(business, ReadinessItem::Classified),
+        Some(ReadinessBasis::Scheduled)
+    );
+    assert_eq!(
+        business.readiness,
+        ReadinessState::Dispatchable,
+        "{business:?}"
+    );
+    assert_eq!(counts(&readiness), [1, 0, 0, 2], "{readiness:?}");
+
+    let status = standard_pack_status(&StandardPackStatusRequest {
+        root,
+        repo: None,
+        package_id: Some(LEAD.to_owned()),
+        state_dir: temp.path().join("state"),
+    })
+    .unwrap_or_else(|error| panic!("the status: {}: {}", error.code, error.message));
+    let lead = status
+        .packs
+        .iter()
+        .find(|row| row.package_id == LEAD)
+        .unwrap_or_else(|| panic!("{LEAD} has a row: {status:?}"));
+    assert_eq!(lead.enabled.state, EnabledState::NotScheduled, "{lead:?}");
+    assert_eq!(lead.stage_state, StageState::Supporting, "{lead:?}");
 }
