@@ -96,6 +96,9 @@ fn other_members(request: &MarkRequest) -> Vec<&'static str> {
         ("remove_ending", request.remove_ending.is_some()),
         // #506 T2: a press step inserted before a step stands alone too.
         ("insert_before", request.insert_before.is_some()),
+        // #506 T3: and so does a loop, or giving one up.
+        ("loop", request.step_loop.is_some()),
+        ("remove_loop", request.remove_loop),
         (
             "remove_inserted",
             request.optional_after.is_some() && request.remove_inserted.is_some(),
@@ -257,6 +260,9 @@ fn members_beside_insert_before(request: &MarkRequest) -> Vec<&'static str> {
         ("remove_ending", request.remove_ending.is_some()),
         ("optional_after", request.optional_after.is_some()),
         ("remove_inserted", request.remove_inserted.is_some()),
+        // #506 T3: a loop, or giving one up, stands alone.
+        ("loop", request.step_loop.is_some()),
+        ("remove_loop", request.remove_loop),
     ]
     .into_iter()
     .filter(|(_, present)| *present)

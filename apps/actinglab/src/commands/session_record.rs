@@ -26,6 +26,8 @@ use actingcommand_lab::{
 };
 // #506 T2: a press step inserted before a step of a stopped recording.
 use actingcommand_lab::{InsertBeforeSpec, LAB_RECORDING_MAX_PRESSES, StepPresses};
+// #506 T3: a loop a stopped recording declares over steps of its path.
+use actingcommand_lab::RecordingLoop;
 // #463 S1-R: the ruler of `record review`'s previews.
 use actingcommand_lab::PreviewRuler;
 use actingcommand_lab::RecordDestination;
@@ -605,7 +607,7 @@ fn record_reads(action: &str) -> Option<&'static FlagReads> {
 /// Workflow #434 LAB-5B4: the switches of `record mark` (read with `record_flag_switch`), which
 /// take no value from the next word but `true` or `false` (`FlagArgs::parse_switches`); the
 /// register reads them (`cli_module::own_flags`).
-pub(crate) const RECORD_MARK_SWITCHES: [&str; 10] = [
+pub(crate) const RECORD_MARK_SWITCHES: [&str; 11] = [
     "--dry-run",
     "--replace-click",
     "--replace-transition",
@@ -619,6 +621,8 @@ pub(crate) const RECORD_MARK_SWITCHES: [&str; 10] = [
     "--no-key",
     // #506 T2.
     "--maximum",
+    // #506 T3.
+    "--remove-loop",
 ];
 
 /// Workflow #434 LAB-5B4: the switch of `record stop` (read with `record_flag_switch`), as
@@ -3263,6 +3267,13 @@ pub(crate) const RECORD_MARK_SHORTCUT_FLAGS: &[&str] = &[
     "--insert-before",
     "--maximum",
     "--presses",
+    // #506 T3: a loop a stopped recording declares over steps of its path, and giving it up.
+    "--loop-first",
+    "--loop-last",
+    "--rounds-at-most",
+    "--round-ms",
+    "--continue",
+    "--remove-loop",
     // #463 S2-5: a box drawn on the step's primary frame by two opposite corners.
     "--box",
     // #463 S2-8': the swipes before a press folded into its scrolling search, and unfolded.
@@ -3829,6 +3840,9 @@ fn record_mark_request_from_flags(flags: &FlagArgs) -> CliOutcome<MarkRequest> {
         optional_after: None,
         remove_inserted: number("--remove-inserted")?,
         insert_before: None,
+        // #506 T3: a loop is declared below from its four flags; `--remove-loop` gives it up.
+        step_loop: None,
+        remove_loop: record_flag_switch(flags, "--remove-loop")?,
         // #463 S2-5: `--box <use>=x1,y1:x2,y2`, the request form's `boxes`; beside `--ending`,
         // `--optional-after` or `--transition` they stay in the request, which the Lab refuses:
         // nothing is dropped.
@@ -3952,6 +3966,48 @@ fn record_mark_request_from_flags(flags: &FlagArgs) -> CliOutcome<MarkRequest> {
         return Err(CliError::usage(
             "--maximum and --presses need --insert-before",
         ));
+    }
+    // #506 T3: `--loop-first <a> --loop-last <b> --rounds-at-most <n> --round-ms <ms>`, with
+    // `--continue <mark>`, is the request form's `loop`: the four go together, and `--continue`
+    // only with them. Every other flag stays the request's own, which the Lab refuses beside it
+    // (`record_loop_invalid`, `with_other_change`): nothing is dropped. The Lab checks the ranges.
+    let whole = |name: &str| -> CliOutcome<Option<u32>> {
+        record_flag_value(flags, name)?
+            .map(|value| {
+                value.parse::<u32>().map_err(|error| {
+                    CliError::usage(format!("{name} '{value}' is not a whole number: {error}"))
+                })
+            })
+            .transpose()
+    };
+    let continue_mark = record_flag_value(flags, "--continue")?;
+    match (
+        number("--loop-first")?,
+        number("--loop-last")?,
+        whole("--rounds-at-most")?,
+        millis("--round-ms")?,
+    ) {
+        (Some(first), Some(last), Some(rounds_at_most), Some(round_ms)) => {
+            request.step_loop = Some(RecordingLoop {
+                first,
+                last,
+                rounds_at_most,
+                round_ms,
+                continue_mark,
+            });
+        }
+        (None, None, None, None) => {
+            if continue_mark.is_some() {
+                return Err(CliError::usage(
+                    "--continue needs --loop-first, --loop-last, --rounds-at-most and --round-ms",
+                ));
+            }
+        }
+        _ => {
+            return Err(CliError::usage(
+                "--loop-first, --loop-last, --rounds-at-most and --round-ms go together",
+            ));
+        }
     }
     let timeout_ms = millis("--transition-timeout-ms")?;
     let min_ms = millis("--min-ms")?;
@@ -4540,6 +4596,83 @@ mod lab2_tests {
             assert_eq!(
                 error.code, "validation_failed",
                 "{line:?}: {}",
+                error.message
+            );
+        }
+    }
+
+    // #506 T3 (contracts/lab-recording.md, "Declaring a loop after stop"): `record mark --loop-first
+    // 1 --loop-last 2 --rounds-at-most 5 --round-ms 20000 --continue state/list` is the request
+    // form's `loop`, without `--continue` the same loop without the member, and `--remove-loop` its
+    // `remove_loop`, so the command line and the MCP tool give the Lab the same request; one of the
+    // four without the others, `--continue` without them and a count that is no number are refused.
+    #[test]
+    fn t3_the_loop_flags_declare_the_request_forms_loop() {
+        let line = [
+            "--loop-first",
+            "1",
+            "--loop-last",
+            "2",
+            "--rounds-at-most",
+            "5",
+            "--round-ms",
+            "20000",
+        ];
+        let mut with_continue = line.to_vec();
+        with_continue.extend_from_slice(&["--continue", "state/list"]);
+        for (given, declared) in [
+            (
+                with_continue,
+                json!({"first": 1, "last": 2, "rounds_at_most": 5, "round_ms": 20000,
+                       "continue": "state/list"}),
+            ),
+            (
+                line.to_vec(),
+                json!({"first": 1, "last": 2, "rounds_at_most": 5, "round_ms": 20000}),
+            ),
+        ] {
+            let shortcut = record_mark_request_from_flags(&flags(&given)).expect("request");
+            let request: MarkRequest = serde_json::from_value(json!({
+                "schema_version": LAB_RECORD_MARK_SCHEMA,
+                "loop": declared
+            }))
+            .expect("the request form");
+            assert_eq!(shortcut, request);
+        }
+        let removed = record_mark_request_from_flags(&flags(&["--remove-loop"])).expect("request");
+        let request: MarkRequest = serde_json::from_value(json!({
+            "schema_version": LAB_RECORD_MARK_SCHEMA,
+            "remove_loop": true
+        }))
+        .expect("the request form");
+        assert_eq!(removed, request);
+
+        for given in [
+            &[
+                "--loop-first",
+                "1",
+                "--loop-last",
+                "2",
+                "--round-ms",
+                "20000",
+            ][..],
+            &["--loop-first", "1"][..],
+            &["--continue", "state/list"][..],
+            &[
+                "--loop-first",
+                "1",
+                "--loop-last",
+                "2",
+                "--rounds-at-most",
+                "many",
+                "--round-ms",
+                "20000",
+            ][..],
+        ] {
+            let error = record_mark_request_from_flags(&flags(given)).expect_err("refused");
+            assert_eq!(
+                error.code, "validation_failed",
+                "{given:?}: {}",
                 error.message
             );
         }

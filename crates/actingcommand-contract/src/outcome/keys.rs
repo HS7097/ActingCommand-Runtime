@@ -191,6 +191,8 @@ outcome_keys! {
     optional_after_problem: vocab(optional_after_problem),
     // #506 T2: why a press step a stopped recording inserts before one of its steps cannot hold.
     insert_before_problem: vocab(insert_before_problem),
+    // #506 T3: why a loop a stopped recording declares over steps of its path cannot hold.
+    loop_problem: vocab(loop_problem),
     unknown_reason: vocab(unknown_reason),
     rule_id: token,
     unknown_clause: vocab(unknown_clause),

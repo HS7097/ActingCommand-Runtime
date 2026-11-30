@@ -74,6 +74,10 @@ mod gate_463_r4;
 // step's effect, and record stop generates it as a press step that stays on that page.
 #[cfg(test)]
 mod gate_506_t2;
+// #506 T3: a stopped recording declares a bounded loop over steps of its path, and record stop
+// generates it, the step after the loop's last taking the loop page.
+#[cfg(test)]
+mod gate_506_t3;
 // #463 S1-1: a press is recorded by the command that makes it (`tap`, `swipe`, `long-tap
 // --record`), with the screen before it and the screen after it.
 #[cfg(test)]

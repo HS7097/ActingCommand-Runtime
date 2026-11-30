@@ -11,12 +11,13 @@ use super::fold::scan_not_selected;
 use super::follow::{follow_invalid, located_page_problem};
 use super::inserted::insert_before_invalid;
 use super::key::key_invalid;
+use super::looped::{LoopPlaces, loop_holds};
 use super::marks::{value_test_declaration, value_test_side_ocr};
 use super::model::{
     ClickFollowForm, ClickGesture, LabRecording, MarkFamily, RecordDestination, RecordRect,
     RecordSize, RecordedFrame, RecordedKey, RecordedMark, RecordingDefaults, RecordingEnding,
-    RecordingStep, ScanNumber, SelectConfirmSpec, SelectNameSpec, SelectSpec, SelfTest,
-    SelfTestMargin, SelfTestStatus, StepClick, StepOptional, StepPresses, StepSelect,
+    RecordingLoop, RecordingStep, ScanNumber, SelectConfirmSpec, SelectNameSpec, SelectSpec,
+    SelfTest, SelfTestMargin, SelfTestStatus, StepClick, StepOptional, StepPresses, StepSelect,
     StepTransition,
 };
 use super::select::{empty_end_key, on_empty_key, select_invalid};
@@ -230,6 +231,15 @@ impl PlanEnding {
     }
 }
 
+/// #506 T3: the recording's loop as the package declares it: where it lies among the plan's steps
+/// (the indexes of its first and last steps and of the step that takes the loop page) and the loop
+/// as the recording declared it.
+#[derive(Debug, Clone)]
+pub(crate) struct PlanLoop {
+    pub(crate) places: LoopPlaces,
+    pub(crate) declared: RecordingLoop,
+}
+
 /// The package a recording generates, before it is encoded.
 #[derive(Debug, Clone)]
 pub(crate) struct Plan {
@@ -269,9 +279,20 @@ pub(crate) struct Plan {
     /// (`provenance.destination: "local"`), and a public recording's regression cases hold no pixel
     /// of a value reading (`cases::scene_regions`).
     pub(crate) destination: RecordDestination,
+    /// #506 T3: the recording's loop, generated as the entry task's `loop`; `None` without one.
+    pub(crate) step_loop: Option<PlanLoop>,
 }
 
 impl Plan {
+    /// #506 T3: whether the step at `index` is the step after the loop's last, which takes the loop
+    /// page (its page, required and forbidden marks are the loop's first step's, whose rule that
+    /// step writes).
+    pub(crate) fn takes_loop_page(&self, index: usize) -> bool {
+        self.step_loop
+            .as_ref()
+            .is_some_and(|looped| looped.places.returning == index)
+    }
+
     pub(crate) fn numbered(&self, number: u32) -> String {
         format!("{number:0width$}", width = self.width)
     }
@@ -1193,6 +1214,17 @@ pub(crate) fn survey(recording: &LabRecording, settings: &StopSettings) -> LabRe
             ))?;
         }
     }
+    // #506 T3: the recording's loop holds on its path as it stands (the rules of the kernel's loop
+    // admission the recording decides, and no own mark of the step that takes the loop page named
+    // elsewhere); one that no longer holds generates no package.
+    let mut looped = None;
+    if let Some(declared) = &recording.step_loop {
+        match loop_holds(recording, &effective, declared) {
+            Ok(places) => looped = Some(places),
+            Err(error) => lacks.or_refusal(error)?,
+        }
+    }
+    let returning_index = looped.map(|places| effective[places.returning].index);
     for (position, pair) in effective.windows(2).enumerate() {
         let after_stop = pair[0]
             .application
@@ -1228,7 +1260,11 @@ pub(crate) fn survey(recording: &LabRecording, settings: &StopSettings) -> LabRe
     let numbered = |number: usize| format!("{number:0width$}");
     let mut marks = BTreeMap::new();
     let mut emitted = Vec::new();
-    for step in &effective {
+    // #506 T3: the step that takes the loop page generates none of its own marks.
+    for step in effective
+        .iter()
+        .filter(|step| Some(step.index) != returning_index)
+    {
         for mark in &step.marks {
             emitted.push(mark.id.clone());
             marks.insert(mark.id.clone(), mark.clone());
@@ -1255,10 +1291,24 @@ pub(crate) fn survey(recording: &LabRecording, settings: &StopSettings) -> LabRe
         emitted.push(mark.id.clone());
         marks.insert(mark.id.clone(), mark.clone());
     }
-    let mut steps = Vec::with_capacity(n);
+    let mut steps: Vec<PlanStep> = Vec::with_capacity(n);
     for (position, step) in effective.iter().enumerate() {
         let number = position + 1;
         let at = numbered_step(position, step);
+        // #506 T3: the step after the loop's last takes the loop page, as a press step takes the
+        // page it presses on: the name, the marks it requires and those it forbids of the loop's
+        // first step, which comes before it and whose own marks were checked there. Its own marks,
+        // the marks it reuses or forbids and its anchor name no page of the package.
+        let loop_page = looped
+            .filter(|places| places.returning == position)
+            .and_then(|places| steps.get(places.first))
+            .map(|first| {
+                (
+                    first.page.clone(),
+                    first.required.clone(),
+                    first.forbidden.clone(),
+                )
+            });
         // #506 T2: a press step has no page of its own; it takes the next step's below.
         let page = (!step.is_application_entry() && step.inserted_before.is_none()).then(|| {
             match &step.page {
@@ -1280,7 +1330,13 @@ pub(crate) fn survey(recording: &LabRecording, settings: &StopSettings) -> LabRe
             ),
             _ => (None, Vec::new()),
         };
-        for id in required.iter().chain(&transition_required) {
+        let own_required: &[String] = if loop_page.is_some() { &[] } else { &required };
+        let own_forbidden: &[String] = if loop_page.is_some() {
+            &[]
+        } else {
+            &step.forbidden
+        };
+        for id in own_required.iter().chain(&transition_required) {
             if !marks.contains_key(id) {
                 lacks.push(
                     ReadyMissing::ReusedMarkMissing,
@@ -1301,7 +1357,7 @@ pub(crate) fn survey(recording: &LabRecording, settings: &StopSettings) -> LabRe
         }
         // Workflow #390 LAB-2: the forbidden marks are marks of other effective steps, and the
         // anchor is an own template mark of the step.
-        for id in &step.forbidden {
+        for id in own_forbidden {
             if !marks.contains_key(id) {
                 lacks.push(
                     ReadyMissing::ForbiddenMarkMissing,
@@ -1320,7 +1376,7 @@ pub(crate) fn survey(recording: &LabRecording, settings: &StopSettings) -> LabRe
                 );
             }
         }
-        if let Some(id) = &step.anchor
+        if let Some(id) = step.anchor.as_ref().filter(|_| loop_page.is_none())
             && !step
                 .marks
                 .iter()
@@ -1341,13 +1397,24 @@ pub(crate) fn survey(recording: &LabRecording, settings: &StopSettings) -> LabRe
                 ),
             );
         }
+        let mut planned = (*step).clone();
+        let (page, required, forbidden, anchor) = match loop_page {
+            Some((page, required, forbidden)) => {
+                planned.marks.clear();
+                planned.reused.clear();
+                planned.forbidden.clear();
+                planned.anchor = None;
+                (page, required, forbidden, None)
+            }
+            None => (page, required, step.forbidden.clone(), step.anchor.clone()),
+        };
         steps.push(PlanStep {
             number: u32::try_from(number).unwrap_or(u32::MAX),
-            step: (*step).clone(),
+            step: planned,
             page,
             required,
-            forbidden: step.forbidden.clone(),
-            anchor: step.anchor.clone(),
+            forbidden,
+            anchor,
             transition_page,
             transition_required,
         });
@@ -1506,11 +1573,21 @@ pub(crate) fn survey(recording: &LabRecording, settings: &StopSettings) -> LabRe
             )
         }));
     }
+    // #506 T3: the recording's loop as the package declares it.
+    let step_loop = looped
+        .zip(recording.step_loop.clone())
+        .map(|(places, declared)| PlanLoop { places, declared });
     let timeout_ms = match settings.timeout_ms {
         Some(timeout) => timeout,
         None => {
+            // #506 T3: and the loop's rounds after the first, each the time it declares.
+            let rounds_after_first = step_loop.as_ref().map_or(0, |looped| {
+                u64::from(looped.declared.rounds_at_most.saturating_sub(1))
+                    .saturating_mul(looped.declared.round_ms)
+            });
             let computed =
-                default_timeout(&steps, &runs, step_timeout, arrival, application_arrival);
+                default_timeout(&steps, &runs, step_timeout, arrival, application_arrival)
+                    .saturating_add(rounds_after_first);
             if computed > MAX_TIMEOUT_MS {
                 warnings.push(json!({
                     "code": "task_timeout_clamped",
@@ -1584,6 +1661,7 @@ pub(crate) fn survey(recording: &LabRecording, settings: &StopSettings) -> LabRe
         needs_review,
         endings,
         destination: recording.destination,
+        step_loop,
     })))
 }
 
@@ -3104,6 +3182,7 @@ pub(crate) fn select_probe_plan(
         endings: Vec::new(),
         // #463 PRIV-3: a probe package is written nowhere and made no case of.
         destination: RecordDestination::Public,
+        step_loop: None,
     })
 }
 
@@ -3410,6 +3489,30 @@ fn click_json(plan: &Plan, click: &StepClick) -> LabResult<Value> {
     }
 }
 
+/// #506 T3 (`contracts/linear-steps.md`, "A bounded loop"): the entry task's `loop` of the
+/// recording's loop: the operations of its first and last steps, its rounds at most, the time of a
+/// round and, where it declares one, `continue` present on the target of its mark.
+fn loop_json(plan: &Plan, looped: &PlanLoop) -> Value {
+    let mut member = Map::new();
+    member.insert(
+        "first".into(),
+        json!(plan.operation_id(&plan.steps[looped.places.first])),
+    );
+    member.insert(
+        "last".into(),
+        json!(plan.operation_id(&plan.steps[looped.places.last])),
+    );
+    member.insert(
+        "rounds".into(),
+        json!({"at_most": looped.declared.rounds_at_most}),
+    );
+    member.insert("round_ms".into(), json!(looped.declared.round_ms));
+    if let Some(mark) = &looped.declared.continue_mark {
+        member.insert("continue".into(), json!({"present": plan.target_id(mark)}));
+    }
+    Value::Object(member)
+}
+
 /// Each page's rule: its required marks and (Workflow #390 LAB-2) the marks it forbids, named by
 /// their targets. A page's own anchor is not listed: the anchor declares the page and the page
 /// requires its target `page/<page>` without a rule; a page whose rule would be empty has none.
@@ -3421,9 +3524,16 @@ fn page_rules(plan: &Plan) -> Map<String, Value> {
             .collect::<Vec<_>>()
     };
     let mut rules = Map::new();
-    // #506 T2: a press step's page is the next step's, whose rule that step writes.
-    for step in plan.steps.iter().filter(|step| !step.is_press()) {
-        if let Some(page) = &step.page {
+    // #506 T2: a press step's page is the next step's, whose rule that step writes. #506 T3: the
+    // page the step after the loop's last takes is the loop's first step's, whose rule that step
+    // writes; its page transition's rule is its own.
+    for (index, step) in plan
+        .steps
+        .iter()
+        .enumerate()
+        .filter(|(_, step)| !step.is_press())
+    {
+        if let Some(page) = step.page.as_ref().filter(|_| !plan.takes_loop_page(index)) {
             let required = targets(step.required.as_slice(), step.anchor.as_ref());
             let forbidden = targets(step.forbidden.as_slice(), None);
             let mut rule = Map::new();
@@ -3680,6 +3790,10 @@ pub(crate) fn render(
         }
     }
     task.insert("operations".into(), Value::Array(operations));
+    // #506 T3: the recording's loop, from its first step's operation to its last's.
+    if let Some(looped) = &plan.step_loop {
+        task.insert("loop".into(), loop_json(plan, looped));
+    }
 
     let task_dir = plan.task_dir();
     let mut entries = BTreeMap::new();

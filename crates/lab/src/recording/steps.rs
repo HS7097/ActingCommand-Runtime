@@ -18,12 +18,13 @@ use super::frames::{
     LoadedFrame, check_frame_size, crop_store_path, frame_store_path, read_frame_file,
     read_stored_frame, rect_inside, scaled_to_recording,
 };
-use super::generate::{page_required, required_ids};
+use super::generate::{effective_steps, page_required, required_ids};
 use super::inserted::{
     insert_before_invalid, insert_before_recording_active, optional_after_invalid,
     recording_active as inserted_recording_active,
 };
 use super::key::{apply_key, check_key_step, key_effect_exists, key_on_dropped, key_on_entry};
+use super::looped::{LOOP_PAGE_MISMATCH, loop_holds, loop_recording_active};
 use super::marks::{
     EvalFrame, MarkRejection, derive_check, evaluate_mark, prepare_mark, validate_mark_id,
 };
@@ -35,8 +36,9 @@ use super::model::{
     LAB_RECORDING_DEFAULT_TEMPLATE_THRESHOLD, LAB_RECORDING_MAX_GESTURE_MS, LAB_RECORDING_SCHEMA,
     LabRecording, MarkFamily, MarkRequest, MarkSpec, OpaqueJson, OptionalAfterSpec,
     RecordDestination, RecordPoint, RecordRect, RecordSize, RecordedFrame, RecordedMark,
-    RecordingDefaults, RecordingEnding, RecordingStep, SelfTestStatus, StepApplication, StepClick,
-    StepOptional, StepSelect, StepTransition, ValueTestRight, value_test_side_id,
+    RecordingDefaults, RecordingEnding, RecordingLoop, RecordingStep, SelfTestStatus,
+    StepApplication, StepClick, StepOptional, StepSelect, StepTransition, ValueTestRight,
+    value_test_side_id,
 };
 use super::select::{
     OTHER_PAGE_PASSES, PAGE_PASSES_ON_OTHER_FRAME, SELECT_REJECTION_ID, SELF_TEST_ERROR,
@@ -145,6 +147,8 @@ pub(crate) fn new_recording(
         base_size,
         // #463 PRIV-3: public until `record start` gives another destination.
         destination: RecordDestination::Public,
+        // #506 T3: a stopped recording declares its loop.
+        step_loop: None,
     }
 }
 
@@ -2984,6 +2988,104 @@ pub(crate) fn remove_inserted(session: &mut Session, index: u32) -> LabResult<()
         ));
     }
     step_mut(&mut session.recording, index)?.dropped = true;
+    Ok(())
+}
+
+/// #506 T3 (`contracts/lab-recording.md`, "Declaring a loop after stop"): `record mark
+/// --loop-first <a> --loop-last <b> --rounds-at-most <n> --round-ms <ms>`: the stopped recording
+/// declares the loop `declared`, in place of any it held, without recording again. An active
+/// recording takes none (`recording_active`); the loop keeps every rule of the kernel's loop
+/// admission the recording decides, and the step that takes the loop page has no own mark named
+/// elsewhere ([`loop_holds`]); and the page of the loop's first step, which that step takes, holds
+/// on each of its live frames: each mark it requires passes there and each it forbids does not
+/// ([`mark_on_frame`]; a mark that cannot be evaluated there, an OCR mark without a model, is not
+/// refused). A mark that does not hold is `record_mark_rejected` (`loop_page_mismatch`, naming the
+/// frame, the step and the loop's first step), and nothing is written.
+pub(crate) fn apply_loop(
+    session: &mut Session,
+    declared: &RecordingLoop,
+    ocr: &LabOcr,
+) -> LabResult<()> {
+    if !session.stopped {
+        return Err(loop_recording_active(Some(declared.first)));
+    }
+    let (first, returning) = {
+        let effective = effective_steps(&session.recording);
+        let places = loop_holds(&session.recording, &effective, declared)?;
+        (
+            effective[places.first].clone(),
+            effective[places.returning].clone(),
+        )
+    };
+    let live = returning
+        .frames
+        .iter()
+        .filter(|frame| !frame.superseded)
+        .cloned()
+        .collect::<Vec<_>>();
+    ensure_loaded(session, &live)?;
+    let marks = page_marks(&session.recording);
+    let required = page_required(&first, &marks);
+    let frames = live
+        .iter()
+        .map(|entry| {
+            session
+                .cache
+                .get(&entry.sha256)
+                .map(|frame| EvalFrame {
+                    id: entry.frame_id.as_str(),
+                    frame,
+                })
+                .ok_or_else(|| invalid("validation_failed", "frame was not loaded"))
+        })
+        .collect::<LabResult<Vec<_>>>()?;
+    let mut rejections = Vec::new();
+    for (id, wanted) in required
+        .iter()
+        .map(|id| (id, SelfTestStatus::Passed))
+        .chain(
+            first
+                .forbidden
+                .iter()
+                .map(|id| (id, SelfTestStatus::Failed)),
+        )
+    {
+        // A mark no effective step holds is `record stop`'s refusal (`reuse_source_missing`).
+        let Some(mark) = marks.get(id) else {
+            continue;
+        };
+        for frame in &frames {
+            let refusal = match mark_on_frame(session, None, mark, frame, ocr)? {
+                (_, Some(error)) => Some((
+                    SELF_TEST_ERROR,
+                    json!({"frame_id": frame.id, "step": returning.index, "error": error}),
+                )),
+                (status, None) if status != wanted && status != SelfTestStatus::NotEvaluated => {
+                    Some((
+                        LOOP_PAGE_MISMATCH,
+                        json!({
+                            "frame_id": frame.id,
+                            "step": returning.index,
+                            "page_of": first.index,
+                            "forbidden": wanted == SelfTestStatus::Failed
+                        }),
+                    ))
+                }
+                (_, None) => None,
+            };
+            if let Some((reason, detail)) = refusal {
+                rejections.push(MarkRejection::new(id, reason, detail));
+                break;
+            }
+        }
+    }
+    if !rejections.is_empty() {
+        return Err(rejected(
+            &rejections,
+            required.len() + first.forbidden.len(),
+        ));
+    }
+    session.recording.step_loop = Some(declared.clone());
     Ok(())
 }
 

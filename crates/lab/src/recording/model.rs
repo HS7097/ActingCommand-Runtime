@@ -127,6 +127,12 @@ pub struct LabRecording {
     /// it loads as public and is written byte for byte as it was.
     #[serde(default, skip_serializing_if = "RecordDestination::is_public")]
     pub destination: RecordDestination,
+    /// #506 T3 (`contracts/lab-recording.md`, "Declaring a loop after stop"): the loop the stopped
+    /// recording declared (`record mark --loop-first`), which `record stop` generates as the entry
+    /// task's `loop`. Absent on a recording without one, so that it is byte-identical to one an
+    /// earlier build wrote; an earlier build refuses one that holds it.
+    #[serde(default, rename = "loop", skip_serializing_if = "Option::is_none")]
+    pub step_loop: Option<RecordingLoop>,
 }
 
 /// #463 PRIV-3 (`contracts/lab-recording.md`, "A recording's destination"; the owner's ruling of
@@ -292,6 +298,31 @@ pub struct InsertBeforeSpec {
     #[serde(default)]
     pub presses: Option<StepPresses>,
 }
+
+/// #506 T3 (`contracts/lab-recording.md`, "Declaring a loop after stop"): a bounded loop a stopped
+/// recording declares over steps of its path, the `loop` of a `record mark` request and of the
+/// recording: the recorded steps `first` and `last` (serial numbers) whose operations open and
+/// close each round, the rounds at most (`rounds_at_most`, 1 to 1000), the time one round takes
+/// (`round_ms`, 1 to 1800000) and, optionally, the mark whose presence on a round's frame lets the
+/// round go on (`continue`). `record stop` generates it as the entry task's `loop`
+/// (`contracts/linear-steps.md`, "A bounded loop"), and the step after `last` takes the loop page,
+/// `first`'s.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecordingLoop {
+    pub first: u32,
+    pub last: u32,
+    pub rounds_at_most: u32,
+    pub round_ms: u64,
+    #[serde(default, rename = "continue", skip_serializing_if = "Option::is_none")]
+    pub continue_mark: Option<String>,
+}
+
+/// #506 T3: the most rounds a loop may declare (`contracts/linear-steps.md`, "A bounded loop").
+pub const LAB_RECORDING_MAX_LOOP_ROUNDS: u32 = 1_000;
+
+/// #506 T3: the longest round a loop may declare, the largest task timeout.
+pub const LAB_RECORDING_MAX_ROUND_MS: u64 = 1_800_000;
 
 /// #506 T2: the most presses a press step may declare (`contracts/linear-steps.md`, "Pressing on
 /// one page").
@@ -1511,6 +1542,16 @@ pub struct MarkRequest {
     /// was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub insert_before: Option<InsertBeforeSpec>,
+    /// #506 T3: the loop the stopped recording declares over steps of its path (`record mark
+    /// --loop-first <a> --loop-last <b> --rounds-at-most <n> --round-ms <ms>`, `--continue
+    /// <mark>`), in place of any it held; alone in the request. Absent on a request without it,
+    /// which is then byte for byte what it was.
+    #[serde(default, rename = "loop", skip_serializing_if = "Option::is_none")]
+    pub step_loop: Option<RecordingLoop>,
+    /// #506 T3: the stopped recording gives up its loop (`record mark --remove-loop`); alone in the
+    /// request.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub remove_loop: bool,
     /// #463 S2-5 (`contracts/lab-recording.md`, "Drawing a box"): boxes drawn on the step's primary
     /// frame, each a region the step's page is recognized by or the region its click presses;
     /// absent on a request without one, which is then byte for byte what it was.
@@ -2422,6 +2463,12 @@ pub struct MarkOutcome {
     /// #463 KR-1: the step's key with the click it replaced, on a step that presses a key.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub key: Option<RecordedKey>,
+    /// #506 T3: the loop the recording holds after a command that declared one.
+    #[serde(rename = "loop", skip_serializing_if = "Option::is_none")]
+    pub step_loop: Option<RecordingLoop>,
+    /// #506 T3: the loop the command gave up, as the recording held it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub removed_loop: Option<RecordingLoop>,
 }
 
 /// #463 S2-5: a box of the request as the step took it: its rectangle and, for a recognize box,
@@ -2603,6 +2650,11 @@ pub struct StepView {
     /// that presses a key.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub key: Option<RecordedKey>,
+    /// #506 T3: on the step after the last step of the recording's loop, the step whose page it
+    /// takes, the loop's first: `record stop` generates it on the loop page, and its own marks are
+    /// not generated.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub loop_page_of: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -2622,6 +2674,9 @@ pub struct LabStatusView {
     /// #463 R2: the recording's endings as it holds them, when it has any.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub endings: Vec<RecordingEnding>,
+    /// #506 T3: the recording's loop, when it declared one.
+    #[serde(rename = "loop", skip_serializing_if = "Option::is_none")]
+    pub step_loop: Option<RecordingLoop>,
 }
 
 /// `record status` lab field: unavailable with a reason, or the recording view.
