@@ -4,7 +4,7 @@
 program of its own: the Runtime will speak to it as a separate process, as it speaks to adb.
 Nothing of the workspace depends on it.
 
-## This version (ACIB-0, ACIB-1 in 0.12.73; ACIB-2, ACIB-3 in 0.12.74; ACIB-3b, ACIB-3c in 0.12.75; ACIB-3d in 0.12.76; ACIB-TOUCH in 0.12.111; ACIB-FRONT in 0.12.112)
+## This version (ACIB-0, ACIB-1 in 0.12.73; ACIB-2, ACIB-3 in 0.12.74; ACIB-3b, ACIB-3c in 0.12.75; ACIB-3d in 0.12.76; ACIB-TOUCH in 0.12.111; ACIB-FRONT, ACIB-FRONT2 in 0.12.112)
 
 Each run is one command; it prints **one JSON line** on standard output and ends with status 0
 when the command was answered, or 1 when it was refused or failed. A refused or failed line
@@ -71,10 +71,10 @@ dictionary, which can name other applications). (ACIB-TOUCH) The screen's media 
 are taken off their sockets, their bytes dropped unread. Of the display service's answers only
 their shape is shown (kinds, counts, booleans, member names cut as a service's name is), of a HID
 surface its number and usages and never its product's name, and of every error of these services
-only its kind. (ACIB-FRONT) The application state notifications `app-state-probe` listens to name
-an application, its executable, its pid and its state, of every application on the phone: they
-stay in memory for the command, and of every application but the one bundle asked for only counts
-are printed.
+only its kind. (ACIB-FRONT) The application state notifications `app-state-probe` (and,
+ACIB-FRONT2, `front`) listens to name an application, its executable, its pid and its state, of
+every application on the phone: they stay in memory for the command, and of every application but
+the one bundle asked for only counts are printed.
 
 **No log subscriber, ever, without redaction.** `acib` installs no log subscriber and no
 logger. The library itself traces, at warning level, the whole error dictionary a phone answers
@@ -900,42 +900,71 @@ neither changes the phone. Both take `--bundle <id>` as `running` does, and take
 
 - `acib front --device <n> --bundle <id> --expect <shape>`, read-only. `<shape>` is the shape of
   the frame the question is about, `portrait` or `landscape` (`--expect` is required, and taken by
-  `front` alone). After the steps of `running`, the interface orientation as the reader
-  `springboard` of `orientation` reads it (a lockdown service, no tunnel), within the command's
-  deadline (one the deadline cuts is that reader's `deadline_passed`, the look kept). The line names
-  `expect`; `process`, what `running` names of the bundle (`installed`, `running`, `pids`,
-  `extension_pids`, `located`, `application_located`, or its `problem` with `error_kind`);
-  `interface`, as a reader of `orientation` answers (`{"via":"springboard","orientation":<word>}`,
-  or `{"via":"springboard","problem":<word>,"error":<text>}`; none when the bundle is not
-  installed); and `front`, one of:
-  - `in_front` (status 0): the application's own process is listed and the orientation is of the
-    shape (`portrait` and `portrait_upside_down` are `portrait`; `landscape_right` and
-    `landscape_left` are `landscape`). **Not a proof**: it is what agrees with the application in
-    front. Another view of the same shape over a running application (a system sheet or alert,
-    another application) reads the same, and the frame the question is about was taken before
-    the reads. Seen on a phone on 2026-12-01: with one application in front and another left in
-    the background, both of the shape asked about, `front` answered `in_front` of each; the
-    list still holds the process of an application the phone has suspended.
+  `front` alone). After the steps of `running`, (ACIB-FRONT2) when the list locates the
+  application's own process, on the same connection to the instruments server, the application
+  state notifications, turned on as `app-state-probe` turns them on (below, the same code): `front`
+  reads them as they come until the application's own notification (told as `app-state-probe`
+  tells it, `by`), for at most 500 ms from the request that turned them on and no later than the
+  command's deadline less 500 ms, then turns them off. Then the interface orientation as the
+  reader `springboard` of `orientation` reads it (a lockdown service, no tunnel), within the
+  command's deadline (one the deadline cuts is that reader's `deadline_passed`, the look kept). The
+  line names `expect`; `process`, what `running` names of the bundle (`installed`, `running`,
+  `pids`, `extension_pids`, `located`, `application_located`, or its `problem` with `error_kind`);
+  (ACIB-FRONT2) `app_state`, what the notifications told of the application (none when the list
+  did not locate its own process: the bundle not installed, not running, or the look telling
+  nothing): `via` (`notifications`, the one way), then of its own notification the state's text as
+  the phone wrote it (`state`, cut as a service's name is: `withheld` when it could carry an
+  identifier, none when empty), its `pid`, when it came (`ms`, from the request that turned them on)
+  and `by`; or the `problem` of what was not read (below), with `error_kind` where the library gave
+  an error; and, once they were turned on, `received` (how many notifications came, of every
+  application: a count alone) and `turned_off`. Of another application nothing else is printed:
+  no name, path, state or pid. `interface`, as a reader of `orientation` answers
+  (`{"via":"springboard","orientation":<word>}`, or
+  `{"via":"springboard","problem":<word>,"error":<text>}`; none when the bundle is not installed);
+  and `front`, one of:
+  - `in_front` (status 0): the application's own process is listed, (ACIB-FRONT2) its own
+    notification says `Running`, and the orientation is of the shape (`portrait` and
+    `portrait_upside_down` are `portrait`; `landscape_right` and `landscape_left` are
+    `landscape`). **Not a proof**: it is what agrees with the application in front. `Running` is
+    what the phone said of the application in front, and a view of the same shape over it (a
+    system sheet or alert) is not known to change it: whether the phone then still says `Running`
+    of the application under it has not been seen, nor whether it ever says `Running` of an
+    application behind another; so such a view still reads `in_front`, as far as is known. And the
+    frame the question is about was taken before the reads. Seen on a
+    phone on 2026-12-01, before ACIB-FRONT2: with one application in front and another left in the
+    background, both of the shape asked about, `front` answered `in_front` of each; the list still
+    holds the process of an application the phone has suspended. Since ACIB-FRONT2 the one left
+    in the background answers `not_in_front` with `suspended` when its notification says so (not
+    yet run on a phone).
   - `not_in_front` (status 0), with `mismatch`, the first read that disagrees: `not_installed` (the
-    lookup does not hold the bundle; no tunnel is built and no orientation read), `not_running`
-    (the list locates processes and none of the application itself), `orientation_differs` (the
-    phone reports an orientation of the other shape; a list that could not be read does not stop
-    this deciding).
+    lookup does not hold the bundle; no tunnel is built, nothing listened to and no orientation
+    read), `not_running` (the list locates processes and none of the application itself; nothing
+    listened to), (ACIB-FRONT2) `suspended` (its own notification says `Suspended`),
+    `orientation_differs` (the phone reports an orientation of the other shape; a list or a state
+    that could not be read does not stop this deciding).
   - `unknown` (status 1), with `problem`, when nothing read disagrees and something was not read:
     the look's word (`application_lookup_failed`, `bundle_path_unreadable`,
     `service_handshake_failed`, `process_list_failed`, `process_paths_unreadable`), or, the
-    application running, the orientation's read's word (`orientation_failed`, `service_refused`,
-    `deadline_passed` and the words of the lockdown session), or `orientation_unknown` (the phone
-    reported the orientation unknown).
+    application running, (ACIB-FRONT2) the word of its state not read (`state_not_heard`: the 500
+    ms passed with no notification of its own; `deadline_passed`: the command's deadline ended
+    the wait first; `state_unrecognized`: its own notification named another state than `Running`
+    and `Suspended`, its text in `state`; `channel_refused` and `notifications_enable_failed`: the
+    notifications were not turned on; `notifications_read_failed`: a read failed before its own
+    came), or, its state `Running`, the orientation's read's word (`orientation_failed`,
+    `service_refused`, `deadline_passed` and the words of the lockdown session), or
+    `orientation_unknown` (the phone reported the orientation unknown).
 
   A refusal of the whole command (`not_paired`, a word of the tunnel, a `deadline_passed` before
   the orientation's read) names no `front`: it tells nothing either. For example
   `{"command":"front","device":3,"bundle":"com.example.app","expect":"landscape","process":
   {"installed":true,"running":true,"pids":[412],"extension_pids":[],"located":180,
-  "application_located":"directly_inside"},"interface":{"via":"springboard",
-  "orientation":"landscape_right"},"front":"in_front","stage_ms":{…}}`. `front` goes through
-  `usbmuxd`, `application_lookup`, `proxy_tunnel`, `discovery_handshake`, `service_connection`,
-  `server_first_message`, `process_list`, `interface_orientation`.
+  "application_located":"directly_inside"},"app_state":{"via":"notifications","state":"Running",
+  "pid":412,"ms":3,"by":["pid","path"],"received":181,"turned_off":true},"interface":
+  {"via":"springboard","orientation":"landscape_right"},"front":"in_front","stage_ms":{…}}`.
+  `front` goes through `usbmuxd`, `application_lookup`, `proxy_tunnel`, `discovery_handshake`,
+  `service_connection`, `server_first_message`, `process_list`, (ACIB-FRONT2, when the list
+  locates the application's own process) `notifications_on`, `notifications_wait`,
+  `notifications_off`, and `interface_orientation`.
 - `acib app-state-probe --device <n> --bundle <id> [--wait-ms <ms>]`, read-only: what the
   instruments server's application state notifications say, to tell whether they could answer
   which application is in front. After the steps of `running` (a bundle the lookup does not hold
@@ -983,7 +1012,7 @@ neither changes the phone. Both take `--bundle <id>` as `running` does, and take
   application brought forward gave `Running`, and another brought forward in its place gave
   `Suspended` of it within a second. So one run can tell an application that is not in front
   (`Suspended`); whether `Running` is ever said of an application behind another was not seen.
-  `front` does not read these notifications in this version.
+  (ACIB-FRONT2) `front` reads these notifications since (above).
 
 ### Touching the screen: `hid-probe`, `stream`, `tap`, `long-tap`, `swipe`, `drag` (ACIB-TOUCH)
 
@@ -1478,7 +1507,8 @@ The problem words: `command_line_invalid`, `async_runtime_failed`, `deadline_pas
 `stream_start_unanswered`, `no_time_left`, `hid_surfaces_failed`, `touchscreen_not_listed`,
 `release_all_failed`, `touch_send_failed`, `gesture_deadline_reached`, `release_failed`,
 `stream_stop_failed`, `stream_stop_unanswered`, `orientation_unknown`,
-`notifications_enable_failed`, `notifications_read_failed`. The error kinds:
+`notifications_enable_failed`, `notifications_read_failed`, `state_not_heard`,
+`state_unrecognized`. The error kinds:
 `device_refused`, `answer_unreadable`, `connection_failed`, `xpc_failed`, `other` (each named,
 with its cause, where `probe`'s ways and `running`, `launch` and `stop` are described above; of
 the touch commands, `device_refused` is the display service's or the HID service's own refusal,
@@ -1501,9 +1531,11 @@ Not in this version: a sure answer to which application is in front (the library
 request that asks it: its lists of applications and processes carry no mark of the application in
 front; ACIB-FRONT: `front` reads what agrees with it, and `app-state-probe` what the application
 state notifications give, whose source does not show whether turning them on brings an account
-of the present: "Is it in front", above), keys and text (ACIB-TOUCH: touches are in it), pairing,
-mounting an image, the pictures of the screen's media stream (`stream` and the gestures start it
-and never read it), and a mode that stays up between requests.
+of the present; ACIB-FRONT2: `front` reads the application's own notification too, which tells
+`Suspended` apart, and a view over the application is not known to: "Is it in front", above),
+keys and text (ACIB-TOUCH: touches are in it), pairing, mounting an image, the pictures of the
+screen's media stream (`stream` and the gestures start it and never read it), and a mode that
+stays up between requests.
 
 ## Clean room
 
@@ -1526,4 +1558,5 @@ read. (ACIB-FRONT) `front`, `release` and `app-state-probe` were derived from th
 source (0.1.68: `services/dvt/notifications.rs`, `services/dvt/remote_server.rs`,
 `services/core_device/display_stream/client.rs`), its own MIT-licensed example
 (`tools/src/notifications.rs`, at its tag `v0.1.68`) and this program's own commands, and nothing
-else.
+else. (ACIB-FRONT2) `front`'s reading of the notifications is `app-state-probe`'s own code and what
+it showed on a phone, and nothing else.

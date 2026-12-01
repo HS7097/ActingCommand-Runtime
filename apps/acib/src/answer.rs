@@ -32,7 +32,9 @@
 //! ([`ReleaseLine`]) whether its clearing was sent and what was done with the stream; the line of
 //! `app-state-probe` ([`AppStateProbe`]) counts of every application's state notifications and,
 //! of the one bundle's alone, each notification's time, pid, texts (cut as a service's name is)
-//! and how it was told to be the bundle's: no other application's name, path or pid.
+//! and how it was told to be the bundle's: no other application's name, path or pid. (ACIB-FRONT2)
+//! The line of `front` holds of those notifications ([`AppState`]) the one bundle's own state, its
+//! pid, its time and how it was told, and of every application a count alone.
 
 use crate::gesture::{FrameOrientation, FrameSize, Normalized, Performed};
 use crate::key::DeviceKey;
@@ -90,7 +92,9 @@ pub enum Problem {
     /// it was waiting in, and (ACIB-3b) a line of `running`, `launch` and `stop` the `stage` it
     /// was waiting in and `stage_ms`, the time of each stage that finished before it. Of
     /// `orientation`, a reader that had not answered by then answers it, and so does each
-    /// reader after it, which is not asked.
+    /// reader after it, which is not asked. (ACIB-FRONT2) Of `front`'s `app_state`, the deadline
+    /// less the time kept to turn the notifications off came before the application's own
+    /// notification.
     DeadlinePassed,
     /// The environment variable `--key-salt-env` names is unset, not UTF-8, or holds fewer than
     /// 16 bytes (an empty one included) or more than 1024: refused before usbmuxd is asked.
@@ -162,7 +166,7 @@ pub enum Problem {
     ServiceHandshakeFailed,
     /// The instruments server did not open its screenshot channel; (ACIB-FRONT) of
     /// `app-state-probe`, its channel of application notifications, the line naming the error's
-    /// [`ErrorKind`].
+    /// [`ErrorKind`]; (ACIB-FRONT2) the same of `front`'s `app_state`.
     ChannelRefused,
     /// The service did not answer the screenshot request with a picture; no file is written.
     ScreenshotFailed,
@@ -261,11 +265,20 @@ pub enum Problem {
     OrientationUnknown,
     /// (ACIB-FRONT) `app-state-probe`: the request that turns the application state notifications
     /// on could not be written (the line names the error's [`ErrorKind`]); nothing was listened to.
+    /// (ACIB-FRONT2) The same of `front`'s `app_state`.
     NotificationsEnableFailed,
     /// (ACIB-FRONT) `app-state-probe`: a read of the notifications' channel failed before the wait
     /// ended (the connection ended, the phone cancelled the channel: the error's [`ErrorKind`]);
-    /// what came before is kept in the line.
+    /// what came before is kept in the line. (ACIB-FRONT2) Of `front`'s `app_state`, the same
+    /// before the application's own notification came.
     NotificationsReadFailed,
+    /// (ACIB-FRONT2) `front`'s `app_state`: the application state notifications were turned on and
+    /// the wait for the application's own (at most 500 ms) passed without one.
+    StateNotHeard,
+    /// (ACIB-FRONT2) `front`'s `app_state`: the application's own notification named a state other
+    /// than `Running` and `Suspended` (its text, cut as a service's name is, in `state`; none when
+    /// it held none).
+    StateUnrecognized,
 }
 
 /// How a request failed, by this program's own words: what the library's error tells apart, and
@@ -1062,13 +1075,15 @@ pub enum Stage {
     /// (ACIB-FRONT) `front`: the SpringBoard service started in a lockdown session and its read of
     /// the interface orientation (the reader `springboard` of `orientation`).
     InterfaceOrientation,
-    /// (ACIB-FRONT) `app-state-probe`: the instruments server's channel of application
-    /// notifications, opened by a request of its own, and the request that turns the application
-    /// state notifications on.
+    /// (ACIB-FRONT) `app-state-probe` and (ACIB-FRONT2) `front`: the instruments server's channel
+    /// of application notifications, opened by a request of its own, and the request that turns the
+    /// application state notifications on.
     NotificationsOn,
-    /// (ACIB-FRONT) `app-state-probe`: the wait, each notification read as it comes.
+    /// (ACIB-FRONT) `app-state-probe` and (ACIB-FRONT2) `front`: the wait, each notification read
+    /// as it comes.
     NotificationsWait,
-    /// (ACIB-FRONT) `app-state-probe`: the request that turns them off again.
+    /// (ACIB-FRONT) `app-state-probe` and (ACIB-FRONT2) `front`: the request that turns them off
+    /// again.
     NotificationsOff,
 }
 
@@ -2142,6 +2157,8 @@ pub enum Mismatch {
     NotInstalled,
     /// The instruments server's list locates processes and none of the application itself.
     NotRunning,
+    /// (ACIB-FRONT2) The application's own state notification names it `Suspended`.
+    Suspended,
     /// The phone reports an orientation of the other shape.
     OrientationDiffers,
 }
@@ -2184,12 +2201,53 @@ impl Presence {
     }
 }
 
+/// (ACIB-FRONT2) How `front` reads the application's state (`app_state`'s `via`), by this
+/// program's own word: one way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StateReader {
+    /// The instruments server's application state notifications, turned on as `app-state-probe`
+    /// turns them on, on the connection the list was read on.
+    Notifications,
+}
+
+/// (ACIB-FRONT2) Of `front`'s line, what the application state notifications told of the
+/// application itself (`app_state`; none when they were not turned on): the way (`via`); of its
+/// own notification, the state's text as the phone wrote it (`state`, cut as a service's name is),
+/// its pid, when it came from the request that turned them on (`ms`) and how it was told to be the
+/// application's (`by`); or the word of what was not read (`problem`, with the library error's
+/// kind where there was one, or `state_unrecognized` beside a `state`); how many notifications
+/// came, of every application (`received`, a count alone), and whether they were turned off
+/// again (`turned_off`), once they were turned on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AppState {
+    pub via: StateReader,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub problem: Option<Problem>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_kind: Option<ErrorKind>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ms: Option<u64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub by: Vec<MatchedBy>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub received: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turned_off: Option<bool>,
+}
+
 /// (ACIB-FRONT) `acib front --device <n> --bundle <id> --expect <shape>`, read-only: the bundle,
-/// the shape asked about, what was read of the bundle's processes (`process`), the orientation
-/// the phone reports through the reader `springboard` (`interface`, as a reader of `orientation`
-/// answers; none when the bundle is not installed), and the answer (`front`), with the read that
-/// disagrees beside `not_in_front` (`mismatch`) and the cause beside `unknown` (`problem`, status
-/// 1: the word of the read that failed, or `orientation_unknown`).
+/// the shape asked about, what was read of the bundle's processes (`process`), (ACIB-FRONT2) what
+/// the application state notifications told of it (`app_state`, none when the list did not locate
+/// the application's own process), the orientation the phone reports through the reader
+/// `springboard` (`interface`, as a reader of `orientation` answers; none when the bundle is not
+/// installed), and the answer (`front`), with the read that disagrees beside `not_in_front`
+/// (`mismatch`) and the cause beside `unknown` (`problem`, status 1: the word of the read that
+/// failed, or `orientation_unknown`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Front {
     pub command: CommandName,
@@ -2197,6 +2255,8 @@ pub struct Front {
     pub bundle: String,
     pub expect: Expected,
     pub process: Presence,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub app_state: Option<AppState>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub interface: Option<Candidate>,
     pub front: FrontAnswer,
