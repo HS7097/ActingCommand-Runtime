@@ -1,0 +1,396 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// Workflow #479 G1 (contracts/device-binding.md, "The private binding file";
+// contracts/device-group.md, "The configuration form"): one handset device may be bound to several
+// aliases, the members of one device group. The assembly takes a private file that binds one
+// device twice when every alias of it is a handset of the configuration, and the group rules
+// compare the handsets by the device each is bound to:
+// - g1_t1: a group whose handsets are all bound to one device, or all unbound, meets the rules and
+//   is refused as every group of several still is, `several_members_unsupported`; the file is
+//   taken.
+// - g1_t2: a group bound to two devices, bound in part, or of an Android and an iOS handset is
+//   `device_mismatch` on `device`.
+// - g1_t3: two handsets outside one group bound to one device are `undeclared_shared_device` on
+//   `device`, with no group, in two groups of one, and in a group of one beside none; a device
+//   bound to an alias no entry of the configuration has is refused as before,
+//   `device_binding_file_invalid` `duplicate_serial`. No refusal names a serial.
+// - g1_t4: a file of one row per device binds each handset to its own device, as before.
+// Each case for an Android and an iOS handset. The ids, aliases, serials, keys and paths are made
+// up.
+
+use super::device_binding::write_private_file_for_test;
+use super::*;
+use crate::codes::DeviceGroupProblem;
+use actingcommand_contract::outcome::Detail;
+use actingcommand_contract::{DeviceBindingProblem, IdentifierIssuer};
+use actingcommand_runtime_host::{ResolvedAdbEndpoint, ResolvedInstanceEndpoint};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+const FIRST: &str = "neutral.g1-a";
+const SECOND: &str = "neutral.g1-b";
+const FIRST_APPLICATION: &str = "com.example.fixture.a";
+const SECOND_APPLICATION: &str = "com.example.fixture.b";
+const GROUP: &str = "device.g1";
+const OTHER_GROUP: &str = "device.g1-other";
+/// An alias the private file binds that no entry of the configuration has.
+const STRANGER: &str = "neutral.g1-elsewhere";
+/// The two Android devices, distinct from the other actingd tests' serials so that the
+/// process-wide label of each stays its own.
+const SERIALS: [&str; 2] = ["TESTSERIAL4791", "TESTSERIAL4792"];
+const BOUND_AT_UNIX_MS: u64 = 1_700_000_004_791;
+
+fn instance_id() -> InstanceId {
+    *IdentifierIssuer::new()
+        .expect("issuer")
+        .mint_instance_id()
+        .expect("instance id")
+        .transport()
+}
+
+/// The key of the iOS phone `device` (0 or 1), as the private file holds it.
+fn key(device: usize) -> String {
+    format!("sha256:{}", ["a1", "b2"][device].repeat(32))
+}
+
+/// The two kinds of handset every case runs for.
+#[derive(Debug, Clone, Copy)]
+enum Phone {
+    Android,
+    Ios,
+}
+
+const PHONES: [Phone; 2] = [Phone::Android, Phone::Ios];
+
+impl Phone {
+    /// A handset entry of `application`, in `group` when one is given, as a member of a group of
+    /// several is written: a startup package and `idle.action` `none` (a handset's own ladder
+    /// profile holds no `emulator_restart`).
+    fn entry(self, root: &Path, alias: &str, application: &str, group: Option<&str>) -> Value {
+        let mut entry = json!({
+            "alias": alias,
+            "instance_id": instance_id(),
+            "application_id": application,
+            "startup_package": {"package": root.join(format!("{alias}-startup.zip"))},
+            "idle": {"action": "none"},
+        });
+        let fields = entry.as_object_mut().expect("an entry");
+        match self {
+            Self::Android => {
+                fields.insert("adb_path".to_owned(), json!("neutral-adb"));
+                fields.insert("touch_backend".to_owned(), json!("adb_shell_input"));
+                fields.insert("capture_backend".to_owned(), json!("adb"));
+                fields.insert("device".to_owned(), json!({"kind": "handset"}));
+            }
+            Self::Ios => {
+                fields.insert(
+                    "device".to_owned(),
+                    json!({"kind": "handset", "system": "ios"}),
+                );
+            }
+        }
+        if let Some(group) = group {
+            fields.insert("device_group".to_owned(), json!(group));
+        }
+        entry
+    }
+
+    /// The private row that binds `alias` to this kind's device `device` (0 or 1).
+    fn row(self, alias: &str, device: usize) -> Value {
+        match self {
+            Self::Android => json!({
+                "alias": alias,
+                "serial": SERIALS[device],
+                "bound_at_unix_ms": BOUND_AT_UNIX_MS,
+                "bound_via": "cli"
+            }),
+            Self::Ios => json!({
+                "alias": alias,
+                "system": "ios",
+                "device_key": key(device),
+                "bound_at_unix_ms": BOUND_AT_UNIX_MS,
+                "bound_via": "cli"
+            }),
+        }
+    }
+}
+
+/// The private binding file of the state root `root` holding `rows`: version 2 when one of them is
+/// an iOS row, version 1 otherwise.
+fn bind(root: &Path, rows: Vec<Value>) {
+    let schema = if rows.iter().any(|row| row.get("system").is_some()) {
+        "actingcommand.device-bindings.v2"
+    } else {
+        "actingcommand.device-bindings.v1"
+    };
+    write_private_file_for_test(
+        root,
+        &serde_json::to_vec(&json!({"schema": schema, "bindings": rows})).expect("the file"),
+    );
+}
+
+/// An actingd configuration of `instances` whose state root is `root`.
+fn config(root: &Path, instances: Vec<Value>) -> ActingdConfigFile {
+    serde_json::from_value(json!({
+        "schema_version": CONFIG_SCHEMA_VERSION,
+        "state_root": root,
+        "bind_host": "127.0.0.1",
+        "bind_port": 0,
+        "secret_fingerprint_salt": "0123456789abcdef",
+        "instances": instances
+    }))
+    .expect("typed config")
+}
+
+/// The refusal of the assembly of `file`.
+fn refusal(file: ActingdConfigFile, case: &str) -> (Code, Outcome) {
+    let Err(refused) = file.assemble_or_refusal() else {
+        panic!("{case}: the configuration is refused");
+    };
+    refused
+}
+
+/// `refused` is `device_group_config_invalid` with exactly these values, and names no serial.
+fn assert_group_refusal(
+    (code, outcome): &(Code, Outcome),
+    aliases: &[&str],
+    config_key: &str,
+    problem: DeviceGroupProblem,
+    case: &str,
+) {
+    assert_eq!(
+        *code,
+        ActingdCode::DeviceGroupConfigInvalid.code(),
+        "{case}: {outcome:?}"
+    );
+    assert_eq!(
+        outcome.values(),
+        json!({
+            "aliases": aliases,
+            "config_key": config_key,
+            "device_group_problem": problem.as_str(),
+        })
+        .as_object()
+        .expect("values"),
+        "{case}: {outcome:?}"
+    );
+    nothing_private(outcome, case);
+}
+
+/// Neither serial in the envelope of `outcome`.
+fn nothing_private(outcome: &Outcome, case: &str) {
+    let shown = serde_json::to_string(&outcome.envelope(Detail::Full)).expect("an envelope");
+    for serial in SERIALS {
+        assert!(!shown.contains(serial), "{case}: {shown}");
+    }
+}
+
+// g1_t1: the handsets of one group bound to one device, and of one group none of whose handsets is
+// bound, meet every rule of a group; the group is refused as every group of several still is
+// (`several_members_unsupported`, after the rules), and the private file is taken.
+#[test]
+fn g1_t1_a_groups_handsets_on_one_device_meet_the_rules_and_wait_for_several_members() {
+    for phone in PHONES {
+        for bound in [true, false] {
+            let case = format!("{phone:?}, bound {bound}");
+            let root = TempDir::new().expect("tempdir");
+            if bound {
+                bind(root.path(), vec![phone.row(FIRST, 0), phone.row(SECOND, 0)]);
+            }
+            let file = config(
+                root.path(),
+                vec![
+                    phone.entry(root.path(), FIRST, FIRST_APPLICATION, Some(GROUP)),
+                    phone.entry(root.path(), SECOND, SECOND_APPLICATION, Some(GROUP)),
+                ],
+            );
+            assert!(
+                file.device_refusal().is_none(),
+                "{case}: the private file is taken"
+            );
+            assert_group_refusal(
+                &refusal(file, &case),
+                &[FIRST, SECOND],
+                "device_group",
+                DeviceGroupProblem::SeveralMembersUnsupported,
+                &case,
+            );
+        }
+    }
+}
+
+// g1_t2: the handsets of one group bound to two devices, one bound and the other not (either
+// way round), and an Android and an iOS handset of one group are `device_mismatch` on `device`.
+#[test]
+fn g1_t2_a_groups_handsets_on_two_devices_or_bound_in_part_are_device_mismatch() {
+    for phone in PHONES {
+        for (case, rows) in [
+            (
+                "two devices",
+                vec![phone.row(FIRST, 0), phone.row(SECOND, 1)],
+            ),
+            ("the first bound alone", vec![phone.row(FIRST, 0)]),
+            ("the second bound alone", vec![phone.row(SECOND, 0)]),
+        ] {
+            let case = format!("{phone:?}, {case}");
+            let root = TempDir::new().expect("tempdir");
+            bind(root.path(), rows);
+            let file = config(
+                root.path(),
+                vec![
+                    phone.entry(root.path(), FIRST, FIRST_APPLICATION, Some(GROUP)),
+                    phone.entry(root.path(), SECOND, SECOND_APPLICATION, Some(GROUP)),
+                ],
+            );
+            assert_group_refusal(
+                &refusal(file, &case),
+                &[FIRST, SECOND],
+                "device",
+                DeviceGroupProblem::DeviceMismatch,
+                &case,
+            );
+        }
+    }
+    let root = TempDir::new().expect("tempdir");
+    bind(
+        root.path(),
+        vec![Phone::Android.row(FIRST, 0), Phone::Ios.row(SECOND, 0)],
+    );
+    let file = config(
+        root.path(),
+        vec![
+            Phone::Android.entry(root.path(), FIRST, FIRST_APPLICATION, Some(GROUP)),
+            Phone::Ios.entry(root.path(), SECOND, SECOND_APPLICATION, Some(GROUP)),
+        ],
+    );
+    assert_group_refusal(
+        &refusal(file, "an Android and an iOS handset"),
+        &[FIRST, SECOND],
+        "device",
+        DeviceGroupProblem::DeviceMismatch,
+        "an Android and an iOS handset",
+    );
+}
+
+// g1_t3: two handsets outside one group bound to one device share it undeclared, on `device`: with
+// no group, in two groups of one, and in a group of one beside none; the file itself is taken. A
+// device the file binds to an alias no entry of the configuration has is refused as before this
+// slice, `device_binding_file_invalid` `duplicate_serial`, the handset in a group of one or not.
+#[test]
+fn g1_t3_two_aliases_of_one_device_outside_one_group_are_refused() {
+    for phone in PHONES {
+        for (case, groups) in [
+            ("no group", [None, None]),
+            ("two groups of one", [Some(GROUP), Some(OTHER_GROUP)]),
+            ("a group of one beside none", [Some(GROUP), None]),
+        ] {
+            let case = format!("{phone:?}, {case}");
+            let root = TempDir::new().expect("tempdir");
+            bind(root.path(), vec![phone.row(FIRST, 0), phone.row(SECOND, 0)]);
+            let file = config(
+                root.path(),
+                vec![
+                    phone.entry(root.path(), FIRST, FIRST_APPLICATION, groups[0]),
+                    phone.entry(root.path(), SECOND, SECOND_APPLICATION, groups[1]),
+                ],
+            );
+            assert!(
+                file.device_refusal().is_none(),
+                "{case}: the private file is taken"
+            );
+            assert_group_refusal(
+                &refusal(file, &case),
+                &[FIRST, SECOND],
+                "device",
+                DeviceGroupProblem::UndeclaredSharedDevice,
+                &case,
+            );
+        }
+        for group in [None, Some(GROUP)] {
+            let case = format!("{phone:?}, a stranger beside the handset in {group:?}");
+            let root = TempDir::new().expect("tempdir");
+            bind(
+                root.path(),
+                vec![phone.row(FIRST, 0), phone.row(STRANGER, 0)],
+            );
+            let file = config(
+                root.path(),
+                vec![phone.entry(root.path(), FIRST, FIRST_APPLICATION, group)],
+            );
+            let refused = file.device_refusal().expect("a device refusal");
+            assert_eq!(
+                refused.code(),
+                ActingdCode::DeviceBindingFileInvalid.code(),
+                "{case}"
+            );
+            assert_eq!(
+                refused.outcome().values()["device_binding_problem"],
+                json!(DeviceBindingProblem::DuplicateSerial.as_str()),
+                "{case}"
+            );
+            nothing_private(&refused.outcome(), &case);
+            let shown = refused.to_string();
+            for serial in SERIALS {
+                assert!(!shown.contains(serial), "{case}: {shown}");
+            }
+            assert_eq!(
+                refusal(file, &case).0,
+                ActingdCode::DeviceBindingFileInvalid.code(),
+                "{case}"
+            );
+        }
+    }
+}
+
+// g1_t4: a file of one row per device (version 1 of Android rows, version 2 of iOS rows), the
+// handsets without a group or each in a group of its own, assembles and binds each handset to its
+// own device, as before this slice: nothing unbound, unused or mismatched, no group of several.
+#[test]
+fn g1_t4_a_file_of_one_row_per_device_binds_each_handset_as_before() {
+    for phone in PHONES {
+        for groups in [[None, None], [Some(GROUP), Some(OTHER_GROUP)]] {
+            let case = format!("{phone:?}, groups {groups:?}");
+            let root = TempDir::new().expect("tempdir");
+            bind(root.path(), vec![phone.row(FIRST, 0), phone.row(SECOND, 1)]);
+            let file = config(
+                root.path(),
+                vec![
+                    phone.entry(root.path(), FIRST, FIRST_APPLICATION, groups[0]),
+                    phone.entry(root.path(), SECOND, SECOND_APPLICATION, groups[1]),
+                ],
+            );
+            assert!(file.device_refusal().is_none(), "{case}");
+            let assembly = file
+                .assemble()
+                .unwrap_or_else(|code| panic!("{case}: assembles: {code:?}"));
+            assert!(assembly.unbound_handsets.is_empty(), "{case}");
+            assert!(assembly.unused_device_bindings.is_empty(), "{case}");
+            assert!(assembly.mismatched_handsets.is_empty(), "{case}");
+            assert!(assembly.device_groups.several().is_empty(), "{case}");
+            let registry = assembly
+                .provider
+                .into_registry()
+                .expect("configured registry");
+            for (alias, device) in [(FIRST, 0), (SECOND, 1)] {
+                let handset = registry
+                    .resolve(alias)
+                    .expect("the registered handset")
+                    .adb_endpoint()
+                    .and_then(ResolvedInstanceEndpoint::bound)
+                    .and_then(ResolvedAdbEndpoint::handset)
+                    .cloned()
+                    .expect("a handset endpoint");
+                match (phone, handset) {
+                    (Phone::Android, HandsetEndpoint::Bound(bound)) => {
+                        assert_eq!(bound.serial().adb_arg(), SERIALS[device], "{case}");
+                        assert_eq!(bound.serial().label(), format!("handset:{alias}"));
+                    }
+                    (Phone::Ios, HandsetEndpoint::Ios(Some(bound))) => {
+                        assert_eq!(bound.device_key().as_str(), key(device), "{case}");
+                    }
+                    (phone, other) => panic!("{case}: {phone:?} registered as {other:?}"),
+                }
+            }
+        }
+    }
+}

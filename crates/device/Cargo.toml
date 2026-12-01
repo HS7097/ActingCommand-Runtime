@@ -27,4 +27,6 @@ sha2 = { workspace = true }
 [target.'cfg(windows)'.dependencies]
 # Workflow #511 HOSTDESK-1: `Win32_System_StationsAndDesktops` for the window station's desktops
 # and their windows, `Win32_System_LibraryLoader` for ntdll's process query (a command line).
-windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem", "Win32_Security", "Win32_System_RestartManager", "Win32_System_StationsAndDesktops", "Win32_System_LibraryLoader"] }
+# HOSTDESK-3: `Win32_System_JobObjects` for the job a started process must leave and
+# `Win32_System_Environment` for the user's default environment it starts with.
+windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem", "Win32_Security", "Win32_System_RestartManager", "Win32_System_StationsAndDesktops", "Win32_System_LibraryLoader", "Win32_System_JobObjects", "Win32_System_Environment"] }

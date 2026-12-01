@@ -2064,6 +2064,34 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
         }
         actingcommand_device::read_mumu_host_placement()
     }
+
+    /// Workflow #511 HOSTDESK-3: one placement of the vendor's host program, for the installation
+    /// the registry's discovery-bound instances were discovered through (the vendor command line
+    /// their binding names); `None` while the registry holds none, or instances of two
+    /// installations (which one's host program to place cannot be told).
+    fn place_emulator_host(
+        &self,
+        request: &actingcommand_device::HostPlacementRequest,
+    ) -> Option<actingcommand_device::HostPlacementReport> {
+        let installations = self
+            .entries
+            .values()
+            .filter_map(|entry| match entry {
+                RegistryEntry::Real(entry) => entry
+                    .endpoint()
+                    .state
+                    .discovered_binding()
+                    .map(|binding| binding.mumu_manager_path().to_path_buf()),
+                #[cfg(feature = "fixture-backends")]
+                RegistryEntry::Fixture(_) => None,
+            })
+            .collect::<std::collections::BTreeSet<PathBuf>>();
+        let mut installations = installations.into_iter();
+        let (Some(installation), None) = (installations.next(), installations.next()) else {
+            return None;
+        };
+        actingcommand_device::place_mumu_host(&installation, request)
+    }
 }
 
 /// Completes the diagnostic of every input operation failure a real backend reports without

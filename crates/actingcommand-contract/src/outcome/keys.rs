@@ -95,6 +95,9 @@ outcome_keys! {
     emulators: records(desktop; instance_index),
     service_duplicated: boolean,
     placement_unreadable: vocab(host_placement_unreadable),
+    // Workflow #511 HOSTDESK-3: the Runtime's placement of the emulator host program.
+    placement_failure: vocab(host_placement_failure),
+    replaced_pid: integer,
     carried_bytes: integer,
     count_known: boolean,
     event_count: integer,

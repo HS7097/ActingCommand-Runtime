@@ -194,6 +194,10 @@ mod gate_398_db2;
 // scripted `acib` (register §1.482).
 #[cfg(test)]
 mod gate_479_f2;
+// Test-only: Workflow #479 G1, `devices` binds one device to the members of one device group and
+// lists every alias of it; the private file's reader takes a device bound twice.
+#[cfg(test)]
+mod gate_479_g1;
 // Test-only: #480 PG-2e, an overview row passes the instance pause's mode and what is in its way
 // through; the `status` and `pause` rows keep their parameters (register §1.485).
 #[cfg(test)]
