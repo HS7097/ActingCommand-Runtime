@@ -5425,3 +5425,20 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_503_idle_awake::idle_awake_h1_a_persons_start_of_the_stopped_emulator_leaves_its_wake_nothing_to_queue",
 ]
 incident = ["#503 IDLE-AWAKE"]
+
+# Workflow #511 HOSTDESK-1 (0.12.114; contracts/emulator-control.md, "Where the emulator host runs"; contracts/component-interfaces.md, the runtime-client row of revision 18): the device's placement read (desktop.rs, vendor-neutral) through a fake desktop system, with neutral roles (one host program, emulators numbered by -v, two services), the interactive window station listing Default and background, a clock that never moves; no window station, desktop or process of the machine is read. Nothing of the host program running is not_running, emulators on one desktop and each service once included (1); every window of the host program on one desktop, beside another program's window, is on_desktop naming it, Default or background (2); emulators on both desktops are split with a side per desktop in the station's order, its instance numbers ascending and the one whose command line gives none counted, and a service running twice with every emulator on one desktop is split with that one side and service_duplicated (3); the host program without a window is unreadable host_without_window, its windows on both desktops host_on_several_desktops (4); a window whose process id names, at the check after the windows were read, a process of another creation time or none is not taken for the host program's or an emulator's: unreadable process_identity_changed (5); a listed desktop that cannot be opened is unreadable desktop_unopenable with the desktop and the system's error (6); a window station that is not WinSta0 is unreadable window_station_not_interactive, one that cannot be named window_station_unreadable with the system's error, and winsta0 in another case reads as usual (7); a platform without window stations gives no reading (8). On the host's fake provider: without an emulator host, Status on lab, cli, mcp and ui carries no member a status before this slice could not carry and no emulator_host (9); with one, a ui connection's Status is answered as before and reads nothing, a lab and a cli connection's Status each carry emulator_host {observed_at_unix_ms, placement} with the provider's placement (on_desktop on the wire), one read per answer, and the ui connection still reads nothing (10).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-device::lib::tests::gate_511_hostdesk1::hostdesk1_a_host_program_that_does_not_run_reads_not_running",
+    "actingcommand-device::lib::tests::gate_511_hostdesk1::hostdesk1_a_host_program_whose_windows_are_on_one_desktop_reads_that_desktop",
+    "actingcommand-device::lib::tests::gate_511_hostdesk1::hostdesk1_emulators_on_two_desktops_or_a_service_twice_read_split_with_each_sides_numbers",
+    "actingcommand-device::lib::tests::gate_511_hostdesk1::hostdesk1_a_host_program_without_a_window_or_on_two_desktops_reads_unreadable",
+    "actingcommand-device::lib::tests::gate_511_hostdesk1::hostdesk1_a_process_id_reused_since_the_snapshot_is_not_taken_for_the_host_program",
+    "actingcommand-device::lib::tests::gate_511_hostdesk1::hostdesk1_a_desktop_that_cannot_be_opened_reads_unreadable_naming_it",
+    "actingcommand-device::lib::tests::gate_511_hostdesk1::hostdesk1_a_window_station_that_is_not_the_interactive_one_reads_unreadable",
+    "actingcommand-device::lib::tests::gate_511_hostdesk1::hostdesk1_a_platform_without_window_stations_gives_no_reading",
+    "actingcommand-runtime-host::lib::tests::gate_511_hostdesk1::hostdesk1_a_backend_without_an_emulator_host_answers_status_as_before_on_every_channel",
+    "actingcommand-runtime-host::lib::tests::gate_511_hostdesk1::hostdesk1_a_lab_connection_reads_where_the_host_runs_and_a_ui_one_gets_status_as_before",
+]
+incident = ["#511 HOSTDESK-1"]

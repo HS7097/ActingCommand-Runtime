@@ -6,8 +6,9 @@ pub use actingcommand_contract::ExecutionBackendProvenance;
 use actingcommand_contract::codes::{ContractLocation, SharedCode};
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
-    ApplicationLifecycleAction, EmulatorInstanceAction, FencedWrite, InstanceId,
-    MonitorObservation, VisionModelKind, VisionModelMemoryStatus, VisionModelTimingStatus,
+    ApplicationLifecycleAction, EmulatorHostPlacement, EmulatorInstanceAction, FencedWrite,
+    InstanceId, MonitorObservation, VisionModelKind, VisionModelMemoryStatus,
+    VisionModelTimingStatus,
 };
 use actingcommand_device::{
     CaptureBackend, DeviceError, DeviceErrorCategory, DeviceErrorSensitivity, DeviceResult, Frame,
@@ -2102,6 +2103,16 @@ pub trait ExecutionBackendProvider: Send + Sync + 'static {
     }
 
     fn vision_provider(&self) -> Option<Arc<dyn RecognitionVisionProvider>> {
+        None
+    }
+
+    /// Workflow #511 HOSTDESK-1 (since 0.12.114): one bounded, read-only read of where the
+    /// emulator host program runs: not running, on one desktop of the Runtime's window station,
+    /// split over two, or not readable and why. It starts, stops and ends nothing and creates or
+    /// switches no desktop. `None`: the provider has no emulator host to read (no emulator bound
+    /// by its vendor's discovery) or the platform has no window stations. Providers without an
+    /// emulator host keep this `None`.
+    fn read_emulator_host(&self) -> Option<EmulatorHostPlacement> {
         None
     }
 

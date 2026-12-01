@@ -22,6 +22,9 @@ mod tests {
     // EMU-BIND A and C (0.12.28): a Start's failed `info` read is no observation yet, and a
     // failure carries the failing read's own text.
     mod gate_emu_bind;
+    // Workflow #511 HOSTDESK-1 (0.12.114): where a host program runs, read through a fake
+    // desktop system.
+    mod gate_511_hostdesk1;
 }
 
 pub mod adb;
@@ -29,6 +32,8 @@ mod adb_bounds_diagnostic;
 mod backend_open;
 pub mod capture;
 pub mod codes;
+// Workflow #511 HOSTDESK-1: the window station's desktops, read only.
+mod desktop;
 mod device_serial;
 mod device_state;
 pub mod discovery;
@@ -40,6 +45,7 @@ mod link_watch;
 pub mod maatouch;
 pub mod minitouch;
 mod mumu;
+mod mumu_host;
 pub mod mumu_manager;
 mod nemu_diagnostic;
 pub mod replay;
@@ -55,6 +61,10 @@ pub use codes::{
     AcibApplicationStage, AcibProblem, AcibStage, DeviceLocation, IosApplicationProblem,
     IosCaptureProblem, NemuResolutionReason, StreamCaptureCode,
 };
+pub use desktop::{
+    DesktopSystem, DesktopSystemError, HOST_PLACEMENT_READ_BOUND, HostProgramRoles,
+    INTERACTIVE_WINDOW_STATION, ProcessSnapshotEntry, SystemDesktop, read_host_placement,
+};
 pub use device_serial::{DeviceSerial, handset_label};
 pub use device_state::*;
 pub use discovery::*;
@@ -68,6 +78,7 @@ pub use minitouch::*;
 pub use mumu::{
     MumuInstallSource, MumuInstanceImages, mumu_installation_root, mumu_instance_images,
 };
+pub use mumu_host::read_mumu_host_placement;
 pub use mumu_manager::{
     BoundedMumuManagerReads, DeviceProcessPresence, DiscoveredMumuInstance, EmulatorControlFailure,
     EmulatorControlOutcome, EmulatorControlResult, InstanceState, MAX_MUMU_INSTANCE_NAME_BYTES,

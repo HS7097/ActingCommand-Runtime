@@ -792,6 +792,12 @@ pub(super) struct FakeProvider {
     // Workflow #398 RD-5b: the scripted device state of a bound handset (`with_handset`); a bound
     // handset without one answers as a healthy one (awake, no keyguard, on a charger, cool).
     handsets: BTreeMap<String, Arc<FakeHandset>>,
+    // Workflow #511 HOSTDESK-1: where the emulator host program runs and how many times it was
+    // read (`with_emulator_host`); without it the provider has no emulator host, as the default.
+    emulator_host: Option<(
+        actingcommand_contract::EmulatorHostPlacement,
+        Arc<AtomicUsize>,
+    )>,
 }
 
 // Workflow #398 RD-5b: the device state of a fake handset, answered in the shapes RD-5a's
@@ -1078,7 +1084,19 @@ impl FakeProvider {
             discovery: None,
             link_watches: None,
             handsets: BTreeMap::new(),
+            emulator_host: None,
         }
+    }
+
+    /// Workflow #511 HOSTDESK-1: every read of the emulator host answers `placement` and counts
+    /// itself in `reads`.
+    fn with_emulator_host(
+        mut self,
+        placement: actingcommand_contract::EmulatorHostPlacement,
+        reads: Arc<AtomicUsize>,
+    ) -> Self {
+        self.emulator_host = Some((placement, reads));
+        self
     }
 
     /// Workflow #398 RD-5b: the bound handset `instance_alias` answers its device-state checks
@@ -1765,6 +1783,13 @@ impl ExecutionBackendProvider for FakeProvider {
                     ),
             })
         })
+    }
+
+    /// Workflow #511 HOSTDESK-1: the scripted placement, each read counted; `None` without one.
+    fn read_emulator_host(&self) -> Option<actingcommand_contract::EmulatorHostPlacement> {
+        let (placement, reads) = self.emulator_host.as_ref()?;
+        reads.fetch_add(1, Ordering::AcqRel);
+        Some(placement.clone())
     }
 
     /// Workflow #369 review C-2: `Some(port)` binds the fake's discovered endpoint again,

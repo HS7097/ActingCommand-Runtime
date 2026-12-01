@@ -63,6 +63,11 @@
 //! Workflow #432 AGT-1b (register §1.246): the block `agent_wake` is the delivery of the Runtime's
 //! messages to registered channels, the status member of the one Status read; absent with no
 //! `agent_wake` section, and MCP never cuts it. Rows are read with `facts`, key `host.agent_wake`.
+//!
+//! Workflow #511 HOSTDESK-1 (0.12.114): the block `emulator_host` is where the emulator host
+//! program runs, `{observed_at_unix_ms, placement}`, the status member of the one Status read,
+//! which the Runtime read for that answer; absent where its provider has no emulator host to
+//! read, and MCP never cuts it.
 
 use crate::budget::Budget;
 use crate::cli_line;
@@ -89,7 +94,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const USAGE: &str = "usage: actingctl overview --state-root <path> [--root <install root>] [--instance <alias|instance_id|ADB port>] [--sections <block>[,<block>...]]\nblocks: global_pause, instances, run_window, lab_tool, install, performance, catalog, config_generation, watchdog, fact_refresh, agent_wake (default all); daemon and incomplete are always answered";
+const USAGE: &str = "usage: actingctl overview --state-root <path> [--root <install root>] [--instance <alias|instance_id|ADB port>] [--sections <block>[,<block>...]]\nblocks: global_pause, instances, run_window, lab_tool, install, performance, catalog, config_generation, watchdog, fact_refresh, agent_wake, emulator_host (default all); daemon and incomplete are always answered";
 /// The run window: the last 24 h.
 const RUN_WINDOW_MS: u64 = 24 * 60 * 60 * 1000;
 /// `<root>\runtime\BUILD-MANIFEST.json` is read whole up to this size.
@@ -126,10 +131,12 @@ pub enum Section {
     FactRefresh,
     /// Workflow #432 AGT-1b: the delivery of the Runtime's messages, the status member.
     AgentWake,
+    /// Workflow #511 HOSTDESK-1: where the emulator host program runs, the status member.
+    EmulatorHost,
 }
 
 impl Section {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::GlobalPause,
         Self::Instances,
         Self::RunWindow,
@@ -141,6 +148,7 @@ impl Section {
         Self::Watchdog,
         Self::FactRefresh,
         Self::AgentWake,
+        Self::EmulatorHost,
     ];
 
     /// The block's member name in the answer.
@@ -157,6 +165,7 @@ impl Section {
             Self::Watchdog => "watchdog",
             Self::FactRefresh => "fact_refresh",
             Self::AgentWake => "agent_wake",
+            Self::EmulatorHost => "emulator_host",
         }
     }
 
@@ -173,21 +182,22 @@ impl Section {
             Self::Watchdog => 8,
             Self::FactRefresh => 9,
             Self::AgentWake => 10,
+            Self::EmulatorHost => 11,
         }
     }
 }
 
 /// The blocks one overview answers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Sections([bool; 11]);
+pub struct Sections([bool; 12]);
 
 impl Sections {
     /// Every block: `--sections` / `sections` omitted.
-    pub const ALL: Self = Self([true; 11]);
+    pub const ALL: Self = Self([true; 12]);
 
     /// The blocks `names` names, each once or more; `None` when one of them names no block.
     pub fn parse<'a>(names: impl IntoIterator<Item = &'a str>) -> Option<Self> {
-        let mut sections = [false; 11];
+        let mut sections = [false; 12];
         for name in names {
             let section = Section::ALL
                 .into_iter()
@@ -422,6 +432,16 @@ pub fn read(
         .filter(|_| sections.contains(Section::AgentWake))
     {
         result.insert(Section::AgentWake.name().to_owned(), json!(agent_wake));
+    }
+    // Workflow #511 HOSTDESK-1: from the one Status read above, which read it for this answer.
+    if let Some(emulator_host) = status
+        .emulator_host()
+        .filter(|_| sections.contains(Section::EmulatorHost))
+    {
+        result.insert(
+            Section::EmulatorHost.name().to_owned(),
+            json!(emulator_host),
+        );
     }
     insert(&mut result, Section::Instances, instances);
     insert(
@@ -1315,7 +1335,8 @@ fn install_view(place: &Place<'_>, warnings: &mut Vec<Warning>) -> Value {
 /// MCP-0 command table §4.9: the top-level blocks an overview cuts first, in this order, when its
 /// answer does not fit its caller's budget. A slice that adds an overview block registers its
 /// place here in the same PR; a block the answer does not hold is passed over. Workflow #432
-/// AGT-1b: `agent_wake` is not here: it is a few members of the Status read and is never cut. #428
+/// AGT-1b: `agent_wake` is not here: it is a few members of the Status read and is never cut, nor
+/// is Workflow #511 HOSTDESK-1's `emulator_host`, a few members of the same read. #428
 /// CW-1: `catalog.compile_warnings.items` is cut just before `catalog`; #428 SCHED-C1b:
 /// `catalog.benefit_provenance.items` just before that.
 const CUT_BLOCKS: [&str; 8] = [

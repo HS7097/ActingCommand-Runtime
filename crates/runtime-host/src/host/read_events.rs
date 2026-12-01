@@ -422,7 +422,12 @@ impl HostShared {
         })
     }
 
-    pub(super) fn control_plane_status(&self) -> Result<OperationSuccess, RequestFailure> {
+    /// The `Status` answer of a request that came on `channel`. Workflow #511 HOSTDESK-1: after
+    /// the sampled projection, its member `emulator_host` ([`Self::emulator_host_status`]).
+    pub(super) fn control_plane_status(
+        &self,
+        channel: Option<actingcommand_contract::ChannelBinding>,
+    ) -> Result<OperationSuccess, RequestFailure> {
         let (state, source) = self.observe_runtime_state(|| {
             Ok(actingcommand_contract::RuntimeObservedState::ControlPlane {
                 status: self.control_plane_status_projection()?,
@@ -433,15 +438,53 @@ impl HostShared {
                 HostLocation::RuntimeStateObservationKind,
             )));
         };
-        let status = status.with_source(source).map_err(|_| {
-            RequestFailure::poison_without_terminal(ledger_error(HostLocation::RuntimeStateSource))
-        })?;
+        let status = status
+            .with_source(source)
+            .map_err(|_| {
+                RequestFailure::poison_without_terminal(ledger_error(
+                    HostLocation::RuntimeStateSource,
+                ))
+            })?
+            .with_emulator_host(self.emulator_host_status(channel)?);
         Ok(OperationSuccess {
             state: RuntimeReceiptState::Completed,
             terminal: None,
             result: RuntimeResult::Status { status },
             failure_outcome: None,
         })
+    }
+
+    /// Workflow #511 HOSTDESK-1 (since 0.12.114, `runtime-client` 18;
+    /// `contracts/emulator-control.md`, "Where the emulator host runs"): one bounded, read-only
+    /// read of where the emulator host program runs, made for this answer alone, on the request's
+    /// own thread (no thread of its own, nothing kept between reads) and stamped with the
+    /// Runtime's clock when it ended. A connection bound to `ui`, or one that came `via` the UI,
+    /// is not read for: a console of `runtime-client` 17 or lower refuses a status that carries
+    /// the member, so it gets every answer as before. `None` there and where the provider has no
+    /// emulator host to read.
+    fn emulator_host_status(
+        &self,
+        channel: Option<actingcommand_contract::ChannelBinding>,
+    ) -> Result<Option<actingcommand_contract::EmulatorHostStatus>, RequestFailure> {
+        let answered = channel.is_some_and(|binding| {
+            binding.channel != actingcommand_contract::RuntimeChannel::Ui
+                && binding.via != Some(actingcommand_contract::ChannelVia::Ui)
+        });
+        if !answered {
+            return Ok(None);
+        }
+        let Some(placement) = self.execution()?.read_emulator_host() else {
+            return Ok(None);
+        };
+        let observed_at_unix_ms = self
+            .clock
+            .sample()
+            .map_err(RequestFailure::poison_without_terminal)?
+            .unix_ms;
+        Ok(Some(actingcommand_contract::EmulatorHostStatus {
+            observed_at_unix_ms,
+            placement,
+        }))
     }
 
     /// Samples a status read from memory (Workflow #383 AO-4q). It appends no ledger record:

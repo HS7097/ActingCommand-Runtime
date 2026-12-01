@@ -2170,3 +2170,30 @@ link. A configuration the module cannot read is its usual `config_unreadable` or
 `install_section_invalid`. The row is `actinglab emulators` on the command line, an operation of
 `actinglab serve --stdio`, and a tool of the Lab's MCP server, as every rescue row the module
 serves.
+
+## Where the emulator host runs (Workflow #511 HOSTDESK-1, since 0.12.114)
+
+`Status` carries `emulator_host {observed_at_unix_ms, placement}` (`runtime-client` 18): where
+the emulator host program (the vendor's program that starts the emulators) runs, as one bounded
+read of the desktops of the Runtime's own window station found it. It is read for that answer
+alone (no thread, no periodic read, nothing kept), within 2 s, and only reads: it starts, stops
+and ends nothing and creates or switches no desktop. `placement` is, by `kind`:
+
+- `split {sides: [{desktop, instance_indices, unnumbered}], service_duplicated}`: the emulators'
+  windows are on two desktops or more, or a service of the emulators runs twice; one side per
+  desktop that holds an emulator's window, its emulators' vendor instance numbers and how many
+  give none. It is judged before the host program's own place, which it outranks.
+- `not_running`: no process of the host program runs.
+- `on_desktop {desktop}`: every top-level window of the host program is on that desktop.
+- `unreadable {cause, desktop?, os_error?}`: the read could not tell. `cause` is
+  `window_station_unreadable`, `window_station_not_interactive` (the Runtime's window station is
+  not `WinSta0`), `processes_unlisted`, `desktops_unlisted`, `desktop_unopenable` (with `desktop`),
+  `process_identity_changed` (a process whose window counts ended, or its id names another
+  process by its creation time, since the snapshot), `host_without_window`,
+  `host_on_several_desktops` or `read_bound_exceeded`; `os_error` the system's error number.
+
+The member is absent where the provider has no emulator host to read (no instance bound by the
+vendor's discovery, or not Windows), and on a connection bound to `ui` or one that came `via` the
+UI: a console of `runtime-client` 17 or lower refuses a status that carries it, so the console's
+`Status` stays as it was until it speaks 18. The Lab's `status` (the `emulator_host` block) and
+its MCP `ac_status` show it. Nothing schedules by it yet: it adds no setting, gate or outcome.

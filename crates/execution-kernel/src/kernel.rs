@@ -534,6 +534,13 @@ impl ExecutionKernel {
         self.provider.discover_instances()
     }
 
+    /// Workflow #511 HOSTDESK-1: one bounded, read-only read of where the emulator host program
+    /// runs, driven on the provider directly: no session is opened or touched. `None` when the
+    /// provider has no emulator host to read.
+    pub fn read_emulator_host(&self) -> Option<actingcommand_contract::EmulatorHostPlacement> {
+        self.provider.read_emulator_host()
+    }
+
     /// Rebinds the provider's endpoint after emulator control. A retained session would keep
     /// the previous endpoint identity, so one still open here is an invariant violation: the
     /// host closes the instance's session before every control action. Sessions outlive lease

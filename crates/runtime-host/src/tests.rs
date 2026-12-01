@@ -978,6 +978,9 @@ mod gate_482_t;
 // over beside its list read whole, and a list that must be read whole fails its run when it
 // cannot be written.
 mod gate_482_k1l;
+// Workflow #511 HOSTDESK-1 (0.12.114): `Status` carries where the emulator host program runs, read
+// for the answer, where the provider has an emulator host and the connection is not bound to `ui`.
+mod gate_511_hostdesk1;
 mod home_entry;
 mod input;
 mod input_failure;
