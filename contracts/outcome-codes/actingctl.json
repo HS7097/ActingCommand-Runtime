@@ -1822,7 +1822,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingctl devices or an ac_device tool found the state root's private binding file (path) breaking its rules, or a binding would break them, as device_binding_problem says: for example the device is already bound to another alias. Nothing was written (Workflow #398 RD-1c).",
+      "description": "actingctl devices or an ac_device tool found the state root's private binding file (path) breaking its rules, or a binding would break them, as device_binding_problem says: for example the device is already bound to another alias (since Workflow #479 G1, 0.12.115, to an alias that does not name, in the selected or candidate configuration, the device group of the alias bound). Nothing was written (Workflow #398 RD-1c).",
       "common_causes": "TBD",
       "handling": "TBD"
     },

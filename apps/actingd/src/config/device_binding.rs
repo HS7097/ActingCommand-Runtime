@@ -19,12 +19,18 @@
 //!   and (fix round 1) no member only a device reached through adb has. Its binding is the private
 //!   file's iOS row, its phone's device key, never an identifier of the phone. Fix round 1: a row
 //!   of another device system than its handset's binds nothing; that handset alone is unbound.
+//! - Workflow #479 G1 (`contracts/device-binding.md`, "The private binding file";
+//!   `contracts/device-group.md`, "The configuration form"): one device may be bound to several
+//!   aliases. [`bind_handsets`] refuses a device bound to an alias no handset of the configuration
+//!   has (`duplicate_serial`, as before) and hands each bound handset's device to the group rules,
+//!   which hold the handsets of one device to one device group (`undeclared_shared_device`,
+//!   `device_mismatch`).
 
 use super::InstanceConfig;
 use crate::codes::{ActingdCode, DeviceConfigProblem};
 use actingcommand_contract::outcome::{Code, Outcome};
 use actingcommand_contract::{
-    DeviceBindingProblem, DeviceSystem, MAX_HANDSET_ALIAS_BYTES, Sha256Fingerprint,
+    BoundDeviceKey, DeviceBindingProblem, DeviceSystem, MAX_HANDSET_ALIAS_BYTES, Sha256Fingerprint,
     device_bindings_path, read_device_bindings,
 };
 use actingcommand_device::{CaptureBackendChoice, DeviceKind, DeviceSerial, TouchBackendChoice};
@@ -250,6 +256,9 @@ pub(super) struct HandsetBindings {
     /// in `unbound`): a start warns of it and starts every other instance; check-config refuses the
     /// file as before.
     pub(super) mismatched: Vec<String>,
+    /// Workflow #479 G1: per bound handset alias, the device its row binds it to, which the device
+    /// group rules compare (compared, never shown).
+    pub(super) devices: BTreeMap<String, BoundDeviceKey>,
 }
 
 /// Reads the private binding file of `state_root` once and binds each handset of `handsets`
@@ -258,7 +267,10 @@ pub(super) struct HandsetBindings {
 /// handset is bound by its row's device key, which holds no identifier of its phone. Fix round 1:
 /// a row of another device system than its handset's binds nothing: that handset alone is unbound
 /// and named in `mismatched`; a file that cannot be read or breaks its rules is refused whole, as
-/// before.
+/// before. Workflow #479 G1: a device the file binds to several aliases is refused whole
+/// (`duplicate_serial`, as before) when one of them is no handset of `handsets`; whether the
+/// handsets of one device make one device group is the group rules', to which each bound handset's
+/// device is handed (`devices`).
 pub(super) fn bind_handsets(
     state_root: &Path,
     handsets: &[(String, DeviceSystem)],
@@ -268,9 +280,19 @@ pub(super) fn bind_handsets(
         problem,
     };
     let bindings = read_device_bindings(state_root).map_err(refusal)?;
+    let configured = |alias: &str| handsets.iter().any(|(handset, _)| handset == alias);
+    if bindings.iter().any(|binding| {
+        !configured(&binding.alias)
+            && bindings.iter().any(|other| {
+                other.alias != binding.alias && other.bound_device() == binding.bound_device()
+            })
+    }) {
+        return Err(refusal(DeviceBindingProblem::DuplicateSerial));
+    }
     let mut endpoints = BTreeMap::new();
     let mut unbound = Vec::new();
     let mut mismatched = Vec::new();
+    let mut devices = BTreeMap::new();
     for (alias, system) in handsets {
         let row = bindings.get(alias);
         let endpoint = match system {
@@ -300,7 +322,12 @@ pub(super) fn bind_handsets(
             },
         };
         let endpoint = match endpoint {
-            Some(endpoint) => endpoint,
+            Some(endpoint) => {
+                if let Some(binding) = row {
+                    devices.insert(alias.clone(), binding.bound_device());
+                }
+                endpoint
+            }
             None => {
                 // No row, or a row of the other device system (fix round 1): unbound.
                 if row.is_some() {
@@ -325,6 +352,7 @@ pub(super) fn bind_handsets(
         unbound,
         unused,
         mismatched,
+        devices,
     })
 }
 

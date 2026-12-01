@@ -11,7 +11,7 @@
 // clock read here; the serials are neutral fakes.
 // - db2_t1: a root with only its tools: the Lab's row on a place that locates no state root hands
 //   `devices` a line without the module's state root and root and is served by it, not refused by
-//   the place; the rows are answered with no `bound_alias` and `bindings_unread`
+//   the place; the rows are answered with no `bound_aliases` and `bindings_unread`
 //   `state_root_unknown`; with `config` of a candidate whose state root holds a binding, that row
 //   carries its alias, the answer has no `bindings_unread`, and every row the key the candidate's
 //   secret makes (the contract's fingerprint of its serial).
@@ -412,11 +412,11 @@ fn db2_t1_a_root_with_only_its_tools_lists_its_rows_and_says_no_binding_was_read
     let (members, _) = answered(&exit);
     assert!(members.get("bindings_unread").is_none(), "{members}");
     let listed = rows(&members);
-    assert_eq!(listed[0]["bound_alias"], ALIAS, "{members}");
+    assert_eq!(listed[0]["bound_aliases"], json!([ALIAS]), "{members}");
     assert!(
         listed[1..]
             .iter()
-            .all(|row| row.get("bound_alias").is_none()),
+            .all(|row| row.get("bound_aliases").is_none()),
         "{members}"
     );
     let secret_keys = SERIALS
@@ -624,11 +624,11 @@ fn db2_t3_a_bind_by_key_after_the_handles_changed_binds_the_device_it_was_listed
         answered(&exit).0
     };
     let bound = listed(&at);
-    assert_eq!(rows(&bound)[0]["bound_alias"], ALIAS, "{bound}");
+    assert_eq!(rows(&bound)[0]["bound_aliases"], json!([ALIAS]), "{bound}");
     assert!(
         rows(&bound)[1..]
             .iter()
-            .all(|row| row.get("bound_alias").is_none()),
+            .all(|row| row.get("bound_aliases").is_none()),
         "{bound}"
     );
     assert_eq!(bound, listed(&by_handle));
@@ -724,7 +724,7 @@ fn db2_t6_an_installed_root_without_the_new_options_answers_todays_members() {
         json!({"alias": ALIAS, "handle": "usb:7", "model": "Neutral_Phone", "restart_required": true})
     );
     let mut expected = keyed(bare_rows(FIRST));
-    expected[0]["bound_alias"] = json!(ALIAS);
+    expected[0]["bound_aliases"] = json!([ALIAS]);
     assert_eq!(
         devices::list(state.path(), root, &run).expect("the list"),
         json!({"devices": expected})

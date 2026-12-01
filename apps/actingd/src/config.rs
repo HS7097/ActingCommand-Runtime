@@ -102,6 +102,10 @@ mod gate_479_f2;
 // Test-only: Workflow #479 F-3a fix round 1, check-config's note `device_acib_missing`.
 #[cfg(test)]
 mod gate_479_f3a;
+// Test-only: Workflow #479 G1, handsets of one device group bound to one device, and the group
+// rules on the device each handset is bound to.
+#[cfg(test)]
+mod gate_479_g1;
 // Test-only: Workflow #452, the real assembly judges the candidate the Lab's rescue module's
 // `instance add` composes (its fixture, crates/lab-rescue/tests/fixtures/inst5-application-id.json).
 #[cfg(test)]
@@ -2019,6 +2023,10 @@ impl ActingdConfigFile {
                 .map_err(|refused| refused.code())?;
             for instance in &mut instances {
                 instance.handset = bound.endpoints.remove(&instance.alias);
+            }
+            // Workflow #479 G1: the group rules compare each handset by the device it is bound to.
+            for entry in &mut group_entries {
+                entry.bind_handset(&bound.devices);
             }
             (bound.unbound, bound.unused, bound.mismatched)
         };
