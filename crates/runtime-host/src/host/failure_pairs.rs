@@ -93,29 +93,39 @@ impl HostShared {
     /// fix round 1: with each instance a pair of which waits for the ladder, its cool-down window in
     /// force and the recovery the cool-down suppressed that it keeps, read again at each evaluation
     /// where the lease sweep reads them (`take_up_cooled_recoveries`), one leaf lock after another.
+    /// Fix round 2: and whether a ladder holds or waits for it (the scheduler's, as the sweep and
+    /// an admission read it); and each pair whose wait for the ladder nothing holds any more at the
+    /// host clock's time ends that wait for good here, so a later window of another task's ladder
+    /// does not hold it ([`crate::failure_pacing::FailurePairs::end_ladder_waits`]).
     pub(super) fn failure_pacing_gates(&self) -> RuntimeHostResult<FailurePacingGates> {
-        let pairs = lock(&self.failure_pairs, HostLocation::InstanceTaskFailurePacing)?
+        let laddered = lock(&self.failure_pairs, HostLocation::InstanceTaskFailurePacing)?
             .pairs()
             .iter()
-            .map(|((instance_id, task_id), pair)| {
-                (*instance_id, task_id.clone(), FailurePacingGate::of(pair))
-            })
-            .collect::<Vec<_>>();
+            .filter(|(_, pair)| pair.ladder_until_unix_ms > 0)
+            .map(|((instance_id, _), _)| *instance_id)
+            .collect::<BTreeSet<_>>();
+        let mut ladder_instances = BTreeMap::new();
+        for instance_id in laddered {
+            ladder_instances.insert(instance_id, self.ladder_instance_gate(instance_id)?);
+        }
+        let now_unix_ms = if ladder_instances.is_empty() {
+            0
+        } else {
+            self.runtime_clock_sample()?.unix_ms
+        };
+        let pairs = {
+            let mut pairs = lock(&self.failure_pairs, HostLocation::InstanceTaskFailurePacing)?;
+            pairs.end_ladder_waits(&ladder_instances, now_unix_ms);
+            pairs
+                .pairs()
+                .iter()
+                .map(|((instance_id, task_id), pair)| {
+                    (*instance_id, task_id.clone(), FailurePacingGate::of(pair))
+                })
+                .collect::<Vec<_>>()
+        };
         if pairs.is_empty() {
             return Ok(FailurePacingGates::default());
-        }
-        let laddered = pairs
-            .iter()
-            .filter(|(_, _, gate)| gate.ladder_until_unix_ms > 0)
-            .map(|(instance_id, _, _)| *instance_id)
-            .collect::<BTreeSet<_>>();
-        let mut ladder_instances = Vec::with_capacity(laddered.len());
-        for instance_id in laddered {
-            let gate = LadderInstanceGate {
-                cooldown_until_unix_ms: self.cooldown_window_until(instance_id)?,
-                kept_recovery_unix_ms: self.kept_cooled_recovery(instance_id)?,
-            };
-            ladder_instances.push((instance_id, gate));
         }
         let instances = lock(
             &self.registered_instances,
@@ -137,6 +147,25 @@ impl HostShared {
             .filter_map(|(instance_id, gate)| alias(&instance_id).map(|alias| (alias, gate)))
             .collect::<BTreeMap<_, _>>();
         Ok(FailurePacingGates::new(pairs).with_ladder_instances(ladder_instances))
+    }
+
+    /// #503 LADDER-HOLD: what `instance_id` holds a pair of it that waits for the ladder with, read
+    /// now. Fix round 2: read in the order each begins as a kept recovery is taken up (the kept
+    /// recovery, read as kept while the lease sweep admits it; then its ladder's claim, which holds
+    /// or waits for the instance; then the window that ladder opens when it gets the key), so a
+    /// read that finds none of them was not made while one handed over to the next.
+    fn ladder_instance_gate(
+        &self,
+        instance_id: InstanceId,
+    ) -> RuntimeHostResult<LadderInstanceGate> {
+        let kept_recovery_unix_ms = self.kept_cooled_recovery(instance_id)?;
+        let ladder_active = lock(&self.scheduler, HostLocation::InstanceTaskFailurePacing)?
+            .ladder_active(instance_id);
+        Ok(LadderInstanceGate {
+            cooldown_until_unix_ms: self.cooldown_window_until(instance_id)?,
+            kept_recovery_unix_ms,
+            ladder_active,
+        })
     }
 
     /// #503 PACE: a catalogue became active (an activation or a rollback), or the scheduler

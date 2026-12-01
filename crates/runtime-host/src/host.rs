@@ -5433,6 +5433,22 @@ impl RuntimeHost {
         shared.open_cooldown_window_for_test(instance_id, until_unix_ms)
     }
 
+    /// #503 LADDER-HOLD fix round 2: the end of `instance_alias`'s recovery cool-down window in
+    /// force (`0` while none was opened), as an admission reads it.
+    #[cfg(test)]
+    pub(crate) fn recovery_cooldown_until_for_test(
+        &self,
+        instance_alias: &str,
+    ) -> RuntimeHostResult<u64> {
+        let shared = self
+            .shared_ref(crate::codes::test_spellings::TestLocation::OpenRecoveryCooldownForTest)?;
+        let instance_id = shared
+            .resolve_instance(instance_alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        shared.cooldown_window_until(instance_id)
+    }
+
     /// Workflow #490 ENTRY-A: the next settlement of a scheduled run settles it as a run that failed
     /// at its entry (its input's failure identity must not accumulate), as the live settlement does
     /// for such a run.

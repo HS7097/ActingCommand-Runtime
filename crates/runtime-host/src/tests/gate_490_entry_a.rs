@@ -169,9 +169,13 @@
 //! up at the window's end (T1), let go by a run that succeeds (T2) and by a pause (T3), a later one
 //! replacing it (T4); the pair whose failure met the ladder waits for the window's end while a
 //! client's run is not held (T5), and outside a window the ladder starts at once (T6); the gate on
-//! its own (T7). The ENTRY-A and AVAIL-1 tests above are unchanged.
+//! its own (T7). The ENTRY-A and AVAIL-1 tests above are unchanged. Fix round 2: a ladder that
+//! holds or waits for the instance holds the pair too (T9); the wait follows the pair's latest
+//! failure alone and ends for good once nothing holds it (T10, and across activity windows T11); a
+//! resume (T12), an entry block set on the instance (T13) and a fence (T14) let the kept recovery
+//! go.
 
-use super::gate_369_s6c::{instance_scope, pause};
+use super::gate_369_s6c::{instance_scope, pause, resume};
 use super::gate_373_nav3a::{
     AWAY, DONE, LEAD, MAIN, MENU, OPEN, Pack, RETURN_HOME, SHOP, StandardRoot, route, screens,
 };
@@ -5359,8 +5363,8 @@ fn ladder_hold_t1_a_recovery_the_cooldown_suppressed_is_taken_up_at_the_windows_
     wait_until("the kept recovery's ladder", || {
         !replay.ladders().is_empty()
     });
-    assert_eq!(kept(&replay), None, "taken up");
     wait_for_ladders_finished(&replay.host, 1);
+    assert_eq!(kept(&replay), None, "taken up");
     assert_eq!(
         replay.ladders().len(),
         1,
@@ -5410,8 +5414,13 @@ fn ladder_hold_t2_a_run_that_succeeds_lets_the_kept_recovery_go() {
 }
 
 /// T3 (manual clock): the instance keeps the run's suppressed recovery; a person pauses the
-/// instance. The sweep's next tick lets the kept recovery go, with its record; at the window's end
-/// nothing is admitted (no admission is even tried: no suppression of another reason).
+/// instance. Fix round 2, as `contracts/emulator-control.md` ("Cool-down") now says: a pause lets
+/// the kept recovery go at the lease sweep's next tick, not when it is answered (the drop is the
+/// sweep's, as AVAIL-1's is). The test's tick is that tick at the latest (the Runtime's own sweep
+/// thread, every 50 ms, may come first, so the moment between the answer and the tick is not
+/// asserted); it is let go once, with its record, and a later tick records nothing more. At the
+/// window's end nothing is admitted (no admission is even tried: no suppression of another
+/// reason).
 #[test]
 fn ladder_hold_t3_a_pause_lets_the_kept_recovery_go() {
     let (replay, shown) = ladder_hold_replay(&quick_startup());
@@ -5424,7 +5433,7 @@ fn ladder_hold_t3_a_pause_lets_the_kept_recovery_go() {
     let paused = pause(&replay.host, instance_scope(POLICY_INSTANCE_ALIAS), 5_031);
     assert_eq!(paused.state(), RuntimeReceiptState::Completed, "{paused:?}");
     replay.tick();
-    assert_eq!(kept(&replay), None, "the pause lets it go");
+    assert_eq!(kept(&replay), None, "the sweep's tick lets it go");
     assert_eq!(
         suppressions(&replay.host),
         vec![
@@ -5433,6 +5442,8 @@ fn ladder_hold_t3_a_pause_lets_the_kept_recovery_go() {
         ],
         "the cool-down's suppression, and the drop's record"
     );
+    replay.tick();
+    assert_eq!(suppressions(&replay.host).len(), 2, "let go once");
     replay.tick_at(until_unix_ms);
     assert!(
         started_plans(&replay.host).is_empty(),
@@ -5586,16 +5597,34 @@ fn ladder_hold_t5_the_pair_waits_for_the_windows_end_and_a_clients_run_is_not_he
         reason_of(&free, TASK, HostCode::InstanceTaskFailureWaiting),
         None
     );
+    assert_eq!(
+        replay
+            .host
+            .failure_pair_ladder_hold_for_test(POLICY_INSTANCE_ALIAS, TASK)
+            .expect("the pair's hold"),
+        Some(0),
+        "fix round 2: the evaluation that found nothing holding it ended the pair's wait"
+    );
     replay.close();
 }
 
 /// T6 (manual clock): with no window open, the scheduled run's main package fails: its ladder
 /// starts at once from its lease end, as configured (nothing suppressed, nothing kept), and the
-/// pair waits for the window that ladder opens: its record at the settlement names the pair's hold
-/// as its end.
+/// pair waits for the window that ladder opens: fix round 2, its hold is that window's end exactly
+/// (the instance's window in force once the ladder has ended, which it opened when it got the key:
+/// the manual clock does not move from the lease end to the key, nothing being captured between),
+/// and its record at the settlement names that end.
 #[test]
 fn ladder_hold_t6_outside_a_window_the_ladder_starts_at_once_and_the_pair_waits_for_its_window() {
     let (replay, shown) = ladder_hold_replay(&quick_startup());
+    assert_eq!(
+        replay
+            .host
+            .recovery_cooldown_until_for_test(POLICY_INSTANCE_ALIAS)
+            .expect("the instance's window"),
+        0,
+        "no window open"
+    );
     fail_past_entry(&replay, &shown, &replay.context);
     wait_until("the run's own ladder", || !replay.ladders().is_empty());
     assert!(suppressions(&replay.host).is_empty(), "nothing suppressed");
@@ -5607,18 +5636,29 @@ fn ladder_hold_t6_outside_a_window_the_ladder_starts_at_once_and_the_pair_waits_
         Some(&planned(RecoveryRung::ReturnHome, None)),
         "as configured, at once from its lease end"
     );
+    wait_for_ladders_finished(&replay.host, 1);
+    let window_end = replay
+        .host
+        .recovery_cooldown_until_for_test(POLICY_INSTANCE_ALIAS)
+        .expect("the instance's window");
+    assert!(window_end > 0, "the ladder opened its window");
     let hold = replay
         .host
         .failure_pair_ladder_hold_for_test(POLICY_INSTANCE_ALIAS, TASK)
         .expect("the pair's hold")
         .expect("the pair is kept");
-    assert!(hold > 0, "the pair waits for the ladder's window");
+    assert_eq!(
+        hold, window_end,
+        "the pair waits for the end of the window its ladder opened"
+    );
     let records = failed_outcomes(&replay.host, HostCode::InstanceTaskFailureWaiting);
     let [record] = records.as_slice() else {
         panic!("the wait's record at the settlement: {records:#?}");
     };
-    assert_eq!(record.value("next_eligible_unix_ms"), Some(&json!(hold)));
-    wait_for_ladders_finished(&replay.host, 1);
+    assert_eq!(
+        record.value("next_eligible_unix_ms"),
+        Some(&json!(window_end))
+    );
     replay.close();
 }
 
@@ -5773,6 +5813,7 @@ fn ladder_hold_t7_the_hold_keeps_its_pair_alone_and_outlasts_the_activity_window
     let windowed = read_again(LadderInstanceGate {
         cooldown_until_unix_ms: later_end,
         kept_recovery_unix_ms: None,
+        ladder_active: false,
     });
     assert_eq!(
         waits(&windowed, until_unix_ms),
@@ -5787,6 +5828,7 @@ fn ladder_hold_t7_the_hold_keeps_its_pair_alone_and_outlasts_the_activity_window
     let keeping = read_again(LadderInstanceGate {
         cooldown_until_unix_ms: until_unix_ms,
         kept_recovery_unix_ms: Some(until_unix_ms),
+        ladder_active: false,
     });
     assert_eq!(
         waits(&keeping, until_unix_ms - 1),
@@ -5837,8 +5879,8 @@ fn ladder_hold_t8_the_pair_waits_out_the_window_its_kept_recovery_opens() {
     wait_until("the kept recovery's ladder", || {
         !replay.ladders().is_empty()
     });
-    assert_eq!(kept(&replay), None, "taken up");
     wait_for_ladders_finished(&replay.host, 1);
+    assert_eq!(kept(&replay), None, "taken up");
     assert_eq!(
         replay.ladders().len(),
         1,
@@ -5896,5 +5938,491 @@ fn ladder_hold_t8_the_pair_waits_out_the_window_its_kept_recovery_opens() {
         "the pair waits for the window its ladder opened: {hold}"
     );
     wait_for_ladders_finished(&replay.host, 2);
+    replay.close();
+}
+
+// ---- #503 LADDER-HOLD fix round 2.
+
+/// The memory on its own: a counted failure of the pair dispatched as `decision_id`, settled at
+/// `at` (the fixture's page-unknown code, not exempt).
+fn counted_failure(decision_id: &str, at: u64) -> crate::failure_pacing::PacedSettlement {
+    crate::failure_pacing::PacedSettlement::Failed {
+        decision_id: decision_id.to_owned(),
+        failure_code: actingcommand_contract::scheduled_failure_code_str(&Outcome::new(
+            SharedCode::ContainedTaskPageUnknown,
+        )),
+        observed_at_unix_ms: at,
+        exempt: false,
+    }
+}
+
+/// A scheduled run's rule in the activity window ending at `window_end` (T7's threshold).
+fn in_window(window_end: u64) -> crate::failure_pacing::PacingRule {
+    crate::failure_pacing::PacingRule {
+        window_end,
+        threshold: 2,
+        store_task: false,
+    }
+}
+
+/// The shipped `scheduling.unavailable_probe` (T7's): a second failure in a row waits a minute.
+fn shipped_probe() -> actingcommand_runtime_config::UnavailableProbeConfig {
+    actingcommand_runtime_config::UnavailableProbeConfig {
+        first_interval_ms: MINUTE_MS,
+        factor: 2,
+        max_interval_ms: 30 * MINUTE_MS,
+        attention_after_ms: HOUR_MS,
+    }
+}
+
+/// The gates of the pairs of `tasks` on the policy instance in `pairs`, the instance read as
+/// `instance`.
+fn read_gates(
+    pairs: &crate::failure_pacing::FailurePairs,
+    tasks: &[&str],
+    instance: crate::failure_pacing::LadderInstanceGate,
+) -> crate::failure_pacing::FailurePacingGates {
+    let id = instance_id();
+    crate::failure_pacing::FailurePacingGates::new(
+        tasks
+            .iter()
+            .map(|task_id| {
+                let pair = pairs
+                    .pair(id, task_id)
+                    .unwrap_or_else(|| panic!("the pair of {task_id}"));
+                (
+                    (POLICY_INSTANCE_ALIAS.to_owned(), (*task_id).to_owned()),
+                    crate::failure_pacing::FailurePacingGate::of(pair),
+                )
+            })
+            .collect(),
+    )
+    .with_ladder_instances(BTreeMap::from([(
+        POLICY_INSTANCE_ALIAS.to_owned(),
+        instance,
+    )]))
+}
+
+/// The wait `gates` holds the pair of `task_id` with at `at`, which must be
+/// `instance_task_failure_waiting`: its `next_eligible_unix_ms` and its wake.
+fn waits_until(
+    gates: &crate::failure_pacing::FailurePacingGates,
+    task_id: &str,
+    at: u64,
+) -> (u64, Option<u64>) {
+    match gates.deferral(POLICY_INSTANCE_ALIAS, task_id, at, false) {
+        Some(actingcommand_policy::CandidateEligibility::Deferred {
+            reason,
+            next_wake_unix_ms,
+        }) => {
+            assert!(
+                reason.outcome.is(HostCode::InstanceTaskFailureWaiting),
+                "{at}: {reason:?}"
+            );
+            let next_eligible = reason
+                .outcome
+                .value("next_eligible_unix_ms")
+                .and_then(Value::as_u64)
+                .unwrap_or_else(|| panic!("{at}: {reason:?}"));
+            (next_eligible, next_wake_unix_ms)
+        }
+        other => panic!("{task_id} held at {at}: {other:?}"),
+    }
+}
+
+/// The wait for the ladder of the pair of `task_id` on the policy instance, as the memory keeps it.
+fn ladder_wait(pairs: &crate::failure_pacing::FailurePairs, task_id: &str) -> Option<u64> {
+    pairs
+        .pair(instance_id(), task_id)
+        .map(|pair| pair.ladder_until_unix_ms)
+}
+
+/// T9 (fix round 2, the gate and the memory on their own): a pair whose failure met the ladder,
+/// its fixed end passed, on an instance with no cool-down window in force and no kept recovery,
+/// while a ladder holds or waits for the instance (as when the lease sweep has taken up a kept
+/// recovery and its ladder's claim waits for the key, the window it opens not written yet). The
+/// pair waits (`instance_task_failure_waiting`, its end the fixed one, no wake of its own: that
+/// ladder's lease end wakes the driver), and before its fixed end it wakes at it; the memory does
+/// not end its wait meanwhile. A pair whose failure met no ladder is not held, and once nothing
+/// holds or waits for the instance the pair is free.
+#[test]
+fn ladder_hold_t9_a_ladder_that_holds_or_waits_for_the_instance_holds_the_pair() {
+    use crate::failure_pacing::{FailurePairs, LadderInstanceGate};
+    let instance = instance_id();
+    let failed_at = POLICY_NOW_UNIX_MS + MINUTE_MS;
+    let held_until = failed_at + 10 * MINUTE_MS;
+    let window_end = POLICY_NOW_UNIX_MS + HOUR_MS;
+    let mut pairs = FailurePairs::default();
+    let first = pairs.settle(
+        instance,
+        TASK,
+        counted_failure("decision-laddered", failed_at),
+        in_window(window_end),
+        shipped_probe(),
+    );
+    pairs.hold_for_ladder(instance, TASK, held_until, first);
+    let unladdered = pairs.settle(
+        instance,
+        OTHER,
+        counted_failure("decision-unladdered", failed_at),
+        in_window(window_end),
+        shipped_probe(),
+    );
+    assert_eq!(unladdered, None, "a first failure that met no ladder");
+
+    let waiting = LadderInstanceGate {
+        cooldown_until_unix_ms: 0,
+        kept_recovery_unix_ms: None,
+        ladder_active: true,
+    };
+    let past = held_until + MINUTE_MS;
+    let gates = read_gates(&pairs, &[TASK, OTHER], waiting);
+    assert_eq!(
+        waits_until(&gates, TASK, past),
+        (held_until, None),
+        "held while a ladder holds or waits for the instance, no wake of its own"
+    );
+    assert_eq!(
+        waits_until(&gates, TASK, held_until - 1),
+        (held_until, Some(held_until)),
+        "before its fixed end it wakes at it"
+    );
+    assert_eq!(
+        gates.deferral(POLICY_INSTANCE_ALIAS, OTHER, past, false),
+        None,
+        "a pair whose failure met no ladder"
+    );
+    pairs.end_ladder_waits(&BTreeMap::from([(instance, waiting)]), past);
+    assert_eq!(
+        ladder_wait(&pairs, TASK),
+        Some(held_until),
+        "not ended while a ladder holds or waits for the instance"
+    );
+
+    let free = read_gates(&pairs, &[TASK, OTHER], LadderInstanceGate::default());
+    assert_eq!(
+        free.deferral(POLICY_INSTANCE_ALIAS, TASK, past, false),
+        None,
+        "free once nothing holds or waits"
+    );
+}
+
+/// T10 (fix round 2, the memory and the gate on their own; the review's case): the pair's failure
+/// met the ladder, which holds it to the window's end ten minutes on. Its wait does not end while
+/// anything holds it (its fixed end not passed, a window in force, a kept recovery, a ladder that
+/// holds or waits for the instance) and ends for good at the first moment nothing does: a window
+/// another task's ladder opens on the instance afterwards does not hold the pair. Apart, with no
+/// such moment seen: the pair runs again and fails, its lease end meeting no ladder (the second
+/// failure in a row). That failure's wait is the pacing's minute alone, the earlier failure's not
+/// carried on, and the other task's window holds the pair no longer than that minute.
+#[test]
+fn ladder_hold_t10_the_wait_follows_the_latest_failure_and_ends_once_nothing_holds_it() {
+    use crate::failure_pacing::{FailurePairs, LadderInstanceGate, PacedRecord};
+    let instance = instance_id();
+    let window_end = POLICY_NOW_UNIX_MS + DAY_MS;
+    let failed_at = POLICY_NOW_UNIX_MS + MINUTE_MS;
+    let held_until = failed_at + 10 * MINUTE_MS;
+    let laddered = || {
+        let mut pairs = FailurePairs::default();
+        let first = pairs.settle(
+            instance,
+            TASK,
+            counted_failure("decision-first", failed_at),
+            in_window(window_end),
+            shipped_probe(),
+        );
+        pairs.hold_for_ladder(instance, TASK, held_until, first);
+        pairs
+    };
+    let free = LadderInstanceGate::default();
+    let other_window = LadderInstanceGate {
+        cooldown_until_unix_ms: held_until + 30 * MINUTE_MS,
+        ..free
+    };
+
+    let mut pairs = laddered();
+    for (gate, at) in [
+        (free, held_until - 1),
+        (
+            LadderInstanceGate {
+                cooldown_until_unix_ms: held_until + MINUTE_MS,
+                ..free
+            },
+            held_until,
+        ),
+        (
+            LadderInstanceGate {
+                kept_recovery_unix_ms: Some(held_until),
+                ..free
+            },
+            held_until + MINUTE_MS,
+        ),
+        (
+            LadderInstanceGate {
+                ladder_active: true,
+                ..free
+            },
+            held_until + MINUTE_MS,
+        ),
+    ] {
+        pairs.end_ladder_waits(&BTreeMap::from([(instance, gate)]), at);
+        assert_eq!(
+            ladder_wait(&pairs, TASK),
+            Some(held_until),
+            "still held at {at}: {gate:?}"
+        );
+    }
+    pairs.end_ladder_waits(&BTreeMap::from([(instance, free)]), held_until);
+    assert_eq!(
+        ladder_wait(&pairs, TASK),
+        Some(0),
+        "ended at the first moment nothing holds it"
+    );
+    assert_eq!(
+        read_gates(&pairs, &[TASK], other_window).deferral(
+            POLICY_INSTANCE_ALIAS,
+            TASK,
+            held_until + MINUTE_MS,
+            false
+        ),
+        None,
+        "a later window of another task's ladder holds it no more"
+    );
+
+    let mut pairs = laddered();
+    let again_at = held_until + MINUTE_MS;
+    let again = pairs.settle(
+        instance,
+        TASK,
+        counted_failure("decision-again", again_at),
+        in_window(window_end),
+        shipped_probe(),
+    );
+    let Some(PacedRecord::Waits(pair)) = &again else {
+        panic!("the second failure in a row waits: {again:?}");
+    };
+    assert_eq!(
+        (pair.in_a_row, pair.ladder_until_unix_ms, pair.wait_end()),
+        (2, 0, again_at + MINUTE_MS),
+        "its own wait alone, the earlier failure's not carried on"
+    );
+    let gates = read_gates(&pairs, &[TASK], other_window);
+    assert_eq!(
+        waits_until(&gates, TASK, again_at + 1),
+        (again_at + MINUTE_MS, Some(again_at + MINUTE_MS)),
+        "the pacing's minute, not the other task's window"
+    );
+    assert_eq!(
+        gates.deferral(POLICY_INSTANCE_ALIAS, TASK, again_at + MINUTE_MS, false),
+        None,
+        "free at its end, the other task's window still in force"
+    );
+}
+
+/// T11 (fix round 2, the memory and the gate on their own): T10 across activity windows. The pair's
+/// failure met the ladder five minutes before its activity window's end, its wait running past that
+/// end. With the end of its wait seen (nothing held it at its fixed end), a window another task's
+/// ladder opens on the instance the next morning does not hold the pair at its first candidacy
+/// there. With no such moment seen, the pair's first failure in the next activity window meets no
+/// ladder: the earlier failure's wait is not carried on, nothing waits (a first failure in a row),
+/// and the other task's window does not hold the pair.
+#[test]
+fn ladder_hold_t11_across_activity_windows_an_earlier_failures_wait_is_not_carried_on() {
+    use crate::failure_pacing::{FailurePairs, LadderInstanceGate};
+    let instance = instance_id();
+    let first_window_end = POLICY_NOW_UNIX_MS + HOUR_MS;
+    let next_window_end = first_window_end + DAY_MS;
+    let failed_at = first_window_end - 5 * MINUTE_MS;
+    let held_until = failed_at + 10 * MINUTE_MS;
+    let next_morning = first_window_end + 12 * HOUR_MS;
+    let other_window = LadderInstanceGate {
+        cooldown_until_unix_ms: next_morning + 10 * MINUTE_MS,
+        ..LadderInstanceGate::default()
+    };
+    let laddered = || {
+        let mut pairs = FailurePairs::default();
+        let first = pairs.settle(
+            instance,
+            TASK,
+            counted_failure("decision-evening", failed_at),
+            in_window(first_window_end),
+            shipped_probe(),
+        );
+        pairs.hold_for_ladder(instance, TASK, held_until, first);
+        pairs
+    };
+
+    let mut pairs = laddered();
+    pairs.end_ladder_waits(
+        &BTreeMap::from([(instance, LadderInstanceGate::default())]),
+        held_until,
+    );
+    assert_eq!(ladder_wait(&pairs, TASK), Some(0), "ended at its fixed end");
+    assert_eq!(
+        read_gates(&pairs, &[TASK], other_window).deferral(
+            POLICY_INSTANCE_ALIAS,
+            TASK,
+            next_morning,
+            false
+        ),
+        None,
+        "the next morning's window of another task's ladder does not hold it"
+    );
+
+    let mut pairs = laddered();
+    let again = pairs.settle(
+        instance,
+        TASK,
+        counted_failure("decision-morning", next_morning),
+        in_window(next_window_end),
+        shipped_probe(),
+    );
+    assert_eq!(
+        again, None,
+        "a first failure in a row sets no wait of its own"
+    );
+    let pair = pairs.pair(instance, TASK).expect("the pair");
+    assert_eq!(
+        (pair.in_a_row, pair.ladder_until_unix_ms),
+        (1, 0),
+        "the evening's wait is not carried on"
+    );
+    assert_eq!(
+        read_gates(&pairs, &[TASK], other_window).deferral(
+            POLICY_INSTANCE_ALIAS,
+            TASK,
+            next_morning + 1,
+            false
+        ),
+        None,
+        "the other task's window does not hold it"
+    );
+}
+
+/// T12 (manual clock; fix round 2): the instance keeps the run's suppressed recovery; a person
+/// pauses scheduling everywhere and resumes it. The kept recovery is let go once, with its record:
+/// by the resume, which lets every instance's go at once, or by the lease sweep's tick under the
+/// pause if the Runtime's own sweep thread came between the two (both are the contract's; which
+/// one came is not asserted). Nothing is kept after the resume, and at the window's end no ladder
+/// comes.
+#[test]
+fn ladder_hold_t12_a_resume_lets_the_kept_recovery_go() {
+    let (replay, shown) = ladder_hold_replay(&quick_startup());
+    replay.manual_clock().advance(1);
+    let until_unix_ms = replay.now_unix_ms() + COOLDOWN_LEFT_MS;
+    open_window(&replay, until_unix_ms);
+    fail_past_entry(&replay, &shown, &replay.context);
+    assert_eq!(kept(&replay), Some(until_unix_ms));
+
+    let everywhere = || actingcommand_contract::SchedulingPauseScope::Global;
+    let paused = pause(&replay.host, everywhere(), 5_121);
+    assert_eq!(paused.state(), RuntimeReceiptState::Completed, "{paused:?}");
+    let resumed = resume(&replay.host, everywhere(), 5_122);
+    assert_eq!(
+        resumed.state(),
+        RuntimeReceiptState::Completed,
+        "{resumed:?}"
+    );
+    assert_eq!(kept(&replay), None, "let go by the resume at the latest");
+    assert_eq!(
+        suppressions(&replay.host),
+        vec![
+            (RecoveryLadderSuppression::Cooldown, until_unix_ms),
+            (RecoveryLadderSuppression::Cooldown, until_unix_ms),
+        ],
+        "the cool-down's suppression, and the drop's record, once"
+    );
+    replay.tick_at(until_unix_ms);
+    assert!(
+        started_plans(&replay.host).is_empty(),
+        "the dropped recovery never comes"
+    );
+    assert_eq!(suppressions(&replay.host).len(), 2);
+    replay.close();
+}
+
+/// T13 (manual clock; fix round 2): the instance keeps the first run's suppressed recovery, its
+/// window ending ten minutes after the task's next occurrence. Every pair starts from nothing (as at
+/// a catalogue's activation, the kept recovery staying), and at the occurrence the task runs on a
+/// screen its entry cannot reach: it fails at its entry, a condition, and its settlement blocks the
+/// instance, the block holding its own ladder, which the same window suppressed. The lease sweep's
+/// next tick lets the instance's kept recovery go (the block's own recovery is the instance's),
+/// once, with its record: three `cooldown` suppressions in all; the block's recovery stays held.
+#[test]
+fn ladder_hold_t13_an_entry_block_set_on_the_instance_lets_the_kept_recovery_go() {
+    let (replay, shown) = ladder_hold_replay(&quick_startup());
+    replay.manual_clock().advance(1);
+    let until_unix_ms = NEXT_DISPATCH_UNIX_MS + COOLDOWN_LEFT_MS;
+    open_window(&replay, until_unix_ms);
+    fail_past_entry(&replay, &shown, &replay.context);
+    assert_eq!(kept(&replay), Some(until_unix_ms));
+
+    replay
+        .host
+        .clear_failure_pairs_for_test()
+        .expect("every pair from nothing");
+    let second = admit_scheduled_at(
+        &replay.host,
+        replay.manual_clock(),
+        &replay.request,
+        NEXT_DISPATCH_UNIX_MS,
+        513,
+    );
+    show(&replay, &shown, vec![SHOP]);
+    replay.fail_at_entry_of(&second);
+    assert!(
+        crate::policy_control::entry_blocked(&replay.execution_of(second.decision_id())),
+        "a failure at the entry"
+    );
+    let (_, _, held) = replay.block();
+    assert_eq!(
+        held,
+        Some(until_unix_ms),
+        "the block holds its own recovery"
+    );
+    replay.tick();
+    assert_eq!(kept(&replay), None, "the block lets the kept recovery go");
+    assert_eq!(
+        suppressions(&replay.host),
+        vec![
+            (RecoveryLadderSuppression::Cooldown, until_unix_ms),
+            (RecoveryLadderSuppression::Cooldown, until_unix_ms),
+            (RecoveryLadderSuppression::Cooldown, until_unix_ms),
+        ],
+        "two runs' suppressions, and the kept one's drop"
+    );
+    replay.tick();
+    assert_eq!(suppressions(&replay.host).len(), 3, "let go once");
+    assert_eq!(
+        replay.held_until(),
+        until_unix_ms,
+        "the block's recovery stays held"
+    );
+    replay.close();
+}
+
+/// T14 (manual clock; fix round 2): the instance keeps the run's suppressed recovery; a fence takes
+/// the instance. The fence lets the kept recovery go at once, as it ends any entry block (the fence
+/// and its own recheck own the instance from there); no ladder of the run's trigger comes, past
+/// the window's end too.
+#[test]
+fn ladder_hold_t14_a_fence_lets_the_kept_recovery_go_at_once() {
+    let (replay, shown) = ladder_hold_replay(&quick_startup());
+    replay.manual_clock().advance(1);
+    let until_unix_ms = replay.now_unix_ms() + COOLDOWN_LEFT_MS;
+    open_window(&replay, until_unix_ms);
+    fail_past_entry(&replay, &shown, &replay.context);
+    assert_eq!(kept(&replay), Some(until_unix_ms));
+
+    replay
+        .host
+        .fence_instance_for_test(POLICY_INSTANCE_ALIAS)
+        .expect("fence the instance");
+    assert_eq!(kept(&replay), None, "the fence lets it go at once");
+    replay.tick_at(until_unix_ms);
+    assert!(
+        replay.ladders().is_empty(),
+        "no ladder of the run's trigger comes"
+    );
     replay.close();
 }

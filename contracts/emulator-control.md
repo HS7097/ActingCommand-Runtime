@@ -1261,18 +1261,24 @@ instance keeps it, one per instance (a later suppression replaces it, the replac
 recorded as AVAIL-1 records its drops), and the lease sweep, after the entry blocks', admits it as
 AVAIL-1 admits its held recovery (the cool-down not read, every other admission rule as for every
 ladder) once the instance's window in force, read again at each tick, has ended and no ladder
-holds or waits for the instance; one window, one ladder still, and no count bounds it. While it is
-kept, a run on the instance that succeeds (a scheduled run, a client's or the Lab's, a startup
-package, a rung's run), anything that ends an entry block, a pause of the instance or the global
-one, a resume, a fence, an idle stop, a blackout that covers the instance and an entry block set
-on it drop it, with the same `recovery_ladder_suppressed` `cooldown` once more. It lives in memory
-only, as the window does: a Runtime restart drops it with the window, unrecorded. A trigger so
-ends in `recovery_ladder_started`, a suppression of another reason, or a second `cooldown`
-suppression; no code is added. The pair (instance, task) whose failure started a ladder or had it
-so suppressed is not dispatched again on the instance before that window's end, nor (fix round 1)
-while a cool-down window is in force there or the instance keeps such a recovery, each read again at
-every evaluation, so the kept recovery and the window its ladder opens come first
-([policy-suspension.md](policy-suspension.md), "A pair whose runs keep failing").
+holds or waits for the instance; one window, one ladder still, and no count bounds it. Fix round 2:
+from the moment the lease sweep takes it up until its admission has had its result (its ladder's
+claim queued, or its refusal recorded) the evaluation still reads it as kept, so no evaluation
+finds the instance with neither the kept recovery nor its ladder. While it is kept, a run on the
+instance that succeeds (a scheduled run, a client's or the Lab's, a startup package, a rung's run),
+anything that ends an entry block (a recovery, a fence) and a resume of the instance or the global
+one drop it at once; a pause of the instance or the global one, an idle stop, a blackout that
+covers the instance and an entry block set on it drop it at the lease sweep's next tick; each drop
+writes the same `recovery_ladder_suppressed` `cooldown` once more. It lives in memory only, as the
+window does: a Runtime restart drops it with the window, unrecorded. A trigger so ends in
+`recovery_ladder_started`, a suppression of another reason, or a second `cooldown` suppression; no
+code is added. The pair (instance, task) whose failure started a ladder or had it so suppressed is
+not dispatched again on the instance before that window's end, nor (fix round 1) while a cool-down
+window is in force there or the instance keeps such a recovery, nor (fix round 2) while a ladder
+holds or waits for the instance, each read again at every evaluation, so the kept recovery and the
+window its ladder opens come first; that wait follows the pair's latest failure alone and ends for
+good at the first evaluation that finds none of these ([policy-suspension.md](policy-suspension.md),
+"A pair whose runs keep failing").
 
 The rules that stay in code (M387 §2.2b, Alice 10-10): only a physical instance starts a ladder;
 the ladder's own preparation never does; shutdown and an install drain refuse a trigger and end

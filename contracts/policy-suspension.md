@@ -854,17 +854,28 @@ immediate as before (R22): only a pair that has just failed again waits.
   instance again, where the lease sweep reads it: while a cool-down window is in force there the
   pair waits on to that window's end, and while the instance keeps a recovery the cool-down
   suppressed ([emulator-control.md](emulator-control.md), "Cool-down") it waits for that recovery to
-  be taken up or let go, the recovery first and the pair after it. The pair waits as above
+  be taken up or let go, the recovery first and the pair after it; (fix round 2) one the lease
+  sweep is admitting still counts as kept, and while a ladder holds or waits for the instance (read
+  from the scheduler) the pair waits too. The pair waits as above
   (`instance_task_failure_waiting`, `next_eligible_unix_ms` the latest of the pacing's end, that
   lower bound, the window's in force and the kept recovery's due time, `count` its failures in a
-  row); the evaluation wakes at that time, and while a recovery kept past its due time waits for
-  its key at none of its own (its ladder's lease end wakes the driver). The activity window's end does not cut that part, and the failure writes
+  row); the evaluation wakes at that time, and while a recovery kept past its due time or a ladder
+  that holds or waits for the instance keeps it waiting it wakes at none of its own (that ladder's
+  lease end wakes the driver). The activity window's end does not cut that part, and the failure writes
   the wait's record at its settlement, the first in a row included; the wait the evaluation reads
-  longer writes nothing more, and nothing else changes (no code, no key, no count). Only that pair
+  longer writes nothing more, and nothing else changes (no code, no key, no count). *Which failure
+  and until when* (fix round 2): the wait follows the pair's latest failure alone. Each failure this
+  section counts sets it afresh: to its own window's end when its lease end met the ladder, to none
+  when it did not, an earlier failure's never carried on (also across activity windows). It ends
+  for good at the first moment its fixed end has passed and the instance has no cool-down window in
+  force, keeps no such recovery and has no ladder holding or waiting for it: the first evaluation
+  that finds the instance so ends it, and from then on a window a later ladder opens there
+  (another task's, a preparation's) holds the pair no more. Only that pair
   waits: the instance's other tasks are dispatched as before, and a client's or the Lab's run of
   the task is never held by it (nor does its failure hold the pair). A failure no ladder trigger
   takes, a ladder refused for another reason and a failure at the entry (ENTRY-A paces its own)
-  hold nothing. The pair's ends below end it too.
+  hold nothing, and a counted one of them ends the pair's earlier wait for the ladder. The pair's
+  ends below end it too.
 - *Its end.* The pair starts from nothing when a scheduled run of it succeeds; when a settlement
   pauses it; when the window its failures were in has ended (its next failure is a first); when a
   catalogue becomes active and when the scheduler workbench's check finds a package of a game in

@@ -52,7 +52,12 @@
 //!   recovery the cool-down suppressed it waits for that recovery to be taken up (its wake the
 //!   recovery's due time, none once that has come), so a ladder the window's end lets in, and the
 //!   window it opens, come before the pair runs again. Nothing is recorded for that; the
-//!   settlement's record stays as it is. The pair's other ends end it too.
+//!   settlement's record stays as it is. Fix round 2: and while a ladder holds or waits for the
+//!   instance (no wake of its own). The wait is the latest failure's alone: each counted failure
+//!   sets it afresh (`0` when it met no ladder), and it ends for good at the first evaluation that
+//!   finds its fixed end passed and the instance with no window in force, no kept recovery and no
+//!   ladder holding or waiting ([`FailurePairs::end_ladder_waits`]), so a window a later ladder
+//!   opens holds the pair no more. The pair's other ends end it too.
 //!
 //! The host keeps the pairs (`host/failure_pairs.rs`) and hands the evaluation each pair by alias
 //! as the cycle's inputs are read; this is the memory and what the evaluation answers. The Runtime
@@ -152,7 +157,8 @@ pub(crate) struct FailurePair {
     pub(crate) threshold: u16,
     pub(crate) set_aside: bool,
     /// #503 LADDER-HOLD: the end of the cool-down window its latest failure started a ladder in
-    /// or was suppressed by, before which it is not dispatched on its instance (`0`: none).
+    /// or was suppressed by, before which it is not dispatched on its instance (`0`: none, or its
+    /// wait for the ladder has ended, fix round 2).
     pub(crate) ladder_until_unix_ms: u64,
 }
 
@@ -277,11 +283,6 @@ impl FailurePairs {
                 } else {
                     0
                 };
-                // #503 LADDER-HOLD: a hold an earlier failure's ladder set still stands.
-                let ladder_until_unix_ms = self
-                    .pairs
-                    .get(&key)
-                    .map_or(0, |pair| pair.ladder_until_unix_ms);
                 let pair = FailurePair {
                     window_end: rule.window_end,
                     decision_id,
@@ -293,7 +294,10 @@ impl FailurePairs {
                     against,
                     threshold: rule.threshold,
                     set_aside,
-                    ladder_until_unix_ms,
+                    // #503 LADDER-HOLD fix round 2: the wait for the ladder is this failure's
+                    // alone, none unless its lease end met the ladder ([`Self::hold_for_ladder`]);
+                    // an earlier failure's is not carried on.
+                    ladder_until_unix_ms: 0,
                 };
                 let record = if after_end {
                     None
@@ -312,10 +316,11 @@ impl FailurePairs {
     /// #503 LADDER-HOLD: the failure of the pair of `task_id` on `instance_id` that [`Self::settle`]
     /// counted just now started a ladder at its lease end, or had it suppressed by the instance's
     /// cool-down window, which ends at `until_unix_ms`: the pair is not dispatched on the instance
-    /// before then. `record` is what that settlement returned; the record it writes instead names
-    /// the wait's end with the hold: a set-aside report stays as it is, and a failure that set no
-    /// wait of its own (the first in a row, one settled after its activity window's end) now sets
-    /// one and is said as a wait. Nothing changes for a pair the settlement did not keep.
+    /// before then (fix round 2: that failure's window alone, in place of any earlier one).
+    /// `record` is what that settlement returned; the record it writes instead names the wait's
+    /// end with the hold: a set-aside report stays as it is, and a failure that set no wait of its
+    /// own (the first in a row, one settled after its activity window's end) now sets one and is
+    /// said as a wait. Nothing changes for a pair the settlement did not keep.
     pub(crate) fn hold_for_ladder(
         &mut self,
         instance_id: InstanceId,
@@ -326,11 +331,36 @@ impl FailurePairs {
         let Some(pair) = self.pairs.get_mut(&(instance_id, task_id.to_owned())) else {
             return record;
         };
-        pair.ladder_until_unix_ms = pair.ladder_until_unix_ms.max(until_unix_ms);
+        pair.ladder_until_unix_ms = until_unix_ms;
         match record {
             Some(PacedRecord::SetAside(_)) => record,
             Some(PacedRecord::Waits(_)) | None => (pair.wait_end() > pair.observed_at_unix_ms)
                 .then(|| PacedRecord::Waits(pair.clone())),
+        }
+    }
+
+    /// #503 LADDER-HOLD fix round 2: the wait for the ladder of each pair of an instance of
+    /// `instances` (each as the evaluation read it, [`LadderInstanceGate`]) ends for good at
+    /// `now_unix_ms` once nothing holds it any more there: its fixed end has passed and the
+    /// instance has no cool-down window in force, keeps no recovery the cool-down suppressed and
+    /// has no ladder holding or waiting for it. From then on a window a later ladder opens on the
+    /// instance (another task's) holds the pair no more. A pair of an instance not in `instances`
+    /// is left as it is.
+    pub(crate) fn end_ladder_waits(
+        &mut self,
+        instances: &BTreeMap<InstanceId, LadderInstanceGate>,
+        now_unix_ms: u64,
+    ) {
+        for ((instance_id, _), pair) in &mut self.pairs {
+            let Some(instance) = instances.get(instance_id) else {
+                continue;
+            };
+            if instance
+                .hold(pair.ladder_until_unix_ms, now_unix_ms)
+                .is_none()
+            {
+                pair.ladder_until_unix_ms = 0;
+            }
         }
     }
 
@@ -402,8 +432,30 @@ pub(crate) struct LadderInstanceGate {
     /// The end of the instance's cool-down window in force (`0`: none was opened).
     pub(crate) cooldown_until_unix_ms: u64,
     /// When the recovery the cool-down suppressed that the instance keeps is due at the earliest
-    /// (`None`: it keeps none).
+    /// (`None`: it keeps none). Fix round 2: one the lease sweep is admitting is still kept.
     pub(crate) kept_recovery_unix_ms: Option<u64>,
+    /// Fix round 2: a ladder holds the instance or waits for it (its claim queued).
+    pub(crate) ladder_active: bool,
+}
+
+impl LadderInstanceGate {
+    /// The hold at `now_unix_ms` of a pair of the instance whose latest failure met the ladder in
+    /// a cool-down window ending at `ladder_until_unix_ms` (`0`: none, or its wait has ended): the
+    /// hold's end, the latest of that end, the instance's window in force and its kept recovery's
+    /// due time, and whether the hold has no end of its own (a kept recovery, a ladder that holds
+    /// or waits for the instance: the pair waits past that end, waking nothing of its own, until
+    /// the recovery is taken up and its ladder's lease end wakes the driver). `None` for a pair that
+    /// met no ladder, or once its end has passed with neither.
+    pub(crate) fn hold(&self, ladder_until_unix_ms: u64, now_unix_ms: u64) -> Option<(u64, bool)> {
+        if ladder_until_unix_ms == 0 {
+            return None;
+        }
+        let open_ended = self.kept_recovery_unix_ms.is_some() || self.ladder_active;
+        let until = ladder_until_unix_ms
+            .max(self.cooldown_until_unix_ms)
+            .max(self.kept_recovery_unix_ms.unwrap_or(0));
+        (open_ended || now_unix_ms < until).then_some((until, open_ended))
+    }
 }
 
 /// The pairs that may wait or be set aside, by instance alias and catalog task, as the evaluation
@@ -435,31 +487,23 @@ impl FailurePacingGates {
 
     /// #503 LADDER-HOLD: the hold of `pair` on the instance `instance_id` (its alias) at
     /// `now_unix_ms`, while its latest failure's meeting with the ladder holds it: the hold's end,
-    /// and whether the instance still keeps a recovery the cool-down suppressed. Its end is the
-    /// cool-down window's that failure met at the earliest, and (fix round 1) the instance's
-    /// window in force, or its kept recovery's due time, when that is later; while the recovery
-    /// is kept the pair is held even past that time. `None` for a pair that met no ladder or
-    /// once its hold has passed.
+    /// and whether it has no end of its own. Its end is the cool-down window's that failure met at
+    /// the earliest, and (fix round 1) the instance's window in force, or its kept recovery's due
+    /// time, when that is later; while the recovery is kept, or (fix round 2) a ladder holds or
+    /// waits for the instance, the pair is held even past that time
+    /// ([`LadderInstanceGate::hold`]). `None` for a pair that met no ladder or once its hold has
+    /// passed.
     fn ladder_hold(
         &self,
         instance_id: &str,
         pair: &FailurePacingGate,
         now_unix_ms: u64,
     ) -> Option<(u64, bool)> {
-        if pair.ladder_until_unix_ms == 0 {
-            return None;
-        }
-        let instance = self
-            .ladder_instances
+        self.ladder_instances
             .get(instance_id)
             .copied()
-            .unwrap_or_default();
-        let kept = instance.kept_recovery_unix_ms.is_some();
-        let until = pair
-            .ladder_until_unix_ms
-            .max(instance.cooldown_until_unix_ms)
-            .max(instance.kept_recovery_unix_ms.unwrap_or(0));
-        (kept || now_unix_ms < until).then_some((until, kept))
+            .unwrap_or_default()
+            .hold(pair.ladder_until_unix_ms, now_unix_ms)
     }
 
     /// Position 4b, after the entry's pairs: the deferral of the task `task_id`'s candidate on the
@@ -471,7 +515,8 @@ impl FailurePacingGates {
     /// and on while the instance has a cool-down window in force (to its end) or keeps a recovery
     /// the cool-down suppressed (until it is taken up: its due time is the wake, and once that has
     /// come the wait wakes nothing of its own, the recovery's ladder ending in a lease end that
-    /// wakes the driver). `None` for any other candidate. A fact refresh's names the code as its
+    /// wakes the driver); fix round 2: and while a ladder holds or waits for the instance (no wake
+    /// of its own either). `None` for any other candidate. A fact refresh's names the code as its
     /// gate.
     pub(crate) fn deferral(
         &self,
@@ -515,9 +560,10 @@ impl FailurePacingGates {
                 } else {
                     0
                 };
-                let (until, kept) =
-                    ladder.map_or((paced, false), |(held, kept)| (paced.max(held), kept));
-                if now_unix_ms >= until && !kept {
+                let (until, open_ended) = ladder.map_or((paced, false), |(held, open_ended)| {
+                    (paced.max(held), open_ended)
+                });
+                if now_unix_ms >= until && !open_ended {
                     return None;
                 }
                 let code = HostCode::InstanceTaskFailureWaiting;
@@ -525,7 +571,8 @@ impl FailurePacingGates {
                     .count(pair.in_a_row)
                     .next_eligible_unix_ms(until);
                 // A wake that has come would be the evaluation's own time: a kept recovery past
-                // its due time wakes nothing of its own.
+                // its due time, or a ladder that holds or waits for the instance, wakes nothing of
+                // its own.
                 (code, outcome, (until > now_unix_ms).then_some(until))
             }
         };

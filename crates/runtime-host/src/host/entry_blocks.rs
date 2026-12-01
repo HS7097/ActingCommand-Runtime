@@ -359,6 +359,10 @@ pub(super) struct EntryBlocks {
     /// run's failure that blocked nothing, taken up at the window's end
     /// (`take_up_cooled_recoveries`).
     cooled_down: BTreeMap<InstanceId, HeldEntryRecovery>,
+    /// #503 LADDER-HOLD fix round 2: per instance, when the recovery the lease sweep took out of
+    /// `cooled_down` to admit was due, until its admission has had its result (its claim queued, or
+    /// its refusal recorded): the evaluation reads it as still kept (`kept_cooled_recovery`).
+    admitting: BTreeMap<InstanceId, u64>,
     /// #503 LADDER-HOLD: the scheduled runs whose failure started a ladder at their lease end, or
     /// had it suppressed by the cool-down window, with the end of that window (at least), until
     /// their settlement hands it to their pair.
@@ -1630,7 +1634,9 @@ impl HostShared {
     ///   ([`Self::admit_held_recovery`]: every other admission rule as for every ladder, a refusal
     ///   recorded as for every ladder). While another ladder holds or waits for the instance, or
     ///   business capacity refuses new work, a due one stays kept, nothing recorded, and is tried
-    ///   again at the next tick.
+    ///   again at the next tick. Fix round 2: the one taken up is read as kept
+    ///   ([`Self::kept_cooled_recovery`]) until its admission has had its result, by when its
+    ///   ladder's claim holds or waits for the instance (or it was refused).
     ///
     /// No count bounds it: one window, one ladder, as the cool-down says. Only a failure the
     /// Runtime does not survive is returned.
@@ -1689,21 +1695,36 @@ impl HostShared {
             if ladder_active || !capacity {
                 continue;
             }
-            // A later suppression may have replaced it since: only one already due is taken.
+            // A later suppression may have replaced it since: only one already due is taken. Fix
+            // round 2: taken out under the lock that leaves its due time in `admitting` in its
+            // place, so no evaluation finds the instance with neither the kept recovery nor its
+            // ladder's claim; that goes once the admission has had its result.
             let taken = {
-                let mut blocks = lock(&self.entry_blocks, HostLocation::TakeUpEntryRecoveries)?;
+                let mut guard = lock(&self.entry_blocks, HostLocation::TakeUpEntryRecoveries)?;
+                let blocks = &mut *guard;
                 let still_due = blocks
                     .cooled_down
                     .get(&instance_id)
                     .is_some_and(|held| held.until_unix_ms <= now_unix_ms);
-                if still_due {
+                let taken = if still_due {
                     blocks.cooled_down.remove(&instance_id)
                 } else {
                     None
+                };
+                if let Some(held) = &taken {
+                    blocks.admitting.insert(instance_id, held.until_unix_ms);
                 }
+                taken
             };
             if let Some(held) = taken {
-                self.admit_held_recovery(held.ladder)?;
+                let admitted = self.admit_held_recovery(held.ladder);
+                let settled = lock(&self.entry_blocks, HostLocation::TakeUpEntryRecoveries).map(
+                    |mut blocks| {
+                        blocks.admitting.remove(&instance_id);
+                    },
+                );
+                admitted?;
+                settled?;
             }
         }
         Ok(())
@@ -1711,15 +1732,18 @@ impl HostShared {
 
     /// #503 LADDER-HOLD: when the recovery the cool-down suppressed that `instance_id` keeps is due
     /// at the earliest, if it keeps one: fix round 1, the evaluation holds the instance's pairs
-    /// that wait for the ladder while it is kept (`failure_pairs.rs`).
+    /// that wait for the ladder while it is kept (`failure_pairs.rs`). Fix round 2: one the lease
+    /// sweep has taken out to admit is still kept until its admission has had its result.
     pub(super) fn kept_cooled_recovery(
         &self,
         instance_id: InstanceId,
     ) -> RuntimeHostResult<Option<u64>> {
-        Ok(lock(&self.entry_blocks, HostLocation::InstanceEntryBlock)?
+        let blocks = lock(&self.entry_blocks, HostLocation::InstanceEntryBlock)?;
+        Ok(blocks
             .cooled_down
             .get(&instance_id)
-            .map(|held| held.until_unix_ms))
+            .map(|held| held.until_unix_ms)
+            .or_else(|| blocks.admitting.get(&instance_id).copied()))
     }
 
     /// The blocked instances and (fix round 4, rulings 2 and 3) the pairs whose latest scheduled
