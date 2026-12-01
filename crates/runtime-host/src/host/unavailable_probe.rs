@@ -234,7 +234,8 @@ pub(super) enum ProbeHold {
     /// A blackout covers the instance: it is probed after the blackout.
     Blackout,
     /// A scheduling pause, a fence or an idle stop owns the instance: nothing probes it, and a
-    /// recovery the cool-down held back is dropped.
+    /// recovery the cool-down held back is dropped. #479 PERSON fix round 1: so does a person's
+    /// wait of the instance or of another member of its device.
     Owned,
 }
 
@@ -457,9 +458,13 @@ impl HostShared {
     ) -> RuntimeHostResult<ProbeHold> {
         let paused =
             lock(&self.scheduling_pause, HostLocation::QueueUnavailableProbes)?.pauses(alias);
+        // #479 PERSON fix round 1: a person's wait (the instance's own, or another member's of its
+        // device) owns the instance as a pause does: nothing probes it, a recovery the cool-down
+        // held back is dropped with its record, and an entry block's held recovery waits.
         if paused
             || self.resource_fenced(instance_id)?
             || self.idle_holds_emulator_stopped(alias)?
+            || self.person_wait_holds(instance_id)?
         {
             return Ok(ProbeHold::Owned);
         }

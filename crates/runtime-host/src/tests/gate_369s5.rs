@@ -372,6 +372,7 @@ fn gate_a_resume_reconnects_on_its_claim_granted_before_the_lift() {
     let resume = client.request(RuntimeOperation::ResumeScheduling {
         scope,
         expected: None,
+        person_dealt_with: false,
     });
 
     let receipt = client.send(&resume);

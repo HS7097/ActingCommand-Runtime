@@ -3316,6 +3316,7 @@ fn resumed_receipt(
         &request(RuntimeOperation::ResumeScheduling {
             scope: scope.clone(),
             expected: None,
+            person_dealt_with: false,
         }),
         RuntimeReceiptState::Completed,
         None,
@@ -3379,6 +3380,7 @@ fn pg2c_fix3_a_resume_without_a_reconnect_says_so_on_its_receipt() {
         &request(RuntimeOperation::ResumeScheduling {
             scope: instance.clone(),
             expected: None,
+            person_dealt_with: false,
         }),
         RuntimeResult::SchedulingResumed {
             scope: instance,

@@ -15,7 +15,9 @@
 //! an earlier run left open (`held_end` `restarted`, [`reported_hold`], [`restarted_end`]).
 
 use crate::RuntimeHostResult;
-use crate::codes::{ApplicationUpdateCode, HeldEnd, HeldState, HostCode, TaskHeldCode};
+use crate::codes::{
+    ApplicationUpdateCode, HeldEnd, HeldState, HostCode, PersonRequiredCode, TaskHeldCode,
+};
 use crate::schedule_explanation::ScheduleExplanationTable;
 use actingcommand_contract::outcome::{Code, CodeStr, Outcome};
 use actingcommand_contract::{
@@ -38,10 +40,10 @@ pub(crate) const HELD_SIGNAL_PREFIX: &str = "signal:task_held:held:";
 pub(crate) const ENDED_SIGNAL_PREFIX: &str = "signal:task_held:ended:";
 
 /// The census's codes that are held whatever their values (register §1.322, settled 10; §1.328
-/// for `device_group_waiting`): twelve due (eligibility `true`), two undecidable (`unknown`) and
-/// the four fact refresh waits (either). The held set is closed: a code a later slice adds is
-/// never held until the census names it.
-pub(crate) const HELD_CODES: [Code; 18] = [
+/// for `device_group_waiting`; #479 PERSON for `person_required_pending`): thirteen due
+/// (eligibility `true`), two undecidable (`unknown`) and the four fact refresh waits (either). The
+/// held set is closed: a code a later slice adds is never held until the census names it.
+pub(crate) const HELD_CODES: [Code; 19] = [
     // Held, due.
     PolicyCode::PolicyNoProgress.code(),
     PolicyCode::InstanceUnavailable.code(),
@@ -52,6 +54,8 @@ pub(crate) const HELD_CODES: [Code; 18] = [
     PolicyCode::PolicyChainHandoverWaiting.code(),
     HostCode::DispatchInstanceHeld.code(),
     ApplicationUpdateCode::Pending.code(),
+    // #479 PERSON: an instance that waits for a person.
+    PersonRequiredCode::Pending.code(),
     PolicyCode::SelectionInputUnknown.code(),
     SchedulingRulePolicyCode::DecisionReasonMissing.code(),
     // Workflow #437 MAPP-1a (register §1.328): a member of a device group that waits for its

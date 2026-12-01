@@ -302,6 +302,7 @@ fn release_first(host: &RuntimeHost, release: Release, connection: u64) -> Runti
         RuntimeOperation::ResumeScheduling {
             scope: instance_scope(FIRST),
             expected,
+            person_dealt_with: false,
         },
         connection,
     )

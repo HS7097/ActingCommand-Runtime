@@ -500,6 +500,7 @@ fn a71_t8_a_start_during_a_pause_runs_its_startup_package_once_after_the_resume(
                 instance_alias: ALIAS.to_owned(),
             },
             expected: None,
+            person_dealt_with: false,
         },
         512,
     );
@@ -657,6 +658,7 @@ fn w2b_t9_a_start_during_a_pause_runs_its_startup_package_once_after_a_restart_a
                 instance_alias: ALIAS.to_owned(),
             },
             expected: None,
+            person_dealt_with: false,
         },
         522,
     );

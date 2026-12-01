@@ -187,6 +187,7 @@ fn operations(ids: &IdentifierIssuer) -> Vec<(&'static str, RuntimeOperation)> {
             RuntimeOperation::ResumeScheduling {
                 scope: SchedulingPauseScope::Global,
                 expected: None,
+                person_dealt_with: false,
             },
         ),
         (

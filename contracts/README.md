@@ -351,8 +351,9 @@ Workflow #463 INT-1 (since 0.12.73; [v012-register.md](v012-register.md) §1.473
 whose entry names no handler (`handlers: []`, only beside `then: end_run`) is not handled: nothing
 is pressed, no layer runs, nothing is counted and no `interrupt_handled` is recorded, and the run
 ends on that frame with the code the entry's `result` gives (`environment_reset`:
-`contained_task_environment_reset`, rerun only; `application_update_required`: that code; none:
-`contained_task_interrupt_escalated`). A `linear_steps` step's closing decision recognises the
+`contained_task_environment_reset`, rerun only; `application_update_required`: that code;
+`person_required` (#479 PERSON, 0.12.116): `contained_task_person_required`, the instance waiting
+for a person's resume; none: `contained_task_interrupt_escalated`). A `linear_steps` step's closing decision recognises the
 pages without handling them ([linear-steps.md](linear-steps.md), "A screen the package never
 recorded"): where the one page it recognises on a frame is such an entry's, the Runtime answers
 the kernel's question (`ContainedTaskRuntime::shared_interrupt_shown`) with that same end of the

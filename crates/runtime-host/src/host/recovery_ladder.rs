@@ -90,6 +90,7 @@ use crate::codes::ApplicationUpdateCode;
 use crate::codes::EntryRecoveryEnd;
 use crate::codes::HostCode;
 use crate::codes::HostLocation;
+use crate::codes::PersonRequiredCode;
 use crate::error::spelled;
 use crate::failure_identity::identifier_text;
 use actingcommand_contract::codes::SharedCode;
@@ -1561,14 +1562,15 @@ impl HostShared {
     }
 
     /// The two parts of a ladder's admission that can change while it holds (A6 the
-    /// scheduling pause, A5 business capacity), read into `facts`. Nothing is recorded.
+    /// scheduling pause, A5 business capacity), read into `facts`. Nothing is recorded. #479
+    /// PERSON fix round 1: A6 also holds while a person's wait holds the instance, its own or
+    /// another member's of its device ([`Self::ladder_paused`]).
     fn recovery_gate_open(
         &self,
         pending: &PendingRecoveryLadder,
         facts: &mut LadderFacts,
     ) -> RuntimeHostResult<()> {
-        facts.paused = lock(&self.scheduling_pause, HostLocation::GateRecoveryPause)?
-            .pauses(&pending.instance_alias);
+        facts.paused = self.ladder_paused(pending)?;
         if ladder_invariants(facts).is_some() {
             return Ok(());
         }
@@ -1578,6 +1580,17 @@ impl HostShared {
             Err(_) => false,
         };
         Ok(())
+    }
+
+    /// A6 of `pending`'s ladder: a scheduling pause holds its instance or, #479 PERSON fix round 1
+    /// (`contracts/emulator-control.md`, "A page for a person"), a person's wait holds it (its own
+    /// `health.application.person_required` names a page, or another member's of its device does):
+    /// a waiting instance is left to the person as a paused one is, so no ladder is admitted, none
+    /// climbs on, and nothing restarts the application or the emulator, whatever started it.
+    fn ladder_paused(&self, pending: &PendingRecoveryLadder) -> RuntimeHostResult<bool> {
+        let paused = lock(&self.scheduling_pause, HostLocation::GateRecoveryPause)?
+            .pauses(&pending.instance_alias);
+        Ok(paused || self.person_wait_holds(pending.instance_id)?)
     }
 
     /// A ladder's admission (A3 shutdown, A6 the scheduling pause, A5 business capacity, A7 a
@@ -1591,8 +1604,7 @@ impl HostShared {
     ) -> RuntimeHostResult<Option<(RecoveryLadderSuppression, u64)>> {
         let mut facts = LadderFacts {
             shutdown: self.fatal.is_shutdown_requested(),
-            paused: lock(&self.scheduling_pause, HostLocation::GateRecoveryPause)?
-                .pauses(&pending.instance_alias),
+            paused: self.ladder_paused(pending)?,
             ..LadderFacts::PASSING
         };
         if ladder_invariants(&facts).is_none() {
@@ -3101,10 +3113,19 @@ impl HostShared {
                     // `recovery_ladder_interrupted` caused by the run's code, and the ladder ends
                     // `exhausted` at Warning without climbing on (no emulator restart). Workflow
                     // #490 ENTRY-A fix round 3 (ruling 4): an entry block's recovery that ended so
-                    // is not climbed again in its stretch (`ClimbEnd::UpdateDialog`).
+                    // is not climbed again in its stretch (`ClimbEnd::UpdateDialog`). #479 PERSON:
+                    // so does a page only a person can deal with (`contained_task_person_required`):
+                    // no restart cures it, and the screen is left to the person as it is
+                    // (`ClimbEnd::PersonRequired`).
                     RungAttempt::Failed { run_id, reason }
-                        if reason == ApplicationUpdateCode::RunEnded.as_str() =>
+                        if reason == ApplicationUpdateCode::RunEnded.as_str()
+                            || reason == PersonRequiredCode::RunEnded.as_str() =>
                     {
+                        let climb = if reason == PersonRequiredCode::RunEnded.as_str() {
+                            ClimbEnd::PersonRequired
+                        } else {
+                            ClimbEnd::UpdateDialog
+                        };
                         self.append_recovery_rung_finished(
                             pending,
                             rung,
@@ -3117,7 +3138,7 @@ impl HostShared {
                             pending,
                             rung_reason_outcome(pending, key, reason),
                             tried.count(),
-                            ClimbEnd::UpdateDialog,
+                            climb,
                         );
                     }
                     RungAttempt::Failed { run_id, reason } => {
@@ -5071,6 +5092,9 @@ impl HostShared {
             Some(EntryEffect::UpdateDialog) => {
                 self.note_entry_recovery_failed(pending, EntryRecoveryEnd::UpdateDialog)
             }
+            Some(EntryEffect::PersonRequired) => {
+                self.note_entry_recovery_failed(pending, EntryRecoveryEnd::PersonRequired)
+            }
             // A blackout that covers the instance ends its block there and drops the recovery
             // (nothing is dispatched inside it, and SR-4a3 raises nothing after it); one that only
             // comes within the rung's time limit holds the recovery until its end, and the block
@@ -5125,6 +5149,9 @@ enum ClimbEnd {
     /// Fix round 3 (ruling 4): the game's update dialog ended a rung's run (UPD-1): no climb again
     /// in the stretch.
     UpdateDialog,
+    /// #479 PERSON: a page only a person can deal with ended a rung's run: no climb again in the
+    /// stretch, as after the update dialog.
+    PersonRequired,
 }
 
 /// Workflow #490 ENTRY-A fix round 1 (`entry_blocks.rs`): what one of a ladder's facts tells the
@@ -5141,6 +5168,9 @@ enum EntryEffect {
     /// `exhausted` at Warning: a person is told, and the block's ladder is not climbed again in its
     /// stretch.
     UpdateDialog,
+    /// #479 PERSON: a page only a person can deal with ended a rung's run, which ends the ladder
+    /// `exhausted` at Warning: the block's ladder is not climbed again in its stretch.
+    PersonRequired,
     /// A blackout dropped the ladder; `until_unix_ms` is the blackout's end.
     Blackout { until_unix_ms: u64 },
     /// A transient obstacle refused the ladder (its admission's refusal, another ladder that holds
@@ -5169,6 +5199,7 @@ fn entry_effect(phase: &RuntimeLifecyclePhase, climb: ClimbEnd) -> Option<EntryE
                     ClimbEnd::Ran => EntryEffect::Failed,
                     ClimbEnd::Interrupted => EntryEffect::Interrupted,
                     ClimbEnd::UpdateDialog => EntryEffect::UpdateDialog,
+                    ClimbEnd::PersonRequired => EntryEffect::PersonRequired,
                 }),
                 RecoveryLadderOutcome::Planned => None,
             }

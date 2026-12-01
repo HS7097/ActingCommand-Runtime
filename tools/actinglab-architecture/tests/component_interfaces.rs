@@ -261,7 +261,9 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   to 41: a game root's `applications.json` whose server writes `system_application_ids`, which
 ///   every Runtime before it reads as if the member were not there (its idle action compares the
 ///   instance's application with the server's `application_id` alone); a table without it keeps
-///   its revision, so [3, 41].
+///   its revision, so [3, 41]. #479 PERSON (the same release) shares revision 41: the word
+///   `person_required` of an `interrupts.json` entry's `result`, which every Runtime before it
+///   refuses as `malformed`; a root without it keeps its revision.
 /// - `runtime-client` [2, 2]: request v4, receipt v2; requests v1 to v3 are refused. Workflow
 ///   #429 R-0 (0.12.30, register §1.213) raises `max` to 3: the workbench's request kinds and
 ///   members; every revision-2 request is still answered as before, so [2, 3]. Workflow #429
@@ -319,7 +321,10 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   (0.12.114) raises `max` to 18: the status member `emulator_host`, which a reader of 17 or
 ///   lower refuses, so the Runtime answers it on no connection bound to `ui` (the console gets
 ///   every answer as before) and `min` stays: [12, 18]. HOSTDESK-2 (the same release, before 18
-///   was first released) changes the member's shape in place and keeps the range.
+///   was first released) changes the member's shape in place and keeps the range. #479 PERSON fix
+///   round 1 (0.12.116) raises `max` to 19: the request member `ResumeScheduling.person_dealt_with`,
+///   which only a person's resume with the word sends; a request without it is byte for byte that
+///   of 18 and answered as before, so [12, 19].
 /// - `runtime-outcomes` [1, 1]: the new interface of model-378 §10.
 const V0120: &[(&str, [u64; 2])] = &[
     ("actingd-config", [5, 40]),
@@ -327,7 +332,7 @@ const V0120: &[(&str, [u64; 2])] = &[
     ("install-selection", [1, 1]),
     ("ledger", [3, 12]),
     ("package", [3, 41]),
-    ("runtime-client", [12, 18]),
+    ("runtime-client", [12, 19]),
     ("runtime-outcomes", [1, 1]),
 ];
 
