@@ -271,6 +271,23 @@ fn pause(
                         .with_global(revision)
                         .value();
             }
+            // Workflow #479 INST-H fix round 1: `instance add` and `instance device`, after the
+            // pause and before the close: the running Runtime's instructions restored over the
+            // candidate as a start restores them; one it would not restore as it was ends the
+            // operation refused with the hold handed back, before any file changes.
+            if rescue {
+                let refused = match super::config_swap::instructions_refusal(operation, loaded) {
+                    Ok(refused) => refused,
+                    Err(failure) => Some(failure),
+                };
+                if let Some(refusal) = refused {
+                    operation.progress(n, evidence)?;
+                    return Ok(StepEnd::Ends(
+                        refusal,
+                        hand_back_own(operation, loaded, notes, false)?,
+                    ));
+                }
+            }
             Ok(StepEnd::Done(Some(evidence)))
         }
         Err(hold::PauseRefused { refusal, drained }) => {

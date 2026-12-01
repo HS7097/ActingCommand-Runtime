@@ -368,6 +368,12 @@ pub(super) struct Programs {
     /// members of their names in the `report` of that build's check-config when it passes, after
     /// `check_config_report`'s (none by default).
     pub(super) check_config_report_of: RefCell<BTreeMap<String, Value>>,
+    /// Workflow #479 INST-H fix round 1: by instruction key, the code a check-config given
+    /// `--instructions <file>` answers for that key's row when the file holds one, as the real one
+    /// answers an instruction a start would not restore (none by default); and each file it was
+    /// given, by path with its content.
+    pub(super) instruction_drops: RefCell<BTreeMap<String, String>>,
+    pub(super) instruction_files: RefCell<Vec<(String, Value)>>,
     /// The ledger head the head read and `events` read.
     pub(super) ledger_head: Cell<u64>,
     /// A build whose reader refuses a read that reaches this sequence (every read also reads
@@ -436,6 +442,8 @@ impl FakeHost {
                 check_config_causes_total: Cell::new(None),
                 check_config_report: RefCell::new(BTreeMap::new()),
                 check_config_report_of: RefCell::new(BTreeMap::new()),
+                instruction_drops: RefCell::new(BTreeMap::new()),
+                instruction_files: RefCell::new(Vec::new()),
                 ledger_head: Cell::new(100),
                 unreadable: RefCell::new(None),
                 verify_exit: Cell::new(0),
@@ -649,6 +657,46 @@ impl Host for FakeHost {
                         for (name, member) in members {
                             report[name.as_str()] = member.clone();
                         }
+                    }
+                    // Workflow #479 INST-H fix round 1: `--instructions <file>`: the rows the file
+                    // holds whose key the test drops, in the report member and as note links.
+                    if let Some(at) = words.iter().position(|word| word == "--instructions") {
+                        let file = words.get(at + 1).cloned().unwrap_or_default();
+                        let read = fs::read(&file)
+                            .ok()
+                            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+                            .unwrap_or(Value::Null);
+                        let drops = self.programs.instruction_drops.borrow();
+                        let rows = read["rows"].as_array().cloned().unwrap_or_default();
+                        let not_restored = rows
+                            .iter()
+                            .filter_map(|row| {
+                                let key = row["config_key"]["value"].as_str()?;
+                                drops
+                                    .get(key)
+                                    .map(|code| json!({"config_key": key, "code": code}))
+                            })
+                            .collect::<Vec<_>>();
+                        let links = not_restored
+                            .iter()
+                            .map(|dropped| {
+                                json!({"code": dropped["code"], "category": "warning",
+                                    "relation": "note",
+                                    "values": {"config_key": dropped["config_key"]}})
+                            })
+                            .collect::<Vec<_>>();
+                        if !links.is_empty() {
+                            let mut causes =
+                                outcome["causes"].as_array().cloned().unwrap_or_default();
+                            causes.extend(links);
+                            outcome["causes"] = Value::Array(causes);
+                        }
+                        report["instructions"] =
+                            json!({"rows": rows.len(), "not_restored": not_restored});
+                        self.programs
+                            .instruction_files
+                            .borrow_mut()
+                            .push((file, read));
                     }
                     ran(
                         0,
@@ -1337,10 +1385,24 @@ impl RuntimeLink for FakeRuntime {
                 }
                 row
             });
+        // Workflow #479 INST-H fix round 1: each instruction's row, its key and its value as fact
+        // scalars (the fake check-config reads the key alone).
+        let instruction_rows = self
+            .instructions
+            .borrow()
+            .iter()
+            .map(|(key, value)| {
+                json!({
+                    "config_key": {"type": "string", "value": key},
+                    "value_json": {"type": "string", "value": value},
+                })
+            })
+            .collect();
         Ok(ConfigSeen {
             instructions: self.instructions.borrow().clone(),
             sources: self.sources.borrow().clone(),
             start,
+            instruction_rows,
         })
     }
 

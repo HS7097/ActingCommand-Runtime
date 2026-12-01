@@ -54,13 +54,15 @@ const DEVICE_PATH_NAMES: [&str; 5] = [
 /// `stage` that refused it and the values that name what was refused.
 pub(super) fn run(arguments: Vec<std::ffi::OsString>) -> Result<Reported, ActingdError> {
     // Workflow #421 INST-1: `--config` and the optional `--install-root`, each once. Workflow #479
-    // INST-H: and the optional `--device-bindings <file>`, once.
-    if arguments.len() > 7 {
+    // INST-H: and the optional `--device-bindings <file>`, once; fix round 1: and the optional
+    // `--instructions <file>`, once.
+    if arguments.len() > 9 {
         return Err(ActingdError::config(ActingdCode::CheckConfigUsageInvalid));
     }
     let mut config = None;
     let mut install_root = None;
     let mut device_bindings = None;
+    let mut instructions = None;
     let (pairs, remaining) = arguments[1..].as_chunks::<2>();
     for pair in pairs {
         let slot = if pair[0] == "--config" {
@@ -69,6 +71,8 @@ pub(super) fn run(arguments: Vec<std::ffi::OsString>) -> Result<Reported, Acting
             &mut install_root
         } else if pair[0] == "--device-bindings" {
             &mut device_bindings
+        } else if pair[0] == "--instructions" {
+            &mut instructions
         } else {
             return Err(ActingdError::config(ActingdCode::CheckConfigOptionInvalid));
         };
@@ -433,6 +437,18 @@ pub(super) fn run(arguments: Vec<std::ffi::OsString>) -> Result<Reported, Acting
     {
         not_checked.push(json!(STATE_ROOT_ABSENT_NOT_CHECKED));
     }
+    // Workflow #479 INST-H fix round 1: with `--instructions <file>`, the running Runtime's
+    // run-time instructions restored over this configuration as a start restores them; each one a
+    // start would not restore as it was is in the report's `instructions` and a note, by its key
+    // and the code why, never its value. Without the option nothing here runs.
+    if let Some(file) = &instructions {
+        let (member, not_restored) = restored_instructions(file, &checked)?;
+        report["instructions"] = member;
+        notes.extend(not_restored);
+        if let Some(not_checked) = report["not_checked"].as_array_mut() {
+            not_checked.retain(|item| item != "instruction_values");
+        }
+    }
     let passed = notes.into_iter().fold(
         Outcome::new(ActingdCode::CheckConfigPassed),
         |outcome, note| outcome.joined(CauseRelation::Note, note),
@@ -463,6 +479,110 @@ pub(super) fn install_root_of(given: &Path) -> Result<PathBuf, ActingdError> {
         return Err(refused(None));
     }
     Ok(root)
+}
+
+/// Workflow #479 INST-H fix round 1: the `schema` of the file `--instructions` names.
+const INSTRUCTIONS_SCHEMA: &str = "actingcommand.actingd.check-config.instructions.v1";
+
+/// Workflow #479 INST-H fix round 1: the file `--instructions` names: the running Runtime's
+/// `host.config_overrides` rows, each field its fact scalar, as a start reads them.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InstructionsFile {
+    schema: String,
+    rows: Vec<BTreeMap<String, FactScalar>>,
+}
+
+/// Workflow #479 INST-H fix round 1 (`contracts/actingd-check-config.md`, "Invocation"): the rows
+/// of the instructions file `file` restored over the checked configuration as a start restores
+/// them (the file layer checked whole, then `EffectiveConfig::restore`), with the start's check
+/// context but for the instances it binds by discovery, which only a start knows (check-config
+/// leaves that rule unasked, as for the configuration itself). The report member `instructions`,
+/// `{rows, not_restored: [{config_key, code}]}`, and a note per instruction a start would not
+/// restore as it was (`config_override_dropped`, `config_override_superseded`, its `config_key`);
+/// never a value. A file that cannot be read, is not of this shape, or holds a row a start would
+/// refuse is `check_config_instructions_invalid` naming it.
+fn restored_instructions(
+    file: &Path,
+    checked: &CheckedAssembly,
+) -> Result<(serde_json::Value, Vec<Outcome>), ActingdError> {
+    let refused = |cause: Option<Outcome>| {
+        let outcome = Outcome::new(ActingdCode::CheckConfigInstructionsInvalid).path(file);
+        let outcome = match cause {
+            Some(cause) => outcome.caused_by(cause),
+            None => outcome,
+        };
+        staged(
+            ActingdError::refused(ActingdCode::CheckConfigInstructionsInvalid, outcome),
+            ActingdLocation::ConfigAssemble,
+        )
+    };
+    let bytes = std::fs::read(file).map_err(|error| {
+        refused(Some(Outcome::from_io_error(
+            &error,
+            actingcommand_contract::outcome::IoOp::Read,
+        )))
+    })?;
+    let read = serde_json::from_slice::<InstructionsFile>(&bytes).map_err(|_| refused(None))?;
+    if read.schema != INSTRUCTIONS_SCHEMA {
+        return Err(refused(None));
+    }
+    let not_restored = not_restored_instructions(&checked.host, &checked.manifest, &read.rows)
+        .map_err(|refusal| match refusal {
+            InstructionsRefused::Config(failure) => staged(
+                ActingdError::refused(failure.failure_code(), failure.outcome()),
+                ActingdLocation::ConfigAssemble,
+            ),
+            InstructionsRefused::Rows => refused(None),
+        })?;
+    let member = json!({
+        "rows": read.rows.len(),
+        "not_restored": not_restored
+            .iter()
+            .map(|note| json!({
+                "config_key": note.value("config_key"),
+                "code": note.code().as_str(),
+            }))
+            .collect::<Vec<_>>(),
+    });
+    Ok((member, not_restored))
+}
+
+/// Workflow #479 INST-H fix round 1: why [`not_restored_instructions`] could not restore: the file
+/// layer failed its check, or a row is not of the shape a start reads.
+pub(super) enum InstructionsRefused {
+    Config(Box<actingcommand_runtime_config::ConfigFailure>),
+    Rows,
+}
+
+/// Workflow #479 INST-H fix round 1: `rows` (`host.config_overrides`) restored over the file layer
+/// `manifest` of a configuration whose host is `host`, as a start restores them
+/// (`EffectiveConfig::from_manifest`, its whole-section check, then `restore`), with the start's
+/// check context but for the instances it binds by discovery, which a start alone knows (so a
+/// `start_emulator` instruction is judged by nothing of that rule here); each instruction a start
+/// would not restore as it was, as its note (`config_override_dropped`,
+/// `config_override_superseded`, its `config_key`), in the order the start notes them.
+pub(super) fn not_restored_instructions(
+    host: &RuntimeHostConfig,
+    manifest: &RuntimeConfigManifest,
+    rows: &[BTreeMap<String, FactScalar>],
+) -> Result<Vec<Outcome>, InstructionsRefused> {
+    let context = actingcommand_runtime_config::CheckContext::new(
+        host.scheduler().maximum_client_heartbeat_interval_ms,
+        actingcommand_runtime_host::recovery_ladder_device_bounds(),
+    )
+    .with_backends(actingcommand_runtime_host::backend_kind_rules());
+    let mut effective = actingcommand_runtime_config::EffectiveConfig::from_manifest(manifest)
+        .and_then(|effective| effective.check(&context).map(|()| effective))
+        .map_err(|failure| InstructionsRefused::Config(Box::new(failure)))?;
+    let notes = effective
+        .restore(rows, &context)
+        .map_err(|_| InstructionsRefused::Rows)?;
+    Ok(notes
+        .iter()
+        .filter(|note| !note.restored())
+        .map(actingcommand_runtime_config::RestoreNote::outcome)
+        .collect())
 }
 
 /// The error with the check-config stage that refused (Workflow #378 A6a: its outcome's

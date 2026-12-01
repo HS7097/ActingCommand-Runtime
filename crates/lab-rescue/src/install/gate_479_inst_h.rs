@@ -24,10 +24,13 @@
 // - `insth_l5_a_device_there_and_back_gives_the_files_bytes_again`: `instance device` to a handset
 //   changes the entry alone, binds it, and pauses it `instance.device_changed` with the others
 //   handed back; back to an emulator the file is byte for byte the old one, the row taken out.
-// - `insth_l6_each_instruction_in_the_way_is_refused_on_its_own`: a touch backend, a capture
-//   backend, a `start_emulator` and (joining a group) an `idle.action` other than `none` the
-//   Runtime holds for the instance are each `instance_instruction_conflict` naming it; nothing
-//   written, nothing paused.
+// - `insth_l6_each_instruction_in_the_way_is_refused_on_its_own` (fix round 2 rewrote it): a
+//   `start_emulator` the Runtime holds for the instance is `instance_instruction_conflict` naming
+//   it before anything is held; an idle `stop_emulator` and (joining a group) a ladder profile,
+//   each with another instance's instruction dropped beside it, are listed by the hold's
+//   check-config `--instructions` and refused with each key and code, the hold handed back,
+//   nothing closed or changed, the rows in a part of the private folder; an instance added beside
+//   another instance's instruction the restore keeps goes through.
 // - `insth_l7_instance_device_while_stopped_is_refused`: `runtime_not_running`, nothing written.
 // - `insth_l8_a_stop_between_the_two_swaps_leaves_a_handset_unbound`: adding, the configuration
 //   is swapped first (a stop between leaves the handset with no row, and `op resume` writes it);
@@ -845,39 +848,154 @@ fn insth_l5_a_device_there_and_back_gives_the_files_bytes_again() {
     );
 }
 
+/// Fix round 1: the files of the private folder of `root`'s state root that hold the instructions
+/// handed to check-config, by name.
+fn instruction_parts(root: &Path) -> Vec<String> {
+    private_names(root, ".part")
+        .into_iter()
+        .filter(|name| name.starts_with("instructions."))
+        .collect()
+}
+
 #[test]
 fn insth_l6_each_instruction_in_the_way_is_refused_on_its_own() {
     let temp = TempDir::new().expect("tempdir");
-    let cases = [
-        ("touch_backend", "\"adb\"", false),
-        ("capture_backend", "\"adb\"", false),
-        ("start_emulator", "false", false),
-        ("idle.action", "\"close_app\"", true),
-    ];
-    for (member, value, grouped) in cases {
-        let host = FakeHost::new(&temp.path().join(format!("{member}-work")));
-        let root = running(temp.path(), member, &host);
-        let held = format!("instance.{ID_B}.{member}");
-        *host.runtime.instructions.borrow_mut() = vec![(held.clone(), value.to_owned())];
-        let before = (tree(&root), live_files(&state_of(&root)));
-        let params = if grouped {
-            to_handset(json!({"device_group": GROUP}))
-        } else {
-            to_handset(json!({}))
-        };
 
-        let (refused, exit) = rescue_line(&host, &root, "instance device", params);
-        assert_eq!(exit, 1, "{member}: {refused}");
+    // A `start_emulator` instruction, which check-config cannot judge offline (which instances a
+    // start binds by discovery only a start knows): refused by its key before anything is held.
+    let host = FakeHost::new(&temp.path().join("start-work"));
+    let root = running(temp.path(), "start", &host);
+    let held = format!("instance.{ID_B}.start_emulator");
+    *host.runtime.instructions.borrow_mut() = vec![(held.clone(), "false".to_owned())];
+    let before = (tree(&root), live_files(&state_of(&root)));
+    let (refused, exit) = rescue_line(&host, &root, "instance device", to_handset(json!({})));
+    assert_eq!(exit, 1, "{refused}");
+    assert_eq!(
+        top_value(&refused, "install_refusal"),
+        "instance_instruction_conflict",
+        "{refused}"
+    );
+    assert_eq!(top_value(&refused, "config_key"), &json!(held), "{refused}");
+    assert_eq!((tree(&root), live_files(&state_of(&root))), before);
+    assert!(calls(&host).is_empty(), "{:?}", calls(&host));
+
+    // Fix round 1: every other instruction is judged in the hold by the start's own restore over
+    // the candidate (check-config's `--instructions`). An idle `stop_emulator` the handset cannot
+    // carry, and a ladder profile a group's member may not climb, each with the other instance's
+    // instruction its failure drops beside it: refused with each key and its code, never a value;
+    // the hold handed back, nothing closed, the live files as they were.
+    let cases = [
+        (
+            "stop-emulator",
+            format!("instance.{ID_B}.idle.action"),
+            "\"stop_emulator\"",
+            json!({}),
+        ),
+        (
+            "ladder",
+            "recovery_ladder.profiles".to_owned(),
+            "{\"neutral-profile\":{\"rungs\":[{\"action\":\"emulator_restart\"}]}}",
+            json!({"device_group": GROUP}),
+        ),
+    ];
+    for (name, key, value, more) in cases {
+        let host = FakeHost::new(&temp.path().join(format!("{name}-work")));
+        let root = running(temp.path(), name, &host);
+        let other = format!("instance.{ID_A}.scheduling.day_boundary.quiet");
+        *host.runtime.instructions.borrow_mut() = vec![
+            (key.clone(), value.to_owned()),
+            (other.clone(), "true".to_owned()),
+        ];
+        for dropped in [&key, &other] {
+            host.programs
+                .instruction_drops
+                .borrow_mut()
+                .insert(dropped.clone(), "config_override_dropped".to_owned());
+        }
+        let config = fs::read(root.join(CONFIG)).expect("the configuration");
+        let rows = binding_rows(&root);
+
+        let (refused, exit) = rescue_line(&host, &root, "instance device", to_handset(more));
+        assert_ne!(exit, 0, "{name}: {refused}");
+        let conflict = refusal_in(&refused["outcome"], "instance_instruction_conflict")
+            .unwrap_or_else(|| panic!("{name}: instance_instruction_conflict: {refused}"))
+            .clone();
         assert_eq!(
-            top_value(&refused, "install_refusal"),
-            "instance_instruction_conflict",
-            "{member}: {refused}"
+            conflict["values"]["alias"], "neutral.b",
+            "{name}: {conflict}"
         );
-        assert_eq!(top_value(&refused, "alias"), "neutral.b", "{refused}");
-        assert_eq!(top_value(&refused, "config_key"), &json!(held), "{refused}");
-        assert_eq!((tree(&root), live_files(&state_of(&root))), before);
-        assert!(calls(&host).is_empty(), "{member}: {:?}", calls(&host));
+        assert_eq!(conflict["values"]["count"], json!(2), "{name}: {conflict}");
+        let mut listed = conflict["causes"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .iter()
+            .filter(|link| link["code"] == "config_override_dropped")
+            .map(|link| {
+                link["values"]["config_key"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned()
+            })
+            .collect::<Vec<_>>();
+        listed.sort();
+        let mut expected = vec![key.clone(), other.clone()];
+        expected.sort();
+        assert_eq!(listed, expected, "{name}: {conflict}");
+        assert!(!refused.to_string().contains(value), "{name}: {refused}");
+        // Nothing changed: the live files as they were; paused and handed back, never closed.
+        assert_eq!(
+            fs::read(root.join(CONFIG)).expect("the configuration"),
+            config,
+            "{name}"
+        );
+        assert_eq!(binding_rows(&root), rows, "{name}");
+        let asked = calls(&host);
+        assert!(
+            asked.iter().any(|call| call.starts_with("pause neutral.b")),
+            "{name}: {asked:?}"
+        );
+        assert!(
+            !asked
+                .iter()
+                .any(|call| call == "shutdown" || call.starts_with("spawn")),
+            "{name}: {asked:?}"
+        );
+        assert_eq!(host.runtime.pause_of("neutral.a"), None, "{name}");
+        assert_eq!(host.runtime.pause_of("neutral.b"), None, "{name}");
+        assert!(host.runtime.global_pause.borrow().is_none(), "{name}");
+        // The rows went to check-config whole, in a part of the private folder alone.
+        let parts = instruction_parts(&root);
+        assert_eq!(parts.len(), 1, "{name}: {parts:?}");
+        let handed = host.programs.instruction_files.borrow();
+        let (file, content) = handed.last().expect("check-config read the instructions");
+        assert!(file.ends_with(&parts[0]), "{name}: {file}");
+        assert_eq!(content["rows"].as_array().map(Vec::len), Some(2), "{name}");
     }
+
+    // An instance added beside another instance's instruction that the restore keeps: the same
+    // check runs and lets the change through.
+    let host = FakeHost::new(&temp.path().join("kept-work"));
+    let root = running(temp.path(), "kept", &host);
+    host.runtime
+        .registers_at_start
+        .borrow_mut()
+        .push(PHONE.to_owned());
+    let other = format!("instance.{ID_A}.scheduling.day_boundary.quiet");
+    *host.runtime.instructions.borrow_mut() = vec![(other.clone(), "true".to_owned())];
+    let (line, exit) = rescue_line(&host, &root, "instance add", handset_add(PHONE, json!({})));
+    assert_eq!(exit, 0, "{line}");
+    let handed = host.programs.instruction_files.borrow();
+    let (_, content) = handed.last().expect("check-config read the instructions");
+    assert_eq!(
+        content["rows"][0]["config_key"]["value"],
+        json!(other),
+        "{content}"
+    );
+    assert_eq!(
+        host.runtime.pause_of(PHONE).as_deref(),
+        Some("instance.added")
+    );
 }
 
 #[test]

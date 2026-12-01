@@ -3322,6 +3322,15 @@ tests = [
 ]
 incident = ["#479 INST-H"]
 
+# Workflow #479 INST-H fix round 2 (the coordinator's ruling on the first fix round; contracts/actingd-check-config.md, "Invocation"), actingd: check-config --instructions <file> restores a running Runtime's host.config_overrides rows over the configuration as a start restores them: without the option no report member and instruction_values unchecked; with it, an instruction that fits is listed nowhere, one a start would drop is listed in the report's instructions and as a note by key and code (never its value), with every instruction of the instance section a failing value drops, another instance's too; in a device group of several on one phone a ladder profile holding emulator_restart and an idle action other than none are dropped; a file of no shape is check_config_instructions_invalid naming it. Made-up ids and keys, no device.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actingd::bin:actingcommand-actingd::config::gate_479_insth::insth_c3_check_config_restores_the_instructions_over_the_candidate",
+    "actingcommand-actingd::bin:actingcommand-actingd::config::gate_479_insth::insth_c4_in_a_group_a_ladder_profile_or_an_idle_action_is_not_restored",
+]
+incident = ["#479 INST-H"]
+
 # Workflow #479 INST-H (0.12.117; brief rd-1123/brief-479-inst-handset.md and the coordinator's ruling on it; contracts/install-cli.md, "Instances, the first slice", "A handset" and "What device drives an instance"), the Lab's rescue module on fake roots, a fake Runtime and a fake acib: instance add --handset ios writes the entry {alias, instance_id, application_id, device} (with a group device_group and idle {action: none}; with --like that entry's startup_package and recognition_package alone) and its row, the file otherwise as it was; check-config is given the binding file's part; the private file binds the handset by the phone's key under the installation's secret; the handset starts paused (instance.added; start_paused while the Runtime is stopped); the handset's and the emulator's parameters do not mix (conflicting, required, not_recognised, unusable); a key no phone has, an acib that does not answer and a check-config that refuses leave the live files and open no operation; instance device to a handset changes the entry alone, binds it and pauses it instance.device_changed (the hold's pause handed over), and back to an emulator gives the file's bytes again with the row taken out; each instruction in the way is instance_instruction_conflict naming it; instance device while stopped is runtime_not_running; a stop between the two swaps leaves a handset without its row (the configuration first when adding, the binding file first when making it an emulator again) and op resume finishes; a second swap that fails puts the first back (journalled started again) or answers swap_not_reversed naming the kept copy; an emulator's added, check-config step and journal input keep the members of 0.12.116.
 [[gate]]
 coverage = "Y"

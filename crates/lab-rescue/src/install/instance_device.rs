@@ -16,9 +16,11 @@
 //!   row of `policy.facts.instances`, which gives its game and server (`alias`, `config_key`); an
 //!   emulator index another entry binds (`alias`, `instance_index`, `aliases`); the game and the
 //!   server unbound, or no application id declared on the device's system, as for `instance add`.
-//!   A run-time instruction the running Runtime holds for the instance that the new entry cannot
-//!   carry is `instance_instruction_conflict` (`alias`, the instruction's `config_key`), one
-//!   instruction per refusal ([`conflicting_instruction`]): the person clears it first.
+//!   A `start_emulator` instruction the running Runtime holds for an instance made a handset is
+//!   `instance_instruction_conflict` (`alias`, its `config_key`, [`conflicting_instruction`]); fix
+//!   round 1: every other instruction is judged in the hold, after the pause and before the close,
+//!   by the start's own restore over the candidate (`super::config_swap::instructions_refusal`):
+//!   the person clears what is in the way first.
 //! - **The candidate** ([`compose`]): the live file's document with the instance's entry changed
 //!   and nothing else: to a handset, its discovery keys, backends, `start_emulator`, endpoint and
 //!   members only a device reached through adb has taken out (fix round 1: and its own `idle` when
@@ -284,37 +286,23 @@ fn emulator_idle(entry: &Map<String, Value>) -> bool {
 
 /// The run-time instruction of `instructions` (`(config_key, value_json)`, the running Runtime's)
 /// that the entry of `instance_id` cannot carry once it is driven by `device`, by its key: for a
-/// handset, one of its touch backend, its capture backend or `start_emulator`, whatever its value;
-/// for a handset that joins a group, also an `idle.action` other than `none`. Checked in that
-/// order; an emulator's entry takes them all.
+/// handset, its `start_emulator`, whatever its value. Workflow #479 INST-H fix round 1: every other
+/// instruction is judged in the hold by the start's own restore over the candidate
+/// (`super::config_swap::instructions_refusal`), which check-config cannot run for this one: which
+/// instances a start binds by discovery is known only to a start.
 pub(crate) fn conflicting_instruction(
     instance_id: &str,
     device: &DeviceAsked,
     instructions: &[(String, String)],
 ) -> Option<String> {
-    let DeviceAsked::Handset(handset) = device else {
+    let DeviceAsked::Handset(_) = device else {
         return None;
     };
-    let key_of = |member: &str| actingcommand_runtime_config::instance_key(instance_id, member);
-    let held = |key: &str| instructions.iter().find(|(named, _)| named == key);
-    for member in [TOUCH_BACKEND, CAPTURE_BACKEND, START_EMULATOR] {
-        let key = key_of(member);
-        if held(&key).is_some() {
-            return Some(key);
-        }
-    }
-    if handset.device_group.is_some() {
-        let key = key_of(actingcommand_runtime_config::idle::ACTION);
-        if let Some((_, value)) = held(&key)
-            && serde_json::from_str::<Value>(value).ok()
-                != Some(json!(
-                    actingcommand_runtime_config::IdleAction::None.as_str()
-                ))
-        {
-            return Some(key);
-        }
-    }
-    None
+    let key = actingcommand_runtime_config::instance_key(instance_id, START_EMULATOR);
+    instructions
+        .iter()
+        .any(|(named, _)| *named == key)
+        .then_some(key)
 }
 
 /// The entry `entry` driven by `device`, its application id `application_id` (see the module's

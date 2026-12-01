@@ -23,6 +23,7 @@ hashed only when the model is first used.
 
 ```text
 actingd check-config --config <path> [--install-root <root>] [--device-bindings <file>]
+    [--instructions <file>]
 ```
 
 `--device-bindings <file>` (Workflow #479 INST-H, since 0.12.117): the handsets are bound by
@@ -35,6 +36,26 @@ passes the candidate binding file it staged beside its candidate configuration
 0.12.117 refuses the option (`check_config_usage_invalid`, more than two option pairs), so a Lab
 newer than the live build ends such a command `config_refused_by_target` with that code as its
 cause.
+
+`--instructions <file>` (Workflow #479 INST-H fix round 1, since 0.12.117): `<file>` holds a
+running Runtime's run-time instructions, `{"schema":
+"actingcommand.actingd.check-config.instructions.v1", "rows": [...]}`, each row a
+`host.config_overrides` row whole, each field its fact scalar (`{"type", "value"}`). Once every
+other check passed, the rows are restored over the configuration as a start restores them: the
+file layer checked whole, then each row by the start's restore rules (dropped when its key no
+longer exists, is no longer settable or its value no longer fits; superseded when the file names
+or changed its key; a restored value that breaks its section's whole check drops every value
+restored into that section, every instance's for the `instance` section), with the start's check
+context. The report gains `instructions`, `{"rows": <count>, "not_restored": [{"config_key",
+"code"}]}`, each instruction a start would not restore as it was with `config_override_dropped` or
+`config_override_superseded`, and the outcome a `note` of that code with its `config_key` for each;
+no value of the file is printed, and `instruction_values` leaves `not_checked`. The check still
+passes: the Lab decides. One thing a start knows that this check does not: which instances its
+discovery binds, so a `start_emulator` instruction on an instance no discovery binds (a handset)
+is never dropped here, as for the configuration itself (the Lab refuses that instruction by its
+key). A file that cannot be read, is not of that shape, or holds a row a start would refuse is
+`check_config_instructions_invalid` naming it. Without the option the check and its report are
+what they were.
 
 `--config <path>` is required. `--install-root <root>` (Workflow #421 INST-1,
 [install-cli.md](install-cli.md)) judges the install root as `<root>` instead of
@@ -50,9 +71,10 @@ relative path still resolve against the configuration file's directory, as at
 startup. The daemon start has no such option.
 
 Argument errors print the report with their outcome alone, without `stage` or
-`report` (see "Result"): `check_config_usage_invalid` (more than three option
+`report` (see "Result"): `check_config_usage_invalid` (more than four option
 pairs), `check_config_option_invalid` (an option other than `--config`,
-`--install-root` and `--device-bindings`, a repeated option, a dangling flag or an empty path),
+`--install-root`, `--device-bindings` and `--instructions`, a repeated option, a dangling flag
+or an empty path),
 `check_config_config_missing` (no `--config`) and
 `check_config_install_root_invalid`, each with its developer line
 `ERROR actingd: <code> <text>` on stderr and exit code 1.

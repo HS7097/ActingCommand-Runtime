@@ -22,7 +22,7 @@
 use super::deploy::HoldStart;
 use super::files;
 use super::host::Host;
-use super::journal::{Opening, Operation, PlannedStep, Previous, StepKind, StepState};
+use super::journal::{self, Opening, Operation, PlannedStep, Previous, StepKind, StepState};
 use super::manifest::Half;
 use super::plan::Loaded;
 use super::programs::{self, Deadline};
@@ -82,12 +82,13 @@ pub(crate) fn candidate(
     let runtime = paths.root.join(Half::Runtime.dir());
     let deadline = Deadline::check_config(&loaded.settings);
     let checked = match bindings {
-        Some(bindings) => programs::check_config_with_bindings(
+        Some(bindings) => programs::check_config_candidate(
             host,
             &runtime,
             &path,
             &paths.root,
-            bindings,
+            Some(bindings),
+            None,
             deadline,
         ),
         None => programs::check_config(host, &runtime, &path, Some(&paths.root), deadline),
@@ -189,6 +190,143 @@ pub(crate) fn bindings_changed(
     let dst = paths.step(&intent.dst);
     (!file_is(&dst, intent.old_sha256.as_deref()))
         .then(|| super::refusal(command, InstallRefusal::BindingsChanged).path(&dst))
+}
+
+/// Workflow #479 INST-H fix round 1: the `schema` of the file the Lab hands to check-config's
+/// `--instructions` (`contracts/actingd-check-config.md`, "Invocation"), as actingd reads it.
+const INSTRUCTIONS_SCHEMA: &str = "actingcommand.actingd.check-config.instructions.v1";
+/// Workflow #479 INST-H fix round 1: the codes check-config gives an instruction a start would not
+/// restore as it was.
+const NOT_RESTORED: [&str; 2] = ["config_override_dropped", "config_override_superseded"];
+
+/// Workflow #479 INST-H fix round 1 (`contracts/install-cli.md`, "A handset", "What device drives an
+/// instance"): the run-time instructions check of the `config_replace` `operation` of `instance add`
+/// or `instance device`, which its hold's pause step runs after the instances are paused and before
+/// the close. The running Runtime's `host.config_overrides` rows, when it holds any, are written
+/// whole to the private folder of the state root as `instructions.new-<ms>.part` (never printed) and
+/// handed to the live build's check-config with the candidate configuration and its binding file
+/// (`--instructions`), which restores them over the candidate as a start restores them. Each
+/// instruction it reports a start would not restore as it was (`config_override_dropped`,
+/// `config_override_superseded`) makes the refusal `instance_instruction_conflict` (`alias`,
+/// `count`), one `caused_by` link per instruction with its `config_key` and that code, never its
+/// value. `Ok(None)` for any other operation, with no instruction, or with each one restored; a
+/// check-config that does not answer is `check_config_unanswered`, one that refuses (or answers
+/// without the report's `instructions`) `config_refused_by_target`.
+pub(crate) fn instructions_refusal(
+    operation: &Operation<'_>,
+    loaded: &Loaded,
+) -> Result<Option<Outcome>, Outcome> {
+    let journal = operation.journal();
+    if journal.kind != OperationKind::ConfigReplace {
+        return Ok(None);
+    }
+    let Some(record) = [ADDED_INPUT, DEVICE_INPUT]
+        .iter()
+        .find_map(|input| journal.inputs.get(*input))
+    else {
+        return Ok(None);
+    };
+    let command = journal.kind.location();
+    let alias = record
+        .get("alias")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let host = operation.host();
+    let rows = host
+        .runtime()
+        .config(&loaded.state_root)
+        .map_err(|cause| {
+            super::refusal(command, InstallRefusal::RuntimeNotRunning)
+                .joined(CauseRelation::CausedBy, cause)
+        })?
+        .instruction_rows;
+    if rows.is_empty() {
+        return Ok(None);
+    }
+    let paths = operation.paths();
+    // The candidate's parts, as the operation staged them: the configuration's and the binding
+    // file's (its file named absolute).
+    let staged = |configuration: bool| {
+        journal
+            .steps
+            .iter()
+            .filter(|step| step.kind == StepKind::StageFile)
+            .filter_map(|step| {
+                Some((
+                    step.intent.get("dst")?.as_str()?,
+                    step.intent.get("part")?.as_str()?,
+                ))
+            })
+            .find(|(dst, _)| (*dst == CONFIG_FILE) == configuration)
+            .map(|(_, part)| paths.step(part))
+    };
+    let Some(config) = staged(true) else {
+        return Err(journal::state_invalid(
+            command,
+            paths.journal(operation.id()),
+            None,
+        ));
+    };
+    let bindings = staged(false);
+    // The rows whole, values included, in the private folder alone.
+    let private = actingcommand_lab_ops::devices::private_folder(&loaded.state_root);
+    files::create_dir_all(&private)?;
+    let mut bytes =
+        serde_json::to_vec_pretty(&json!({"schema": INSTRUCTIONS_SCHEMA, "rows": rows}))
+            .map_err(|error| files::json_failure(&error))?;
+    bytes.push(b'\n');
+    let mut ms = host.now_unix_ms();
+    let file = loop {
+        let file = private.join(format!("instructions.new-{ms}.part"));
+        if files::create_new(&file, &bytes)? {
+            break file;
+        }
+        ms += 1;
+    };
+    let checked = programs::check_config_candidate(
+        host,
+        &paths.root.join(Half::Runtime.dir()),
+        &config,
+        &paths.root,
+        bindings.as_deref(),
+        Some(&file),
+        Deadline::check_config(&loaded.settings),
+    )
+    .map_err(|failure| {
+        failure.onto(super::refusal(
+            command,
+            InstallRefusal::CheckConfigUnanswered,
+        ))
+    })?;
+    let refused_by_target = |received: Outcome| {
+        super::refusal(command, InstallRefusal::ConfigRefusedByTarget)
+            .path(&config)
+            .joined(CauseRelation::CausedBy, received)
+    };
+    if !checked.passed() {
+        return Ok(Some(refused_by_target(checked.received)));
+    }
+    let Some(count) = checked.report["instructions"]["not_restored"]
+        .as_array()
+        .map(Vec::len)
+    else {
+        return Ok(Some(refused_by_target(checked.received)));
+    };
+    if count == 0 {
+        return Ok(None);
+    }
+    let mut refusal = super::refusal(command, InstallRefusal::InstanceInstructionConflict)
+        .alias(alias)
+        .count(count);
+    for link in checked.received.causes() {
+        if link.relation().as_str() == "note"
+            && NOT_RESTORED.contains(&link.outcome().code().as_str())
+        {
+            refusal = refusal.joined(CauseRelation::CausedBy, link.outcome().clone());
+        }
+    }
+    Ok(Some(refusal))
 }
 
 /// The input of a `config_replace` journal that records the instance `instance add` added.

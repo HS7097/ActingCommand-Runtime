@@ -1080,18 +1080,36 @@ actinglab new <new_root> --build <kept build dir or verified release dir> [--new
     entry was not changed between the two commands and the file was written by the module (its
     encoding), a change there and back by this form gives the file's bytes again. It needs a
     running Runtime: with none, `runtime_not_running` before
-    anything is written (the run-time instructions it holds cannot be read). A run-time
-    instruction of the instance the new entry cannot carry (a handset: its `touch_backend`,
-    `capture_backend` or `start_emulator`; with a group also an `idle.action` other than `none`)
-    is `instance_instruction_conflict` with `alias` and the instruction's `config_key`, one per
-    refusal; the command clears none. An index another entry binds is `instance_invalid` as for
-    `instance add`. The commit is `instance add`'s, the binding file's row written for a handset
-    or taken out for an emulator (the file swapped first then), journal input `instance_device`,
-    answer member `changed` (`to` `handset` or `emulator`), irreversible, the initiator recorded.
-    After the start the hold's own pause of the instance is lifted while the hold's global pause
-    holds every instance and the instance is paused `instance.device_changed` (step
-    `pause_changed`, `from_hold`), so the release leaves it paused until a person resumes it; a
-    pause of another party stays as it is.
+    anything is written (the run-time instructions it holds cannot be read). A `start_emulator`
+    instruction of an instance made a handset is `instance_instruction_conflict` with `alias` and
+    its `config_key`, before anything is held. **The run-time instructions** (fix round 1; `instance
+    add` too, with a Runtime running): in the hold, after its pause and before the close, the
+    running Runtime's `host.config_overrides` rows, when it holds any, are written whole to the
+    private folder of the state root as `instructions.new-<ms>.part` and handed to the live build's
+    check-config with the candidate configuration and its binding file (`--instructions`,
+    [actingd-check-config.md](actingd-check-config.md)), which restores them over the candidate as
+    a start restores them. An instruction a start would not restore as it was (dropped, or
+    superseded by the new entry), the new instance's or any other instance's (a value that breaks
+    the `instance` section's whole check drops every instance's), ends the operation refused
+    `instance_instruction_conflict` (`alias`, `count`, one `caused_by` link per instruction with its
+    `config_key` and `config_override_dropped` or `config_override_superseded`; never a value),
+    the hold handed back, nothing closed and no live file changed; the parts are kept as every
+    refused candidate's. A check-config that does not answer is `check_config_unanswered`, one
+    that refuses or answers without `instructions` `config_refused_by_target`, each ending the same
+    way. What this check cannot see: which instances a start binds by discovery (hence the
+    `start_emulator` refusal above, by key); the command clears no instruction. An index another
+    entry binds is `instance_invalid` as for `instance add`. The commit is `instance add`'s, the
+    binding file's row written for a handset or taken out for an emulator (the file swapped first
+    then), journal input `instance_device`, answer member `changed` (`to` `handset` or
+    `emulator`), irreversible, the initiator recorded. After the start the hold's own pause of the
+    instance is lifted while the hold's global pause holds every instance and the instance is
+    paused `instance.device_changed` (step `pause_changed`, `from_hold`), so the release leaves it
+    paused until a person resumes it; a pause of another party stays as it is. **A known gap**
+    (not closed in this slice): the operation is recorded finished before the instance's own
+    pause is set; a process that ends between the two leaves the instance with the hold's pause
+    alone, which `release-hold` lifts, so the instance runs unpaused on its new device. `instance
+    add` has the same gap since INST-5 (its new instance then held by the hold's global pause
+    alone).
 - **Packs** (INST-4). Plan with the contract crate's own readers (`BundleIndex::validate`,
   `read_standard_pack_root`), the package interface edge, the delta per item and the
   Runtime-semantic rules (`pack_binding_broken`, `pack_maintenance_drift`, the caveat

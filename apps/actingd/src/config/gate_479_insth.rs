@@ -15,12 +15,23 @@
 //   configuration new and the private file old when a handset is added or made one; the private
 //   file new and the configuration old when one is made an emulator again) assembles as a start
 //   assembles it: the handset registered unbound beside the other bound handset, nothing refused.
+// - `insth_c3_check_config_restores_the_instructions_over_the_candidate` (fix round 2): without
+//   `--instructions` no report member and the values unchecked; with it, another instance's
+//   instruction that fits is restored and listed nowhere, an idle `stop_emulator` on a handset is
+//   dropped with the other instance's instruction beside it (the `instance` section's check), each
+//   in the report and as a note by key and code, never by value; a file of no shape is
+//   `check_config_instructions_invalid` naming it.
+// - `insth_c4_in_a_group_a_ladder_profile_or_an_idle_action_is_not_restored` (fix round 2): over
+//   a group of iOS handsets on one phone, the ladder profiles made to hold `emulator_restart` are
+//   dropped, an idle action other than `none` is dropped with the other member's instruction, and
+//   that instruction alone is restored.
 // The ids, aliases, paths and keys are made up.
 
 use super::device_binding::write_private_file_for_test;
 use super::*;
-use actingcommand_contract::{DeviceBindingProblem, IdentifierIssuer};
+use actingcommand_contract::{DeviceBindingProblem, FactScalar, IdentifierIssuer};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
 use tempfile::TempDir;
@@ -192,6 +203,67 @@ fn insth_c1_check_config_reads_the_named_binding_file_in_place_of_the_private_fi
     );
 }
 
+/// Fix round 1: the `schema` of the file `--instructions` names.
+const INSTRUCTIONS_SCHEMA: &str = "actingcommand.actingd.check-config.instructions.v1";
+
+/// Fix round 1: a `host.config_overrides` row setting `key` to `value_json` over `base_json` of
+/// `base_source`, each field its fact scalar, as a start reads it.
+fn override_row(key: &str, value_json: &str, base_source: &str, base_json: &str) -> Value {
+    json!({
+        "config_key": {"type": "string", "value": key},
+        "value_json": {"type": "string", "value": value_json},
+        "base_json": {"type": "string", "value": base_json},
+        "base_source": {"type": "string", "value": base_source},
+        "set_unix_ms": {"type": "timestamp_ms", "value": 1},
+        "set_in_owner_epoch": {"type": "string", "value": "epoch_neutral"},
+        "request_id": {"type": "string", "value": "request_neutral"}
+    })
+}
+
+/// Fix round 1: check-config of the configuration at `path`, with `--instructions <file>` when
+/// given: its outcome and its report (`null` when refused).
+fn reported(path: &Path, instructions: Option<&Path>) -> (Outcome, Value) {
+    let mut arguments = vec![
+        OsString::from("check-config"),
+        OsString::from("--config"),
+        path.as_os_str().to_owned(),
+    ];
+    if let Some(file) = instructions {
+        arguments.push(OsString::from("--instructions"));
+        arguments.push(file.as_os_str().to_owned());
+    }
+    match crate::check_config::run(arguments) {
+        Ok(reported) => {
+            let report = reported.data.get("report").cloned().unwrap_or(Value::Null);
+            (reported.outcome, report)
+        }
+        Err(error) => (error.outcome(), Value::Null),
+    }
+}
+
+/// Fix round 1: the notes of `outcome` of a code a start gives an instruction it does not restore
+/// as it was, each `(config_key, code)`, sorted.
+fn not_restored_notes(outcome: &Outcome) -> Vec<(String, String)> {
+    let mut notes = outcome
+        .causes()
+        .iter()
+        .filter(|link| link.relation().as_str() == "note")
+        .map(|link| link.outcome())
+        .filter(|note| note.code().as_str().starts_with("config_override_"))
+        .map(|note| {
+            (
+                note.value("config_key")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+                note.code().as_str().to_owned(),
+            )
+        })
+        .collect::<Vec<_>>();
+    notes.sort();
+    notes
+}
+
 /// One side of a change the Lab makes: the configuration's instances and the private file's rows.
 struct Side {
     instances: Vec<Value>,
@@ -323,4 +395,223 @@ fn insth_c2_a_swap_stopped_between_the_two_files_leaves_a_handset_that_starts_un
             ),
         }
     }
+}
+
+#[test]
+fn insth_c3_check_config_restores_the_instructions_over_the_candidate() {
+    let temp = TempDir::new().expect("tempdir");
+    let state_root = temp.path().join("state");
+    fs::create_dir_all(&state_root).expect("the state root");
+    write_private_file_for_test(
+        &state_root,
+        &bindings_file(vec![ios_row(ADDED, 0), ios_row(KEPT, 1)]),
+    );
+    let added = ios_entry(ADDED);
+    let kept = ios_entry(KEPT);
+    let id_of = |entry: &Value| entry["instance_id"].as_str().expect("an id").to_owned();
+    let (added_id, kept_id) = (id_of(&added), id_of(&kept));
+    let path = temp.path().join("candidate.json");
+    fs::write(
+        &path,
+        serde_json::to_vec(&config(&state_root, vec![added, kept])).expect("the JSON"),
+    )
+    .expect("the candidate");
+    let instructions = |name: &str, rows: Vec<Value>| {
+        let file = temp.path().join(name);
+        fs::write(
+            &file,
+            serde_json::to_vec(&json!({"schema": INSTRUCTIONS_SCHEMA, "rows": rows}))
+                .expect("the JSON"),
+        )
+        .expect("the instructions file");
+        file
+    };
+
+    // Without the option: the report has no `instructions` and the values stay unchecked.
+    let (outcome, report) = reported(&path, None);
+    assert_eq!(outcome.code().as_str(), "check_config_passed", "{outcome}");
+    assert!(report.get("instructions").is_none(), "{report}");
+    assert!(
+        report["not_checked"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| item == "instruction_values")),
+        "{report}"
+    );
+    assert!(not_restored_notes(&outcome).is_empty(), "{outcome}");
+
+    // The other instance's instruction alone fits its entry: restored, nothing listed.
+    let quiet = format!("instance.{kept_id}.scheduling.day_boundary.quiet");
+    let alone = instructions(
+        "alone.json",
+        vec![override_row(&quiet, "true", "default", "false")],
+    );
+    let (outcome, report) = reported(&path, Some(&alone));
+    assert_eq!(outcome.code().as_str(), "check_config_passed", "{outcome}");
+    assert_eq!(
+        report["instructions"],
+        json!({"rows": 1, "not_restored": []}),
+        "{report}"
+    );
+    assert!(
+        report["not_checked"]
+            .as_array()
+            .is_some_and(|items| !items.iter().any(|item| item == "instruction_values")),
+        "{report}"
+    );
+    assert!(not_restored_notes(&outcome).is_empty(), "{outcome}");
+
+    // `stop_emulator` on the handset, an emulator's idle action: its instance's checks fail at the
+    // restore, so every instruction of the instance section is dropped, the other instance's too;
+    // each listed by key and code, in the report and as a note, never by its value.
+    let action = format!("instance.{added_id}.idle.action");
+    let both = instructions(
+        "both.json",
+        vec![
+            override_row(&action, "\"stop_emulator\"", "default", "\"none\""),
+            override_row(&quiet, "true", "default", "false"),
+        ],
+    );
+    let (outcome, report) = reported(&path, Some(&both));
+    assert_eq!(outcome.code().as_str(), "check_config_passed", "{outcome}");
+    let mut expected = vec![
+        (action.clone(), "config_override_dropped".to_owned()),
+        (quiet.clone(), "config_override_dropped".to_owned()),
+    ];
+    expected.sort();
+    assert_eq!(not_restored_notes(&outcome), expected, "{outcome}");
+    let mut listed = report["instructions"]["not_restored"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .map(|row| {
+            (
+                row["config_key"].as_str().unwrap_or_default().to_owned(),
+                row["code"].as_str().unwrap_or_default().to_owned(),
+            )
+        })
+        .collect::<Vec<_>>();
+    listed.sort();
+    assert_eq!(listed, expected, "{report}");
+    assert_eq!(report["instructions"]["rows"], json!(2), "{report}");
+    assert!(!report.to_string().contains("stop_emulator"), "{report}");
+    assert!(!outcome.to_string().contains("stop_emulator"), "{outcome}");
+
+    // A file not of the shape: `check_config_instructions_invalid` naming it.
+    let shapeless = temp.path().join("shapeless.json");
+    fs::write(&shapeless, b"{\"rows\": 1}").expect("the file");
+    let (refused, report) = reported(&path, Some(&shapeless));
+    assert_eq!(
+        refused.code().as_str(),
+        "check_config_instructions_invalid",
+        "{refused}"
+    );
+    assert_eq!(
+        refused.value("path"),
+        Some(&json!(shapeless.to_string_lossy())),
+        "{refused}"
+    );
+    assert!(report.is_null());
+}
+
+#[test]
+fn insth_c4_in_a_group_a_ladder_profile_or_an_idle_action_is_not_restored() {
+    let root = TempDir::new().expect("tempdir");
+    write_private_file_for_test(
+        root.path(),
+        &bindings_file(vec![ios_row(ADDED, 0), ios_row(KEPT, 0)]),
+    );
+    // Two iOS handsets of one group on one phone, as the Lab writes them, the first with the
+    // defaults file's profile without `emulator_restart`.
+    let member = |alias: &str, profile: bool| {
+        let mut entry = grouped(ios_entry(alias), "neutral.phone-group");
+        entry["startup_package"] =
+            json!({"package": root.path().join(format!("{alias}-startup.zip"))});
+        entry["idle"] = json!({"action": "none"});
+        if profile {
+            entry["recovery_ladder_profile"] = json!("without_emulator_restart");
+        }
+        entry
+    };
+    let added = member(ADDED, true);
+    let kept = member(KEPT, false);
+    let id_of = |entry: &Value| entry["instance_id"].as_str().expect("an id").to_owned();
+    let (added_id, kept_id) = (id_of(&added), id_of(&kept));
+    let file: ActingdConfigFile =
+        serde_json::from_value(config(root.path(), vec![added, kept])).expect("typed config");
+    let assembly = file
+        .assemble()
+        .unwrap_or_else(|code| panic!("the group assembles: {code:?}"));
+    let not_restored = |rows: Vec<Value>| {
+        let rows = rows
+            .into_iter()
+            .map(|row| serde_json::from_value::<BTreeMap<String, FactScalar>>(row).expect("a row"))
+            .collect::<Vec<_>>();
+        let Ok(notes) = crate::check_config::not_restored_instructions(
+            &assembly.host,
+            &assembly.manifest,
+            &rows,
+        ) else {
+            panic!("the rows restore");
+        };
+        let mut keys = notes
+            .iter()
+            .map(|note| {
+                (
+                    note.value("config_key")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned(),
+                    note.code().as_str().to_owned(),
+                )
+            })
+            .collect::<Vec<_>>();
+        keys.sort();
+        keys
+    };
+    let quiet = format!("instance.{kept_id}.scheduling.day_boundary.quiet");
+    let quiet_row = || override_row(&quiet, "true", "default", "false");
+
+    // The other member's instruction alone: restored.
+    assert!(not_restored(vec![quiet_row()]).is_empty());
+
+    // The ladder: the profile the first member names made to hold `emulator_restart`, a
+    // device-level action no member of a group of several turns on: the profiles are dropped.
+    let profiles = json!({
+        "handset": {"rungs": [{"action": "return_home"}, {"action": "application_restart"}]},
+        "without_emulator_restart": {"rungs": [
+            {"action": "return_home"},
+            {"action": "application_restart"},
+            {"action": "emulator_restart"},
+        ]},
+    })
+    .to_string();
+    assert_eq!(
+        not_restored(vec![override_row(
+            "recovery_ladder.profiles",
+            &profiles,
+            "default",
+            "null"
+        )]),
+        vec![(
+            "recovery_ladder.profiles".to_owned(),
+            "config_override_dropped".to_owned()
+        )]
+    );
+
+    // An idle action other than `none` over the member's own `none`: dropped, and with it every
+    // instruction of the instance section, the other member's too.
+    let action = format!("instance.{added_id}.idle.action");
+    let mut expected = vec![
+        (action.clone(), "config_override_dropped".to_owned()),
+        (quiet.clone(), "config_override_dropped".to_owned()),
+    ];
+    expected.sort();
+    assert_eq!(
+        not_restored(vec![
+            override_row(&action, "\"close_app\"", "explicit", "\"none\""),
+            quiet_row(),
+        ]),
+        expected
+    );
 }
