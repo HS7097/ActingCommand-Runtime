@@ -10,8 +10,8 @@
 //!   `<install root>\tools\platform-tools\`) and answers one row per device: its `handle`
 //!   (`<transport>:<transport_id>`, the adb server's session number, never a device value), its
 //!   `transport` (`usb` when the row has a `usb:` segment, else `tcp`), `state`, `model`, the
-//!   alias the private file binds it to (`bound_alias`) and, for a loopback `tcp` row (an
-//!   emulator), its `endpoint`.
+//!   aliases the private file binds it to (`bound_aliases`, Workflow #479 G1) and, for a loopback
+//!   `tcp` row (an emulator), its `endpoint`.
 //! - `bind <alias> <handle>` checks that the selected configuration has the alias as a handset,
 //!   reads the list again, and writes the device of `handle` for the alias into the private
 //!   file, with the time and the channel (`cli` here, `mcp` for the tool).
@@ -46,7 +46,7 @@
 //!
 //! - Workflow #479 F-2 (`contracts/device-binding.md`, "An iOS handset"; register §1.482): `list`
 //!   lists the phones `acib devices` sees beside adb's rows, each `{device_key?, system: "ios",
-//!   transport, bound_alias?}`, its key made by `acib` under the caller's salt, else the
+//!   transport, bound_aliases?}`, its key made by `acib` under the caller's salt, else the
 //!   installation's own secret, by the same function; `acib` is the install root's
 //!   `tools\acib.exe`, started as adb is (standard input from nowhere, pipes for its output and
 //!   errors), and a salt reaches it only as a variable of that one child's environment under the
@@ -60,6 +60,12 @@
 //!   handset names its phone by the listing's `device_key`, has `acib` find it and answer its key
 //!   under the installation's secret, and writes the iOS row; a key or handle of the other device
 //!   system is `device_row_unbindable` `system_mismatch`.
+//! - Workflow #479 G1 (`contracts/device-binding.md`, "Choosing a device"): one device may be bound
+//!   to the members of one device group. A row names every alias the private file binds its device
+//!   to (`bound_aliases`, in the file's order); `bind` binds a device another alias holds only when
+//!   every alias of it names, in the selected or candidate configuration, the `device_group` of the
+//!   alias bound, and looks at nothing else of the configuration ([`within_group`]); otherwise
+//!   `device_bindings_invalid` `duplicate_serial`, as before, and nothing is written.
 //!
 //! None of them runs the Runtime or records anything in the ledger: the next start reads the
 //! file and records the binding by fingerprint, so a change answers `restart_required`. No
@@ -73,10 +79,10 @@ use crate::codes::{ActingctlCode, ArgumentProblem, DeviceRowProblem, IosListProb
 use actingcommand_contract::codes::{ContractCode, SanitizationCode, SharedCode};
 use actingcommand_contract::outcome::{Detail, IoOp, Outcome, RawSource};
 use actingcommand_contract::{
-    DeviceBinding, DeviceBindings, DeviceBindingsFile, DeviceBoundVia, DeviceLinkState,
-    DeviceSystem, InstalledProcess, InstanceDeviceKind, RuntimeErrorCode, SecretField,
-    SecretFingerprinter, device_bindings_path, device_bindings_schema, device_key_valid,
-    parse_device_bindings, read_device_bindings,
+    DeviceBinding, DeviceBindingProblem, DeviceBindings, DeviceBindingsFile, DeviceBoundVia,
+    DeviceLinkState, DeviceSystem, InstalledProcess, InstanceDeviceKind, RuntimeErrorCode,
+    SecretField, SecretFingerprinter, device_bindings_path, device_bindings_schema,
+    device_key_valid, parse_device_bindings, read_device_bindings,
 };
 use actingcommand_ledger::Sha256SecretFingerprinter;
 use serde::Deserialize;
@@ -121,6 +127,9 @@ const UI: &str = "ui";
 const CONFIG_MEMBER: &str = "config";
 /// #398 DB-2: the member of a row, and of a bind by key's answer, that carries the device key.
 const DEVICE_KEY_MEMBER: &str = "device_key";
+/// Workflow #479 G1: the member of a row that names every alias the private file binds its device
+/// to, in the file's order.
+const BOUND_ALIASES_MEMBER: &str = "bound_aliases";
 /// #398 DB-2: the member of a listing that read no binding, and the one word it says why with: no
 /// state root is known (none was given or located, and no candidate configuration named one).
 /// Fix round 1: `{why, cause?}` ([`not_done`]), the place's refusal its cause where a place was
@@ -693,6 +702,11 @@ struct ConfigInstance {
     alias: String,
     #[serde(default)]
     device: Option<ConfigDevice>,
+    /// Workflow #479 G1: the entry's `device_group`, read as it is written: a bind compares the
+    /// text alone ([`ConfigInstance::device_group`]) and refuses nothing else of the member, whose
+    /// rules are actingd's.
+    #[serde(default)]
+    device_group: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -714,6 +728,11 @@ impl ConfigInstance {
             device.kind == InstanceDeviceKind::Handset
                 && device.system.as_deref() == Some(DeviceSystem::Ios.as_str())
         })
+    }
+
+    /// Workflow #479 G1: the device group the entry names, when it names one as text.
+    fn device_group(&self) -> Option<&str> {
+        self.device_group.as_ref().and_then(Value::as_str)
     }
 }
 
@@ -946,9 +965,10 @@ fn listing(
     }
 }
 
-/// `{devices: [{handle?, device_key?, transport, state, model?, bound_alias?, endpoint?}]}`: every
-/// device adb lists now, in its order, with the alias the private file of `state_root` binds it
-/// to. No row names a serial; a loopback `tcp` row (an emulator) names its `endpoint`. #398 DB-2:
+/// `{devices: [{handle?, device_key?, transport, state, model?, bound_aliases?, endpoint?}]}`:
+/// every device adb lists now, in its order, with the aliases the private file of `state_root`
+/// binds it to (Workflow #479 G1: all of them, in the file's order). No row names a serial; a
+/// loopback `tcp` row (an emulator) names its `endpoint`. #398 DB-2:
 /// each row carries its `device_key` when the selected configuration provides the installation's
 /// own secret ([`list_from`], the state root given); fix round 1: one that cannot be read provides
 /// none, and the answer says so (`device_keys_unmade`).
@@ -992,7 +1012,7 @@ pub struct ListRequest<'a> {
 ///   selection is read), the keys under the salt, else under the candidate's secret.
 /// - Against neither: no binding is read, the adb as against a candidate, the keys under the salt
 ///   alone; the answer says that the bindings were not read, and why (`bindings_unread`
-///   `state_root_unknown`), so that no row's missing `bound_alias` reads as "nothing is bound";
+///   `state_root_unknown`), so that no row's missing `bound_aliases` reads as "nothing is bound";
 ///   fix round 1: the request's `unlocated` its cause.
 pub fn list_from(
     request: &ListRequest<'_>,
@@ -1005,9 +1025,9 @@ pub fn list_from(
 /// Workflow #479 F-2 (`contracts/device-binding.md`, "An iOS handset"): [`list_from`] with `acib`
 /// for its run of `acib devices` ([`run_acib`] in [`list_from`]; a test's scripted `acib`). After
 /// adb's rows come the phones `acib` lists, each `{device_key?, system: "ios", transport,
-/// bound_alias?}`: its key under the caller's salt, else under the installation's own secret (the
-/// rule of adb's rows), and the alias of the iOS row of the private file whose key is the phone's
-/// key under that secret. A salt reaches `acib` only as a variable of its environment
+/// bound_aliases?}`: its key under the caller's salt, else under the installation's own secret
+/// (the rule of adb's rows), and the aliases of the iOS rows of the private file whose key is the
+/// phone's key under that secret. A salt reaches `acib` only as a variable of its environment
 /// ([`AcibSalts`]). When `acib` is not installed and the configuration this listing reads has no
 /// iOS handset nothing is asked and the answer is as before; otherwise a listing `acib` did not
 /// give is the member `ios_devices_unlisted` `{why}` beside adb's rows, and the listing answers.
@@ -1097,8 +1117,8 @@ pub fn list_with_acib(
 
 /// Workflow #479 F-2: the rows of the phones `acib` listed, in its order: each with its key under
 /// the listing's salt when it was given one, `system` `ios`, its connection as its `transport`,
-/// and the alias of the private file's iOS row whose key is its key under the installation's
-/// secret. No identifier of a phone: `acib` answered none.
+/// and the aliases of the private file's iOS rows whose key is its key under the installation's
+/// secret (Workflow #479 G1: all of them). No identifier of a phone: `acib` answered none.
 fn ios_device_rows(phones: &[IosListed], bindings: Option<&DeviceBindings>) -> Vec<Value> {
     phones
         .iter()
@@ -1109,18 +1129,33 @@ fn ios_device_rows(phones: &[IosListed], bindings: Option<&DeviceBindings>) -> V
             }
             row.insert(SYSTEM_MEMBER.to_owned(), json!(DeviceSystem::Ios.as_str()));
             row.insert("transport".to_owned(), json!(phone.connection));
-            if let Some(binding) = phone.binding_key.as_deref().and_then(|binding_key| {
-                bindings.and_then(|bindings| {
-                    bindings
-                        .iter()
-                        .find(|binding| binding.device_key() == Some(binding_key))
-                })
-            }) {
-                row.insert("bound_alias".to_owned(), json!(binding.alias));
+            if let Some(binding_key) = phone.binding_key.as_deref() {
+                bound_aliases(&mut row, bindings, |binding| {
+                    binding.device_key() == Some(binding_key)
+                });
             }
             Value::Object(row)
         })
         .collect()
+}
+
+/// Workflow #479 G1 (`contracts/device-binding.md`, "Choosing a device"): the member
+/// `bound_aliases` of `row`, every alias of the rows of `bindings` that `same` picks out as the
+/// row's device, in the file's order; no member when none is (or no binding was read).
+fn bound_aliases(
+    row: &mut Map<String, Value>,
+    bindings: Option<&DeviceBindings>,
+    same: impl Fn(&DeviceBinding) -> bool,
+) {
+    let aliases = bindings
+        .into_iter()
+        .flat_map(DeviceBindings::iter)
+        .filter(|&binding| same(binding))
+        .map(|binding| binding.alias.as_str())
+        .collect::<Vec<_>>();
+    if !aliases.is_empty() {
+        row.insert(BOUND_ALIASES_MEMBER.to_owned(), json!(aliases));
+    }
 }
 
 /// #398 DB-2 fix round 1: what a listing did not do, as its member says it: `{why, cause?}`, the
@@ -1139,8 +1174,8 @@ fn not_done(why: &str, cause: Option<&Outcome>, detail: Detail) -> Value {
 }
 
 /// The rows of `listed`, in adb's order: each with its handle, its device key when `keyer` makes
-/// them, its transport, state and model, the alias `bindings` binds it to and, for a loopback
-/// `tcp` row (an emulator), its `endpoint`.
+/// them, its transport, state and model, the aliases `bindings` binds it to (Workflow #479 G1:
+/// all of them) and, for a loopback `tcp` row (an emulator), its `endpoint`.
 fn rows(
     listed: &[Listed],
     bindings: Option<&DeviceBindings>,
@@ -1164,13 +1199,9 @@ fn rows(
             if let Some(model) = &listed.model {
                 row.insert("model".to_owned(), json!(model));
             }
-            if let Some(binding) = bindings.and_then(|bindings| {
-                bindings
-                    .iter()
-                    .find(|binding| binding.serial() == Some(listed.serial.as_str()))
-            }) {
-                row.insert("bound_alias".to_owned(), json!(binding.alias));
-            }
+            bound_aliases(&mut row, bindings, |binding| {
+                binding.serial() == Some(listed.serial.as_str())
+            });
             let loopback = listed
                 .serial
                 .parse::<SocketAddr>()
@@ -1234,9 +1265,9 @@ enum Finder<'a> {
 /// Binds the device of `handle` to the handset `alias`: `{alias, handle, model?,
 /// restart_required: true}`. An alias the selected configuration does not have is
 /// `instance_unknown`; one that is not a handset `device_kind_unsupported`; a handle adb does not
-/// list now `device_handle_unknown`; a binding the file's rules refuse (the device already bound
-/// to another alias) `device_bindings_invalid`; a file that cannot be written
-/// `device_bindings_write_failed`.
+/// list now `device_handle_unknown`; a binding the file's rules refuse, or (Workflow #479 G1) a
+/// device already bound to an alias outside the alias's device group ([`within_group`]),
+/// `device_bindings_invalid`; a file that cannot be written `device_bindings_write_failed`.
 /// #398 DB-2: a row that cannot be a handset's device is `device_row_unbindable` ([`bindable`]).
 pub fn bind(
     state_root: &Path,
@@ -1364,7 +1395,8 @@ struct Devices<'a> {
 /// for a bind by key), and refused before anything is written when it cannot be the handset's
 /// ([`bindable`]). The answer's members. Workflow #479 F-2: an iOS handset is bound by
 /// [`bound_ios`]; a key no adb row carries that `acib` lists under the same salt is an iOS phone's,
-/// `device_row_unbindable` `system_mismatch` ([`unknown_key`]).
+/// `device_row_unbindable` `system_mismatch` ([`unknown_key`]). Workflow #479 G1: a device other
+/// aliases hold is bound only within the alias's device group ([`within_group`]).
 fn bound(
     state_root: &Path,
     devices: &Devices<'_>,
@@ -1385,7 +1417,7 @@ fn bound(
         _ => return Err(Outcome::new(ActingctlCode::DeviceKindUnsupported).alias(request.alias)),
     };
     if instance.ios_handset() {
-        return bound_ios(state_root, devices, request, secret);
+        return bound_ios(state_root, devices, instances, request, secret);
     }
     let finder = match request.chosen {
         Chosen::Handle(handle) => Finder::Handle(handle),
@@ -1427,6 +1459,9 @@ fn bound(
         },
     };
     bindable(&listed, declared, request.alias)?;
+    within_group(state_root, &bindings, instances, request.alias, |binding| {
+        binding.serial() == Some(listed.serial.as_str())
+    })?;
     let mut kept = bindings
         .iter()
         .filter(|binding| binding.alias != request.alias)
@@ -1503,11 +1538,13 @@ fn unknown_key(
 /// give is `device_ios_list_failed` with its `ios_list_problem`; a key no phone carries is an
 /// Android device's when adb lists one with it under the same salt (`system_mismatch`), else
 /// `device_key_unknown`; a phone bound to another alias is `device_bindings_invalid`
-/// `duplicate_serial`, as an Android device is. The answer is `{alias, device_key, system: "ios",
-/// restart_required: true}`.
+/// `duplicate_serial`, as an Android device is (Workflow #479 G1: an alias outside the alias's
+/// device group in `instances`, [`within_group`]). The answer is `{alias, device_key, system:
+/// "ios", restart_required: true}`.
 fn bound_ios(
     state_root: &Path,
     devices: &Devices<'_>,
+    instances: &[ConfigInstance],
     request: &Request<'_>,
     secret: &dyn Fn() -> Result<Option<Vec<u8>>, Outcome>,
 ) -> Result<Map<String, Value>, Outcome> {
@@ -1565,6 +1602,9 @@ fn bound_ios(
     let binding_key = phone
         .binding_key
         .ok_or_else(|| list_failed(IosListProblem::AnswerUnreadable))?;
+    within_group(state_root, &bindings, instances, request.alias, |binding| {
+        binding.device_key() == Some(binding_key.as_str())
+    })?;
     let mut kept = bindings
         .iter()
         .filter(|binding| binding.alias != request.alias)
@@ -1642,6 +1682,39 @@ fn bindable(listed: &Listed, declared: &str, alias: &str) -> Result<(), Outcome>
         Some(handle) => refused.handle(handle),
         None => refused,
     })
+}
+
+/// Workflow #479 G1 (`contracts/device-binding.md`, "Choosing a device"): whether the device that
+/// `same` picks out of `bindings`, the private file of `state_root`, may be bound to `alias` as
+/// well: every other alias bound to it names, in `instances` (the selected or the candidate
+/// configuration), the `device_group` `alias` names. Nothing else of the configuration is looked
+/// at: the group's other rules are check-config's. Otherwise `device_bindings_invalid` with the
+/// file's `path` and `duplicate_serial`, as a device bound to another alias was before, and
+/// nothing is written.
+fn within_group(
+    state_root: &Path,
+    bindings: &DeviceBindings,
+    instances: &[ConfigInstance],
+    alias: &str,
+    same: impl Fn(&DeviceBinding) -> bool,
+) -> Result<(), Outcome> {
+    let group_of = |alias: &str| {
+        instances
+            .iter()
+            .find(|instance| instance.alias == alias)
+            .and_then(ConfigInstance::device_group)
+    };
+    let group = group_of(alias);
+    let outside = bindings
+        .iter()
+        .filter(|&binding| binding.alias != alias && same(binding))
+        .any(|binding| group.is_none() || group_of(binding.alias.as_str()) != group);
+    if outside {
+        return Err(Outcome::new(ActingctlCode::DeviceBindingsInvalid)
+            .path(device_bindings_path(state_root))
+            .device_binding_problem(DeviceBindingProblem::DuplicateSerial));
+    }
+    Ok(())
 }
 
 /// #398 DB-2 fix round 1: the word of `device_link_state` for a row's adb state, the row's second
@@ -1750,7 +1823,8 @@ fn read_candidate(file: &Path) -> Result<Candidate, Outcome> {
 }
 
 /// Writes `bindings` as the private file of `state_root`, checked by the file's own rules first
-/// (one alias and one device each); the file is replaced whole through a temporary sibling.
+/// (each alias once; Workflow #479 G1: a device bound twice is [`within_group`]'s, before this);
+/// the file is replaced whole through a temporary sibling.
 fn write(state_root: &Path, bindings: Vec<DeviceBinding>) -> Result<(), Outcome> {
     let path = device_bindings_path(state_root);
     let write_failed = |error: &std::io::Error, op: IoOp, at: &Path| {
@@ -2186,8 +2260,9 @@ mod tests {
         }
     }
 
-    // T1: one row per listed device with its handle, transport, state, model and bound alias,
-    // a loopback endpoint for the emulator, and no serial anywhere in the answer.
+    // T1: one row per listed device with its handle, transport, state, model and bound aliases
+    // (Workflow #479 G1: a list), a loopback endpoint for the emulator, and no serial anywhere in
+    // the answer.
     #[test]
     fn rd1c_t1_list_answers_each_device_by_handle_and_never_its_serial() {
         let (install, state) = roots();
@@ -2202,7 +2277,7 @@ mod tests {
         assert_eq!(
             answer,
             json!({"devices": [
-                {"handle": "usb:7", "transport": "usb", "state": "device", "model": "Neutral_Phone", "bound_alias": PHONE},
+                {"handle": "usb:7", "transport": "usb", "state": "device", "model": "Neutral_Phone", "bound_aliases": [PHONE]},
                 {"handle": "tcp:3", "transport": "tcp", "state": "device", "model": "Neutral_Emulator", "endpoint": "127.0.0.1:5555"},
                 {"handle": "usb:8", "transport": "usb", "state": "unauthorized"},
             ]})

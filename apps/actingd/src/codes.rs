@@ -279,10 +279,9 @@ actingcommand_contract::outcome_vocabulary! {
         /// An entry's `device_group` is not a name of 1 to 64 bytes under the alias rules; the
         /// first of the group checks.
         NameInvalid => "name_invalid",
-        /// The members of a group of several name the device by different keys or values.
+        /// The members of a group of several name the device by different keys or values
+        /// (Workflow #479 G1: handsets bound to different devices, or some bound and some not).
         DeviceMismatch => "device_mismatch",
-        /// A member of a group of several is a handset.
-        HandsetMember => "handset_member",
         /// A member of a group of several is a fixture entry.
         FixtureMember => "fixture_member",
         /// Two members of a group of several have one `application_id`.
@@ -292,7 +291,8 @@ actingcommand_contract::outcome_vocabulary! {
         /// A member of a group of several turns on a device-level action the first slice
         /// refuses there.
         DeviceActionUnsupported => "device_action_unsupported",
-        /// Two entries outside one group name the same device.
+        /// Two entries outside one group name the same device (Workflow #479 G1: two handsets
+        /// bound to one device too).
         UndeclaredSharedDevice => "undeclared_shared_device",
         /// A group of several, refused until the slice "order within one device".
         SeveralMembersUnsupported => "several_members_unsupported",

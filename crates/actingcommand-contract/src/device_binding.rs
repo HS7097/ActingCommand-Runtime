@@ -20,6 +20,11 @@
 //!   `device_key`, the fingerprint `acib` made of the phone's identifier under the installation's
 //!   own secret, never the identifier. A file with an iOS row is `actingcommand.device-bindings.v2`;
 //!   a file without one is written and read as before, version 1, byte for byte.
+//! - Workflow #479 G1 (`contracts/device-binding.md`, "The private binding file"): one device may
+//!   be bound to several aliases, the members of one device group. The file's reader no longer
+//!   refuses a device bound twice: whether its aliases make one group is known only to those who
+//!   read the configuration, actingd's assembly and the Lab's bind, which compare two rows'
+//!   devices by [`DeviceBinding::bound_device`]. The file's shape is unchanged.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -109,8 +114,11 @@ crate::outcome_vocabulary! {
         Malformed => "malformed",
         /// Two bindings name the same alias.
         DuplicateAlias => "duplicate_alias",
-        /// Two bindings name the same device: one device is bound to one instance only (two
-        /// Android rows of one serial, or, Workflow #479 F-2, two iOS rows of one device key).
+        /// Two bindings name the same device (two Android rows of one serial, or, Workflow #479
+        /// F-2, two iOS rows of one device key) where one device may not be bound twice.
+        /// Workflow #479 G1: the file's reader takes such a file; actingd's assembly refuses it
+        /// when an alias of the device is no handset of its configuration, and the Lab's bind
+        /// when the aliases would not all name one device group.
         DuplicateSerial => "duplicate_serial",
         /// A serial is not 1 to 64 bytes of printable ASCII without white space.
         SerialInvalid => "serial_invalid",
@@ -174,7 +182,8 @@ pub struct DeviceBinding {
     pub bound_via: DeviceBoundVia,
 }
 
-/// Workflow #479 F-2: what a row binds the alias to.
+/// Workflow #479 F-2: what a row binds the alias to. Workflow #479 G1: two rows bind one device
+/// when theirs are equal (a serial never equals a key).
 #[derive(Clone, PartialEq, Eq)]
 enum BoundDevice {
     /// An Android handset's adb serial.
@@ -318,10 +327,40 @@ impl DeviceBinding {
 
     /// Workflow #479 F-2: the device system of the row's handset.
     pub const fn system(&self) -> DeviceSystem {
-        match self.device {
-            BoundDevice::Serial(_) => DeviceSystem::Android,
-            BoundDevice::Key(_) => DeviceSystem::Ios,
+        self.device.system()
+    }
+
+    /// Workflow #479 G1: the device the row binds its alias to, as the rules that compare the
+    /// devices of two rows read it.
+    pub fn bound_device(&self) -> BoundDeviceKey {
+        BoundDeviceKey(self.device.clone())
+    }
+}
+
+impl BoundDevice {
+    /// The device system of a device bound this way.
+    const fn system(&self) -> DeviceSystem {
+        match self {
+            Self::Serial(_) => DeviceSystem::Android,
+            Self::Key(_) => DeviceSystem::Ios,
         }
+    }
+}
+
+/// Workflow #479 G1 (`contracts/device-binding.md`, "The private binding file"): the device a row
+/// binds its alias to, for the rules that compare the devices of rows: two rows bind one device
+/// when theirs are equal, one Android serial or one iOS device key (a serial never equals a key).
+/// It is compared, never shown: its `Debug` names the device system alone.
+#[derive(Clone, PartialEq, Eq)]
+pub struct BoundDeviceKey(BoundDevice);
+
+impl fmt::Debug for BoundDeviceKey {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_tuple("BoundDeviceKey")
+            .field(&self.0.system())
+            .field(&"<redacted>")
+            .finish()
     }
 }
 
@@ -350,7 +389,9 @@ pub struct DeviceBindingsFile {
     pub bindings: Vec<DeviceBinding>,
 }
 
-/// The checked bindings of one state root, in file order: aliases and serials unique.
+/// The checked bindings of one state root, in file order: aliases unique. Workflow #479 G1: a
+/// device may be bound to several aliases here; the readers that know the configuration hold that
+/// to its device groups.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DeviceBindings {
     bindings: Vec<DeviceBinding>,
@@ -391,11 +432,12 @@ pub fn read_device_bindings(state_root: &Path) -> Result<DeviceBindings, DeviceB
 
 /// The rules of the private binding file (§3.2): its schema and shape, every alias one an
 /// instance bound to a device can have, every serial 1 to 64 bytes of printable ASCII without
-/// white space, and no alias and no serial twice. Workflow #479 F-2: a file of
-/// [`DEVICE_BINDINGS_SCHEMA_V2`] may hold iOS rows, each device key of the fingerprint's form
-/// (`device_key_invalid`) and none twice (`duplicate_serial`: one device bound twice); a file of
+/// white space, and no alias twice. Workflow #479 F-2: a file of [`DEVICE_BINDINGS_SCHEMA_V2`] may
+/// hold iOS rows, each device key of the fingerprint's form (`device_key_invalid`); a file of
 /// [`DEVICE_BINDINGS_SCHEMA`] holds Android rows alone, as before (an iOS row in it is
-/// `malformed`).
+/// `malformed`). Workflow #479 G1: a device bound to several aliases is no rule of the file's
+/// own; actingd's assembly and the Lab's bind, which read the configuration, hold it to the
+/// configuration's device groups (`duplicate_serial` there).
 pub fn parse_device_bindings(bytes: &[u8]) -> Result<DeviceBindings, DeviceBindingProblem> {
     let file = serde_json::from_slice::<DeviceBindingsFile>(bytes)
         .map_err(|_| DeviceBindingProblem::Malformed)?;
@@ -432,11 +474,9 @@ pub fn device_bindings_schema(bindings: &[DeviceBinding]) -> &'static str {
 }
 
 /// Every alias one an instance bound to a device can have, every serial and device key of its
-/// form, and no alias and no device twice.
+/// form, and no alias twice (Workflow #479 G1: a device may be bound twice here).
 fn check_bindings(bindings: &[DeviceBinding]) -> Result<(), DeviceBindingProblem> {
     let mut aliases = BTreeSet::new();
-    let mut serials = BTreeSet::new();
-    let mut device_keys = BTreeSet::new();
     for binding in bindings {
         if crate::validate_instance_alias(&binding.alias).is_err()
             || binding.alias.len() > MAX_HANDSET_ALIAS_BYTES
@@ -454,13 +494,6 @@ fn check_bindings(bindings: &[DeviceBinding]) -> Result<(), DeviceBindingProblem
         }
         if !aliases.insert(binding.alias.as_str()) {
             return Err(DeviceBindingProblem::DuplicateAlias);
-        }
-        let first = match &binding.device {
-            BoundDevice::Serial(serial) => serials.insert(serial.as_str()),
-            BoundDevice::Key(device_key) => device_keys.insert(device_key.as_str()),
-        };
-        if !first {
-            return Err(DeviceBindingProblem::DuplicateSerial);
         }
     }
     Ok(())
