@@ -5454,6 +5454,21 @@
         },
         "check_from_outside_frame": {
           "description": "The rectangle of the step's own frame a template, colour or colour-digest check of the select is measured or cut at (its from) does not lie inside the frame (#482 S1, since 0.12.110)."
+        },
+        "stop_not_of_fold": {
+          "description": "The kind of the choice does not fit the step's fold: scan.stop seek on a fold of swipes, or end or wanted on a fold of page taps (#500 SEEK-REC, since 0.12.113)."
+        },
+        "wanted_value_with_seek": {
+          "description": "A paged choice (scan.stop seek) gives wanted.default or wanted.fixed: a rule gives the value of its variable, which has no default (#500 SEEK-REC, since 0.12.113)."
+        },
+        "on_empty_with_seek": {
+          "description": "A paged choice (scan.stop seek) gives an on_empty_key: it reads the one page that holds the value, so a run never ends normally where that page does not show it; it fails there with the kernel's selection_not_selected (#500 SEEK-REC, since 0.12.113)."
+        },
+        "end_with_seek": {
+          "description": "A paged choice (scan.stop seek) gives an end mark: its ends are its first and last pages' marks, cut at start (#500 SEEK-REC, since 0.12.113)."
+        },
+        "seek_pressed_missing": {
+          "description": "A paged choice (scan.stop seek) names no pressed name: its variable has no default to stand for the name the demonstration pressed (#500 SEEK-REC, since 0.12.113)."
         }
       }
     },
@@ -11336,7 +11351,7 @@
       },
       "tokens": {
         "fold_range_invalid": {
-          "description": "fold_scan names no fold: its first step is not below its press step; a step of the range is unknown, dropped, converted into a transition, or folded or holding a fold already; the press step's effect is no executed tap; or a step between them is no executed swipe."
+          "description": "fold_scan names no fold: its first step is not below its press step; a step of the range is unknown, dropped, converted into a transition, or folded or holding a fold already; the press step's effect is no executed tap; or a step between them is no executed swipe (#500 SEEK-REC, since 0.12.113: of a fold of page taps, no executed tap)."
         },
         "inserted_in_range": {
           "description": "#463 S2-8' fix round 1: a step of the range, the press step included, is an optional step a stopped recording inserted after the stop, no step recorded on the path."
@@ -11363,7 +11378,7 @@
           "description": "A swipe of the range runs clearly along neither axis (its move along one axis is not at least twice its move across it), or along another axis than the first swipe."
         },
         "move_after_back": {
-          "description": "A swipe in the first swipe's direction after one against it: the demonstration goes forward as often as needed, then back as often as needed, then presses."
+          "description": "A swipe in the first swipe's direction after one against it: the demonstration goes forward as often as needed, then back as often as needed, then presses. #500 SEEK-REC (since 0.12.113): of a fold of page taps, a tap on the forward control after one on the back control."
         },
         "not_folded": {
           "description": "unfold_scan names a step that holds no fold."
@@ -11379,6 +11394,12 @@
         },
         "end_not_recorded": {
           "description": "record stop meets a scrolling select that reads its list to its end and declares no end mark: the demonstration never reached the list's end (#463 S2-9a)."
+        },
+        "tap_outside_controls": {
+          "description": "A tap of a fold of page taps (fold_scan with pages) lies in neither page control's box, pages.forward or pages.back; details at, point, forward and back (#500 SEEK-REC, since 0.12.113)."
+        },
+        "back_before_forward": {
+          "description": "The first tap of a fold of page taps is on the back control: the demonstration starts on the list's first page, taps forward to its last page, then back to the wanted page (#500 SEEK-REC, since 0.12.113)."
         }
       }
     },

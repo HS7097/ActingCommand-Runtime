@@ -372,6 +372,9 @@ fn validate_select_shape(step: Option<u32>, select: &SelectSpec) -> LabResult<()
     // package fixes, one of the two.
     let wanted = &select.wanted;
     let looked_for = match (&wanted.default, &wanted.fixed) {
+        // #500 SEEK-REC: a rule gives the value of a paged choice's variable, which has no
+        // default (`scan::validate_scan_shape` refused a default or fixed names beside it).
+        (None, None) if super::scan::seeks_page(select) => Vec::new(),
         (Some(_), None) => wanted.looked_for(),
         (None, Some(fixed)) => {
             // The count a value of the variable form holds: 1 to `min(32, names)`.

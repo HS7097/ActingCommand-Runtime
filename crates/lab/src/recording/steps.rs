@@ -4989,6 +4989,14 @@ pub(crate) fn apply_step_action(
             "first names the first swipe fold_scan folds; no other step operation takes it",
         ));
     }
+    // #500 SEEK-REC: the page controls of a fold of taps are fold_scan's alone too.
+    if action.pages.is_some() && action.kind != StepActionKind::FoldScan {
+        return Err(invalid(
+            "validation_failed",
+            "pages names the page controls whose taps fold_scan folds; no other step operation \
+             takes it",
+        ));
+    }
     if let Some(index) = action.step.filter(|_| !folds)
         && let Some(press) = step_ref(recording, index).and_then(fold_of)
     {
@@ -5115,7 +5123,7 @@ pub(crate) fn apply_step_action(
                      before it",
                 ));
             };
-            fold_scan(recording, index, first)?;
+            fold_scan(recording, index, first, action.pages.as_ref())?;
             Ok(("scan_folded", index))
         }
         StepActionKind::UnfoldScan => {

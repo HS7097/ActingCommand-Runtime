@@ -150,6 +150,10 @@ mod gate_463_s29a;
 // #463 S2-9b: a scrolling choice straight to the wanted item, its end mark optional.
 #[cfg(test)]
 mod gate_463_s29b;
+// #500 SEEK-REC: a paged choice straight to the wanted page, over the taps on its two page
+// controls folded into it.
+#[cfg(test)]
+mod gate_500_seek_rec;
 // #463 KR-1: a recording's step may press the back key, declared after the fact and never sent
 // while recording.
 #[cfg(test)]
