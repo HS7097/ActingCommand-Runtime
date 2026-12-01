@@ -34,7 +34,7 @@ Written on 2026-12-01, for the current release **v0.12.110**.
 - **Lab and MCP.** One operation table of `actinglab` (169 operations) drives both the command line and the MCP server `actinglab-mcp` (169 tools on Windows, no tiers): recording task packs, checking and trial-running standard packs, placing standard packs, adding instances, deploying and rolling back. The first-generation `actingctl mcp-serve` (46 tools in tiers) keeps shipping with the Runtime until it is removed.
 - **Installing.** Three ways: the UI repository's setup wizard `acsetup` (from an install set), `actinglab new <new root> --build <release directory>` from the Tools, or laying the files out by hand as [INSTALL.md](distribution/windows/INSTALL.md) describes. A 0.12 installation starts from an empty state root.
 - **Real-device status.** On the project's own machine the Runtime of the 0.12 series schedules six MuMu instances, and routine batches run every day by catalog with four standard packs. The content coverage of the standard packs is still incomplete, and they are not published.
-- **Not built yet.** Rotating several applications on one device; frames wider than the base ratio (refused today), so connecting handsets at their native resolution is still in progress; the iOS device backend (`apps/acib` is in the source and is not part of a release).
+- **Not built yet.** Rotating several applications on one device; frames wider than the base ratio (refused today), so connecting handsets at their native resolution is still in progress; the iOS device backend (`apps/acib`; since 0.12.111 a release's Tools archive carries `acib.exe` with its third-party notices).
 
 ## Documents
 

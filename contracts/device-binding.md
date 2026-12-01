@@ -662,8 +662,9 @@ it presses nothing on it, and nothing else runs on it.
     configuration member. When the file is not there (or the Runtime runs from no install root),
     that handset's captures answer `acib_missing`; a start is not refused, and check-config says it
     as a note, `device_acib_missing` (`aliases`, `program`), never a refusal: a configuration that
-    names an iOS handset passes while the release does not carry the program. No `version` command
-    is asked. The release's archives and manifests do not carry `acib` in this slice.
+    names an iOS handset passes while the program is not there. No `version` command is asked.
+    Since 0.12.111 the Tools archive carries `acib.exe`, with its third-party notices
+    `acib-third-party-notices.md`, both in its manifest, so an installation has it at this place.
   - **Nothing persisted changes.** No ledger record carries a capture backend's value on the
     read-only path; the run's geometry record, which names a frame's backend, is not written for an
     iOS handset, whose run capture stays refused, and (fix round 1) its check refuses
