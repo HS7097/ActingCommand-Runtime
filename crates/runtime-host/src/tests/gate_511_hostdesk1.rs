@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// Workflow #511 HOSTDESK-1 (0.12.113; contracts/emulator-control.md, "Where the emulator host
+// runs"; `runtime-client` 18): `Status` carries `emulator_host`, one read of where the emulator
+// host program runs, made for the answer, only where the provider has an emulator host to read and
+// never on a connection bound to `ui`. Behind a provider without one (the fake's default, as every
+// provider but the registry with an emulator bound by discovery) every status is answered as before
+// this slice, on every channel; a provider with one is read once per answer on `lab` and `cli` and
+// never on `ui`, whose answer stays the one before this slice.
+
+use super::*;
+use actingcommand_contract::{
+    EmulatorHostPlacement, EmulatorHostStatus, RuntimeChannel, RuntimeControlPlaneStatus,
+};
+
+const ALIAS: &str = "node.a";
+
+/// Every member a status could carry before this slice.
+const MEMBERS_BEFORE: [&str; 5] = [
+    "owner_epoch",
+    "instances",
+    "source",
+    "scheduling_pause",
+    "agent_wake",
+];
+
+// A connection bound to `channel` by its `BindChannel`.
+fn bound(host: &RuntimeHost, channel: RuntimeChannel) -> TestClient {
+    let mut client = TestClient::connect(host);
+    let bind = client.request(RuntimeOperation::BindChannel {
+        channel,
+        via: None,
+        initiator: None,
+    });
+    let bound = client.send(&bind);
+    assert_eq!(bound.state(), RuntimeReceiptState::Completed, "{channel:?}");
+    client
+}
+
+// One `Status` on `client`'s connection, its envelope `(actor, source)`.
+fn status_of(
+    client: &mut TestClient,
+    actor: EventActor,
+    source: EventSource,
+) -> RuntimeControlPlaneStatus {
+    let request = RuntimeRequest::new(
+        client.ids.mint_request_id().expect("request id"),
+        client.ids.mint_correlation_id().expect("correlation id"),
+        None,
+        actor,
+        source,
+        1,
+        RuntimeOperation::Status,
+    )
+    .expect("runtime request");
+    let receipt = client.send(&request);
+    assert_eq!(
+        receipt.state(),
+        RuntimeReceiptState::Completed,
+        "{receipt:?}"
+    );
+    let Some(RuntimeResult::Status { status }) = receipt.result() else {
+        panic!("a status: {receipt:?}");
+    };
+    status.clone()
+}
+
+// The status as a status before this slice: no member but the ones it could carry then, and no
+// `emulator_host`.
+fn assert_as_before(status: &RuntimeControlPlaneStatus, channel: RuntimeChannel) {
+    assert_eq!(status.emulator_host(), None, "{channel:?}");
+    let encoded = serde_json::to_value(status).expect("a status encodes");
+    let members = encoded.as_object().expect("a status is an object");
+    assert!(
+        members
+            .keys()
+            .all(|member| MEMBERS_BEFORE.contains(&member.as_str())),
+        "{channel:?}: {encoded}"
+    );
+}
+
+#[test]
+fn hostdesk1_a_backend_without_an_emulator_host_answers_status_as_before_on_every_channel() {
+    let root = TempDir::new().expect("tempdir");
+    let host = host_with_state(&root, ALIAS, Arc::new(FakeState::default()));
+    for (channel, actor, source) in [
+        (RuntimeChannel::Lab, EventActor::Lab, EventSource::Lab),
+        (RuntimeChannel::Cli, EventActor::Cli, EventSource::Cli),
+        (RuntimeChannel::Mcp, EventActor::Cli, EventSource::Cli),
+        (RuntimeChannel::Ui, EventActor::Cli, EventSource::Cli),
+    ] {
+        let mut client = bound(&host, channel);
+        let status = status_of(&mut client, actor, source);
+        assert_as_before(&status, channel);
+        assert_eq!(status.instances().len(), 1, "{channel:?}");
+    }
+    host.close().expect("close host");
+}
+
+#[test]
+fn hostdesk1_a_lab_connection_reads_where_the_host_runs_and_a_ui_one_gets_status_as_before() {
+    let root = TempDir::new().expect("tempdir");
+    let placement = EmulatorHostPlacement::OnDesktop {
+        desktop: "background".to_owned(),
+    };
+    let reads = Arc::new(AtomicUsize::new(0));
+    let host = RuntimeHost::start(
+        config(&root),
+        Arc::new(
+            FakeProvider::one(ALIAS, instance_id(), Arc::new(FakeState::default()))
+                .with_emulator_host(placement.clone(), Arc::clone(&reads)),
+        ),
+    )
+    .expect("runtime host");
+
+    let mut ui = bound(&host, RuntimeChannel::Ui);
+    let status = status_of(&mut ui, EventActor::Cli, EventSource::Cli);
+    assert_as_before(&status, RuntimeChannel::Ui);
+    assert_eq!(
+        reads.load(Ordering::Acquire),
+        0,
+        "a ui answer reads nothing"
+    );
+
+    let mut lab = bound(&host, RuntimeChannel::Lab);
+    let status = status_of(&mut lab, EventActor::Lab, EventSource::Lab);
+    let Some(EmulatorHostStatus {
+        observed_at_unix_ms,
+        placement: read,
+    }) = status.emulator_host().cloned()
+    else {
+        panic!("the lab answer carries emulator_host: {status:?}");
+    };
+    assert_eq!(read, placement);
+    assert!(observed_at_unix_ms > 0, "{observed_at_unix_ms}");
+    assert_eq!(reads.load(Ordering::Acquire), 1, "one read for the answer");
+    let encoded = serde_json::to_value(&status).expect("a status encodes");
+    assert_eq!(
+        encoded["emulator_host"]["placement"],
+        serde_json::json!({"kind": "on_desktop", "desktop": "background"}),
+        "{encoded}"
+    );
+
+    let mut cli = bound(&host, RuntimeChannel::Cli);
+    let status = status_of(&mut cli, EventActor::Cli, EventSource::Cli);
+    assert_eq!(
+        status.emulator_host().map(|read| &read.placement),
+        Some(&placement)
+    );
+    assert_eq!(reads.load(Ordering::Acquire), 2, "one read per answer");
+
+    let status = status_of(&mut ui, EventActor::Cli, EventSource::Cli);
+    assert_as_before(&status, RuntimeChannel::Ui);
+    assert_eq!(
+        reads.load(Ordering::Acquire),
+        2,
+        "a ui answer reads nothing"
+    );
+    drop((ui, lab, cli));
+    host.close().expect("close host");
+}

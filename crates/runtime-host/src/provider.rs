@@ -2049,6 +2049,21 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
     fn vision_provider(&self) -> Option<Arc<dyn RecognitionVisionProvider>> {
         self.vision_provider.as_ref().map(Arc::clone)
     }
+
+    /// Workflow #511 HOSTDESK-1: where MuMu's host program runs, read only when the registry
+    /// holds an instance bound by MuMu discovery (the instances its emulator control drives);
+    /// a registry of handsets and fixtures alone has no emulator host and answers `None`.
+    fn read_emulator_host(&self) -> Option<actingcommand_contract::EmulatorHostPlacement> {
+        let emulator_bound = self.entries.values().any(|entry| match entry {
+            RegistryEntry::Real(entry) => entry.endpoint().state.discovered_binding().is_some(),
+            #[cfg(feature = "fixture-backends")]
+            RegistryEntry::Fixture(_) => false,
+        });
+        if !emulator_bound {
+            return None;
+        }
+        actingcommand_device::read_mumu_host_placement()
+    }
 }
 
 /// Completes the diagnostic of every input operation failure a real backend reports without

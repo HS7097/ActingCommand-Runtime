@@ -299,7 +299,10 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   gets; every part and every request of 15 is answered byte for byte as before, so [12, 16].
 ///   Workflow #482 T (0.12.110) raises `max` to 17: the request member
 ///   `ContainedTaskRequest.prerequisite_paths`, which only a direct run given paths sends; a
-///   request without it is byte for byte that of 16, so [12, 17].
+///   request without it is byte for byte that of 16, so [12, 17]. Workflow #511 HOSTDESK-1
+///   (0.12.113) raises `max` to 18: the status member `emulator_host`, which a reader of 17 or
+///   lower refuses, so the Runtime answers it on no connection bound to `ui` (the console gets
+///   every answer as before) and `min` stays: [12, 18].
 /// - `runtime-outcomes` [1, 1]: the new interface of model-378 §10.
 const V0120: &[(&str, [u64; 2])] = &[
     ("actingd-config", [5, 37]),
@@ -307,7 +310,7 @@ const V0120: &[(&str, [u64; 2])] = &[
     ("install-selection", [1, 1]),
     ("ledger", [3, 11]),
     ("package", [3, 40]),
-    ("runtime-client", [12, 17]),
+    ("runtime-client", [12, 18]),
     ("runtime-outcomes", [1, 1]),
 ];
 

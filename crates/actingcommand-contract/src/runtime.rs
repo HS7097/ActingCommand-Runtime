@@ -82,6 +82,10 @@ pub use schedule_history::*;
 // two requests that read and set one application's goals by name.
 mod goals;
 pub use goals::*;
+// Workflow #511 HOSTDESK-1 (since 0.12.113; `runtime-client` 18): where the emulator host program
+// runs, the status member `emulator_host`.
+mod emulator_host;
+pub use emulator_host::*;
 
 // Interface anchor `runtime-client` (contracts/component-interfaces.md): raise its revision in
 // distribution/windows/component-interfaces.json when older peers can no longer use these two.
@@ -119,6 +123,10 @@ pub use goals::*;
 // before, declared [12, 16]. Revision 17 (Workflow #482 T, since 0.12.110): the request member
 // `ContainedTaskRequest.prerequisite_paths` (`ContainedTaskPrerequisitePath`), which only a direct
 // run given paths sends; a request without it is byte for byte that of 16, declared [12, 17].
+// Revision 18 (Workflow #511 HOSTDESK-1, since 0.12.113): the status member `emulator_host`
+// (`emulator_host.rs`), which a reader of 17 or lower refuses; the Runtime answers it on no
+// connection bound to `ui` (nor one that came `via` the UI), so the console gets every answer as
+// before, and `min` stays 12: declared [12, 18].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";
@@ -2070,6 +2078,11 @@ pub struct RuntimeControlPlaneStatus {
     /// Runtime's messages, from memory; absent with no `agent_wake` section.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     agent_wake: Option<AgentWakeStatus>,
+    /// Workflow #511 HOSTDESK-1 (since 0.12.113, `runtime-client` 18): where the emulator host
+    /// program runs, one bounded read made for this answer; absent where the provider has no
+    /// emulator host to read and on a connection bound to `ui` (or `via` the UI).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    emulator_host: Option<EmulatorHostStatus>,
     /// Workflow #429 R-7a (§2.6 O-7 2): `with_derived_control` was called, so a later change of a
     /// member derives `control` again. Not on the wire and not part of equality: a status read
     /// back equals the one written.
@@ -2085,6 +2098,7 @@ impl PartialEq for RuntimeControlPlaneStatus {
             && self.source == other.source
             && self.scheduling_pause == other.scheduling_pause
             && self.agent_wake == other.agent_wake
+            && self.emulator_host == other.emulator_host
     }
 }
 
@@ -2113,6 +2127,7 @@ impl RuntimeControlPlaneStatus {
             source: None,
             scheduling_pause: None,
             agent_wake: None,
+            emulator_host: None,
             control_derived: false,
         };
         status.validate()?;
@@ -2128,6 +2143,17 @@ impl RuntimeControlPlaneStatus {
 
     pub const fn agent_wake(&self) -> Option<&AgentWakeStatus> {
         self.agent_wake.as_ref()
+    }
+
+    /// Workflow #511 HOSTDESK-1: where the emulator host program runs, as one read found it.
+    #[must_use]
+    pub fn with_emulator_host(mut self, emulator_host: Option<EmulatorHostStatus>) -> Self {
+        self.emulator_host = emulator_host;
+        self
+    }
+
+    pub const fn emulator_host(&self) -> Option<&EmulatorHostStatus> {
+        self.emulator_host.as_ref()
     }
 
     /// Workflow #429 R-7a (§2.6 O-7 2): a status whose `control` was derived derives it again,
