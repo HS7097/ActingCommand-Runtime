@@ -269,18 +269,7 @@ pub async fn front(
         seen,
     } = looked(target, bundle, context).await?;
     let (told, app_state, _held) = match seen {
-        Seen::NotInstalled => {
-            let judged = Judged::not_in_front(Mismatch::NotInstalled);
-            return Ok(answer(
-                device.device_id,
-                bundle,
-                expect,
-                running,
-                None,
-                None,
-                judged,
-            ));
-        }
+        Seen::NotInstalled => (Told::NotInstalled, None, None),
         Seen::Unread(problem) => (Told::Unread(problem), None, None),
         Seen::Listed(listed) if !listed.runs => (Told::NotRunning, None, Some(listed)),
         Seen::Listed(mut listed) => {
@@ -293,6 +282,19 @@ pub async fn front(
             (Told::Runs(stated), Some(app_state), Some(listed))
         }
     };
+    if told == Told::NotInstalled {
+        // Decided at the lookup: no tunnel was built and no orientation is read.
+        let judged = Judged::not_in_front(Mismatch::NotInstalled);
+        return Ok(answer(
+            device.device_id,
+            bundle,
+            expect,
+            running,
+            None,
+            None,
+            judged,
+        ));
+    }
     context.enter(Stage::InterfaceOrientation);
     let reading = bridge::read_orientation(&device, &record, Reader::Springboard);
     let deadline_passed = || Err(Failure::own(Problem::DeadlinePassed));
