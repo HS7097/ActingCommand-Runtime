@@ -3034,6 +3034,9 @@ actingcommand_contract::outcome_locations! {
         // Workflow #463 S3-8: the check of a direct run's given variable values in its
         // preparation.
         CheckRunVariables => "check_run_variables",
+        // #479 PERSON fix round 1: the instances that wait for a person, as the host keeps them
+        // beside their fact for its gates.
+        ReadPersonWaits => "read_person_waits",
     }
 }
 
@@ -3829,13 +3832,20 @@ actingcommand_contract::outcome_codes! {
         RunEnded => "contained_task_person_required": warning / planned_stop,
         /// Info. The candidate's instance waits for a person (`health.application.person_required`
         /// names a page): every task of the instance is deferred, with no wake of its own, until a
-        /// person's resume of the instance lets it go. Keys `instance_id` (the instance alias),
-        /// `fact_key`, `page_id` (the page met) and `observed_at_unix_ms` (since when).
+        /// person's resume of the instance with `person_dealt_with` (fix round 1) lets it go. Keys
+        /// `instance_id` (the instance alias), `fact_key`, `page_id` (the page met) and
+        /// `observed_at_unix_ms` (since when).
         Pending => "person_required_pending": info / none,
         /// Error. A client published `health.application.person_required`, which only the Runtime
         /// writes; the publication is refused before the fact write gate and nothing is appended.
         /// Keys `fact_key`.
         KeyReserved => "person_required_key_reserved": error / none,
+        /// Error (#479 PERSON fix round 1). A resume that says a person dealt with the page
+        /// (`ResumeScheduling.person_dealt_with`) names no instance that waits for a person: the
+        /// instance it names has no page in its `health.application.person_required`, or it names
+        /// none (the global scope). Denied before anything is lifted. Keys `instance_id` (the
+        /// alias named, absent for the global scope).
+        NotWaiting => "person_required_not_waiting": error / none,
     }
 }
 // ---- #479 PERSON: end ----

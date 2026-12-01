@@ -5453,6 +5453,53 @@ fn ladder_hold_t3_a_pause_lets_the_kept_recovery_go() {
     replay.close();
 }
 
+/// #479 PERSON fix round 1 (ruling 3; `contracts/emulator-control.md`, "A page for a person"), as
+/// T3 with a person's wait in the pause's place: the instance keeps the run's suppressed recovery;
+/// a later run met a page only a person can deal with, so the instance waits for a person. The
+/// sweep's tick lets the kept recovery go, recorded once, as a pause does; at the window's end
+/// nothing is admitted, no ladder climbs and no application is restarted.
+#[test]
+fn ladder_hold_t3_person_a_wait_for_a_person_lets_the_kept_recovery_go() {
+    let (replay, shown) = ladder_hold_replay(&quick_startup());
+    replay.manual_clock().advance(1);
+    let until_unix_ms = replay.now_unix_ms() + COOLDOWN_LEFT_MS;
+    open_window(&replay, until_unix_ms);
+    fail_past_entry(&replay, &shown, &replay.context);
+    assert_eq!(kept(&replay), Some(until_unix_ms));
+    let applications = replay.state.application_count.load(Ordering::Acquire);
+
+    replay
+        .host
+        .record_person_required_for_test(
+            POLICY_INSTANCE_ALIAS,
+            "notice",
+            "person_required:test:notice",
+        )
+        .expect("the instance waits for a person");
+    replay.tick();
+    assert_eq!(kept(&replay), None, "the sweep's tick lets it go");
+    assert_eq!(
+        suppressions(&replay.host),
+        vec![
+            (RecoveryLadderSuppression::Cooldown, until_unix_ms),
+            (RecoveryLadderSuppression::Cooldown, until_unix_ms),
+        ],
+        "the cool-down's suppression, and the drop's record"
+    );
+    replay.tick_at(until_unix_ms);
+    assert!(
+        started_plans(&replay.host).is_empty(),
+        "nothing is admitted"
+    );
+    assert_eq!(suppressions(&replay.host).len(), 2, "nothing is tried");
+    assert_eq!(
+        replay.state.application_count.load(Ordering::Acquire),
+        applications,
+        "no application is restarted"
+    );
+    replay.close();
+}
+
 /// T4 (manual clock): the first run's suppressed recovery is kept until the task's next occurrence;
 /// a later ladder's window (opened as one that got the key opens it) then holds the instance ten
 /// minutes past it. Fix round 1: at the occurrence the pair still waits, read again from the

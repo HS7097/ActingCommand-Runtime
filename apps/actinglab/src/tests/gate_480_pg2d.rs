@@ -195,7 +195,8 @@ fn pg2d_the_resume_row_answers_the_receipts_cause() {
 }
 
 // The row's parameters are those it had: `instance` (positional, an instance, not required) and
-// `expect` (an option, JSON, not required but in MCP), nothing more.
+// `expect` (an option, JSON, not required but in MCP), and since #479 PERSON fix round 1
+// `dealt_with` (a switch, not required), nothing more.
 #[test]
 fn pg2d_the_resume_row_keeps_its_parameters() {
     let table = cli_module::table().expect("the operation table");
@@ -235,6 +236,17 @@ fn pg2d_the_resume_row_keeps_its_parameters() {
                 false,
                 None,
                 Some(vec!["mcp".to_owned()])
+            ),
+            // #479 PERSON fix round 1 (`runtime-client` 19): a person's word that the page the
+            // instance waits on is dealt with.
+            (
+                "dealt_with",
+                ParamForm::Switch,
+                ParamType::Boolean,
+                false,
+                false,
+                None,
+                None
             ),
         ]
     );

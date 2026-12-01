@@ -2478,6 +2478,7 @@ impl RuntimeHost {
             resource_fences: Mutex::new(BTreeMap::new()),
             unavailable_instances: Mutex::new(BTreeMap::new()),
             entry_blocks: Mutex::new(entry_blocks::EntryBlocks::default()),
+            person_waits: Mutex::new(BTreeMap::new()),
             failure_pairs: Mutex::new(crate::failure_pacing::FailurePairs::default()),
             session_deaths: Mutex::new(BTreeSet::new()),
             device_links: Mutex::new(device_link::DeviceLinks::default()),
@@ -2980,6 +2981,9 @@ impl RuntimeHost {
             // UPD-1 (design §3.3): `health.application.update_required` false for each configured
             // instance without a record.
             shared.seed_application_update_facts()?;
+            // #479 PERSON fix round 1: the instances that wait for a person, as the store holds
+            // their fact, before any gate reads them (nothing is seeded: a restart keeps the wait).
+            shared.load_person_waits()?;
             // Workflow #387 D1b: the configuration facts, and the instruction values restored
             // before any instance is prepared.
             if let Some(config_manifest) = &config.config_manifest {
@@ -5546,6 +5550,38 @@ impl RuntimeHost {
         shared.entry_stretch_for_test(instance_id)
     }
 
+    /// #479 PERSON fix round 1: `instance_alias`'s stretch as a block's own recovery that met a
+    /// page for a person leaves it (one climb ended now, a person told, no climb again).
+    #[cfg(test)]
+    pub(crate) fn seed_person_stopped_stretch_for_test(
+        &self,
+        instance_alias: &str,
+    ) -> RuntimeHostResult<()> {
+        let shared =
+            self.shared_ref(crate::codes::test_spellings::TestLocation::EntryBlockForTest)?;
+        let instance_id = shared
+            .resolve_instance(instance_alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        shared.seed_person_stopped_stretch_for_test(instance_id)
+    }
+
+    /// #479 PERSON fix round 1: how a block of `instance_alias` set now would climb: `None` at
+    /// once, else held until the time named.
+    #[cfg(test)]
+    pub(crate) fn entry_climb_paced_for_test(
+        &self,
+        instance_alias: &str,
+    ) -> RuntimeHostResult<Option<u64>> {
+        let shared =
+            self.shared_ref(crate::codes::test_spellings::TestLocation::EntryBlockForTest)?;
+        let instance_id = shared
+            .resolve_instance(instance_alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        shared.entry_climb_paced_for_test(instance_id)
+    }
+
     /// Workflow #490 ENTRY-A fix round 2 (ruling 7): while `refuse`, the queue refuses every
     /// ladder claim as a full queue does; returns the refusals so far.
     #[cfg(test)]
@@ -7846,6 +7882,12 @@ struct HostShared {
     // a recovery the ladder's cool-down held back for them and the marks a run's settlement
     // compares (memory only; a restart starts with no block). A leaf lock.
     entry_blocks: Mutex<entry_blocks::EntryBlocks>,
+    // #479 PERSON fix round 1: the instances whose `health.application.person_required` names a
+    // page, with since when, kept beside the fact by its only writer (`record_person_required`,
+    // under the fact write gate) and loaded from the store at the start, so the gates that hold a
+    // waiting instance (the routine gate, the ladder's, the automatic start's) read it without the
+    // fact write gate. A leaf lock: nothing else is taken while it is held.
+    person_waits: Mutex<BTreeMap<InstanceId, u64>>,
     // #503 PACE: the pairs (instance, catalog task) whose scheduled runs keep failing, with the
     // scheduled runs that succeeded on each instance (memory only; a restart starts with none). A
     // leaf lock.

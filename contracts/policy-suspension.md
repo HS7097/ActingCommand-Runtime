@@ -1629,7 +1629,10 @@ met the dialog stays an ordinary failure, as above. `contained_task_person_requi
 a changed default as UPD-1's) is so too: a scheduled run that met a page only a person can deal
 with ends by a condition and owes its rerun, which the person's wait
 ([scheduling-blackout.md](scheduling-blackout.md), "Order of the deferrals") keeps until a person's
-resume of the instance ends it; the owed rerun then goes first.
+resume of the instance with the word that the page is dealt with (`person_dealt_with`) ends it; the
+owed rerun then goes first. That resume also ends the instance's stretch of entry blocks ("A
+failure at the entry"), so a later failure at its entry climbs and tells a person as in a new
+stretch.
 
 **Decided once.** The live settlement decides it from the failure code, the configuration and
 the number of consecutive condition terminations of the pair in this occurrence, and writes the

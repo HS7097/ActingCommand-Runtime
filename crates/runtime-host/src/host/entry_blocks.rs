@@ -490,6 +490,15 @@ impl EntryBlocks {
         }
     }
 
+    /// #479 PERSON fix round 1 (the coordinator's item 2): a person's word that the page
+    /// `instance_id` waited on is dealt with ends its stretch, whatever it holds (the climbs it
+    /// had, the person told, the page that stopped its climbs, the emulator's restart in it): its
+    /// next block starts a stretch of its own, which climbs (from where a block after a resume
+    /// climbs, `restart_due`) and tells a person again.
+    fn person_released(&mut self, instance_id: InstanceId) {
+        self.stretches.remove(&instance_id);
+    }
+
     /// Fix round 5 (ruling 3 (ii)): a scheduled run was let in on `instance_id` (the event that
     /// raises `entered`): every pair of the instance has its count in a row set back to none and
     /// its wait ended at once. What counts against it (`against`, by the `entered` its latest
@@ -1182,6 +1191,18 @@ impl HostShared {
             );
             self.record_dropped_entry_recoveries(dropped.into_values().map(Some))?;
         }
+        Ok(())
+    }
+
+    /// #479 PERSON fix round 1 (the coordinator's item 2): a person's resume that says the page
+    /// `instance_id` waited on is dealt with ended its wait (`release_person_required`): its
+    /// stretch of entry blocks ends with it ([`EntryBlocks::person_released`]). Its block, if one
+    /// stands, the resume itself ends (`end_entry_blocks_at_resume`).
+    pub(super) fn end_entry_stretch_at_person_release(
+        &self,
+        instance_id: InstanceId,
+    ) -> RuntimeHostResult<()> {
+        lock(&self.entry_blocks, HostLocation::InstanceEntryBlock)?.person_released(instance_id);
         Ok(())
     }
 
@@ -2116,6 +2137,36 @@ impl HostShared {
             .stretches
             .get(&instance_id)
             .map(|stretch| (stretch.since_unix_ms, stretch.told)))
+    }
+
+    /// #479 PERSON fix round 1, test only: `instance_id`'s stretch as a block's own recovery that
+    /// met a page for a person leaves it: one climb ended now, a person told, and no climb again
+    /// in the stretch.
+    #[cfg(test)]
+    pub(super) fn seed_person_stopped_stretch_for_test(
+        &self,
+        instance_id: InstanceId,
+    ) -> RuntimeHostResult<()> {
+        let now_unix_ms = self.runtime_clock_sample()?.unix_ms;
+        let mut stretch = Stretch::new(now_unix_ms);
+        stretch.told = true;
+        stretch.climbs = 1;
+        stretch.last_end_unix_ms = now_unix_ms;
+        stretch.update_dialog = true;
+        lock(&self.entry_blocks, HostLocation::InstanceEntryBlock)?
+            .stretches
+            .insert(instance_id, stretch);
+        Ok(())
+    }
+
+    /// #479 PERSON fix round 1, test only: how a block of `instance_id` set now would climb
+    /// ([`Self::entry_climb`]): `None` at once, else held until the time named.
+    #[cfg(test)]
+    pub(super) fn entry_climb_paced_for_test(
+        &self,
+        instance_id: InstanceId,
+    ) -> RuntimeHostResult<Option<u64>> {
+        Ok(self.entry_climb(instance_id)?.paced)
     }
 
     /// Fix round 3, test only: the climbs of `instance_id`'s stretch, if one runs, and when the

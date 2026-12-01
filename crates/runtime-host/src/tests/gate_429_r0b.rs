@@ -370,6 +370,7 @@ fn r0b_a_self_check_a_reconnect_and_an_emulator_control_show_while_they_hold_the
     let resume = client.request(RuntimeOperation::ResumeScheduling {
         scope,
         expected: None,
+        person_dealt_with: false,
     });
     let resumed = client.send(&resume);
     assert_eq!(

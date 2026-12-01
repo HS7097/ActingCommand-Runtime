@@ -585,9 +585,14 @@ impl HostShared {
                 .get(&alias)
                 .cloned()
                 .unwrap_or((None, false, None, None));
+            let view = self.idle_view(instance_id, emulator_on, hold.is_some(), run_uncounted)?;
+            // #479 PERSON fix round 1: a person's wait of the instance, or of another member of
+            // its device, leaves it alone as a pause does: no action and no rest closes or moves
+            // the screen a person is to deal with (relief alone may stop its emulator).
             let view = IdleView {
                 latest_admission,
-                ..self.idle_view(instance_id, emulator_on, hold.is_some(), run_uncounted)?
+                paused: view.paused || self.person_wait_holds(instance_id)?,
+                ..view
             };
             let plan = plans.map_or(latest_plan, |given| given.get(&alias).copied());
             // #484 IDLE-W2: the task the plan counts due, which a wake for it names.
@@ -1281,8 +1286,10 @@ impl HostShared {
         run_uncounted: bool,
     ) -> RuntimeHostResult<IdleView> {
         // Workflow #386 SR-4a3: a blackout that covers the instance holds its action as a pause
-        // does (complete silence); a wake's claims wait at the gate for its end.
-        let gate = self.routine_gate(instance_id)?;
+        // does (complete silence); a wake's claims wait at the gate for its end. #479 PERSON fix
+        // round 1: without a person's wait, which relief does not read (it may stop a waiting
+        // instance's emulator); the idle check reads it beside this view (`check_idle`).
+        let gate = self.routine_gate_as(instance_id, false)?;
         let paused = gate.routine_held() || gate.blackout();
         let (leased, queued) = {
             let scheduler = lock(&self.scheduler, IdleLocation::Check)?;
@@ -1507,7 +1514,9 @@ impl HostShared {
             }
         };
         let alias = pending.instance_alias.as_str();
-        let gate = self.routine_gate(pending.instance_id)?;
+        // #479 PERSON fix round 1: an action the idle check decided meets a person's wait as a
+        // pause; relief's stop does not read it, as its choice did not.
+        let gate = self.routine_gate_as(pending.instance_id, pending.relief.is_none())?;
         let paused = gate.routine_held() || gate.blackout();
         let queued =
             lock(&self.scheduler, IdleLocation::Action)?.queued_count(pending.instance_id) > 0;
@@ -1965,7 +1974,10 @@ impl HostShared {
             if self.resource_fenced(instance_id)? {
                 continue;
             }
-            let hold = self.automatic_start_hold(&alias, IdleLocation::Check)?;
+            // #479 PERSON fix round 1 (the coordinator's ruling 4): relief may stop a waiting
+            // instance's emulator (its life first); its wake is then held owed by the person's
+            // wait (`automatic_start_hold`) until a person's word ends it.
+            let hold = self.automatic_start_hold_as(&alias, IdleLocation::Check, false)?;
             let (plan, run_uncounted) = latest.get(&alias).copied().unwrap_or((None, false));
             let view = self.idle_view(instance_id, true, hold.is_some(), run_uncounted)?;
             if !planner.may_relieve(&alias, &config, view, plan, now_unix_ms) {

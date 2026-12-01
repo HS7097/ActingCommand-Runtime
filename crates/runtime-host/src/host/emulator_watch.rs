@@ -172,6 +172,10 @@ actingcommand_contract::outcome_vocabulary! {
         /// pause holds it, a restored one included, and the instance carries no pause of its
         /// own.
         GlobalPaused => "global_paused",
+        /// #479 PERSON fix round 1 (since 0.12.116): no pause holds it, and a person's wait does:
+        /// the instance's `health.application.person_required`, or another member's of its device,
+        /// names a page, until a person's word ends the wait.
+        PersonRequired => "person_required",
     }
 }
 

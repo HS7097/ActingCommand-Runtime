@@ -1895,3 +1895,19 @@ test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_de
 ruling = "Workflow #511 HOSTDESK-1 (Runtime 0.12.114; contracts/component-interfaces.md, the runtime-client row of revision 18: the status member emulator_host takes runtime-client 18, declared [12, 18])"
 reason = "Renamed: the name gave the range [12, 17] and the row of revision 17, while the test asserts the declaration [12, 18] and the rows of revision 12 (its floor 12) and 18 (the range), so the name said a range the build no longer declares."
 covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_12_to_18_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [12, 18], the row of revision 12 says min is 12 and the row of revision 18 declares [12, 18]."
+
+# apps.toml, the row of Workflow #429 R-0b (the build's runtime-client range; #479 PERSON fix round 1).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_12_to_18"
+ruling = "#479 PERSON fix round 1 (Runtime 0.12.116; contracts/component-interfaces.md, the runtime-client row of revision 19: the request member ResumeScheduling.person_dealt_with takes runtime-client 19, declared [12, 19])"
+reason = "Renamed: the name gave the range [12, 18] the build declared at Workflow #511 HOSTDESK-1, while the test asserts [12, 19] since #479 PERSON fix round 1 (runtime-client max 19), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_12_to_19, in the apps.toml row of Workflow #429 R-0b: the build's own declaration speaks runtime-client [12, 19]."
+
+# apps.toml, the row of #480 PG-2e (the build's runtime-client range and the rows that state it; #479 PERSON fix round 1).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_12_to_18_and_its_rows_say_so"
+ruling = "#479 PERSON fix round 1 (Runtime 0.12.116; contracts/component-interfaces.md, the runtime-client row of revision 19: the request member ResumeScheduling.person_dealt_with takes runtime-client 19, declared [12, 19])"
+reason = "Renamed: the name gave the range [12, 18] and the row of revision 18, while the test asserts the declaration [12, 19] and the rows of revision 12 (its floor 12) and 19 (the range), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_12_to_19_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [12, 19], the row of revision 12 says min is 12 and the row of revision 19 declares [12, 19]."

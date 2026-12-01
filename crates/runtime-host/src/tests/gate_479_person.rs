@@ -8,7 +8,13 @@
 //! waits for a person (`health.application.person_required` names the page, since when); its tasks
 //! and the other members of its device wait, other instances do not; a ladder rung that meets the
 //! page stops the ladder; a restart keeps the wait; and only a person's resume of the instance ends
-//! it.
+//! it. Fix round 1 (the coordinator's rulings): only a resume with the word `person_dealt_with`
+//! ends it (a tool's resume, the installer hold's release among them, ends none; the word for no
+//! waiting instance is refused), lifting a pause with it; the release ends the entry blocks'
+//! stretch so a later block climbs; a waiting instance's startup package waits for the person, and
+//! the idle plan never wakes it for a decision the wait holds; a person's real resume of a waiting
+//! member lets the other member go; a timeline reset of `health.` ends no wait. (The kept recovery
+//! the wait lets go is `gate_490_entry_a::ladder_hold_t3_person_...`.)
 //!
 //! The run fixtures are NAV-6's (`gate_373_nav6`): the synthetic `neutral` game, whose overlay
 //! page `notice` (a white first pixel) stands here for a screen only a person can deal with, and
@@ -16,20 +22,27 @@
 //! fixture's two instances, each on its own device or both on one. Manual Runtime clocks; nothing
 //! sleeps. Every expected value is the brief's or the contract's.
 
+use super::gate_369_s6c::{instance_scope, send};
 use super::gate_373_nav6::{
     B43_TASK, CLOSE_NOTICE, GameRoot, Overlay, RED, TO_AWAY, away_to_home,
     b43_failed_scheduled_run, b43_recorded_failure, clock_now, frame, handler_task, interrupt,
     ladder_started, overlay_then_away_then_home, pausing_policy_sources, run, script, start, text,
 };
 use super::*;
-use crate::codes::PersonRequiredCode;
+use crate::codes::{HostCode, PersonRequiredCode};
 use crate::failure_identity::failure_accumulates;
 use crate::person_required::PersonWait;
+use crate::schedule_explanation::ScheduleExplanationTable;
 use actingcommand_contract::outcome::{Category, CodeStr, LadderClass, Outcome};
-use actingcommand_contract::{InstanceStuckRecovery, RuntimeChannel, TaskInterruptThen};
-use actingcommand_policy::{
-    DeviceGroupWait, PolicyCode, PolicyEvaluation, SchedulingDecisionState, TaskDecision,
+use actingcommand_contract::{
+    InstanceStuckRecovery, OwnerEpoch, RuntimeChannel, SchedulingPauseExpectation,
+    SchedulingPauseReason, SchedulingPauseScope, StartupPackageDisposition, TaskInterruptThen,
 };
+use actingcommand_policy::{
+    DeviceGroupWait, EligibilityState, PolicyCode, PolicyEvaluation, SchedulingDecisionState,
+    TaskDecision,
+};
+use actingcommand_scheduler::ClaimKind;
 use serde_json::{Value, json};
 
 /// NAV-6's instance of the run fixtures.
@@ -39,6 +52,7 @@ const CLOSE_ALERT: &str = "neutral.test.close_alert";
 const PERSON_REQUIRED: &str = "contained_task_person_required";
 const PERSON_PENDING: &str = "person_required_pending";
 const PERSON_KEY: &str = "health.application.person_required";
+const PERSON_NOT_WAITING: &str = "person_required_not_waiting";
 const MINUTE_MS: u64 = 60_000;
 
 /// The shared interrupt page `page` as one only a person can deal with: `then: end_run`, `result:
@@ -212,8 +226,9 @@ fn person_a_run_meeting_the_page_ends_with_its_code_with_a_handler_or_without() 
 /// termination under the shipped `scheduling.rerun.condition_codes`: refunded, count 1, no streak.
 /// While the instance waits, the pair's owed rerun waits with `person_required_pending` (the
 /// instance, the key, the page and since when), no immediate rerun, nothing dispatched. A person's
-/// resume of the instance, which is not paused, ends the wait (the fact's empty text from the
-/// resume's own source), and the pair is dispatched again first, as the owed rerun.
+/// resume of the instance, which is not paused, with the word that the page is dealt with (fix
+/// round 1: `person_dealt_with`) ends the wait (the fact's empty text from the resume's own source),
+/// and the pair is dispatched again first, as the owed rerun.
 #[test]
 fn person_a_scheduled_run_waits_for_a_person_whose_resume_lets_its_rerun_go() {
     let state = Arc::new(FakeState::default());
@@ -347,13 +362,14 @@ fn person_a_scheduled_run_waits_for_a_person_whose_resume_lets_its_rerun_go() {
         "nothing is dispatched while the instance waits"
     );
 
-    // A person deals with the page and resumes the instance, which is not paused.
+    // A person deals with the page and resumes the instance, which is not paused, saying so.
     let mut client = TestClient::connect(&host);
     let resume = client.request(RuntimeOperation::ResumeScheduling {
         scope: actingcommand_contract::SchedulingPauseScope::Instance {
             instance_alias: POLICY_INSTANCE_ALIAS.to_owned(),
         },
         expected: None,
+        person_dealt_with: true,
     });
     let receipt = client.send(&resume);
     drop(client);
@@ -733,13 +749,18 @@ struct Pair {
 impl Pair {
     /// The host at the fixture's noon.
     fn start(one_device: bool) -> Self {
+        Self::start_with(one_device, &pair_sources())
+    }
+
+    /// The host at the fixture's noon, `sources` its active catalog.
+    fn start_with(one_device: bool, sources: &CatalogSources) -> Self {
         let root = TempDir::new().expect("tempdir");
         let ids = (instance_id(), instance_id());
         let facts = pair_facts();
         let resources = pending_policy_resources();
         let clock = Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0));
         let host = open_pair(&root, ids, one_device, &clock, &facts, &resources);
-        host.activate_policy_catalog(&pair_sources())
+        host.activate_policy_catalog(sources)
             .expect("activate the catalog");
         Self {
             root,
@@ -983,5 +1004,538 @@ fn person_the_other_member_of_the_device_waits_for_the_member_that_waits_for_a_p
             .expect("B's wait at admission"),
         None
     );
+    pair.close();
+}
+
+// ---- Fix round 1: only a person's word ends the wait.
+
+/// `ResumeScheduling` of `scope`, with `expected` and the word `person_dealt_with`.
+fn resume_operation(
+    scope: SchedulingPauseScope,
+    expected: Option<SchedulingPauseExpectation>,
+    person_dealt_with: bool,
+) -> RuntimeOperation {
+    RuntimeOperation::ResumeScheduling {
+        scope,
+        expected,
+        person_dealt_with,
+    }
+}
+
+/// A `stand` pause of `scope` with `reason`, as a person's `pause` or the installer's hold sends it.
+fn pause_operation(scope: SchedulingPauseScope, reason: &str) -> RuntimeOperation {
+    RuntimeOperation::PauseScheduling {
+        scope,
+        pause_reason: SchedulingPauseReason::new(reason).expect("pause reason"),
+        drain_timeout_ms: 5_000,
+        pause_mode: actingcommand_contract::SchedulingPauseMode::Stand,
+    }
+}
+
+/// The owner epoch the host's status names.
+fn owner_epoch(host: &RuntimeHost) -> OwnerEpoch {
+    let receipt = send(host, RuntimeOperation::Status, 4_780);
+    let Some(RuntimeResult::Status { status }) = receipt.result() else {
+        panic!("a status: {receipt:?}");
+    };
+    status.owner_epoch()
+}
+
+/// `receipt` completed.
+#[track_caller]
+fn assert_completed(receipt: &RuntimeReceipt, case: &str) {
+    assert_eq!(
+        receipt.state(),
+        RuntimeReceiptState::Completed,
+        "{case}: {receipt:?}"
+    );
+}
+
+/// `receipt` was denied with `code`.
+#[track_caller]
+fn assert_denied(receipt: &RuntimeReceipt, code: &str, case: &str) {
+    assert_eq!(
+        receipt.state(),
+        RuntimeReceiptState::Denied,
+        "{case}: {receipt:?}"
+    );
+    assert_eq!(
+        receipt.outcome().code().as_str(),
+        code,
+        "{case}: {receipt:?}"
+    );
+}
+
+/// The instance pauses the host holds, by alias.
+fn instance_pauses(
+    host: &RuntimeHost,
+) -> BTreeMap<String, actingcommand_contract::InstancePauseState> {
+    host.scheduling_pauses_for_test()
+        .expect("the held pauses")
+        .1
+}
+
+/// `alias` still waits for a person on `notice`.
+#[track_caller]
+fn assert_still_waits(host: &RuntimeHost, alias: &str, case: &str) {
+    let (wait, _) = host
+        .person_required_for_test(alias)
+        .expect("the instance fact");
+    assert_eq!(
+        wait.map(|wait| wait.page_id),
+        Some("notice".to_owned()),
+        "{case}"
+    );
+}
+
+/// The coordinator's ruling 1 of fix round 1 ("a tool's resume ends no wait"): A waits for a
+/// person. A resume of A without the word, A not paused, is refused `scheduling_not_paused` as in
+/// 0.12.114 and ends nothing. The installer's hold (a pause of A with its own reason) and its
+/// release (`release_own`: a resume naming the owner epoch and the revision the Runtime shows,
+/// without the word, as every tool's release sends it) lift the hold and end no wait. A global pause
+/// and its resume end none either. A's tasks still wait for the person, since the same first time.
+#[test]
+fn person_a_resume_without_the_word_ends_no_wait() {
+    let pair = Pair::start(false);
+    pair.a_waits("person_required:test:notice");
+    let refused = send(
+        &pair.host,
+        resume_operation(instance_scope(A), None, false),
+        4_781,
+    );
+    assert_denied(
+        &refused,
+        HostCode::SchedulingNotPaused.as_str(),
+        "A is not paused",
+    );
+    assert_still_waits(&pair.host, A, "after a resume without the word");
+
+    // The installer's hold of A and its release.
+    let held = send(
+        &pair.host,
+        pause_operation(instance_scope(A), "install.hold"),
+        4_782,
+    );
+    assert_completed(&held, "the hold");
+    let expected = SchedulingPauseExpectation {
+        owner_epoch: owner_epoch(&pair.host),
+        revision: instance_pauses(&pair.host)[A].revision,
+    };
+    let released = send(
+        &pair.host,
+        resume_operation(instance_scope(A), Some(expected), false),
+        4_783,
+    );
+    assert_completed(&released, "the hold's release");
+    assert!(
+        !instance_pauses(&pair.host).contains_key(A),
+        "the hold is lifted"
+    );
+    assert_still_waits(&pair.host, A, "after the hold's release");
+
+    // A global pause and its resume.
+    let paused = send(
+        &pair.host,
+        pause_operation(SchedulingPauseScope::Global, "operator.pause"),
+        4_784,
+    );
+    assert_completed(&paused, "the global pause");
+    let resumed = send(
+        &pair.host,
+        resume_operation(SchedulingPauseScope::Global, None, false),
+        4_785,
+    );
+    assert_completed(&resumed, "the global resume");
+    assert_still_waits(&pair.host, A, "after the global resume");
+
+    let evaluation = pair.evaluate(POLICY_NOW_UNIX_MS + MINUTE_MS);
+    assert_a_waits(
+        &evaluation,
+        POLICY_NOW_UNIX_MS,
+        "after every resume without the word",
+    );
+    pair.close();
+}
+
+/// Fix round 1, ruling 1: the word. Given for B, which waits for no person, or for no instance, it
+/// is refused `person_required_not_waiting` (`instance_id` the alias named) and lifts nothing. A
+/// waits and is paused: one resume of A with the word lifts the pause and ends the wait (the fact's
+/// empty text from the resume's own source); the word again is refused, A waiting no more. A waits
+/// again, not paused: the word with an expectation that names the owner epoch and a revision no
+/// status shows ends it all the same (an unpaused instance's expectation is held to its epoch). A's
+/// tasks then wait for no person.
+#[test]
+fn person_a_resume_with_the_word_ends_the_wait_and_a_pause_with_it() {
+    let pair = Pair::start(false);
+    let refused = send(
+        &pair.host,
+        resume_operation(instance_scope(B), None, true),
+        4_786,
+    );
+    assert_denied(&refused, PERSON_NOT_WAITING, "B waits for no person");
+    assert_eq!(
+        refused.outcome().value("instance_id"),
+        Some(&json!(B)),
+        "{refused:?}"
+    );
+    let refused = send(
+        &pair.host,
+        resume_operation(SchedulingPauseScope::Global, None, true),
+        4_787,
+    );
+    assert_denied(&refused, PERSON_NOT_WAITING, "no instance named");
+
+    pair.a_waits("person_required:test:notice");
+    let paused = send(
+        &pair.host,
+        pause_operation(instance_scope(A), "operator.pause"),
+        4_788,
+    );
+    assert_completed(&paused, "a person's pause of A");
+    let resumed = send(
+        &pair.host,
+        resume_operation(instance_scope(A), None, true),
+        4_789,
+    );
+    assert_completed(&resumed, "the resume with the word");
+    assert!(
+        !instance_pauses(&pair.host).contains_key(A),
+        "the pause is lifted"
+    );
+    let (wait, source) = pair
+        .host
+        .person_required_for_test(A)
+        .expect("the instance fact");
+    assert_eq!(wait, None, "the wait ends");
+    assert!(
+        source
+            .as_deref()
+            .is_some_and(|source| source.starts_with("person_required:resume:")),
+        "the resume's write: {source:?}"
+    );
+    let refused = send(
+        &pair.host,
+        resume_operation(instance_scope(A), None, true),
+        4_790,
+    );
+    assert_denied(&refused, PERSON_NOT_WAITING, "A waits no more");
+
+    pair.host
+        .record_person_required_for_test(A, "notice", "person_required:test:again")
+        .expect("A waits again");
+    let expected = SchedulingPauseExpectation {
+        owner_epoch: owner_epoch(&pair.host),
+        revision: 99,
+    };
+    let resumed = send(
+        &pair.host,
+        resume_operation(instance_scope(A), Some(expected), true),
+        4_791,
+    );
+    assert_completed(&resumed, "the word with the owner epoch");
+    let (wait, _) = pair
+        .host
+        .person_required_for_test(A)
+        .expect("the instance fact");
+    assert_eq!(wait, None, "the wait ends again");
+
+    let evaluation = pair.evaluate(POLICY_NOW_UNIX_MS + MINUTE_MS);
+    for task_id in [TASK_A1, TASK_A2] {
+        let decision = decision_of(&evaluation, task_id, A);
+        assert!(
+            !decision
+                .reasons
+                .iter()
+                .any(|reason| reason.outcome.code().as_str() == PERSON_PENDING),
+            "{task_id}: {:?}",
+            decision.reasons
+        );
+    }
+    pair.close();
+}
+
+/// Fix round 1, ruling 2: the person's word ends the entry blocks' stretch with the wait. A's
+/// stretch is as a block's own recovery that met the page leaves it (a climb ended, a person told,
+/// no climb again): a block set now would be held, never climbing. A person's resume with the word
+/// ends the stretch, and a block set after it climbs at once, in a stretch of its own.
+#[test]
+fn person_a_release_ends_the_entry_stretch_so_a_later_block_climbs() {
+    let pair = Pair::start(false);
+    pair.a_waits("person_required:test:notice");
+    pair.host
+        .seed_person_stopped_stretch_for_test(A)
+        .expect("the stretch the page stopped");
+    assert!(
+        pair.host
+            .entry_stretch_for_test(A)
+            .expect("the stretch")
+            .is_some_and(|(_, told)| told),
+        "a person was told in the stretch"
+    );
+    assert!(
+        pair.host
+            .entry_climb_paced_for_test(A)
+            .expect("the climb")
+            .is_some(),
+        "the page stopped the stretch's climbs"
+    );
+    let resumed = send(
+        &pair.host,
+        resume_operation(instance_scope(A), None, true),
+        4_792,
+    );
+    assert_completed(&resumed, "the resume with the word");
+    assert_eq!(
+        pair.host.entry_stretch_for_test(A).expect("the stretch"),
+        None,
+        "the stretch ends with the wait"
+    );
+    assert_eq!(
+        pair.host.entry_climb_paced_for_test(A).expect("the climb"),
+        None,
+        "a later block climbs at once"
+    );
+    pair.close();
+}
+
+/// Fix round 1, ruling 4 (routine claims): a waiting instance's startup package is scheduled (as an
+/// emulator start, an idle wake or a ladder hands one on): its claim waits at the routine gate,
+/// nothing is pressed and no application is started. Once a person's resume with the word ends the
+/// wait, the claim is granted and the package runs to its end.
+#[test]
+fn person_a_waiting_instance_s_startup_package_waits_for_the_person() {
+    let state = Arc::new(FakeState::default());
+    let temp = TempDir::new().expect("tempdir");
+    let (host_config, _) =
+        super::instance_workers::ladder_setup_with_package(temp.path(), &away_to_home());
+    // The package's `away` (a red first pixel), then `home` (blue) after its tap, once it runs.
+    script(&state, |_, inputs| {
+        if inputs == 0 {
+            frame(RED, None)
+        } else {
+            vec![(0, [0, 0, 255])]
+        }
+    });
+    state.physical_task_geometry.store(true, Ordering::Release);
+    let host = RuntimeHost::start(
+        host_config,
+        Arc::new(FakeProvider::one(
+            POLICY_INSTANCE_ALIAS,
+            instance_id(),
+            Arc::clone(&state),
+        )),
+    )
+    .expect("runtime host");
+    host.record_person_required_for_test(
+        POLICY_INSTANCE_ALIAS,
+        "notice",
+        "person_required:test:notice",
+    )
+    .expect("the instance waits for a person");
+    assert_eq!(
+        host.schedule_startup_package_for_test(POLICY_INSTANCE_ALIAS)
+            .expect("schedule the startup package"),
+        StartupPackageDisposition::Scheduled
+    );
+    assert_eq!(
+        host.instance_claims_for_test(POLICY_INSTANCE_ALIAS)
+            .expect("claims"),
+        (None, vec![ClaimKind::StartupPackage]),
+        "the startup claim waits for the person"
+    );
+    assert_eq!(
+        state.input_count.load(Ordering::Acquire),
+        0,
+        "nothing pressed"
+    );
+    assert_eq!(
+        state.application_count.load(Ordering::Acquire),
+        0,
+        "no application started"
+    );
+
+    let resumed = send(
+        &host,
+        resume_operation(instance_scope(POLICY_INSTANCE_ALIAS), None, true),
+        4_793,
+    );
+    assert_completed(&resumed, "the resume with the word");
+    super::instance_workers::wait_until("the startup run's end and its release", || {
+        let ended = super::instance_workers::all_events(&host)
+            .iter()
+            .any(|event| {
+                matches!(
+                    event.event_type(),
+                    EventType::TaskCompleted | EventType::TaskFailed
+                )
+            });
+        ended
+            && host
+                .instance_claims_for_test(POLICY_INSTANCE_ALIAS)
+                .expect("claims")
+                == (None, Vec::new())
+    });
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close runtime host");
+}
+
+/// The idle plan of `node-a` from an evaluation of `decisions` at `at`.
+fn idle_plan_of(decisions: Vec<TaskDecision>, at: u64) -> crate::idle_action::IdlePlan {
+    let mut table = ScheduleExplanationTable::default();
+    table.record(
+        &PolicyEvaluation {
+            decisions,
+            next_wake_unix_ms: None,
+            preload_hint: None,
+            dispatch_intents: Vec::new(),
+            reason_chains: Vec::new(),
+        },
+        "sha256:person",
+        at,
+        &|_: &str, _: &str| -> Option<(u64, String)> { None },
+    );
+    table.idle_plan("node-a").expect("an evaluated plan")
+}
+
+/// A decision of `node-a` for `task_id`, deferred by `reasons`, eligible, with no wake of its own.
+fn waiting_decision(task_id: &str, reasons: Vec<Outcome>) -> TaskDecision {
+    TaskDecision {
+        task_id: task_id.to_owned(),
+        instance_id: Some("node-a".to_owned()),
+        eligibility: EligibilityState::True,
+        state: SchedulingDecisionState::Deferred,
+        rank: None,
+        detection_suggestions: Vec::new(),
+        reasons: reasons
+            .into_iter()
+            .map(|outcome| actingcommand_policy::DecisionReason {
+                outcome,
+                detail: String::new(),
+            })
+            .collect(),
+        next_wake_unix_ms: None,
+    }
+}
+
+/// Fix round 1, ruling 4 (as UPD-1's B5): a task and the fact refresh the person's wait holds are
+/// neither due nor a wake, so the idle plan never wakes the instance for them (its startup package
+/// would press on the screen a person is to deal with); the same deferral without the wait is due.
+#[test]
+fn person_a_decision_the_wait_holds_never_wakes_the_idle_instance() {
+    let at = POLICY_NOW_UNIX_MS;
+    let pending = || {
+        Outcome::new(PersonRequiredCode::Pending)
+            .instance_id("node-a")
+            .fact_key(PERSON_KEY)
+            .page_id("notice")
+            .observed_at_unix_ms(at)
+    };
+    let refresh_pending = || {
+        Outcome::new(PolicyCode::FactRefreshPending)
+            .instance_id("node-a")
+            .fact_key("resource.primary")
+            .gate_code(PersonRequiredCode::Pending.code())
+    };
+    let plan = idle_plan_of(
+        vec![
+            waiting_decision("task.ordinary", vec![pending()]),
+            waiting_decision(
+                actingcommand_policy::FACT_REFRESH_TASK_ID,
+                vec![refresh_pending()],
+            ),
+        ],
+        at,
+    );
+    assert!(!plan.due_now, "{plan:?}");
+    assert_eq!(plan.next_wake_unix_ms, None, "{plan:?}");
+    assert_eq!(plan.reading_due_unix_ms, None, "{plan:?}");
+    assert!(
+        idle_plan_of(
+            vec![waiting_decision(
+                "task.ordinary",
+                vec![Outcome::new(HostCode::DispatchInstanceHeld)],
+            )],
+            at,
+        )
+        .due_now,
+        "a deferral with no wake and no wait is due"
+    );
+}
+
+/// Fix round 1, the device group with a person's real resume: A and B are one device group and A
+/// waits. B waits for A (`device_group_waiting` `person_required`); the word for B is refused, B
+/// waiting for no person itself. A person's resume of A with the word ends A's wait, B no longer
+/// waits for it at the admission nor in the cycle, and the device is given to a member again.
+#[test]
+fn person_a_resume_of_the_waiting_member_lets_the_other_member_go() {
+    let pair = Pair::start(true);
+    pair.a_waits("person_required:test:notice");
+    assert_eq!(
+        pair.host
+            .device_group_wait_for_test(B)
+            .expect("B's wait at admission"),
+        Some((DeviceGroupWait::PersonRequired, A.to_owned()))
+    );
+    let refused = send(
+        &pair.host,
+        resume_operation(instance_scope(B), None, true),
+        4_794,
+    );
+    assert_denied(
+        &refused,
+        PERSON_NOT_WAITING,
+        "B waits for A, not for a person",
+    );
+    let resumed = send(
+        &pair.host,
+        resume_operation(instance_scope(A), None, true),
+        4_795,
+    );
+    assert_completed(&resumed, "the resume of A with the word");
+    assert_eq!(
+        pair.host
+            .device_group_wait_for_test(B)
+            .expect("B's wait at admission"),
+        None
+    );
+    let evaluation = pair.evaluate(POLICY_NOW_UNIX_MS + MINUTE_MS);
+    for (task_id, instance) in [(TASK_A1, A), (TASK_A2, A), (TASK_B, B)] {
+        let decision = decision_of(&evaluation, task_id, instance);
+        assert!(
+            !decision.reasons.iter().any(|reason| {
+                reason.outcome.code().as_str() == PERSON_PENDING
+                    || reason.outcome.value("device_group_wait")
+                        == Some(&json!(DeviceGroupWait::PersonRequired.as_str()))
+            }),
+            "{task_id} on {instance} waits for no person: {:?}",
+            decision.reasons
+        );
+    }
+    pair.close();
+}
+
+/// Fix round 1, ruling 6: a timeline event that invalidates `health.` (the server reset of A's
+/// server at 12:01, after A's wait began at noon) ends no wait: the person's wait reads the fact as
+/// recorded, so at 12:02 A's tasks still wait for the person, since noon.
+#[test]
+fn person_a_timeline_reset_of_health_leaves_the_wait() {
+    let mut sources = pair_sources();
+    let mut timeline: Value =
+        serde_json::from_slice(&sources.timeline.bytes).expect("fixture timeline");
+    let mut reset = timeline["events"][0].clone();
+    reset["id"] = json!("fixture-person-reset");
+    reset["scope"] = json!({"kind": "server", "server_id": pair_facts().instances[0].server_id});
+    reset["schedule"]["minutes_of_day"] = json!([12 * 60 + 1]);
+    reset["invalidates_fact_prefixes"] = json!(["health."]);
+    timeline["events"]
+        .as_array_mut()
+        .expect("timeline events")
+        .push(reset);
+    sources.timeline.bytes = serde_json::to_vec_pretty(&timeline).expect("timeline bytes");
+    let pair = Pair::start_with(false, &sources);
+    pair.a_waits("person_required:test:notice");
+    let evaluation = pair.evaluate(POLICY_NOW_UNIX_MS + 2 * MINUTE_MS);
+    assert_a_waits(&evaluation, POLICY_NOW_UNIX_MS, "after the reset");
+    assert_still_waits(&pair.host, A, "after the reset");
     pair.close();
 }

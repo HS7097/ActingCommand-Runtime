@@ -983,6 +983,7 @@ fn scheduling_pauses_survive_a_restart_until_resumed() {
         let request = client.request(RuntimeOperation::ResumeScheduling {
             scope,
             expected: None,
+            person_dealt_with: false,
         });
         let receipt = client.send(&request);
         assert_eq!(

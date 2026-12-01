@@ -1562,14 +1562,15 @@ impl HostShared {
     }
 
     /// The two parts of a ladder's admission that can change while it holds (A6 the
-    /// scheduling pause, A5 business capacity), read into `facts`. Nothing is recorded.
+    /// scheduling pause, A5 business capacity), read into `facts`. Nothing is recorded. #479
+    /// PERSON fix round 1: A6 also holds while a person's wait holds the instance, its own or
+    /// another member's of its device ([`Self::ladder_paused`]).
     fn recovery_gate_open(
         &self,
         pending: &PendingRecoveryLadder,
         facts: &mut LadderFacts,
     ) -> RuntimeHostResult<()> {
-        facts.paused = lock(&self.scheduling_pause, HostLocation::GateRecoveryPause)?
-            .pauses(&pending.instance_alias);
+        facts.paused = self.ladder_paused(pending)?;
         if ladder_invariants(facts).is_some() {
             return Ok(());
         }
@@ -1579,6 +1580,17 @@ impl HostShared {
             Err(_) => false,
         };
         Ok(())
+    }
+
+    /// A6 of `pending`'s ladder: a scheduling pause holds its instance or, #479 PERSON fix round 1
+    /// (`contracts/emulator-control.md`, "A page for a person"), a person's wait holds it (its own
+    /// `health.application.person_required` names a page, or another member's of its device does):
+    /// a waiting instance is left to the person as a paused one is, so no ladder is admitted, none
+    /// climbs on, and nothing restarts the application or the emulator, whatever started it.
+    fn ladder_paused(&self, pending: &PendingRecoveryLadder) -> RuntimeHostResult<bool> {
+        let paused = lock(&self.scheduling_pause, HostLocation::GateRecoveryPause)?
+            .pauses(&pending.instance_alias);
+        Ok(paused || self.person_wait_holds(pending.instance_id)?)
     }
 
     /// A ladder's admission (A3 shutdown, A6 the scheduling pause, A5 business capacity, A7 a
@@ -1592,8 +1604,7 @@ impl HostShared {
     ) -> RuntimeHostResult<Option<(RecoveryLadderSuppression, u64)>> {
         let mut facts = LadderFacts {
             shutdown: self.fatal.is_shutdown_requested(),
-            paused: lock(&self.scheduling_pause, HostLocation::GateRecoveryPause)?
-                .pauses(&pending.instance_alias),
+            paused: self.ladder_paused(pending)?,
             ..LadderFacts::PASSING
         };
         if ladder_invariants(&facts).is_none() {

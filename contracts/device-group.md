@@ -399,9 +399,12 @@ values:
   - `person_required` (#479 PERSON, 0.12.116): the other member waits for a person (its
     `health.application.person_required` names a page, [scheduling-blackout.md](scheduling-blackout.md),
     "Order of the deferrals"); no run of this member is dispatched, so no switch takes that member's
-    application from the front, until a person's resume of that member ends its wait. Read from the
-    cycle's projected facts, and from the fact store at an admission; it comes after `fenced` and
-    before `held`.
+    application from the front, until a person's resume of that member with the word that the page
+    is dealt with (`person_dealt_with`) ends its wait. Read from the cycle's projected facts, and
+    from the fact store at an admission; it comes after `fenced` and before `held`. Fix round 1: the
+    whole device waits as under a pause of each member: no member's ladder is admitted or climbs, no
+    member's startup package or automatic emulator start runs, and the idle check acts on none of
+    them ([emulator-control.md](emulator-control.md), "A page for a person").
 - `task_id` (optional): the other member's task, with `selected`, and with `held` while a policy
   run of the other member holds the device.
 - `holder_kind` (optional): with `held`, the claim kind (`vocab:claim_kind`).

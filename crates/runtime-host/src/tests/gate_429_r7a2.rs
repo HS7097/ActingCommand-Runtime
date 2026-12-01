@@ -224,6 +224,7 @@ impl Gates {
         self.scheduling(RuntimeOperation::ResumeScheduling {
             scope,
             expected: None,
+            person_dealt_with: false,
         });
     }
 

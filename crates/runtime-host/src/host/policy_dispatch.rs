@@ -1268,6 +1268,25 @@ fn scheduling_pause_denied(
     )
 }
 
+/// #479 PERSON fix round 1 (`contracts/scheduling-pause.md`, "Resume"): the refusal of a resume
+/// that says a person dealt with the page (`person_dealt_with`) and names no instance that waits
+/// for a person: `person_required_not_waiting`, `instance_id` the alias it names (none for the
+/// global scope), denied before anything is lifted.
+fn person_not_waiting(scope: &SchedulingPauseScope) -> RequestFailure {
+    let error = RuntimeHostError::request(
+        crate::codes::PersonRequiredCode::NotWaiting,
+        ContractLocation::ResumeScheduling,
+        RuntimeErrorCode::InvalidRequest,
+    );
+    let error = match scope.instance_alias() {
+        Some(instance_alias) => {
+            error.with_outcome_values(|outcome| outcome.instance_id(instance_alias))
+        }
+        None => error,
+    };
+    RequestFailure::request(error, RuntimeReceiptState::Denied, None)
+}
+
 /// Workflow #338 R4: a conditional resume lifts only the pause the caller saw. Called with the
 /// pause table locked; `revision` is the scope's current revision (zero for an instance scope
 /// that was never paused).
@@ -1296,26 +1315,31 @@ fn check_scheduling_pause_expectation(
 
 /// The refusals of an instance resume, read on `table`, the pause table its caller has locked:
 /// the expectation (Workflow #338 R4) holds and the instance's pause is `Released`, or (Workflow
-/// #403) the instance is `fenced` and not paused (#479 PERSON: the flag is also set for an
-/// instance that waits for a person); otherwise `scheduling_not_paused`,
+/// #403) the instance is `fenced` and not paused; otherwise `scheduling_not_paused`,
 /// `scheduling_pause_draining` or `scheduling_pause_releasing`. #480 PG-2c: a person's pause
 /// (`stand`) is resumable in every stage; a tool's hold (`quiet_or_lift`) keeps those refusals.
+/// #479 PERSON fix round 1: `(fenced, person)`; `fenced` is also set for an instance that waits for
+/// a person given a person's word that its page is dealt with (`person`). Such an instance that
+/// holds no pause has no revision a status shows (the status answers an instance's pause only
+/// while one holds it), so its expectation is held to its owner epoch alone.
 fn check_resumable(
     table: &SchedulingPauseTable,
     instance_alias: &str,
     expected: Option<&SchedulingPauseExpectation>,
-    fenced: bool,
+    (fenced, person): (bool, bool),
     owner_epoch: OwnerEpoch,
 ) -> Result<(), RequestFailure> {
-    check_scheduling_pause_expectation(
-        expected,
-        owner_epoch,
-        table
+    let revision = match expected {
+        Some(expected) if person && !table.instances.contains_key(instance_alias) => {
+            expected.revision
+        }
+        _ => table
             .instance_revisions
             .get(instance_alias)
             .copied()
             .unwrap_or(0),
-    )?;
+    };
+    check_scheduling_pause_expectation(expected, owner_epoch, revision)?;
     let stand = table.mode_of(instance_alias) == SchedulingPauseMode::Stand;
     match table.instances.get(instance_alias).map(|state| state.stage) {
         None if fenced => Ok(()),
@@ -5483,8 +5507,21 @@ impl HostShared {
         request: &ValidatedRuntimeRequest<'_>,
         scope: &SchedulingPauseScope,
         expected: Option<&SchedulingPauseExpectation>,
+        person_dealt_with: bool,
         connection_id: ConnectionId,
     ) -> Result<OperationSuccess, RequestFailure> {
+        // #479 PERSON fix round 1 (`contracts/scheduling-pause.md`, "Resume"): a resume that says a
+        // person dealt with the page (`person_dealt_with`) names one instance that waits for a
+        // person, or it is refused before anything is lifted.
+        let person_waits = match scope.instance_alias() {
+            Some(instance_alias) if person_dealt_with => {
+                self.person_required_wait(instance_alias)?.is_some()
+            }
+            _ => false,
+        };
+        if person_dealt_with && !person_waits {
+            return Err(person_not_waiting(scope));
+        }
         let SchedulingPauseScope::Instance { instance_alias } = scope else {
             let revision = {
                 let _persist = lock(
@@ -5525,12 +5562,23 @@ impl HostShared {
         // Workflow #403: a fenced instance resumes even when it is not paused: the resume is a
         // person's re-proof of its close (the reconnect's preparation and self-check).
         let fenced = self.resource_fenced(instance_id)?;
-        // #479 PERSON: so does an instance that waits for a person: the resume is the person's
-        // word that the page is dealt with (its wait ends after the resume, `requests.rs`), with
-        // the reconnect's preparation and self-check as for a fenced instance.
-        let unpaused_resumable = fenced || self.person_required_wait(instance_alias)?.is_some();
+        // #479 PERSON fix round 1: so does an instance that waits for a person, given a person's
+        // word that the page is dealt with (`person_dealt_with`, checked above): the resume ends
+        // the wait once its pause, if one holds it, is lifted, and before the reconnect's
+        // preparation and self-check, which run as for a fenced instance. Without the word an
+        // instance's wait is no part of a resume.
+        let unpaused_resumable = fenced || person_waits;
+        // The person's word ends the wait: once the pause is lifted (or held again) and before
+        // anything runs on the instance. A refusal of the store fails the resume (Fail Loud).
+        let release_person = || -> Result<(), RequestFailure> {
+            if person_waits {
+                self.release_person_required(instance_alias, &original.request_id())
+            } else {
+                Ok(())
+            }
+        };
         let unquiet = self
-            .resumable_instance_pauses(instance_alias, expected, unpaused_resumable)?
+            .resumable_instance_pauses(instance_alias, expected, unpaused_resumable, person_waits)?
             .instance_state(instance_alias)
             .is_some_and(|state| state.stage != InstancePauseStage::Released);
         // #480 PG-2c: a person's pause still draining or handing its device back is lifted at once,
@@ -5545,6 +5593,7 @@ impl HostShared {
             if let Some(resumed) =
                 self.resume_unquiet_instance_pause(scope, instance_alias, instance_id, expected)?
             {
+                release_person()?;
                 return Ok(resumed);
             }
         }
@@ -5554,13 +5603,15 @@ impl HostShared {
         // reconnect is attempted (no claim, no preparation, no open), and the answer and the ledger
         // say so (`scheduling_resume_without_backend`); nothing failed.
         if self.without_device_backend(instance_id)? {
-            return self.resume_without_device_backend(
+            let resumed = self.resume_without_device_backend(
                 scope,
                 instance_alias,
                 instance_id,
                 expected,
-                unpaused_resumable,
-            );
+                (unpaused_resumable, person_waits),
+            )?;
+            release_person()?;
+            return Ok(resumed);
         }
         let token = self.await_preparation_claim(
             original,
@@ -5573,8 +5624,12 @@ impl HostShared {
                 &self.scheduling_pause_persist_gate,
                 HostLocation::PersistInstanceSchedulingResume,
             )?;
-            let mut prospective =
-                self.resumable_instance_pauses(instance_alias, expected, unpaused_resumable)?;
+            let mut prospective = self.resumable_instance_pauses(
+                instance_alias,
+                expected,
+                unpaused_resumable,
+                person_waits,
+            )?;
             // Workflow #453 S2 fix 1 (`contracts/scheduling-pause.md`, "Pauses held at a first
             // start"): the release of a pause while the instance's `start_paused` is not applied
             // yet holds it with `instance.added` instead, in this step; nothing without the member.
@@ -5599,6 +5654,8 @@ impl HostShared {
             // instance's control gate.
             Ok(InstanceResumeLift::HeldAgain(revision)) => {
                 self.release_lease(request, original.request_id(), &token, connection_id, None)?;
+                // #479 PERSON fix round 1: the person's word ends the wait all the same.
+                release_person()?;
                 return Ok(OperationSuccess {
                     state: RuntimeReceiptState::Completed,
                     terminal: None,
@@ -5631,6 +5688,22 @@ impl HostShared {
                 );
             }
         };
+        // #479 PERSON fix round 1: the wait ends before the reconnect, so the reconnect's
+        // preparation is judged as any instance's; a refused write releases the claim's key.
+        if let Err(failure) = release_person() {
+            return Err(
+                match self.release_lease(
+                    request,
+                    original.request_id(),
+                    &token,
+                    connection_id,
+                    None,
+                ) {
+                    Ok(_) => failure,
+                    Err(release) => failure.with_cleanup_failure(*release.error),
+                },
+            );
+        }
         let selfcheck = self.reconnect_resumed_instance(
             request,
             original.request_id(),
@@ -5656,15 +5729,24 @@ impl HostShared {
     /// not paused. Otherwise today's refusal: `scheduling_not_paused`,
     /// `scheduling_pause_draining` or `scheduling_pause_releasing`. #480 PG-2c: a person's pause
     /// (`stand`) is resumable in every stage; a tool's hold (`quiet_or_lift`) keeps those
-    /// refusals.
+    /// refusals. #479 PERSON fix round 1: `fenced` is also set for an instance that waits for a
+    /// person given a person's word (`person`), whose expectation, while it holds no pause, is held
+    /// to its owner epoch alone ([`check_resumable`]).
     fn resumable_instance_pauses(
         &self,
         instance_alias: &str,
         expected: Option<&SchedulingPauseExpectation>,
         fenced: bool,
+        person: bool,
     ) -> Result<SchedulingPauseTable, RequestFailure> {
         let table = lock(&self.scheduling_pause, ContractLocation::ResumeScheduling)?;
-        check_resumable(&table, instance_alias, expected, fenced, self.owner_epoch)?;
+        check_resumable(
+            &table,
+            instance_alias,
+            expected,
+            (fenced, person),
+            self.owner_epoch,
+        )?;
         Ok(table.clone())
     }
 
@@ -5701,7 +5783,13 @@ impl HostShared {
         )?;
         let (mut prospective, pause_links) = {
             let mut table = lock(&self.scheduling_pause, ContractLocation::ResumeScheduling)?;
-            check_resumable(&table, instance_alias, expected, false, self.owner_epoch)?;
+            check_resumable(
+                &table,
+                instance_alias,
+                expected,
+                (false, false),
+                self.owner_epoch,
+            )?;
             if !table.begin_resume_lift(instance_alias) {
                 return Ok(None);
             }
@@ -5804,20 +5892,22 @@ impl HostShared {
     /// reported), the receipt's outcome carrying the informing `scheduling_resume_without_backend`
     /// as its success code's cause, and the ledger one record of it under the pause request's links
     /// (`record_pause_moment`), as `scheduling_resume_without_reconnect`'s lift writes its own.
-    /// Nothing failed and nothing is recorded as a failure.
+    /// Nothing failed and nothing is recorded as a failure. #479 PERSON fix round 1: `(fenced,
+    /// person)` as [`Self::resumable_instance_pauses`] reads them.
     fn resume_without_device_backend(
         &self,
         scope: &SchedulingPauseScope,
         instance_alias: &str,
         instance_id: InstanceId,
         expected: Option<&SchedulingPauseExpectation>,
-        fenced: bool,
+        (fenced, person): (bool, bool),
     ) -> Result<OperationSuccess, RequestFailure> {
         let _persist = lock(
             &self.scheduling_pause_persist_gate,
             HostLocation::PersistInstanceSchedulingResume,
         )?;
-        let mut prospective = self.resumable_instance_pauses(instance_alias, expected, fenced)?;
+        let mut prospective =
+            self.resumable_instance_pauses(instance_alias, expected, fenced, person)?;
         if let Some(revision) =
             self.hold_start_pause_at_release(instance_alias, instance_id, &mut prospective)?
         {

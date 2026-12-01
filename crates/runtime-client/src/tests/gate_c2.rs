@@ -672,6 +672,7 @@ fn gate_a_conditional_resume_dropped_before_its_receipt_reads_status_in_the_same
                         owner_epoch,
                         revision: SEEN_REVISION,
                     }),
+                    person_dealt_with: false,
                 };
                 // The connection the resume is written on ends before its receipt, as an older
                 // Runtime's decoder leaves it.

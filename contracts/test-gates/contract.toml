@@ -1078,3 +1078,11 @@ tests = [
     "actingcommand-contract::lib::runtime::gate_482_t::t_a_request_without_paths_is_todays_and_one_with_paths_round_trips",
 ]
 incident = ["#482 T"]
+
+# #479 PERSON fix round 1 (0.12.116; contracts/scheduling-pause.md, Resume; contracts/component-interfaces.md, the runtime-client row 19): a resume without person_dealt_with, of one instance and of every instance, with an expectation and without, encodes as revision 18's request, naming no person_dealt_with, alone and in its envelope, and the word written false decodes to the same request; a resume with the word encodes it true beside the scope, round-trips and validates, alone and in its envelope; a member the operation does not know still does not decode.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::runtime::gate_479_person::person_a_resume_without_the_word_is_revision_18s_and_one_with_it_round_trips",
+]
+incident = ["#479 PERSON"]

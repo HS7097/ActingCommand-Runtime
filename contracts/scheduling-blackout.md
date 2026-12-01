@@ -289,10 +289,22 @@ evaluator's `InstanceHolds`, which replaces 4a's and 4b's hold of the instance);
 refresh's deferral names the code as its `gate_code`. Other instances are not held; the other
 members of the instance's device wait with `device_group_waiting` (`device_group_wait`
 `person_required`, [device-group.md](device-group.md)). Nothing ends it by time or count: a
-person's resume of the instance does. Admission does not judge it again (an intent evaluated
-before the fact changed is `policy_facts_stale`). The idle plan counts such a decision due, as
-4b's: no idle action closes the screen a person is to deal with; the look ahead behind a hold
-does not read it. For the clock-slot records it is a waiting gate;
+person's resume of the instance with the word that the page is dealt with does (fix round 1:
+`person_dealt_with`, [scheduling-pause.md](scheduling-pause.md), "Resume"; a resume without it, a
+tool's release of its own hold included, ends none). Admission does not judge it again (an intent
+evaluated before the fact changed is `policy_facts_stale`). Fix round 1 (the coordinator's rulings
+3 and 4): beside the evaluation the Runtime treats the wait as a scheduling pause of the instance
+and of every other member of its device: the routine gate holds their routine entries (a
+dispatch, a ladder's claim, a startup package after an emulator start, an idle wake or a ladder's
+hand-off); no ladder is admitted or climbs on (A6, `recovery_admission_denied`; a recovery the
+cool-down kept, or an unavailable instance's probe held, is let go with its record; an entry
+block's held recovery waits; [emulator-control.md](emulator-control.md), "A page for a person");
+no automatic emulator start starts its emulator (`emulator_autostart_skipped` `person_required`);
+the idle check takes no action and no rest on it. The idle plan counts a decision the wait holds
+neither due nor a wake, as 4a's, so no wake runs a startup package for it; relief alone may stop a
+waiting instance's emulator ([emulator-control.md](emulator-control.md), "Relief below the start
+gate"), which then stays stopped until a person's word. The look ahead behind a hold does not read
+it. For the clock-slot records it is a waiting gate;
 
 **4a.** the instance waits for its game's client update (`application_update_pending`, values
 `instance_id` and `fact_key`; UPD-1, since 0.12.30, design `rd-1029/design-upd1.md` §4): its

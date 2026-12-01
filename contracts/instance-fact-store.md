@@ -1535,15 +1535,25 @@ resumed the instance since.
   `invalidate_on`; observed at max(now on the Runtime clock, the previous record's observation +
   1), so a record's observation is when the wait began): the page, before the terminal of any run
   that such a page ended (`person_required:run:<run_id>`); the empty text, when a person's resume of
-  that one instance (`ResumeScheduling`, Lab `resume`, `ac_resume`) completes
-  (`person_required:resume:<request_id>`), and nothing when it waits for no one. A resume of the
-  instance is taken although it is not paused, as a fenced instance's is. No seed, no run's success,
-  no time and no count write it. A write of the value the active record holds appends nothing, so
-  the same page met again keeps its first time. A refusal of the store fails the run or the resume
-  (Fail Loud).
+  that one instance says the page is dealt with (fix round 1: `ResumeScheduling.person_dealt_with`,
+  Lab `resume --dealt-with`, `ac_resume` with `dealt_with`; [scheduling-pause.md](scheduling-pause.md),
+  "Resume"), after its pause is lifted and before its reconnect
+  (`person_required:resume:<request_id>`). Such a resume is taken although the instance is not
+  paused, as a fenced instance's is; one that names an instance that waits for no one is refused
+  `person_required_not_waiting`. A resume without the word, a tool's release of its own hold
+  included, writes nothing. No seed, no run's success, no time and no count write it. Fix round 1:
+  the active record is read, the observation taken and the record written in one hold of the fact
+  write gate; a write of the value the active record holds appends nothing, so the same page met
+  again keeps its first time. A refusal of the store fails the run or the resume (Fail Loud).
 - **Reserved key.** A client's publication of the key is refused before the fact write gate,
-  `person_required_key_reserved` (`fact_key`), with nothing appended. A timeline event may not
-  invalidate it (the composer refuses such a `schedule.json`, as for UPD-1's key).
+  `person_required_key_reserved` (`fact_key`), with nothing appended. Fix round 1: a timeline event
+  that covers it (`health.` included) is not refused and ends no wait: the person's wait reads the
+  fact as recorded, not as a reset leaves a rule's reading.
+- **Beside the fact** (fix round 1): the host keeps the waiting instances in memory, with since
+  when, updated by the fact's only writer under the fact write gate and loaded from the store at
+  the start, so the gates that hold a waiting instance read them without that gate
+  ([scheduling-blackout.md](scheduling-blackout.md), "Order of the deferrals", the person's wait).
+  Nothing of it is persisted apart from the fact.
 - **Lifetime and projection.** As UPD-1's: never expires, a restart, a takeover and an emulator
   stop leave it as it is; an ordinary evaluation fact, read by the person's wait
   ([scheduling-blackout.md](scheduling-blackout.md), "Order of the deferrals"). `ac_facts` shows the

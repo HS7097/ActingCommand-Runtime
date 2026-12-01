@@ -8,17 +8,22 @@
 //!   instance-scoped text of the `health.` family that only the Runtime writes
 //!   (`person_required_key_reserved` refuses it from a client): the page a run met, before the
 //!   terminal of a run that a shared interrupt page with `result: person_required` ended; the
-//!   empty text when a person's resume of the instance lets it go. The record's observation is
-//!   when the wait began. It never expires, carries no `invalidate_on` and is not seeded: a
-//!   restart, a takeover and an emulator stop leave it as it is, and no time and no count end it.
+//!   empty text when a person's resume of the instance says the page is dealt with (fix round 1:
+//!   `ResumeScheduling.person_dealt_with`; a resume without it, a tool's release of its own hold
+//!   included, ends no wait). The record's observation is when the wait began. It never expires,
+//!   carries no `invalidate_on` and is not seeded: a restart, a takeover and an emulator stop leave
+//!   it as it is, and no time and no count end it.
 //! - **The hold** (`contracts/scheduling-blackout.md`, "Order of the deferrals", the person's
 //!   wait before position 4a): while an instance's fact names a page, every candidate of the
 //!   instance, a store update package's task included, is deferred with `person_required_pending`
 //!   and no wake of its own, whatever its rank ([`hold`], for a candidate the round settles before
 //!   asking the eligibility closure); the fact refresh's deferral names it as its gate. The other
 //!   members of the instance's device wait for it (`device_group_waiting`, `person_required`;
-//!   `host/device_group.rs`). The idle plan counts such a decision due, as position 4b's: no idle
-//!   action closes the screen a person is to deal with.
+//!   `host/device_group.rs`). Fix round 1: the idle plan counts such a decision neither due nor a
+//!   wake, as position 4a's ([`holds`]), and the host's gates treat the wait as a pause of the
+//!   instance and of every other member of its device (`host/person_required.rs`): no ladder, no
+//!   startup package, no automatic emulator start, no idle action or rest; relief alone may stop
+//!   a waiting instance's emulator, which then stays stopped until a person's word.
 //!
 //! The Runtime names no game, application or page here.
 
@@ -26,6 +31,7 @@ use crate::codes::PersonRequiredCode;
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_policy::{
     CandidateEligibility, DecisionReason, EvaluationFacts, FactValue, InstanceHolds, ScopeSelector,
+    TaskDecision,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -80,6 +86,23 @@ pub(crate) fn pending_instances(facts: &EvaluationFacts) -> BTreeMap<String, Per
             }
         })
         .collect()
+}
+
+/// Fix round 1 (the coordinator's item 4, as UPD-1's `application_update::holds`): whether the
+/// person's wait held `decision`: one of its reasons is `person_required_pending`, or names it as
+/// its gate (a fact refresh's `fact_refresh_pending`). The idle plan counts such a decision neither
+/// due nor as a wake, so no idle wake runs a startup package for it; the idle check leaves the
+/// waiting instance alone as a paused one (`host/idle.rs`), so no action closes its screen.
+pub(crate) fn holds(decision: &TaskDecision) -> bool {
+    let code = PersonRequiredCode::Pending.as_str();
+    decision.reasons.iter().any(|reason| {
+        reason.outcome.code().as_str() == code
+            || reason
+                .outcome
+                .value("gate_code")
+                .and_then(serde_json::Value::as_str)
+                == Some(code)
+    })
 }
 
 /// The hold's reason for a candidate on the instance `instance_id` that waits as `wait` says.

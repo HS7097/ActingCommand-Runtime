@@ -612,7 +612,7 @@ pub enum InterruptResult {
     /// confirmation the system lays over the game): the run ends with
     /// `contained_task_person_required`, and the Runtime records the instance fact
     /// [`PERSON_REQUIRED_FACT_KEY`] with the page, which holds every task of the instance until a
-    /// person's resume of the instance lets it go.
+    /// person's resume of the instance with `person_dealt_with` lets it go (fix round 1).
     PersonRequired,
 }
 

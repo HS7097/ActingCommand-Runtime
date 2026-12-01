@@ -982,7 +982,8 @@ data files beside its package directories, one directory per game below the conf
     ([instance-fact-store.md](instance-fact-store.md), "Person required facts"). The instance then
     waits for a person: every task of it, and of the other members of its device, waits
     ([scheduling-blackout.md](scheduling-blackout.md), "Order of the deferrals"), and only a
-    person's resume of the instance ends the wait. The data gives the page no tap: whether to press
+    person's resume of the instance that says the page is dealt with (`person_dealt_with`) ends the
+    wait. The data gives the page no tap: whether to press
     anything is the handler's. A scheduled run that ends so ends by a condition
     ([policy-suspension.md](policy-suspension.md), "Which runs"). A file that names the word joins
     `package` revision 41: a Runtime before 0.12.116 refuses the word (`malformed`), so the whole

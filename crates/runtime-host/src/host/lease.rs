@@ -3758,7 +3758,23 @@ impl HostShared {
     /// before the scheduler lock is taken. Workflow #386 SR-4a3: with the instance's blackout
     /// silence laid over it (`silenced_gate`): its startup package and its emulator autostart
     /// wait out a blackout.
+    ///
+    /// #479 PERSON fix round 1 (`contracts/scheduling-blackout.md`, "Order of the deferrals", the
+    /// person's wait): a person's wait of the instance, or of another member of its device, holds
+    /// its routine entries as a pause does (its dispatches, its ladders, its startup package, after
+    /// an emulator start and an idle wake alike), until a person's word ends the wait.
     pub(super) fn routine_gate(&self, instance_id: InstanceId) -> RuntimeHostResult<ClaimGate> {
+        self.routine_gate_as(instance_id, true)
+    }
+
+    /// [`Self::routine_gate`], a person's wait read into it with `person` (#479 PERSON fix round 1);
+    /// without, the gate the pauses, a fence and the blackouts give: what relief's view of an
+    /// instance reads (`idle.rs`), since relief may still stop a waiting instance's emulator.
+    pub(super) fn routine_gate_as(
+        &self,
+        instance_id: InstanceId,
+        person: bool,
+    ) -> RuntimeHostResult<ClaimGate> {
         let alias = lock(
             &self.registered_instances,
             HostLocation::ReadInstanceRegistry,
@@ -3775,6 +3791,7 @@ impl HostShared {
         // Workflow #403: a resource fence holds the instance's routine claims until it is
         // handed to a ladder, whose claim it lets through, and again once it waits for a person.
         let held = held || self.resource_fence_holds_routine(instance_id)?;
+        let held = held || (person && self.person_wait_holds(instance_id)?);
         let gate = if held {
             ClaimGate::RoutineHeld
         } else {

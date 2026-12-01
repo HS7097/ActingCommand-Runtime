@@ -1583,9 +1583,10 @@ checks them), and the composer fills the scope:
   would clear the fact, so the rule's trigger would read the key missing (Unknown) and never run,
   while the Runtime's gate, which reads the fact as recorded, kept holding the instance. An event
   whose `excludes_fact_prefixes` keeps the key (an entry the key starts with) does not invalidate
-  it and is not refused. A validity rule, not a key. #479 PERSON (0.12.116): so is one that covers
-  `health.application.person_required`, with the same refusal: such a reset would end an
-  instance's wait for a person by time, which only a person's resume ends.
+  it and is not refused. A validity rule, not a key. #479 PERSON (0.12.116):
+  `health.application.person_required` takes no such rule: no rule reads it, and the Runtime's
+  person's wait reads the fact as recorded, so an event that covers it (`health.` included) ends no
+  wait and is not refused.
 - The page itself is no ordinary package's own page; the store update package declares it as its
   entry page, and its "not needed" end is a success (for example a mapping `not_needed`), since
   only a success clears the fact.

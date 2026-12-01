@@ -7231,6 +7231,9 @@
         },
         "start_emulator_off": {
           "description": "The instance's start_emulator in effect is off (#429 R-3, since 0.12.39): an autostart claim requested while it was on (the daemon start's, an IDLE-1 wake's, the emulator watch's restart) met it off on its key and released the key without a Start (the watch's request taking no place in its bound), or IDLE-1's wake after stop_emulator found it off and requested no claim: the wake ends without a Start and the instance is no longer kept closed. Recorded once per claim or wake."
+        },
+        "person_required": {
+          "description": "Since 0.12.116 (#479 PERSON fix round 1): no scheduling pause holds it, and a person's wait does: the instance's health.application.person_required, or that of another member of its device, names a page. As under a pause, the watch neither restarts nor recognizes it, neither the configured start at daemon start nor IDLE-1's wake after stop_emulator (relief's stop included) starts its emulator, and a claim of any of them requested before the wait began ends on its key without a Start; until a person's resume with person_dealt_with ends the wait. Recorded once per wait (its observation) and start."
         }
       }
     },
@@ -10393,7 +10396,7 @@
           "description": "Since 0.12.67 (Workflow #437 G1): the other member is fenced for resources of its own whose state could not be confirmed (a close, an ADB check's clean-up or a contained failure left them so), and the device is held for it: no other member is given the device until its fence is lifted. It comes before fenced."
         },
         "person_required": {
-          "description": "Since 0.12.116 (#479 PERSON): the other member (alias) waits for a person, its health.application.person_required naming a page; no run of this member is dispatched, so no switch takes that member's application from the front, until a person resumes that member. It comes after fenced and before held."
+          "description": "Since 0.12.116 (#479 PERSON): the other member (alias) waits for a person, its health.application.person_required naming a page; no run, ladder or startup package of this member runs, so no switch takes that member's application from the front, until a person's resume of that member with person_dealt_with ends its wait. It comes after fenced and before held."
         }
       }
     },
@@ -11633,7 +11636,7 @@
           "description": "The result: the instance's own recovery ended because the work that climbed its ladder failed with an error its instance worker contained (no panic); the ladder ended there, and the instance is fenced or the error recorded, as that error's own record under the same links says (a runtime.failed of its code, or the fence's instance_resources_fenced caused by it, a fence that also ends the block). The operation, as after worker_panicked: the entry block stands and nothing climbs again in that block; the instance's next recovery is by its ladder, a person's self-check or resume, or a run that succeeds; read the error's own record first (#503 ISO-A fix round 1, since 0.12.102)."
         },
         "person_required": {
-          "description": "Since 0.12.116 (#479 PERSON): a rung's package run met a page only a person can deal with (an interrupts.json page with result person_required), which ended it with contained_task_person_required and the ladder exhausted at Warning; as after update_dialog, no climb again in the instance's stretch of blocks: the instance waits for a person, whose resume ends the block."
+          "description": "Since 0.12.116 (#479 PERSON): a rung's package run met a page only a person can deal with (an interrupts.json page with result person_required), which ended it with contained_task_person_required and the ladder exhausted at Warning; as after update_dialog, no climb again in the instance's stretch of blocks: the instance waits for a person, whose resume with person_dealt_with ends the block and the stretch with the wait."
         }
       }
     },

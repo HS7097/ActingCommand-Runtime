@@ -153,6 +153,7 @@ fn resume_selfcheck(
                         instance_alias: instance_alias.to_owned(),
                     },
                     expected: None,
+                    person_dealt_with: false,
                 },
             ),
             ConnectionId::new(191).expect("connection"),

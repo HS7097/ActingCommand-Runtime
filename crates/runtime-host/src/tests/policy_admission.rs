@@ -1702,6 +1702,7 @@ fn resume_a(host: &RuntimeHost) {
                         instance_alias: POLICY_INSTANCE_ALIAS.to_owned(),
                     },
                     expected: None,
+                    person_dealt_with: false,
                 },
             ),
             ConnectionId::new(1).expect("connection"),
