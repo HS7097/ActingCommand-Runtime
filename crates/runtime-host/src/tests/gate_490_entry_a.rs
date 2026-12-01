@@ -5975,14 +5975,15 @@ fn shipped_probe() -> actingcommand_runtime_config::UnavailableProbeConfig {
     }
 }
 
-/// The gates of the pairs of `tasks` on the policy instance in `pairs`, the instance read as
-/// `instance`.
+/// The gates of the pairs of `tasks` on the policy instance `id` in `pairs`, the instance read as
+/// `instance`. `id` is the one the test settled the pairs on: `instance_id` mints a new id at each
+/// call.
 fn read_gates(
     pairs: &crate::failure_pacing::FailurePairs,
+    id: InstanceId,
     tasks: &[&str],
     instance: crate::failure_pacing::LadderInstanceGate,
 ) -> crate::failure_pacing::FailurePacingGates {
-    let id = instance_id();
     crate::failure_pacing::FailurePacingGates::new(
         tasks
             .iter()
@@ -6030,10 +6031,15 @@ fn waits_until(
     }
 }
 
-/// The wait for the ladder of the pair of `task_id` on the policy instance, as the memory keeps it.
-fn ladder_wait(pairs: &crate::failure_pacing::FailurePairs, task_id: &str) -> Option<u64> {
+/// The wait for the ladder of the pair of `task_id` on the policy instance `id` (the one the test
+/// settled it on), as the memory keeps it.
+fn ladder_wait(
+    pairs: &crate::failure_pacing::FailurePairs,
+    id: InstanceId,
+    task_id: &str,
+) -> Option<u64> {
     pairs
-        .pair(instance_id(), task_id)
+        .pair(id, task_id)
         .map(|pair| pair.ladder_until_unix_ms)
 }
 
@@ -6076,7 +6082,7 @@ fn ladder_hold_t9_a_ladder_that_holds_or_waits_for_the_instance_holds_the_pair()
         ladder_active: true,
     };
     let past = held_until + MINUTE_MS;
-    let gates = read_gates(&pairs, &[TASK, OTHER], waiting);
+    let gates = read_gates(&pairs, instance, &[TASK, OTHER], waiting);
     assert_eq!(
         waits_until(&gates, TASK, past),
         (held_until, None),
@@ -6094,12 +6100,17 @@ fn ladder_hold_t9_a_ladder_that_holds_or_waits_for_the_instance_holds_the_pair()
     );
     pairs.end_ladder_waits(&BTreeMap::from([(instance, waiting)]), past);
     assert_eq!(
-        ladder_wait(&pairs, TASK),
+        ladder_wait(&pairs, instance, TASK),
         Some(held_until),
         "not ended while a ladder holds or waits for the instance"
     );
 
-    let free = read_gates(&pairs, &[TASK, OTHER], LadderInstanceGate::default());
+    let free = read_gates(
+        &pairs,
+        instance,
+        &[TASK, OTHER],
+        LadderInstanceGate::default(),
+    );
     assert_eq!(
         free.deferral(POLICY_INSTANCE_ALIAS, TASK, past, false),
         None,
@@ -6167,19 +6178,19 @@ fn ladder_hold_t10_the_wait_follows_the_latest_failure_and_ends_once_nothing_hol
     ] {
         pairs.end_ladder_waits(&BTreeMap::from([(instance, gate)]), at);
         assert_eq!(
-            ladder_wait(&pairs, TASK),
+            ladder_wait(&pairs, instance, TASK),
             Some(held_until),
             "still held at {at}: {gate:?}"
         );
     }
     pairs.end_ladder_waits(&BTreeMap::from([(instance, free)]), held_until);
     assert_eq!(
-        ladder_wait(&pairs, TASK),
+        ladder_wait(&pairs, instance, TASK),
         Some(0),
         "ended at the first moment nothing holds it"
     );
     assert_eq!(
-        read_gates(&pairs, &[TASK], other_window).deferral(
+        read_gates(&pairs, instance, &[TASK], other_window).deferral(
             POLICY_INSTANCE_ALIAS,
             TASK,
             held_until + MINUTE_MS,
@@ -6206,7 +6217,7 @@ fn ladder_hold_t10_the_wait_follows_the_latest_failure_and_ends_once_nothing_hol
         (2, 0, again_at + MINUTE_MS),
         "its own wait alone, the earlier failure's not carried on"
     );
-    let gates = read_gates(&pairs, &[TASK], other_window);
+    let gates = read_gates(&pairs, instance, &[TASK], other_window);
     assert_eq!(
         waits_until(&gates, TASK, again_at + 1),
         (again_at + MINUTE_MS, Some(again_at + MINUTE_MS)),
@@ -6257,9 +6268,13 @@ fn ladder_hold_t11_across_activity_windows_an_earlier_failures_wait_is_not_carri
         &BTreeMap::from([(instance, LadderInstanceGate::default())]),
         held_until,
     );
-    assert_eq!(ladder_wait(&pairs, TASK), Some(0), "ended at its fixed end");
     assert_eq!(
-        read_gates(&pairs, &[TASK], other_window).deferral(
+        ladder_wait(&pairs, instance, TASK),
+        Some(0),
+        "ended at its fixed end"
+    );
+    assert_eq!(
+        read_gates(&pairs, instance, &[TASK], other_window).deferral(
             POLICY_INSTANCE_ALIAS,
             TASK,
             next_morning,
@@ -6288,7 +6303,7 @@ fn ladder_hold_t11_across_activity_windows_an_earlier_failures_wait_is_not_carri
         "the evening's wait is not carried on"
     );
     assert_eq!(
-        read_gates(&pairs, &[TASK], other_window).deferral(
+        read_gates(&pairs, instance, &[TASK], other_window).deferral(
             POLICY_INSTANCE_ALIAS,
             TASK,
             next_morning + 1,
