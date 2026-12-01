@@ -319,6 +319,12 @@ impl ExecutionBackendRegistration {
         self
     }
 
+    /// Tests (Workflow #479 IOS-RUN): the alias the registration registers.
+    #[cfg(test)]
+    pub(crate) fn instance_alias(&self) -> &str {
+        &self.instance_alias
+    }
+
     /// The input backend's target (the capture target is the same, see [`Self::new`]).
     pub const fn input_target(&self) -> &DeviceTarget {
         &self.input.target
@@ -451,6 +457,11 @@ struct ExecutionBackendEntry {
     endpoint: Mutex<EntryEndpoint>,
     /// Workflow #479 F-3a: where an iOS handset's frames are taken from (the registration's).
     ios_capture: Option<AcibCaptureSource>,
+    /// Workflow #479 IOS-RUN: what an iOS handset's foreground gate, input and application
+    /// commands share, in memory: the gate's reading for the next coordinate input, and whether a
+    /// gesture's press is not known to have ended. Every entry has one; only an iOS handset's is
+    /// ever read.
+    ios_touch: Arc<actingcommand_device::AcibTouchState>,
 }
 
 struct EntryEndpoint {
@@ -511,7 +522,9 @@ impl EntryEndpoint {
     /// so nothing is opened or run for it (`device_system_backend_missing`, the stage
     /// `device_system_unsupported`). Workflow #479 F-3a: its capture opens through `acib`
     /// (`open_ios_capture`) before this is asked; Workflow #479 IOS-APP: and its application
-    /// commands run through `acib` (`control_ios_application`) before this is asked.
+    /// commands run through `acib` (`control_ios_application`) before this is asked; Workflow #479
+    /// IOS-RUN: and so do its input (`open_ios_input`), its ADB baseline (none) and its foreground
+    /// observation (none: its gate asks `acib front`).
     fn require_bound(&self, operation: impl Into<Location>) -> DeviceResult<()> {
         let operation: Location = operation.into();
         if self
@@ -643,6 +656,15 @@ fn unbound_handset_refusal(operation: impl Into<Location>) -> DeviceError {
     )
 }
 
+/// Workflow #479 IOS-RUN: the ADB baseline of an iOS handset bound by `binding`: it has none, so a
+/// bound one has nothing to wait for; an unbound one is refused as every unbound handset is.
+fn ios_no_adb_baseline(binding: Option<&KeyedHandsetBinding>) -> DeviceResult<()> {
+    match binding {
+        Some(_) => Ok(()),
+        None => Err(unbound_handset_refusal(HostLocation::ProbeAdbBaseline)),
+    }
+}
+
 /// The backend-open report of a capture open, before the backend is selected.
 fn capture_open_report(
     capture: &CaptureBackendConfig,
@@ -724,6 +746,7 @@ impl ExecutionBackendEntry {
             nemu_app_index: registration.nemu_app_index,
             endpoint: Mutex::new(endpoint),
             ios_capture: registration.ios_capture,
+            ios_touch: Arc::new(actingcommand_device::AcibTouchState::new()),
         })
     }
 
@@ -790,6 +813,13 @@ impl ExecutionBackendEntry {
     fn open_input(
         &self,
     ) -> DeviceResult<actingcommand_device::OpenedBackend<Box<dyn InputBackend>>> {
+        // Workflow #479 IOS-RUN: an iOS handset's input is `acib`'s, whatever stand-ins its
+        // registration holds: bound, one read-only `acib hid-probe` opens it; unbound, what an
+        // unbound handset answers.
+        let ios = self.endpoint().ios_binding();
+        if let Some(binding) = ios {
+            return self.open_ios_input(binding);
+        }
         let input = {
             let endpoint = self.endpoint();
             endpoint.require_bound(HostLocation::OpenInput)?;
@@ -815,6 +845,70 @@ impl ExecutionBackendEntry {
                 )
             })
             .map_err(|error| actingcommand_device::observe_open_failure(report, error))
+    }
+
+    /// Workflow #479 IOS-RUN (`contracts/device-binding.md`, "An iOS handset", "The input"): the
+    /// input of an iOS handset bound by its key (`binding`), opened after one read-only `acib
+    /// hid-probe`, sharing the entry's touch state. An unbound one is refused as every unbound
+    /// handset is; a registration that names no source knows no `acib` (`acib_missing`).
+    fn open_ios_input(
+        &self,
+        binding: Option<KeyedHandsetBinding>,
+    ) -> DeviceResult<actingcommand_device::OpenedBackend<Box<dyn InputBackend>>> {
+        let binding = binding.ok_or_else(|| unbound_handset_refusal(HostLocation::OpenInput))?;
+        let Some(source) = self.ios_capture.as_ref() else {
+            let mut report = actingcommand_contract::BackendOpenReport::unobserved(
+                actingcommand_contract::BackendOpenEntry::Input,
+            );
+            report.source = actingcommand_contract::BackendOpenSource::Native;
+            report.requested = actingcommand_contract::ACIB_TOUCH_BACKEND.into();
+            return Err(actingcommand_device::observe_open_failure(
+                report,
+                DeviceError::transient("acib hid-probe failed: acib_missing")
+                    .with_ios_input_failure(actingcommand_device::IosInputFailure::of(
+                        actingcommand_device::IosInputProblem::AcibMissing,
+                    )),
+            ));
+        };
+        actingcommand_device::open_acib_touch(
+            source,
+            binding.device_key().as_str(),
+            Arc::clone(&self.ios_touch),
+        )
+    }
+
+    /// Workflow #479 IOS-RUN (`contracts/device-binding.md`, "An iOS handset", "The foreground
+    /// gate"): whether the configured application is in front of this iOS handset for a frame of
+    /// `width` x `height`, by one read-only `acib front`, its reading kept for that frame's input.
+    /// Any other entry is refused; an unbound handset as every unbound handset is.
+    fn observe_ios_front(
+        &self,
+        width: u32,
+        height: u32,
+    ) -> DeviceResult<actingcommand_device::IosFront> {
+        let Some(binding) = self.endpoint().ios_binding() else {
+            return Err(DeviceError::transient(
+                "only an iOS handset has an iOS foreground gate",
+            ));
+        };
+        let binding = binding.ok_or_else(|| {
+            unbound_handset_refusal(ContractLocation::ObserveForegroundApplication)
+        })?;
+        let Some(source) = self.ios_capture.as_ref() else {
+            // No reading is left for an input, and none was before: the gate answers unknown.
+            return Ok(actingcommand_device::IosFront::Unknown(
+                actingcommand_device::IosFrontUnknown::of(
+                    actingcommand_device::IosFrontProblem::AcibMissing,
+                ),
+            ));
+        };
+        actingcommand_device::observe_acib_front(
+            source,
+            binding.device_key().as_str(),
+            &self.application_id,
+            (width, height),
+            &self.ios_touch,
+        )
     }
 
     /// The capture configuration an open uses: the bound endpoint's, with the binding's index,
@@ -1074,13 +1168,34 @@ impl ExecutionBackendEntry {
                     )),
             );
         };
-        actingcommand_device::control_acib_application(
-            source,
-            witness,
-            binding.device_key().as_str(),
-            &self.application_id,
-            action,
-        )
+        // Workflow #479 IOS-RUN (the coordinator's ruling: a press not known to have ended is
+        // settled only by a restart of the application): a stop that succeeded, then a launch that
+        // succeeded, settle it, whether as one restart or as two commands. A restart is sent as its
+        // stop, then its launch, so its stop counts even when its launch fails.
+        let key = binding.device_key().as_str();
+        let steps: &[ApplicationLifecycleAction] = match action {
+            ApplicationLifecycleAction::Restart => &[
+                ApplicationLifecycleAction::Stop,
+                ApplicationLifecycleAction::Launch,
+            ],
+            ApplicationLifecycleAction::Launch => &[ApplicationLifecycleAction::Launch],
+            ApplicationLifecycleAction::Stop => &[ApplicationLifecycleAction::Stop],
+        };
+        for step in steps {
+            actingcommand_device::control_acib_application(
+                source,
+                witness,
+                key,
+                &self.application_id,
+                *step,
+            )?;
+            match step {
+                ApplicationLifecycleAction::Stop => self.ios_touch.application_stopped(),
+                ApplicationLifecycleAction::Launch => self.ios_touch.application_launched(),
+                ApplicationLifecycleAction::Restart => {}
+            }
+        }
+        Ok(())
     }
 
     /// The ADB baseline probe: the bound endpoint's `ensure_device` with a connect attempt
@@ -1088,6 +1203,11 @@ impl ExecutionBackendEntry {
     /// vendor reports it running). A handset on USB has no `adb connect` (Workflow #398 RD-1b,
     /// model-398 §3.1): its probe never attempts one. No session is opened.
     fn probe_adb_baseline(&self) -> DeviceResult<()> {
+        // Workflow #479 IOS-RUN: an iOS handset has no ADB baseline, so a bound one has nothing to
+        // wait for (as a provider without one); its captures and its gate reach it through `acib`.
+        if let Some(binding) = self.endpoint().ios_binding() {
+            return ios_no_adb_baseline(binding.as_ref());
+        }
         let (application_target, connect_allowed) = {
             let endpoint = self.endpoint();
             endpoint.require_bound(HostLocation::ProbeAdbBaseline)?;
@@ -1106,6 +1226,10 @@ impl ExecutionBackendEntry {
         deadline: std::time::Instant,
         stopped: &dyn Fn() -> bool,
     ) -> DeviceResult<()> {
+        // Workflow #479 IOS-RUN: as `probe_adb_baseline`.
+        if let Some(binding) = self.endpoint().ios_binding() {
+            return ios_no_adb_baseline(binding.as_ref());
+        }
         let (application_target, connect_allowed) = {
             let endpoint = self.endpoint();
             endpoint.require_bound(HostLocation::ProbeAdbBaseline)?;
@@ -1129,6 +1253,17 @@ impl ExecutionBackendEntry {
     /// re-checks the transport (Workflow #191 E1). No session is opened; a Nemu paired
     /// session, when one is open, is not consulted.
     fn observe_foreground_application(&self) -> DeviceResult<ForegroundApplicationObservation> {
+        // Workflow #479 IOS-RUN: an iOS handset reports no Android foreground (its foreground
+        // gate asks `acib front`, `observe_ios_front`); a bound one answers its assigned
+        // application beside no foreground, which the idle action's check of the application
+        // reads, as it is.
+        if let Some(binding) = self.endpoint().ios_binding() {
+            ios_no_adb_baseline(binding.as_ref())?;
+            return Ok(ForegroundApplicationObservation {
+                foreground: None,
+                assigned: self.application_id.clone(),
+            });
+        }
         let application_target = {
             let endpoint = self.endpoint();
             endpoint.require_bound(ContractLocation::ObserveForegroundApplication)?;
@@ -1477,8 +1612,26 @@ fn device_system_capability_profile(
                 return EmulatorCapabilityEvidence::new(
                     capability,
                     EmulatorCapabilityAvailability::Unverified,
-                    "Implementation selected: one acib screenshot child per frame, from the install root's tools\\acib.exe, for the read-only observations alone (a run's capture and a monitor are refused). Version, assets, connection and device availability have not been verified. Execution requires the existing Runtime admission and backend checks.",
+                    "Implementation selected: one acib screenshot child per frame, from the install root's tools\\acib.exe, for the observations and a run's frames, each frame carrying its geometry (a monitor is refused). Version, assets, connection and device availability have not been verified. Execution requires the existing Runtime admission and backend checks.",
                     actingcommand_device::CaptureBackendName::AcibScreenCapture.as_str(),
+                )?
+                .with_implementation(EmulatorCapabilityImplementation::Supported);
+            }
+            // Workflow #479 IOS-RUN: its coordinate inputs and its reset, one acib child each.
+            if matches!(
+                capability,
+                EmulatorCapability::InputTap
+                    | EmulatorCapability::InputLongTap
+                    | EmulatorCapability::InputSwipe
+                    | EmulatorCapability::InputSegmentedSwipe
+                    | EmulatorCapability::InputReset
+            ) && system == actingcommand_contract::DeviceSystem::Ios
+            {
+                return EmulatorCapabilityEvidence::new(
+                    capability,
+                    EmulatorCapabilityAvailability::Unverified,
+                    "Implementation selected: one acib child per input from the install root's tools\\acib.exe (tap, long-tap, swipe, drag; the reset release), on the frame and orientation acib front read at the foreground gate; opened by a read-only acib hid-probe; no key or text. Version, assets, connection and device availability have not been verified. Execution requires the existing Runtime admission and backend checks.",
+                    actingcommand_contract::ACIB_TOUCH_BACKEND,
                 )?
                 .with_implementation(EmulatorCapabilityImplementation::Supported);
             }
@@ -1808,6 +1961,21 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
             RegistryEntry::Fixture(_) => {
                 fixtures::FixtureEntry::probe_adb_baseline_until(deadline, stopped)
             }
+        }
+    }
+
+    fn observe_ios_front(
+        &self,
+        instance_alias: &str,
+        width: u32,
+        height: u32,
+    ) -> DeviceResult<actingcommand_device::IosFront> {
+        match self.entry(instance_alias)? {
+            RegistryEntry::Real(entry) => entry.observe_ios_front(width, height),
+            #[cfg(feature = "fixture-backends")]
+            RegistryEntry::Fixture(_) => Err(DeviceError::transient(
+                "a fixture simulation instance has no iOS foreground gate",
+            )),
         }
     }
 

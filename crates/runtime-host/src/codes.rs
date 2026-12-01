@@ -1864,7 +1864,9 @@ actingcommand_contract::outcome_codes! {
         /// on it, each refused at its entry (its pause and its resume are not refused). Workflow
         /// #479 F-3a: its read-only capture has one (`capture_ios_failed`); an input, a run's
         /// capture and a monitor's configuration stay refused. Workflow #479 IOS-APP: its
-        /// application commands have one too (`application_ios_failed`).
+        /// application commands have one too (`application_ios_failed`). Workflow #479 IOS-RUN:
+        /// and its coordinate inputs and reset, a run's capture and a self-check; a key, a text,
+        /// a monitor's configuration and a drill stay refused.
         DeviceSystemBackendMissing => "device_system_backend_missing": error / declaration_error,
         /// Error. Workflow #479 F-2 fix round 2: a person's drill of the recovery ladder of an
         /// instance whose device system has no backend in this build (an iOS handset, bound or
@@ -1908,6 +1910,30 @@ actingcommand_contract::outcome_codes! {
         /// instance alone.
         ApplicationIosFailed => "application_ios_failed": error / environment_fault,
         // ---- Workflow #479 IOS-APP: end
+        // ---- Workflow #479 IOS-RUN (`contracts/device-binding.md`, "An iOS handset", "The
+        // input" and "The foreground gate"): begin
+        /// Error. An input of an iOS handset through `acib` (one child per input) failed, or was
+        /// refused by its backend before anything was sent. The `caused_by` of
+        /// `input_backend_operation_failed` (or `input_backend_open_failed` when its open's probe
+        /// failed), with the existing failure records; its one cause is the required
+        /// `ios_input_problem`, beside `acib`'s own word of the device or the tunnel
+        /// (`acib_problem`) where it answered one. An input whose child ended without an answer
+        /// saying its press was lifted has an unknown result, and the handset refuses every
+        /// coordinate input after it (`input_ios_press_unsettled`); a child whose end cannot be
+        /// confirmed fences that instance alone.
+        InputIosFailed => "input_ios_failed": error / environment_fault,
+        /// Error. A coordinate input (a tap, a long tap, a swipe, a drag) of an iOS handset named
+        /// no frame: its touch presses only on the frame it was decided on, whose size and
+        /// orientation it sends. Denied before its foreground gate and its intent; nothing is
+        /// sent.
+        InputIosFrameRequired => "input_ios_frame_required": error / none,
+        /// Error. A coordinate input of an iOS handset was refused at its foreground gate: an
+        /// earlier gesture's child ended without an answer saying its press was lifted, so the
+        /// phone may still hold it. Denied, nothing asked or sent, until the application was
+        /// stopped and launched again (a restart, or a stop then a launch); a release does not
+        /// lift it.
+        InputIosPressUnsettled => "input_ios_press_unsettled": error / environment_fault,
+        // ---- Workflow #479 IOS-RUN: end
         // ---- Workflow #463 S3-8 (`contracts/runtime-interface.md`, "The variable values of a
         // contained run"): begin. Each refuses a direct run in its preparation, before any record,
         // claim or lease (keys `package_id` the run's package, `variable_name` the value's name).

@@ -173,9 +173,18 @@ pub struct ExecutionFailureContext {
     /// Workflow #479 IOS-APP: why an iOS handset's application command through `acib` failed (the
     /// primary device failure's).
     ios_application: Option<actingcommand_device::IosApplicationFailure>,
+    /// Workflow #479 IOS-RUN: why an iOS handset's input through `acib` failed or was refused (the
+    /// primary device failure's).
+    ios_input: Option<actingcommand_device::IosInputFailure>,
 }
 
 impl ExecutionFailureContext {
+    /// Workflow #479 IOS-RUN: why the iOS handset's input this failure ended failed, when it was
+    /// one (`DeviceError::ios_input_failure`).
+    pub const fn ios_input_failure(&self) -> Option<actingcommand_device::IosInputFailure> {
+        self.ios_input
+    }
+
     /// Workflow #479 IOS-APP: why the iOS handset's application command this failure ended failed,
     /// when it was one (`DeviceError::ios_application_failure`).
     pub const fn ios_application_failure(
@@ -572,6 +581,7 @@ impl ExecutionKernelError {
                 ios_capture: error.ios_capture_failure(),
                 frame_refused: error.frame_refused(),
                 ios_application: error.ios_application_failure(),
+                ios_input: error.ios_input_failure(),
                 causes,
                 resources: error
                     .resource_contributions()

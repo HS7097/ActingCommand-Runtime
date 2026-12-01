@@ -1981,6 +1981,21 @@ pub trait ExecutionBackendProvider: Send + Sync + 'static {
         )
     }
 
+    /// Workflow #479 IOS-RUN (`contracts/device-binding.md`, "An iOS handset", "The foreground
+    /// gate"): read-only, whether the instance's assigned application is in front of its iOS
+    /// handset for a frame of `width` x `height`, the one the coordinate input about to be sent was
+    /// decided on. Opens no device session. Providers without an iOS handset keep this refusal.
+    fn observe_ios_front(
+        &self,
+        _instance_alias: &str,
+        _width: u32,
+        _height: u32,
+    ) -> DeviceResult<actingcommand_device::IosFront> {
+        Err(DeviceError::transient(
+            "iOS foreground observation unsupported by this provider",
+        ))
+    }
+
     /// Starts, stops or restarts the emulator instance itself through its provider. Opens no
     /// device session. Providers without an instance-control surface keep this typed refusal.
     fn control_instance(

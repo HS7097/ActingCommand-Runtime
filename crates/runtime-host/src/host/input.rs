@@ -117,11 +117,33 @@ impl HostShared {
         // Nemu input's check, the key table, the frame, the foreground gate, the ADB baseline or
         // any backend of its stand-in registration is looked at: `input_backend_open_failed`
         // caused by `device_system_backend_missing`, denied; nothing is recorded or changed.
+        // Workflow #479 IOS-RUN: an iOS handset's coordinate inputs and reset pass, its key and
+        // text are refused here as before (`acib` sends neither).
         if let Some(refused) = super::lease::device_system_refusal(
             &resolved,
-            super::lease::DeviceOperation::Input,
+            super::lease::DeviceOperation::of_input(action),
             HostLocation::ExecuteInput,
         ) {
+            return Err(RequestFailure::request(
+                refused,
+                RuntimeReceiptState::Denied,
+                None,
+            ));
+        }
+        // Workflow #479 IOS-RUN (`contracts/device-binding.md`, "An iOS handset", "The input"): an
+        // iOS handset's touch presses only on the frame the input was decided on, whose size and
+        // orientation it sends: a coordinate input that names none is denied here, before its
+        // foreground gate and its intent (`input_ios_frame_required`); nothing is sent.
+        if resolved.handset_system() == Some(actingcommand_contract::DeviceSystem::Ios)
+            && super::foreground_gate::coordinate_input(action)
+            && input_frame.is_none()
+        {
+            let mut refused = RuntimeHostError::request(
+                HostCode::InputIosFrameRequired,
+                HostLocation::ExecuteInput,
+                RuntimeErrorCode::InvalidRequest,
+            );
+            refused.lifecycle.instance_id = Some(resolved.instance_id());
             return Err(RequestFailure::request(
                 refused,
                 RuntimeReceiptState::Denied,
@@ -211,6 +233,7 @@ impl HostShared {
             action,
             run_links,
             &foreground,
+            input_frame,
         )?;
         let before_frame_id = input_frame.map(|frame| frame.frame_id).or(before_frame_id);
         // Workflow #387 D1c-F: every producer refused an invalid action before this point (a

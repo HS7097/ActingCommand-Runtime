@@ -348,6 +348,12 @@ frame and:
 | declares none, an emulator (no handset bound) | 0 on every side: an emulator needs no file |
 | declares none, a handset | none: `contained_task_geometry_unavailable` (`safe_area_unavailable`), section 8 |
 
+Workflow #479 IOS-RUN (0.12.115): an iOS handset is a handset here. Its frames record their
+geometry (source `acib_screenshot`), the display the picture itself and the rotation its shape says
+(`r0` portrait, `r90` landscape, by `picture_shape`), so its model's forms name those: a phone
+without a notch declares 0 on every side for its portrait picture at `r0` and its landscape picture
+at `r90` ([device-binding.md](device-binding.md), "An iOS handset", "The safe area").
+
 The insets are stamped on the frame's own geometry (`CaptureGeometry.safe_insets`, register §1.25
 X6), where the run's map (section 2) and the kernel's frame gate read them. A map they move is a
 translation, which waits for DA-2b; insets that leave the scale space and the anchor area as the

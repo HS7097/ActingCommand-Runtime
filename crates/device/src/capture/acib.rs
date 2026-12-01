@@ -33,6 +33,11 @@ use crate::{
 use actingcommand_contract::{
     BackendObservationStatus, BackendOpenEntry, BackendOpenReport, BackendOpenSource,
 };
+use actingcommand_contract::{
+    CaptureExtent, CaptureFrameShape, CaptureFrameTransform, CaptureGeometry,
+    CaptureGeometryObservation, CaptureGeometrySource, CaptureGeometryUnknownReason,
+    CaptureRotationObservation, CaptureRotationSource,
+};
 use serde::Deserialize;
 use std::fmt;
 use std::io::{self, Read};
@@ -42,15 +47,29 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, mpsc};
 use std::thread;
+use std::time::SystemTime;
 use std::time::{Duration, Instant};
 
 // Workflow #479 IOS-APP: an iOS handset's application commands, one `acib` child per command,
 // started and read by the same runner as a frame's ([`run_child`]).
 mod application;
+// Workflow #479 IOS-RUN: an iOS handset's foreground gate (`acib front`) and its input (`acib
+// hid-probe` at the open, then one touching child per input).
+mod front;
+mod input;
 mod picture;
 
 pub use application::{
     ACIB_APPLICATION_DEADLINE_MS, ACIB_APPLICATION_WAIT_MS, ACIB_STOP_WAY, control_acib_application,
+};
+pub use front::{
+    ACIB_FRONT_DEADLINE_MS, ACIB_FRONT_WAIT_MS, IosFront, IosFrontUnknown, IosOrientation,
+    observe_acib_front,
+};
+pub use input::{
+    ACIB_GESTURE_LIMIT_MS, ACIB_PROBE_DEADLINE_MS, ACIB_PROBE_WAIT_MS, ACIB_TOUCH_RESERVE_MS,
+    ACIB_TOUCH_SETUP_MS, ACIB_TOUCH_WAIT_MARGIN_MS, AcibInputBackend, AcibTouchState,
+    acib_touch_deadline_ms, acib_touch_wait_ms, open_acib_touch,
 };
 
 // Workflow #479 F-3a: the device crate's gate of this slice (exec gate map row "#479 F-3a").
@@ -337,6 +356,7 @@ pub fn open_acib_screen_capture(
             source: source.clone(),
             device_key: device_key.to_owned(),
             close_result: None,
+            last: None,
         }) as Box<dyn CaptureBackend>,
         report,
     )
@@ -347,12 +367,54 @@ pub struct AcibScreenCaptureBackend {
     source: AcibCaptureSource,
     device_key: String,
     close_result: Option<DeviceResult<DeviceResourceCloseOutcome>>,
+    /// Workflow #479 IOS-RUN: the geometry of the last frame taken, which is its display's.
+    last: Option<CaptureGeometry>,
+}
+
+/// Workflow #479 IOS-RUN (`contracts/device-binding.md`, "An iOS handset", "A run's frames";
+/// `ledger` 12): the geometry of an iOS handset's picture of `extent`, taken at `sampled_at`. The
+/// screen capture service gives the picture in the orientation the interface shows, so the picture
+/// is its display, whole and untransformed, never turned; its rotation is the one its shape says
+/// (`r0` portrait, `r90` landscape, either side: `picture_shape`).
+pub fn acib_screen_geometry(extent: CaptureExtent, sampled_at: SystemTime) -> CaptureGeometry {
+    let shape = CaptureFrameShape::of(extent);
+    CaptureGeometry {
+        backend: CaptureBackendName::AcibScreenCapture,
+        source: CaptureGeometrySource::AcibScreenshot { shape },
+        logical_display_extent: extent,
+        rotation: CaptureRotationObservation::Observed {
+            rotation: shape.rotation(),
+            source: CaptureRotationSource::PictureShape,
+        },
+        sampled_at,
+        frame_transform: Some(CaptureFrameTransform::Identity),
+        safe_insets: None,
+    }
 }
 
 impl CaptureBackend for AcibScreenCaptureBackend {
     fn capture(&mut self) -> DeviceResult<Frame> {
         let png = take_picture(&self.source, &self.device_key)?;
-        frame_of(&png)
+        let mut frame = frame_of(&png)?;
+        // Workflow #479 IOS-RUN: the frame carries its geometry, where the host stamps a declared
+        // safe area (`contracts/display-adapter.md` section 9) and a run's map reads it.
+        let extent = CaptureExtent::new(frame.width, frame.height)
+            .ok_or_else(|| Refused::of(IosCaptureProblem::IosPictureUnreadable).into_error())?;
+        let geometry = acib_screen_geometry(extent, frame.captured_at);
+        frame.geometry = CaptureGeometryObservation::Observed(geometry.clone());
+        self.last = Some(geometry);
+        Ok(frame)
+    }
+
+    /// Workflow #479 IOS-RUN: the display's geometry is the last picture's, read without another
+    /// child; before any picture it is unknown.
+    fn observe_geometry(&mut self, _deadline: Instant) -> DeviceResult<CaptureGeometryObservation> {
+        Ok(match &self.last {
+            Some(geometry) => CaptureGeometryObservation::Observed(geometry.clone()),
+            None => CaptureGeometryObservation::Unknown(
+                CaptureGeometryUnknownReason::ProducerObservationAbsent,
+            ),
+        })
     }
 
     fn close_once(

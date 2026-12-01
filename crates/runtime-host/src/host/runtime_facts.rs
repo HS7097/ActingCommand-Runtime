@@ -589,7 +589,9 @@ impl HostShared {
             if self.handset_unbound(instance_id)? {
                 return self.withdraw_unbound_handset(&instance_alias, active.as_ref());
             }
-            if active_value != Some(false) {
+            // Workflow #479 IOS-RUN: a device system's withdrawal an earlier build wrote gives way
+            // to the withholding of an instance not checked yet.
+            if active_value != Some(false) || Self::withdrawn_by_device_system(active.as_ref()) {
                 self.publish_backend_selfcheck_unavailable(
                     &instance_alias,
                     BACKEND_SELFCHECK_UNCHECKED_CAUSE,
@@ -691,18 +693,23 @@ impl HostShared {
         {
             // Workflow #398 RD-2: a device-link withdrawal ends the same way, once the link is
             // `device` again and a preparation passed (model-398 §4.2, §4.3); Workflow #398
-            // RD-5b: so does a device-state withdrawal once no hold is left (§7.4).
+            // RD-5b: so does a device-state withdrawal once no hold is left (§7.4). Workflow #479
+            // IOS-RUN: and a device system's withdrawal an earlier build wrote (`device_system:ios`),
+            // once this build has every backend scheduling needs for it and a preparation passed.
             let withdrawn_by_selfcheck = active.as_ref().is_some_and(|record| {
                 record
                     .source_snapshot_id
                     .starts_with(BACKEND_SELFCHECK_AVAILABILITY_SNAPSHOT_PREFIX)
                     || Self::withdrawn_by_device_link(Some(record))
                     || Self::withdrawn_by_device_state(Some(record))
+                    || Self::withdrawn_by_device_system(Some(record))
             });
             if withdrawn_by_selfcheck && active_value != Some(true) {
                 self.restore_policy_instance_availability(&instance_alias, seed_available)?;
             }
-        } else if active_value != Some(false) {
+        } else if active_value != Some(false) || Self::withdrawn_by_device_system(active.as_ref()) {
+            // Workflow #479 IOS-RUN: a device system's withdrawal an earlier build wrote no longer
+            // says why: the failing self-check's does.
             let cause = recorded.map_or_else(
                 || BACKEND_SELFCHECK_UNCHECKED_CAUSE.to_owned(),
                 |(entry, generation)| format!("{entry}:{generation}"),
@@ -879,7 +886,9 @@ impl HostShared {
     }
 
     /// Workflow #398 RD-1b (model-398 v1.1 §3.6): whether the registered instance is a handset
-    /// the private binding file binds no device to.
+    /// the private binding file binds no device to. Workflow #479 IOS-RUN: by its serial or by its
+    /// key (`HandsetEndpoint::is_bound`), so a bound iOS handset, no longer held back by its
+    /// device system, is not taken for an unbound one.
     fn handset_unbound(&self, instance_id: InstanceId) -> RuntimeHostResult<bool> {
         Ok(lock(
             &self.registered_instances,
@@ -888,7 +897,7 @@ impl HostShared {
         .get(&instance_id)
         .and_then(RegisteredInstance::bound_adb_endpoint)
         .and_then(ResolvedAdbEndpoint::handset)
-        .is_some_and(|handset| handset.binding().is_none()))
+        .is_some_and(|handset| !handset.is_bound()))
     }
 
     /// Workflow #479 F-2: the device system of the registered instance when it is a handset of a
@@ -902,7 +911,7 @@ impl HostShared {
             HostLocation::ReadBackendSelfcheckInstance,
         )?
         .get(&instance_id)
-        .and_then(RegisteredInstance::device_system_without_input_backend))
+        .and_then(RegisteredInstance::device_system_not_schedulable))
     }
 
     /// Workflow #479 F-2: such a handset is unavailable with the source `device_system:<system>`;

@@ -2018,6 +2018,8 @@
       "layer": "host",
       "uncertain": false,
       "values": {
+        "ios_front_problem": "optional",
+        "acib_problem": "optional",
         "operation": "optional",
         "runtime_code": "optional",
         "host_halted": "optional",
@@ -2027,7 +2029,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports application foreground unknown. Workflow #469 V0: it is on the policy's always-severe list (is_severe_policy_failure), so a scheduled run that ends with it pauses its task on the application at the first failure, whatever its class says.",
+      "description": "The Runtime host reports application foreground unknown. Workflow #469 V0: it is on the policy's always-severe list (is_severe_policy_failure), so a scheduled run that ends with it pauses its task on the application at the first failure, whatever its class says. Workflow #479 IOS-RUN: of an iOS handset, the foreground gate's acib front could not tell, its why in ios_front_problem and acib's own word beside it (acib_problem) where it answered one.",
       "common_causes": "TBD",
       "handling": "TBD"
     },
@@ -2138,6 +2140,7 @@
       "layer": "host",
       "uncertain": false,
       "values": {
+        "ios_front_mismatch": "optional",
         "operation": "optional",
         "runtime_code": "optional",
         "host_halted": "optional",
@@ -2147,7 +2150,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports application not foreground.",
+      "description": "The Runtime host reports application not foreground. Workflow #479 IOS-RUN: of an iOS handset, the foreground gate's acib front read something that disagrees with the configured application in front, named in ios_front_mismatch.",
       "common_causes": "TBD",
       "handling": "TBD"
     },
@@ -24785,7 +24788,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.74",
-      "description": "An operation on an iOS handset, bound or not, was refused before anything was opened or run: this build has no backend of that operation for that device system (Workflow #479 F-2, contracts/device-binding.md \"An iOS handset\"). Fix round 1: the host refuses it at the front of its admission, before any key table, foreground gate, ADB baseline or backend of the handset's stand-in registration is looked at, denied and recorded nowhere; the device registry refuses the same way behind it (its stage device_system_unsupported). It is the caused_by link of the operation's own failure (input_backend_open_failed, capture_backend_open_failed, application_backend_operation_failed), whichever operation it was; only that instance's operation fails, and the instance is never available to policy (availability_source device_system) nor attempted by any party that acts without a person asking. Fix round 2: the paths a person starts that would reach the stand-in registration otherwise are refused at their entry the same way, each with its own failure code: a self-check (SelfCheckInstance) input_backend_open_failed, the code its preparation ends with at its first open, before any claim or open; a drill of the recovery ladder (DrillRecoveryLadder, either mode) recovery_ladder_drill_unsupported, after its command.rejected and before any ladder is admitted. A pause and a resume are not refused: the pause is quiet at once and the resume lifts it with no reconnect (scheduling_resume_without_backend). Workflow #479 F-3a: an iOS handset's read-only capture (a read-only observe, a capture sequence, an observation's frames) has its backend, acib, and is not refused; an input, an application command, a run's capture and a monitor's configuration still are (capture_backend_open_failed for the last two).",
+      "description": "An operation on an iOS handset, bound or not, was refused before anything was opened or run: this build has no backend of that operation for that device system (Workflow #479 F-2, contracts/device-binding.md \"An iOS handset\"). Fix round 1: the host refuses it at the front of its admission, before any key table, foreground gate, ADB baseline or backend of the handset's stand-in registration is looked at, denied and recorded nowhere; the device registry refuses the same way behind it (its stage device_system_unsupported). It is the caused_by link of the operation's own failure (input_backend_open_failed, capture_backend_open_failed, application_backend_operation_failed), whichever operation it was; only that instance's operation fails, and the instance is never available to policy (availability_source device_system) nor attempted by any party that acts without a person asking. Fix round 2: the paths a person starts that would reach the stand-in registration otherwise are refused at their entry the same way, each with its own failure code: a self-check (SelfCheckInstance) input_backend_open_failed, the code its preparation ends with at its first open, before any claim or open; a drill of the recovery ladder (DrillRecoveryLadder, either mode) recovery_ladder_drill_unsupported, after its command.rejected and before any ladder is admitted. A pause and a resume are not refused: the pause is quiet at once and the resume lifts it with no reconnect (scheduling_resume_without_backend). Workflow #479 F-3a: an iOS handset's read-only capture (a read-only observe, a capture sequence, an observation's frames) has its backend, acib, and is not refused; an input, an application command, a run's capture and a monitor's configuration still are (capture_backend_open_failed for the last two). Workflow #479 IOS-APP and IOS-RUN (0.12.111, 0.12.115): its application commands, its coordinate inputs and reset, a run's capture and a self-check have their backends too, and the handset is scheduled like any instance; a key and a text (input_backend_open_failed), a monitor's configuration and a drill are still refused with this cause.",
       "common_causes": "A configured iOS handset (device.system ios), which this build captures through acib for the read-only observations and (Workflow #479 IOS-APP, since 0.12.111) whose application it launches, stops and restarts through acib (application_ios_failed); a person's request or direct run that asked it for an input, a run's capture, a monitor, a self-check or a drill.",
       "handling": "Nothing was opened and nothing was pressed. An iOS handset is listed and bound (actinglab devices, devices bind), shown by status, observed (a frame, a sequence of frames, a page's observation) and its application launched, stopped or restarted; nothing else runs on it until its slices ship."
     },
@@ -24888,6 +24891,68 @@
       "description": "An application command of an iOS handset through acib failed (Workflow #479 IOS-APP, contracts/device-binding.md \"An iOS handset\", \"The application commands\"): a launch (acib launch), a stop (acib stop --via archived) or a restart (a stop, then a launch; a stop that fails sends no launch), one acib child per command. It is the caused_by link of application_backend_operation_failed, with the existing failure records (application.failed, the required failure record). Its one cause is the required ios_application_problem; beside it acib's own word of the device, the tunnel or the instruments server (acib_problem) and, beside acib's deadline_passed, the stage it was waiting in (acib_application_stage); never acib's error text, its standard error, its session number or the command line. A stop is done only when its answer says the application does not run (ios_application_still_running otherwise). A child that ended fails that command alone and fences nothing (the failure is not fatal); a child whose end the Runtime cannot confirm (acib_not_ended) leaves its resources unconfirmed, which fences that instance alone until the Runtime restarts.",
       "common_causes": "The application still runs after the stop (ios_application_still_running); the bundle is not installed (ios_application_not_installed); the phone is not plugged in or not trusted by this host (ios_device_not_listed, ios_not_paired); Apple's device service does not answer (ios_device_service_unreachable); the tunnel or the instruments server failed (ios_tunnel_failed, ios_instruments_server_failed); acib is not at the install root's tools\\acib.exe (acib_missing); acib did not answer in time or answered otherwise than its README says.",
       "handling": "Run the command again; if the cause stays, act on its word: plug the phone in and trust this host, start Apple's device service, check the configured bundle, lay acib at tools\\acib.exe. After a failed launch or stop, a frame of the handset shows what is in front. An instance fenced by acib_not_ended is lifted only by a restart of the Runtime."
+    },
+    "input_ios_failed": {
+      "category": "error",
+      "ladder_class": "environment_fault",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "ios_input_problem": "required",
+        "acib_problem": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.115",
+      "description": "An input of an iOS handset through acib failed, or its backend refused it before anything was sent (Workflow #479 IOS-RUN, contracts/device-binding.md \"An iOS handset\", \"The input\"): a tap, a long tap, a swipe or a drag (one acib tap, long-tap, swipe or drag child, on the frame and the orientation acib front read for it), a reset (one acib release), or the input's open (one read-only acib hid-probe). It is the caused_by link of input_backend_operation_failed (input_backend_open_failed for the open), with the existing failure records. Its one cause is the required ios_input_problem; beside it acib's own word of the device or the tunnel (acib_problem); never acib's error text, its standard error, its session number or the command line. The Runtime never ends a touching child before its wait, which is longer than acib's own deadline. A gesture whose child ended without an answer saying its press was lifted has an unknown result (its effect indeterminate), and every later coordinate input of the handset is denied input_ios_press_unsettled until its application was stopped and launched again. A child whose end the Runtime cannot confirm (acib_not_ended) fences that instance alone.",
+      "common_causes": "The phone is not plugged in or not trusted by this host (ios_device_not_listed, ios_not_paired); Apple's device service does not answer (ios_device_service_unreachable); the tunnel, the display service or the HID service failed (ios_tunnel_failed, ios_touch_service_failed); the screen's stream did not start (ios_stream_start_failed); acib was killed or crashed during a gesture (acib_answer_incomplete); acib is not at the install root's tools\\acib.exe (acib_missing).",
+      "handling": "Look at a frame of the handset. When the cause says the press may still be held (ios_release_failed, or a child that is gone), restart the application (app restart) before the next press; a reset does not end it. Otherwise act on the cause's word as for application_ios_failed and press again."
+    },
+    "input_ios_frame_required": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.115",
+      "description": "A coordinate input (a tap, a long tap, a swipe, a drag) of an iOS handset named no frame (Workflow #479 IOS-RUN, contracts/device-binding.md \"An iOS handset\", \"The input\"): its touch presses only on the frame the input was decided on, whose size it sends with the orientation acib front read for it. Denied at the input's admission, before its foreground gate and its intent; nothing is sent.",
+      "common_causes": "A client sent a press without the frame it was decided on (actinglab and a run send one: actinglab captures one first on an instance whose capability table names acib_touch).",
+      "handling": "Capture a frame of the handset and send the press with that frame's reference."
+    },
+    "input_ios_press_unsettled": {
+      "category": "error",
+      "ladder_class": "environment_fault",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.115",
+      "description": "A coordinate input of an iOS handset was refused at its foreground gate because an earlier gesture's child ended without an answer saying its press was lifted (input_ios_failed with an unknown result), so the phone may still hold a finger down (Workflow #479 IOS-RUN, contracts/device-binding.md \"An iOS handset\", \"The input\"). Denied, command.rejected recorded, nothing asked of the phone and nothing sent, until the handset's application was stopped and launched again through the Runtime (an app restart, or a stop then a launch); an acib release (the reset) does not end it. The state is the Runtime's, in memory: a restart of the Runtime forgets it.",
+      "common_causes": "acib was killed or crashed during a gesture, or answered release_failed; the Runtime ended a child past its wait.",
+      "handling": "Restart the handset's application (actinglab app restart, or a run whose application effect is a restart), then press again."
     },
     "run_variable_undeclared": {
       "category": "error",
