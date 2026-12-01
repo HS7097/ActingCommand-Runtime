@@ -152,7 +152,7 @@ use actingcommand_contract::{
     read_standard_pack_root, standard_pack_maintenance_packages,
     standard_pack_prerequisite_packages, validate_standard_pack_schedule_references,
 };
-use actingcommand_policy::standard_pack_undeclared_outcomes;
+use actingcommand_policy::{standard_pack_uncertain_stops, standard_pack_undeclared_outcomes};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -1055,7 +1055,11 @@ fn check_catalog(
 /// `schedule.json`, the key's `json_pointer`, the rule, its pack and the key). A file the reader
 /// refuses is not judged here (the placement's post check refuses it), as [`check_catalog`] leaves
 /// it. Fix round 1 (ruling 3): a pack of the zip whose declaration cannot be read refuses the
-/// placement here too, before anything is held or written ([`declared_outcome_keys`]).
+/// placement here too, before anything is held or written ([`declared_outcome_keys`]). Workflow
+/// #482 K1-C: then, by the policy crate's comparison of the stops (`standard_pack_uncertain_stops`)
+/// over the keys the same declarations mark `"uncertain": true`, the first rule's `feedback_stop`,
+/// held or not, that names an uncertain end of a rule refuses the placement alike, `pack_invalid`
+/// caused by `standard_pack_rule_stop_uncertain` with the same values.
 fn check_rule_outcomes(
     archive: &mut Archive,
     zip: &Path,
@@ -1074,10 +1078,40 @@ fn check_rule_outcomes(
             package_id,
             pack_members.get(package_id),
         )
+        .map(|read| read.map(|ends| ends.into_iter().map(|(key, _)| key).collect()))
     })?;
-    match undeclared.first() {
-        Some(first) => Err(invalid(zip).caused_by(
+    if let Some(first) = undeclared.first() {
+        return Err(invalid(zip).caused_by(
             Outcome::new(SharedCode::StandardPackRuleOutcomeUndeclared)
+                .game(game)
+                .path(zip.join(STANDARD_PACK_SCHEDULE_FILE))
+                .json_pointer(first.reference.file_pointer())
+                .task_id(first.reference.task_id.as_str())
+                .package_id(first.package_id.as_str())
+                .outcome_key(first.reference.outcome_key.as_str()),
+        ));
+    }
+    // Workflow #482 K1-C: and no rule's `feedback_stop` names an uncertain end.
+    let uncertain = standard_pack_uncertain_stops(&schedule, |package_id| {
+        declared_outcome_keys(
+            &mut *archive,
+            zip,
+            game,
+            package_id,
+            pack_members.get(package_id),
+        )
+        .map(|read| {
+            read.map(|ends| {
+                ends.into_iter()
+                    .filter(|(_, uncertain)| *uncertain)
+                    .map(|(key, _)| key)
+                    .collect()
+            })
+        })
+    })?;
+    match uncertain.first() {
+        Some(first) => Err(invalid(zip).caused_by(
+            Outcome::new(SharedCode::StandardPackRuleStopUncertain)
                 .game(game)
                 .path(zip.join(STANDARD_PACK_SCHEDULE_FILE))
                 .json_pointer(first.reference.file_pointer())
@@ -1090,7 +1124,8 @@ fn check_rule_outcomes(
 }
 
 /// #503 SPC-1: the outcome keys the pack `package_id` of the zip `zip` of `game` declares
-/// (`members`, its files below `packs/<package_id>/` by their path there), as the Runtime's
+/// (Workflow #482 K1-C: each with whether its mapping declares `"uncertain": true`, in mapping
+/// order) (`members`, its files below `packs/<package_id>/` by their path there), as the Runtime's
 /// package reader reads its entry task: the pack's `control.json` names the task
 /// (`entry_task_id`) under its resource root (`resource_root`, [`PACK_RESOURCE_ROOT`] when it
 /// writes none; the reader takes no other), whose document
@@ -1114,7 +1149,7 @@ fn declared_outcome_keys(
     game: &str,
     package_id: &str,
     members: Option<&BTreeMap<String, String>>,
-) -> Result<Option<BTreeSet<String>>, Outcome> {
+) -> Result<Option<Vec<(String, bool)>>, Outcome> {
     let Some(members) = members else {
         return Ok(None);
     };
@@ -1151,10 +1186,18 @@ fn declared_outcome_keys(
         return Err(unreadable(task_path));
     };
     match document.get("scheduling_outcome") {
-        None | Some(Value::Null) => Ok(Some(BTreeSet::new())),
+        None | Some(Value::Null) => Ok(Some(Vec::new())),
         Some(declaration) => {
             serde_json::from_value::<SchedulingOutcomeDeclaration>(declaration.clone())
-                .map(|declaration| Some(declaration.outcome_keys().map(str::to_owned).collect()))
+                .map(|declaration| {
+                    Some(
+                        declaration
+                            .mappings()
+                            .iter()
+                            .map(|mapping| (mapping.outcome_key().to_owned(), mapping.uncertain()))
+                            .collect(),
+                    )
+                })
                 .map_err(|_| unreadable(task_path))
         }
     }

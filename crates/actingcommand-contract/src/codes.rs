@@ -554,6 +554,13 @@ crate::outcome_codes! {
         // `place` refuses the bundle (its cause), the workbench records it once per rule at
         // activation and activates.
         StandardPackRuleOutcomeUndeclared => "standard_pack_rule_outcome_undeclared": error / declaration_error,
+        // Workflow #482 K1-C: a rule's `feedback_stop` in a game root's `schedule.json` (held or
+        // not, under `not` or not) names an uncertain end of a rule, a key its package's mapping
+        // declares `"uncertain": true` (keys `game`, `path`, `json_pointer` the key's member,
+        // `task_id` the rule whose end it names, `package_id` its package, `outcome_key`).
+        // `standard-pack check`, `package bundle --schedule` and `standard-pack adopt` fail, the
+        // installer's `place` refuses the bundle (its cause).
+        StandardPackRuleStopUncertain => "standard_pack_rule_stop_uncertain": error / declaration_error,
         // Workflow #357 DB-1 (M-357a v1.1 §2.3, §6.1): a table file of a game root's `tables/`
         // breaks its shape or a limit (keys `game`, `path`, `standard_pack_problem`,
         // `json_pointer`); the Runtime's startup, check-config, `actingctl packs` and the

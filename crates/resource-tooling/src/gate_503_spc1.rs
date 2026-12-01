@@ -31,8 +31,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
-const GAME: &str = "neutral";
-const SERVER: &str = "test";
+pub(crate) const GAME: &str = "neutral";
+pub(crate) const SERVER: &str = "test";
 /// The package of the open rule.
 const OWN: &str = "neutral.spc1.own";
 /// The package `schedule.json` holds.
@@ -106,7 +106,7 @@ fn write_pack(directory: &Path, package_id: &str) {
     }
 }
 
-fn outcome(task_id: &str, key: &str) -> Value {
+pub(crate) fn outcome(task_id: &str, key: &str) -> Value {
     json!({
         "kind": "outcome",
         "task_id": task_id,
@@ -116,7 +116,7 @@ fn outcome(task_id: &str, key: &str) -> Value {
     })
 }
 
-fn hourly() -> Value {
+pub(crate) fn hourly() -> Value {
     json!({
         "kind": "clock",
         "schedule": {
@@ -129,7 +129,7 @@ fn hourly() -> Value {
 }
 
 /// The rule `<package_id>.rule` of `package_id` on `trigger`, stopping on `feedback_stop`.
-fn rule(package_id: &str, trigger: Value, feedback_stop: Value) -> Value {
+pub(crate) fn rule(package_id: &str, trigger: Value, feedback_stop: Value) -> Value {
     json!({
         "id": format!("{package_id}.rule"),
         "package_id": package_id,

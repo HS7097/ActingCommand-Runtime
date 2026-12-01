@@ -160,6 +160,8 @@ fn b15p_provides_with_parameters_is_admitted_and_read_without_preparing() {
             cap_fact_keys: Vec::new(),
             // #503 SPC-1: the key of its one mapping.
             outcome_keys: vec!["blocked_k".to_owned()],
+            // Workflow #482 K1-C: no mapping of it declares `uncertain`.
+            uncertain_outcome_keys: Vec::new(),
             // Workflow #506 S4: the package presses no dialog's maximum.
             maximum_press: None,
             // Workflow #482 P: it names no prerequisite package.

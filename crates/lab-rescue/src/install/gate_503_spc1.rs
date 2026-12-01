@@ -29,12 +29,12 @@ use tempfile::TempDir;
 /// The initiator the tests run the module as.
 const WORD: Initiator = Initiator::LabRescue;
 /// The neutral game and pack of the bundles (made-up ids, no real game).
-const GAME: &str = "neutral-game";
-const PACK: &str = "neutral.pack";
+pub(super) const GAME: &str = "neutral-game";
+pub(super) const PACK: &str = "neutral.pack";
 /// The rule of [`PACK`] in the bundle's `schedule.json`.
-const RULE: &str = "neutral.pack.rule";
+pub(super) const RULE: &str = "neutral.pack.rule";
 /// The pack's entry task, which its `control.json` names.
-const ENTRY: &str = "neutral.entry";
+pub(super) const ENTRY: &str = "neutral.entry";
 const DECLARED: &str = "completed";
 const UNDECLARED: &str = "gone";
 /// The `package` range of the installer these tests run, and what each bundle declares.
@@ -95,7 +95,7 @@ fn write_bundle(path: &Path, schedule: &[u8]) {
 }
 
 /// [`write_bundle`] with the pack's files `files` (fix round 1).
-fn write_bundle_of(path: &Path, schedule: &[u8], files: Vec<(String, Vec<u8>)>) {
+pub(super) fn write_bundle_of(path: &Path, schedule: &[u8], files: Vec<(String, Vec<u8>)>) {
     let index = serde_json::to_vec(&json!({
         "schema_version": "actingcommand.bundle.v4",
         "game": GAME,
@@ -159,7 +159,7 @@ fn rescue_line(host: &FakeHost, root: &Path, name: &str, params: Value) -> (Valu
 
 /// `place` of the bundle `zip` on `root`, only its plan when `plan_only`; a placement with the
 /// authorization it names (`fixture::authorized`).
-fn place(host: &FakeHost, root: &Path, zip: &Path, plan_only: bool) -> (Value, u8) {
+pub(super) fn place(host: &FakeHost, root: &Path, zip: &Path, plan_only: bool) -> (Value, u8) {
     let params = if plan_only {
         json!({"bundle": word(zip), "plan": true})
     } else {
@@ -169,7 +169,7 @@ fn place(host: &FakeHost, root: &Path, zip: &Path, plan_only: bool) -> (Value, u
 }
 
 /// The values of the first outcome with `code` anywhere in `line`.
-fn values_of<'a>(line: &'a Value, code: &str) -> Option<&'a Value> {
+pub(super) fn values_of<'a>(line: &'a Value, code: &str) -> Option<&'a Value> {
     match line {
         Value::Object(members) => {
             if members.get("code").and_then(Value::as_str) == Some(code) {
@@ -183,7 +183,7 @@ fn values_of<'a>(line: &'a Value, code: &str) -> Option<&'a Value> {
 }
 
 /// The number of journals of the root.
-fn journal_count(root: &Path) -> usize {
+pub(super) fn journal_count(root: &Path) -> usize {
     fs::read_dir(root.join("install").join("operations"))
         .map(|entries| {
             entries
@@ -197,7 +197,7 @@ fn journal_count(root: &Path) -> usize {
 /// A root whose configuration names the standard-pack root `<base>\spc1-packs`, adopted, with the
 /// empty game root of [`GAME`] in it; the installer declares [`INSTALLER_PACKAGE`], and the fake
 /// Runtime runs one instance `neutral.a` bound to [`GAME`]. The root and the game root.
-fn prepared(base: &Path, host: &FakeHost) -> (PathBuf, PathBuf) {
+pub(super) fn prepared(base: &Path, host: &FakeHost) -> (PathBuf, PathBuf) {
     let root = live_root(base, "spc1", &BuildSpec::new(C1));
     let packs = base.join("spc1-packs");
     let game_root = packs.join(GAME);

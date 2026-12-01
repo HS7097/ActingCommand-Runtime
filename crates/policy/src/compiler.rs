@@ -571,6 +571,30 @@ pub fn undeclared_outcome_keys<'r>(
         .collect()
 }
 
+/// Workflow #482 K1-C (`contracts/standard-pack-schedule.md`, "Outcome keys a rule names"): THE
+/// comparison of a stop with an uncertain end, beside [`undeclared_outcome_keys`]. Of
+/// `references`, those of a `feedback_stop` that name an outcome of `task_id` by a key `uncertain`
+/// holds, in their order, under `not` or not (the collector keeps no polarity); `uncertain` is the
+/// keys of the task's package's `scheduling_outcome` mappings that declare `"uncertain": true` (a
+/// select step passed over names out of its dictionary and found none it wants, so whether a
+/// wanted one was there is not known). A rule may not stop on such an end; a `trigger`, a pool's
+/// `observation` and a goal's `metric` may name it. The standard pack's check, `package bundle
+/// --schedule`, `standard-pack adopt` and the installer's placement call this function.
+pub fn uncertain_stop_outcome_keys<'r>(
+    references: &'r [OutcomeKeyReference],
+    task_id: &str,
+    uncertain: &BTreeSet<String>,
+) -> Vec<&'r OutcomeKeyReference> {
+    references
+        .iter()
+        .filter(|reference| {
+            reference.member == OutcomeKeyMember::FeedbackStop
+                && reference.task_id == task_id
+                && uncertain.contains(&reference.outcome_key)
+        })
+        .collect()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CatalogCompileFailure {
     diagnostics: Vec<CatalogDiagnostic>,

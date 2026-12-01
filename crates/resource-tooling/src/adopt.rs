@@ -144,7 +144,7 @@ use crate::codes::{AdoptCasesState, AdoptProblem, ResourceToolingCode};
 use crate::package_directory::{PACK_DEADLINE, package_bundle_with};
 use crate::standard_pack_check::{
     RuleOutcomes, check_standard_pack_root_with_catalog, root_issue_outcome,
-    rule_outcome_undeclared,
+    rule_outcome_undeclared, rule_stop_uncertain,
 };
 use crate::standard_pack_ready::{judge_checked_readiness, with_packs_named};
 use crate::standard_pack_trial::{
@@ -178,9 +178,9 @@ use actingcommand_policy::{
     CONSUMPTION_FACT_SUBSYSTEM, CompiledCatalog, FACT_REFERENCE_SUBSYSTEM, FACT_REFERENCE_TYPE,
     FACT_UNKNOWN_PROBE_SUBSYSTEM, MAX_QUEUE_WAIT_MEMBER, OutcomeKeyMember, OutcomeKeyReference,
     POOL_FACT_REFERENCE_SUBSYSTEM, PolicyCode, QUEUE_WAIT_SUBSYSTEM, SCHEDULE_RULE_LIMITED_MEMBER,
-    StandardPackUndeclaredOutcome, is_judged_rule, is_manual_request,
+    StandardPackUncertainStop, StandardPackUndeclaredOutcome, is_judged_rule, is_manual_request,
     standard_pack_outcome_key_references, standard_pack_schedule_takes_catalog,
-    undeclared_outcome_keys,
+    uncertain_stop_outcome_keys, undeclared_outcome_keys,
 };
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -1489,6 +1489,7 @@ fn adopt_in_stages(
     // the rule reads of another task, is checked here.
     outcome_keys_declared(&KeyInputs {
         repo: &repo,
+        game: &check.answer.game,
         plan: &plan,
         package: &package,
         decision: decision.as_ref(),
@@ -1503,6 +1504,21 @@ fn adopt_in_stages(
         let path = repo.join(STANDARD_PACK_SCHEDULE_FILE);
         return Err(composed(
             rule_outcome_undeclared(&check.answer.game, &path, first),
+            &check.tree,
+        ));
+    }
+    // Workflow #482 K1-C: then every other rule's `feedback_stop` of the tree that names an
+    // uncertain end, as `standard-pack check` refuses it, naming the repository's `schedule.json`
+    // alike.
+    if let Some(first) = check.uncertain_stops.first() {
+        let path = repo.join(STANDARD_PACK_SCHEDULE_FILE);
+        return Err(composed(
+            rule_stop_uncertain(
+                &check.answer.game,
+                &path,
+                &first.reference.file_pointer(),
+                first,
+            ),
             &check.tree,
         ));
     }
@@ -2584,6 +2600,12 @@ impl Package {
         normal_end_keys(&self.mappings())
     }
 
+    /// Workflow #482 K1-C: the declared keys of an uncertain end ([`uncertain_end_keys`] of the
+    /// entry task's mappings).
+    fn uncertain_outcome_keys(&self) -> BTreeSet<String> {
+        uncertain_end_keys(&self.mappings())
+    }
+
     /// A lower bound of one run, in milliseconds: the sum over its operations of the wait after
     /// the effect and one arrival interval (the package's timeouts are upper bounds).
     fn lower_bound_ms(&self) -> u64 {
@@ -2627,10 +2649,28 @@ fn normal_end_keys(mappings: &[&Value]) -> Vec<String> {
     keys
 }
 
+/// Workflow #482 K1-C: the declared keys of an uncertain end among `mappings`, an entry task's
+/// `scheduling_outcome` mappings: those of a mapping that declares `"uncertain": true`, each once.
+/// No rule may stop on one ([`uncertain_stop_refused`]).
+fn uncertain_end_keys(mappings: &[&Value]) -> BTreeSet<String> {
+    mappings
+        .iter()
+        .filter(|mapping| mapping.get("uncertain").and_then(Value::as_bool) == Some(true))
+        .filter_map(|mapping| mapping.get("outcome_key").and_then(Value::as_str))
+        .map(str::to_owned)
+        .collect()
+}
+
 // Workflow #482 K1-S2: the derivation of `feedback_stop` leaves an uncertain end's key out.
 #[cfg(test)]
 #[path = "gate_482_k1s2_adopt.rs"]
 mod gate_482_k1s2;
+
+// Workflow #482 K1-C: the adopted rule's own stop on an uncertain end is refused at the member
+// that gave it.
+#[cfg(test)]
+#[path = "gate_482_k1c_adopt.rs"]
+mod gate_482_k1c;
 
 /// What adopt reads of a stopped recording (`--record-id`).
 struct Recorded {
@@ -4923,6 +4963,8 @@ fn rule_coverage(
 /// What [`outcome_keys_declared`] reads.
 struct KeyInputs<'a> {
     repo: &'a Path,
+    /// Workflow #482 K1-C: the game, as the check of the tree answers it.
+    game: &'a str,
     plan: &'a Plan,
     package: &'a Package,
     decision: Option<&'a Decision>,
@@ -5021,6 +5063,20 @@ fn outcome_keys_declared(inputs: &KeyInputs<'_>) -> LabResult<()> {
         return Err(key_refused(
             inputs, own_index, read, &message, &declared, None,
         ));
+    }
+
+    // Workflow #482 K1-C: no `feedback_stop` stops on an uncertain end of the rule, by the one
+    // comparison over the file's references as it would be written.
+    let uncertain = inputs.package.uncertain_outcome_keys();
+    if let Some(read) = uncertain_stop_outcome_keys(&reads, &rule_id, &uncertain).first() {
+        let place = StopPlace {
+            repo: inputs.repo,
+            game: inputs.game,
+            package_id: inputs.package_id,
+            decision: inputs.decision,
+            own_index,
+        };
+        return Err(uncertain_stop_refused(&place, read));
     }
 
     // What the rule's own predicates read of another task.
@@ -5141,6 +5197,51 @@ fn key_refused(
         }),
     };
     error.with_details(details)
+}
+
+/// Workflow #482 K1-C: where [`uncertain_stop_refused`] names a stop of the adopted rule's outcome.
+struct StopPlace<'a> {
+    /// The checkout.
+    repo: &'a Path,
+    /// The game, as the check of the tree answers it.
+    game: &'a str,
+    /// The adopted package, whose rule's end is named.
+    package_id: &'a str,
+    decision: Option<&'a Decision>,
+    /// The adopted rule's index in `schedule.json` as it would be written.
+    own_index: Option<usize>,
+}
+
+/// Workflow #482 K1-C: the refusal of `read`, a `feedback_stop` that names an uncertain end of the
+/// adopted rule (of `place.package_id`): `standard_pack_rule_stop_uncertain`, as `standard-pack
+/// check` refuses it, its `path` and `json_pointer` the decision's member where `read` lies in the
+/// `feedback_stop` the decision gave the adopted rule (at `place.own_index`,
+/// `overrides.feedback_stop`), the checkout's `schedule.json` as it would be written at `read`'s
+/// pointer otherwise; nothing was written.
+fn uncertain_stop_refused(place: &StopPlace<'_>, read: &OutcomeKeyReference) -> LabError {
+    let key_pointer = read.file_pointer();
+    let given = place
+        .own_index
+        .zip(place.decision)
+        .and_then(|(index, decided)| {
+            let tail = key_pointer.strip_prefix(&format!("/{RULES}/{index}/{FEEDBACK_STOP}"))?;
+            let gave = decided.overrides.contains_key(FEEDBACK_STOP);
+            (gave && !decided.path.as_os_str().is_empty()).then(|| {
+                let pointer = format!("/overrides/{FEEDBACK_STOP}{tail}");
+                (decided.path.clone(), pointer)
+            })
+        });
+    let (path, pointer) = given.unwrap_or_else(|| {
+        (
+            place.repo.join(STANDARD_PACK_SCHEDULE_FILE),
+            key_pointer.clone(),
+        )
+    });
+    let found = StandardPackUncertainStop {
+        reference: read.clone(),
+        package_id: place.package_id.to_owned(),
+    };
+    rule_stop_uncertain(place.game, &path, &bounded_pointer(&pointer), &found)
 }
 
 /// Every place `bytes` (`schedule.json` as it would be written) names a task's outcome key, by
@@ -5315,6 +5416,9 @@ struct Checked {
     /// rule's package does not declare, which the check hands back instead of refusing
     /// ([`RuleOutcomes::Deferred`]): refused after the adopted rule's own keys are judged.
     undeclared: Vec<StandardPackUndeclaredOutcome>,
+    /// Workflow #482 K1-C: and every rule's `feedback_stop` of the tree that names an uncertain
+    /// end, refused after them.
+    uncertain_stops: Vec<StandardPackUncertainStop>,
     /// The check tree's marker, open and locked until the call ends.
     _marker: File,
 }
@@ -5717,7 +5821,7 @@ fn check_tree(inputs: &CheckInputs<'_>, stages: &mut Stages<'_>) -> LabResult<Ch
         write_new(&target, bytes).map_err(|error| tree_failed(&target, &error, IoOp::Write))?;
     }
     stages.enter(AdoptStage::RootCheck);
-    let (answer, compiled, undeclared) = check_standard_pack_root_with_catalog(
+    let (answer, compiled, deferred) = check_standard_pack_root_with_catalog(
         StandardPackCheckRequest {
             root: installed.clone(),
         },
@@ -5730,7 +5834,8 @@ fn check_tree(inputs: &CheckInputs<'_>, stages: &mut Stages<'_>) -> LabResult<Ch
         answer,
         bundle_warnings: bundle.warnings,
         compiled,
-        undeclared,
+        undeclared: deferred.undeclared,
+        uncertain_stops: deferred.uncertain_stops,
         _marker: marker,
     })
 }
