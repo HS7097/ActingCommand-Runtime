@@ -554,6 +554,16 @@ impl ExecutionKernel {
         self.provider.read_emulator_host()
     }
 
+    /// Workflow #511 HOSTDESK-3: one placement of the emulator host program on the desktop
+    /// `request` names, driven on the provider directly: no session is opened or touched. `None`
+    /// when the provider has no emulator host.
+    pub fn place_emulator_host(
+        &self,
+        request: &actingcommand_device::HostPlacementRequest,
+    ) -> Option<actingcommand_device::HostPlacementReport> {
+        self.provider.place_emulator_host(request)
+    }
+
     /// Rebinds the provider's endpoint after emulator control. A retained session would keep
     /// the previous endpoint identity, so one still open here is an invariant violation: the
     /// host closes the instance's session before every control action. Sessions outlive lease

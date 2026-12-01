@@ -320,7 +320,7 @@
     },
     "desktop": {
       "type": "name",
-      "description": "A desktop of the Runtime's window station, by its name: where a running emulator's window is (a record of emulators), or the desktop a read of where the emulator host program runs could not open (Workflow #511 HOSTDESK-2, since 0.12.114)."
+      "description": "A desktop of the Runtime's window station, by its name: where a running emulator's window is (a record of emulators), or the desktop a read of where the emulator host program runs could not open (Workflow #511 HOSTDESK-2, since 0.12.114); on a placement of the emulator host program, the desktop the setting names (Workflow #511 HOSTDESK-3)."
     },
     "landing_desktop": {
       "type": "name",
@@ -341,6 +341,14 @@
     "placement_unreadable": {
       "type": "vocab:host_placement_unreadable",
       "description": "Why a read of where the emulator host program runs could not tell, on emulator_host_unreadable (Workflow #511 HOSTDESK-2, since 0.12.114; contracts/emulator-control.md \"Where the emulator host runs\")."
+    },
+    "placement_failure": {
+      "type": "vocab:host_placement_failure",
+      "description": "The step at which the Runtime's placement of the emulator host program on the setting's desktop failed, on emulator_host_placement_failed (Workflow #511 HOSTDESK-3, since 0.12.115; contracts/emulator-control.md \"Where the emulator host runs\")."
+    },
+    "replaced_pid": {
+      "type": "integer",
+      "description": "The process id of the emulator host program the Runtime ended to start it again on the setting's desktop (Workflow #511 HOSTDESK-3, since 0.12.115)."
     },
     "carried_bytes": {
       "type": "integer",
@@ -7163,6 +7171,46 @@
         },
         "read_bound_exceeded": {
           "description": "The read did not end within its bound."
+        }
+      }
+    },
+    "host_placement_failure": {
+      "description": "The step at which the Runtime's placement of the emulator host program on the setting's desktop failed, the value placement_failure of emulator_host_placement_failed (Workflow #511 HOSTDESK-3, since 0.12.115; contracts/emulator-control.md \"Where the emulator host runs\"). The emulator start that asked for the placement goes on in every case.",
+      "review": "pending",
+      "source": {
+        "file": "crates/actingcommand-contract/src/runtime/emulator_host.rs",
+        "enum": "EmulatorHostPlacementFailure"
+      },
+      "tokens": {
+        "executable_missing": {
+          "description": "The host program's executable is not at its place in the vendor's installation; nothing was ended or started."
+        },
+        "desktop_unopenable": {
+          "description": "The target desktop could not be opened or created; nothing was ended or started."
+        },
+        "command_line_unreadable": {
+          "description": "The command line of the host program to replace could not be read; nothing was ended."
+        },
+        "host_identity_changed": {
+          "description": "The process id of the host program to replace names no process created when the read found it (it ended, or the id names another process); nothing was ended."
+        },
+        "end_failed": {
+          "description": "The host program to replace could not be ended; nothing was started."
+        },
+        "exit_timed_out": {
+          "description": "The host program to replace was ended but did not exit within the bound; nothing was started."
+        },
+        "start_failed": {
+          "description": "The new host program could not be started."
+        },
+        "host_exited": {
+          "description": "The host program the Runtime started ended before it was seen on the target desktop."
+        },
+        "other_host_running": {
+          "description": "Another host program than the one the Runtime started runs beside it or instead of it."
+        },
+        "not_seen_on_target": {
+          "description": "Within the bound, the host program the Runtime started was not seen with its windows on the target desktop."
         }
       }
     },

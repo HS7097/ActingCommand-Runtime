@@ -2354,6 +2354,7 @@ impl RuntimeHost {
             emulator_autostart: OnceLock::new(),
             emulator_autostart_turn: Mutex::new(emulator_autostart::AutostartTurn::default()),
             emulator_autostart_reports: EmulatorAutostartReports::default(),
+            emulator_host_placement: Mutex::new(emulator_host::PlacementAttempts::default()),
             emulator_watch: Mutex::new(emulator_watch::EmulatorWatch::default()),
             #[cfg(test)]
             emulator_watch_polled: Condvar::new(),
@@ -7563,6 +7564,10 @@ struct HostShared {
     emulator_autostart: OnceLock<Vec<(InstanceId, String)>>,
     emulator_autostart_turn: Mutex<emulator_autostart::AutostartTurn>,
     emulator_autostart_reports: EmulatorAutostartReports,
+    // Workflow #511 HOSTDESK-3: when the latest placement of the emulator host program was
+    // attempted; held through a placement, so placements run one at a time (taken under no other
+    // lock but an instance's admission guard, and it takes none but the leaf locks of a record).
+    emulator_host_placement: Mutex<emulator_host::PlacementAttempts>,
     // emu-watch: the emulator watch's thread, its restarts in the window and its streaks (a leaf
     // lock), and, test only, the signal of each finished poll.
     emulator_watch: Mutex<emulator_watch::EmulatorWatch>,

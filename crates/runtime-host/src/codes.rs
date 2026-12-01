@@ -268,6 +268,41 @@ actingcommand_contract::outcome_codes! {
         /// host-wide; a `runtime.failed` record under the instance.
         EmulatorHostUnreadable => "emulator_host_unreadable": warning / none,
         // Workflow #511 HOSTDESK-2 end
+        // Workflow #511 HOSTDESK-3 begin: the Runtime places the emulator host program on the
+        // desktop `emulator_host.next_start` names, at a start decision, never holding the start.
+        /// Info (Workflow #511 HOSTDESK-3). The emulator host program did not run and the Runtime
+        /// started it on the setting's desktop, where it was seen (keys `alias`, `desktop`, `pid`,
+        /// `elapsed_ms`). A `runtime.failed` record under the instance; an automatic start's also
+        /// its report line.
+        EmulatorHostStarted => "emulator_host_started": info / none,
+        /// Info (Workflow #511 HOSTDESK-3). The emulator host program ran on another desktop
+        /// while no emulator ran; the Runtime ended it and started it again on the setting's
+        /// desktop with its own arguments, where it was seen (keys `alias`, `desktop`, `pid`,
+        /// `replaced_pid`, `count` of its helpers ended, `remaining_count` of those that could not
+        /// be, `elapsed_ms`). A `runtime.failed` record under the instance; an automatic start's
+        /// also its report line.
+        EmulatorHostReplaced => "emulator_host_replaced": info / none,
+        /// Warning (Workflow #511 HOSTDESK-3). A placement of the emulator host program failed at
+        /// one step (keys `alias`, `desktop`, `placement_failure`, `os_error`, `pid` of the one
+        /// started, `replaced_pid` of the one ended); the start goes on. A `runtime.failed` record
+        /// under the instance; an automatic start's also its report line.
+        EmulatorHostPlacementFailed => "emulator_host_placement_failed": warning / none,
+        /// Warning (Workflow #511 HOSTDESK-3). The Runtime's job lets no child leave it, or that
+        /// could not be read, so the emulator host program was not started (keys `alias`,
+        /// `desktop`, `os_error`, `replaced_pid` when one was ended first); the start goes on. A
+        /// `runtime.failed` record under the instance; an automatic start's also its report line.
+        EmulatorHostBreakawayRefused => "emulator_host_breakaway_refused": warning / none,
+        /// Info (Workflow #511 HOSTDESK-3). A placement was due while the emulator host program's
+        /// updater runs, so nothing was done (keys `alias`, `desktop`, `pid` of the updater); the
+        /// start goes on, the next start decision looks again. A `runtime.failed` record under the
+        /// instance; an automatic start's also its report line.
+        EmulatorHostUpdaterRunning => "emulator_host_updater_running": info / none,
+        /// Info (Workflow #511 HOSTDESK-3). A placement was due within
+        /// `emulator_host.placement_spacing_ms` of the latest attempt, so nothing was done (keys
+        /// `alias`, `desktop`, `retry_after_ms`); the start goes on. A `runtime.failed` record
+        /// under the instance; an automatic start's also its report line.
+        EmulatorHostPlacementSpaced => "emulator_host_placement_spaced": info / none,
+        // Workflow #511 HOSTDESK-3 end
         /// Info. A configured start was performed and the connection preparation after it passed
         /// (Workflow #369 S6c; keys `alias`). A report line.
         EmulatorAutostartStarted => "emulator_autostart_started": info / none,
@@ -2533,6 +2568,9 @@ actingcommand_contract::outcome_locations! {
         /// Workflow #511 HOSTDESK-2: the read of where the emulator host program runs that a start
         /// decision makes, and what it holds or refuses.
         ReadEmulatorHostPlacement => "read_emulator_host_placement",
+        /// Workflow #511 HOSTDESK-3: the placement of the emulator host program on the setting's
+        /// desktop that a start decision makes, and its spacing.
+        EmulatorHostPlacement => "emulator_host_placement",
         ReadExecutionCloseResult => "read_execution_close_result",
         ReadFactSnapshot => "read_fact_snapshot",
         ReadFactSource => "read_fact_source",

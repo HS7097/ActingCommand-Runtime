@@ -569,21 +569,26 @@ impl HostShared {
         // Workflow #511 HOSTDESK-2 (the owner's ruling): a start or restart while where
         // the emulator host program runs is a danger state is refused before its claim, nothing
         // driven; a read that cannot tell, or a setting not met, refuses nothing. A stop never
-        // asks.
+        // asks. HOSTDESK-3: a start or restart that passes places the host program on the
+        // setting's desktop first, which never refuses it.
         if matches!(
             action,
             EmulatorInstanceAction::Start | EmulatorInstanceAction::Restart
-        ) && let Some(hazard) = self
-            .start_hazard(resolved.instance_id(), instance_alias, false)
-            .map_err(RequestFailure::poison_without_terminal)?
-        {
-            return Err(self.refuse_control_for_hazard(
-                links,
-                action,
-                resolved.instance_id(),
-                instance_alias,
-                &hazard,
-            ));
+        ) {
+            if let Some(hazard) = self
+                .start_hazard(resolved.instance_id(), instance_alias, false)
+                .map_err(RequestFailure::poison_without_terminal)?
+            {
+                return Err(self.refuse_control_for_hazard(
+                    links,
+                    action,
+                    resolved.instance_id(),
+                    instance_alias,
+                    &hazard,
+                ));
+            }
+            self.place_emulator_host(resolved.instance_id(), instance_alias, false)
+                .map_err(RequestFailure::poison_without_terminal)?;
         }
         let mut key = self.await_emulator_control_claim(original, instance_alias, connection_id)?;
         // The binding is read again on the key: another control may have changed it meanwhile.

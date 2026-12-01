@@ -28,6 +28,9 @@ mod tests {
     // Workflow #511 HOSTDESK-2 (0.12.114): each desktop's emulators and the Runtime's own desktop
     // in the read, the two danger states and the mismatch with the setting.
     mod gate_511_hostdesk2;
+    // Workflow #511 HOSTDESK-3 (0.12.115): the placement of a host program on its desktop through
+    // a fake desktop system that changes as the placement acts.
+    mod gate_511_hostdesk3;
 }
 
 pub mod adb;
@@ -35,7 +38,8 @@ mod adb_bounds_diagnostic;
 mod backend_open;
 pub mod capture;
 pub mod codes;
-// Workflow #511 HOSTDESK-1: the window station's desktops, read only.
+// Workflow #511 HOSTDESK-1: the window station's desktops, read only; HOSTDESK-3: and the
+// placement of a host program on one of them.
 mod desktop;
 mod device_serial;
 mod device_state;
@@ -66,10 +70,11 @@ pub use codes::{
     StreamCaptureCode,
 };
 pub use desktop::{
-    DEFAULT_DESKTOP, DesktopSystem, DesktopSystemError, HOST_PLACEMENT_READ_BOUND,
-    HostProgramRoles, INTERACTIVE_WINDOW_STATION, PlacementHazard, ProcessSnapshotEntry,
-    SystemDesktop, landing_desktop, placement_hazard, placement_mismatch, read_host_placement,
-    target_desktop,
+    DEFAULT_DESKTOP, DesktopControl, DesktopSystem, DesktopSystemError, HOST_PLACEMENT_READ_BOUND,
+    HostPlacementReport, HostPlacementRequest, HostProgram, HostProgramProcesses, HostProgramRoles,
+    INTERACTIVE_WINDOW_STATION, PlacementHazard, ProcessEnd, ProcessSnapshotEntry, ProcessStart,
+    StartError, StartedProcess, SystemDesktop, landing_desktop, place_host_program,
+    placement_hazard, placement_mismatch, read_host_placement, target_desktop,
 };
 pub use device_serial::{DeviceSerial, handset_label};
 pub use device_state::*;
@@ -84,7 +89,7 @@ pub use minitouch::*;
 pub use mumu::{
     MumuInstallSource, MumuInstanceImages, mumu_installation_root, mumu_instance_images,
 };
-pub use mumu_host::read_mumu_host_placement;
+pub use mumu_host::{place_mumu_host, read_mumu_host_placement};
 pub use mumu_manager::{
     BoundedMumuManagerReads, DeviceProcessPresence, DiscoveredMumuInstance, EmulatorControlFailure,
     EmulatorControlOutcome, EmulatorControlResult, InstanceState, MAX_MUMU_INSTANCE_NAME_BYTES,

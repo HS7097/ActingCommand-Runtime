@@ -9,6 +9,39 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.115
+
+本版是 v0.12.114 之后的 3 张 PR：#479 G1 #2008、#511 HOSTDESK-3 #2007、#71 FLK-22 #2013（只改测试）。
+**写这段说明时（12-01 21:54 JST）生产上跑的是 v0.12.114（12-01 21:31 起）。这一版不带账本升级，照常自动装。**
+接口：`actingd-config` 从 [5, 38] 到 [5, 39]（`emulator_host` 节多两个键 `placement_spacing_ms`、`placement_wait_ms`，不写它们的配置文件照旧）。`runtime-client` [12, 18]、`package` [3, 40]、`ledger` [3, 11] 没动；状态回答的形状和 v0.12.114 一样。新结果码六个：`emulator_host_started`、`emulator_host_replaced`、`emulator_host_placement_failed`、`emulator_host_breakaway_refused`、`emulator_host_updater_running`、`emulator_host_placement_spaced`。词表 `device_group_problem` 少了一个词 `handset_member`。
+**使用中的安装会碰到的**：
+- **`emulator_host.next_start` 是 `foreground`（默认）的安装，什么都不变。**
+- **设成 `background` 的安装，Runtime 开始自己把模拟器宿主程序放到后台桌面上**（#511 HOSTDESK-3）。只在要起一台模拟器、并且此刻没有任何模拟器在跑的时候动：宿主程序没在跑，就把它起在后台桌面上；宿主程序在别的桌面上，就把它结束、马上在后台桌面上重新起。有模拟器在跑的时候不动它。做不成也不拦这次起动，照原样往下起。每做一次记一条。
+- **Lab 的 `devices list` 的一个成员改了名字和形状**（#479 G1）：`bound_alias`（一个别名）换成 `bound_aliases`（别名的数组），因为一部手机现在可以绑给同一个设备组里的几个别名。读这个成员的脚本要跟着改。
+- 别的都要用新的配置或命令才看得到。
+
+- **为什么**：
+  - 看板 #511：新起的模拟器窗口会抢走键盘焦点。v0.12.114 让 Runtime 读得出宿主程序在哪、危险状态下不起；这一版补上最后一步，由 Runtime 自己把宿主程序放到设定的那张桌面上，开机以后不用人动手。
+  - 看板 #479：一部手机上跑几款游戏，要先让几个实例别名绑到同一部手机上。
+
+- **改了什么**：
+  - **放置宿主程序**（#511 HOSTDESK-3）：
+    - 判定只认强证据：进程表里没有任何模拟器进程、虚拟机进程和厂商命令行进程，虚拟机服务没有两份，并且这次读得准。
+    - 结束旧的宿主程序之前核它的创建时刻，确认进程号指的还是读到的那一个；只结束它自己名下、晚于它创建的帮手进程，不碰别的。厂商的更新程序在跑的时候不动（记 `emulator_host_updater_running`）。
+    - 新的宿主程序起在自己的目录里、用用户的默认环境、不在 Runtime 的作业里；后台桌面不存在就建一张。Runtime 所在的作业不许子进程离开时什么都不起（记 `emulator_host_breakaway_refused`）。
+    - 两次尝试之间至少隔 `emulator_host.placement_spacing_ms`（默认 10 分钟，按时间、不按次数）；一次放置连同旧进程退出、新进程露面，不超过 `emulator_host.placement_wait_ms`（默认 15 秒）。
+  - **一部手机绑给同一个设备组的几个别名**（#479 G1）：私有绑定文件里一台设备可以出现在几行上。actingd 装配配置时核：同一台设备的几个别名必须同属一个设备组，否则照旧拒绝；设备组的成员规则不再把手机排除在外，手机成员按它绑的设备来比。Lab 的 `devices bind` 在别名不同组时拒绝。**这一片只放开绑定**；一部手机上几款应用轮流调度，还要后面的切片。
+  - **三条测试不再偶发失败**（#71 FLK-22）：清扫线程放走保留的恢复是「先取走、后记账」两步，测试改成等到记录落账再读。
+
+- **部署和退路**：
+  - 没有要配的。账本修订没动，可以退回 v0.12.103 到 v0.12.114 的任何一版。
+  - 退回 v0.12.114 以前：`config set` 过 `emulator_host.placement_spacing_ms`、`emulator_host.placement_wait_ms` 的先清掉，配置文件里写了这两个键的先去掉，旧版不认。绑定文件里一台设备绑了几个别名的，退回前先解绑到一个，旧版会拒绝这份文件。
+
+- **已知的、留下的**：
+  - 宿主程序在另一张后台桌面上、又总有模拟器在跑的安装，要等到某一次起动前恰好没有模拟器在跑才会换过去；在那之前状态里一直显示「不一致」，不影响调度。
+  - 换桌面的命令、界面上的显示和按钮还没做。
+  - 不支持的环境照旧：锁屏再解锁、显示器休眠、远程桌面接管以后，后台桌面上的模拟器出不出帧不作保证。
+
 ## v0.12.114
 
 本版是 v0.12.113 之后的 2 张 PR：#511 HOSTDESK-1 #2003、#511 HOSTDESK-2 #2005。
