@@ -104,7 +104,7 @@ one operation is at fault; an existing check keeps its existing code.
 | the select-step rules of "Select steps" below (Workflow #463 K1) | `select_optional`, `select_retry`, `expect_identity`, `any_requires_application`, `select_on_empty_target`, `select_on_empty_terminal` |
 | the key-step rules of "Key steps" below (Workflow #463 KP-1, since 0.12.69) | `key_unknown`, `key_retry`, `any_requires_application` |
 | the list-reading rules of "List reading steps" below (Workflow #428 S168-LK, since 0.12.78) | `read_list_before_optional`, `read_list_last`, `any_requires_application`, `when` |
-| the loop rules of "A bounded loop" below (Workflow #506 S1, since 0.12.106): once every operation and the runs of optional steps are admitted, before the rules that read the whole plan (the loading pages' second check, the scheduling outcome's and the endings'); then (fix round 1) `loop_continue` where the task's targets are checked, and `loop_select_fact` among the select steps' rules; (Workflow #506 S2, since 0.12.108) the rules of `reads` after `loop_first_retry` | `loop_bounds`, `loop_page`, `loop_last`, `loop_rounds`, `loop_round_ms`, `loop_condition`, `loop_member`, `loop_optional`, `loop_select_on_empty`, `loop_first_retry`, `loop_reads_first`, `loop_reads_duplicate`, `loop_reads_mark`, `loop_reads_agreement`, `loop_continue`, `loop_select_fact` |
+| the loop rules of "A bounded loop" below (Workflow #506 S1, since 0.12.106): once every operation and the runs of optional steps are admitted, before the rules that read the whole plan (the loading pages' second check, the scheduling outcome's and the endings'); then (fix round 1) `loop_continue` where the task's targets are checked, and `loop_select_fact` among the select steps' rules; (Workflow #506 S2, since 0.12.108) the rules of `reads` after `loop_first_retry`; (Workflow #482 LOOP-EMPTY, since 0.12.112) `loop_select_on_empty` is no rule any more: a select `first` that declares `on_empty` is held to the select steps' rules | `loop_bounds`, `loop_page`, `loop_last`, `loop_rounds`, `loop_round_ms`, `loop_condition`, `loop_member`, `loop_optional`, `loop_first_retry`, `loop_reads_first`, `loop_reads_duplicate`, `loop_reads_mark`, `loop_reads_agreement`, `loop_continue`, `loop_select_fact` |
 | (Workflow #506 S4, since 0.12.108) a press of the maximum is written `{"maximum": true}`, where the step's operation is admitted ("The maximum" below; the declaration gate refuses `false` first) | `presses_maximum` |
 
 Every operation still passes the existing operation checks (guard or trusted coordinate, click
@@ -377,7 +377,7 @@ and then by these rules (`contained_task_linear_invalid`, `operation=<id>`):
 | a select step declares no `retryable`, `max_attempts` or `retry_interval_ms`: a retry after a scan would scan again after its moves, and a swallowed tap ends as the tap of a click step without a retry ends ("Retries") | `select_retry` |
 | no operation's `expect_after` declares an `expect_identity` whose `choice_of` names a select step: a linear arrival does not read it | `expect_identity` |
 | a select step does not start from `any` ("Application steps") | `any_requires_application` |
-| the page of a select step that declares `on_empty` is not the task's target page: that page's one mapping would be the `on_empty` key's, and the host, which keys a run by the page it finished on ("Ledger"), would record a run that reached the target page as one that found nothing | `select_on_empty_target` |
+| the page of a select step that declares `on_empty` is not the task's target page: that page's one mapping would be the `on_empty` key's, and the host, which keys a run by the page it finished on ("Ledger"), would record a run that reached the target page as one that found nothing. Workflow #482 LOOP-EMPTY (since 0.12.112): this and the next rule hold a loop's select `first` that declares `on_empty` too, its page the loop page ("A bounded loop") | `select_on_empty_target` |
 | a select step that declares `on_empty`: exactly one `scheduling_outcome` mapping lists its page, and that mapping's key is its `on_empty` key (the one keyed-terminal rule; the page-graph coverage check that gives a page graph this rule is not run). Workflow #482 K1-S2 (since 0.12.112): the mappings counted are those without `uncertain`; when the step also declares `passed_over_key`, exactly one mapping with `uncertain` lists its page too, and that mapping's key is the second key ([selection-graph.md](selection-graph.md), "A second key for a passed-over end") | `select_on_empty_terminal` |
 
 A step that declares `on_empty` in a task without `scheduling_outcome` is refused as on the page
@@ -418,9 +418,12 @@ its `StepFinished` names the step's page as recognized on its last frame, and th
 Completed on that page, `executed_steps` counting the step and `selected_scheduling_outcome` the
 `on_empty` key, as the page graph finishes a keyed end, with no run state machine. The host derives
 the scheduling disposition from that `StepFinished` and the one mapping of its page ("Ledger"); for
-the policy the run is a success ([policy-suspension.md](policy-suspension.md)). An `empty` decision
-without `on_empty`, an `insufficient` or `ambiguous` one and an evaluator abort fail
-`selection_not_selected`; in a step that declares `on_empty` or selects over a scan, an item the
+the policy the run is a success ([policy-suspension.md](policy-suspension.md)). Workflow #482
+LOOP-EMPTY (since 0.12.112): so does the step that opens each round of a loop when it declares
+`on_empty`, in whichever round it decides so, and no step after the loop runs ("A bounded loop");
+without `on_empty` that step's empty decision is the loop's exit. An `empty` decision
+without `on_empty` of any other step, an `insufficient` or `ambiguous` one and an evaluator abort
+fail `selection_not_selected`; in a step that declares `on_empty` or selects over a scan, an item the
 package does not know or cannot read, which could change the decision, fails
 `selection_result_blocked` and is never skipped or guessed ([selection-graph.md](selection-graph.md),
 "Record per path"); each before any tap.
@@ -973,7 +976,7 @@ and (S2 fix round 1) `loop_reads_substitute` last of them, where the select step
 | the loop has a condition: a `continue`, or a select step as `first`, whose decision is one; (fix round 1) a `continue` of `absent` only beside a positive reading of the round's own frame, a select step as `first` or a guard on `first` (below) | `loop_condition` |
 | the body holds no application step, no list reading (which runs once per run) and no press step whose count reads a fact (inside a loop the turns are rounds, so a count read from `run_cap` would multiply them); a press step of a constant count may stand in it | `loop_member` |
 | `first`, `last` and the operation after `last` are not optional, and a run of optional steps lies wholly inside the body or wholly outside it | `loop_optional` |
-| a select step as `first` declares no `on_empty`: its empty decision is the loop's exit | `loop_select_on_empty` |
+| (until 0.12.111) a select step as `first` declares no `on_empty`. Workflow #482 LOOP-EMPTY (since 0.12.112) dropped the rule: such a `first` may declare `on_empty`, and its page, the loop page, is then held to the rules of any step that declares it, where the select steps' rules are checked ("Select steps": exactly one mapping lists the loop page and its key is the `on_empty` key, `select_on_empty_terminal`; the loop page is not the target page, `select_on_empty_target`) | none (was `loop_select_on_empty`) |
 | (fix round 1) `first` declares no retry (`retryable`, `max_attempts`, `retry_interval_ms`): the round's condition is judged on its first attempt, and a second attempt would press again on a new frame without it and without counting a round (a select or a key step declares none already, `select_retry`, `key_retry`) | `loop_first_retry` |
 | (S2) `reads` stands only where a select step is `first`, which judges it in every round (`operation` `first`) | `loop_reads_first` |
 | (S2) each entry of `reads` in its order: named once (S2 fix round 1: each of this row's and the next two rows' refusals names the entry, `reason=<reason> reading_id=<id>`, in place of an operation) | `loop_reads_duplicate` |
@@ -992,7 +995,8 @@ on `first`, which must pass on the frame the input is drawn on. A click `first` 
 trusted coordinate) and `continue: absent` are refused (`loop_condition`).
 
 A select step as `first` is admitted as one that declares `on_empty` is, for its empty decision is
-the loop's exit (`contained_task_select_invalid`, detail `operation=<id> loop ...`): its policy's
+the loop's exit, or (Workflow #482 LOOP-EMPTY, since 0.12.112) where it declares `on_empty` the
+run's end with that key (`contained_task_select_invalid`, detail `operation=<id> loop ...`): its policy's
 mode is `none_allowed` (`loop mode=not_none_allowed`), a scan declares its `end`, so that it reads
 the whole list (`loop scan_end=absent`), and a single-frame select's layout is `fixed_slots` (`loop
 layout=not_fixed_slots`); then (fix round 1; S2, every select step of the body, `first` or not) its
@@ -1043,7 +1047,12 @@ this order:
    Then a select `first`'s own decision: `selected` taps and the round goes on; `empty` with nothing
    unknown (every slot of the frame, or every frame of the scan to its end, read, the judgement a
    step that declares `on_empty` makes) does not hold; every other outcome fails the run with the
-   selection's own codes, as today ("Select steps").
+   selection's own codes, as today ("Select steps"). Workflow #482 LOOP-EMPTY (since 0.12.112): a
+   select `first` that declares `on_empty` ends the run there instead, in any round: its `empty`
+   decision with nothing unknown taps nothing and finishes the run Completed on the loop page with
+   the `on_empty` key, as "Ending empty" under "Select steps" says, and no step after the loop
+   runs. An `empty` decision with something unknown fails the run as before; the other ends of the
+   loop below are unchanged.
 
 A condition that holds goes on with the round's inputs. One read and not holding ends the loop
 (`contained_task_loop_condition_not_met`), no input of that round sent, the operation counted as
@@ -1152,7 +1161,13 @@ A select step outside the body, and every select step of a loop without `reads`,
 fact snapshot as before; a page graph's select step is unchanged.
 
 **Every end** goes to the operation after `last`, on the frame of the loop page it was decided on,
-which that operation decides on; there is no other exit. A failure inside a round ends the run
+which that operation decides on; there is no other exit. Workflow #482 LOOP-EMPTY: but the `empty`
+decision of a select `first` that declares `on_empty` is no end of the loop: it ends the run on
+the loop page with its key (item 3 above), and none of the rows below is written for it; the
+rounds reached, the time short and a `continue` that does not hold still go to the operation
+after `last` and end where they ended, whether `first` declares `on_empty` or not. That is how a
+rule tells "nothing left to do" (the `on_empty` key) from "this run's rounds are spent" (the key
+of the page the path ends on). A failure inside a round ends the run
 with its own code, as anywhere. When `last` arrives on the loop page the round is made and the
 cursor goes back to `first`.
 
@@ -1229,7 +1244,9 @@ mark is not to be named in `reads` until the two are joined.
 
 A task without a loop is admitted, run and recorded byte for byte as before; so is a loop without
 `reads`, but that `loop_select_fact` now holds every select step of its body, not `first` alone, to
-the dispatch's values.
+the dispatch's values. Workflow #482 LOOP-EMPTY: so is a loop whose `first` declares no `on_empty`;
+one that declares it needs `package` revision 40 ([component-interfaces.md](component-interfaces.md)),
+since every Runtime before it refuses it at admission (`loop_select_on_empty`).
 
 ## The maximum
 

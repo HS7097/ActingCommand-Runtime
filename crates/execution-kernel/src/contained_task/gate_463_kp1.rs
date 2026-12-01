@@ -693,10 +693,11 @@ fn kp1_a_package_with_a_key_step_needs_revision_17_and_one_without_keeps_its_rev
     // §1.570) 34, the readings of a loop's round, Workflow #506 S5 (register §1.571) 35, what
     // stands for a reading's number, Workflow #506 S4 (register §1.572) 36, a press of a dialog's
     // maximum, Workflow #500 SEEK 37, a scan that seeks its page, Workflow #482 K1-S1 38, a
-    // select step that passes over a name out of its dictionary, and Workflow #482 K1-L and K1-S2
-    // 39, a list reading that writes how many it passed over or must be read whole and a second
-    // key for a passed-over end.
-    assert_eq!(own, [3, KEY_REVISION + 22]);
+    // select step that passes over a name out of its dictionary, Workflow #482 K1-L and K1-S2 39,
+    // a list reading that writes how many it passed over or must be read whole and a second key
+    // for a passed-over end, and Workflow #482 LOOP-EMPTY 40, a loop's select first that declares
+    // `on_empty`.
+    assert_eq!(own, [3, KEY_REVISION + 23]);
     assert!(package_edge_holds(own, with_key));
     assert!(!package_edge_holds(earlier, with_key));
     assert!(package_edge_holds(own, without_key));

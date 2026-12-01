@@ -3170,7 +3170,9 @@ impl PreparedContainedTask {
     /// #506 S1: with `round`, the step opens a round of the loop: the loop's `continue`, where it
     /// declares one, is judged on each frame the attempt is about to decide on, before it, and the
     /// step's own empty decision with nothing unknown is the loop's exit; either taps nothing and
-    /// returns the frame decided on. Workflow #506 S2: with `reads`, the step is a select of the
+    /// returns the frame decided on. Workflow #482 LOOP-EMPTY: a step that opens a round and
+    /// declares `on_empty` returns its empty decision as any step that declares it does, the run's
+    /// end with its key. Workflow #506 S2: with `reads`, the step is a select of the
     /// body of a loop that declares `reads`: each attempt decides with the round's readings, which
     /// the step that opens the round first judges on the frame the attempt decides on.
     fn linear_select_input<R: ContainedTaskRuntime>(
@@ -3252,8 +3254,12 @@ impl PreparedContainedTask {
             ) {
                 Ok(selection::SelectAttempt::Selected(selected)) => *selected,
                 // Workflow #506 S1: the empty decision of the step that opens a round is the
-                // loop's exit, on the attempt's last frame.
-                Ok(selection::SelectAttempt::Empty { last_frame, .. }) if round.is_some() => {
+                // loop's exit, on the attempt's last frame. Workflow #482 LOOP-EMPTY: unless the
+                // step declares `on_empty`, whose key then ends the run on the loop page, below,
+                // in whichever round it decides so.
+                Ok(selection::SelectAttempt::Empty { last_frame, .. })
+                    if round.is_some() && operation.on_empty_key().is_none() =>
+                {
                     return Ok(LinearSelected::NotMet(
                         last_frame.or_else(|| again.map(Box::new)),
                     ));

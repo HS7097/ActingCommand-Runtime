@@ -1222,8 +1222,9 @@ fn loop_linear_admission_refuses_a_loop_by_each_rule_with_its_reason() {
     press["presses"] = json!({"fact_key": RUN_CAP_KEY});
     let mut optional_after = tap("show", "list", "extra");
     optional_after["optional"] = json!({"settle_ms": 100});
-    let mut on_empty = select_task(3);
-    on_empty["operations"][1]["select"]["on_empty"] = json!({"outcome_key": "card_empty"});
+    // Workflow #482 LOOP-EMPTY took out the case of a select first that declares `on_empty`
+    // (`loop_select_on_empty`): such a first is admitted now, its page held to the select steps'
+    // rules (`loop_empty_admission_holds_the_loop_page_to_one_mapping_of_the_on_empty_key`).
     let cases: Vec<(&str, Value, &str)> = vec![
         (
             "a first that names no operation",
@@ -1302,11 +1303,6 @@ fn loop_linear_admission_refuses_a_loop_by_each_rule_with_its_reason() {
                 Some(loop_of(("buy", "ok"), 3, ROUND_MS, Some(MARK))),
             ),
             "reason=loop_optional operation=show",
-        ),
-        (
-            "a select first that declares on_empty",
-            on_empty,
-            "reason=loop_select_on_empty operation=pick",
         ),
     ];
     for (case, task, detail) in cases {
@@ -2907,4 +2903,303 @@ fn s4_fix1_a_package_with_a_maximum_press_is_no_layer_or_startup_package() {
         descriptor.use_incompatibility(MaintenanceUse::Startup),
         None
     );
+}
+
+// Workflow #482 LOOP-EMPTY (0.12.112; contracts/linear-steps.md, "A bounded loop", "A round", and
+// "Select steps", "Ending empty"; `package` 40): the select step that opens each round may declare
+// `on_empty`. Its `empty` decision with nothing unknown, in any round, then taps nothing and ends
+// the run Completed on the loop page with that key, no step after the loop run; the rounds reached
+// and a `continue` that does not hold still end the loop and go on after it, and without `on_empty`
+// every end is S1's. Admission holds the loop page to the rules of any `on_empty` page. The keys
+// below are made up: `task_sold_out` for the list (the loop page) where `pick` declares `on_empty`,
+// `task_done` for done, the path's end.
+const SOLD_OUT_KEY: &str = "task_sold_out";
+const DONE_KEY: &str = "task_done";
+
+// The select path's loop from `pick` to `ok`, `at_most` rounds, `continue` present of `condition`
+// where one is given. With `on_empty`, `pick` declares it with the key `task_sold_out`, and the
+// scheduling outcome maps the list to that key beside done to `task_done`; without it the task is
+// S1's select loop, with no scheduling outcome.
+fn shop_task(at_most: u32, condition: Option<&str>, on_empty: bool) -> Value {
+    let mut task = select_task(at_most);
+    task["loop"] = loop_of(("pick", "ok"), at_most, ROUND_MS, condition);
+    if on_empty {
+        task["operations"][1]["select"]["on_empty"] = json!({"outcome_key": SOLD_OUT_KEY});
+        task["scheduling_outcome"] = json!({"mappings": [
+            {"outcome_key": DONE_KEY, "effect": "no_designated_effect",
+             "terminal_pages": ["done"]},
+            {"outcome_key": SOLD_OUT_KEY, "effect": "no_designated_effect",
+             "terminal_pages": ["list"]}
+        ]});
+    }
+    task
+}
+
+// The run's keyed end on the list after `executed_steps`: the kernel gives `on_empty`'s key.
+fn sold_out(executed_steps: u32) -> ContainedTaskOutcome {
+    ContainedTaskOutcome {
+        selected_scheduling_outcome: Some(SOLD_OUT_KEY.to_owned()),
+        ..completed(LIST_PAGE, executed_steps)
+    }
+}
+
+// The ends of the select loop, which `pick` opens, in a run without a dispatch are told by
+// `pick_end` above (the priced loop's).
+
+// The brief's behaviour 1, the first round: on the first round's list both cards are closed, both
+// read. `pick`'s `empty` decision with nothing unknown taps nothing: `pick` finishes on the list
+// and the run ends there Completed with `task_sold_out` after two steps, `open`'s tap its one
+// input; no end of the loop is written and `close`, the step after the loop, never starts.
+#[test]
+fn loop_empty_the_first_round_empty_ends_the_run_on_the_on_empty_key_with_no_input() {
+    let prepared = admitted("the select loop with on_empty", &shop_task(5, None, true));
+    let screens = vec![
+        vec![plain(HOME)],
+        vec![cards((ALPHA, false), (BRAVO, false))],
+        vec![plain(DONE)],
+    ];
+    let mut device = Device::direct(screens);
+
+    let outcome = prepared
+        .run(&mut device)
+        .unwrap_or_else(|error| panic!("expected a keyed end, got {error:?}"));
+
+    assert_eq!(outcome, sold_out(2));
+    assert_eq!(device.decisions(), [(1, TaskSelectionOutcome::Empty)]);
+    assert_eq!(
+        step_lines(&device),
+        lines_of(&[OPEN, ("pick", LIST_PAGE, None)])
+    );
+    assert_eq!(device.script.inputs().len(), 1);
+    assert!(device.ends().is_empty(), "{:?}", device.ends());
+}
+
+// The brief's behaviour 1, a later round: the first round's list shows the first card open, `pick`
+// selects and taps it and `ok` brings the list back; on the second round's list both cards are
+// closed, both read. `pick` taps nothing there and the run ends on the list with `task_sold_out`
+// after four steps and three inputs, `close` never started and no end of the loop written.
+#[test]
+fn loop_empty_a_later_round_empty_ends_the_run_on_the_on_empty_key() {
+    let prepared = admitted("the select loop with on_empty", &shop_task(5, None, true));
+    let screens = vec![
+        vec![plain(HOME)],
+        vec![cards((ALPHA, true), (BRAVO, false))],
+        vec![plain(DETAIL)],
+        vec![cards((ALPHA, false), (BRAVO, false))],
+        vec![plain(DONE)],
+    ];
+    let mut device = Device::direct(screens);
+
+    let outcome = prepared
+        .run(&mut device)
+        .unwrap_or_else(|error| panic!("expected a keyed end, got {error:?}"));
+
+    assert_eq!(outcome, sold_out(4));
+    assert_eq!(
+        device.decisions(),
+        [
+            (1, TaskSelectionOutcome::Selected { count: 1 }),
+            (3, TaskSelectionOutcome::Empty)
+        ]
+    );
+    assert_eq!(
+        device.finished(),
+        [
+            (0, "open", LIST_PAGE),
+            (1, "pick", DETAIL_PAGE),
+            (2, "ok", LIST_PAGE),
+            (3, "pick", LIST_PAGE)
+        ]
+    );
+    assert_eq!(device.script.inputs().len(), 3);
+    assert!(device.ends().is_empty(), "{:?}", device.ends());
+}
+
+// The brief's behaviour 2, and its "without on_empty, the ends as today": each case runs the loop
+// whose `pick` declares `on_empty` and S1's loop without it on the same screens.
+// - The rounds reached: two rounds of two asked for, the first card open all along. Both loops end
+//   `contained_task_loop_rounds_reached` (2 of 2) before a third round, `close` runs, and the run
+//   ends Completed on done after six steps and six inputs with no key of the kernel's (the host
+//   keys it by done's mapping, `task_done` where the task declares one).
+// - A `continue` that does not hold: the list shows a card open but not the mark. Both loops end
+//   `contained_task_loop_condition_not_met` (0 of 5) on `pick`'s frame with no tap, `close` runs:
+//   Completed on done after three steps and two inputs.
+// - Without `on_empty`, an empty decision on the first round's list is still the loop's exit:
+//   `contained_task_loop_condition_not_met` (0 of 5), `close` runs, Completed on done after three
+//   steps and two inputs, as S1 has it.
+#[test]
+fn loop_empty_the_loops_other_ends_go_on_after_the_loop_with_or_without_on_empty() {
+    let open = || cards((ALPHA, true), (BRAVO, false));
+    let two_rounds = || {
+        vec![
+            vec![plain(HOME)],
+            vec![open()],
+            vec![plain(DETAIL)],
+            vec![open()],
+            vec![plain(DETAIL)],
+            vec![open()],
+            vec![plain(DONE)],
+        ]
+    };
+    let unmarked = || {
+        vec![
+            vec![plain(HOME)],
+            vec![screen(LIST, (false, YES), (ALPHA, true), (BRAVO, false))],
+            vec![plain(DONE)],
+        ]
+    };
+    let closing = [
+        (0, "open", LIST_PAGE),
+        (1, "pick", LIST_PAGE),
+        (2, "close", DONE_PAGE),
+    ];
+    for on_empty in [true, false] {
+        let case = if on_empty {
+            "with on_empty"
+        } else {
+            "without on_empty"
+        };
+        let reached = admitted(case, &shop_task(2, None, on_empty));
+        let mut device = Device::direct(two_rounds());
+        let outcome = reached
+            .run(&mut device)
+            .unwrap_or_else(|error| panic!("{case}, the rounds reached: {error:?}"));
+        assert_eq!(outcome, completed(DONE_PAGE, 6), "{case}");
+        assert_eq!(device.script.inputs().len(), 6, "{case}");
+        assert_eq!(device.ends(), [pick_end(REACHED, 2, 2)], "{case}");
+
+        let unheld = admitted(case, &shop_task(5, Some(MARK), on_empty));
+        let mut device = Device::direct(unmarked());
+        let outcome = unheld
+            .run(&mut device)
+            .unwrap_or_else(|error| panic!("{case}, the condition not met: {error:?}"));
+        assert_eq!(outcome, completed(DONE_PAGE, 3), "{case}");
+        assert_eq!(device.finished(), closing, "{case}");
+        assert_eq!(device.script.inputs().len(), 2, "{case}");
+        assert_eq!(device.ends(), [pick_end(NOT_MET, 0, 5)], "{case}");
+    }
+
+    let exit = admitted("without on_empty", &shop_task(5, None, false));
+    let mut device = Device::direct(vec![
+        vec![plain(HOME)],
+        vec![cards((ALPHA, false), (BRAVO, false))],
+        vec![plain(DONE)],
+    ]);
+    let outcome = exit
+        .run(&mut device)
+        .unwrap_or_else(|error| panic!("without on_empty, the empty exit: {error:?}"));
+    assert_eq!(outcome, completed(DONE_PAGE, 3));
+    assert_eq!(device.decisions(), [(1, TaskSelectionOutcome::Empty)]);
+    assert_eq!(device.finished(), closing);
+    assert_eq!(device.script.inputs().len(), 2);
+    assert_eq!(device.ends(), [pick_end(NOT_MET, 0, 5)]);
+}
+
+// The brief's behaviour 1, an empty decision that does not stand: with `on_empty` declared, the
+// first round's list shows a card open whose name reads nothing, its identity unknown. The run
+// fails `selection_result_blocked` before any tap of `pick`, `open`'s tap its one input, no end of
+// the loop written and no key given.
+#[test]
+fn loop_empty_an_unknown_card_still_fails_the_empty_decision() {
+    let prepared = admitted("the select loop with on_empty", &shop_task(5, None, true));
+    let screens = vec![
+        vec![plain(HOME)],
+        vec![cards((ALPHA, false), (UNREAD, true))],
+        vec![plain(DONE)],
+    ];
+    let mut device = Device::direct(screens);
+
+    let error = failed("an unknown card", prepared.run(&mut device));
+
+    assert_eq!(
+        error.code().as_str(),
+        ExecutionKernelCode::SelectionResultBlocked.as_str(),
+        "{error}"
+    );
+    assert_eq!(device.decisions(), [(1, TaskSelectionOutcome::Empty)]);
+    assert_eq!(device.script.inputs().len(), 1);
+    assert!(device.ends().is_empty(), "{:?}", device.ends());
+}
+
+// The brief's behaviour 3: linear admission takes a select `first` that declares `on_empty` (no
+// `loop_select_on_empty`) where the loop page is mapped once to its key, and holds that page to the
+// rules of any `on_empty` page: no mapping lists it, or its one mapping has another key
+// (`select_on_empty_terminal`, naming `pick`); two mappings list it, written two ways (linear
+// admission's `terminal_page_duplicate`) or alike (the declaration's own check,
+// `contained_task_outcome_declaration_invalid`); the loop page is the task's target page, a step
+// `back` leading from done to the list (`select_on_empty_target`).
+#[test]
+fn loop_empty_admission_holds_the_loop_page_to_one_mapping_of_the_on_empty_key() {
+    linear_admission(&shop_task(3, None, true)).expect("the loop page mapped once to its key");
+    let mapping = |key: &str, page: &str| {
+        json!({"outcome_key": key, "effect": "no_designated_effect",
+               "terminal_pages": [page]})
+    };
+    let mapped = |mappings: Vec<Value>| {
+        let mut task = shop_task(3, None, true);
+        task["scheduling_outcome"] = json!({ "mappings": mappings });
+        task
+    };
+    let mut on_target = task(
+        "list",
+        vec![
+            tap("open", "home", "list"),
+            pick(),
+            tap("ok", "detail", "list"),
+            tap("close", "list", "done"),
+            tap("back", "done", "list"),
+        ],
+        Some(loop_of(("pick", "ok"), 3, ROUND_MS, None)),
+    );
+    on_target["operations"][1]["select"]["on_empty"] = json!({"outcome_key": SOLD_OUT_KEY});
+    on_target["scheduling_outcome"] = json!({"mappings": [mapping(SOLD_OUT_KEY, "list")]});
+    let terminal = Some("reason=select_on_empty_terminal operation=pick");
+    let cases: Vec<(&str, Value, &str, Option<&str>)> = vec![
+        (
+            "no mapping lists the loop page",
+            mapped(vec![mapping(DONE_KEY, "done")]),
+            LINEAR_INVALID,
+            terminal,
+        ),
+        (
+            "the loop page mapped to another key",
+            mapped(vec![
+                mapping(DONE_KEY, "done"),
+                mapping("task_other", "list"),
+            ]),
+            LINEAR_INVALID,
+            terminal,
+        ),
+        (
+            "two mappings list the loop page, written two ways",
+            mapped(vec![
+                mapping(DONE_KEY, "done"),
+                mapping(SOLD_OUT_KEY, "list"),
+                mapping("task_other", "neutral/list"),
+            ]),
+            LINEAR_INVALID,
+            Some("reason=terminal_page_duplicate"),
+        ),
+        (
+            "two mappings list the loop page, written alike",
+            mapped(vec![
+                mapping(DONE_KEY, "done"),
+                mapping(SOLD_OUT_KEY, "list"),
+                mapping("task_other", "list"),
+            ]),
+            ExecutionKernelCode::ContainedTaskOutcomeDeclarationInvalid.as_str(),
+            None,
+        ),
+        (
+            "the loop page is the target page",
+            on_target,
+            LINEAR_INVALID,
+            Some("reason=select_on_empty_target operation=pick"),
+        ),
+    ];
+    for (case, task, code, detail) in cases {
+        let error = linear_admission(&task).expect_err(case);
+        assert_eq!(error.code().as_str(), code, "{case}: {error}");
+        assert_eq!(error.detail(), detail, "{case}: {error}");
+    }
 }
