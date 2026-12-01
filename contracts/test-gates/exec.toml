@@ -4999,3 +4999,17 @@ tests = [
     "actingcommand-lab-rescue::lib::install::gate_482_k1c::k1c_l2_a_stop_under_not_is_refused_alike_and_a_trigger_or_a_certain_key_is_planned",
 ]
 incident = ["#482 K1-C"]
+
+# Workflow #500 SEEK-REC (0.12.113; contracts/lab-recording.md, "A paged choice: straight to the wanted page"): the recording's half of #500 SEEK. Recordings made as stage one makes them (taps through record_press with a fake Runtime) on a synthetic 128x128 list of three pages of three made-up names each, a page mark of its own noise on each page and the two page controls' boxes, the stand-in name reader, no clock: the start tap, two taps forward, one back, the press on echo (page 1), the detail screen. The taps folded with pages {forward, back, axis}: each told by its box, the fold keeping both; the select with scan.stop seek marked: its click echo's row, every number by the rules (reposition 72, settle 100 and 1700, the spacing the list's extents 80 and 128, one column, anchors 5, two viewports, flips 4, 16900 ms, page step 80, both thresholds 950), each page's names, the screens' pages, the offline entry's run from page 0 to each page (0, 1, 2 flips) and back along the demonstrated way to echo; record ready ready; record stop writes the scan with rect and back_rect, page_order {checks of the three marks, page_step_px, seek {stage, members}}, start and end the first and last marks, no on_empty and no mapping of one, the variable ordered with max_count 1 and given_by rule, the page marks' templates and assets, admitted, lab.selects with each page's run, first_decision would_click with the rule's value handed (1); fold refusals: a tap in neither box tap_outside_controls, the boxes swapped back_before_forward, forward after back move_after_back, overlapping boxes and pages beside unfold_scan validation_failed (2); request refusals: wanted on a page fold stop_not_of_fold, end_with_seek, wanted_value_with_seek, on_empty_with_seek, seek_pressed_missing, an advance number or a threshold above 1000 validation_failed (3); two pages with one mark seek_page_marks_alike naming pages 1 and 2, a given threshold 990 seek_page_mark_unmatched (4); a name on two pages, on none, and a page shown again after the tap back with another name, each refused (5); the package built twice and written by record stop byte for byte one, its self-check running a seek to each page (6); the taps opening the recording: first_decision would_select echo with the value echo (7). Recordings without a page fold are pinned by the S2-9a, S2-9b and self-scan gates, untouched.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab::lib::gate_500_seek_rec::seekrec_page_taps_fold_and_generate_a_scan_that_seeks_its_page",
+    "actingcommand-lab::lib::gate_500_seek_rec::seekrec_a_tap_outside_both_controls_and_every_other_fold_problem_is_refused",
+    "actingcommand-lab::lib::gate_500_seek_rec::seekrec_each_refusal_of_a_paged_request_writes_nothing",
+    "actingcommand-lab::lib::gate_500_seek_rec::seekrec_page_marks_too_alike_name_their_two_pages_and_a_threshold_too_high_its_page",
+    "actingcommand-lab::lib::gate_500_seek_rec::seekrec_a_name_on_two_pages_on_none_or_a_page_shown_again_otherwise_is_refused",
+    "actingcommand-lab::lib::gate_500_seek_rec::seekrec_the_package_is_generated_byte_for_byte_again_with_a_run_to_each_page",
+    "actingcommand-lab::lib::gate_500_seek_rec::seekrec_a_paged_choice_on_the_first_step_decides_first_along_its_way",
+]
+incident = ["#500 SEEK-REC"]

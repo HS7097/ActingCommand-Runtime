@@ -517,6 +517,7 @@ impl Bench {
                 kind,
                 step: Some(step),
                 first: None,
+                pages: None,
             }),
             ..MarkRequest::default()
         };

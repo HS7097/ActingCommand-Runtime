@@ -2010,6 +2010,76 @@ the numbers the Lab measures, listed and given in their place).
 - **What cannot be judged offline**, for the trial on the device: the first kind's list, and a list
   without the wanted item, which only the device shows stopping.
 
+### A paged choice: straight to the wanted page
+
+Workflow #500 SEEK-REC (since 0.12.113; the recording's half of #500 SEEK,
+[selection-graph.md](selection-graph.md), "A scan that seeks its page"). A list of pages turned by
+two page controls (a next and a previous button), each page showing its own mark at one place and
+a few rows, is recorded as it is played: the list on its first page (a list that opens on the page
+last shown is set to its first page before the recording), a tap on the forward control to each
+next page up to the last, taps on the back control to the wanted page, the press on the wanted row.
+
+```json
+{"schema_version":"actingcommand.lab-record-mark.v1","step_action":{"kind":"fold_scan","step":9,"first":3,
+ "pages":{"forward":{"x":1180,"y":330,"width":60,"height":60},"back":{"x":40,"y":330,"width":60,"height":60},
+          "axis":"vertical"}}}
+```
+
+- **The fold.** `fold_scan` with `pages {forward, back, axis}` (request form only) folds the taps
+  from `first` to `step - 1` as a fold of swipes is folded ("Folding swipes into a scrolling
+  search", its range and loss rules alike), each tap told forward or back by the box its point lies
+  in; `axis` is the axis the rows run along on each page. The fold keeps the two boxes
+  (`scan_fold.pages`; absent on a fold of swipes). Refused, `record_scan_invalid`: a tap in neither
+  box (`tap_outside_controls`), a first tap on the back control (`back_before_forward`), a forward
+  tap after a back one (`move_after_back`), a step between that is no executed tap
+  (`fold_range_invalid`); two boxes that overlap, lie outside the frame or have no size, or `pages`
+  beside another step action, `validation_failed`.
+- **The select.** The press step's select gives `rows` and `scan {list, start, stop: "seek",
+  numbers?}`, `start` the region of the page mark (at the same place on every page), `wanted` its
+  `name` alone and `pressed`, the demonstrated name; a rule gives the variable's value. Refused,
+  `record_select_invalid`: `stop_not_of_fold` (seek on a fold of swipes, end or wanted on a fold of
+  taps), `end_with_seek`, `wanted_value_with_seek` (a default or fixed names), `on_empty_with_seek`,
+  `seek_pressed_missing`; a number of a scrolling select's advance, or a threshold above 1000, is
+  `validation_failed`.
+- **What the self-test reads** (`record_mark_rejected` reasons, and `record_step_self_mismatch` in
+  `record stop`'s `selects`): each page's names are those its first screen reads (the first screen,
+  then the one after each forward tap); a name read on two pages (`seek_name_on_two_pages`, the
+  name and both pages), a name of `names` no page shows (`seek_name_on_no_page`), a page shown again
+  after a tap back, or the offline entry's run to it, that does not read exactly its names
+  (`seek_member_unread`, `missing` and `other`), a page without rows (`scan_rows_not_found`) are
+  refused. Every page's mark is scored on every screen: the page marks' threshold `T` must lie the
+  margin `M` = 30 thousandths above every other page's score and below every page's own
+  (`seek_page_marks_alike`, the two pages named, or `seek_page_mark_unmatched`). Then the kernel's
+  offline entry (`dry_run_scan_decide`) runs from the first page to each page with its first name
+  as the rule's value, and from the last page back over the screens after the back taps with the
+  pressed name: each stops early on its page, reads every position and decides that name
+  (`scan_coverage_incomplete`, `scan_position_unread`, `scan_decision_mismatch`). `scan.pages`
+  keeps the boxes, `members`, `marks {closest, own}` and `runs`; each screen its `page`.
+- **The numbers** (`b`, `e` the list's and the row's extents along the axis, `c` the list's across
+  it, `N` the pages): `reposition_max_content_step_px` `b − e`; `settle_interval_ms` the first
+  forward tap's after loop's (`first_forward_tap`), `settle_timeout_ms` twice the longest wait plus
+  it (`fold_taps`); tolerance, margin, signature as a scrolling select's; `spacing_columns` 1, the
+  gaps along the axis and the trailing gap `b`, across it `c` (`list_and_row`: the scan reads one
+  page, whose rows the self-test proves read whole); `max_instances` the most anchors on a page's
+  screen plus 2; `max_viewports` 2; `max_reposition_viewports` `2 (N − 1)`, 1 to 128 (`pages`);
+  `max_ms` as a scrolling select's with a tap's own time 0; `page_step_px` `b`;
+  `anchor_threshold_milli` the recording's default template threshold (`recording_defaults`);
+  `page_mark_threshold_milli` that default or the closest other page's score plus `M`, at most
+  1000 (`page_marks`). Each may be given in `scan.numbers`; one not measured is
+  `scan_number_not_measured` with its name.
+- **What `record stop` generates**: the scan with `advance` and `reposition` of `kind: "rect"`
+  (`rect` the forward box, `back_rect` the back box), the advance's `page_order {checks, page_step_px,
+  seek {variable, members}}`, the checks `select/step_ii/page_kk` cut from each page's first screen
+  at `start` with the page marks' threshold, `start {check: page_00, rewind: true}` and `end
+  {check}` the last page's; the anchor's template with its threshold; no `early_stop`, no
+  `on_empty` and no mapping of one (a value its page does not show fails the run,
+  `selection_not_selected`); the variable `ordered` with `min_count` and `max_count` 1 and
+  `given_by: "rule"`, no default. A package of it needs `package` 37 (the seek). The self-checks run
+  the offline entry as at mark time; `first_decision` of one at step 1 runs it along the
+  demonstrated way with the pressed name as the value, and the offline simulation of a package with
+  one is handed the pressed name as each such variable's value. A recording without a fold of page
+  taps is generated byte for byte as before.
+
 ### Endings
 
 #463 R2 (since 0.12.61, [v012-register.md](v012-register.md) §1.384; the owner's requirement on

@@ -705,6 +705,22 @@ pub struct StepScanFold {
     pub axis: FoldAxis,
     pub moves: Vec<FoldedMove>,
     pub folded_at_unix_ms: u64,
+    /// #500 SEEK-REC (`contracts/lab-recording.md`, "A paged choice: straight to the wanted
+    /// page"): on a fold of taps on a paged list's two page controls, in place of swipes, the box
+    /// of each control; `axis` is then the axis the list's rows run along on each page, as the
+    /// request states it. Absent on a fold of swipes, so that it is byte for byte what an earlier
+    /// build wrote; an earlier build refuses a fold that holds it (unknown member).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pages: Option<FoldPages>,
+}
+
+/// #500 SEEK-REC: the two page controls a fold of taps names, each a box of the frame: a tap in
+/// `forward` shows the next page, a tap in `back` the page before.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FoldPages {
+    pub forward: RecordRect,
+    pub back: RecordRect,
 }
 
 /// #463 S2-8': one folded swipe: its step and whether it runs in the first swipe's direction
@@ -1988,11 +2004,16 @@ pub struct SelectScanSpec {
 /// scrolling choice: straight to the wanted item"): `wanted`: the wanted item is known, so the
 /// list is scrolled straight to it, and the scan stops early where it shows (`early_stop`); its
 /// end mark may be left out.
+/// #500 SEEK-REC (`contracts/lab-recording.md`, "A paged choice: straight to the wanted page"):
+/// `seek`: a list of pages turned by two page controls, whose demonstration taps forward from the
+/// first page to the last and back to the wanted one: the scan turns straight to the page that
+/// shows the value a rule gives the package's variable, and reads that page alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ScanStop {
     End,
     Wanted,
+    Seek,
 }
 
 /// #463 S2-9a: one number of a scrolling select's scan or layout that the Lab measures from the
@@ -2021,6 +2042,11 @@ pub enum ScanNumber {
     MaxViewports,
     MaxRepositionViewports,
     MaxMs,
+    /// #500 SEEK-REC: a paged choice's alone: the page step of its page order, the threshold of
+    /// the row's anchor and the threshold of every page's mark, each in thousandths.
+    PageStepPx,
+    AnchorThresholdMilli,
+    PageMarkThresholdMilli,
 }
 
 /// #463 S2-9a: whether a number was measured by the Lab or given in the request. #463 S2-9b (the
@@ -2057,6 +2083,15 @@ pub enum ScanNumberSource {
     NamesRead,
     ScanMoves,
     Generator,
+    /// #500 SEEK-REC: a paged choice's: the first forward tap as recorded (`first_forward_tap`),
+    /// the fold's taps and their after loops (`fold_taps`), the pages the demonstration showed
+    /// (`pages`), the marks of those pages compared on every screen (`page_marks`), and the
+    /// recording's own default template threshold (`recording_defaults`).
+    FirstForwardTap,
+    FoldTaps,
+    Pages,
+    PageMarks,
+    RecordingDefaults,
 }
 
 /// #463 S2-9a: one number as the select's scan holds it: its value, whether it was measured or
@@ -2096,6 +2131,8 @@ pub enum ScanRegion {
     Click,
     Start,
     End,
+    /// #500 SEEK-REC: a page's mark, cut from that page's screen at the request's `start`.
+    PageMark,
 }
 
 /// #463 S2-9a: one screen of the demonstration a scrolling select reads: the stored frame, the
@@ -2115,6 +2152,10 @@ pub struct ScanScreen {
     pub names: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content_offset_px: Option<i64>,
+    /// #500 SEEK-REC: of a paged choice, the page the screen shows, 0 the first; absent on every
+    /// other screen, so that a scrolling select is byte for byte what an earlier build wrote.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<u32>,
 }
 
 /// #463 S2-9a: a decision of the kernel's offline entry over the demonstration, by its kind:
@@ -2178,6 +2219,65 @@ pub struct SelectScanState {
     pub numbers: Vec<ScanNumberValue>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome: Option<ScanSelfTestOutcome>,
+    /// #500 SEEK-REC: of a paged choice, its page controls, the names each page showed, how its
+    /// pages' marks compared and the offline entry's run to each page; absent on every other
+    /// select, so that a scrolling select is byte for byte what an earlier build wrote.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pages: Option<ScanPages>,
+}
+
+/// #500 SEEK-REC (`contracts/lab-recording.md`, "A paged choice: straight to the wanted page"):
+/// what a paged choice keeps besides a scrolling select's scan: the fold's two page controls
+/// (`forward`, `back`), the names the demonstration read on each page, page 0 first (`members`,
+/// the page order's `seek.members`; empty until the screens are read), how the pages' marks
+/// compared on the screens (`marks`), and the kernel's offline entry turning to each page with
+/// one of its names as the rule's value (`runs`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScanPages {
+    pub forward: RecordRect,
+    pub back: RecordRect,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub members: Vec<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub marks: Option<ScanPageMarks>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runs: Vec<ScanSeekRun>,
+}
+
+/// #500 SEEK-REC: how the pages' marks compared on the demonstration's screens: the highest
+/// score a page's mark reached on a screen of another page (`closest`) and the lowest it reached
+/// on a screen of its own page (`own`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScanPageMarks {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closest: Option<ScanMarkScore>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own: Option<ScanMarkScore>,
+}
+
+/// #500 SEEK-REC: one score of a page's mark (`mark`, its page) on a screen of the page `screen`
+/// (`frame_id`), in thousandths.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScanMarkScore {
+    pub mark: u32,
+    pub screen: u32,
+    pub frame_id: String,
+    pub score_milli: i64,
+}
+
+/// #500 SEEK-REC: the kernel's offline entry turning to the page `page` from the first page with
+/// `name` as the rule's value: the flips it made, its coverage and its decision.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScanSeekRun {
+    pub page: u32,
+    pub name: String,
+    pub flips: u32,
+    pub coverage: ScanCoverageState,
+    pub decision: ScanDecision,
 }
 
 impl SelectScanState {
@@ -2484,6 +2584,22 @@ pub struct StepAction {
     /// without it, which is then byte for byte what it was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first: Option<u32>,
+    /// #500 SEEK-REC (`contracts/lab-recording.md`, "A paged choice: straight to the wanted
+    /// page"): `fold_scan` folds taps on a paged list's two page controls in place of swipes; with
+    /// no other kind. Absent on a request without it, which is then byte for byte what it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pages: Option<FoldPagesSpec>,
+}
+
+/// #500 SEEK-REC: the page controls of a fold of taps as a request gives them: the box of the
+/// control that shows the next page (`forward`), the box of the one that shows the page before
+/// (`back`), and the axis the list's rows run along on each page (`axis`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FoldPagesSpec {
+    pub forward: RecordRect,
+    pub back: RecordRect,
+    pub axis: FoldAxis,
 }
 
 /// `record start` options; game, server and locale are already canonical.

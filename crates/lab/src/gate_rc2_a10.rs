@@ -150,6 +150,7 @@ fn a10_step_and_stop_treat_an_undecodable_recording_as_unavailable_and_leave_it_
                 kind: StepActionKind::CloseStep,
                 step: None,
                 first: None,
+                pages: None,
             }),
             ..MarkRequest::default()
         },

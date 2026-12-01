@@ -1710,6 +1710,7 @@ fn l2_fix2_reopen_step_clears_names_changed_after_press() {
                 kind: StepActionKind::ReopenStep,
                 step: Some(1),
                 first: None,
+                pages: None,
             }),
             ..MarkRequest::default()
         })

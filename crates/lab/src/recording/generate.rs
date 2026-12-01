@@ -2532,12 +2532,13 @@ fn target_families(plan: &Plan) -> LabResult<Map<String, Value>> {
     // #463 S2-9a: a scrolling select's name target, which no page rule names, and its templates:
     // the row's anchor, the start mark and the end mark.
     for (step, select) in plan.select_steps() {
-        if select.scan.is_some() {
+        if let Some(state) = &select.scan {
             ocr.push(super::scan::name_target(plan, step, &select.declaration)?);
             templates.extend(super::scan::template_targets(
                 plan,
                 step,
                 &select.declaration,
+                state,
             )?);
         }
     }
@@ -2984,12 +2985,48 @@ pub(crate) fn fixed_policy_members(wanted: &str, fixed: &[&str]) -> [(&'static s
 /// preference, its default the one name `wanted.default`; its texts are under the package's locale
 /// and made of what the recording holds.
 fn choice_variable_json(plan: &Plan, select: &SelectSpec) -> Value {
+    // #500 SEEK-REC: a paged choice's variable is one key a rule gives.
+    if super::scan::seeks_page(select) {
+        return rule_variable_declaration(&plan.locale, &select.names, &select.wanted.name);
+    }
     variable_declaration(
         &plan.locale,
         &select.names,
         &select.wanted.name,
         select.wanted.first(),
     )
+}
+
+/// #500 SEEK-REC (`contracts/lab-recording.md`, "A paged choice: straight to the wanted page"):
+/// the variable of a paged choice: `ordered` as [`variable_declaration`] writes one (its name, its
+/// title, its options the names), but one key at a time (`min_count` and `max_count` 1, the one key
+/// its scan seeks the page of) and given by a rule (`given_by: "rule"`), so with no default.
+fn rule_variable_declaration(locale: &str, names: &[SelectNameSpec], wanted: &str) -> Value {
+    let text = |value: &str| {
+        let mut text = Map::new();
+        text.insert(locale.to_owned(), json!(value));
+        Value::Object(text)
+    };
+    let options = names
+        .iter()
+        .map(|name| {
+            let title = name
+                .aliases
+                .iter()
+                .find(|alias| (1..=MAX_PACK_CATALOG_TITLE_BYTES).contains(&alias.len()))
+                .map_or(name.id.as_str(), String::as_str);
+            json!({"value": name.id, "title": text(title)})
+        })
+        .collect::<Vec<_>>();
+    json!({
+        "name": wanted,
+        "type": "ordered",
+        "title": text(wanted),
+        "options": options,
+        "min_count": 1,
+        "max_count": 1,
+        "given_by": "rule"
+    })
 }
 
 /// #463 SEL-F: the declaration [`choice_variable_json`] writes, from what it is made of: the

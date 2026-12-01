@@ -31,6 +31,12 @@
 //! and no `on_empty` ([`ends_empty`]): found, it presses; where the list stops moving first, the
 //! run fails with the kernel's `selection_scan_early_stop_unreached`. The offline entry must stop
 //! early on the pressed name; a name no screen shows is not judged offline then.
+//!
+//! #500 SEEK-REC (`contracts/lab-recording.md`, "A paged choice: straight to the wanted page"): a
+//! third kind, `stop: "seek"`, over a list of pages turned by two page controls, whose taps are
+//! folded into the press step in place of swipes ([`seek`]).
+
+mod seek;
 
 use super::checks::{CHECK_FAILED, demonstrated_failure, slot_verdicts, without_check_gates};
 use super::crosscheck::{
@@ -46,10 +52,10 @@ use super::marks::MarkRejection;
 use super::model::{
     AfterCaptureRecord, ClickGesture, FoldAxis, FoldDirection, LabRecording, RecordPoint,
     RecordRect, RecordedFrame, RecordedMark, RecordingStep, ScanAbsentRun, ScanDecision,
-    ScanMeasuredStep, ScanNumber, ScanNumberOrigin, ScanNumberSource, ScanNumberValue, ScanRegion,
-    ScanScreen, ScanScreenRole, ScanSelfTestOutcome, ScanStop, SelectFrameDecision, SelectRowsSpec,
-    SelectScanSpec, SelectScanState, SelectSelfTest, SelectSpec, SelfTestStatus, StepScanFold,
-    StepSelect,
+    ScanMeasuredStep, ScanNumber, ScanNumberOrigin, ScanNumberSource, ScanNumberValue, ScanPages,
+    ScanRegion, ScanScreen, ScanScreenRole, ScanSelfTestOutcome, ScanStop, SelectFrameDecision,
+    SelectRowsSpec, SelectScanSpec, SelectScanState, SelectSelfTest, SelectSpec, SelfTestStatus,
+    StepScanFold, StepSelect,
 };
 use super::ready::press_frame;
 use super::select::{
@@ -126,6 +132,10 @@ pub struct RecordReviewScan {
     pub outcome: Option<ScanSelfTestOutcome>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub when_absent: Option<ScanWhenAbsent>,
+    /// #500 SEEK-REC: a paged choice's page controls, each page's names, how the pages' marks
+    /// compared and the offline entry's run to each page; absent on every other select.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pages: Option<ScanPages>,
 }
 
 /// #463 S2-9b: how a run of a scrolling select ends when the wanted item is in no row of its list.
@@ -173,12 +183,42 @@ fn without_end(scan: &SelectScanSpec) -> bool {
     scan.stop == Some(ScanStop::Wanted) && scan.end.is_none()
 }
 
+/// #500 SEEK-REC: whether `scan` is a paged choice's, which turns straight to the page of the value
+/// a rule gives and reads that page alone (`stop: "seek"`).
+fn seeks(scan: &SelectScanSpec) -> bool {
+    scan.stop == Some(ScanStop::Seek)
+}
+
+/// #500 SEEK-REC: whether `select` is a paged choice ([`seeks`]).
+pub(crate) fn seeks_page(select: &SelectSpec) -> bool {
+    select.scan.as_ref().is_some_and(seeks)
+}
+
+/// #500 SEEK-REC: the value a rule hands the variable of each paged choice of `plan` in a run of
+/// the whole package the Lab simulates offline (a paged choice's variable has no default): its
+/// pressed name, as the demonstration pressed it, `(name, ["<pressed>"])` each; none for a package
+/// without a paged choice, which is simulated as before.
+pub(crate) fn rule_given_values(plan: &Plan) -> Vec<(String, Value)> {
+    plan.select_steps()
+        .into_iter()
+        .filter(|(_, select)| seeks_page(&select.declaration))
+        .map(|(_, select)| {
+            let spec = &select.declaration;
+            (spec.wanted.name.clone(), json!([spec.pressed_name()]))
+        })
+        .collect()
+}
+
 /// #463 S2-9b: whether `select` can end a run normally when the wanted name is in no row or slot
 /// (`on_empty`): every select but a scrolling one straight to the wanted item without an end mark,
 /// beside whose scan the kernel refuses `on_empty` (`contracts/selection-graph.md`, "A scan
-/// without an end").
+/// without an end"). #500 SEEK-REC: nor a paged choice, beside whose seek the kernel refuses it
+/// too ("A scan that seeks its page"): it reads one page.
 pub(crate) fn ends_empty(select: &SelectSpec) -> bool {
-    !select.scan.as_ref().is_some_and(without_end)
+    !select
+        .scan
+        .as_ref()
+        .is_some_and(|scan| without_end(scan) || seeks(scan))
 }
 
 /// #463 S2-9b: the coverage the kernel's offline entry must give the pressed name: complete for
@@ -190,6 +230,8 @@ fn decided_coverage(scan: &SelectScanSpec) -> &'static [ScanCoverageState] {
         (Some(ScanStop::Wanted), Some(_)) => {
             &[ScanCoverageState::EarlyStopped, ScanCoverageState::Complete]
         }
+        // #500 SEEK-REC: a paged choice reads its one page as a scan stopped early there.
+        (Some(ScanStop::Seek), _) => &[ScanCoverageState::EarlyStopped],
         _ => &[ScanCoverageState::Complete],
     }
 }
@@ -220,11 +262,15 @@ fn asset_of(plan: &Plan, step: &PlanStep, part: &str) -> String {
 }
 
 /// The templates a scrolling select declares: the row's anchor and the start mark, and the end
-/// mark when it is declared.
-fn template_parts(spec: &SelectSpec) -> Vec<&'static str> {
-    let mut parts = vec![ANCHOR, START];
+/// mark when it is declared. #500 SEEK-REC: a paged choice's, the row's anchor and every page's
+/// mark (`state`'s pages).
+fn template_parts(spec: &SelectSpec, state: &SelectScanState) -> Vec<String> {
+    if seeks_page(spec) {
+        return seek::template_parts(state);
+    }
+    let mut parts = vec![ANCHOR.to_owned(), START.to_owned()];
     if spec.scan.as_ref().is_some_and(|scan| scan.end.is_some()) {
-        parts.push(END);
+        parts.push(END.to_owned());
     }
     parts
 }
@@ -274,6 +320,7 @@ fn region_word(region: ScanRegion) -> &'static str {
         ScanRegion::Click => "click",
         ScanRegion::Start => "start",
         ScanRegion::End => "end",
+        ScanRegion::PageMark => "page_mark",
     }
 }
 
@@ -318,7 +365,8 @@ pub(crate) fn validate_scan_shape(step: Option<u32>, select: &SelectSpec) -> Lab
             SelectProblem::ScanStopMissing,
             "the request's scan states no stop: say which kind of scrolling choice the step holds \
              (\"end\": the list is read to its end, then chosen; \"wanted\": the list is scrolled \
-             straight to the wanted item)",
+             straight to the wanted item; \"seek\": a list of pages is turned straight to the page \
+             of the value a rule gives)",
         ));
     }
     if without_end(scan) && select.on_empty_key.is_some() {
@@ -329,6 +377,9 @@ pub(crate) fn validate_scan_shape(step: Option<u32>, select: &SelectSpec) -> Lab
              end normally there; where the item is not found the run fails. Leave on_empty_key \
              out, or record the list's end once and declare the end mark",
         ));
+    }
+    if seeks(scan) {
+        seek::validate_shape(step, select, scan)?;
     }
     let rects = [
         rows.row,
@@ -348,13 +399,24 @@ pub(crate) fn validate_scan_shape(step: Option<u32>, select: &SelectSpec) -> Lab
         ));
     }
     for (word, value) in &scan.numbers {
-        if serde_json::from_value::<ScanNumber>(json!(word)).is_err() {
+        let Ok(name) = serde_json::from_value::<ScanNumber>(json!(word)) else {
             return Err(shape(format!(
                 "scan.numbers: '{word}' is no number of a scan"
+            )));
+        };
+        // #500 SEEK-REC: a number of the other kind of scan is read by no package of this one.
+        if !seek::number_of_kind(name, seeks(scan)) {
+            return Err(shape(format!(
+                "scan.numbers: '{word}' is no number of this kind of scan (scan.stop)"
             )));
         }
         if *value == 0 {
             return Err(shape(format!("scan.numbers: '{word}' must be at least 1")));
+        }
+        if seek::thousandths(name) && *value > 1000 {
+            return Err(shape(format!(
+                "scan.numbers: '{word}' is a threshold in thousandths, at most 1000"
+            )));
         }
     }
     Ok(())
@@ -366,7 +428,8 @@ pub(crate) fn validate_scan_shape(step: Option<u32>, select: &SelectSpec) -> Lab
 /// wanted item may declare none).
 pub(crate) fn end_not_recorded(step: &RecordingStep) -> Option<LabError> {
     let scan = step.select.as_ref()?.declaration.scan.as_ref()?;
-    if scan.end.is_some() || scan.stop == Some(ScanStop::Wanted) {
+    // #500 SEEK-REC: nor a paged choice, whose pages' marks are its ends.
+    if scan.end.is_some() || matches!(scan.stop, Some(ScanStop::Wanted | ScanStop::Seek)) {
         return None;
     }
     let index = step.index;
@@ -428,6 +491,7 @@ pub(crate) fn review_sheet(
         numbers: state.numbers.clone(),
         outcome: state.outcome.clone(),
         when_absent: when_absent(task_id, &select.declaration, scan, opens_loop),
+        pages: state.pages.clone(),
     })
 }
 
@@ -444,6 +508,21 @@ fn when_absent(
 ) -> Option<ScanWhenAbsent> {
     let kind = scan.stop?;
     let end_declared = scan.end.is_some();
+    // #500 SEEK-REC: a paged choice reads the one page that holds the value; a value its page does
+    // not show is the kernel's `selection_not_selected`.
+    if kind == ScanStop::Seek {
+        return Some(ScanWhenAbsent {
+            kind,
+            end_declared,
+            run: ScanAbsentEnd::Fails,
+            outcome_key: None,
+            fails_with: Some(
+                ExecutionKernelCode::SelectionNotSelected
+                    .as_str()
+                    .to_owned(),
+            ),
+        });
+    }
     if end_declared && opens_loop {
         return Some(ScanWhenAbsent {
             kind,
@@ -587,6 +666,10 @@ pub(crate) fn add_scan_member(
     spec: &SelectSpec,
     state: &SelectScanState,
 ) -> LabResult<()> {
+    // #500 SEEK-REC: a paged choice's scan turns its pages by its two page controls.
+    if seeks_page(spec) {
+        return seek::add_member(declared, plan, step, spec, state);
+    }
     let (rows, scan) = rows_and_scan(spec)?;
     let number = |name: ScanNumber| state.number(name);
     let point = |at: RecordPoint| json!({"x": at.x, "y": at.y, "width": 1, "height": 1});
@@ -690,12 +773,17 @@ pub(crate) fn name_target(plan: &Plan, step: &PlanStep, spec: &SelectSpec) -> La
 
 /// #463 S2-9a: the template targets of a scrolling select: the row's anchor, searched in the list;
 /// the start mark and the end mark, each searched at its own region, unmoved, so that it passes
-/// only where the list stands at that end.
+/// only where the list stands at that end. #500 SEEK-REC: a paged choice's, the row's anchor and
+/// every page's mark, each with its threshold (`state`'s numbers).
 pub(crate) fn template_targets(
     plan: &Plan,
     step: &PlanStep,
     spec: &SelectSpec,
+    state: &SelectScanState,
 ) -> LabResult<Vec<Value>> {
+    if seeks_page(spec) {
+        return seek::template_targets(plan, step, spec, state);
+    }
     let (_, scan) = rows_and_scan(spec)?;
     let mut parts = vec![(ANCHOR, scan.list), (START, scan.start)];
     if let Some(end) = scan.end {
@@ -724,11 +812,11 @@ pub(crate) fn template_targets(
 pub(crate) fn template_assets(plan: &Plan) -> Vec<(String, String)> {
     let mut assets = Vec::new();
     for (step, select) in plan.select_steps() {
-        if select.scan.is_none() {
+        let Some(state) = &select.scan else {
             continue;
-        }
-        for part in template_parts(&select.declaration) {
-            assets.push((target_id(plan, step, part), asset_of(plan, step, part)));
+        };
+        for part in template_parts(&select.declaration, state) {
+            assets.push((target_id(plan, step, &part), asset_of(plan, step, &part)));
         }
     }
     assets
@@ -741,10 +829,22 @@ pub(crate) fn template_assets(plan: &Plan) -> Vec<(String, String)> {
 pub(crate) fn template_crops(plan: &Plan) -> LabResult<Vec<(String, RecordRect)>> {
     let mut crops = Vec::new();
     for (step, select) in plan.select_steps() {
-        if select.scan.is_none() {
+        let Some(state) = &select.scan else {
+            continue;
+        };
+        let (rows, scan) = rows_and_scan(&select.declaration)?;
+        // #500 SEEK-REC: a paged choice's anchor, and every page's mark at the request's `start`.
+        if seeks(scan) {
+            for part in template_parts(&select.declaration, state) {
+                let rect = if part == ANCHOR {
+                    rows.anchor
+                } else {
+                    scan.start
+                };
+                crops.push((target_id(plan, step, &part), rect));
+            }
             continue;
         }
-        let (rows, scan) = rows_and_scan(&select.declaration)?;
         crops.push((target_id(plan, step, ANCHOR), rows.anchor));
         crops.push((target_id(plan, step, START), scan.start));
         if let Some(end) = scan.end {
@@ -774,6 +874,10 @@ pub(crate) fn scan_crops(
     state: &SelectScanState,
     cache: &FrameCache,
 ) -> LabResult<Vec<(String, Vec<u8>)>> {
+    // #500 SEEK-REC: a paged choice's anchor and every page's mark, each from its page's screen.
+    if seeks_page(spec) {
+        return seek::crops(plan, step, spec, state, cache);
+    }
     let (rows, scan) = rows_and_scan(spec)?;
     let first = state
         .screens
@@ -1399,6 +1503,7 @@ fn screens_of(
         regions,
         names: Vec::new(),
         content_offset_px: None,
+        page: None,
     }];
     for moved in &fold.moves {
         let swipe = step_ref(recording, moved.step).ok_or_else(|| screen_missing(index, None))?;
@@ -1418,6 +1523,7 @@ fn screens_of(
             regions: vec![ScanRegion::List],
             names: Vec::new(),
             content_offset_px: None,
+            page: None,
         });
     }
     if scan.end.is_some()
@@ -1827,6 +1933,23 @@ pub(crate) fn check_scan_select(
             ),
         ));
     };
+    // #500 SEEK-REC: a paged choice reads the taps on its page controls, every other kind swipes.
+    if seeks(scan) != fold.pages.is_some() {
+        let (kind, folded) = if seeks(scan) {
+            ("seek", "swipes")
+        } else {
+            ("end or wanted", "taps on page controls")
+        };
+        return Err(refuse(
+            SelectProblem::StopNotOfFold,
+            format!(
+                "the select of step {index} states scan.stop {kind}, and its fold holds {folded}: a \
+                 paged choice (seek) reads the taps on its two page controls folded with pages, a \
+                 scrolling choice (end, wanted) the swipes folded without; fold the step's moves \
+                 again or state the other kind"
+            ),
+        ));
+    }
     let size = recording.coordinate_space.ok_or_else(|| {
         blocked(
             "record_step_frame_missing",
@@ -1881,6 +2004,10 @@ pub(crate) fn check_scan_select(
             ));
         }
     }
+    // #500 SEEK-REC: a paged choice reads its pages over the taps of its fold.
+    if let Some(pages) = fold.pages {
+        return seek::check(recording, probe, frames, ocr, (current, &fold, pages));
+    }
     let mut screens = screens_of(recording, &probe.step, &fold, rows, scan)?;
     if ocr.ocr_provider().is_none() {
         return Err(ocr.unavailable_error(None).unwrap_or_else(|| {
@@ -1933,6 +2060,7 @@ pub(crate) fn check_scan_select(
         screens: screens.clone(),
         numbers: scan_numbers(index, &spec, fold.axis, &swipes, None)?,
         outcome: None,
+        pages: None,
     };
     let instant = recording.record_started_at_unix_ms;
     let mut rejections = Vec::new();
@@ -2586,30 +2714,19 @@ fn mismatch(step: &PlanStep, frame_id: Option<&str>, reason: &str, detail: Value
     )
 }
 
-/// #463 S2-9a, self-check item 8 for a scrolling select: on every live frame of the step the
-/// kernel's dry run of the package decides as for a fixed-slot select (its rows actionable in the
-/// list each read, the pressed name selecting the row the press hit on the primary frame); on every
-/// screen of the demonstration the step's page is the one page of the package that passes (another
-/// page passing there is the kernel's `select_page_mismatch`, `self_test_error`) and every row reads
-/// a known name; and the kernel's offline entry over the forward screens decides the pressed name
-/// over complete coverage with every position read, and a name no screen shows empty over complete
-/// coverage. Each failure is `record_step_self_mismatch` with its `reason`, met by `failures`; the
-/// step's entry (`item`) gains `frames` and `scan`. #463 S2-9b, straight to the wanted item: the
-/// pressed name's run stops early ([`decided_coverage`]); without an end mark no name no screen
-/// shows is run, and the wanted default is a name read on the first screen or one after a forward
-/// swipe (`scan_default_not_shown`): a run with the package's default values could only find it
-/// beyond the recorded screens, where no offline entry can follow it. #463 PRIV-SCAN: beside the
-/// entry it fills, what a public recording's provenance records of the select ([`ScanRecord`]).
-pub(crate) fn scan_select_checks(
+/// #463 S2-9a, self-check item 8 for a scrolling select, its first part (#500 SEEK-REC: one
+/// function, a paged choice's too): every live frame of the step `step` (its select `spec`) judged
+/// by the kernel's dry run of the package as the mark-time self-test judges it
+/// ([`judge_live_frame`]), each refusal `record_step_self_mismatch` with its reason, met by
+/// `failures` (a row's name unread about the target that reads it); the decisions of the frames
+/// that hold.
+fn live_checks(
     prepared: &PreparedContainedTask,
     plan: &Plan,
-    (step, select, state): (&PlanStep, &StepSelect, &SelectScanState),
+    (step, spec): (&PlanStep, &SelectSpec),
     cache: &FrameCache,
     failures: &mut Failures,
-    item: &mut Value,
-) -> LabResult<ScanRecord> {
-    let spec = &select.declaration;
-    let (_, scan) = rows_and_scan(spec)?;
+) -> LabResult<Vec<SelectFrameDecision>> {
     let operation = plan.operation_id(step);
     let instant = plan.generated_at_unix_ms;
     let on = |frames: &[String]| Locus {
@@ -2659,6 +2776,47 @@ pub(crate) fn scan_select_checks(
             Ok(live) => decisions.push(live.decision),
         }
     }
+    Ok(decisions)
+}
+
+/// #463 S2-9a, self-check item 8 for a scrolling select: on every live frame of the step the
+/// kernel's dry run of the package decides as for a fixed-slot select (its rows actionable in the
+/// list each read, the pressed name selecting the row the press hit on the primary frame); on every
+/// screen of the demonstration the step's page is the one page of the package that passes (another
+/// page passing there is the kernel's `select_page_mismatch`, `self_test_error`) and every row reads
+/// a known name; and the kernel's offline entry over the forward screens decides the pressed name
+/// over complete coverage with every position read, and a name no screen shows empty over complete
+/// coverage. Each failure is `record_step_self_mismatch` with its `reason`, met by `failures`; the
+/// step's entry (`item`) gains `frames` and `scan`. #463 S2-9b, straight to the wanted item: the
+/// pressed name's run stops early ([`decided_coverage`]); without an end mark no name no screen
+/// shows is run, and the wanted default is a name read on the first screen or one after a forward
+/// swipe (`scan_default_not_shown`): a run with the package's default values could only find it
+/// beyond the recorded screens, where no offline entry can follow it. #463 PRIV-SCAN: beside the
+/// entry it fills, what a public recording's provenance records of the select ([`ScanRecord`]).
+pub(crate) fn scan_select_checks(
+    prepared: &PreparedContainedTask,
+    plan: &Plan,
+    (step, select, state): (&PlanStep, &StepSelect, &SelectScanState),
+    cache: &FrameCache,
+    failures: &mut Failures,
+    item: &mut Value,
+) -> LabResult<ScanRecord> {
+    let spec = &select.declaration;
+    let (_, scan) = rows_and_scan(spec)?;
+    // #500 SEEK-REC: a paged choice is checked on its own frames, on every page's screens, and by
+    // the offline entry's run to each page.
+    if seeks(scan) {
+        return seek::checks(prepared, plan, (step, select, state), cache, failures, item);
+    }
+    let operation = plan.operation_id(step);
+    let instant = plan.generated_at_unix_ms;
+    let on = |frames: &[String]| Locus {
+        page: step.page.clone(),
+        ..Locus::on_step(step).with_frames(frames)
+    };
+    let pressed_document = (!spec.keeps_pressed_alone())
+        .then(|| select_policy_document(plan, step, spec, spec.pressed_name()));
+    let decisions = live_checks(prepared, plan, (step, spec), cache, failures)?;
     item["frames"] = json!(decisions);
 
     let mut screens = Vec::with_capacity(state.screens.len());
@@ -2867,6 +3025,11 @@ pub(crate) fn scan_first_decision(
     cache: &FrameCache,
     failures: &mut Failures,
 ) -> LabResult<FirstDecision> {
+    // #500 SEEK-REC: a paged choice at step 1 decides over the demonstration's way to the pressed
+    // page, with the pressed name as the value a rule hands it.
+    if seeks_page(&select.declaration) {
+        return seek::first_decision(prepared, plan, (first, select, state), cache, failures);
+    }
     let operation = plan.operation_id(first);
     let forward = forward_screens(&state.screens);
     let ids = forward
