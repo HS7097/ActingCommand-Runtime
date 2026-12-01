@@ -159,6 +159,14 @@ cause, and the capture failure is answered as every capture failure is; the Runt
 session keeps its backends and must close: a lapsed lease's expiry closes it once that lease has
 ended (below), a waiting entry at its lease end, and every preparation of the fenced instance
 (its recovery ladder, the fence's recheck, a person's self-check or resume) before it opens.
+Since Runtime 0.12.110 (Workflow #456) the capture failure of an instance that holds no lease of
+its own (a keyless observation, a monitor probe) asks for no dedicated close lease: its session is
+closed under the session close ahead (Workflow #437 MAPP-1c, above), which neither a waiting entry
+(one the instance's pause holds back included) nor the takeover cooldown refuses and which hands
+the device to no one, so only that capture fails, nothing is fenced and the next capture opens a
+fresh session. Only a lease that holds the device (`lease_busy`) or a lapsed one it still holds
+(`lease_expired`) refuses that close, and the refusal fences the instance as above; an instance
+whose own lease holds the device closes under that lease, as before.
 During shutdown, and for every other failure of this close (a record that cannot be appended, a
 lock, an identifier, an invariant of the scheduler), the close keeps its fatality.
 

@@ -32,6 +32,7 @@
 //! run fails with the kernel's `selection_scan_early_stop_unreached`. The offline entry must stop
 //! early on the pressed name; a name no screen shows is not judged offline then.
 
+use super::checks::{CHECK_FAILED, demonstrated_failure, slot_verdicts, without_check_gates};
 use super::crosscheck::{
     Failures, FirstDecision, FrameCache, Locus, evaluator_bundle, public_frames,
 };
@@ -39,7 +40,7 @@ use super::fold::scan_invalid;
 use super::frames::{LoadedFrame, crop_png, read_stored_frame, rect_contains, rect_inside};
 use super::generate::{
     Plan, PlanStep, SELECT_FEATURE, render, select_policy_document, select_probe_plan,
-    select_shared_read,
+    select_shared_read, shared_read_serves,
 };
 use super::marks::MarkRejection;
 use super::model::{
@@ -137,6 +138,10 @@ pub enum ScanAbsentEnd {
     /// The scan declares no end: the list stops moving before the early stop holds and the run
     /// fails with the kernel's code.
     Fails,
+    /// #482 L1: the select opens each round of the recording's loop: the scan reads the list to
+    /// its declared end, decides empty, and the loop ends; the run goes on with the step after the
+    /// loop's last.
+    EndsLoop,
 }
 
 /// #463 S2-9b: what `record review` says of a scrolling select: its kind (`kind`, the request's
@@ -406,8 +411,13 @@ pub(crate) fn first_screen(step: &PlanStep) -> Option<&RecordedFrame> {
 }
 
 /// #463 S2-9a: `record review`'s sheet of `step`'s scrolling select, of the recording of the task
-/// `task_id`; `None` for any other step. #463 S2-9b: with `when_absent`.
-pub(crate) fn review_sheet(step: &RecordingStep, task_id: &str) -> Option<RecordReviewScan> {
+/// `task_id`; `None` for any other step. #463 S2-9b: with `when_absent`; #482 L1: of a step that
+/// opens each round of the recording's loop (`opens_loop`), the loop's end.
+pub(crate) fn review_sheet(
+    step: &RecordingStep,
+    task_id: &str,
+    opens_loop: bool,
+) -> Option<RecordReviewScan> {
     let select = step.select.as_ref()?;
     let state = select.scan.as_ref()?;
     let (rows, scan) = rows_and_scan(&select.declaration).ok()?;
@@ -417,17 +427,32 @@ pub(crate) fn review_sheet(step: &RecordingStep, task_id: &str) -> Option<Record
         screens: state.screens.clone(),
         numbers: state.numbers.clone(),
         outcome: state.outcome.clone(),
-        when_absent: when_absent(task_id, &select.declaration, scan),
+        when_absent: when_absent(task_id, &select.declaration, scan, opens_loop),
     })
 }
 
 /// #463 S2-9b: what a run of the scrolling select `spec` (its scan `scan`) does when the wanted item
-/// is in no row: with an end mark it ends normally with the `on_empty` key; straight to the wanted
-/// item without one it fails `selection_scan_early_stop_unreached`; `None` for the kind `end`
-/// without an end mark, which generates no package.
-fn when_absent(task_id: &str, spec: &SelectSpec, scan: &SelectScanSpec) -> Option<ScanWhenAbsent> {
+/// is in no row: with an end mark it ends normally with the `on_empty` key (#482 L1: where it opens
+/// each round of the loop, `opens_loop`, the loop ends); straight to the wanted item without one it
+/// fails `selection_scan_early_stop_unreached`; `None` for the kind `end` without an end mark,
+/// which generates no package.
+fn when_absent(
+    task_id: &str,
+    spec: &SelectSpec,
+    scan: &SelectScanSpec,
+    opens_loop: bool,
+) -> Option<ScanWhenAbsent> {
     let kind = scan.stop?;
     let end_declared = scan.end.is_some();
+    if end_declared && opens_loop {
+        return Some(ScanWhenAbsent {
+            kind,
+            end_declared,
+            run: ScanAbsentEnd::EndsLoop,
+            outcome_key: None,
+            fails_with: None,
+        });
+    }
     if end_declared {
         return Some(ScanWhenAbsent {
             kind,
@@ -473,6 +498,23 @@ pub(crate) fn layout_json(
         .iter()
         .map(|name| json!({"id": name.id, "aliases": name.aliases}))
         .collect::<Vec<_>>();
+    let mut features = vec![json!({
+        "name": SELECT_FEATURE,
+        "value": "identity",
+        "target": target_id(plan, step, NAME),
+        "offset": {"x": rows.name.x - rows.anchor.x, "y": rows.name.y - rows.anchor.y},
+        "identity": {
+            "entries": entries,
+            "recognition": {
+                "kind": "ocr_aliases",
+                "max_distance": spec.matching.max_distance,
+                "minimum_margin": spec.matching.minimum_margin,
+                "minimum_confidence_milli": spec.read.minimum_confidence_milli
+            }
+        }
+    })];
+    // #482 S1: a `passed` feature per check, each read at its offset from the row's anchor.
+    features.extend(super::checks::row_features(plan, step, spec, rows));
     let mut layout = json!({
         "id": plan.select_layout_id(step),
         "page_id": page,
@@ -486,26 +528,35 @@ pub(crate) fn layout_json(
         "instance_rect": relative(rows, rows.row),
         "click": relative(rows, rows.click_rect()),
         "readable_band": rect_json(scan.list),
-        "features": [{
-            "name": SELECT_FEATURE,
-            "value": "identity",
-            "target": target_id(plan, step, NAME),
-            "offset": {"x": rows.name.x - rows.anchor.x, "y": rows.name.y - rows.anchor.y},
-            "identity": {
-                "entries": entries,
-                "recognition": {
-                    "kind": "ocr_aliases",
-                    "max_distance": spec.matching.max_distance,
-                    "minimum_margin": spec.matching.minimum_margin,
-                    "minimum_confidence_milli": spec.read.minimum_confidence_milli
-                }
-            }
-        }]
+        "features": features
     });
     // #463 SEL-2L-rows: present only when the select's read declares `blocks`.
     let band = || Some(scan.list);
-    if let Some(shared) = select_shared_read(step, spec, band, &[name_target(plan, step, spec)?])? {
+    let name = name_target(plan, step, spec)?;
+    let shared = select_shared_read(step, spec, band, std::slice::from_ref(&name))?;
+    // #482 S1: the OCR evaluations of one projection, as the kernel counts them: each row's own
+    // reads the shared read does not serve, once for each instance the layout admits, and the
+    // shared read once.
+    let served = |target: &Value| {
+        shared
+            .as_ref()
+            .is_some_and(|shared| shared_read_serves(shared, scan.list, target))
+    };
+    let own = std::iter::once(&name)
+        .chain(&super::checks::ocr_check_targets(plan, step, spec))
+        .filter(|&target| !served(target))
+        .count();
+    let count = u64::try_from(own)
+        .unwrap_or(u64::MAX)
+        .saturating_mul(state.number(ScanNumber::MaxInstances))
+        .saturating_add(u64::from(shared.is_some()));
+    if let Some(shared) = shared {
         layout["shared_ocr"] = shared;
+    }
+    // #482 S1: last of all, the evaluations one projection needs where its checks read text and
+    // it needs more than 16.
+    if let Some(evaluations) = super::checks::provider_evaluations(spec, count) {
+        layout["provider_evaluations"] = json!(evaluations);
     }
     Ok(layout)
 }
@@ -1346,6 +1397,19 @@ fn admitted_probe(
         .ok_or_else(|| invalid("validation_failed", "the probe's step holds no scan"))?;
     let mut all = crops.clone();
     all.extend(scan_crops(&plan, first, &select.declaration, state, cache)?);
+    // #482 S1: and the pictures of its template checks, cut from the list's first screen.
+    if !select.declaration.checks.is_empty() {
+        let own = state
+            .screens
+            .first()
+            .ok_or_else(|| invalid("validation_failed", "a scrolling select has no screen"))?;
+        all.extend(super::checks::check_crops(
+            &plan,
+            first,
+            &select.declaration,
+            loaded_of(cache, &own.frame)?,
+        )?);
+    }
     let entries = render(&plan, None, &all)?;
     let operation = plan.operation_id(first);
     let prepared = PreparedContainedTask::load_content_entries(
@@ -1643,7 +1707,7 @@ pub(crate) fn check_scan_select(
     probe: SelectProbe,
     frames: &[SelectFrame<'_>],
     ocr: &LabOcr,
-    current: StepSelect,
+    mut current: StepSelect,
 ) -> LabResult<SelectChecked> {
     let index = probe.step.index;
     let spec = current.declaration.clone();
@@ -1739,6 +1803,12 @@ pub(crate) fn check_scan_select(
                 read_stored_frame(&screen.frame)?,
             );
         }
+    }
+    // #482 S1: the checks' colours and digests measured on the list's first screen, kept with the
+    // select and held by every probe of it.
+    if !spec.checks.is_empty() {
+        let first = screens.first().ok_or_else(|| screen_missing(index, None))?;
+        current.measured = super::checks::measure(&spec, loaded_of(&cache, &first.frame)?)?;
     }
     let mut swipes = Vec::with_capacity(fold.moves.len());
     for moved in &fold.moves {
@@ -1952,6 +2022,7 @@ pub(crate) fn check_scan_select(
         .ok_or_else(|| invalid("validation_failed", "the probe package has no step"))?;
     let pressed_document = (!spec.keeps_pressed_alone())
         .then(|| select_policy_document(&checked.plan, first, &spec, spec.pressed_name()));
+    let unchecked = bare_document(&checked.plan, first, &spec);
     let executed = probe
         .step
         .click
@@ -1971,7 +2042,7 @@ pub(crate) fn check_scan_select(
                 frame.entry.role == "primary",
             ),
             &spec,
-            (pressed_document.as_ref(), executed),
+            (pressed_document.as_ref(), unchecked.as_ref(), executed),
             instant,
         )?;
         match judged {
@@ -2155,6 +2226,20 @@ fn stop_window_rejection(scan: &SelectScanSpec, state: &SelectScanState) -> Opti
 /// `record_step_self_mismatch`.
 type Refusals = Vec<(&'static str, Value)>;
 
+/// #482 S1: the pressed name's constant policy without the checks' gates, by which the self-test
+/// finds the row its demonstration pressed before a press is executed; `None` for a select without
+/// checks, which needs none.
+fn bare_document(plan: &Plan, step: &PlanStep, spec: &SelectSpec) -> Option<Value> {
+    (!spec.checks.is_empty()).then(|| {
+        without_check_gates(&select_policy_document(
+            plan,
+            step,
+            spec,
+            spec.pressed_name(),
+        ))
+    })
+}
+
 /// Fix round 1: what [`judge_live_frame`] gives a frame that holds: its decisions and, on the
 /// primary frame, the click box of the row the pressed name selects.
 struct LiveDecision {
@@ -2177,7 +2262,7 @@ fn judge_live_frame(
     (prepared, operation): (&PreparedContainedTask, &str),
     (index, frame_id, frame, primary): (u32, &str, &Frame, bool),
     spec: &SelectSpec,
-    (document, executed): (Option<&Value>, Option<RecordPoint>),
+    (document, bare, executed): (Option<&Value>, Option<&Value>, Option<RecordPoint>),
     instant: u64,
 ) -> LabResult<Result<LiveDecision, Refusals>> {
     let default = match decide(prepared, operation, frame, None, instant)? {
@@ -2219,6 +2304,19 @@ fn judge_live_frame(
     };
     let mut click_rect = None;
     if primary {
+        // #482 S1: the row the demonstration pressed passes every check of the select.
+        let unchecked = || -> LabResult<Option<u32>> {
+            let Some(bare) = bare else {
+                return Ok(None);
+            };
+            Ok(decide(prepared, operation, frame, Some(bare), instant)?
+                .ok()
+                .and_then(|decided| decided.kind.slot()))
+        };
+        if let Some(mut detail) = demonstrated_failure(spec, &default, executed, unchecked)? {
+            detail["frame_id"] = json!(frame_id);
+            return Ok(Err(vec![(CHECK_FAILED, detail)]));
+        }
         let Some(row) = pressed.slot() else {
             return Ok(Err(vec![(
                 PRESSED_ABSENT,
@@ -2248,6 +2346,8 @@ fn judge_live_frame(
             frame_id: frame_id.to_owned(),
             pressed,
             default: default.kind,
+            // #482 S1: each actionable row's checks on the frame.
+            checks: slot_verdicts(spec, &default),
         },
         click_rect,
     }))
@@ -2408,6 +2508,7 @@ pub(crate) fn scan_select_checks(
     };
     let pressed_document = (!spec.keeps_pressed_alone())
         .then(|| select_policy_document(plan, step, spec, spec.pressed_name()));
+    let unchecked = bare_document(plan, step, spec);
     let executed = step
         .step
         .click
@@ -2430,7 +2531,7 @@ pub(crate) fn scan_select_checks(
                 frame.role == "primary",
             ),
             spec,
-            (pressed_document.as_ref(), executed),
+            (pressed_document.as_ref(), unchecked.as_ref(), executed),
             instant,
         )?;
         match judged {
@@ -2645,7 +2746,9 @@ fn first_decision_failed(message: String, mut details: Value) -> LabError {
 /// [`decided_coverage`]) and read every position; a decision that selects is
 /// `{status: "would_select", operation_label, name, position, frames}` (its return, confirmation
 /// and tap follow on frames no recording holds), an empty one the run's normal end,
-/// `{status: "would_end_empty", operation_label, outcome_key, frames}`; anything else is
+/// `{status: "would_end_empty", operation_label, outcome_key, frames}` (#482 L1: on the select that
+/// opens each round of the loop, the loop's end, `{status: "would_end_loop", operation_label,
+/// frames}`); anything else is
 /// `record_artifact_admission_failed`, met by `failures` (step 1, its forward screens).
 pub(crate) fn scan_first_decision(
     prepared: &PreparedContainedTask,
@@ -2702,6 +2805,12 @@ pub(crate) fn scan_first_decision(
             "operation_label": operation,
             "name": name,
             "position": position,
+            "frames": ids
+        }),
+        // #482 L1: on the select that opens each round of the loop, the loop's end.
+        ScanDecision::Empty if plan.opens_loop(first) => json!({
+            "status": "would_end_loop",
+            "operation_label": operation,
             "frames": ids
         }),
         ScanDecision::Empty => json!({

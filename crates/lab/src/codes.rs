@@ -355,6 +355,12 @@ actingcommand_contract::outcome_vocabulary! {
         /// declaration but its default, the select's policy facts, gates and scoring) or the select's
         /// names it reads are not as `record stop` writes them for a select with a variable.
         MembersEdited => "members_edited",
+        /// #482 S1: the region of a check of the select, relative to the card's top-left corner,
+        /// does not lie inside every slot, or inside the row.
+        CheckRegionOutside => "check_region_outside",
+        /// #482 S1: the rectangle of the step's own frame a check of the select is measured or cut
+        /// at (`from`) does not lie inside the frame.
+        CheckFromOutsideFrame => "check_from_outside_frame",
     }
 }
 
@@ -490,9 +496,10 @@ actingcommand_contract::outcome_vocabulary! {
         LoopMember => "loop_member",
         /// `first`, `last` or the step after `last` is optional.
         LoopOptional => "loop_optional",
-        /// `first` is a select step that declares `on_empty`, whose empty decision would end the
-        /// run in place of the loop.
-        LoopSelectOnEmpty => "loop_select_on_empty",
+        /// #482 L1: `first` is a select step that scrolls straight to the wanted item and declares
+        /// no end mark: its scan never reads the list to its end, so it cannot decide the empty
+        /// decision that ends the loop (the kernel's `loop scan_end=absent`).
+        LoopScanEndAbsent => "loop_scan_end_absent",
         /// `first`'s click declares a retry.
         LoopFirstRetry => "loop_first_retry",
         /// `continue` names no mark the package would declare (none, or an own mark of the step

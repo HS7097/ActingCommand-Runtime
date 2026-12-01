@@ -78,6 +78,12 @@ mod gate_506_t2;
 // generates it, the step after the loop's last taking the loop page.
 #[cfg(test)]
 mod gate_506_t3;
+// #482 L1: a select step opens each round of a recorded loop, generated without its `on_empty`.
+#[cfg(test)]
+mod gate_482_l1;
+// #482 S1: a select's checks on each card and `--name-contains`.
+#[cfg(test)]
+mod gate_482_s1;
 // #463 S1-1: a press is recorded by the command that makes it (`tap`, `swipe`, `long-tap
 // --record`), with the screen before it and the screen after it.
 #[cfg(test)]

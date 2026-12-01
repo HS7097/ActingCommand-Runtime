@@ -122,6 +122,7 @@ pub(crate) fn readable_root(root: &StandardPackRoot) -> IrreversiblePackages {
                         provides: BTreeMap::new(),
                         remedies: std::collections::BTreeSet::new(),
                         variables: Some(Vec::new()),
+                        prerequisite: None,
                     }),
                 )
             })

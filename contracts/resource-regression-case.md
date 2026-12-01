@@ -137,17 +137,21 @@ directory that is not there is `package_missing`, any other refusal `package_ref
    number of such pixels; the case still runs. Its rectangles are `scene_construction.rects` alone
    (#463 RC-2): a patch a case names only in a member the table does not list is outside them. A
    case the Runtime writes holds it (#463 S2-10): it
-   pastes, on a black canvas (`[0, 0, 0]`) of the recording's size, the regions every recognition
-   target of the whole package reads, as the admitted package declares them (a template's search
+   pastes, on a black canvas (`[0, 0, 0]`) of the recording's size, the regions the recognition
+   targets of the case's own page read, as the admitted package declares them (a template's search
    region and its colour check's, a colour or colour digest probe's region, an OCR or NN target's
    region; a check, a value test and a click-only target none of their own; [lab-recording.md](lab-recording.md),
-   "Regression cases written with the package"), where they are in the frame, each rectangle once with the targets that read it as its
-   `content`; not only the targets of the case's page, so that a page told apart from this one by
-   a target it forbids sees that target's region as on the frame. It holds exactly those regions;
-   where a target reads the whole frame (its region or a template's search area is the whole
-   frame), that patch is the whole frame and so is the scene, unlike the patches of "A case" above:
-   such a case is named where it is written with the warning `record_case_whole_frame` and the
-   targets that read it (#463 S2-10 fix round 3), and nothing is refused for it. A page that
+   "Regression cases written with the package"), where they are in the frame, each rectangle once with the targets of that page that read it as its
+   `content`. #482 CROP (0.12.110): only the targets of the case's page (those it requires, holds
+   in an `any_of` group or forbids, with a check's members and a value test's sides), so that a
+   case carries nothing another page reads; a page told apart from this one only by a target
+   outside those regions passes beside it on the scene, which `record stop` writes as an
+   ambiguous case (`record_case_page_ambiguous`). It holds exactly those regions; where a target
+   of the case's page reads the whole frame (its region or a template's search area is the whole
+   frame), that patch is the whole frame and so is that case's scene, unlike the patches of "A
+   case" above: such a case is named where it is written with the warning
+   `record_case_whole_frame` and the targets that read it (#463 S2-10 fix round 3), and nothing is
+   refused for it. A page that
    the bare canvas answers too (a dark colour, for one) is named where the case is written (the
    warning `record_case_bare_canvas`), and a target that needs several frames leaves the case
    `not_run` or `partial` with `frames_required`, named there too; neither is forced into one

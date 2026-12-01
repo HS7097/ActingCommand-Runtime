@@ -7,6 +7,7 @@
 //! the first step under an overall darkening). Every refusal is
 //! `record_artifact_admission_failed` or `record_step_self_mismatch`; warnings never refuse.
 
+use super::checks::{CHECK_FAILED, demonstrated_failure, slot_verdicts, without_check_gates};
 use super::ending::ending_invalid;
 use super::follow::followed_evaluation_box;
 use super::frames::LoadedFrame;
@@ -777,7 +778,8 @@ fn rect_holds(x: i32, y: i32, rect: RecordRect) -> bool {
 /// then the tap the offline simulation of the package makes (`simulate_contained_task_at`, the
 /// confirmation on the same frame), inside that slot's click box; an empty decision is the run's
 /// normal end with the `on_empty` key, which the simulation does not report
-/// (`offline_simulation_executed_step_invariant`). #463 S2-1c: one frame's decision, each part
+/// (`offline_simulation_executed_step_invariant`); #482 L1: on the select that opens each round of
+/// the loop it is the loop's end (`would_end_loop`). #463 S2-1c: one frame's decision, each part
 /// read from the one before, so its first failure is the step's only one (`failures`: step 1, its
 /// primary frame).
 fn select_first_decision(
@@ -832,9 +834,20 @@ fn select_first_decision(
         ));
     }
     // #463 R1 fix 1: only an empty decision is the run's normal end; any other decision that
-    // selects no slot is one the run fails on.
+    // selects no slot is one the run fails on. #482 L1: on the select that opens each round of the
+    // loop, an empty decision ends the loop, and the step after its last decides on that frame.
     let slot = match decided.kind {
         SelectDecision::Selected { slot } => slot,
+        SelectDecision::Empty if plan.opens_loop(first) => {
+            return Ok(FirstDecision {
+                value: json!({
+                    "status": "would_end_loop",
+                    "operation_label": operation,
+                    "frame": frame.frame_id
+                }),
+                warning: None,
+            });
+        }
         SelectDecision::Empty => {
             return Ok(FirstDecision {
                 value: json!({
@@ -1002,8 +1015,9 @@ pub(crate) fn select_checks(
             "layout": plan.select_layout_id(step),
             "wanted": spec.wanted,
             "pressed": spec.pressed_name(),
-            // #463 S2-9b: `null` for a select that declares no `on_empty`.
-            "on_empty_key": empty_end_key(&plan.task_id, spec)
+            // #463 S2-9b: `null` for a select that declares no `on_empty` (#482 L1: the one that
+            // opens each round of the loop among them).
+            "on_empty_key": empty_end_key(&plan.task_id, spec, plan.opens_loop(step))
         });
         if ocr.ocr_provider().is_none() {
             not_evaluated.push(step.number);
@@ -1052,6 +1066,16 @@ pub(crate) fn select_checks(
         }
         let override_document = (!spec.keeps_pressed_alone())
             .then(|| select_policy_document(plan, step, spec, spec.pressed_name()));
+        // #482 S1: the pressed name's constant policy without the checks' gates, by which the
+        // slot the demonstration pressed is found before a press is executed.
+        let unchecked = (!spec.checks.is_empty()).then(|| {
+            without_check_gates(&select_policy_document(
+                plan,
+                step,
+                spec,
+                spec.pressed_name(),
+            ))
+        });
         let executed = step
             .step
             .click
@@ -1119,6 +1143,19 @@ pub(crate) fn select_checks(
                 },
             };
             if frame.role == "primary" {
+                // #482 S1: the slot the demonstration pressed passes every check of the select.
+                let bare = || -> LabResult<Option<u32>> {
+                    let Some(document) = unchecked.as_ref() else {
+                        return Ok(None);
+                    };
+                    Ok(run(Some(document))?
+                        .ok()
+                        .and_then(|decided| decided.kind.slot()))
+                };
+                if let Some(detail) = demonstrated_failure(spec, &default, executed, bare)? {
+                    failures.fail(on(), select_mismatch(step, frame, CHECK_FAILED, detail))?;
+                    continue;
+                }
                 let Some(slot) = pressed.slot() else {
                     failures.fail(
                         on(),
@@ -1157,6 +1194,8 @@ pub(crate) fn select_checks(
                 frame_id: frame.frame_id.clone(),
                 pressed,
                 default: default.kind,
+                // #482 S1: each slot's checks on the frame.
+                checks: slot_verdicts(spec, &default),
             });
         }
         records.push(public_select_record(
@@ -1206,7 +1245,7 @@ fn public_select_record(
         "layout": plan.select_layout_id(step),
         "wanted": public_wanted(&spec.wanted),
         "pressed": spec.pressed_name(),
-        "on_empty_key": empty_end_key(&plan.task_id, spec),
+        "on_empty_key": empty_end_key(&plan.task_id, spec, plan.opens_loop(step)),
         "frames": frames
     });
     if let Some(scan) = scan {
@@ -1466,11 +1505,12 @@ fn select_page_passes(
 /// #463 SC-1, self-check item 8 the other way round (`contracts/lab-recording.md`, "Self-checks"):
 /// the page of the select step `step`, with `evaluation` (the evaluator of item 4), against every
 /// other page of the package (every other step's, every page transition's, the step's own among
-/// them, and every ending's). Fix round 1, the coordinator's ruling after the review: the run's
-/// select confirms, before its press, on a fresh frame that exactly one page of the whole package
-/// is recognised there; that frame shows the step's own screen, or, taken on arrival before the
-/// screen changed, the screen left after the press of the step before it, never a screen after the
-/// select step's own press. So:
+/// them, and every ending's; #482 L1: not the page the step after the loop's last takes where the
+/// select opens the loop, its own page). Fix round 1, the coordinator's ruling after the review:
+/// the run's select confirms, before its press, on a fresh frame that exactly one page of the
+/// whole package is recognised there; that frame shows the step's own screen, or, taken on arrival
+/// before the screen changed, the screen left after the press of the step before it, never a
+/// screen after the select step's own press. So:
 /// - on the frames of the step before it (the nearest step before it that is not optional, as item
 ///   7a's `previous`: its page transition's frames when it has one, else its own; the optional steps
 ///   between are item 7b's), each other page that matches where the step's page matches is a
@@ -1507,8 +1547,15 @@ fn select_page_elsewhere(
     // A page transition's page and an ending's forbid nothing.
     let none: &[String] = &[];
     let mut pages = Vec::new();
-    for other in &plan.steps {
-        if let Some(other_page) = other.page.as_deref().filter(|_| other.step.index != index) {
+    for (at, other) in plan.steps.iter().enumerate() {
+        // #482 L1: the step after the loop's last takes the page of the loop's first step; where
+        // this select opens the loop, that page is its own, not another.
+        if let Some(other_page) = other
+            .page
+            .as_deref()
+            .filter(|_| other.step.index != index)
+            .filter(|other_page| !plan.takes_loop_page(at) || *other_page != page)
+        {
             pages.push(OtherPage {
                 page: other_page,
                 required: &other.required,

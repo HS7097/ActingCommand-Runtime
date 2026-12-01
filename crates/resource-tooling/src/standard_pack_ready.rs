@@ -23,7 +23,9 @@
 //! - S1 `admitted`: the Runtime's loader, `PreparedContainedTask::describe_navigation_path`, the
 //!   admission `standard-pack check` and `package bundle` run for every pack of the registry;
 //! - S2 `classified`: the classification of the composer (`classify_standard_pack_packages` over
-//!   `standard_pack_maintenance_packages`), after the composer accepted `schedule.json`;
+//!   `standard_pack_maintenance_packages`), after the composer accepted `schedule.json`; Workflow
+//!   #482 P: a pack another pack names as its prerequisite and nothing else classifies holds S2
+//!   and S3 by `prerequisite_role`, plays the role `prerequisite` and answers `not_scheduled`;
 //! - S3 `valued`: the composer's coverage of each rule of the pack (`benefit_warnings`,
 //!   `benefit_pending`, `benefit_followers`), the maintenance tier exempt; fix round 1: a pack whose
 //!   every rule rides with another rule's chain waits while the pack of each head waits;
@@ -313,6 +315,10 @@ pub enum ReadinessBasis {
     Scheduled,
     /// S2: a root file gives the pack a maintenance role.
     MaintenanceRole,
+    /// S2 and S3, Workflow #482 P: another pack of the root names it as its prerequisite and
+    /// nothing else classifies it (the role `prerequisite`): other packs' runs use it, and it has
+    /// no rule of its own to value.
+    PrerequisiteRole,
     /// S3: the pack's package is maintenance-role, so its rules are not judged.
     MaintenanceTier,
     /// S3: its rules declare themselves maintenance.
@@ -890,6 +896,9 @@ struct ComposedRules {
     maintenance: BTreeSet<String>,
     scheduled: BTreeSet<String>,
     held: BTreeSet<String>,
+    /// Workflow #482 P: the packs another pack of the root names as its prerequisite and nothing
+    /// else classifies (the role `prerequisite`).
+    prerequisite: BTreeSet<String>,
     /// The judged rules counted pending, by id.
     pending: BTreeSet<String>,
     /// The chain followers, by id, each with the complete rule it rides with.
@@ -948,8 +957,14 @@ impl Rules {
         // The composer read the file; read again here, it is the reader the composer runs.
         let schedule = parse_standard_pack_schedule(&bytes)
             .map_err(|issue| root_invalid(game, &path, &issue))?;
-        let classification =
-            classify_standard_pack_packages(&checked.root.registry, &maintenance, &schedule);
+        // Workflow #482 P: with the prerequisites the packages of the root name, as the composer
+        // classifies them.
+        let classification = classify_standard_pack_packages(
+            &checked.root.registry,
+            &maintenance,
+            irreversible.packages.prerequisite_packages(),
+            &schedule,
+        );
         let of_game = |lists: &[(String, Vec<String>)]| {
             lists
                 .iter()
@@ -988,6 +1003,7 @@ impl Rules {
             maintenance: classification.maintenance,
             scheduled: classification.scheduled,
             held: classification.held,
+            prerequisite: classification.prerequisite,
             pending,
             followers,
             undeclared,
@@ -1200,12 +1216,14 @@ impl Context<'_> {
     }
 
     /// Whether the pack `package_id` plays a supporting part a root file gives it and no rule
-    /// dispatches it (it is maintenance-role and not scheduled).
+    /// dispatches it (it is maintenance-role and not scheduled); Workflow #482 P: or another pack
+    /// names it as its prerequisite and nothing else classifies it.
     fn supporting(&self, package_id: &str) -> bool {
         match self.rules {
             Rules::Absent { maintenance } => maintenance.contains(package_id),
             Rules::Composed(rules) => {
-                rules.maintenance.contains(package_id) && !rules.scheduled.contains(package_id)
+                (rules.maintenance.contains(package_id) && !rules.scheduled.contains(package_id))
+                    || rules.prerequisite.contains(package_id)
             }
             Rules::Refused(_) => false,
         }
@@ -1286,6 +1304,13 @@ impl Context<'_> {
                     add(ReadinessRole::ThenRun);
                 }
             }
+        }
+        // Workflow #482 P: the part another pack's `control.json` gives it, when nothing else
+        // classifies it.
+        if let Rules::Composed(rules) = self.rules
+            && rules.prerequisite.contains(package_id)
+        {
+            add(ReadinessRole::Prerequisite);
         }
         roles
     }
@@ -1383,6 +1408,10 @@ impl Context<'_> {
             Rules::Composed(rules) if rules.held.contains(id) => {
                 ReadinessAnswer::fails(ITEM, failed(ReadinessProblem::Held))
             }
+            // Workflow #482 P: another pack names it as its prerequisite.
+            Rules::Composed(rules) if rules.prerequisite.contains(id) => {
+                ReadinessAnswer::holds(ITEM, Some(ReadinessBasis::PrerequisiteRole))
+            }
             Rules::Composed(_) => ReadinessAnswer::fails(
                 ITEM,
                 failed(ReadinessProblem::Unclassified).caused_by(
@@ -1417,6 +1446,11 @@ impl Context<'_> {
         };
         if rules.maintenance.contains(id) {
             return ReadinessAnswer::holds(ITEM, Some(ReadinessBasis::MaintenanceTier));
+        }
+        // Workflow #482 P: a pack only other packs' runs use as their prerequisite has no rule
+        // whose value is to be judged; theirs are.
+        if rules.prerequisite.contains(id) {
+            return ReadinessAnswer::holds(ITEM, Some(ReadinessBasis::PrerequisiteRole));
         }
         let own = rules
             .schedule

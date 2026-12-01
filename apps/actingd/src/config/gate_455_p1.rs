@@ -158,6 +158,7 @@ fn p2_this_runtime_names_pool_list_rows_and_composes_a_file_that_requires_it() {
             provides: BTreeMap::new(),
             remedies: BTreeSet::new(),
             variables: Some(Vec::new()),
+            prerequisite: None,
         }),
     )]));
     let schedule = schedule();

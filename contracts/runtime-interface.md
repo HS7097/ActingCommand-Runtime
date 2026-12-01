@@ -1075,6 +1075,43 @@ and `standard-pack trial --variable` ([standard-pack-trial.md](standard-pack-tri
 run") send the values; their MCP tools `ac_run_start` and `ac_standard_pack_trial` take
 `variable` as a list.
 
+### The prerequisite paths of a contained run
+
+Workflow #482 T (since 0.12.110; `runtime-client` revision 17). A direct run may read a
+prerequisite package its chain declares at a path its request gives, in place of the
+standard-pack registry's entry of that id, so that a package and the prerequisite packages of the
+same checkout are tried together before any of them is registered. Shape:
+`crates/actingcommand-contract`, `runtime.rs`, `ContainedTaskRequest`,
+`ContainedTaskPrerequisitePath`.
+
+| Member | Shape | Absent |
+|---|---|---|
+| `RunContainedTask`'s `request.prerequisite_paths?` | `[{package_id, package_path}]`, unknown members refused; each path held to a contained task's package path (not blank, at most 32 KiB, no NUL; else `invalid_contained_task_path`, the contract's check, at the door) | when no path is given: the request is then byte for byte the request of revision 16 |
+
+**The resolution** (`resolve_direct_prerequisite_chain`), in the run's preparation, before any
+record, claim or lease: each layer of the chain is resolved in its order as before; a declared
+layer (a `prerequisite_package_id`) whose id the member names is read at the first path given for
+that id, and every other layer, a return-home layer included, where the registry lists it. The
+package read there is admitted and checked as a registry's is: its control must declare the id
+(`contained_task_prerequisite_mismatch`), and the chain keeps its limits (three declared layers,
+`contained_task_prerequisite_depth_exceeded`; cycles; game, server and resolution). After the
+chain resolves, every entry must be the first of its id and name a declared layer of the chain:
+the first that does not (an id the chain does not declare, a return-home layer's id, an id given
+twice) is `contained_task_prerequisite_path_unused` with its `package_id`, Denied with nothing run.
+A refusal of the chain itself comes first.
+
+**Only a direct run.** A scheduled run, the host's own runs (a startup package, a ladder's rung, a
+rest) and the stuck-recovery ladder resolve their chain from the registry alone and never read the
+member, whatever their request holds. The run's records name each layer by its id as before; where
+a layer was read is not recorded, and no ledger member is added.
+
+**An older Runtime.** A Runtime below revision 17 cannot decode a request that carries the member:
+it ends the connection without a receipt and nothing runs. The Lab: `run start --prerequisite
+<package_id>=<path>` (repeatable, each path resolved as the package's) and `standard-pack trial`,
+which carries the prerequisite packages of the checkout of the package tried
+([standard-pack-trial.md](standard-pack-trial.md), "The prerequisites"); their MCP tools
+`ac_run_start` and `ac_standard_pack_trial`.
+
 ### Instance fact key families
 
 `fact_key_family(key)` in the contract looks only at a key's spelling and returns one

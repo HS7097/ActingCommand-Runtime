@@ -955,6 +955,8 @@ stop` generates the package:
 | `no_choice` | #463 S2-6 fix round 1: the request's `choice: false` names a step that is not marked as holding a choice, so there is nothing to take off ("Marking a choice first") |
 | `drop_of_choice` | #463 stage two, train, fix round: `drop_step` names a step that holds a choice, marked as holding one or refined by a select, the last step too; withdraw the choice first ("Steps, frames and remediation") |
 | `transition_of_choice` | #463 stage two, train, fix round: `to_transition` names a step that holds a choice; a page transition holds none, so the conversion would lose it; withdraw the choice first ("Steps, frames and remediation") |
+| `check_region_outside` | #482 S1: a check's region, relative to the card's top-left corner, does not lie inside every slot, or inside the row ("Checks on a card") |
+| `check_from_outside_frame` | #482 S1: a template, colour or digest check's `from` does not lie inside the frame ("Checks on a card") |
 
 **The mark-time self-test**, on every live frame of the step, is the kernel's own dry run of the
 select step (`dry_run_select`, called, never copied) on a probe package: the step alone as `record
@@ -972,6 +974,7 @@ frame_id, …}`, checked once every mark of the step holds:
 | `select_other_page_passes` | fix 1: the page of another effective step the mark knows (every step before it; on a stopped recording every other step), or its page transition's page, passes on a live frame of the select step too, each of its marks evaluated as its self-test evaluates it (`step`, the other step's index; `transition`, whether it is the transition's page); the run's select would not know its page there. Pages of steps recorded later are checked by `record stop` (self-check item 8) |
 | `select_page_passes_on_other_frame` | #463 SC-1, the other way round, a cause of its own: the select step's page, as this mark leaves it, passes on a live frame its confirmation can meet that is not its own, and on that frame another page the mark knows (another step's, a page transition's, the select step's own transition's too) passes as well (`select_step`, the select step's index; `step` and `transition`, the other page's step and whether it is its page transition's; `frame_step` and `frame_transition`, whose frame it is). The run's select confirms, before its press, on a fresh frame that exactly one page of the whole package is recognised there (`contained_task_recognition_conflict` otherwise); that frame shows the select step's own screen or, taken on arrival, the screen left after the press of the step before it. Fix round 1 (the coordinator's ruling after the review): the frames judged are those of the step before the select step, the nearest effective step before it in the path that is not optional (the optional steps between are self-check item 7b's), its page transition's frames when it has one, else its own (the group item 7a calls `previous`). A frame after the select step's press, its own page transition's among them, is no such frame and is not judged at the mark; `record stop` and `record ready` warn of a later one (`record_select_page_passes_after_press`, "Self-checks", item 8) |
 | `self_test_error` | the dry run fails on a frame (`failure`: the kernel's `code` and `detail`), or (fix 1) a mark of another step's page cannot be evaluated on it (`step`, `mark_id`, `error`); #463 SC-1: or a mark of the select step's page or of another page cannot be evaluated on a frame of the step before it (`step` the step whose frame it is, `mark_id`, `error`) |
+| `select_check_failed` | #482 S1: on the primary frame the card the demonstration pressed (the one whose click box holds the executed press; before a press, the one the pressed name selects without the checks) fails a check of the select (`slot`, `pressed`, `checks`: each check's verdict there) ("Checks on a card"); `record stop`'s item 8 answers it as `record_step_self_mismatch` with this `reason` |
 
 A sample frame on which the pressed name stands in another slot is accepted: that is the point of
 the select. The decision with the wanted value's default is reported on every frame, never a
@@ -1321,6 +1324,60 @@ change as the converted package.** Otherwise:
 So the resource side converts the package, takes the placement and every rule value of the name
 out of its root in the same change, and places them together.
 
+### Checks on a card
+
+#482 S1 (since 0.12.110; the coordinator's rulings: the Lab's recording, its command line, its
+operation table, documents and codes only, no kernel or contract crate and no interface revision).
+A select, of fixed slots or scrolling, may declare `checks`, up to 7, which every slot or row must
+pass to be chosen besides its name (a price in a certain currency, a card that is not sold out):
+
+```json
+"checks": [
+  {"name": "sold_out", "region": {"x": 2, "y": 2, "width": 6, "height": 6}, "want": false,
+   "read": {"kind": "color", "from": {"x": 10, "y": 10, "width": 6, "height": 6}, "max_distance": 20}},
+  {"name": "price", "region": {"x": 2, "y": 12, "width": 20, "height": 8}, "want": true,
+   "read": {"kind": "ocr_contains", "text": "Gold"}}]
+```
+
+- `name` is the layout feature's and the policy field's (`^[a-z][a-z0-9_]{0,31}$`, not `name`, each
+  once); `region` is relative to the top-left corner of each slot's `rect` or of the row and lies
+  inside every slot, or the row (`check_region_outside`); `want` is the value the card is chosen
+  with. `read.kind` is `template` (`threshold_milli` 1..=1000 optional), `color` (`max_distance`
+  optional, the task default otherwise), `color_digest` (`columns`, `rows`, `max_mean_milli`,
+  `max_cell` optional) or `ocr_contains` (`text`, read with the select's OCR members, contains,
+  case-insensitive; `minimum_confidence_milli` optional, the read's otherwise). The first three are
+  measured on the step's own frame (a select of fixed slots: its primary frame; a scrolling select:
+  the list's first screen) at `from`, a rectangle of the region's size inside the frame
+  (`check_from_outside_frame`): the template's picture is cut there, the colour's mean and the
+  digest's cells measured there by the self-test and kept in `recording.json` (`select.measured`).
+  Any other shape is `validation_failed`.
+- **What `record stop` generates.** Each check is a `passed` feature of the layout, after `name`:
+  of fixed slots, read by a target of each slot (`select/step_ii/slot_kk/<name>`, its region the
+  slot's rectangle moved by the check's region); of a scrolling select, a feature with `target`
+  `select/step_ii/check/<name>` and the `offset` of the check's region from the row's anchor. The
+  policy declares a boolean field and the gate `check.<name>` (`boolean_equals` the field, `expected`
+  `want`, `on_unknown: drop_candidate`) after the wanted value's gate, in both forms of the wanted
+  value. A select whose checks read text and whose projection needs more than 16 OCR evaluations
+  (one per OCR target the slots read that no shared read serves, and one per shared read; of a
+  scrolling select, a row's own reads once for each of `max_instances`) declares
+  `provider_evaluations` with that count, last of the layout; the kernel's admission holds it to its
+  bound (`kernel_refused`). A template check's picture is the asset
+  `assets/select/step_ii_check_<name>.png`, a kept picture for a public recording's cases as a
+  template mark's crop is.
+- **The self-test** reports each check of each slot or actionable row on every frame
+  (`frames[].checks`, `[{slot, checks: {<name>: passed|failed|unknown}}]`, in `recording.json`, the
+  mark's answer and `lab.selects`; a public recording's records leave it out) and refuses
+  `select_check_failed` where the card the demonstration pressed fails one. An `ocr_contains` check
+  that reads nothing reads `false`: with `want: true` that card is not chosen, with `want: false`
+  it is.
+- **`--name-contains <text>`** (MCP `name_contains`), beside `--request` or `--request-json` whose
+  select gives `wanted.name` alone, only expands: every name one of whose aliases contains the text
+  (compared as the identity compares a read) becomes `wanted.fixed`, in declaration order; nothing
+  else is recorded of the text. Names not all known (an open list) are not covered here.
+- A select without `checks`, and a request without `--name-contains`, generate byte for byte what
+  they generated. `package fix-select` does not convert a select with checks (`members_edited`: its
+  gates are not the variable form's alone).
+
 ### Reading names by detecting blocks
 
 #463 SEL-2L-a (since 0.12.74, [v012-register.md](v012-register.md) §1.479; the rules here are the
@@ -1394,12 +1451,10 @@ select's layout of rows found by their anchor, whose shared read covers its read
   forward screens, read through it; a screen captured while the list still moved, its names
   smeared, reads them poorly and is refused there as any unread row is (`select_name_unread`, one
   refusal per row the band holds whole, the select counted once in the message).
-- **The regression cases** ("Regression cases written with the package") paste into their scenes the
-  regions the package's targets read: the slots' name boxes (a scrolling select's case, the name
-  region on its first screen), not the whole of `R` (or `L`). A shared read uses pixels of its region
-  outside the name boxes too (the detector's context, its padding), and a case's scene is black
-  there, so a scene does not reproduce the read the recording made, even where every name lies
-  inside its box. That does not matter today only because the case runner evaluates no candidate
+- **The regression cases** ("Regression cases written with the package") paste into a case's scene
+  only the regions its own page's targets read (#482 CROP): the slots' name boxes, which a
+  recorded page does not require, are on no case's scene, nor is the rest of `R` (or `L`). So no
+  scene reproduces the read the recording made. That does not matter today because the case runner evaluates no candidate
   layout, so no case reads through the shared read.
 - **The lines of a name box** (Workflow #463 SEL-GRID G2, since 0.12.76, register §1.491): a read
   that declares `blocks` and `line_merge` may declare `lines` too, `{"max": m, "line_height": h}`,
@@ -4391,11 +4446,22 @@ step's live frames (`record_mark_rejected`, reason `loop_page_mismatch`, otherwi
 kernel's loop rules the recording decides are refused by their words, `record_loop_invalid` (exit 3,
 `details{step, loop_problem, outcome}`), nothing written: `recording_active`, `with_other_change`,
 `not_declared`, `loop_bounds`, `loop_page`, `loop_last`, `loop_rounds`, `loop_condition`,
-`loop_member`, `loop_optional`, `loop_select_on_empty` (every recorded select declares `on_empty`, so
-a select step cannot open a round in this build: give `--continue`), `loop_first_retry`,
+`loop_member`, `loop_optional`, `loop_scan_end_absent` (#482 L1, in place of `loop_select_on_empty`:
+a is a select step that scrolls straight to the wanted item without an end mark, which never reads
+its list to an end, the kernel's `loop scan_end=absent`), `loop_first_retry`,
 `loop_continue`. `record stop` judges them again; the kernel's other rules are its admission's
-(`record_artifact_admission_failed`). `reads` is not declared here: a recording has no reading marks,
-so a loop with `reads` is still written by hand into the generated package.
+(`record_artifact_admission_failed`).
+
+#482 L1 (since 0.12.110): a select step a (fixed slots, or a scan with its end mark) opens each
+round, with or without `--continue`: its decision is the round's condition, and an empty one ends
+the loop, the step after b deciding on that frame and the run going on to its usual end. `record
+stop` generates a's select without `on_empty` and without its `scheduling_outcome` mapping (its
+`on_empty_key` in `lab.selects[]` and the provenance is `null`, and no rule of the key holds for it);
+an empty first decision at step 1 is `{status: "would_end_loop", operation_label, frame|frames}`,
+and `record review`'s `when_absent.run` of such a scan `ends_loop`. A recording without a loop, or
+whose loop does not open at a select, generates the bytes it generated before. `reads` is not
+declared here: a recording has no reading marks, so a loop with `reads` is still written by hand
+into the generated package.
 
 ## Recording lock
 
@@ -5734,9 +5800,9 @@ the package it came with.
   recording started without `--record-id`) holds the time the recording began and a process
   number; `source` never holds a path of the machine, an instance, an account or a device.
 - **The scene** is a canvas of the recording's size filled black (`[0, 0, 0]`, as the
-  repositories' cases are), on which are pasted, where they are in the frame, the regions every
-  recognition target of the whole package reads, each as the admitted package declares it (read
-  from the package's recognition targets, not from an evaluation):
+  repositories' cases are), on which are pasted, where they are in the frame, the regions the
+  recognition targets of the case's own page read (#482 CROP, below), each as the admitted package
+  declares it (read from the package's recognition targets, not from an evaluation):
 
   | target | the region pasted |
   |---|---|
@@ -5746,16 +5812,28 @@ the package it came with.
   | NN target | its `region` |
   | check (`all_of`, `any_of`), value test, click-only target | none of its own: a check's members and a value test's sides are targets of the package themselves, and a click-only target reads nothing |
 
-  Not only the case's page's targets: a page told apart from the case's page by a target it forbids
-  sees that target's region as on the frame. `scene_construction.rects` lists each pasted rectangle
-  once, its `content` the targets that read it; `scene_sha256` is the SHA-256 of the PNG's bytes.
-  The scene holds exactly the regions the package's recognition targets read and nothing outside
-  them, so the runner's scene rule holds without its warning. Fix round 3: where a target reads the
-  whole frame (its region, or a template's search area, is the whole frame, which `record mark`
-  accepts), that rectangle is the whole frame and so is the scene, of every case; the answer names
+  #482 CROP (0.12.110; the coordinator's ruling: a scene that held the regions of every target of
+  the whole package carried into one page's case what other pages read, an account's quantities
+  and the cards of a team among them): the targets of the case's own page are every target its
+  page requires, holds in an `any_of` group or forbids, as the package's page set declares the
+  page, and every target the case expects (its page's required and forbidden marks), with a
+  check's members and a value test's sides among them, transitively; no target of another page,
+  and no target of a select's slots that the page does not require. A page told apart from the
+  case's page only by a target outside those regions (a mark it forbids that the case's page does
+  not read, for one) passes beside it on the scene: that is the ambiguity rule below
+  (`record_case_page_ambiguous`), and no other word; and a page that the frame shows beside the
+  case's page only where the case's page reads nothing does not pass on the scene, so a case proves
+  its page on its scene, not that no other page holds on the whole frame. A case's scene is made of
+  its frame and its own page's targets alone, so the same recording generated again gives the same
+  cases, byte for byte. `scene_construction.rects` lists each pasted rectangle once, its `content`
+  the targets of the case's page that read it; `scene_sha256` is the SHA-256 of the PNG's bytes.
+  The scene holds exactly the regions its page's targets read and nothing outside them, so the
+  runner's scene rule holds without its warning. Fix round 3: where a target of the case's page
+  reads the whole frame (its region, or a template's search area, is the whole frame, which `record
+  mark` accepts), that rectangle is the whole frame and so is that case's scene; the answer names
   each such case with the warning `record_case_whole_frame` (`{code, case, page, targets,
-  message}`, `targets` the targets that read the whole frame; exit 0), so that the agent who chose
-  that region sees it. The tool proposes nothing and refuses nothing for it. A target whose region
+  message}`, `targets` the targets of its page that read the whole frame; exit 0), so that the
+  agent who chose that region sees it. The tool proposes nothing and refuses nothing for it. A target whose region
   is no fixed rectangle inside the frame (relative to a template, or the keyword `full_frame`; no
   recording generates one) cannot be pasted where it is read, and the check stops there with an
   error.
@@ -5842,8 +5920,9 @@ the package it came with.
   reading and read inside it: facts beside the cases, never a value and never a pixel, and no
   warning, since withholding is what a public recording does. `withheld` and `readings_left_out`
   are present only when they hold something: a public recording that reads no value answers as
-  before but for `destination`, and its scenes are byte for byte as before; a local recording's
-  scenes are built as before, byte for byte, and its answer has neither.
+  before but for `destination`, and its scenes are byte for byte a local recording's; a local
+  recording's scenes withhold nothing (each still holds only its own page's regions, #482 CROP),
+  and its answer has neither.
 - **The run before the write.** Each case is run by `run_regression_case_on_bundle` on the final
   package, admitted in memory from the very files `record stop` writes: no file is read for it and
   nothing is evaluated a second way. Its verdict decides: `failed`, the case is not written and is

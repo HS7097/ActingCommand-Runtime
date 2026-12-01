@@ -291,6 +291,7 @@ impl Fixture {
                             provides: BTreeMap::new(),
                             remedies: std::collections::BTreeSet::new(),
                             variables: Some(Vec::new()),
+                            prerequisite: None,
                         }),
                     )
                 })

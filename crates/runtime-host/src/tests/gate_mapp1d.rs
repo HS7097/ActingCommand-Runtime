@@ -21,7 +21,7 @@
 //! names only.
 
 use super::gate_386_sr4a3::{once as blackout_once, silence_manifest};
-use super::gate_403::status_fence;
+use super::gate_403::{assert_fence, fence_records, status_fence};
 use super::instance_workers::{all_events, phases};
 use super::*;
 use crate::host::{ContainedTaskCheckpointPoint, HostClaimForTest};
@@ -437,6 +437,16 @@ impl Device {
             panic!("a hook still holds the host");
         };
         host.close().expect("close the device group's host");
+    }
+
+    /// The host closed without asserting how: the session a fence keeps open is closed by the
+    /// fence's own paths, and the Host close's own close of it is not the subject of the test that
+    /// ends so.
+    fn close_unchecked(self) {
+        let Ok(host) = Arc::try_unwrap(self.host) else {
+            panic!("a hook still holds the host");
+        };
+        let _closed = host.close();
     }
 }
 
@@ -916,20 +926,18 @@ enum MemberHold {
     Blackout,
 }
 
-/// Fix round 1 of MAPP-1d (the coordinator's ruling on the review's finding): a dedicated close
-/// lease is refused, as before the slice, by every entry waiting in the device's queue that the
-/// requesting member's own routine gate lets through (`grant_dedicated_instance_lease`, #411 A52).
-/// B is held by its own gate (paused, fenced, inside a blackout of its own list) and its routine
-/// startup claim waits in the device's queue, held; the device is free. A's probe runs on the free
-/// device and its capture fails; the capture failure's dedicated close lease is refused by B's
-/// claim, which A's open gate lets through (`lease_transfer_not_safe`), as for A alone with a
-/// refusing queue: the refusal is recorded once (`runtime.failed`, naming A), no close is attempted
-/// under it, A is not fenced, and the probe fails as a capture failure (`capture_failed` in A's
-/// monitor state); the Runtime's health stays clean. Then, as the slice builds it, the probe's own
-/// session close ahead closes A's session (fenced, confirmed) before the probe lets the device go,
-/// and B's claim still waits in its place. Judged by each member's gate instead, B's held claim
-/// refused nothing, the scheduler refused the close lease as a queue ahead (`lease_busy`), which
-/// is no refusal by the queue, and the Runtime ended.
+/// Fix round 1 of MAPP-1d (the coordinator's ruling on the review's finding): a member's failed
+/// probe capture beside another member's held claim must not end the Runtime. B is held by its own
+/// gate (paused, fenced, inside a blackout of its own list) and its routine startup claim waits in
+/// the device's queue, held; the device is free. A's probe runs on the free device and its capture
+/// fails. Before Workflow #456's 0.12.110 the capture failure asked for a dedicated close lease,
+/// which B's claim refused (`lease_transfer_not_safe`, recorded once, A not fenced) and the
+/// probe's own session close ahead closed A's session after it. Since then A, which holds no lease
+/// of its own, closes its session under the session close ahead at once, which no waiting claim
+/// refuses: no refusal is recorded, A is not fenced, and the probe fails as a capture failure
+/// (`capture_failed` in A's monitor state); the Runtime's health stays clean; A's session is
+/// closed (fenced, confirmed) before the probe lets the device go, nothing of B opened, and B's
+/// claim still waits in its place.
 #[test]
 fn mapp1d_a_members_failed_probe_capture_beside_a_held_members_claim_keeps_the_runtime_running() {
     for hold in [MemberHold::Paused, MemberHold::Fenced, MemberHold::Blackout] {
@@ -978,32 +986,22 @@ fn mapp1d_a_members_failed_probe_capture_beside_a_held_members_claim_keeps_the_r
         let after = device.events_after(mark);
         let refusals = after
             .iter()
-            .filter_map(|event| match event.payload() {
-                EventPayload::Runtime(RuntimePayload::Failed(record))
-                    if record.outcome().code().as_str()
-                        == SchedulerCode::LeaseTransferNotSafe.as_str() =>
-                {
-                    Some(record)
+            .filter(|event| match event.payload() {
+                EventPayload::Runtime(RuntimePayload::Failed(record)) => {
+                    let code = record.outcome().code().as_str();
+                    code == SchedulerCode::LeaseTransferNotSafe.as_str()
+                        || code == RuntimeErrorCode::LeaseBusy.as_str()
                 }
-                _ => None,
+                _ => false,
             })
-            .collect::<Vec<_>>();
-        let [refusal] = refusals.as_slice() else {
-            panic!(
-                "{hold:?}: one recorded refusal of the close lease by the queue, found {}",
-                refusals.len()
-            );
-        };
+            .count();
         assert_eq!(
-            refusal
-                .lifecycle_failure()
-                .and_then(|failure| failure.instance_id()),
-            Some(device.ids[A]),
-            "{hold:?}: the refusal names A"
+            refusals, 0,
+            "{hold:?}: no close lease was refused, by the queue or as a queue ahead"
         );
         assert!(
-            status_fence(&device.host, A).is_none(),
-            "{hold:?}: no close was attempted under the refused lease, so A is not fenced"
+            status_fence(&device.host, A).is_none() && fence_records(&after).is_empty(),
+            "{hold:?}: A is not fenced"
         );
         let state = device.monitor_state(A).expect("A's monitor state");
         assert_eq!(
@@ -1036,6 +1034,98 @@ fn mapp1d_a_members_failed_probe_capture_beside_a_held_members_claim_keeps_the_r
         );
         device.close();
     }
+}
+
+/// Workflow #456 (Runtime 0.12.110): what still fences. A capture failure of an instance that
+/// holds no lease of its own closes its session under the session close ahead, and a lease of
+/// another member that holds the device refuses that close (`lease_busy`), as it refused the
+/// dedicated close lease before. Since MAPP-1d A's probe waits while another member holds the
+/// device, so the test turns MAPP-1d off (the test-only switch, compiled under `cfg(test)` only)
+/// to make A's probe while B's lease really holds the device. A's capture fails there: the probe
+/// ends without a fatal and the Runtime's health stays clean; A alone is fenced, with `lease_busy`
+/// as its cause (one fence record, naming A); the refusal is recorded once, naming A; no lease of
+/// A was granted and nothing of A was closed beside B's lease (its session is left to the fence's
+/// own paths); and B's lease still holds the device.
+#[test]
+fn close456_a_members_capture_failure_while_another_members_lease_holds_the_device_still_fences_it()
+{
+    let device = Device::start();
+    device
+        .host
+        .mapp1d_off_for_test(true)
+        .expect("the slice's branches");
+    let holder_claim = device.claim(B, ClaimKind::SelfCheck);
+    assert!(
+        holder_claim.granted.is_some(),
+        "B's claim holds the free device: {holder_claim:?}"
+    );
+    device.states[A].fail_capture.store(true, Ordering::Release);
+    device.sample_capacity();
+    device.configure_monitor(A, false);
+    let mark = device.head();
+
+    let probed = device.host.run_due_monitor_probe_for_test(A);
+
+    assert!(
+        matches!(probed, Ok(true)),
+        "A's probe ran beside B's lease and ended without a fatal: {probed:?}"
+    );
+    assert!(
+        device.host.fatal_error().expect("runtime health").is_none(),
+        "the Runtime keeps running"
+    );
+    assert!(
+        device.states[A].capture_count.load(Ordering::Acquire) > 0,
+        "A's capture was asked"
+    );
+    let busy = RuntimeErrorCode::LeaseBusy.as_str();
+    let fence = status_fence(&device.host, A).expect("A's fence");
+    assert_eq!(fence.cause.as_str(), busy, "{fence:?}");
+    assert!(status_fence(&device.host, B).is_none(), "B is not fenced");
+    let after = device.events_after(mark);
+    let fences = fence_records(&after);
+    let [(record, outcome)] = fences.as_slice() else {
+        panic!("one fence record: {fences:#?}");
+    };
+    assert_eq!(record.links().instance_id(), Some(&device.ids[A]));
+    assert_fence(outcome, device.ids[A], busy);
+    let refusals = after
+        .iter()
+        .filter(|event| match event.payload() {
+            EventPayload::Runtime(RuntimePayload::Failed(record)) => {
+                record.outcome().code().as_str() == busy
+                    && record
+                        .lifecycle_failure()
+                        .and_then(|failure| failure.instance_id())
+                        == Some(device.ids[A])
+            }
+            _ => false,
+        })
+        .count();
+    assert_eq!(refusals, 1, "the refusal is recorded once, naming A");
+    assert_eq!(device.grants_to(A), 0, "no lease of A beside B's lease");
+    assert_eq!(
+        device.states[A].capture_close_count.load(Ordering::Acquire),
+        0,
+        "nothing of A was closed beside B's lease"
+    );
+    assert!(
+        device
+            .host
+            .holds_device_session_for_test(A)
+            .expect("the session"),
+        "A's session is left to the fence's own paths"
+    );
+    assert_eq!(
+        device
+            .host
+            .instance_claims_for_test(B)
+            .expect("the device's claims")
+            .0,
+        Some(ClaimKind::SelfCheck),
+        "B's lease still holds the device"
+    );
+    device.close_unchecked();
 }
 
 /// What A's direct run's end work did and saw: B's claim, asked at it; the sweep's tick that

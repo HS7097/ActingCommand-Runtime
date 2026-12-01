@@ -264,6 +264,10 @@ mod gate_463_s311;
 // `--variable`, sends the values in the run's request.
 #[path = "gate_463_s38.rs"]
 mod gate_463_s38;
+// Workflow #482 T: `run start --prerequisite <package_id>=<path>` sends each path, resolved as the
+// package's, in the run's request.
+#[path = "gate_482_t.rs"]
+mod gate_482_t;
 // Workflow #477 PC-1: `standard-pack catalog`, the writer of a game root's `pack-catalog.json`, on
 // the command line and through `serve --stdio`.
 #[path = "gate_477_pc1.rs"]
