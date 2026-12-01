@@ -4634,14 +4634,18 @@ pub(super) fn instance_not_running(instance: &RegisteredInstance) -> RuntimeHost
 /// registration otherwise, each with its own failure code.
 #[derive(Clone, Copy)]
 pub(super) enum DeviceOperation {
-    /// An input (`input_backend_open_failed`).
+    /// An input (`input_backend_open_failed`): a coordinate input (a tap, a long tap, a swipe, a
+    /// drag) or a reset. Workflow #479 IOS-RUN: an iOS handset has one, through `acib`.
     Input,
+    /// Workflow #479 IOS-RUN: a key or a text (`input_backend_open_failed`), which an iOS
+    /// handset's input does not send: `acib` has no command for either.
+    KeyOrText,
     /// A read-only capture: a read-only observe, a capture sequence, an observation's frames, a
     /// Lab or recovery look (`capture_backend_open_failed`). Workflow #479 F-3a: an iOS handset
     /// has one, through `acib`.
     Capture,
-    /// Workflow #479 F-3a: a run's capture (`capture_backend_open_failed`), which an iOS handset
-    /// does not have yet: a run's frame needs its geometry, which no backend of it observes.
+    /// Workflow #479 F-3a: a run's capture (`capture_backend_open_failed`). Workflow #479 IOS-RUN:
+    /// an iOS handset has one, its frames carrying their geometry (`acib_screenshot`).
     RunCapture,
     /// Workflow #479 F-3a: a monitor's configuration, since a monitor captures on its own at each
     /// probe (`capture_backend_open_failed`); an iOS handset has none, as nothing acts on it
@@ -4653,7 +4657,9 @@ pub(super) enum DeviceOperation {
     /// Fix round 2: a connection preparation a person asks for, a self-check
     /// (`SelfCheckInstance`; `input_backend_open_failed`, the code such a preparation ends with
     /// at its first open, the input's). An instance resume's reconnect is not refused: such an
-    /// instance's resume lifts its pause and attempts no reconnect.
+    /// instance's resume lifts its pause and attempts no reconnect. Workflow #479 IOS-RUN: an iOS
+    /// handset has one: its input's open probes the touch (`acib hid-probe`), its capture takes a
+    /// frame.
     Preparation,
     /// Fix round 2: a person's drill of the instance's recovery ladder
     /// (`recovery_ladder_drill_unsupported`).
@@ -4663,7 +4669,7 @@ pub(super) enum DeviceOperation {
 impl DeviceOperation {
     fn code(self) -> actingcommand_contract::outcome::Code {
         match self {
-            Self::Input | Self::Preparation => {
+            Self::Input | Self::KeyOrText | Self::Preparation => {
                 actingcommand_contract::codes::DeviceSelfCheckFailure::InputBackendOpenFailed.code()
             }
             Self::Capture | Self::RunCapture | Self::MonitorCapture => {
@@ -4679,15 +4685,65 @@ impl DeviceOperation {
     /// has a backend of this operation for a handset of `system`. An Android handset has every
     /// one; an iOS handset only the read-only capture (`acib`), and no input, run's capture,
     /// monitor, preparation or drill. Workflow #479 IOS-APP: and its application commands
-    /// (`acib launch`, `acib stop --via archived`). Its input has none still, which keeps it inert
-    /// (`RegisteredInstance::device_system_without_input_backend`): nothing is scheduled on it.
+    /// (`acib launch`, `acib stop --via archived`). Workflow #479 IOS-RUN: and its coordinate
+    /// inputs and reset (one `acib` child each), a run's capture and a preparation; a key, a
+    /// text, a monitor and a drill it has none of.
     pub(super) const fn has_backend_on(self, system: actingcommand_contract::DeviceSystem) -> bool {
         match system {
             actingcommand_contract::DeviceSystem::Android => true,
-            actingcommand_contract::DeviceSystem::Ios => {
-                matches!(self, Self::Capture | Self::Application)
-            }
+            actingcommand_contract::DeviceSystem::Ios => matches!(
+                self,
+                Self::Capture
+                    | Self::Application
+                    | Self::Input
+                    | Self::RunCapture
+                    | Self::Preparation
+            ),
         }
+    }
+
+    /// Workflow #479 IOS-RUN: the operation of an input of `action`: a key or a text is its own
+    /// (`KeyOrText`), every other input (a coordinate input, a reset) the input's.
+    pub(super) const fn of_input(action: &actingcommand_contract::InputAction) -> Self {
+        match action {
+            actingcommand_contract::InputAction::Key { .. }
+            | actingcommand_contract::InputAction::Text { .. } => Self::KeyOrText,
+            _ => Self::Input,
+        }
+    }
+}
+
+/// Workflow #479 IOS-RUN (`contracts/device-binding.md`, "An iOS handset", "Scheduled like any
+/// instance"; the coordinator's ruling 5 in the work order): what a handset of a device system
+/// needs before anything acts on it without a person asking: an input backend, a run's capture, a
+/// preparation (its self-check) and a foreground gate. Lacking any one, it is inert, and nothing is
+/// scheduled on it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) struct SchedulingNeeds {
+    pub(super) input: bool,
+    pub(super) run_capture: bool,
+    pub(super) preparation: bool,
+    pub(super) foreground_gate: bool,
+}
+
+impl SchedulingNeeds {
+    /// What this build has for a handset of `system`: an Android handset all four; an iOS handset
+    /// all four since Workflow #479 IOS-RUN (its foreground gate asks `acib front`).
+    pub(super) const fn of(system: actingcommand_contract::DeviceSystem) -> Self {
+        Self {
+            input: DeviceOperation::Input.has_backend_on(system),
+            run_capture: DeviceOperation::RunCapture.has_backend_on(system),
+            preparation: DeviceOperation::Preparation.has_backend_on(system),
+            foreground_gate: match system {
+                actingcommand_contract::DeviceSystem::Android
+                | actingcommand_contract::DeviceSystem::Ios => true,
+            },
+        }
+    }
+
+    /// Whether all four are there: only then is such a handset scheduled.
+    pub(super) const fn all_met(self) -> bool {
+        self.input && self.run_capture && self.preparation && self.foreground_gate
     }
 }
 
@@ -4715,4 +4771,93 @@ pub(super) fn device_system_refusal(
             ));
     error.lifecycle.instance_id = Some(instance.instance_id);
     Some(error)
+}
+
+// Workflow #479 IOS-RUN (the coordinator's ruling 5 in rd-1123/brief-479-ios-input.md): a handset of
+// a device system is scheduled only when all four things scheduling needs are there.
+#[cfg(test)]
+mod gate_479_ios_run_needs {
+    use super::*;
+    use actingcommand_contract::{DeviceSystem, InputAction};
+
+    /// An iOS handset has an input (its coordinate inputs and reset), a run's capture, a
+    /// preparation and a foreground gate, so it is scheduled, as an Android handset is; lacking any
+    /// one of the four, a system would not be; its key and text, a monitor and a drill have no
+    /// backend still.
+    #[test]
+    fn ios_run_n1_an_ios_handset_is_scheduled_only_with_all_four_needs() {
+        for system in [DeviceSystem::Android, DeviceSystem::Ios] {
+            let needs = SchedulingNeeds::of(system);
+            assert_eq!(
+                needs,
+                SchedulingNeeds {
+                    input: true,
+                    run_capture: true,
+                    preparation: true,
+                    foreground_gate: true,
+                },
+                "{system:?}"
+            );
+            assert!(needs.all_met(), "{system:?}");
+        }
+        let all = SchedulingNeeds::of(DeviceSystem::Ios);
+        for lacking in [
+            SchedulingNeeds {
+                input: false,
+                ..all
+            },
+            SchedulingNeeds {
+                run_capture: false,
+                ..all
+            },
+            SchedulingNeeds {
+                preparation: false,
+                ..all
+            },
+            SchedulingNeeds {
+                foreground_gate: false,
+                ..all
+            },
+        ] {
+            assert!(!lacking.all_met(), "{lacking:?}");
+        }
+        for (operation, has) in [
+            (DeviceOperation::Input, true),
+            (DeviceOperation::Capture, true),
+            (DeviceOperation::RunCapture, true),
+            (DeviceOperation::Preparation, true),
+            (DeviceOperation::Application, true),
+            (DeviceOperation::KeyOrText, false),
+            (DeviceOperation::MonitorCapture, false),
+            (DeviceOperation::Drill, false),
+        ] {
+            assert_eq!(operation.has_backend_on(DeviceSystem::Ios), has);
+            assert!(operation.has_backend_on(DeviceSystem::Android));
+        }
+        for (action, key_or_text) in [
+            (InputAction::Tap { x: 1, y: 2 }, false),
+            (InputAction::Reset, false),
+            (
+                InputAction::Key {
+                    key: "back".to_owned(),
+                },
+                true,
+            ),
+            (
+                InputAction::Text {
+                    text: "neutral".to_owned(),
+                },
+                true,
+            ),
+        ] {
+            assert_eq!(
+                matches!(
+                    DeviceOperation::of_input(&action),
+                    DeviceOperation::KeyOrText
+                ),
+                key_or_text,
+                "{action:?}"
+            );
+        }
+    }
 }

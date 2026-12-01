@@ -21,16 +21,21 @@
 // picture beside an unconfirmed resource is an unconfirmed resource (its session is closed, its
 // instance fenced). The run and the last test are on the host's fake provider (a run's capture is
 // refused before any provider is asked; the fake answers a failure the test builds).
+//
+// Workflow #479 IOS-RUN (0.12.116; brief rd-1123/brief-479-ios-input.md): a bound iOS handset is no
+// longer inert, so the start prepares it (`prepared`: its input's `acib hid-probe`, then one frame)
+// before each test's own children, and no ladder climbs after a failed preparation (`host_of`). Its
+// input, its self-check and a run's capture have their backends now: the input's and the
+// self-check's refusal (h2) and the run's (fix round 1's h6) left this file for
+// `gate_479_ios_run`; the drill's and the monitor's refusals stay.
 
 use super::gate_369_s6c::{instance_status, send};
-use super::gate_398_rd1b::resolved_handset;
 use super::*;
 use crate::codes::{HostCode, HostLocation};
 use actingcommand_contract::codes::{DeviceSelfCheckFailure, SharedCode};
 use actingcommand_contract::{
     CaptureSequenceSpec, ContainedObservationRequest, DeviceBoundVia, EmulatorCapability,
-    EmulatorCapabilityAvailability, EmulatorCapabilityImplementation, RecoveryDrillMode,
-    Sha256Fingerprint,
+    EmulatorCapabilityAvailability, EmulatorCapabilityImplementation, Sha256Fingerprint,
 };
 use actingcommand_device::{
     AcibBounds, AcibCaptureSource, AcibCommand, AcibKeySalt, AcibLauncher, AcibProcess, AdbConfig,
@@ -98,7 +103,7 @@ pub(super) fn ios_registration(
 
 /// The registration of the iOS handset `alias` as `handset` (bound or not), its frames from
 /// `launcher`.
-fn ios_registration_as(
+pub(super) fn ios_registration_as(
     alias: &str,
     instance_id: InstanceId,
     handset: HandsetEndpoint,
@@ -145,7 +150,7 @@ fn chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
 }
 
 /// A 2 x 1 8-bit sRGB PNG of `samples` (six), its data one stored deflate block.
-fn picture(samples: [u8; 6]) -> Vec<u8> {
+pub(super) fn picture(samples: [u8; 6]) -> Vec<u8> {
     let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
     out.extend(chunk(b"IHDR", &[0, 0, 0, 2, 0, 0, 0, 1, 8, 2, 0, 0, 0]));
     out.extend(chunk(b"sRGB", &[0]));
@@ -167,7 +172,7 @@ fn picture(samples: [u8; 6]) -> Vec<u8> {
 }
 
 /// `acib screenshot`'s answer of `png` on the standard output.
-fn answer(png: &[u8]) -> Vec<u8> {
+pub(super) fn answer(png: &[u8]) -> Vec<u8> {
     let mut out = format!(
         "{{\"command\":\"screenshot\",\"device\":3,\"via\":\"screen_capture\",\"format\":\"png\",\"width\":2,\"height\":1,\"bytes\":{},\"elapsed_ms\":{{\"request\":401,\"command\":977}},\"out\":\"-\"}}\n",
         png.len()
@@ -181,6 +186,7 @@ fn answer(png: &[u8]) -> Vec<u8> {
 
 /// One scripted child: its output (with a marker on its errors), whether it ends by itself
 /// (`Some(success)`) or hangs (`None`), and whether its end can be confirmed.
+#[derive(Clone)]
 pub(super) struct Child {
     pub(super) output: Vec<u8>,
     pub(super) status: Option<bool>,
@@ -202,6 +208,13 @@ pub(super) struct ScriptedAcib {
     children: Mutex<VecDeque<Child>>,
     launches: AtomicUsize,
     pub(super) arguments: Mutex<Vec<Vec<String>>>,
+    /// Workflow #479 IOS-RUN fix round 2: the answers of the input's probes, in turn, before the
+    /// probe the scripted `acib` answers itself (`probed`).
+    probes: Mutex<VecDeque<Child>>,
+    /// Fix round 2: the child of every launch past `children` (none: such a launch fails the test).
+    fallback: Option<Child>,
+    /// Fix round 2: the verb and the own time of each child the Runtime ended, when it ended it.
+    ends: Arc<Mutex<Vec<(String, Duration)>>>,
 }
 
 impl ScriptedAcib {
@@ -212,8 +225,28 @@ impl ScriptedAcib {
         })
     }
 
+    /// Fix round 2: the input's probes answered by `probes` in turn (then found, as `with`'s), the
+    /// other children by `children`, then by `fallback`.
+    pub(super) fn scripted(
+        probes: Vec<Child>,
+        children: Vec<Child>,
+        fallback: Option<Child>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            children: Mutex::new(children.into()),
+            probes: Mutex::new(probes.into()),
+            fallback,
+            ..Self::default()
+        })
+    }
+
     pub(super) fn launches(&self) -> usize {
         self.launches.load(Ordering::Acquire)
+    }
+
+    /// Fix round 2: the verb and the own time of each child the Runtime ended, in turn.
+    pub(super) fn ended_at(&self) -> Vec<(String, Duration)> {
+        self.ends.lock().expect("ends").clone()
     }
 }
 
@@ -224,16 +257,29 @@ impl AcibLauncher for ScriptedAcib {
             .lock()
             .expect("arguments")
             .push(command.arguments.clone());
-        let child = self
-            .children
-            .lock()
-            .expect("children")
-            .pop_front()
-            .expect("a child for every launch");
+        let verb = command.arguments.first().cloned().unwrap_or_default();
+        // Workflow #479 IOS-RUN: an input's open probes the touch whenever a session opens the
+        // input; the scripted `acib` answers that read-only probe itself, found, so a test scripts
+        // only the children it is about (fix round 2: unless the test scripted its probes).
+        let child = if verb == "hid-probe" {
+            self.probes
+                .lock()
+                .expect("probes")
+                .pop_front()
+                .unwrap_or_else(probed)
+        } else {
+            let next = self.children.lock().expect("children").pop_front();
+            match next {
+                Some(child) => child,
+                None => self.fallback.clone().expect("a child for every launch"),
+            }
+        };
         Ok(Box::new(Running {
             child: Some(child),
             ended: false,
             waited: Duration::ZERO,
+            verb,
+            ends: Arc::clone(&self.ends),
         }))
     }
 }
@@ -242,6 +288,8 @@ struct Running {
     child: Option<Child>,
     ended: bool,
     waited: Duration,
+    verb: String,
+    ends: Arc<Mutex<Vec<(String, Duration)>>>,
 }
 
 impl Running {
@@ -278,6 +326,10 @@ impl AcibProcess for Running {
     }
 
     fn end(&mut self) -> actingcommand_device::DeviceResult<DeviceResourceCloseOutcome> {
+        self.ends
+            .lock()
+            .expect("ends")
+            .push((self.verb.clone(), self.waited));
         if self.child().end_confirmed {
             self.ended = true;
             return Ok(DeviceResourceCloseOutcome::confirmed(1));
@@ -297,13 +349,55 @@ impl AcibProcess for Running {
     }
 }
 
-/// A host over the registry of `registrations`.
+/// A host over the registry of `registrations`. Workflow #479 IOS-RUN: its start prepares each
+/// bound iOS handset (`prepared`, two children of its `acib`), and no stuck-recovery ladder climbs
+/// after a preparation that fails, as no ladder climbed when an iOS handset was inert.
 pub(super) fn host_of(
     root: &TempDir,
     registrations: Vec<ExecutionBackendRegistration>,
 ) -> RuntimeHost {
+    let no_ladder = registrations
+        .iter()
+        .map(|registration| {
+            (
+                registration.instance_alias().to_owned(),
+                actingcommand_contract::InstanceStuckRecovery {
+                    enabled: false,
+                    cooldown_secs: 600,
+                },
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
     let registry = ExecutionBackendRegistry::new(registrations).expect("the registry");
-    RuntimeHost::start(config(root), Arc::new(registry)).expect("runtime host")
+    RuntimeHost::start(
+        config(root).with_stuck_recovery(no_ladder),
+        Arc::new(registry),
+    )
+    .expect("runtime host")
+}
+
+/// Workflow #479 IOS-RUN: `acib hid-probe`'s answer: its three parts answered, the main
+/// touchscreen listed.
+pub(super) fn probed() -> Child {
+    Child::answering(
+        b"{\"command\":\"hid-probe\",\"device\":3,\"media_support\":{\"outcome\":\"answered\"},\"stream_status\":{\"outcome\":\"answered\"},\"hid_surfaces\":{\"outcome\":\"answered\"},\"touchscreen\":true}\n".to_vec(),
+        true,
+    )
+}
+
+/// Workflow #479 IOS-RUN: the children the start's preparation of a bound iOS handset takes from
+/// the script: its first frame (its input's read-only probe before it, which the scripted `acib`
+/// answers itself, takes none).
+pub(super) fn prepared() -> Vec<Child> {
+    vec![Child::answering(
+        answer(&picture([10, 20, 30, 40, 50, 60])),
+        true,
+    )]
+}
+
+/// Workflow #479 IOS-RUN: `children`, after the start's preparation's.
+pub(super) fn after_preparation(children: Vec<Child>) -> Vec<Child> {
+    prepared().into_iter().chain(children).collect()
 }
 
 fn observe(host: &RuntimeHost, alias: &str) -> RuntimeReceipt {
@@ -357,17 +451,20 @@ pub(super) fn count(events: &[PersistedEvent], kind: EventType) -> usize {
 /// `acib_screen_capture`, one child per frame, each named by the handset's key; the status's frame
 /// row is implemented by `acib_screen_capture`, every other row refused from `device_system:ios`.
 /// Workflow #479 IOS-APP (adapted, the requirement changing what it pins): but its three
-/// application rows, which `acib_application_lifecycle` implements, not verified.
+/// application rows, which `acib_application_lifecycle` implements, not verified. Workflow #479
+/// IOS-RUN (adapted, the requirement changing what it pins): the start prepares the handset first
+/// (two children more), and its coordinate input rows and its reset row are `acib_touch`'s, not
+/// verified; its key and text rows stay refused.
 #[test]
 fn f3a_h1_the_observations_of_a_bound_ios_handset_open_on_acib() {
     const ALIAS: &str = "neutral.iphone";
     let root = TempDir::new().expect("tempdir");
     let png = picture([10, 20, 30, 40, 50, 60]);
-    let acib = ScriptedAcib::with(
+    let acib = ScriptedAcib::with(after_preparation(
         (0..3)
             .map(|_| Child::answering(answer(&png), true))
             .collect(),
-    );
+    ));
     let host = host_of(
         &root,
         vec![ios_registration(ALIAS, instance_id(), Arc::clone(&acib))],
@@ -402,7 +499,11 @@ fn f3a_h1_the_observations_of_a_bound_ios_handset_open_on_acib() {
             .iter()
             .all(|frame| frame.capture_backend() == RuntimeCaptureBackend::AcibScreenCapture)
     );
-    assert_eq!(acib.launches(), 3, "one child per frame");
+    assert_eq!(
+        acib.launches(),
+        5,
+        "the preparation's two, then one child per frame"
+    );
     assert!(
         acib.arguments
             .lock()
@@ -433,6 +534,19 @@ fn f3a_h1_the_observations_of_a_bound_ios_handset_open_on_acib() {
                 EmulatorCapabilityAvailability::Unverified,
                 Some(EmulatorCapabilityImplementation::Supported),
             )
+        } else if matches!(
+            capability,
+            EmulatorCapability::InputTap
+                | EmulatorCapability::InputLongTap
+                | EmulatorCapability::InputSwipe
+                | EmulatorCapability::InputSegmentedSwipe
+                | EmulatorCapability::InputReset
+        ) {
+            (
+                "acib_touch",
+                EmulatorCapabilityAvailability::Unverified,
+                Some(EmulatorCapabilityImplementation::Supported),
+            )
         } else {
             (
                 "device_system:ios",
@@ -452,89 +566,22 @@ fn f3a_h1_the_observations_of_a_bound_ios_handset_open_on_acib() {
     assert_eq!(count(&events, EventType::CaptureCompleted), 3);
 }
 
-/// Test 6: on the same bound handset an input (a tap on a person's lease), a self-check and a
-/// drill stay refused with their codes caused by `device_system_backend_missing`, and no child is
-/// started. Workflow #479 IOS-APP (adapted and renamed, the requirement changing what it pins): an
-/// application launch has its backend, `acib`, and left this test (`gate_479_ios_app`).
-#[test]
-fn f3a_h2_an_input_a_self_check_and_a_drill_stay_refused() {
-    const ALIAS: &str = "neutral.iphone";
-    let root = TempDir::new().expect("tempdir");
-    let acib = ScriptedAcib::with(Vec::new());
-    let host = host_of(
-        &root,
-        vec![ios_registration(ALIAS, instance_id(), Arc::clone(&acib))],
-    );
-    let ids = IdentifierIssuer::new().expect("identifier issuer");
-
-    let lease = send(
-        &host,
-        RuntimeOperation::acquire_lease(ALIAS, ids.mint_holder_id().expect("holder")),
-        4798,
-    );
-    let Some(RuntimeResult::LeaseGranted { token }) = lease.result() else {
-        panic!("a lease on the handset: {lease:?}");
-    };
-    let tapped = send(
-        &host,
-        RuntimeOperation::Input {
-            token: token.clone(),
-            action: InputAction::Tap { x: 10, y: 20 },
-            frame: None,
-        },
-        4798,
-    );
-    refused_without_backend(
-        &tapped,
-        DeviceSelfCheckFailure::InputBackendOpenFailed
-            .code()
-            .as_str(),
-    );
-    send(
-        &host,
-        RuntimeOperation::ReleaseLease {
-            token: token.clone(),
-        },
-        4798,
-    );
-    let checked = send(
-        &host,
-        RuntimeOperation::SelfCheckInstance {
-            instance_alias: ALIAS.to_owned(),
-        },
-        4800,
-    );
-    refused_without_backend(
-        &checked,
-        DeviceSelfCheckFailure::InputBackendOpenFailed
-            .code()
-            .as_str(),
-    );
-    let drilled = send(
-        &host,
-        RuntimeOperation::DrillRecoveryLadder {
-            instance_alias: ALIAS.to_owned(),
-            mode: RecoveryDrillMode::Plan,
-        },
-        4801,
-    );
-    refused_without_backend(&drilled, HostCode::RecoveryLadderDrillUnsupported.as_str());
-    assert_eq!(acib.launches(), 0, "nothing was started");
-    assert!(host.fatal_error().expect("runtime health").is_none());
-    host.close().expect("close host");
-}
+// Test 6's `f3a_h2_an_input_a_self_check_and_a_drill_stay_refused` left this file with Workflow
+// #479 IOS-RUN (its retirement in ci/retired-gates.toml): an iOS handset's coordinate input and its
+// self-check have their backends now; its key, its text and its drill, still refused, are pinned
+// by `gate_479_ios_run::ios_run_h4_a_frameless_press_a_key_a_text_and_a_drill_are_refused`.
 
 /// Test 2 through the host: a black picture fails the observe with `capture_backend_operation_failed`
 /// caused by `capture_frame_all_black`; no artifact is stored and nothing is fenced, and the next
-/// observe gives its frame.
+/// observe gives its frame. Workflow #479 IOS-RUN (adapted): after the start's preparation.
 #[test]
 fn f3a_h3_a_black_picture_answers_its_cause_and_the_next_capture_succeeds() {
     const ALIAS: &str = "neutral.iphone";
     let root = TempDir::new().expect("tempdir");
-    let acib = ScriptedAcib::with(vec![
+    let acib = ScriptedAcib::with(after_preparation(vec![
         Child::answering(answer(&picture([0; 6])), true),
         Child::answering(answer(&picture([1, 2, 3, 4, 5, 6])), true),
-    ]);
+    ]));
     let host = host_of(
         &root,
         vec![ios_registration(ALIAS, instance_id(), Arc::clone(&acib))],
@@ -564,7 +611,11 @@ fn f3a_h3_a_black_picture_answers_its_cause_and_the_next_capture_succeeds() {
 
     let next = observe(&host, ALIAS);
     assert_eq!(next.state(), RuntimeReceiptState::Completed, "{next:?}");
-    assert_eq!(acib.launches(), 2);
+    assert_eq!(
+        acib.launches(),
+        4,
+        "the preparation's two, then one per observe"
+    );
     let events = events_of(&host);
     assert!(host.fatal_error().expect("runtime health").is_none());
     host.close().expect("close host");
@@ -574,21 +625,22 @@ fn f3a_h3_a_black_picture_answers_its_cause_and_the_next_capture_succeeds() {
 
 /// Test 3 through the host: a child that hangs and cannot be ended (`acib_not_ended`) leaves its
 /// capture's resources unconfirmed, which fences that handset alone; another iOS handset beside it
-/// still observes, and the Runtime goes on.
+/// still observes, and the Runtime goes on. Workflow #479 IOS-RUN (adapted): after each handset's
+/// preparation at the start.
 #[test]
 fn f3a_h4_a_child_that_cannot_be_ended_fences_its_instance_alone() {
     const STUCK: &str = "neutral.iphone.a";
     const OTHER: &str = "neutral.iphone.b";
     let root = TempDir::new().expect("tempdir");
-    let stuck = ScriptedAcib::with(vec![Child {
+    let stuck = ScriptedAcib::with(after_preparation(vec![Child {
         output: Vec::new(),
         status: None,
         end_confirmed: false,
-    }]);
-    let other = ScriptedAcib::with(vec![Child::answering(
+    }]));
+    let other = ScriptedAcib::with(after_preparation(vec![Child::answering(
         answer(&picture([7, 8, 9, 10, 11, 12])),
         true,
-    )]);
+    )]));
     let host = host_of(
         &root,
         vec![
@@ -617,15 +669,16 @@ fn f3a_h4_a_child_that_cannot_be_ended_fences_its_instance_alone() {
 /// Tests 3 and 5 through the host: `acib`'s refusal (`not_paired`) answers
 /// `capture_backend_operation_failed` caused by `capture_ios_failed`, its cause `ios_not_paired`
 /// and `acib`'s word beside it; the child's errors (a marker) reach no record and no receipt.
+/// Workflow #479 IOS-RUN (adapted): after the start's preparation.
 #[test]
 fn f3a_h5_a_refusal_of_acib_answers_its_cause_and_its_errors_reach_nothing() {
     const ALIAS: &str = "neutral.iphone";
     let root = TempDir::new().expect("tempdir");
-    let acib = ScriptedAcib::with(vec![Child::answering(
+    let acib = ScriptedAcib::with(after_preparation(vec![Child::answering(
         b"{\"command\":\"screenshot\",\"device\":3,\"via\":\"screen_capture\",\"problem\":\"not_paired\"}\n"
             .to_vec(),
         false,
-    )]);
+    )]));
     let host = host_of(
         &root,
         vec![ios_registration(ALIAS, instance_id(), Arc::clone(&acib))],
@@ -681,70 +734,20 @@ fn cause_codes(outcome: &actingcommand_contract::outcome::Outcome) -> Vec<String
         .collect()
 }
 
-/// Fix round 1, item 3 (test 6): a run's capture on a bound iOS handset is refused with
-/// `capture_backend_open_failed` caused by `device_system_backend_missing` before the capture is
-/// requested: the run fails, nothing is captured, and no geometry record is written. This refusal
-/// is what keeps `acib_screen_capture` out of a run's geometry record in the ledger.
-#[test]
-fn f3a_fix1_h6_a_runs_capture_on_a_bound_ios_handset_is_refused() {
-    const ALIAS: &str = "neutral.iphone";
-    let root = TempDir::new().expect("tempdir");
-    let instance_id = instance_id();
-    let state = Arc::new(FakeState::default());
-    let package = super::gate_369s5::direct_run_package(&root, &state);
-    let host = RuntimeHost::start(
-        config(&root),
-        Arc::new(
-            FakeProvider::one(ALIAS, instance_id, Arc::clone(&state))
-                .with_resolved_for(ALIAS, resolved_handset(ALIAS, instance_id, bound_ios())),
-        ),
-    )
-    .expect("runtime host");
-    let ids = IdentifierIssuer::new().expect("identifier issuer");
-
-    let run = send(
-        &host,
-        RuntimeOperation::run_contained_task(
-            ALIAS,
-            ids.mint_holder_id().expect("holder"),
-            ContainedTaskRequest::new(package).expect("task request"),
-        ),
-        4810,
-    );
-    assert_eq!(run.state(), RuntimeReceiptState::Failed, "{run:?}");
-    assert!(
-        names(
-            run.outcome(),
-            DeviceSelfCheckFailure::CaptureBackendOpenFailed
-                .code()
-                .as_str()
-        ),
-        "{run:?}"
-    );
-    assert!(
-        names(run.outcome(), HostCode::DeviceSystemBackendMissing.as_str()),
-        "{run:?}"
-    );
-    assert_eq!(
-        state.capture_count.load(Ordering::Acquire),
-        0,
-        "nothing was captured"
-    );
-    let events = events_of(&host);
-    assert_eq!(count(&events, EventType::CaptureRequested), 0);
-    assert_eq!(count(&events, EventType::TaskGeometryObserved), 0);
-    assert!(host.fatal_error().expect("runtime health").is_none());
-    host.close().expect("close host");
-}
+// Fix round 1's `f3a_fix1_h6_a_runs_capture_on_a_bound_ios_handset_is_refused` left this file with
+// Workflow #479 IOS-RUN (its retirement in ci/retired-gates.toml): a run captures from an iOS
+// handset now, its geometry record holding `acib_screen_capture` (`ledger` 12); pinned by
+// `gate_479_ios_run::ios_run_h6_a_runs_capture_on_a_bound_ios_handset_is_no_longer_refused`.
 
 /// Fix round 1, item 3 (test 6): a monitor's configuration on a bound iOS handset is refused with
 /// `capture_backend_open_failed` caused by `device_system_backend_missing` (a monitor captures on
-/// its own at each probe), and no child is started.
+/// its own at each probe), and no child is started. Workflow #479 IOS-RUN (adapted): beside the
+/// two children of the start's preparation.
 #[test]
 fn f3a_fix1_h7_a_monitors_configuration_on_a_bound_ios_handset_is_refused() {
     const ALIAS: &str = "neutral.iphone";
     let root = TempDir::new().expect("tempdir");
-    let acib = ScriptedAcib::with(Vec::new());
+    let acib = ScriptedAcib::with(prepared());
     let host = host_of(
         &root,
         vec![ios_registration(ALIAS, instance_id(), Arc::clone(&acib))],
@@ -764,7 +767,11 @@ fn f3a_fix1_h7_a_monitors_configuration_on_a_bound_ios_handset_is_refused() {
             .code()
             .as_str(),
     );
-    assert_eq!(acib.launches(), 0, "nothing was started");
+    assert_eq!(
+        acib.launches(),
+        2,
+        "nothing was started but the preparation's"
+    );
     assert!(host.fatal_error().expect("runtime health").is_none());
     host.close().expect("close host");
 }
@@ -823,16 +830,16 @@ fn observation_package(root: &TempDir, home: [u8; 3]) -> PathBuf {
 
 /// Fix round 1, item 3 (test 6): the capture of `ObserveContainedPage` on a bound iOS handset
 /// opens on `acib`: the observation is answered, its frame of `acib_screen_capture`, one child for
-/// its one frame.
+/// its one frame. Workflow #479 IOS-RUN (adapted): after the two of the start's preparation.
 #[test]
 fn f3a_fix1_h8_the_capture_of_a_contained_page_observation_opens_on_acib() {
     const ALIAS: &str = "neutral.iphone";
     let root = TempDir::new().expect("tempdir");
     let package = observation_package(&root, [10, 20, 30]);
-    let acib = ScriptedAcib::with(vec![Child::answering(
+    let acib = ScriptedAcib::with(after_preparation(vec![Child::answering(
         answer(&picture([10, 20, 30, 40, 50, 60])),
         true,
-    )]);
+    )]));
     let host = host_of(
         &root,
         vec![ios_registration(ALIAS, instance_id(), Arc::clone(&acib))],
@@ -859,7 +866,11 @@ fn f3a_fix1_h8_the_capture_of_a_contained_page_observation_opens_on_acib() {
         observation.frame.capture_backend(),
         RuntimeCaptureBackend::AcibScreenCapture
     );
-    assert_eq!(acib.launches(), 1, "one child for its one frame");
+    assert_eq!(
+        acib.launches(),
+        3,
+        "the preparation's two, then one child for its one frame"
+    );
     assert!(host.fatal_error().expect("runtime health").is_none());
     host.close().expect("close host");
 }
@@ -887,14 +898,21 @@ fn f3a_fix1_h9_an_unbound_ios_handset_answers_what_an_unbound_handset_answers() 
     .expect("the registry");
     // The Android handset's start preparation fails before anything runs (it is bound to no
     // device); no ladder climbs meanwhile, as Workflow #398 RD-1b's T8 starts a handset whose adb
-    // never runs. The iOS handset is not prepared at all (it is inert).
-    let no_ladder = BTreeMap::from([(
-        PHONE.to_owned(),
-        actingcommand_contract::InstanceStuckRecovery {
-            enabled: false,
-            cooldown_secs: 600,
-        },
-    )]);
+    // never runs. Workflow #479 IOS-RUN (adapted): the iOS handset is prepared too and fails the
+    // same way (its input's open is refused as an unbound handset's, no child started), and no
+    // ladder climbs for it either.
+    let no_ladder = [PHONE, IPHONE]
+        .into_iter()
+        .map(|alias| {
+            (
+                alias.to_owned(),
+                actingcommand_contract::InstanceStuckRecovery {
+                    enabled: false,
+                    cooldown_secs: 600,
+                },
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
     let host = RuntimeHost::start(
         config(&root).with_stuck_recovery(no_ladder),
         Arc::new(registry),
