@@ -13,6 +13,7 @@
 // it (reached by an allowance of 30 thousandths and not without one) and 0.04 above it (reached
 // by neither).
 
+use super::tests::scripted::{ScriptedFrame, ScriptedRuntime};
 use super::*;
 use actingcommand_device::CaptureBackendName;
 use actingcommand_recognition_pack::{
@@ -221,12 +222,13 @@ fn task(threshold: f64, allowance: Option<TemplateAllowance>) -> PreparedContain
 }
 
 /// A device that shows `other` with the badge until the first input, then `terminal`; it keeps
-/// every input and the guard's evaluations, on a clock of its own that only its waits advance.
+/// every input and the guard's evaluations. Its clock is a scripted runtime's, which plays no
+/// frame of this run and which only this device's waits advance.
 struct BadgeRuntime {
     shown: Shown,
     inputs: Vec<InputAction>,
     guard: Vec<RecognitionPackResult<TargetEvaluation>>,
-    now: Instant,
+    clock: ScriptedRuntime,
 }
 
 impl BadgeRuntime {
@@ -235,7 +237,7 @@ impl BadgeRuntime {
             shown: Shown::OtherWithBadge,
             inputs: Vec::new(),
             guard: Vec::new(),
-            now: Instant::now(),
+            clock: ScriptedRuntime::new(vec![vec![ScriptedFrame::rgb(1, 1, &[[0, 0, 0]])]]),
         }
     }
 }
@@ -272,11 +274,11 @@ impl ContainedTaskRuntime for BadgeRuntime {
     }
 
     fn monotonic_now(&mut self) -> Instant {
-        self.now
+        self.clock.monotonic_now()
     }
 
     fn pause(&mut self, duration: Duration) {
-        self.now += duration;
+        self.clock.pause(duration);
     }
 }
 
