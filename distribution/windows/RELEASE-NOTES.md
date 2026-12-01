@@ -9,6 +9,43 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.110
+
+本版是 v0.12.109 之后的 8 张 PR：#482 P #1973、#482 L1 #1974、#482 CROP #1975、#482 T #1977、#456 #1978、#503 #1979、#482 S1 #1980、#500 SEEK #1976。
+**写这段说明时（12-01 10:07 JST）生产上跑的是 v0.12.109（11-30 19:27 起）。这一版不带账本升级，照常自动装。**
+接口区间：`package` 升到 [3, 37]（37：挑选步的翻页扫描在 `page_order` 里写 `seek`），`runtime-client` 升到 [12, 17]（17：手动运行的请求可以带 `prerequisite_paths`）；别的没动。新增结果码一个：`contained_task_prerequisite_path_unused`。原有词表里的变化：`capture_open_cause` 多六个词（`port_check_failed`、`manager_version_failed`、`manager_version_timeout`、`vendor_stdio_busy`、`probe_failed`、`probe_timeout`）；录制挑选步的 `select_problem` 多两个词（`check_region_outside`、`check_from_outside_frame`）；`loop_problem` 的 `loop_select_on_empty` 换成 `loop_scan_end_absent`；标准包的角色多一个 `prerequisite`。
+**使用中的安装会碰到的**：
+- **暂停着的实例不再因为一次读画面失败被围住**（#456）：实例暂停着、排着一条等它的任务时，有人只读地截它的画面而截图会话打不开，以前这台会被围住（`instance_resources_fenced`），要人做一次自检才解开。现在这种情况先把会话关掉，这次截图只算一次失败，不围、不记拒绝；设备真被同组另一台占着时照旧围。
+- **截图会话打不开时，记录里多了是哪一步、花了多久**（#503）：`paired_backend_open_failed` 的 `capture_open_cause` 不再多数落在 `other`，并带 `elapsed_ms`。监控台要给新词配话，没配之前显示原词。
+- **只当前置用的包不再报「没归类」**（#482 P）：只被别的包点名当前置、自己没有规则的包，角色记成 `prerequisite`，就绪检查的 S2、S3 判过，`standard-pack status` 显示 supporting，`standard-pack check` 不再警告 `standard_pack_package_unclassified`。check-config 的 `games[]` 可能多一个 `prerequisite` 成员。
+- **`record stop` 写出的回归场景变窄了**（#482 CROP）：每个场景只贴这一步自己的页读的区域，别的页读的区域不再带进来。重新生成旧录制会得到不同的场景文件；包本身不变。
+- 别的三片要用新的声明或参数才看得到；不用的话，录制、生成出来的包和运行一个字节不变。
+
+- **为什么**（看板 #482、#500、#456、#503）：
+  - 一个包只能刷写死的那一关：翻章靠从第一章一路翻过去认。要「一个包通多关」，得让包按派发给它的变量直接去那一页。
+  - 做一个新包要在录完以后手改好几处：循环从挑选步开始要手删 `on_empty`；按卡片上的「没售罄」「是哪种币」挑要手写特征和门；只当前置的包要手写一条 held；试跑带前置的新包要先临时删掉前置字段。每手改一处，重新生成就丢一次。
+  - 主页的回归场景把别的页读的区域（货币、体力那几块）也贴了进去，公开的录制因此带出不该带的画面。
+  - 截图会话打不开一共出过三次，两次把暂停着的实例围住了，记录里只有一个 `other`，查不到是哪一步。
+
+- **改了什么**：
+  - **挑选步按变量直奔那一页**（#500 SEEK，`package` 37）：用页标翻页的挑选步可以在 `page_order` 里写 `seek: {variable, members}`，`members` 是每一页上有哪些选项。运行时读这个变量排第一的那个值，认出当前在哪一页，朝目标页一页一页翻，只读目标页。变量要是本包声明的 `ordered`、`min_count` 和 `max_count` 都是 1，每个选项恰好在一页上；这一步不能带 `on_empty`，不能当循环打头的挑选，读列表不许带。运行拿不到这个变量的值就拒：`contained_task_variable_value_missing`。翻页时连着两次没翻动是 `selection_scan_start_unconfirmed`，认不出页或跳了页是 `selection_scan_alignment_rejected`。
+  - **录制的挑选步可以带卡片检查**（#482 S1）：`select.checks`，最多 7 条，每条有名字、相对这一格或这一行的区域、读法（`template`、`color`、`color_digest`、`ocr_contains`）和要它成立还是不成立。生成成卡片上的 `passed` 特征和策略里的 `boolean_equals` 门，读不出就丢掉这张卡。标记时逐帧逐格报每条检查的判定；演示时按下的那一格过不了检查就拒（`select_check_failed`）。`record mark --name-contains <一段字>` 把名字表里含这段字的名字展开成要的名字，只做展开。
+  - **循环可以从挑选步开始**（#482 L1）：已停的录制上声明的循环，打头那一步是挑选步时不用再给 `--continue`；生成时这一步不写 `on_empty`。直奔目标、没录到列表尽头的滚动挑选不能打头，拒 `record_loop_invalid`、`loop_scan_end_absent`。
+  - **试跑从同一个 checkout 里找前置**（#482 T，`runtime-client` 17）：`run start --prerequisite <包 id>=<路径>` 可重复给，指明前置链里某一层从哪里读，代替已装目录里的那一份；`standard-pack trial` 自动带上同一个 checkout 里 `packs/<id>` 的前置，最多三层，试跑记录里写下前置内容的哈希前缀。给了路径却没有哪一层用上就拒（`contained_task_prerequisite_path_unused`）。调度派的运行永远不认这个成员。
+  - **回归场景只贴本页读的区域**（#482 CROP）：别的页因此也在变窄的场景上成立时，走原有的歧义处理（`record_case_page_ambiguous`）。
+  - **只作前置的包自动归类**（#482 P）：见上。
+  - **读画面失败时先关会话**（#456）、**打开失败说出是哪一步**（#503）：见上。端口核对不过是 `port_check_failed`；读模拟器管理程序版本超时或被拒是 `manager_version_timeout`、`manager_version_failed`；等厂商程序的输出重定向超时是 `vendor_stdio_busy`；探测超时或失败是 `probe_timeout`、`probe_failed`。
+
+- **部署和退路**：
+  - 没有要配的。账本修订没动，可以退回 v0.12.103 到 v0.12.109 的任何一版。
+  - 退回以前：写了 `seek` 的包旧版 Runtime 不收（每一趟都失败），先把这些包撤下；用了 `checks` 的录制文件旧版工具读不了，生成出来的包只用到旧版已有的写法、照常跑。
+
+- **已知的、留下的**：
+  - 截图会话为什么打不开还没查到，这一版只是让它说得出是哪一步。经自检走到的打开失败，如果一样资源都没拿到，记录里仍只有失败码。
+  - `seek` 现在要手写在录出来的包上，录制直接录出「按变量选章」是后面的一片。一章一页、页内散点的关卡图用这一片就能做；横向拖动的长地图还不行。
+  - 卡片检查：读文字的检查读不到字时算「没有这段字」，所以要它不成立的检查在读不出时是通过的；滚动列表上的检查做了，没有专门的测试；`from` 必须和 `region` 一样大。
+  - 录制上还标不了读数，带每轮读数的循环仍要生成后手写 `resource_readings` 和 `reads`。
+
 ## v0.12.109
 
 本版是 v0.12.108 之后的 2 张 PR：#506 T2 #1970、#506 T3 #1971。都是 Lab 的制包工具，Runtime 守护进程的行为没有变。

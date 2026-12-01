@@ -469,6 +469,14 @@ pub(super) fn prepare_select_steps(
                 ) {
                     return Err(failure(SELECT_INVALID, detail));
                 }
+                // Workflow #500 SEEK: a scan that seeks its page by one of the package's variables.
+                if let Some(detail) = scan.seek_refusal(
+                    layout,
+                    &control.variables,
+                    select.on_empty.is_some() || exits_loop,
+                ) {
+                    return Err(failure(SELECT_INVALID, detail));
+                }
                 Some(scan.identity_feature().to_owned())
             }
             None => single_identity_feature(layout),
@@ -2285,10 +2293,14 @@ impl PreparedContainedTask {
             .candidate_layout(&prepared.layout_id)
             .ok_or_else(|| ContainedTaskError::new(SELECT_INVALID))?;
         let (snapshot, now_unix_ms) = self.pinned_state(runtime, operation, step_index)?;
+        // Workflow #500 SEEK: and the rows of the variable a scan that seeks its page reads.
+        let seek_key = scan.seek_fact_key();
+        let mut record_lists = prepared.policy.record_list_keys();
+        record_lists.extend(seek_key.as_deref());
         let mut facts = SelectionFactSnapshot::from_instance_snapshot_with_lists(
             &snapshot,
             now_unix_ms,
-            &prepared.policy.record_list_keys(),
+            &record_lists,
         );
         if let Some(round_readings) = round_readings {
             round_readings.overlay(&mut facts);
@@ -2308,6 +2320,7 @@ impl PreparedContainedTask {
             (first.scene.width(), first.scene.height()),
             remaining,
         )?;
+        session.pin_seek(&self.control.package_id)?;
         let draw = step_point_draw(runtime, step_index, &operation.id)?;
         let mut source = RuntimeScanSource::new(
             self,

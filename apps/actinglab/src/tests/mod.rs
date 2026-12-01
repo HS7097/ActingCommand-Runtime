@@ -384,6 +384,10 @@ mod gate_506_s4;
 // pack of either mode, and nothing else so.
 #[path = "gate_506_s5.rs"]
 mod gate_506_s5;
+// Workflow #500 SEEK: the revision table counts a scan's `page_order.seek` as `package` 37, in a
+// pack of either mode, and nothing else so.
+#[path = "gate_500_seek.rs"]
+mod gate_500_seek;
 use actingcommand_contract::{IdentifierIssuer, InstanceId};
 use actingcommand_device::{CaptureBackend, DeviceError, DeviceResult, InputBackend};
 use actingcommand_runtime_host::{

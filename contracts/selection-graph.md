@@ -1255,6 +1255,26 @@ choice: reading the list to its end" is unchanged): a package gains it by hand, 
 writes it declares `package` 30 ([component-interfaces.md](component-interfaces.md)). The offline
 entries follow the session (section Offline).
 
+**A scan that seeks its page** (Workflow #500 SEEK, since 0.12.110, `package` revision 37). A
+select step's scan paged by page-order evidence may write `seek` in its `page_order`:
+`{"variable": <name>, "members": [[<the option values page 0 shows>], …]}`, one group per page
+check. Admission (`contained_task_select_invalid`, `scan seek …`) holds the variable to one the
+package declares, `ordered` with `min_count` and `max_count` 1, every option of it on exactly one
+page, every member an entry of the identity feature's dictionary, and the step to no `on_empty` and
+no first select of a loop; a list reading takes no `seek`. At `Pin` the step reads the key the
+variable ranks first and its page *t* (a run that holds none:
+`contained_task_variable_value_missing`). There is no start check and no rewind: the first frame
+shows any one page *p* by its page checks, and while *p* ≠ *t* the scan taps `rect` (*p* < *t*)
+or `back_rect` (*p* > *t*); each frame of the seek is judged by its guard and its page checks only,
+and shows *p* ± 1 that way or *p* again, an absorbed tap. A second absorbed tap in a row is `selection_scan_start_unconfirmed`; no page check,
+two, or another page is `selection_scan_alignment_rejected` (stage `select_scan_start`); every tap
+is a rewind viewport against `max_reposition_viewports` (`selection_scan_bounds_exceeded`). Page *t*
+alone is read, as the one coverage viewport at offset 0, and the record keeps its values: coverage
+`early_stopped`, start `start_check` without a tap and `rewind_check` after one, the taps as
+`rewind_viewports`. `Decide`, `Return`, `Confirm` and the tap follow as for any scan: the wanted key
+absent from page *t* is `selection_not_selected`, an unread instance blocks by rules 2 and 3. A
+replay takes the seek's taps, either way, from its next frames. A scan without `seek` is unchanged.
+
 The same scan session reads a list for a `read_list` step (Workflow #428 S168-4,
 [resource-readings.md](resource-readings.md), "List readings"), of a page graph or (Workflow #428
 S168-LK, since 0.12.78) of a step plan ([linear-steps.md](linear-steps.md), "List reading

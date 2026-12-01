@@ -955,6 +955,8 @@ stop` generates the package:
 | `no_choice` | #463 S2-6 fix round 1: the request's `choice: false` names a step that is not marked as holding a choice, so there is nothing to take off ("Marking a choice first") |
 | `drop_of_choice` | #463 stage two, train, fix round: `drop_step` names a step that holds a choice, marked as holding one or refined by a select, the last step too; withdraw the choice first ("Steps, frames and remediation") |
 | `transition_of_choice` | #463 stage two, train, fix round: `to_transition` names a step that holds a choice; a page transition holds none, so the conversion would lose it; withdraw the choice first ("Steps, frames and remediation") |
+| `check_region_outside` | #482 S1: a check's region, relative to the card's top-left corner, does not lie inside every slot, or inside the row ("Checks on a card") |
+| `check_from_outside_frame` | #482 S1: a template, colour or digest check's `from` does not lie inside the frame ("Checks on a card") |
 
 **The mark-time self-test**, on every live frame of the step, is the kernel's own dry run of the
 select step (`dry_run_select`, called, never copied) on a probe package: the step alone as `record
@@ -972,6 +974,7 @@ frame_id, …}`, checked once every mark of the step holds:
 | `select_other_page_passes` | fix 1: the page of another effective step the mark knows (every step before it; on a stopped recording every other step), or its page transition's page, passes on a live frame of the select step too, each of its marks evaluated as its self-test evaluates it (`step`, the other step's index; `transition`, whether it is the transition's page); the run's select would not know its page there. Pages of steps recorded later are checked by `record stop` (self-check item 8) |
 | `select_page_passes_on_other_frame` | #463 SC-1, the other way round, a cause of its own: the select step's page, as this mark leaves it, passes on a live frame its confirmation can meet that is not its own, and on that frame another page the mark knows (another step's, a page transition's, the select step's own transition's too) passes as well (`select_step`, the select step's index; `step` and `transition`, the other page's step and whether it is its page transition's; `frame_step` and `frame_transition`, whose frame it is). The run's select confirms, before its press, on a fresh frame that exactly one page of the whole package is recognised there (`contained_task_recognition_conflict` otherwise); that frame shows the select step's own screen or, taken on arrival, the screen left after the press of the step before it. Fix round 1 (the coordinator's ruling after the review): the frames judged are those of the step before the select step, the nearest effective step before it in the path that is not optional (the optional steps between are self-check item 7b's), its page transition's frames when it has one, else its own (the group item 7a calls `previous`). A frame after the select step's press, its own page transition's among them, is no such frame and is not judged at the mark; `record stop` and `record ready` warn of a later one (`record_select_page_passes_after_press`, "Self-checks", item 8) |
 | `self_test_error` | the dry run fails on a frame (`failure`: the kernel's `code` and `detail`), or (fix 1) a mark of another step's page cannot be evaluated on it (`step`, `mark_id`, `error`); #463 SC-1: or a mark of the select step's page or of another page cannot be evaluated on a frame of the step before it (`step` the step whose frame it is, `mark_id`, `error`) |
+| `select_check_failed` | #482 S1: on the primary frame the card the demonstration pressed (the one whose click box holds the executed press; before a press, the one the pressed name selects without the checks) fails a check of the select (`slot`, `pressed`, `checks`: each check's verdict there) ("Checks on a card"); `record stop`'s item 8 answers it as `record_step_self_mismatch` with this `reason` |
 
 A sample frame on which the pressed name stands in another slot is accepted: that is the point of
 the select. The decision with the wanted value's default is reported on every frame, never a
@@ -1320,6 +1323,60 @@ change as the converted package.** Otherwise:
 
 So the resource side converts the package, takes the placement and every rule value of the name
 out of its root in the same change, and places them together.
+
+### Checks on a card
+
+#482 S1 (since 0.12.110; the coordinator's rulings: the Lab's recording, its command line, its
+operation table, documents and codes only, no kernel or contract crate and no interface revision).
+A select, of fixed slots or scrolling, may declare `checks`, up to 7, which every slot or row must
+pass to be chosen besides its name (a price in a certain currency, a card that is not sold out):
+
+```json
+"checks": [
+  {"name": "sold_out", "region": {"x": 2, "y": 2, "width": 6, "height": 6}, "want": false,
+   "read": {"kind": "color", "from": {"x": 10, "y": 10, "width": 6, "height": 6}, "max_distance": 20}},
+  {"name": "price", "region": {"x": 2, "y": 12, "width": 20, "height": 8}, "want": true,
+   "read": {"kind": "ocr_contains", "text": "Gold"}}]
+```
+
+- `name` is the layout feature's and the policy field's (`^[a-z][a-z0-9_]{0,31}$`, not `name`, each
+  once); `region` is relative to the top-left corner of each slot's `rect` or of the row and lies
+  inside every slot, or the row (`check_region_outside`); `want` is the value the card is chosen
+  with. `read.kind` is `template` (`threshold_milli` 1..=1000 optional), `color` (`max_distance`
+  optional, the task default otherwise), `color_digest` (`columns`, `rows`, `max_mean_milli`,
+  `max_cell` optional) or `ocr_contains` (`text`, read with the select's OCR members, contains,
+  case-insensitive; `minimum_confidence_milli` optional, the read's otherwise). The first three are
+  measured on the step's own frame (a select of fixed slots: its primary frame; a scrolling select:
+  the list's first screen) at `from`, a rectangle of the region's size inside the frame
+  (`check_from_outside_frame`): the template's picture is cut there, the colour's mean and the
+  digest's cells measured there by the self-test and kept in `recording.json` (`select.measured`).
+  Any other shape is `validation_failed`.
+- **What `record stop` generates.** Each check is a `passed` feature of the layout, after `name`:
+  of fixed slots, read by a target of each slot (`select/step_ii/slot_kk/<name>`, its region the
+  slot's rectangle moved by the check's region); of a scrolling select, a feature with `target`
+  `select/step_ii/check/<name>` and the `offset` of the check's region from the row's anchor. The
+  policy declares a boolean field and the gate `check.<name>` (`boolean_equals` the field, `expected`
+  `want`, `on_unknown: drop_candidate`) after the wanted value's gate, in both forms of the wanted
+  value. A select whose checks read text and whose projection needs more than 16 OCR evaluations
+  (one per OCR target the slots read that no shared read serves, and one per shared read; of a
+  scrolling select, a row's own reads once for each of `max_instances`) declares
+  `provider_evaluations` with that count, last of the layout; the kernel's admission holds it to its
+  bound (`kernel_refused`). A template check's picture is the asset
+  `assets/select/step_ii_check_<name>.png`, a kept picture for a public recording's cases as a
+  template mark's crop is.
+- **The self-test** reports each check of each slot or actionable row on every frame
+  (`frames[].checks`, `[{slot, checks: {<name>: passed|failed|unknown}}]`, in `recording.json`, the
+  mark's answer and `lab.selects`; a public recording's records leave it out) and refuses
+  `select_check_failed` where the card the demonstration pressed fails one. An `ocr_contains` check
+  that reads nothing reads `false`: with `want: true` that card is not chosen, with `want: false`
+  it is.
+- **`--name-contains <text>`** (MCP `name_contains`), beside `--request` or `--request-json` whose
+  select gives `wanted.name` alone, only expands: every name one of whose aliases contains the text
+  (compared as the identity compares a read) becomes `wanted.fixed`, in declaration order; nothing
+  else is recorded of the text. Names not all known (an open list) are not covered here.
+- A select without `checks`, and a request without `--name-contains`, generate byte for byte what
+  they generated. `package fix-select` does not convert a select with checks (`members_edited`: its
+  gates are not the variable form's alone).
 
 ### Reading names by detecting blocks
 

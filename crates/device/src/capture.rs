@@ -2101,6 +2101,11 @@ impl NemuIpcBackend {
         } else {
             resolve_nemu_paths(config.nemu_folder, config.dll_path)?
         };
+        // #503: a paired open's probe that fails names its step and how long it took.
+        let paired_application = input
+            .as_ref()
+            .map(nemu_input::NemuInputState::application_id);
+        let probe_started = Instant::now();
         let mut worker = NemuIpcWorker::spawn(
             nemu_folder,
             dll_path,
@@ -2112,6 +2117,15 @@ impl NemuIpcBackend {
         let (frame_width, frame_height) = match worker.probe_resolution() {
             Ok(resolution) => resolution,
             Err(primary) => {
+                let primary = match paired_application {
+                    Some(application_id) => primary.with_paired_open_step(
+                        crate::PairedOpenStep::Probe,
+                        probe_started.elapsed(),
+                        Some(application_id),
+                        Some(i64::from(instance_id)),
+                    ),
+                    None => primary,
+                };
                 // #402 HS-5a (R1): the backend was never handed over; its opener closes it.
                 return match worker.release_unhanded() {
                     Ok(outcome) => Err(primary.with_close_outcome(&outcome)),
@@ -2528,7 +2542,8 @@ impl NemuIpcWorker {
                     Err(DeviceError::fatal(format!(
                         "Nemu IPC worker timed out after {:?}; backend marked poisoned and will not be reused",
                         timeout
-                    )))
+                    ))
+                    .with_wait_expired(crate::DeviceWaitExpired::WorkerReply))
                 }
                 Err(err) => {
                     self.poisoned.store(true, Ordering::Release);

@@ -10,6 +10,7 @@ use crate::display_base::{admit_pressed_first_frame, admit_recording_frame, reco
 use crate::recording::archive::{ARCHIVED, latest_manifest, read_recording};
 use crate::recording::boxes::{expanded_add, validate_boxes, with_press_click};
 use crate::recording::cases::{CaseSet, cases_dir_name, regression_cases};
+use crate::recording::checks::{check_crops, own_frame};
 use crate::recording::container::{
     container_kind, encode, extension, file_name, preflight_lab_dir, replace_dir_in_place,
     replace_in_place, write_lab_dir,
@@ -1620,6 +1621,19 @@ fn load_package_inputs(
             continue;
         };
         match scan_crops(plan, step, &select.declaration, scan, &cache) {
+            Ok(cut) => crops.extend(cut),
+            Err(error) => failures.fail(Locus::on_step(step), error)?,
+        }
+    }
+    // #482 S1: the pictures of every select's template checks, cut from its step's own frame
+    // (its primary frame, or the list's first screen), as at mark time.
+    for (step, select) in plan.select_steps() {
+        if select.declaration.checks.is_empty() {
+            continue;
+        }
+        let cut = own_frame(step, select, &cache)
+            .and_then(|own| check_crops(plan, step, &select.declaration, own));
+        match cut {
             Ok(cut) => crops.extend(cut),
             Err(error) => failures.fail(Locus::on_step(step), error)?,
         }

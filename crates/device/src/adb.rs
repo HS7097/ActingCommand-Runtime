@@ -1154,7 +1154,8 @@ fn run_raw_with_boundary(
                 let expired = DeviceError::fatal(format!(
                     "{name} {} timed out after {timeout:?}",
                     args.join(" ")
-                ));
+                ))
+                .with_wait_expired(crate::DeviceWaitExpired::Command);
                 return Err(match program.timeout_stage {
                     Some(stage) => {
                         expired.with_diagnostic(DeviceErrorCategory::BackendLaunch, stage)
