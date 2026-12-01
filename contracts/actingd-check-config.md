@@ -1313,13 +1313,14 @@ Checked here, without discovery:
   - first, an entry whose `device_group` is not a name of 1 to 64 bytes under the alias rules
     (`name_invalid`, `aliases` the entry, `config_key` `device_group`);
   - a group of several whose members name the device by different keys or values, include a
-    handset or a fixture, share an `application_id`, lack a `startup_package`, or turn on a
-    device-level action the first slice refuses;
+    fixture (a handset is a member since Workflow #479 G1), share an `application_id`, lack a
+    `startup_package`, or turn on a device-level action the first slice refuses;
   - two entries outside one group that name the same `instance_index`, `instance_name`, `serial`,
     or `host` and `port` (`undeclared_shared_device`; `host` and `port` are compared only between
     entries that name no serial);
   - until the slice "order within one device", every group of several, after the rules above
-    (`several_members_unsupported`).
+    (`several_members_unsupported`), but one whose members are all handsets bound to one iOS
+    device, which is accepted (Workflow #479 G7, since 0.12.116).
 
   The report row of an entry that names `device_group` carries it (`"device_group": "<name>"`);
   the row of an entry without it is as before. Before MAPP-1 nothing here refused two entries on

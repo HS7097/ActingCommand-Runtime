@@ -15,8 +15,9 @@ use super::*;
 use crate::{
     AcibKeySalt, AcibProcess, DeviceResourceCloseOutcome, DeviceResourceClosePhase,
     DeviceResourceKind, DeviceResourceQuiescence, DragWithPauseAndBrakeAction, IosFront,
-    IosFrontMismatch, IosFrontProblem, IosFrontUnknown, PathDragAction, observe_acib_front,
-    prepare_drag_with_pause_and_brake, prepare_path_drag,
+    IosFrontMismatch, IosFrontProblem, IosFrontUnknown, PathDragAction,
+    observe_acib_application_front, observe_acib_front, prepare_drag_with_pause_and_brake,
+    prepare_path_drag,
 };
 use std::collections::VecDeque;
 use std::io::{self, Cursor, Read};
@@ -989,4 +990,84 @@ fn ios_run_t10_a_path_drag_of_thirty_two_points_is_one_drag() {
     assert_eq!(value_of(&drag, "--pauses-ms"), Some(pauses.as_str()));
     assert_eq!(launcher.verbs(), ["front", "drag"]);
     assert!(!touch.press_unsettled());
+}
+
+// ---- Workflow #479 G3 ----
+
+/// Workflow #479 G3 (`contracts/device-binding.md`, "An iOS handset", "The application in front"):
+/// the question about no frame asks `acib front --expect landscape` once; only `not_in_front` with
+/// `orientation_differs` asks once more with `--expect portrait`, whose answer is the question's.
+/// `in_front` of either shape, `suspended` and `unknown` are answered as they are, each asked under
+/// the handset's key for the bundle; no answer leaves a reading, so a tap after one sends nothing
+/// (`ios_front_unread`); a press not known to have ended asks nothing (`PressUnsettled`).
+#[test]
+fn g3_t1_the_application_in_front_is_asked_of_either_shape_and_leaves_no_reading() {
+    let launcher = ScriptedLauncher::with(vec![
+        in_front("landscape_left"),
+        Script::answering(
+            "{\"command\":\"front\",\"device\":3,\"front\":\"not_in_front\",\"mismatch\":\"orientation_differs\"}",
+            true,
+        ),
+        in_front("portrait"),
+        Script::answering(
+            "{\"command\":\"front\",\"device\":3,\"front\":\"not_in_front\",\"mismatch\":\"suspended\"}",
+            true,
+        ),
+        Script::answering(
+            "{\"command\":\"front\",\"device\":3,\"front\":\"unknown\",\"problem\":\"state_not_heard\"}",
+            false,
+        ),
+    ]);
+    let touch = Arc::new(AcibTouchState::new());
+    let mut input = backend(&launcher, &touch);
+    let ask = || observe_acib_application_front(&source(&launcher), KEY, BUNDLE, &touch);
+
+    assert_eq!(
+        ask().expect("in front, landscape"),
+        IosFront::InFront(IosOrientation::LandscapeLeft)
+    );
+    let unread = input
+        .tap(&witness(), 10, 20)
+        .expect_err("no reading is left");
+    assert_eq!(problem_of(&unread), IosInputProblem::IosFrontUnread);
+    assert_eq!(
+        ask().expect("in front, portrait"),
+        IosFront::InFront(IosOrientation::Portrait)
+    );
+    assert!(touch.take_front().is_none(), "no reading is left");
+    assert_eq!(
+        ask().expect("behind"),
+        IosFront::NotInFront(IosFrontMismatch::IosSuspended)
+    );
+    assert_eq!(
+        ask().expect("unknown"),
+        IosFront::Unknown(IosFrontUnknown::of(IosFrontProblem::IosStateUnheard))
+    );
+    let arguments = launcher.arguments();
+    for arguments in &arguments {
+        assert_eq!(arguments[0], "front");
+        assert_eq!(value_of(arguments, "--bundle"), Some(BUNDLE));
+        assert_eq!(value_of(arguments, "--device-key"), Some(KEY));
+    }
+    assert_eq!(
+        arguments
+            .iter()
+            .map(|arguments| value_of(arguments, "--expect"))
+            .collect::<Vec<_>>(),
+        [
+            Some("landscape"),
+            Some("landscape"),
+            Some("portrait"),
+            Some("landscape"),
+            Some("landscape"),
+        ]
+    );
+
+    touch.mark_unsettled();
+    assert_eq!(ask().expect("nothing asked"), IosFront::PressUnsettled);
+    assert_eq!(
+        launcher.launches.load(Ordering::Acquire),
+        arguments.len(),
+        "no child after the unsettled press"
+    );
 }

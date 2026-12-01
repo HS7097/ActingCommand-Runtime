@@ -2273,8 +2273,8 @@ impl ActingdConfigFile {
         // Workflow #437 MAPP-1 (`contracts/device-group.md`, "The configuration form"): the
         // device groups' rules with the values in effect, before the whole-section checks, in
         // check-config and at start alike. Until the slice "order within one device" they refuse
-        // every group of several, so the whole-instance rule of a member (`section_check`) is met
-        // only by an instruction.
+        // every group of several but one of handsets bound to one iOS device (Workflow #479 G7),
+        // so the whole-instance rule of a member (`section_check`) is met only by an instruction.
         {
             let effective = actingcommand_runtime_config::EffectiveConfig::from_manifest(&manifest)
                 .map_err(|failure| {

@@ -2262,7 +2262,8 @@ switch cooldown is MAPP-2's, not built yet):
 - **Until the slice "order within one device"**, every group of several is refused at assembly
   (`device_group_config_invalid`, `config_key` `device_group`, `several_members_unsupported`;
   MAPP-1), after the rules above; a group of one is accepted
-  ([device-group.md](device-group.md), "The configuration form" and "Release").
+  ([device-group.md](device-group.md), "The configuration form" and "Release"), and (Workflow #479
+  G7, since 0.12.116) so is a group of handsets all bound to one iOS device.
 - **The switch cooldown** (MAPP-2): `scheduling.device_group.switch_failure_cooldown_ms`
   (proposed), milliseconds `1..=3600000`, default `300000`, a member of the `scheduling` section
   (planned: it comes with MAPP-2 and takes the next free revision of `actingd-config`; 0.12.56

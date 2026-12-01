@@ -5521,3 +5521,13 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_490_entry_a::ladder_hold_t3_person_a_wait_for_a_person_lets_the_kept_recovery_go",
 ]
 incident = ["#479 PERSON"]
+
+# Workflow #479 G3 (0.12.116; brief rd-1123/brief-479-ios-group-g3g7.md; design rd-1123/design-ios-group-1201.md sections 1 and 4; contracts/device-binding.md, "An iOS handset", "The application in front"; contracts/device-group.md, "The switch before a run"): three bound iOS handsets A, B and D of one device group on one key, on the registry's own registrations, each of its own application, A without a startup package; the host handed the member to device key map and the group's name; acib scripted behind the one launcher they share, every acib front answering the next scripted line and every other command answering itself on success; no clock read. The switch before A's run with acib front in_front of A's bundle answers front A's package, nothing stopped, not started, the one child front of A's bundle --expect landscape; with suspended it fails application_switch_failed, alias A, step startup_package, failure_code startup_package_missing, application_id A's, before any stop or launch (1). B's launch with suspended reads front of B's bundle, stops A's and D's applications (in id order), then launches B's; a tap on B on an observed frame after it asks front of B's bundle again before the tap, committed (2). B's launch with unknown state_not_heard stops A and D and launches B; with orientation_differs then in_front portrait it reads front twice (landscape, portrait) and launches B, nothing stopped (3).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_479_g3::g3_h1_a_member_in_front_switches_nothing_and_needs_no_startup_package",
+    "actingcommand-runtime-host::lib::tests::gate_479_g3::g3_h2_a_member_behind_stops_the_others_then_starts_and_only_then_takes_input",
+    "actingcommand-runtime-host::lib::tests::gate_479_g3::g3_h3_a_read_that_tells_nothing_stops_every_other_member_and_either_shape_is_in_front",
+]
+incident = ["#479 G3"]
