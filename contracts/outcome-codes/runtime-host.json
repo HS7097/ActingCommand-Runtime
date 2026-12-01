@@ -23291,6 +23291,144 @@
       "common_causes": "The operating system's memory status query failed, or the platform has none.",
       "handling": "Nothing is needed for the start itself. While the reads fail the Runtime cannot hold starts for memory; watch the host's memory, or set emulator_control.start_commit_reserve_bytes to 0 to stop the reads."
     },
+    "emulator_autostart_host_split": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "emulators": "required",
+        "service_duplicated": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.114",
+      "description": "Automatic emulator starts are being held (Workflow #511 HOSTDESK-2; contracts/emulator-control.md, \"Where the emulator host runs\"): the emulators' windows are on two desktops or more of the Runtime's window station, or a service the emulators share runs twice (service_duplicated; a service running twice alone counts only when a second read emulator_host.duplicate_confirm_ms later finds it again), so an emulator started now would not come up or would split them further. alias is the start first in line: the daemon start's configured start, the emulator watch's restart, an idle wake, or the recovery ladder's emulator_restart rung, whose skip or sleep names this outcome as its cause. emulators holds one record per running emulator: its desktop, and its instance_index when its command line gives one. Written once per episode and once per change of the danger state, host-wide, as a runtime.failed record under the instance and its report line. The held start reads again every 5 s on the Runtime clock and goes on by itself once the danger state is gone (emulator_autostart_host_clear). A person's, an agent's or the Lab's start is refused in the same state (emulator_control_host_split).",
+      "common_causes": "The vendor's host program was started again on another desktop while emulators still ran on the first one, or an emulator was started by hand from the other desktop.",
+      "handling": "Stop the emulators of one of the desktops (a stop is never held), or bring the host program and every emulator to one desktop; the held start then goes on by itself. The status shows each desktop's emulators (emulator_host)."
+    },
+    "emulator_autostart_host_misplaced": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "emulators": "required",
+        "landing_desktop": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.114",
+      "description": "Automatic emulator starts are being held (Workflow #511 HOSTDESK-2; contracts/emulator-control.md, \"Where the emulator host runs\"): every running emulator's window is on one desktop, while an emulator started now would land on another, landing_desktop: the host program's desktop, or the Runtime's own while the host program does not run (the vendor's command line, run by the Runtime, brings the host program up there). Emulators on two desktops do not come up together. alias, emulators and the episode as for emulator_autostart_host_split; the held start goes on by itself once the danger state is gone (emulator_autostart_host_clear).",
+      "common_causes": "The host program was moved to or restarted on another desktop than its running emulators', or it ended while they run on another desktop than the Runtime's.",
+      "handling": "Stop the running emulators, or bring the host program back to their desktop; the held start then goes on by itself."
+    },
+    "emulator_autostart_host_clear": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "elapsed_ms": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.114",
+      "description": "The danger state that held automatic emulator starts is gone and a held start goes on (Workflow #511 HOSTDESK-2): the episode emulator_autostart_host_split or emulator_autostart_host_misplaced began ends here. alias is the instance whose start now goes on, elapsed_ms how long the episode lasted on the Runtime clock. A runtime.failed record under the instance and its report line; the start's own records follow, and the start gate of the commit may still hold it.",
+      "common_causes": "The emulators of one desktop were stopped, or the host program and the emulators are on one desktop again.",
+      "handling": "Nothing to do."
+    },
+    "emulator_control_host_split": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "emulators": "required",
+        "service_duplicated": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.114",
+      "description": "A person's, an agent's or the Lab's emulator start or restart was refused before its claim and before anything was driven (Workflow #511 HOSTDESK-2; the owner's ruling that with emulators on both desktops a start by hand is refused too): the emulators' windows are on two desktops or more, or a service the emulators share runs twice (service_duplicated; alone it counts only when a second read emulator_host.duplicate_confirm_ms later finds it again). emulators holds one record per running emulator: its desktop, and its instance_index when its command line gives one. The control's command.rejected and runtime.failed records; the receipt is Denied and the instance is left as it was.",
+      "common_causes": "Emulators run on two desktops at once, or a service of the emulators runs twice.",
+      "handling": "Stop the emulators of one of the desktops, or bring them and the host program to one desktop, then start again. A stop is never refused."
+    },
+    "emulator_control_host_misplaced": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "emulators": "required",
+        "landing_desktop": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.114",
+      "description": "A person's, an agent's or the Lab's emulator start or restart was refused before its claim and before anything was driven (Workflow #511 HOSTDESK-2): every running emulator's window is on one desktop, while this emulator would land on another, landing_desktop (the host program's desktop, or the Runtime's own while the host program does not run). emulators holds one record per running emulator. The control's command.rejected and runtime.failed records; the receipt is Denied and the instance is left as it was.",
+      "common_causes": "The host program runs on another desktop than its running emulators, or it ended while they run on another desktop than the Runtime's.",
+      "handling": "Stop the running emulators, or bring the host program back to their desktop, then start again."
+    },
+    "emulator_host_unreadable": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "placement_unreadable": "required",
+        "desktop": "optional",
+        "os_error": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.114",
+      "description": "A decision to start an emulator could not tell where the emulator host program runs (Workflow #511 HOSTDESK-2): placement_unreadable is why, desktop the desktop it concerns (desktop_unopenable) and os_error the system's error when a system call failed. Nothing is held or refused for it: a read that cannot tell holds no start, since one that never comes good would start no emulator again. Written once per change of what the reads find, host-wide, as a runtime.failed record under the instance whose start read (an automatic start's also its report line).",
+      "common_causes": "The host program had just started and had no window yet, its windows were on two desktops, a desktop of the window station could not be opened, or the Runtime does not run on the interactive window station.",
+      "handling": "Usually nothing: the next decision reads again. When it lasts, look where the host program's windows are; the status shows the latest read (emulator_host)."
+    },
     "emulator_stopped_commit_short": {
       "category": "warning",
       "ladder_class": "none",
@@ -28677,6 +28815,14 @@
       "status": "active",
       "since": "0.12.0",
       "description": "A Runtime host operation or stage: read emulator control claim ttl."
+    },
+    "read_emulator_host_placement": {
+      "owner": "runtime-host",
+      "layer": "host",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.114",
+      "description": "A Runtime host operation or stage: the read of where the emulator host program runs that a decision to start an emulator makes, and the hold or refusal it leads to (Workflow #511 HOSTDESK-2)."
     },
     "read_execution_close_result": {
       "owner": "runtime-host",

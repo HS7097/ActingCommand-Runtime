@@ -4,23 +4,25 @@
 //! system: no window station, desktop or process of this machine is read. Neutral roles: one
 //! host program, one emulator process per instance (its command line `-v <index>`) and two
 //! services; the window station lists the desktops `Default` and `background`, in that order,
-//! and the fake's clock never moves, so no read reaches its bound.
+//! the calling thread runs on `Default`, and the fake's clock never moves, so no read reaches its
+//! bound. HOSTDESK-2 (the same release) changed the read's shape in place: where the host program
+//! runs, each desktop's emulators, a service running twice and the Runtime's own desktop.
 
 use crate::desktop::{
     DesktopSystem, DesktopSystemError, HOST_PLACEMENT_READ_BOUND, HostProgramRoles,
-    ProcessSnapshotEntry, read_host_placement,
+    PlacementHazard, ProcessSnapshotEntry, placement_hazard, read_host_placement,
 };
 use actingcommand_contract::EmulatorHostUnreadable as Cause;
-use actingcommand_contract::{EmulatorHostPlacement, EmulatorHostSide};
+use actingcommand_contract::{EmulatorHostPlace, EmulatorHostPlacement, EmulatorHostSide};
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-const HOST: &str = "host-program.exe";
-const EMULATOR: &str = "emulator.exe";
-const SERVICE_A: &str = "service-a.exe";
-const SERVICE_B: &str = "service-b.exe";
-const DEFAULT: &str = "Default";
-const BACKGROUND: &str = "background";
+pub(super) const HOST: &str = "host-program.exe";
+pub(super) const EMULATOR: &str = "emulator.exe";
+pub(super) const SERVICE_A: &str = "service-a.exe";
+pub(super) const SERVICE_B: &str = "service-b.exe";
+pub(super) const DEFAULT: &str = "Default";
+pub(super) const BACKGROUND: &str = "background";
 
 /// The number after `-v` in an emulator's command line.
 fn instance_index(command_line: &str) -> Option<u16> {
@@ -40,11 +42,12 @@ const ROLES: HostProgramRoles = HostProgramRoles {
     instance_index,
 };
 
-/// The system as one read sees it: the window station's name, its desktops, the processes that
-/// own each desktop's windows, the snapshot, each process's creation time at the later check and
-/// its command line.
-struct FakeDesktops {
-    station: Result<String, DesktopSystemError>,
+/// The system as one read sees it: the window station's name, the calling thread's desktop, the
+/// station's desktops, the processes that own each desktop's windows, the snapshot, each process's
+/// creation time at the later check and its command line.
+pub(super) struct FakeDesktops {
+    pub(super) station: Result<String, DesktopSystemError>,
+    pub(super) thread_desktop: Result<String, DesktopSystemError>,
     desktops: Vec<String>,
     windows: BTreeMap<String, Result<Vec<u32>, DesktopSystemError>>,
     processes: Vec<ProcessSnapshotEntry>,
@@ -53,10 +56,12 @@ struct FakeDesktops {
 }
 
 impl FakeDesktops {
-    /// The interactive window station with its two desktops, nothing running.
-    fn new() -> Self {
+    /// The interactive window station with its two desktops, the calling thread on `Default`,
+    /// nothing running.
+    pub(super) fn new() -> Self {
         Self {
             station: Ok("WinSta0".to_owned()),
+            thread_desktop: Ok(DEFAULT.to_owned()),
             desktops: vec![DEFAULT.to_owned(), BACKGROUND.to_owned()],
             windows: BTreeMap::new(),
             processes: Vec::new(),
@@ -67,7 +72,7 @@ impl FakeDesktops {
 
     /// The process `process_id` of `image_name`, created at `created`, as the snapshot and every
     /// later check see it.
-    fn running(mut self, process_id: u32, image_name: &str, created: u64) -> Self {
+    pub(super) fn running(mut self, process_id: u32, image_name: &str, created: u64) -> Self {
         self.processes.push(ProcessSnapshotEntry {
             process_id,
             parent_process_id: 4,
@@ -79,7 +84,7 @@ impl FakeDesktops {
     }
 
     /// A top-level window of `process_id` on `desktop`.
-    fn window(mut self, desktop: &str, process_id: u32) -> Self {
+    pub(super) fn window(mut self, desktop: &str, process_id: u32) -> Self {
         if let Ok(owners) = self
             .windows
             .entry(desktop.to_owned())
@@ -90,7 +95,7 @@ impl FakeDesktops {
         self
     }
 
-    fn command_line(mut self, process_id: u32, command_line: &str) -> Self {
+    pub(super) fn command_line(mut self, process_id: u32, command_line: &str) -> Self {
         self.command_lines
             .insert(process_id, command_line.to_owned());
         self
@@ -113,7 +118,7 @@ impl FakeDesktops {
         self
     }
 
-    fn read(&self) -> Option<EmulatorHostPlacement> {
+    pub(super) fn read(&self) -> Option<EmulatorHostPlacement> {
         read_host_placement(self, &ROLES, HOST_PLACEMENT_READ_BOUND)
     }
 }
@@ -121,6 +126,10 @@ impl FakeDesktops {
 impl DesktopSystem for FakeDesktops {
     fn window_station_name(&self) -> Result<String, DesktopSystemError> {
         self.station.clone()
+    }
+
+    fn thread_desktop_name(&self) -> Result<String, DesktopSystemError> {
+        self.thread_desktop.clone()
     }
 
     fn desktop_names(&self) -> Result<Vec<String>, DesktopSystemError> {
@@ -167,7 +176,7 @@ impl DesktopSystem for FakeDesktops {
     }
 }
 
-fn side(desktop: &str, instance_indices: &[u16], unnumbered: u32) -> EmulatorHostSide {
+pub(super) fn side(desktop: &str, instance_indices: &[u16], unnumbered: u32) -> EmulatorHostSide {
     EmulatorHostSide {
         desktop: desktop.to_owned(),
         instance_indices: instance_indices.to_vec(),
@@ -175,36 +184,70 @@ fn side(desktop: &str, instance_indices: &[u16], unnumbered: u32) -> EmulatorHos
     }
 }
 
+pub(super) fn on(desktop: &str) -> EmulatorHostPlace {
+    EmulatorHostPlace::OnDesktop {
+        desktop: desktop.to_owned(),
+    }
+}
+
+/// A read that found `host`, `emulators` and `service_duplicated`, the calling thread on
+/// `Default`.
+pub(super) fn found(
+    host: EmulatorHostPlace,
+    emulators: Vec<EmulatorHostSide>,
+    service_duplicated: bool,
+) -> Option<EmulatorHostPlacement> {
+    Some(EmulatorHostPlacement {
+        host,
+        emulators,
+        service_duplicated,
+        runtime_desktop: Some(DEFAULT.to_owned()),
+    })
+}
+
 fn unreadable(
     cause: Cause,
     desktop: Option<&str>,
     os_error: Option<u32>,
 ) -> Option<EmulatorHostPlacement> {
-    Some(EmulatorHostPlacement::Unreadable {
-        cause,
-        desktop: desktop.map(str::to_owned),
-        os_error,
-    })
+    found(
+        EmulatorHostPlace::Unreadable {
+            cause,
+            desktop: desktop.map(str::to_owned),
+            os_error,
+        },
+        Vec::new(),
+        false,
+    )
 }
 
-// Nothing of the host program runs: `not_running`. Emulators left on one desktop and each service
-// once do not change it.
+// Nothing of the host program runs: `not_running`. Emulators left on one desktop are that
+// desktop's side (the one whose command line gives no number counted), and each service once is
+// no duplicate.
 #[test]
 fn hostdesk1_a_host_program_that_does_not_run_reads_not_running() {
     assert_eq!(
         FakeDesktops::new().read(),
-        Some(EmulatorHostPlacement::NotRunning)
+        found(EmulatorHostPlace::NotRunning, Vec::new(), false)
     );
     let left = FakeDesktops::new()
         .running(20, EMULATOR, 2)
         .window(BACKGROUND, 20)
         .running(30, SERVICE_A, 3)
         .running(31, SERVICE_B, 3);
-    assert_eq!(left.read(), Some(EmulatorHostPlacement::NotRunning));
+    assert_eq!(
+        left.read(),
+        found(
+            EmulatorHostPlace::NotRunning,
+            vec![side(BACKGROUND, &[], 1)],
+            false
+        )
+    );
 }
 
 // Every window of the host program on one desktop, its emulator's too, beside another program's
-// window: `on_desktop` names that desktop, the default one or another.
+// window: `on_desktop` names that desktop, the default one or another, and the emulator is that
+// desktop's one side.
 #[test]
 fn hostdesk1_a_host_program_whose_windows_are_on_one_desktop_reads_that_desktop() {
     for desktop in [DEFAULT, BACKGROUND] {
@@ -214,23 +257,22 @@ fn hostdesk1_a_host_program_whose_windows_are_on_one_desktop_reads_that_desktop(
             .window(desktop, 10)
             .running(20, EMULATOR, 2)
             .window(desktop, 20)
+            .command_line(20, "emulator.exe -v 2")
             .running(30, SERVICE_A, 3)
             .running(31, SERVICE_B, 3)
             .window(DEFAULT, 99);
         assert_eq!(
             fake.read(),
-            Some(EmulatorHostPlacement::OnDesktop {
-                desktop: desktop.to_owned()
-            }),
+            found(on(desktop), vec![side(desktop, &[2], 0)], false),
             "{desktop}"
         );
     }
 }
 
-// Emulators on both desktops: `split`, a side per desktop in the station's order with the
-// instance numbers there, ascending, and the one whose command line gives none counted. A service
-// running twice with every emulator on one desktop: `split` too, its one side and
-// `service_duplicated`.
+// Emulators on both desktops: a side per desktop in the station's order with the instance numbers
+// there, ascending, and the one whose command line gives none counted; judged `split`. A service
+// running twice with every emulator on one desktop: that one side and `service_duplicated`, judged
+// `split` with the service alone.
 #[test]
 fn hostdesk1_emulators_on_two_desktops_or_a_service_twice_read_split_with_each_sides_numbers() {
     let two_desktops = FakeDesktops::new()
@@ -247,11 +289,19 @@ fn hostdesk1_emulators_on_two_desktops_or_a_service_twice_read_split_with_each_s
         .command_line(22, "emulator.exe -v 1")
         .running(23, EMULATOR, 2)
         .window(BACKGROUND, 23);
+    let read = two_desktops.read();
     assert_eq!(
-        two_desktops.read(),
-        Some(EmulatorHostPlacement::Split {
-            sides: vec![side(DEFAULT, &[0], 0), side(BACKGROUND, &[1, 3], 1)],
-            service_duplicated: false,
+        read,
+        found(
+            on(BACKGROUND),
+            vec![side(DEFAULT, &[0], 0), side(BACKGROUND, &[1, 3], 1)],
+            false
+        )
+    );
+    assert_eq!(
+        read.as_ref().and_then(placement_hazard),
+        Some(PlacementHazard::Split {
+            service_alone: false
         })
     );
     let service_twice = FakeDesktops::new()
@@ -263,17 +313,21 @@ fn hostdesk1_emulators_on_two_desktops_or_a_service_twice_read_split_with_each_s
         .running(30, SERVICE_A, 3)
         .running(31, SERVICE_A, 4)
         .running(32, SERVICE_B, 3);
+    let read = service_twice.read();
     assert_eq!(
-        service_twice.read(),
-        Some(EmulatorHostPlacement::Split {
-            sides: vec![side(BACKGROUND, &[3], 0)],
-            service_duplicated: true,
+        read,
+        found(on(BACKGROUND), vec![side(BACKGROUND, &[3], 0)], true)
+    );
+    assert_eq!(
+        read.as_ref().and_then(placement_hazard),
+        Some(PlacementHazard::Split {
+            service_alone: true
         })
     );
 }
 
-// The host program runs without a window yet, or its windows are on both desktops: `unreadable`,
-// with its cause.
+// The host program runs without a window yet, or its windows are on both desktops: its place is
+// `unreadable`, with its cause, and the emulators are read as they are.
 #[test]
 fn hostdesk1_a_host_program_without_a_window_or_on_two_desktops_reads_unreadable() {
     let starting = FakeDesktops::new().running(10, HOST, 1);
@@ -285,17 +339,28 @@ fn hostdesk1_a_host_program_without_a_window_or_on_two_desktops_reads_unreadable
         .running(10, HOST, 1)
         .window(DEFAULT, 10)
         .running(11, HOST, 5)
-        .window(BACKGROUND, 11);
+        .window(BACKGROUND, 11)
+        .running(20, EMULATOR, 2)
+        .window(BACKGROUND, 20)
+        .command_line(20, "emulator.exe -v 4");
     assert_eq!(
         both.read(),
-        unreadable(Cause::HostOnSeveralDesktops, None, None)
+        found(
+            EmulatorHostPlace::Unreadable {
+                cause: Cause::HostOnSeveralDesktops,
+                desktop: None,
+                os_error: None,
+            },
+            vec![side(BACKGROUND, &[4], 0)],
+            false
+        )
     );
 }
 
 // The snapshot's host program (created at 1) ended and its id now names another process (created
 // at 7) with a window on the default desktop, or no process: the window is not taken for the host
 // program's, the read is `unreadable` `process_identity_changed`. An emulator's reused id that
-// would have made a split does not make one either.
+// would have made a second side does not make one either.
 #[test]
 fn hostdesk1_a_process_id_reused_since_the_snapshot_is_not_taken_for_the_host_program() {
     let reused = FakeDesktops::new()
@@ -364,12 +429,7 @@ fn hostdesk1_a_window_station_that_is_not_the_interactive_one_reads_unreadable()
     );
     let mut lower_case = running();
     lower_case.station = Ok("winsta0".to_owned());
-    assert_eq!(
-        lower_case.read(),
-        Some(EmulatorHostPlacement::OnDesktop {
-            desktop: DEFAULT.to_owned()
-        })
-    );
+    assert_eq!(lower_case.read(), found(on(DEFAULT), Vec::new(), false));
 }
 
 // A platform without window stations gives no reading at all.

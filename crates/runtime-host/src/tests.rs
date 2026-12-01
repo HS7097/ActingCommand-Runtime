@@ -984,6 +984,10 @@ mod gate_482_k1l;
 // Workflow #511 HOSTDESK-1 (0.12.114): `Status` carries where the emulator host program runs, read
 // for the answer, where the provider has an emulator host and the connection is not bound to `ui`.
 mod gate_511_hostdesk1;
+// Workflow #511 HOSTDESK-2 (0.12.114): a danger state of where the emulator host program runs holds
+// an automatic start until it is gone and refuses a person's; a read that cannot tell and a setting
+// not met hold and refuse nothing.
+mod gate_511_hostdesk2;
 mod home_entry;
 mod input;
 mod input_failure;

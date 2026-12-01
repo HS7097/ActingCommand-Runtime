@@ -89,6 +89,12 @@ outcome_keys! {
     commit_reserve_bytes: integer,
     // #503 MEM-R (register §1.561): the relief line in effect below the start gate's reserve.
     commit_relief_bytes: integer,
+    // Workflow #511 HOSTDESK-2: where the emulator host program runs, as a start decision read it.
+    desktop: name,
+    landing_desktop: name,
+    emulators: records(desktop; instance_index),
+    service_duplicated: boolean,
+    placement_unreadable: vocab(host_placement_unreadable),
     carried_bytes: integer,
     count_known: boolean,
     event_count: integer,

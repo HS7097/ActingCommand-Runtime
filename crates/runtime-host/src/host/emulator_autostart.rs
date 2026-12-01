@@ -148,7 +148,14 @@
 //! commit with the gate's own read (`read_commit`) and keeps its memory with the gate's
 //! (`relief_memory`); the emulator it stops is started again only by an automatic start, which this
 //! gate holds until the commit is back at the reserve.
+//!
+//! Workflow #511 HOSTDESK-2 (0.12.114; `contracts/emulator-control.md`, "Where the emulator host
+//! runs"): before the gate, every automatic start (the claim that holds the turn, at every tick;
+//! the ladder's rung, once) asks where the emulator host program runs (`host_placement_holds`,
+//! `emulator_host.rs`): a danger state holds it until it is gone, a read that cannot tell or a
+//! setting not met never does. The memory is kept with the gate's (`AutostartTurn::host`).
 
+use super::emulator_host::PlacementReads;
 use super::emulator_watch::{SkippedStart, WatchKind, WatchSkipReason, start_skip_outcome};
 use super::host_claims::{HostClaimWork, HostKey};
 use super::lease::HostClaim;
@@ -250,6 +257,9 @@ pub(super) struct AutostartTurn {
     /// #503 MEM-R: the memory of the relief below the gate (`emulator_relief`), kept with the
     /// gate's.
     relief: super::emulator_relief::ReliefMemory,
+    /// Workflow #511 HOSTDESK-2: the memory of what the start decisions found of where the
+    /// emulator host program runs (`emulator_host`), kept with the gate's.
+    pub(super) host: super::emulator_host::HostPlacementMemory,
     /// #503 MEM-3 fix round 1, tests: a hook the ladder's emulator-restart rung runs, once, just
     /// before it drives its emulator control of the named kind (`before_rung_control_for_test`).
     #[cfg(test)]
@@ -906,7 +916,7 @@ impl HostShared {
         }
     }
 
-    fn autostart_turn<T>(
+    pub(super) fn autostart_turn<T>(
         &self,
         change: impl FnOnce(&mut AutostartTurn) -> T,
     ) -> RuntimeHostResult<T> {
@@ -1021,6 +1031,8 @@ impl HostShared {
         };
         // #503 MEM: the start gate's commit reads of this claim once it holds the turn.
         let mut commit_reads = CommitReads::default();
+        // Workflow #511 HOSTDESK-2: its reads of where the emulator host program runs, likewise.
+        let mut placement_reads = PlacementReads::default();
         loop {
             if let Some(end) = self.autostart_hold_ends(pending, &mut key)? {
                 return self.end_autostart_hold(pending, &key, end);
@@ -1067,7 +1079,7 @@ impl HostShared {
                     .blackout_covering(pending.instance_id, &pending.instance_alias)?
                     .is_none()
                 && self.autostart_turn(|turn| turn.take(pending.position))?
-                && self.start_gate_open(pending, &mut commit_reads)?
+                && self.start_gate_open(pending, &mut commit_reads, &mut placement_reads)?
             {
                 // The final checks just before the Start; emu-watch: the watch's claim reads the
                 // emulator status once more.
@@ -1785,11 +1797,21 @@ impl HostShared {
     /// start turn, before the last checks and the Start; `true` when the Start may go on. #503
     /// MEM-3: a caller of the one gate function (`start_gate`), which changes nothing it reads,
     /// records or orders. Held, the claim keeps the turn and its key and the caller ticks on.
+    /// Workflow #511 HOSTDESK-2: first, where the emulator host program runs
+    /// (`host_placement_holds`, with the claim's `placement` reads): a danger state holds the claim
+    /// as the gate does, before the gate is asked.
     fn start_gate_open(
         &self,
         pending: &PendingAutostart,
         reads: &mut CommitReads,
+        placement: &mut PlacementReads,
     ) -> RuntimeHostResult<bool> {
+        if self
+            .host_placement_holds(pending.instance_id, &pending.instance_alias, placement)?
+            .is_some()
+        {
+            return Ok(false);
+        }
         Ok(self
             .start_gate(GateAsker::claim(pending), GateTurn::Holder, reads)?
             .0
@@ -1871,12 +1893,20 @@ impl HostShared {
     /// it: `recovery_emulator_start_commit_short` (the read and the reserve) when the available
     /// commit is below the reserve, `recovery_emulator_start_behind_another` when an automatic
     /// start holds the turn or another rung's Start is under way (no `retry_after_ms`), or the
-    /// spacing has not passed (`retry_after_ms`).
+    /// spacing has not passed (`retry_after_ms`). Workflow #511 HOSTDESK-2: first, where the
+    /// emulator host program runs (`host_placement_holds`, a read of its own): a danger state holds
+    /// the rung with its outcome (`emulator_autostart_host_split` or `_misplaced`), before the gate
+    /// is asked.
     pub(super) fn rung_start_gate(
         &self,
         instance_id: InstanceId,
         alias: &str,
     ) -> RuntimeHostResult<RungGate<'_>> {
+        if let Some(held) =
+            self.host_placement_holds(instance_id, alias, &mut PlacementReads::default())?
+        {
+            return Ok(RungGate::Held(held));
+        }
         let asker = GateAsker {
             instance_id,
             alias,

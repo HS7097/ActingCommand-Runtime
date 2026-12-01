@@ -192,6 +192,9 @@ mod device_state;
 // Workflow #369 S6c: the configured emulator start at daemon start, one claim per instance.
 mod emulator_autostart;
 pub use emulator_autostart::EmulatorAutostartReports;
+// Workflow #511 HOSTDESK-2: where the emulator host program runs, at a decision to start an
+// emulator: a danger state holds an automatic start and refuses a person's.
+mod emulator_host;
 mod emulator_instance;
 // #503 MEM-R (register §1.561): below the start gate's reserve, the Runtime stops an emulator that
 // runs nothing, one at a time, and says so.

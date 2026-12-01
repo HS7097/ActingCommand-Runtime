@@ -92,7 +92,7 @@
       "source": ["actingctl overview", "actingctl status", "actingctl monitor-status", "actingctl emulator status", "actingctl perf-status", "actingctl fact-refresh", "MCP ac_overview", "actinglab status", "actinglab session status", "actinglab lab status", "acui: workbench status and start report reads (crates/acui-source/src/workbench.rs)"],
       "slice": "LAB-1",
       "status": "planned",
-      "notes": "#469 F1 (0.12.62): an instance row's run, a brief run status, carries failure_values in its terminal beside failure_code, absent when there are none; #463 S3-3 (0.12.63): that terminal also carries outcome_key, the key of the package's mapping the run completed on, absent when the terminal has no scheduling disposition; #480 PG-2e (0.12.75): an instance row's pause carries pause_mode and, before released, in_the_way, as the Runtime answers them (absent from a Runtime before 0.12.75); #511 HOSTDESK-1 (0.12.114): the block emulator_host {observed_at_unix_ms, placement} is where the emulator host program runs, the Status member the Runtime read for that answer (placement kind not_running, on_desktop {desktop}, split {sides, service_duplicated} or unreadable {cause, desktop?, os_error?}; contracts/emulator-control.md, Where the emulator host runs), absent where the Runtime has no emulator host to read; sections takes emulator_host"
+      "notes": "#469 F1 (0.12.62): an instance row's run, a brief run status, carries failure_values in its terminal beside failure_code, absent when there are none; #463 S3-3 (0.12.63): that terminal also carries outcome_key, the key of the package's mapping the run completed on, absent when the terminal has no scheduling disposition; #480 PG-2e (0.12.75): an instance row's pause carries pause_mode and, before released, in_the_way, as the Runtime answers them (absent from a Runtime before 0.12.75); #511 HOSTDESK-1 (0.12.114): the block emulator_host is where the emulator host program runs, the Status member the Runtime read for that answer (contracts/emulator-control.md, Where the emulator host runs), absent where the Runtime has no emulator host to read; sections takes emulator_host; #511 HOSTDESK-2 (0.12.114, the same block's shape changed in place): {observed_at_unix_ms, placement {host {kind not_running, on_desktop {desktop} or unreadable {cause, desktop?, os_error?}}, emulators [{desktop, instance_indices, unnumbered}], service_duplicated, runtime_desktop?}, next_start foreground or background, background_desktop, mismatch? host_on_other_desktop or emulators_on_other_desktop}; next_start is the configuration key emulator_host.next_start, which config set changes"
     },
     {
       "name": "facts",
@@ -733,7 +733,7 @@
       "source": ["actingctl emulator start", "MCP ac_emulator (start)", "acui: rescue bar (crates/acui-source/src/workbench/device.rs)"],
       "slice": "LAB-1b",
       "status": "planned",
-      "notes": "LAB-1b moved its code into lab-ops: `emulators` (the action words, the control, the wait of actingctl emulator start and MCP ac_emulator's answer); requests add Status, with which MCP resolves <inst>"
+      "notes": "LAB-1b moved its code into lab-ops: `emulators` (the action words, the control, the wait of actingctl emulator start and MCP ac_emulator's answer); requests add Status, with which MCP resolves <inst>; #511 HOSTDESK-2 (0.12.114): Denied emulator_control_host_split or emulator_control_host_misplaced, nothing driven, while where the emulator host program runs is a danger state (contracts/emulator-control.md, Where the emulator host runs)"
     },
     {
       "name": "emu stop",
@@ -773,7 +773,7 @@
       "source": ["actingctl emulator restart", "MCP ac_emulator (restart)", "acui: rescue bar (crates/acui-source/src/workbench/device.rs)"],
       "slice": "LAB-1b",
       "status": "planned",
-      "notes": "LAB-1b moved its code into lab-ops: `emulators` (the action words, the control, the wait of actingctl emulator restart and MCP ac_emulator's answer); requests add Status, with which MCP resolves <inst>"
+      "notes": "LAB-1b moved its code into lab-ops: `emulators` (the action words, the control, the wait of actingctl emulator restart and MCP ac_emulator's answer); requests add Status, with which MCP resolves <inst>; #511 HOSTDESK-2 (0.12.114): Denied emulator_control_host_split or emulator_control_host_misplaced, its Stop not driven either, while where the emulator host program runs is a danger state (contracts/emulator-control.md, Where the emulator host runs)"
     },
     {
       "name": "emu selfcheck",

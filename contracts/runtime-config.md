@@ -1082,6 +1082,26 @@ tiers, as the gate's: a person sets them with `actingctl config set`, MCP `ac_co
 configuration file. A file that names neither keeps its revision, and the defaults file's values
 apply.
 
+## The `emulator_host` section (Workflow #511 HOSTDESK-2)
+
+Where the emulator host program belongs, and how a start decision reads where it runs
+([emulator-control.md](emulator-control.md), "Where the emulator host runs"). Host-wide, no
+per-instance form; console tier `hidden`. `actingd-config` revision 38
+([component-interfaces.md](component-interfaces.md)) adds the section; a file that does not name
+it keeps its revision.
+
+| Key | Type | Default (`actingd.defaults.json`) | Settable |
+|---|---|---|---|
+| `emulator_host.next_start` | `foreground` (the default desktop, the vendor's own way) or `background` (`background_desktop`): the desktop the host program's next start belongs on | `foreground` | yes |
+| `emulator_host.background_desktop` | the desktop `background` names: 1 to 64 ASCII letters, digits, `-`, `_` or `.`, never `Default` in any case | `ActingCommandHost` | no (the configuration file changes it at the next start) |
+| `emulator_host.duplicate_confirm_ms` | milliseconds `1000..=60000`: how long after a read that finds only a service running twice a second read confirms it, on the Runtime clock | `5000` | yes |
+
+`next_start` changes nothing by itself: no host program is moved or started by it in this release,
+and a host program on another desktop holds no start; the status shows the setting and why the
+host program's place differs from it. The Lab and MCP change it with `config set` /
+`ac_config_set`. A value outside its range is `config_value_invalid` (`out_of_range`; `wrong_type`
+for a value of another type) at start, in `check-config` and in `ConfigureSettings`.
+
 ## The `watchdog` section (#411 A66)
 
 #411 A66 ([runtime-watchdog.md](runtime-watchdog.md), "Start window"; coordinator ruling 10-24):

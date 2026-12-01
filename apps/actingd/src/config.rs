@@ -300,6 +300,12 @@ pub(super) struct ActingdConfigFile {
     // members; a file that does not name it keeps its revision.
     #[serde(default)]
     emulator_control: Option<actingcommand_runtime_config::EmulatorControlFile>,
+    /// Workflow #511 HOSTDESK-2: the desktop the emulator host program's next start belongs on,
+    /// the background desktop's name and how long a second read takes to confirm a service
+    /// running twice (`emulator_host.*`), each member optional; the defaults file holds every
+    /// default. Interface anchor: see the type (`actingd-config` revision 38).
+    #[serde(default)]
+    emulator_host: Option<actingcommand_runtime_config::EmulatorHostFile>,
     /// #411 A66: how long a start may take before the watchdog and `actingctl start` call it
     /// `start_timeout` (`watchdog.start_window_ms`), optional; the defaults file holds the
     /// default. actingd checks it and never uses it.
@@ -2128,6 +2134,8 @@ impl ActingdConfigFile {
             "touch": serde_json::to_value(&self.touch)
                 .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
             "emulator_control": serde_json::to_value(&self.emulator_control)
+                .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
+            "emulator_host": serde_json::to_value(&self.emulator_host)
                 .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
             "watchdog": serde_json::to_value(&self.watchdog)
                 .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,

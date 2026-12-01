@@ -7,9 +7,9 @@
 
 use crate::{
     action_gap, agent_wake, device_link, device_state, display_safe_area, emulator_control,
-    execution, existing, frame_retention, host, host_claims, idle, install, instance, lab_module,
-    ledger_observer, performance, recovery_ladder, scheduling, standard_packs, startup_discovery,
-    store_foreground, touch, watchdog,
+    emulator_host, execution, existing, frame_retention, host, host_claims, idle, install,
+    instance, lab_module, ledger_observer, performance, recovery_ladder, scheduling,
+    standard_packs, startup_discovery, store_foreground, touch, watchdog,
 };
 
 /// The type of a key's value (§5.5 `type`). A decimal, a list and an object are reported in
@@ -181,6 +181,8 @@ fn mechanism_sections() -> Vec<&'static [KeyRow]> {
         startup_discovery::ROWS,
         touch::ROWS,
         emulator_control::ROWS,
+        // Workflow #511 HOSTDESK-2: where the emulator host program belongs.
+        emulator_host::ROWS,
         watchdog::ROWS,
         execution::ROWS,
         action_gap::ROWS,
@@ -205,7 +207,8 @@ fn mechanism_sections() -> Vec<&'static [KeyRow]> {
 /// `ledger_observer` section (Workflow #383 AO-1), the two Lab options (Workflow #389 U-2), the
 /// `device_link` section (Workflow #398 RD-2), the `device_state` section (Workflow #398 RD-5b),
 /// the `startup_discovery` section (Workflow #390 DISC-1), the `touch` section (Workflow #406
-/// T12), the `emulator_control` section (#411 A50), the `watchdog` section (#411 A66), the
+/// T12), the `emulator_control` section (#411 A50), the `emulator_host` section (Workflow #511
+/// HOSTDESK-2), the `watchdog` section (#411 A66), the
 /// `execution` section (PERF-B1), the `idle` section (IDLE-1), the `display_safe_area` section
 /// (Workflow #392 DA-4b-D), the evidence-frame key (#422 LN-7c Q), the `artifact_store` section
 /// (Workflow #407 PF-1), the `install` section
