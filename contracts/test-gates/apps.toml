@@ -3248,3 +3248,11 @@ tests = [
     "actingcommand-ios-bridge::bin:acib::notices::tests::app_state_probe_keeps_the_bundles_own_notifications_alone",
 ]
 incident = ["#479 ACIB-FRONT"]
+
+# Workflow #479 ACIB-FRONT2 (0.12.112; apps/acib, its README, "Is it in front"; brief rd-1123/brief-479-acib-front2.md): acib's front reads the application's own state notification, through the listen it shares with app-state-probe, between the list and the orientation, on made-up notifications, no phone and no clock read. Its own notification (by the look's pid and its executable's path) ends the wait, another application's does not; of two of its own given in turn the later tells. Running and an orientation of the shape asked about: in_front, the line's app_state naming via notifications, the state's text, pid, ms, by, received and turned_off. Suspended: not_in_front with mismatch suspended, the orientation of the shape all the same, and before orientation_differs. No notification of its own when the wait passed: unknown, state_not_heard (deadline_passed when the command's deadline ended the wait). A state's text other than Running and Suspended: unknown, state_unrecognized, the text beside it as the phone wrote it (withheld when it could carry an identifier, none when empty). The channel refused, the request not written, a read that failed: unknown, channel_refused, notifications_enable_failed or notifications_read_failed with the error's kind; a state not read leaves an orientation of the other shape to decide (orientation_differs). Of another application's notification nothing but the count is in the line: no pid, path, name or state. The test of front's three answers, in this row's version, reads app_state beside every listed process of the application itself, none beside not_running, a failed look or not_installed; the README's table of problem words holds state_not_heard and state_unrecognized.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ios-bridge::bin:acib::front::tests::front_reads_the_applications_own_state_notification_before_its_orientation",
+]
+incident = ["#479 ACIB-FRONT2"]
