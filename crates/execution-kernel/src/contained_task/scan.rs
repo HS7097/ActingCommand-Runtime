@@ -47,6 +47,13 @@
 //! one before it) and the check passes there: a pass on a viewport after which the list still
 //! moves counts for nothing, and a list that stops where the check does not pass fails
 //! `selection_scan_end_unconfirmed` as before. Every viewport is read and aligned as before.
+//!
+//! Workflow #500 SEEK (`package` revision 37): a select step's scan paged by page-order evidence
+//! may declare `seek`, the variable of its package whose first key it seeks and the keys each page
+//! shows. Such a scan does not rewind: it pins the sought page from the facts, places its first
+//! frame on any one page, flips straight toward the sought page, each frame judged by its page
+//! checks alone, and reads that page as its one coverage viewport (`ScanSession::run_seek`). A scan
+//! without `seek` runs exactly as before.
 
 mod admission;
 mod online;
@@ -69,19 +76,21 @@ use super::list_reading::{
 };
 use super::{ClickRect, ContainedTaskError, ContainedTaskRunError};
 use crate::codes::{ExecutionKernelCode, ExecutionKernelLocation};
+use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
     CandidateFeature, CandidateFeatureMap, CandidateRect, CandidateUnknownReason, FrameId,
-    ScanAxis, ScanCoverageState, ScanStartEvidence, ScanUnknownCause, ScanViewportMotion,
-    TaskSelectionUnknownCheck,
+    ORDERED_VARIABLE_KEY_COLUMN, ORDERED_VARIABLE_RANK_COLUMN, ScanAxis, ScanCoverageState,
+    ScanStartEvidence, ScanUnknownCause, ScanViewportMotion, TaskSelectionUnknownCheck,
+    VARIABLE_FACT_KEY_PREFIX, page_holding,
 };
 use actingcommand_recognition::color_digest::{self, ColorDigest};
 use actingcommand_recognition_pack::{
     CandidateLayout, CandidateNameMark, CandidateNameReading, CandidatePictureReading,
 };
 use actingcommand_selection_policy::{
-    Candidate, CandidateStatus, FieldDomain, ScalarValue, SelectionDecision, SelectionFactSnapshot,
-    SelectionOutcome, SelectionPolicy, SelectionTables, SortDirection, TieBreakKey, UpperBound,
-    evaluate_with_tables, upper_bound_with_tables,
+    Candidate, CandidateStatus, FieldDomain, ScalarValue, SelectionDecision, SelectionFactEntry,
+    SelectionFactSnapshot, SelectionOutcome, SelectionPolicy, SelectionTables, SortDirection,
+    TieBreakKey, UpperBound, evaluate_with_tables, upper_bound_with_tables,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -166,12 +175,27 @@ struct DeclaredBrake {
 
 /// The evidence a page-flip advance aligns by when its pages do not overlap (Workflow #308
 /// SEL-L3b): `checks[k]` is the check target that passes on page k, page 0 being the list's
-/// start, and page k's content starts `page_step_px` times k along the axis.
+/// start, and page k's content starts `page_step_px` times k along the axis. Workflow #500 SEEK
+/// (`package` revision 37): and, optionally, the page a select step seeks by a variable (`seek`).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DeclaredPageOrder {
     checks: Vec<String>,
     page_step_px: u32,
+    #[serde(default)]
+    seek: Option<DeclaredSeek>,
+}
+
+/// Workflow #500 SEEK (`contracts/selection-graph.md`, "A scan that seeks its page"): a select
+/// step's scan paged by page-order evidence that goes straight to the page of the key its package's
+/// variable `variable` ranks first: `members[k]` are the option values page k shows, one group per
+/// page check. The scan does not rewind to page 0: it places its first frame on any one page, flips
+/// toward the sought page by the advance's `rect` or `back_rect`, and reads that page alone.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeclaredSeek {
+    variable: String,
+    members: Vec<Vec<String>>,
 }
 
 /// How a scan moves the list forward. `drag` (S0 §2.1): a drag between random points of two
@@ -382,7 +406,9 @@ pub(super) struct ScanReading {
 
 /// Why a move is made: a forward advance, the corrective reverse advance of a gap, a reversed
 /// reposition toward the start, or (SEL-L4b, S0 §2.2 `Return`) a move toward the chosen member:
-/// the declared `reposition` or `advance`, toward the start or the end of the list.
+/// the declared `reposition` or `advance`, toward the start or the end of the list. Workflow #500
+/// SEEK: or a page flip toward the page a scan seeks, the advance's tap toward the end or its
+/// reverse toward the start.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ScanDragMotion {
     Advance,
@@ -390,6 +416,9 @@ pub(super) enum ScanDragMotion {
     Rewind,
     Return {
         reposition: bool,
+        toward_start: bool,
+    },
+    Seek {
         toward_start: bool,
     },
 }
@@ -448,6 +477,8 @@ struct Moves<'a> {
     reposition_max: i64,
     /// The page checks and the page step, when the pages align by page-order evidence.
     page_order: Option<(&'a [String], i64)>,
+    /// Workflow #500 SEEK: the page a select step seeks by a variable, beside `page_order`.
+    seek: Option<&'a DeclaredSeek>,
 }
 
 /// A drag of the declaration as an input: a swipe, or, with a pause or a brake, the held drag
@@ -492,6 +523,7 @@ enum MovesInvalid {
     AdvanceHold,
     AdvanceRectSteps,
     RepositionHold,
+    SeekMembers,
 }
 
 impl MovesInvalid {
@@ -500,6 +532,7 @@ impl MovesInvalid {
             Self::AdvanceHold => "scan advance=drag hold=invalid",
             Self::AdvanceRectSteps => "scan advance=rect steps_or_page_order=invalid",
             Self::RepositionHold => "scan reposition=drag hold=invalid",
+            Self::SeekMembers => "scan seek members=not_one_group_per_page_check",
         }
     }
 }
@@ -507,9 +540,17 @@ impl MovesInvalid {
 impl<'a> Moves<'a> {
     /// Resolves the declaration's `advance` and `reposition`. A page-flip advance has either
     /// both steps or `page_order` (with at least one check and a page step of at least 1 px),
-    /// never both; a declared pause is not 0 and a declared brake moves and takes time.
+    /// never both; a declared pause is not 0 and a declared brake moves and takes time. Workflow
+    /// #500 SEEK: a `page_order` that seeks its page holds one group of members per page check.
     fn of(scan: &'a ScanDeclaration) -> Result<Self, MovesInvalid> {
         let axis = scan.axis;
+        let seek = match &scan.advance {
+            DeclaredAdvance::Rect {
+                page_order: Some(order),
+                ..
+            } => order.seek.as_ref(),
+            DeclaredAdvance::Rect { .. } | DeclaredAdvance::Drag { .. } => None,
+        };
         let (advance, corrective, advance_steps, page_order) = match &scan.advance {
             DeclaredAdvance::Drag {
                 from,
@@ -545,6 +586,9 @@ impl<'a> Moves<'a> {
                     (None, None, Some(order))
                         if !order.checks.is_empty() && order.page_step_px > 0 =>
                     {
+                        if seek.is_some_and(|seek| seek.members.len() != order.checks.len()) {
+                            return Err(MovesInvalid::SeekMembers);
+                        }
                         let step = i64::from(order.page_step_px);
                         ((step, step), Some((order.checks.as_slice(), step)))
                     }
@@ -598,6 +642,7 @@ impl<'a> Moves<'a> {
             advance_steps,
             reposition_max: i64::from(reposition_max),
             page_order,
+            seek,
         })
     }
 }
@@ -672,7 +717,9 @@ pub(super) enum ScanEnd {
     Covered,
     /// The early-stop test held at a coverage viewport (S0 §3.3): no unknown position and no
     /// position not yet seen could outrank the best member. Every position before that
-    /// viewport's band was read, and the spacing checks passed on the rows before it.
+    /// viewport's band was read, and the spacing checks passed on the rows before it. Workflow
+    /// #500 SEEK: or a scan that seeks its page read that page, its one coverage viewport, by the
+    /// same checks; the list's other pages are not seen.
     EarlyStopped,
     /// Workflow #428 S168-4: a list reading read one position more than its list may hold
     /// (`MAX_LIST_READING_ROWS`); the scan stopped at that viewport and nothing is cut to fit.
@@ -1074,6 +1121,23 @@ fn u32_of(value: usize) -> u32 {
     u32::try_from(value).unwrap_or(u32::MAX)
 }
 
+/// Workflow #500 SEEK: the key the record list `fact_key` of an `ordered` variable ranks first in
+/// `facts`, its row of `rank` 1, when the facts hold that list.
+fn first_ranked<'f>(facts: &'f SelectionFactSnapshot, fact_key: &str) -> Option<&'f str> {
+    let Some(SelectionFactEntry::RecordList { rows, .. }) = facts.facts.get(fact_key) else {
+        return None;
+    };
+    rows.iter().find_map(|row| {
+        match (
+            row.get(ORDERED_VARIABLE_RANK_COLUMN),
+            row.get(ORDERED_VARIABLE_KEY_COLUMN),
+        ) {
+            (Some(ScalarValue::Integer(1)), Some(ScalarValue::String(key))) => Some(key.as_str()),
+            _ => None,
+        }
+    })
+}
+
 /// Workflow #428 S168-4: the facts of a list reading's session, which evaluates no policy and so
 /// reads none.
 static NO_FACTS: SelectionFactSnapshot = SelectionFactSnapshot {
@@ -1135,6 +1199,9 @@ pub(super) struct ScanSession<'a> {
     early_stop: Option<EarlyStop>,
     /// The coverage viewport at which the early-stop test held.
     stopped_at: Option<u32>,
+    /// Workflow #500 SEEK: the page a scan that seeks its page seeks, pinned from the facts
+    /// ([`Self::pin_seek`]); `None` until then, and for every other scan.
+    sought: Option<i64>,
 }
 
 /// The early-stop test's inputs (S0 §3.3): every policy field's domain from the layout
@@ -1252,6 +1319,13 @@ impl<'a> ScanSession<'a> {
             return Err(ContainedTaskError::with_detail(
                 SELECT_INVALID.code(),
                 format!("layout={} scan early_stop=declared", layout.id),
+            ));
+        }
+        // Workflow #500 SEEK: a list reading reads every page; only a select step seeks one.
+        if scan.declares_seek() {
+            return Err(ContainedTaskError::with_detail(
+                SELECT_INVALID.code(),
+                format!("layout={} scan seek=declared", layout.id),
             ));
         }
         let mut session = Self::build(
@@ -1511,6 +1585,7 @@ impl<'a> ScanSession<'a> {
             forward_repeats: 0,
             early_stop,
             stopped_at: None,
+            sought: None,
         })
     }
 
@@ -1530,6 +1605,10 @@ impl<'a> ScanSession<'a> {
                     coverage: ScanCoverageState::NotStarted,
                 });
             }
+        }
+        // Workflow #500 SEEK: a scan that seeks its page goes straight to it and reads it alone.
+        if let Some(target) = self.sought()? {
+            return self.run_seek(source, target);
         }
         self.check_budget(source, ExecutionKernelLocation::SelectScanSettle)?;
         let dispatched = source.dispatched()?;
@@ -1661,6 +1740,129 @@ impl<'a> ScanSession<'a> {
                 }
             }
         }
+    }
+
+    /// Workflow #500 SEEK (`contracts/selection-graph.md`, "A scan that seeks its page"): pins the
+    /// page a scan that seeks its page by a variable seeks, read once from the session's pinned
+    /// facts before any capture of the scan: the key the variable ranks first (the row of `rank`
+    /// 1 of the record list `session.dispatch.parameter.<variable>`) and the one page of the
+    /// declared `members` that shows it ([`page_holding`]). A run that holds no such value (no
+    /// list, no key ranked first, or a key that no page or several show, which no value the
+    /// package's declaration takes can be, admission having placed every option on one page) is
+    /// refused: `contained_task_variable_value_missing` with `package_id` and the variable. A scan
+    /// that does not seek pins nothing. Every session of a select step calls it, a run's and the
+    /// offline entries'.
+    pub(super) fn pin_seek(&mut self, package_id: &str) -> Result<(), ContainedTaskError> {
+        let Some(seek) = self.moves.seek else {
+            return Ok(());
+        };
+        let fact_key = format!("{VARIABLE_FACT_KEY_PREFIX}{}", seek.variable);
+        let first = first_ranked(self.facts, &fact_key);
+        let Some(page) = first.and_then(|key| page_holding(&seek.members, key)) else {
+            let code = ExecutionKernelCode::ContainedTaskVariableValueMissing.code();
+            return Err(ContainedTaskError::with_detail(
+                code,
+                format!("variable_name={}", seek.variable),
+            )
+            .with_values(
+                Outcome::new(code)
+                    .package_id(package_id)
+                    .variable_name(seek.variable.as_str()),
+            ));
+        };
+        self.sought = Some(i64::try_from(page).unwrap_or(i64::MAX));
+        Ok(())
+    }
+
+    /// Workflow #500 SEEK: the page the scan seeks, when it seeks one ([`Self::pin_seek`]).
+    fn sought(&self) -> Result<Option<i64>, ContainedTaskError> {
+        match (self.moves.seek, self.sought) {
+            (None, _) => Ok(None),
+            (Some(_), Some(page)) => Ok(Some(page)),
+            // Not reached: every session of a select step pins its seek before it runs. A scan
+            // that seeks its page and was not pinned fails rather than scanning another way.
+            (Some(seek), None) => Err(ContainedTaskError::with_detail(
+                ExecutionKernelCode::SelectionEvaluationFailed.code(),
+                format!(
+                    "layout={} scan seek variable={} unpinned",
+                    self.layout_id, seek.variable
+                ),
+            )),
+        }
+    }
+
+    /// Workflow #500 SEEK (`contracts/selection-graph.md`, "A scan that seeks its page"): the
+    /// scan of a select step that seeks the page `target`, from after `Pin` to `Decide`'s coverage
+    /// checks. It settles the dispatched frame and judges on it the step's guard and the page
+    /// checks alone, without reading its instances: it shows one page, any page. While that is not
+    /// the sought page: one flip toward it (the advance's `rect` toward the end, its `back_rect`
+    /// toward the start), a settle, the guard and the page checks again; the frame shows the next
+    /// page that way, or the same page again (the flip was absorbed, and a second absorbed flip in
+    /// a row fails `selection_scan_start_unconfirmed`), and anything else fails
+    /// `selection_scan_alignment_rejected` ([`Self::seek_page`]). Each flip is a reposition
+    /// viewport counted as a rewind's, against `max_reposition_viewports` (past it
+    /// `selection_scan_bounds_exceeded`) and against the time, at the stage `select_scan_start`.
+    /// On the sought page the frame is read as the scan's one coverage viewport, the start at
+    /// content offset 0 (start evidence `start_check` without a flip, `rewind_check` after one),
+    /// and the coverage checks of a scan stopped early at that viewport end the scan
+    /// ([`ScanEnd::EarlyStopped`]); `Decide`, `Return`, `Confirm` and the tap follow as for any
+    /// scan.
+    fn run_seek<S: ScanSource>(
+        &mut self,
+        source: &mut S,
+        target: i64,
+    ) -> Result<ScanEnd, ContainedTaskRunError<S::Error>> {
+        let checks = self
+            .moves
+            .page_order
+            .map(|(checks, _)| checks)
+            .unwrap_or_default();
+        self.check_budget(source, ExecutionKernelLocation::SelectScanSettle)?;
+        let dispatched = source.dispatched()?;
+        self.settle_capture(source, Some(dispatched), 0)?;
+        source.guard()?;
+        let mut page = self.seek_page(source, checks, None)?;
+        let mut absorbed = 0_u32;
+        while page != target {
+            self.check_budget(source, ExecutionKernelLocation::SelectScanStart)?;
+            let limit = self.scan.bounds.max_reposition_viewports;
+            if self.rewind_viewports >= limit {
+                return Err(bounds_exceeded(
+                    ExecutionKernelLocation::SelectScanStart,
+                    ScanBound::RepositionViewports,
+                    limit,
+                )
+                .into());
+            }
+            let toward_start = page > target;
+            self.drag(source, ScanDragMotion::Seek { toward_start })?;
+            self.settle_capture(source, None, 0)?;
+            self.rewind_viewports += 1;
+            source.guard()?;
+            let shown = self.seek_page(source, checks, Some((page, toward_start)))?;
+            if shown == page {
+                absorbed += 1;
+                if absorbed >= 2 {
+                    return Err(start_unconfirmed(0).into());
+                }
+            } else {
+                absorbed = 0;
+                page = shown;
+            }
+        }
+        let reading = source.viewport()?;
+        self.start = Some(if self.rewind_viewports == 0 {
+            ScanStartEvidence::StartCheck
+        } else {
+            ScanStartEvidence::RewindCheck
+        });
+        self.page = target;
+        let tracked = self.tracked(&reading)?;
+        if let Some(end) = self.observe(tracked, &reading, ScanViewportMotion::Start, 0)? {
+            return Ok(end);
+        }
+        self.stopped_at = Some(0);
+        self.decide_coverage().map_err(ContainedTaskRunError::Task)
     }
 
     /// Whether the coverage viewport just observed, whose end check passed when `end_check`, ends
@@ -2014,12 +2216,16 @@ impl<'a> ScanSession<'a> {
             | ScanDragMotion::Return {
                 reposition: false,
                 toward_start: false,
+            }
+            | ScanDragMotion::Seek {
+                toward_start: false,
             } => self.moves.advance,
             ScanDragMotion::Corrective
             | ScanDragMotion::Return {
                 reposition: false,
                 toward_start: true,
-            } => self.moves.corrective,
+            }
+            | ScanDragMotion::Seek { toward_start: true } => self.moves.corrective,
             ScanDragMotion::Rewind
             | ScanDragMotion::Return {
                 reposition: true,
@@ -2052,15 +2258,57 @@ impl<'a> ScanSession<'a> {
         previous: Option<i64>,
         viewport_index: u32,
     ) -> Result<i64, ContainedTaskRunError<S::Error>> {
+        self.page_shown(
+            source,
+            checks,
+            |page| match previous {
+                None => page == 0,
+                Some(previous) => page == previous || page == previous + 1,
+            },
+            (ExecutionKernelLocation::SelectScanAlign, viewport_index),
+        )
+    }
+
+    /// Workflow #500 SEEK: the page a frame of a seek shows, by page-order evidence, the one
+    /// declared page check that passes on it: the first frame any page; after a flip from the page
+    /// `from` toward the start (`true`) or the end, `from` again (the flip was absorbed) or the
+    /// next page that way. Otherwise the seek fails as [`Self::place_page`] fails a coverage
+    /// viewport, at the stage `select_scan_start` with `viewport_index` 0, as a rewind fails.
+    fn seek_page<S: ScanSource>(
+        &self,
+        source: &mut S,
+        checks: &[String],
+        from: Option<(i64, bool)>,
+    ) -> Result<i64, ContainedTaskRunError<S::Error>> {
+        self.page_shown(
+            source,
+            checks,
+            |page| match from {
+                None => true,
+                Some((from, toward_start)) => {
+                    let next = if toward_start { from - 1 } else { from + 1 };
+                    page == from || page == next
+                }
+            },
+            (ExecutionKernelLocation::SelectScanStart, 0),
+        )
+    }
+
+    /// The page the latest frame shows by page-order evidence, when exactly one declared page
+    /// check passes on it and `admitted` takes its page; otherwise
+    /// `selection_scan_alignment_rejected` at `stage` and `viewport_index`.
+    fn page_shown<S: ScanSource>(
+        &self,
+        source: &mut S,
+        checks: &[String],
+        admitted: impl Fn(i64) -> bool,
+        (stage, viewport_index): (ExecutionKernelLocation, u32),
+    ) -> Result<i64, ContainedTaskRunError<S::Error>> {
         let passed = source.page_checks(checks)?;
         let failure = match passed.as_slice() {
             [page] => {
                 let page = i64::from(*page);
-                let admitted = match previous {
-                    None => page == 0,
-                    Some(previous) => page == previous || page == previous + 1,
-                };
-                if admitted {
+                if admitted(page) {
                     return Ok(page);
                 }
                 ScanAlignmentFailure::UnexpectedDisplacement
@@ -2073,7 +2321,7 @@ impl<'a> ScanSession<'a> {
             ExecutionKernelCode::SelectionScanAlignmentRejected.code(),
             |outcome| {
                 outcome
-                    .stage(ExecutionKernelLocation::SelectScanAlign)
+                    .stage(stage)
                     .viewport_index(viewport_index)
                     .scan_alignment_failure(failure)
                     .count(count)

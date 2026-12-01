@@ -329,6 +329,9 @@ mod gate_503_spc1;
 // catalogue is read at the workbench's next check: the remedy table and the recognition
 // maintenance packages' marks are read again.
 mod gate_503_placer;
+// #503 OPEN-CAUSE (0.12.110): a paired open that fails before the session's own report names the
+// step that failed and how long it took.
+mod gate_503_open_cause;
 
 // #503 PACE (0.12.100; register §1.545): a pair whose scheduled runs keep failing waits a growing
 // interval between its dispatches from its second failure in a row on, and is set aside for its

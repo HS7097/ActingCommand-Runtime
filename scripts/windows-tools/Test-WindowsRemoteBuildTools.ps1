@@ -215,7 +215,7 @@ function New-ArtifactFixture {
         # archive holds and its manifest does not list, and one its manifest lists and its archive
         # does not hold.
         [ValidateSet('actingcommand-mcp-entry.exe', 'actinglab-mcp.exe', 'actingcommand-mcp-entry-g2.exe')][string[]] $McpPrograms = @(),
-        # Workflow #479 (since 0.12.110): acib and its third-party notices a Tools fixture carries.
+        # Workflow #479 (since 0.12.111): acib and its third-party notices a Tools fixture carries.
         [ValidateSet('acib.exe', 'acib-third-party-notices.md')][string[]] $AcibFiles = @(),
         [string] $UnlistedPayload,
         [string] $UnwrittenPayload
@@ -423,7 +423,7 @@ try {
     }
     # Workflow #453 S4: the first configuration's template ships beside the example.
     $runtimeSplit = '\$runtimeFiles\s*=\s*@\(\s*''actingcommand-actingd\.exe'',\s*''actingctl\.exe'',\s*''actingd\.config\.example\.json'',\s*''actingd\.config\.first\.json'',\s*''actingd\.defaults\.json'',\s*''INSTALL\.md'',\s*''RELEASE-NOTES\.md''\s*\)'
-    # Workflow #479 (since 0.12.110): the Tools artifact carries acib.exe and, beside it, its
+    # Workflow #479 (since 0.12.111): the Tools artifact carries acib.exe and, beside it, its
     # third-party notices, which the manifest lists with the Tools files.
     $toolsSplit = '\$toolFiles\s*=\s*@\(\s*''actinglab\.exe'',\s*''actingledger\.exe'',\s*''actingcommand-vision-provider-check\.exe'',\s*''actingwatch\.exe'',\s*''actingcommand-mcp-entry\.exe'',\s*''actinglab-mcp\.exe'',\s*''actingcommand-mcp-entry-g2\.exe'',\s*''acib\.exe''\s*\)'
     Assert-True -Condition ([regex]::IsMatch($workflowText, $runtimeSplit)) -Message 'workflow Runtime artifact split is not exact'
@@ -596,7 +596,7 @@ try {
     }
     $env:ACTINGCOMMAND_FAKE_GH_MODE = 'success'
 
-    # Workflow #479 (since 0.12.110): a platform-tools-v3 Tools artifact whose manifest declares
+    # Workflow #479 (since 0.12.111): a platform-tools-v3 Tools artifact whose manifest declares
     # acib.exe or its third-party notices requires both (fourteen payloads beside the three MCP
     # programs); the artifacts above, which declare neither, still pass. One that declares acib.exe
     # without its notices fails.

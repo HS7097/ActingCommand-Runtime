@@ -407,7 +407,7 @@ jobs:
           }
 
       # Workflow #479 ACIB-0: acib, the iOS device bridge, is built in a cargo run of its own (see
-      # above). Since 0.12.110 every build builds it, a release's too, and the Tools artifact
+      # above). Since 0.12.111 every build builds it, a release's too, and the Tools artifact
       # carries it, installed as <install root>\tools\acib.exe, where the Runtime's capture of an
       # iOS handset and the Lab run it (`acib_path`), with its third-party notices beside it.
       - name: Build acib
@@ -421,7 +421,7 @@ jobs:
             throw "acib cargo build failed with exit code $LASTEXITCODE"
           }
 
-      # Workflow #479 (since 0.12.110): acib's third-party notices, acib-third-party-notices.md. The
+      # Workflow #479 (since 0.12.111): acib's third-party notices, acib-third-party-notices.md. The
       # head is the file of that name in distribution/windows; the build appends one table row per
       # crates.io package `cargo tree` resolves for acib on this target (normal and build edges),
       # from Cargo.lock and the packages the build above fetched: no other tool, no download. Each
@@ -761,7 +761,7 @@ jobs:
           )
           # Workflow #434 LAB-5G6: the Lab's MCP server and the MCP entry's second generation, in
           # platform-tools-v3 as the first entry is since v0.12.18; New-BuildManifest below lists
-          # every file of $toolFiles. Workflow #479 (since 0.12.110): and acib, the iOS device
+          # every file of $toolFiles. Workflow #479 (since 0.12.111): and acib, the iOS device
           # bridge, with its third-party notices, which the step before wrote.
           $toolFiles = @(
             'actinglab.exe',
@@ -949,7 +949,7 @@ jobs:
           Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "tools_artifact_name=$toolsArtifactName"
           Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "tools_artifact_dir=$toolsDir"
 
-      # Workflow #479 (since 0.12.110): every build, a pull request's as a release's, checks that
+      # Workflow #479 (since 0.12.111): every build, a pull request's as a release's, checks that
       # the staged Tools artifact holds acib.exe and acib-third-party-notices.md, both listed in its
       # BUILD-MANIFEST.json, and that the notices hold the row of `idevice`, the provenance of its
       # module read at the tag that row's version names, and no path of this machine.
@@ -1153,7 +1153,7 @@ jobs:
           $global:LASTEXITCODE = 0
 
       # Workflow #479 ACIB-0: acib also as an artifact of its own (acib-<sha>), as before; since
-      # 0.12.110 the Tools artifact and a release's Tools zip carry the same file.
+      # 0.12.111 the Tools artifact and a release's Tools zip carry the same file.
       - name: Upload acib artifact
         if: ${{ !inputs.release_tag }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

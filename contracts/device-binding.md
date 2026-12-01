@@ -666,7 +666,7 @@ else runs on it.
     that handset's captures answer `acib_missing`; a start is not refused, and check-config says it
     as a note, `device_acib_missing` (`aliases`, `program`), never a refusal: a configuration that
     names an iOS handset passes while the program is not there. No `version` command is asked.
-    Since 0.12.110 the Tools archive carries `acib.exe`, with its third-party notices
+    Since 0.12.111 the Tools archive carries `acib.exe`, with its third-party notices
     `acib-third-party-notices.md`, both in its manifest, so an installation has it at this place.
   - **Nothing persisted changes.** No ledger record carries a capture backend's value on the
     read-only path; the run's geometry record, which names a frame's backend, is not written for an

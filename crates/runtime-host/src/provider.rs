@@ -902,7 +902,15 @@ impl ExecutionBackendEntry {
             )
         };
         if let Some(port_check) = port_check {
+            // #503: a port check that does not pass names its step and how long it took.
+            let started = std::time::Instant::now();
             port_check.verify(reads.instance_state).map_err(|error| {
+                let error = error.with_paired_open_step(
+                    actingcommand_device::PairedOpenStep::PortCheck,
+                    started.elapsed(),
+                    Some(self.application_id.clone()),
+                    Some(i64::from(port_check.instance_index)),
+                );
                 actingcommand_device::observe_open_failure(nemu_pair_open_report(), error)
             })?;
         }

@@ -283,6 +283,14 @@ impl ScanSource for Device {
                 reposition: true,
                 toward_start: false,
             } => LONG,
+            // Workflow #500 SEEK: no scan of this gate seeks its page.
+            ScanDragMotion::Seek { toward_start } => {
+                if toward_start {
+                    -self.step
+                } else {
+                    self.step
+                }
+            }
         };
         self.offset = (self.offset + by).clamp(0, self.foot);
         Ok(())

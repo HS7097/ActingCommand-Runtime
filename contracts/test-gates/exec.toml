@@ -4832,6 +4832,39 @@ tests = [
 ]
 incident = ["#482 T"]
 
+# #482 S1 (0.12.110; contracts/lab-recording.md, "Checks on a card"): a Lab recording's select declares checks each card must pass besides its name (template, colour, colour digest measured at from on the step's own frame, or a text the card contains), each a passed feature with a target per slot and a boolean_equals gate that drops a card whose check reads nothing; the mark reports every check of every slot on every frame. A colour check excludes the sold-out card item_a, the package and the kernel tap item_b, and item_a where nothing is sold (1); a text check that reads nothing on a card leaves it unchosen, its gate on_unknown drop_candidate (2); a check region outside its slot is check_region_outside, a from outside the frame check_from_outside_frame, the shape's own rules validation_failed, a demonstration pressing the sold-out card select_check_failed, nothing written (3); --name-contains expands into wanted.fixed by the identity's comparison, refused with its reason otherwise (4, and the command line's flag beside --request-json and refused without one); every kind of check goes from the declaration to the kernel's admission, the template's picture an asset and the digest's cells the measured ones (5); sixteen slots with a text check declare provider_evaluations 32, admitted (6); a select without checks generates its policy document byte for byte as before, its layout, targets and decisions unchanged (7).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab::lib::gate_482_s1::s1_a_sold_out_card_is_excluded_by_its_check",
+    "actingcommand-lab::lib::gate_482_s1::s1_a_card_whose_check_reads_nothing_is_dropped",
+    "actingcommand-lab::lib::gate_482_s1::s1_each_check_rule_is_refused_with_its_word",
+    "actingcommand-lab::lib::gate_482_s1::s1_name_contains_expands_into_the_wanted_names",
+    "actingcommand-lab::lib::gate_482_s1::s1_every_kind_of_check_goes_from_the_declaration_to_the_kernels_admission",
+    "actingcommand-lab::lib::gate_482_s1::s1_sixteen_slots_with_a_text_check_declare_their_evaluations",
+    "actingcommand-lab::lib::gate_482_s1::s1_a_select_without_checks_is_generated_as_before",
+    "actingcommand-actinglab::bin:actinglab::commands::session_record::lab2_tests::s1_name_contains_expands_the_requests_wanted_names",
+]
+incident = ["#482 S1"]
+
+# Workflow #500 SEEK (0.12.110; package 37; contracts/selection-graph.md, "A scan that seeks its page"), the kernel's half: a select step's scan paged by page-order evidence that writes seek {variable, members}. Over a stand-in of three pages of two stages: a first screen on the sought page taps nothing (start_check), and the same scan without seek rewinds and reads every page as before; taps go straight toward the sought page either way (rect forward, back_rect back; page 0 and the last page), each a rewind viewport; an absorbed tap is tapped again and a second in a row is selection_scan_start_unconfirmed; a tap over two pages, and a first screen with no page check or two, is selection_scan_alignment_rejected at select_scan_start; a tap past max_reposition_viewports is selection_scan_bounds_exceeded; the wanted stage missing from its page is selection_not_selected and an unread card there selection_result_blocked. Over synthetic neutral packages: admission takes such a scan and refuses each rule with its detail; a linear run with the rule's value taps from page 0 to page 2 and presses the stage, recording early_stopped, rewind_check and two rewind viewports; the default, a replay's --variable and the rule give the sought page offline, and a run with no value is contained_task_variable_value_missing. The Lab's revision table counts page_order.seek as 37.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-execution-kernel::lib::contained_task::gate_500_seek::seek_a_first_screen_on_the_sought_page_taps_nothing",
+    "actingcommand-execution-kernel::lib::contained_task::gate_500_seek::seek_taps_straight_toward_the_sought_page_either_way",
+    "actingcommand-execution-kernel::lib::contained_task::gate_500_seek::seek_an_absorbed_tap_is_tapped_again_and_a_second_in_a_row_fails",
+    "actingcommand-execution-kernel::lib::contained_task::gate_500_seek::seek_a_tap_over_two_pages_fails_unexpected_displacement",
+    "actingcommand-execution-kernel::lib::contained_task::gate_500_seek::seek_a_first_screen_without_a_page_check_or_with_two_fails",
+    "actingcommand-execution-kernel::lib::contained_task::gate_500_seek::seek_taps_count_against_max_reposition_viewports",
+    "actingcommand-execution-kernel::lib::contained_task::gate_500_seek::seek_the_wanted_stage_missing_from_its_page_is_not_selected",
+    "actingcommand-execution-kernel::lib::contained_task::gate_500_seek::seek_admission_takes_a_scan_that_seeks_its_page_and_refuses_each_rule",
+    "actingcommand-execution-kernel::lib::contained_task::gate_500_seek::seek_a_linear_run_taps_from_its_first_screen_to_the_sought_page_and_presses_its_stage",
+    "actingcommand-execution-kernel::lib::contained_task::gate_500_seek::seek_the_value_comes_from_the_default_the_replays_variable_or_the_rule",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_500_seek::seek_a_scan_that_seeks_its_page_needs_revision_37_and_nothing_else_does",
+]
+incident = ["#500 SEEK"]
+
 # Workflow #479 IOS-APP (0.12.111; brief rd-1123/brief-479-ios-app.md; design rd-1123/design-ios-line-1201.md section 1 and 1b; contracts/device-binding.md, "An iOS handset", "The application commands"): the device crate's application commands of an iOS handset through acib, acib scripted as a child behind its launcher (the capture's runner, launcher, program and salt) and no clock read. A launch is one acib launch --device-key <key> --key-salt-env ACTINGCOMMAND_ACIB_KEY_SALT --bundle <bundle> --timeout-ms 15000, a stop one acib stop with --via archived before --timeout-ms 15000, a restart a stop then a launch, each done on its answer (a launch naming the bundle installed and its pid, a stop running false), the salt in the child's environment alone and in no argument or Debug, no child ended (1); a stop acib answers still_running, a stop at status 0 whose answer says running true, and a restart whose stop answers still_running each fail ios_application_still_running, transient and nothing unconfirmed, and the restart sends no launch (2); with no program or a program that is no file each of the three commands answers acib_missing, transient, and starts nothing (3); a child that does not answer within the Runtime's wait is ended once, its end confirmed, acib_no_answer_in_time for each command, the restart sending no launch, the deadline on the command line below the wait; acib's deadline_passed at looks_after_kills keeps its word and stage as acib_deadline_passed; a child that cannot be ended is acib_not_ended, its resources unconfirmed and the error fatal (4)
 [[gate]]
 coverage = "Y"
