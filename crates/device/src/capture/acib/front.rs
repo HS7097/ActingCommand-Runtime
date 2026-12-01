@@ -16,6 +16,13 @@
 //! whose press is not known to have ended asks nothing: [`IosFront::PressUnsettled`]. A child whose
 //! end cannot be confirmed is the one error: its resources are unconfirmed (the host fences the
 //! instance).
+//!
+//! Workflow #479 G3 (`contracts/device-binding.md`, "An iOS handset", "The application in front"):
+//! the same reading answers a question about no frame, whether the application is in front at all
+//! (the switch before a run of a device group's member, and every read of the application in front
+//! of an iOS handset): [`observe_acib_application_front`] asks about a landscape frame and, only when
+//! the phone's interface is of the other shape, once more about a portrait one; it leaves no reading
+//! for an input, whose own gate asks again.
 
 use super::input::{AcibTouchState, FrontReading};
 use super::{
@@ -100,6 +107,46 @@ pub fn observe_acib_front(
     (width, height): (u32, u32),
     touch: &AcibTouchState,
 ) -> DeviceResult<IosFront> {
+    let answer = ask_acib_front(source, device_key, bundle, width > height, touch)?;
+    if let IosFront::InFront(orientation) = answer {
+        touch.note_front(FrontReading {
+            width,
+            height,
+            orientation,
+        });
+    }
+    Ok(answer)
+}
+
+/// Workflow #479 G3 (`contracts/device-binding.md`, "An iOS handset", "The application in front"):
+/// whether the application `bundle` is in front of the iOS handset whose key is `device_key`, of
+/// either shape, through the `acib` of `source`: one `acib front` asked about a landscape frame and,
+/// only when the phone's interface is of the other shape (`not_in_front` with `orientation_differs`),
+/// one more asked about a portrait frame, whose answer is the question's. The words are the gate's
+/// ([`observe_acib_front`]); no answer leaves a reading for an input.
+pub fn observe_acib_application_front(
+    source: &AcibCaptureSource,
+    device_key: &str,
+    bundle: &str,
+    touch: &AcibTouchState,
+) -> DeviceResult<IosFront> {
+    let landscape = ask_acib_front(source, device_key, bundle, true, touch)?;
+    if landscape != IosFront::NotInFront(IosFrontMismatch::IosOrientationDiffers) {
+        return Ok(landscape);
+    }
+    ask_acib_front(source, device_key, bundle, false, touch)
+}
+
+/// One `acib front` for `bundle`, asked about a frame that is landscape when `landscape`: the
+/// reading an earlier check left is forgotten first, and none is left; a handset whose press is not
+/// known to have ended asks nothing.
+fn ask_acib_front(
+    source: &AcibCaptureSource,
+    device_key: &str,
+    bundle: &str,
+    landscape: bool,
+    touch: &AcibTouchState,
+) -> DeviceResult<IosFront> {
     // A reading is of this check alone.
     touch.forget_front();
     if touch.press_unsettled() {
@@ -109,7 +156,6 @@ pub fn observe_acib_front(
     let Some(program) = source.program().filter(|program| program.is_file()) else {
         return unknown(IosFrontProblem::AcibMissing);
     };
-    let landscape = width > height;
     let command = AcibCommand {
         program: program.to_path_buf(),
         arguments: [
@@ -157,15 +203,7 @@ pub fn observe_acib_front(
             };
         }
     };
-    let answer = read_answer(ended, landscape);
-    if let IosFront::InFront(orientation) = answer {
-        touch.note_front(FrontReading {
-            width,
-            height,
-            orientation,
-        });
-    }
-    Ok(answer)
+    Ok(read_answer(ended, landscape))
 }
 
 /// The foreground's cause of what the Runtime saw of a child; `None` for a child whose end could

@@ -23,8 +23,9 @@
 //! rung stop the member in front first ([`HostShared::stop_others_before_start`]). A failed
 //! switch holds the member's candidates for the switch cooldown
 //! (`scheduling.device_group.switch_failure_cooldown_ms`, in memory). Every part and every caller
-//! begins from a member of a device group of several ([`HostShared::switch_applies`]), and the
-//! assembly refuses every such group, so an instance alone on its device never reaches this code.
+//! begins from a member of a device group of several ([`HostShared::switch_applies`]), so an
+//! instance alone on its device never reaches this code; the assembly refuses every such group but
+//! one of handsets bound to one iOS device (Workflow #479 G7).
 //!
 //! Workflow #437 MAPP-2d (register §1.360): the lease across a switch. A member's dispatch is
 //! granted the lease of an instance alone (its run's response deadline and the heartbeat
@@ -203,7 +204,10 @@ impl HostShared {
     ///    known; then one foreground read through the member's registration. Its ADB failure is
     ///    handled as the foreground gate's (the member's ADB facts dropped, an unconfirmed
     ///    cleanup fences the member). The member's own package in front: nothing more is done
-    ///    and nothing is recorded (the contract's step 1).
+    ///    and nothing is recorded (the contract's step 1). Workflow #479 G3: of an iOS handset the
+    ///    read is `acib front` of the member's own bundle (the registry's
+    ///    `observe_foreground_application`): `in_front` is its own package in front, any other
+    ///    answer no package in front, so every other member is stopped.
     /// 3. Otherwise, before any stop, the key's remaining time must cover the startup
     ///    run and `need` (`HostShared::borrowed_key_admits`). The member in front, when the
     ///    package in front is another member's, is stopped; with no member's package in front,

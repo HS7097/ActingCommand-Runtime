@@ -228,7 +228,9 @@ availability"); the other instances run. Binding it and restarting makes it a bo
   private binding file binds it to ("The private binding file", above), so the members of one
   group are bound to one device, and two handsets outside one group bound to one device are
   `undeclared_shared_device`. Until the slice "order within one device" such a group is refused at
-  load like any group of several (`several_members_unsupported`).
+  load like any group of several (`several_members_unsupported`), but for one (Workflow #479 G7,
+  0.12.116): a group whose members are all iOS handsets bound to one device is accepted, its
+  members switching by "The application in front" (below).
 - **Label** (`device_label`): what people, logs and records see. An emulator's is `HOST:PORT`, a
   handset's `handset:<alias>`. The device layer's `DeviceSerial` shows only the label in `Debug`
   and `Display`, has no `Serialize`, and hands the raw serial out for the adb command line only;
@@ -723,12 +725,14 @@ which replace what the earlier items say of inertness, of the input and of a run
   first passing self-check, and replaced by the self-check's own when it fails), the idle planner
   and the scheduler act on it, and its pause, resume and self-check are an ordinary instance's. Its
   ADB baseline is none (a bound one has nothing to wait for), and it reports no Android foreground
-  (its assigned application beside none). A key, a text (`input_backend_open_failed`), a monitor's
-  configuration (`capture_backend_open_failed`) and a drill (`recovery_ladder_drill_unsupported`)
-  stay refused at their entry with `device_system_backend_missing`. A recovery ladder's readiness
-  reads Android's foreground, which an iOS handset never reports, so a rung that waits for it ends
-  not ready. The capability table names `acib_touch` for the tap, long tap, swipe, segmented swipe
-  and reset rows, not verified.
+  (its assigned application beside none; Workflow #479 G3: beside its own application when `acib
+  front` answers `in_front` of it, "The application in front"). A key, a text
+  (`input_backend_open_failed`), a monitor's configuration (`capture_backend_open_failed`) and a
+  drill (`recovery_ladder_drill_unsupported`) stay refused at their entry with
+  `device_system_backend_missing`. A recovery ladder's readiness reads Android's foreground, so a
+  rung that waits for it ends not ready on an iOS handset (the emulator restart's, which a
+  handset's profile does not hold). The capability table names `acib_touch` for the tap, long tap,
+  swipe, segmented swipe and reset rows, not verified.
 - **The preparation.** Its input's open is one read-only `acib hid-probe --device-key <key>
   --key-salt-env ACTINGCOMMAND_ACIB_KEY_SALT --wait-ms 4000 --timeout-ms 10000` (the Runtime waits
   12 s): it passes when the display service and the HID service answer and the HID service lists
@@ -760,6 +764,22 @@ which replace what the earlier items say of inertness, of the input and of a run
   another application matches none of the package's pages, so the run stops there and presses
   nothing (`contained_task_page_unknown`); and the gate's next read, a second later, answers
   `not_in_front` (`ios_suspended`).
+- **The application in front** (Workflow #479 G3, 0.12.116; the coordinator's work order
+  `rd-1123/brief-479-ios-group-g3g7.md`). Wherever the Runtime asks which application is in front
+  of an iOS handset without a frame (the switch before a run of a device group's member, the start
+  of a member's application and the ladder's application restart rung before it, the idle action's
+  check), it asks the gate's question of the configured bundle: one `acib front ... --expect
+  landscape`, and one more with `--expect portrait` only when the first answers `not_in_front`
+  with `orientation_differs`. `in_front` is the handset's own application in front; every other
+  answer (`not_in_front`, `unknown`, a press not known to have ended, no `acib`) is no application
+  in front, so the switch stops every other member and runs the member's startup package, as when
+  an Android device reports no member's package in front ([device-group.md](device-group.md), "The
+  switch before a run"). A child whose end cannot be confirmed fails the read as an ADB failure
+  does (the switch's step `foreground_read`, the instance fenced). It leaves no reading for an
+  input: the gate before the first input after a switch asks again. The one-second window of "A
+  remaining risk of the gate" applies: a read in that second may take the member as in front and
+  skip the switch; the run then meets frames of another application, matches none of its pages and
+  presses nothing.
 - **The input.** One child per input, from the program, under the salt and through the launcher of
   "The capture": `acib tap`, `long-tap`, `swipe` or `drag` with `--frame <W>x<H> --orientation
   <o>` (the frame and the orientation the gate read for this very input, taken once: without that

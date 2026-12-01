@@ -524,7 +524,7 @@ impl EntryEndpoint {
     /// (`open_ios_capture`) before this is asked; Workflow #479 IOS-APP: and its application
     /// commands run through `acib` (`control_ios_application`) before this is asked; Workflow #479
     /// IOS-RUN: and so do its input (`open_ios_input`), its ADB baseline (none) and its foreground
-    /// observation (none: its gate asks `acib front`).
+    /// observation (Workflow #479 G3: `acib front` of its application, as its gate asks).
     fn require_bound(&self, operation: impl Into<Location>) -> DeviceResult<()> {
         let operation: Location = operation.into();
         if self
@@ -1253,14 +1253,29 @@ impl ExecutionBackendEntry {
     /// re-checks the transport (Workflow #191 E1). No session is opened; a Nemu paired
     /// session, when one is open, is not consulted.
     fn observe_foreground_application(&self) -> DeviceResult<ForegroundApplicationObservation> {
-        // Workflow #479 IOS-RUN: an iOS handset reports no Android foreground (its foreground
-        // gate asks `acib front`, `observe_ios_front`); a bound one answers its assigned
-        // application beside no foreground, which the idle action's check of the application
-        // reads, as it is.
-        if let Some(binding) = self.endpoint().ios_binding() {
+        // Workflow #479 G3 (`contracts/device-binding.md`, "An iOS handset", "The application in
+        // front"): an iOS handset has no Android foreground; a bound one answers its assigned
+        // application in front when `acib front` answers `in_front` of it, of either shape (the
+        // gate's reading, `observe_acib_application_front`), and none otherwise (`not_in_front`,
+        // `unknown`, a press not known to have ended, no `acib` known), so the switch before a run
+        // takes the front as unknown then. A child whose end cannot be confirmed is the error.
+        let ios = self.endpoint().ios_binding();
+        if let Some(binding) = ios {
             ios_no_adb_baseline(binding.as_ref())?;
+            let in_front = match (binding, self.ios_capture.as_ref()) {
+                (Some(binding), Some(source)) => matches!(
+                    actingcommand_device::observe_acib_application_front(
+                        source,
+                        binding.device_key().as_str(),
+                        &self.application_id,
+                        &self.ios_touch,
+                    )?,
+                    actingcommand_device::IosFront::InFront(_)
+                ),
+                _ => false,
+            };
             return Ok(ForegroundApplicationObservation {
-                foreground: None,
+                foreground: in_front.then(|| self.application_id.clone()),
                 assigned: self.application_id.clone(),
             });
         }

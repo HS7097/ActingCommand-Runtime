@@ -1825,7 +1825,9 @@ impl fmt::Debug for ResolvedExecutionInstance {
 /// reported as the resumed package, next to the application the instance is assigned.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ForegroundApplicationObservation {
-    /// The resumed package, or `None` when the device reported no resumed activity.
+    /// The resumed package, or `None` when the device reported no resumed activity. Workflow #479
+    /// G3: of an iOS handset, its assigned application when `acib front` answers `in_front` of it,
+    /// else `None` (no other application is ever named).
     pub foreground: Option<String>,
     /// The instance's configured `application_id`.
     pub assigned: String,
