@@ -127,7 +127,7 @@ impl Fake {
     }
 
     fn change(self, change: impl FnOnce(&mut World)) -> Self {
-        change(&mut *self.0.borrow_mut());
+        change(&mut self.0.borrow_mut());
         self
     }
 
