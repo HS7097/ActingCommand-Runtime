@@ -4901,3 +4901,14 @@ tests = [
     "actingcommand-actinglab::bin:actinglab::package_cli::gate_482_sc::sc_a_step_past_the_window_is_a_warning_and_the_package_still_passes",
 ]
 incident = ["#482 SC"]
+
+# Workflow #479 IOS-APP (0.12.111; brief rd-1123/brief-479-ios-app.md; design rd-1123/design-ios-line-1201.md section 1 and 1b; contracts/device-binding.md, "An iOS handset", "The application commands"): the device crate's application commands of an iOS handset through acib, acib scripted as a child behind its launcher (the capture's runner, launcher, program and salt) and no clock read. A launch is one acib launch --device-key <key> --key-salt-env ACTINGCOMMAND_ACIB_KEY_SALT --bundle <bundle> --timeout-ms 15000, a stop one acib stop with --via archived before --timeout-ms 15000, a restart a stop then a launch, each done on its answer (a launch naming the bundle installed and its pid, a stop running false), the salt in the child's environment alone and in no argument or Debug, no child ended (1); a stop acib answers still_running, a stop at status 0 whose answer says running true, and a restart whose stop answers still_running each fail ios_application_still_running, transient and nothing unconfirmed, and the restart sends no launch (2); with no program or a program that is no file each of the three commands answers acib_missing, transient, and starts nothing (3); a child that does not answer within the Runtime's wait is ended once, its end confirmed, acib_no_answer_in_time for each command, the restart sending no launch, the deadline on the command line below the wait; acib's deadline_passed at looks_after_kills keeps its word and stage as acib_deadline_passed; a child that cannot be ended is acib_not_ended, its resources unconfirmed and the error fatal (4)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-device::lib::capture::acib::application::gate_479_ios_app::ios_app_t1_launch_stop_and_restart_each_succeed_through_their_children",
+    "actingcommand-device::lib::capture::acib::application::gate_479_ios_app::ios_app_t2_a_stop_that_leaves_the_application_running_fails_and_a_restart_launches_nothing",
+    "actingcommand-device::lib::capture::acib::application::gate_479_ios_app::ios_app_t3_without_acib_each_command_answers_acib_missing_and_starts_nothing",
+    "actingcommand-device::lib::capture::acib::application::gate_479_ios_app::ios_app_t4_a_child_out_of_time_is_ended_and_one_that_cannot_be_ended_is_unconfirmed",
+]
+incident = ["#479 IOS-APP"]

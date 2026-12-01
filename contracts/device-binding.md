@@ -444,7 +444,9 @@ in the state root); the rest are the coordinator's rulings in the work order. `a
 project's iOS device bridge (`apps/acib`), is a program of its own, as adb is the Android one.
 Since Workflow #479 F-3a (0.12.75, [v012-register.md](v012-register.md) §1.486) this build takes
 a bound iOS handset's frames through `acib` for the read-only observations ("The capture", below);
-it presses nothing on it, and nothing else runs on it.
+it presses nothing on it. Since Workflow #479 IOS-APP (0.12.111) it also launches, stops and
+restarts the handset's application through `acib` ("The application commands", below); nothing
+else runs on it.
 
 - **The configuration.** `"device": {"kind": "handset", "system": "ios"}`. `system` is a closed
   pair, `android` or `ios`; absent means `android`; beside another kind, or another word, it is
@@ -577,8 +579,9 @@ it presses nothing on it, and nothing else runs on it.
     the capture of `detect-page` and `current-page`), a capture sequence (`CaptureSequence`, the
     Lab's frames) and the frames of an observation (`ObserveContainedPage`) open, and so does the
     look of a Lab operation under a lease; their observations answer `capture_backend`
-    `acib_screen_capture`. An input, an application command, a self-check, a drill, a run's capture
-    and a monitor's configuration stay refused at the front of the host's admission with their own
+    `acib_screen_capture`. An input, an application command (until IOS-APP, below), a self-check, a
+    drill, a run's capture and a monitor's configuration stay refused at the front of the host's
+    admission with their own
     failure codes caused by `device_system_backend_missing`, whose one cause is still "this build
     has no backend of that operation for that device system". The predicate is split: the
     capture's (`DeviceOperation::has_backend_on`) and the input's, which keeps such a handset inert
@@ -673,6 +676,19 @@ it presses nothing on it, and nothing else runs on it.
     removes that refusal together with the ledger revision that admits the value. So `ledger`
     stays [3, 9]; the receipts and the status carry `acib_screen_capture`, which a reader of
     `runtime-client` 12 or lower refuses.
+- **The application commands** (Workflow #479 IOS-APP, since 0.12.111). A bound iOS handset's
+  application command (launch, stop, restart of the configured bundle) runs one `acib` child per
+  command, from the program, under the salt and through the launcher of "The capture": `acib
+  launch ... --bundle <bundle> --timeout-ms 15000` (no `--relaunch`); `acib stop ... --bundle
+  <bundle> --via archived --timeout-ms 15000`, the way always named; a restart a stop, then a
+  launch, no launch after a failed stop. A stop is done only when its answer says the application
+  does not run. A failure is `application_backend_operation_failed` caused by
+  `application_ios_failed` (required `ios_application_problem`; `acib`'s word and stage in
+  `acib_problem`, `acib_application_stage`), not fatal: that command alone fails and nothing is
+  fenced, but a child whose end cannot be confirmed (`acib_not_ended`) fences that instance alone,
+  as a capture's does. The capability table's three application rows are
+  `acib_application_lifecycle`, not verified. Its input still has no backend, so the handset stays
+  inert and unscheduled (availability withdrawn under `device_system:ios`).
 
 ## Later slices
 

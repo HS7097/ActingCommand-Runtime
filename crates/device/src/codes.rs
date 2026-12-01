@@ -212,6 +212,101 @@ actingcommand_contract::outcome_vocabulary! {
 }
 // Workflow #479 F-3a (end).
 
+// Workflow #479 IOS-APP: an iOS handset's application commands through `acib` (begin).
+actingcommand_contract::outcome_vocabulary! {
+    /// Workflow #479 IOS-APP (vocabulary `ios_application_problem`; `contracts/device-binding.md`,
+    /// "An iOS handset", "The application commands"): why an iOS handset's application command
+    /// through `acib launch` or `acib stop --via archived` failed, the one cause beside
+    /// `application_ios_failed`. A word of `acib`'s of the device, the tunnel or the instruments
+    /// server maps to the cause its step names (the word kept beside it in `acib_problem`); a word
+    /// of the application's own steps is a cause of its own; the Runtime's own words say what it
+    /// saw of the child, as a capture's do.
+    pub enum IosApplicationProblem: "ios_application_problem" {
+        /// No phone usbmuxd lists has the handset's key (`device_key_unknown`,
+        /// `device_not_listed`).
+        IosDeviceNotListed => "ios_device_not_listed",
+        /// Apple's device service (usbmuxd) gave no usable answer (`usbmuxd_unreachable`,
+        /// `usbmuxd_list_failed`, `pair_record_unreadable`).
+        IosDeviceServiceUnreachable => "ios_device_service_unreachable",
+        /// This host holds no pairing record of the phone (`not_paired`).
+        IosNotPaired => "ios_not_paired",
+        /// A lockdown session, a service it starts, the tunnel or its remote service discovery
+        /// failed (`lockdown_unreachable`, `lockdown_read_failed`, `lockdown_value_unexpected`,
+        /// `session_refused`, `service_refused`, `tunnel_failed`, `rsd_unreachable`,
+        /// `rsd_handshake_failed`).
+        IosTunnelFailed => "ios_tunnel_failed",
+        /// The instruments server is not listed, could not be reached or its first message failed
+        /// (`service_not_listed`, `service_unreachable`, `service_handshake_failed`).
+        IosInstrumentsServerFailed => "ios_instruments_server_failed",
+        /// The installation proxy's lookup of the bundle failed (`application_lookup_failed`).
+        IosApplicationLookupFailed => "ios_application_lookup_failed",
+        /// A launch of a bundle the installation proxy's lookup does not hold (`not_installed`).
+        IosApplicationNotInstalled => "ios_application_not_installed",
+        /// A stop found the bundle's record without a path (`bundle_path_unreadable`).
+        IosBundlePathUnreadable => "ios_bundle_path_unreadable",
+        /// A stop's look at the running processes failed (`process_list_failed`).
+        IosProcessListFailed => "ios_process_list_failed",
+        /// A stop's look located no process: whether the application runs is not told
+        /// (`process_paths_unreadable`).
+        IosProcessPathsUnreadable => "ios_process_paths_unreadable",
+        /// A stop's first look did not tell which entry is the application itself, and nothing
+        /// was sent (`application_entry_ambiguous`).
+        IosApplicationEntryAmbiguous => "ios_application_entry_ambiguous",
+        /// The instruments server's launch failed; it may still have started it
+        /// (`launch_failed`).
+        IosApplicationLaunchFailed => "ios_application_launch_failed",
+        /// After a stop the application still runs: `acib`'s `still_running`, or a stop whose
+        /// answer says it runs.
+        IosApplicationStillRunning => "ios_application_still_running",
+        /// `acib`'s own deadline passed (`deadline_passed`, with the stage it was waiting in).
+        AcibDeadlinePassed => "acib_deadline_passed",
+        /// `acib` refused the call itself (`command_line_invalid`, `key_salt_unusable`,
+        /// `async_runtime_failed`).
+        AcibCallRefused => "acib_call_refused",
+        /// The Runtime's wait passed before `acib` ended with its answer; it was ended.
+        AcibNoAnswerInTime => "acib_no_answer_in_time",
+        /// `acib` ended without its whole answer.
+        AcibAnswerIncomplete => "acib_answer_incomplete",
+        /// The output is not one of the command's answers.
+        AcibAnswerUnreadable => "acib_answer_unreadable",
+        /// The child's standard error could not be read to its end.
+        AcibErrorsUnreadable => "acib_errors_unreadable",
+        /// The answer is over the Runtime's cap of one line.
+        AcibAnswerTooLong => "acib_answer_too_long",
+        /// Whether `acib` ended could not be read; it was ended.
+        AcibStateUnreadable => "acib_state_unreadable",
+        /// `acib` was asked to end and its end could not be confirmed (the instance is fenced).
+        AcibNotEnded => "acib_not_ended",
+        /// No `acib` where the Runtime runs it from.
+        AcibMissing => "acib_missing",
+        /// The file is there but the system could not start it.
+        AcibNotStarted => "acib_not_started",
+        /// The system did not start the Runtime's readers of the child's output and errors.
+        AcibReadersNotStarted => "acib_readers_not_started",
+    }
+}
+
+actingcommand_contract::outcome_vocabulary! {
+    /// Workflow #479 IOS-APP (vocabulary `acib_application_stage`): the step `acib launch` or
+    /// `acib stop` was waiting in when its own deadline passed, its `stage` beside
+    /// `deadline_passed` (`apps/acib/README.md`, "Where a command waits").
+    pub enum AcibApplicationStage: "acib_application_stage" {
+        Usbmuxd => "usbmuxd",
+        ApplicationLookup => "application_lookup",
+        ProxyTunnel => "proxy_tunnel",
+        DiscoveryHandshake => "discovery_handshake",
+        ServiceConnection => "service_connection",
+        ServerFirstMessage => "server_first_message",
+        ProcessList => "process_list",
+        LaunchRequest => "launch_request",
+        KillRequests => "kill_requests",
+        KillReplies => "kill_replies",
+        LookConnection => "look_connection",
+        LooksAfterKills => "looks_after_kills",
+    }
+}
+// Workflow #479 IOS-APP (end).
+
 // Workflow #411 A36a: the vendor stdio redirect's process-wide gate (begin).
 actingcommand_contract::outcome_codes! {
     /// Workflow #411 A36a: the process-wide gate around the stdio redirect of a vendor library
