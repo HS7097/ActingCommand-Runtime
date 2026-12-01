@@ -4132,6 +4132,7 @@ fn record_mark_request_from_flags(flags: &FlagArgs) -> CliOutcome<MarkRequest> {
                 kind,
                 step: Some(step),
                 first: None,
+                pages: None,
             });
         }
     }
@@ -4140,6 +4141,7 @@ fn record_mark_request_from_flags(flags: &FlagArgs) -> CliOutcome<MarkRequest> {
             kind: StepActionKind::CloseStep,
             step: None,
             first: None,
+            pages: None,
         });
     }
     actions.extend(fold_actions(&number)?);
@@ -4164,6 +4166,7 @@ fn fold_actions(number: &dyn Fn(&str) -> CliOutcome<Option<u32>>) -> CliOutcome<
             kind: StepActionKind::FoldScan,
             step: Some(step),
             first: Some(first),
+            pages: None,
         }),
         (Some(_), None) => {
             return Err(CliError::usage(
@@ -4178,6 +4181,7 @@ fn fold_actions(number: &dyn Fn(&str) -> CliOutcome<Option<u32>>) -> CliOutcome<
             kind: StepActionKind::UnfoldScan,
             step: Some(step),
             first: None,
+            pages: None,
         });
     }
     Ok(actions)

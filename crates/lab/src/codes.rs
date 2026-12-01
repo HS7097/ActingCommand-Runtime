@@ -361,6 +361,20 @@ actingcommand_contract::outcome_vocabulary! {
         /// #482 S1: the rectangle of the step's own frame a check of the select is measured or cut
         /// at (`from`) does not lie inside the frame.
         CheckFromOutsideFrame => "check_from_outside_frame",
+        /// #500 SEEK-REC: the kind of the choice does not fit the step's fold: `stop: "seek"` on a
+        /// fold of swipes, or `"end"` or `"wanted"` on a fold of page taps.
+        StopNotOfFold => "stop_not_of_fold",
+        /// #500 SEEK-REC: a paged choice gives `wanted.default` or `wanted.fixed`: a rule gives
+        /// the value of its variable, which has no default.
+        WantedValueWithSeek => "wanted_value_with_seek",
+        /// #500 SEEK-REC: a paged choice gives an `on_empty_key`: it reads one page, so a run
+        /// never ends normally for a value its page does not show; it fails there.
+        OnEmptyWithSeek => "on_empty_with_seek",
+        /// #500 SEEK-REC: a paged choice gives an end mark: its pages' marks are its ends.
+        EndWithSeek => "end_with_seek",
+        /// #500 SEEK-REC: a paged choice names no `pressed`: its variable has no default to stand
+        /// for the demonstrated name.
+        SeekPressedMissing => "seek_pressed_missing",
     }
 }
 
@@ -909,6 +923,11 @@ actingcommand_contract::outcome_vocabulary! {
         /// #463 S2-9a: `record stop` meets a scrolling select that reads its list to its end and
         /// declares no end mark: the demonstration never reached the list's end.
         EndNotRecorded => "end_not_recorded",
+        /// #500 SEEK-REC: a tap of a fold of page taps lies in neither page control's box.
+        TapOutsideControls => "tap_outside_controls",
+        /// #500 SEEK-REC: the first tap of a fold of page taps is on the back control: the
+        /// demonstration starts on the list's first page and taps forward first.
+        BackBeforeForward => "back_before_forward",
     }
 }
 
