@@ -66,6 +66,12 @@ const READ_LIST_MEMBERS: &[&str] = &[
 const READ_LIST_OTHERS: &str = "others";
 const READ_LIST_PASS_OVER: &str = "pass_over";
 
+/// Workflow #482 K1-S2 (`package` revision 39): the optional second key of a select step's
+/// `on_empty`, and the optional member of a `scheduling_outcome` mapping that marks its key's end
+/// uncertain.
+const ON_EMPTY_PASSED_OVER_KEY: &str = "passed_over_key";
+const MAPPING_UNCERTAIN: &str = "uncertain";
+
 /// The members a `read_list` object may hold: [`READ_LIST_MEMBERS`] and [`READ_LIST_OTHERS`].
 const READ_LIST_DECLARED: &[&str] = &[
     "layout_id",
@@ -1436,11 +1442,30 @@ impl Declaration<'_> {
         // the mode, the scheduling outcome and the route's terminal.
         if let Some(on_empty) = select.get("on_empty").filter(|value| !value.is_null()) {
             let on_empty_pointer = child(&select_pointer, "on_empty");
-            let on_empty = self.object(on_empty, &on_empty_pointer, &["outcome_key"])?;
-            self.string(
-                self.required(on_empty, &on_empty_pointer, "outcome_key")?,
-                &child(&on_empty_pointer, "outcome_key"),
+            let on_empty = self.object(
+                on_empty,
+                &on_empty_pointer,
+                &["outcome_key", ON_EMPTY_PASSED_OVER_KEY],
             )?;
+            let outcome_key = self.required(on_empty, &on_empty_pointer, "outcome_key")?;
+            self.string(outcome_key, &child(&on_empty_pointer, "outcome_key"))?;
+            // Workflow #482 K1-S2 (package revision 39): `passed_over_key`, when declared (a
+            // `null` is an absent one), a string beside `others` (a step that passes over nothing
+            // never ends there) and another than `outcome_key` (the two ends are told apart by
+            // it); Runtime admission checks its route's terminal among the `uncertain` mappings.
+            if let Some(passed_over_key) = on_empty
+                .get(ON_EMPTY_PASSED_OVER_KEY)
+                .filter(|value| !value.is_null())
+            {
+                let passed_over_pointer = child(&on_empty_pointer, ON_EMPTY_PASSED_OVER_KEY);
+                self.string(passed_over_key, &passed_over_pointer)?;
+                if !declares(select, READ_LIST_OTHERS) || passed_over_key == outcome_key {
+                    return Err(self.error(
+                        &passed_over_pointer,
+                        ResourceDeclarationReason::InvalidValue,
+                    ));
+                }
+            }
         }
         // Workflow #411 B4 (b-plan §2.4; package revision 6): how a single-frame select
         // confirms, `candidate_set` (the default) or `decision`; Runtime admission refuses
@@ -4497,7 +4522,14 @@ impl Declaration<'_> {
             let mapping = self.object(
                 mapping,
                 &pointer,
-                &["outcome_key", "effect", "terminal_pages", "remedy", "busy"],
+                &[
+                    "outcome_key",
+                    "effect",
+                    "terminal_pages",
+                    "remedy",
+                    "busy",
+                    MAPPING_UNCERTAIN,
+                ],
             )?;
             for field in ["outcome_key", "effect"] {
                 self.string(
@@ -4516,6 +4548,13 @@ impl Declaration<'_> {
             // `remedy`) are the declaration's own check below.
             if let Some(busy) = mapping.get("busy") {
                 self.boolean(busy, &child(&pointer, "busy"))?;
+            }
+            // Workflow #482 K1-S2 (package revision 39): a boolean; its rules (never with `busy`
+            // or `remedy`, overlapping only a mapping of its own kind) are the declaration's own
+            // check below, and Runtime admission ties its key to a select step's
+            // `passed_over_key`.
+            if let Some(uncertain) = mapping.get(MAPPING_UNCERTAIN) {
+                self.boolean(uncertain, &child(&pointer, MAPPING_UNCERTAIN))?;
             }
         }
         let declaration: actingcommand_contract::SchedulingOutcomeDeclaration =

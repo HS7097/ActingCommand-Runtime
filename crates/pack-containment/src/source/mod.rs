@@ -3461,6 +3461,10 @@ pub fn validate_phases_bundle(bundle: &Bundle) -> CliOutcome<()> {
             on_empty_key: operation
                 .pointer("/select/on_empty/outcome_key")
                 .and_then(Value::as_str),
+            // Workflow #482 K1-S2: and its second key, an uncertain end on the same page.
+            on_empty_passed_over_key: operation
+                .pointer("/select/on_empty/passed_over_key")
+                .and_then(Value::as_str),
             // #411 B16 part 1: a per-run cap; a keyed `on_max_runs` may end the run.
             max_runs: operation
                 .get("max_runs")

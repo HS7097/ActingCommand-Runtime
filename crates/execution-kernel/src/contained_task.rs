@@ -10440,6 +10440,7 @@ impl TaskProgram {
                     retryable: operation.retryable.unwrap_or(false),
                     may_be_passed_over: operation.may_be_passed_over(),
                     on_empty_key: operation.on_empty_key(),
+                    on_empty_passed_over_key: operation.on_empty_passed_over_key(),
                     max_runs: operation.phase_run_cap(),
                     on_guard_refused_key: operation.on_guard_refused_key(),
                     on_timeout_key: operation.wait_on_timeout_key(),
@@ -11573,14 +11574,15 @@ fn validate_scheduling_outcome_coverage(
             // Workflow #308 SEL-L4b (S0 §1.4 (d)): a select step that declares `on_empty` may end
             // the run here, on its own page, so this state is a terminal as well. #411 B16/B22
             // (B-train plan §2.11 item 3): so may a keyed `on_max_runs` and a keyed
-            // `on_guard_refused`, under the one keyed-terminal rule.
-            for (member, key) in operation.keyed_ends() {
+            // `on_guard_refused`, under the one keyed-terminal rule. Workflow #482 K1-S2: so may a
+            // select step's `passed_over_key`, an uncertain end, among the uncertain mappings.
+            for (member, key, uncertain) in operation.keyed_ends() {
                 keyed_end_coverage(
                     game,
                     declaration,
                     completed,
                     &page,
-                    (operation.id.as_str(), member, key),
+                    (operation.id.as_str(), member, key, uncertain),
                 )?;
             }
             let next_completed = member.map_or(completed, |member| {
@@ -11623,12 +11625,15 @@ fn validate_scheduling_outcome_coverage(
         }
     }
 
+    // Workflow #482 K1-S2: a target page is an ordinary end, mapped among the mappings that do not
+    // declare `uncertain`.
     for (condition, terminal_page) in reachable_terminals {
         let mapping_count = declaration
             .mappings()
             .iter()
             .filter(|mapping| {
                 mapping.effect() == condition
+                    && !mapping.uncertain()
                     && mapping.terminal_pages().iter().any(|mapped_page| {
                         crate::page_anchor_matches(game, &terminal_page, mapped_page)
                     })
@@ -11650,18 +11655,23 @@ fn validate_scheduling_outcome_coverage(
 /// a keyed end (`on_empty`, a keyed `on_max_runs` or `on_guard_refused`) adds at its state
 /// (`page`, the designated effects `completed` on the way), under the one keyed-terminal rule
 /// `actingcommand_contract::keyed_terminal_holds`: exactly one mapping has that state's effect
-/// condition and lists the page, and its outcome key is the key `member` declares.
+/// condition and lists the page, and its outcome key is the key `member` declares. Workflow #482
+/// K1-S2: among the mappings whose `uncertain` is the end's own, `uncertain`.
 fn keyed_end_coverage(
     game: &str,
     declaration: &SchedulingOutcomeDeclaration,
     completed: u16,
     page: &str,
-    (operation_id, member, key): (&str, &str, &str),
+    (operation_id, member, key, uncertain): (&str, &str, &str, bool),
 ) -> Result<(), ContainedTaskError> {
     let condition = DesignatedEffectReach::condition(completed);
-    if actingcommand_contract::keyed_terminal_holds(declaration, condition, key, &|mapped: &str| {
-        crate::page_anchor_matches(game, page, mapped)
-    }) {
+    if actingcommand_contract::keyed_terminal_holds(
+        declaration,
+        condition,
+        key,
+        uncertain,
+        &|mapped: &str| crate::page_anchor_matches(game, page, mapped),
+    ) {
         Ok(())
     } else {
         Err(ContainedTaskError::with_detail(
@@ -12124,6 +12134,14 @@ impl TaskOperation {
         self.select
             .as_ref()
             .and_then(selection::TaskSelect::on_empty_key)
+    }
+
+    /// Workflow #482 K1-S2: the second key of the step's `on_empty`, `passed_over_key`, when it
+    /// declares one.
+    fn on_empty_passed_over_key(&self) -> Option<&str> {
+        self.select
+            .as_ref()
+            .and_then(selection::TaskSelect::passed_over_key)
     }
 
     /// Workflow #308 SEL-L4b (S0 §1.7): a scan select's own time limit, which replaces the step
@@ -17806,6 +17824,7 @@ mod retry_wiring_tests {
                 retryable: false,
                 may_be_passed_over: false,
                 on_empty_key: None,
+                on_empty_passed_over_key: None,
                 max_runs: None,
                 on_guard_refused_key: None,
                 on_timeout_key: None,

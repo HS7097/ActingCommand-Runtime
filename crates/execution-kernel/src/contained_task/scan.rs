@@ -69,7 +69,8 @@ pub use online::{
 };
 pub(super) use select::{
     CellPlace, IdentityState, PassedOverCell, ScanSelectEnd, ScanSelection, SelectionKind,
-    bound_inputs, cell_blocking, decision_blocking, passed_over_row, record_bound, result_blocked,
+    bound_inputs, cell_blocking, decision_blocking, ends_passed_over, passed_over_row,
+    record_bound, result_blocked,
 };
 
 use super::list_reading::{
@@ -1168,6 +1169,10 @@ pub(super) struct ScanSession<'a> {
     /// Workflow #503 LIST-A: the list reading declares `others: pass_over`; `false` for every other
     /// session, which reads every position as before. Workflow #482 K1-S1: or the select step does.
     pass_over: bool,
+    /// Workflow #482 K1-S2: the select step that passes over declares `on_empty.passed_over_key`,
+    /// so an empty decision whose every unknown position it passed over ends there
+    /// (`select::ScanSession::select`); `false` for every other session.
+    passed_over_end: bool,
     /// Workflow #357 DB-2: the shared tables `policy` declares, fixed for the attempt.
     tables: &'a SelectionTables,
     facts: &'a SelectionFactSnapshot,
@@ -1360,6 +1365,13 @@ impl<'a> ScanSession<'a> {
     /// unknown instances (`select::ScanSession::decide_attempt`).
     pub(super) fn passing_over(&mut self) {
         self.pass_over = true;
+    }
+
+    /// Workflow #482 K1-S2: the select step that passes over declares `on_empty.passed_over_key`,
+    /// so its empty decision ends there once every unknown position is one it passed over
+    /// (`select::ends_passed_over`).
+    pub(super) fn ending_passed_over(&mut self) {
+        self.passed_over_end = true;
     }
 
     /// Workflow #503 LIST-A: how many positions a list reading that passes over passed over, as
@@ -1558,6 +1570,7 @@ impl<'a> ScanSession<'a> {
             policy,
             row_limit: None,
             pass_over: false,
+            passed_over_end: false,
             tables,
             facts,
             now_unix_ms,

@@ -7487,30 +7487,13 @@ fn select_scheduling_disposition(
         }
         (None, _) => SchedulingEffectEvidence::NoDesignatedEffect,
     };
-    let condition = effect.condition();
-    let matching = declaration
-        .mappings()
-        .iter()
-        .filter(|mapping| {
-            mapping.effect() == condition
-                && mapping
-                    .terminal_pages()
-                    .iter()
-                    .any(|page| page_anchor_matches(game, final_page, page))
-        })
-        .collect::<Vec<_>>();
-    let [mapping] = matching.as_slice() else {
-        return Err(scheduling_outcome_failure(if matching.is_empty() {
-            HostCode::ContainedTaskOutcomeMappingMissing
-        } else {
-            HostCode::ContainedTaskOutcomeMappingConflict
-        }));
-    };
-    if selected_outcome_key.is_some_and(|selected| selected != mapping.outcome_key()) {
-        return Err(scheduling_outcome_failure(
-            HostCode::ContainedTaskOutcomeComparisonConflict,
-        ));
-    }
+    let mapping = disposition_mapping(
+        declaration,
+        (game, final_page),
+        effect.condition(),
+        selected_outcome_key,
+    )
+    .map_err(scheduling_outcome_failure)?;
     SchedulingDisposition::new(mapping.outcome_key(), effect)
         .map(Some)
         .map_err(|_| {
@@ -7520,6 +7503,101 @@ fn select_scheduling_disposition(
                 RuntimeErrorCode::RuntimeHalted,
             ))
         })
+}
+
+/// The one mapping of `declaration` a run that finished on `final_page` (of `game`) under the effect
+/// condition `condition` takes, the kernel's key `selected_outcome_key` checked against it. Workflow
+/// #482 K1-S2 (`contracts/selection-graph.md`, "A second key for a passed-over end"): a run whose
+/// kernel key is an `uncertain` mapping's (a select step's `passed_over_key`) is matched among the
+/// `uncertain` mappings, every other run among the others, so the two ends of one page each find
+/// their own; no member is added between the kernel and the host.
+fn disposition_mapping<'d>(
+    declaration: &'d SchedulingOutcomeDeclaration,
+    (game, final_page): (&str, &str),
+    condition: actingcommand_contract::SchedulingEffectCondition,
+    selected_outcome_key: Option<&str>,
+) -> Result<&'d actingcommand_contract::SchedulingOutcomeMapping, HostCode> {
+    let uncertain = selected_outcome_key.is_some_and(|selected| {
+        declaration
+            .mappings()
+            .iter()
+            .any(|mapping| mapping.uncertain() && mapping.outcome_key() == selected)
+    });
+    let matching = declaration
+        .mappings()
+        .iter()
+        .filter(|mapping| {
+            mapping.effect() == condition
+                && mapping.uncertain() == uncertain
+                && mapping
+                    .terminal_pages()
+                    .iter()
+                    .any(|page| page_anchor_matches(game, final_page, page))
+        })
+        .collect::<Vec<_>>();
+    let [mapping] = matching.as_slice() else {
+        return Err(if matching.is_empty() {
+            HostCode::ContainedTaskOutcomeMappingMissing
+        } else {
+            HostCode::ContainedTaskOutcomeMappingConflict
+        });
+    };
+    if selected_outcome_key.is_some_and(|selected| selected != mapping.outcome_key()) {
+        return Err(HostCode::ContainedTaskOutcomeComparisonConflict);
+    }
+    Ok(*mapping)
+}
+
+// Workflow #482 K1-S2 (`contracts/selection-graph.md`, "A second key for a passed-over end"): a
+// list page mapped twice, `card_absent` and `card_unsure` (`uncertain`), and a detail page mapped
+// `card_found`. A run that finished on the list with the kernel's key `card_unsure` takes the
+// uncertain mapping, one with `card_absent` the other; a run on the detail page without a kernel
+// key takes `card_found`; the uncertain key on the detail page has no mapping of its kind
+// (`contained_task_outcome_mapping_missing`), and the ordinary key there is not its mapping's
+// (`contained_task_outcome_comparison_conflict`). Every name is made up.
+#[cfg(test)]
+#[test]
+fn k1s2_the_host_matches_an_uncertain_end_among_the_uncertain_mappings() {
+    let declaration: SchedulingOutcomeDeclaration = serde_json::from_value(serde_json::json!({
+        "mappings": [
+            {"outcome_key": "card_found", "effect": "no_designated_effect",
+             "terminal_pages": ["detail"]},
+            {"outcome_key": "card_absent", "effect": "no_designated_effect",
+             "terminal_pages": ["list"]},
+            {"outcome_key": "card_unsure", "effect": "no_designated_effect",
+             "terminal_pages": ["list"], "uncertain": true}
+        ]
+    }))
+    .expect("the declaration reads");
+    declaration
+        .validate()
+        .expect("two mappings of one page, one of each kind");
+    let key = |final_page: &str, selected: Option<&str>| {
+        disposition_mapping(
+            &declaration,
+            ("neutral", final_page),
+            actingcommand_contract::SchedulingEffectCondition::NoDesignatedEffect,
+            selected,
+        )
+        .map(|mapping| mapping.outcome_key().to_owned())
+    };
+    assert_eq!(
+        key("neutral/list", Some("card_unsure")),
+        Ok("card_unsure".to_owned())
+    );
+    assert_eq!(
+        key("neutral/list", Some("card_absent")),
+        Ok("card_absent".to_owned())
+    );
+    assert_eq!(key("neutral/detail", None), Ok("card_found".to_owned()));
+    assert_eq!(
+        key("neutral/detail", Some("card_unsure")),
+        Err(HostCode::ContainedTaskOutcomeMappingMissing)
+    );
+    assert_eq!(
+        key("neutral/detail", Some("card_absent")),
+        Err(HostCode::ContainedTaskOutcomeComparisonConflict)
+    );
 }
 
 fn scheduling_outcome_failure(code: impl Into<Code>) -> RequestFailure {

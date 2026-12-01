@@ -402,6 +402,10 @@ pub struct TaskPhaseOperation<'a> {
     /// Workflow #308 SEL-L4b (frozen selector model S0 §1.4 (c)): the outcome key of the select
     /// step's `on_empty`, when it declares one; the run may end there, on the step's own page.
     pub on_empty_key: Option<&'a str>,
+    /// Workflow #482 K1-S2: the second key of the select step's `on_empty`, `passed_over_key`,
+    /// when it declares one; the run may end there too, on the step's own page, an uncertain end
+    /// whose mapping declares `uncertain`.
+    pub on_empty_passed_over_key: Option<&'a str>,
     /// #411 B16 part 1 (B-train plan §2.11 item 1): the operation's per-run cap (`max_runs`),
     /// when it declares one.
     pub max_runs: Option<TaskPhaseRunCap<'a>>,
@@ -429,16 +433,18 @@ impl TaskPhaseOperation<'_> {
     /// #411 B16/B22 (B-train plan §2.11 item 3): the outcome keys on which a run may end at this
     /// operation's state, on the state's page: its `on_empty`, its keyed `on_max_runs` and its
     /// keyed `on_guard_refused`; #411 B36/B19 (A35-S3): and a wait step's `on_timeout`. Each is a
-    /// keyed terminal ([`keyed_terminal_holds`]).
-    pub fn keyed_ends(&self) -> impl Iterator<Item = &str> {
+    /// keyed terminal ([`keyed_terminal_holds`]), with whether it is an uncertain end: Workflow
+    /// #482 K1-S2, the `on_empty`'s `passed_over_key` alone.
+    pub fn keyed_ends(&self) -> impl Iterator<Item = (&str, bool)> {
         [
-            self.on_empty_key,
-            self.max_runs.and_then(|cap| cap.outcome_key),
-            self.on_guard_refused_key,
-            self.on_timeout_key,
+            (self.on_empty_key, false),
+            (self.on_empty_passed_over_key, true),
+            (self.max_runs.and_then(|cap| cap.outcome_key), false),
+            (self.on_guard_refused_key, false),
+            (self.on_timeout_key, false),
         ]
         .into_iter()
-        .flatten()
+        .filter_map(|(key, uncertain)| key.map(|key| (key, uncertain)))
     }
 
     /// #411 B16 part 1: the operation may be capped and passed over to the page's next operation
@@ -456,11 +462,14 @@ impl TaskPhaseOperation<'_> {
 /// (`lists_page` compares a mapped page with the state's page), and that mapping's key is `key`.
 /// A state reachable under both effect conditions needs two mappings with the one key, which
 /// unique keys forbid, so it is refused. The static walk of a phased route and the Runtime's
-/// coverage check of a page graph share this rule; each compares pages its own way.
+/// coverage check of a page graph share this rule; each compares pages its own way. Workflow #482
+/// K1-S2: the mappings counted are those whose `uncertain` is `uncertain`, the end's own kind (a
+/// select step's `passed_over_key` is an uncertain end, every other keyed end an ordinary one).
 pub fn keyed_terminal_holds(
     scheduling: &SchedulingOutcomeDeclaration,
     condition: SchedulingEffectCondition,
     key: &str,
+    uncertain: bool,
     lists_page: &dyn Fn(&str) -> bool,
 ) -> bool {
     let mappings = scheduling
@@ -468,6 +477,7 @@ pub fn keyed_terminal_holds(
         .iter()
         .filter(|mapping| {
             mapping.effect() == condition
+                && mapping.uncertain() == uncertain
                 && mapping
                     .terminal_pages()
                     .iter()
@@ -774,11 +784,13 @@ fn validate_phased_route_from(
         }
         if index == phases.len() {
             let condition = crate::DesignatedEffectReach::condition(completed);
+            // Workflow #482 K1-S2: a target is an ordinary end, mapped among the ordinary mappings.
             if scheduling
                 .mappings()
                 .iter()
                 .filter(|mapping| {
                     mapping.effect() == condition
+                        && !mapping.uncertain()
                         && mapping
                             .terminal_pages()
                             .iter()
@@ -836,9 +848,10 @@ fn validate_phased_route_from(
             // the run on its own page, so this state is a terminal as well; the walk goes on past
             // the step, because the select may also succeed. #411 B16/B22 (B-train plan §2.11
             // item 3): so may a keyed `on_max_runs` and a keyed `on_guard_refused`, under the one
-            // keyed-terminal rule.
-            for key in operation.keyed_ends() {
-                keyed_terminal(scheduling, completed, &page, key, canonical)?;
+            // keyed-terminal rule. Workflow #482 K1-S2: so may a select step's `passed_over_key`,
+            // an uncertain end, under the same rule among the uncertain mappings.
+            for (key, uncertain) in operation.keyed_ends() {
+                keyed_terminal(scheduling, completed, &page, (key, uncertain), canonical)?;
                 terminals += 1;
             }
             // #411 B36/B19 (A35-S3): a wait step's `on_timeout` ends the run still busy.
@@ -896,16 +909,17 @@ fn validate_phased_route_from(
 /// Workflow #308 SEL-L4b (S0 §1.4 (c)), #411 B16/B22 (B-train plan §2.11 item 3): the terminal
 /// a keyed end (`on_empty`, a keyed `on_max_runs` or `on_guard_refused`) adds at its state
 /// (`page`, the designated effects `completed` on the way), under the one keyed-terminal rule
-/// [`keyed_terminal_holds`]; `task_phases_outcome_incomplete` otherwise.
+/// [`keyed_terminal_holds`]; `task_phases_outcome_incomplete` otherwise. Workflow #482 K1-S2:
+/// `uncertain` says whether the key is an uncertain end.
 fn keyed_terminal(
     scheduling: &SchedulingOutcomeDeclaration,
     completed: u16,
     page: &str,
-    key: &str,
+    (key, uncertain): (&str, bool),
     canonical: &dyn Fn(&str) -> String,
 ) -> Result<(), crate::outcome::Code> {
     let condition = crate::DesignatedEffectReach::condition(completed);
-    if keyed_terminal_holds(scheduling, condition, key, &|target: &str| {
+    if keyed_terminal_holds(scheduling, condition, key, uncertain, &|target: &str| {
         canonical(target) == page
     }) {
         Ok(())
@@ -916,7 +930,8 @@ fn keyed_terminal(
 
 /// #411 B5/B20: the terminal an end page adds at its state (`page`, the designated effects
 /// `completed` on the way; none at a start): exactly one mapping has that state's effect
-/// condition and lists the page.
+/// condition and lists the page. Workflow #482 K1-S2: an end page is an ordinary end, counted
+/// among the mappings that do not declare `uncertain`.
 fn end_page_terminal(
     scheduling: &SchedulingOutcomeDeclaration,
     completed: u16,
@@ -929,6 +944,7 @@ fn end_page_terminal(
         .iter()
         .filter(|mapping| {
             mapping.effect() == condition
+                && !mapping.uncertain()
                 && mapping
                     .terminal_pages()
                     .iter()
