@@ -5,12 +5,19 @@
 //! refuse a declaration whose numbers cannot hold before any run reads it. Each refusal is a
 //! `key=value` detail of `contained_task_select_invalid`.
 
-use super::{AxisRect, DeclaredAdvance, DeclaredRect, DeclaredReposition, Moves, ScanDeclaration};
-use actingcommand_contract::{CandidateLayoutKind, CandidateRect, ScanAxis};
+use super::{
+    AxisRect, DeclaredAdvance, DeclaredRect, DeclaredReposition, DeclaredSeek, Moves,
+    ScanDeclaration,
+};
+use actingcommand_contract::{
+    CandidateLayoutKind, CandidateRect, PackageVariable, ScanAxis, VARIABLE_FACT_KEY_PREFIX,
+    VariableKind, option_off_one_page,
+};
 use actingcommand_recognition_pack::{
     CandidateLayout, RecognitionEvaluator, RecognitionTarget, UnknownIdentityHandling,
 };
 use actingcommand_selection_policy::{SelectionPolicy, SortDirection, TieBreakKey};
+use std::collections::BTreeSet;
 
 /// The longest `settle.interval_ms` (`contracts/selection-graph.md`: 1..=5000). It shared the
 /// capture interval's bound until PERF-B1 moved that one to the configuration; it is unchanged.
@@ -52,6 +59,96 @@ impl ScanDeclaration {
     /// to the end of its list and has no early stop.
     pub(in crate::contained_task) const fn declares_end(&self) -> bool {
         self.end.is_some()
+    }
+
+    /// Workflow #500 SEEK: the page a select step's scan seeks by a variable, its `page_order`'s
+    /// `seek`.
+    fn seek(&self) -> Option<&DeclaredSeek> {
+        match &self.advance {
+            DeclaredAdvance::Rect {
+                page_order: Some(order),
+                ..
+            } => order.seek.as_ref(),
+            DeclaredAdvance::Rect { .. } | DeclaredAdvance::Drag { .. } => None,
+        }
+    }
+
+    /// Workflow #500 SEEK: whether the scan seeks its page by a variable, which a list reading
+    /// refuses: it reads every page.
+    pub(in crate::contained_task) fn declares_seek(&self) -> bool {
+        self.seek().is_some()
+    }
+
+    /// Workflow #500 SEEK: the fact key under which a run reads the variable the scan seeks its
+    /// page by (`session.dispatch.parameter.<variable>`), whose rows the step's pinned facts hold
+    /// beside the record lists its policy declares; `None` for a scan that does not seek.
+    pub(in crate::contained_task) fn seek_fact_key(&self) -> Option<String> {
+        self.seek()
+            .map(|seek| format!("{VARIABLE_FACT_KEY_PREFIX}{}", seek.variable))
+    }
+
+    /// Workflow #500 SEEK (`contracts/selection-graph.md`, "A scan that seeks its page"): the
+    /// static checks of a select step's scan that seeks its page, beside those of S0 §2.1
+    /// ([`Self::admission_refusal`], which also holds one group of `members` per page check), on
+    /// the step's `layout`, the package's declared `variables` and whether the step may end empty
+    /// (`ends_empty`: it declares `on_empty`, or it opens a round of a linear loop); the first that
+    /// fails, as its detail, or `None`, also for a scan that does not seek. In this order: the step
+    /// does not end empty (a scan that reads one page never covers its list); every member is an
+    /// entry of the identity feature's dictionary; the variable is one the package declares, of
+    /// the type `ordered` with `min_count` and `max_count` 1 (one key a run reads); every option
+    /// of it lies on exactly one page (the contract crate's `option_off_one_page`).
+    pub(in crate::contained_task) fn seek_refusal(
+        &self,
+        layout: &CandidateLayout,
+        variables: &[PackageVariable],
+        ends_empty: bool,
+    ) -> Option<String> {
+        let seek = self.seek()?;
+        let refused = |detail: String| Some(format!("scan seek {detail}"));
+        if ends_empty {
+            return refused("on_empty=declared".to_owned());
+        }
+        let entries = layout
+            .features
+            .iter()
+            .find(|feature| feature.name == self.identity_feature)
+            .and_then(|feature| feature.identity.as_ref())
+            .map(|identity| {
+                identity
+                    .entries
+                    .iter()
+                    .map(|entry| entry.id.as_str())
+                    .collect::<BTreeSet<_>>()
+            })
+            .unwrap_or_default();
+        if let Some(member) = seek
+            .members
+            .iter()
+            .flatten()
+            .find(|member| !entries.contains(member.as_str()))
+        {
+            return refused(format!("member={member} identity=undeclared"));
+        }
+        let Some(variable) = variables
+            .iter()
+            .find(|variable| variable.name == seek.variable)
+        else {
+            return refused("variable=undeclared".to_owned());
+        };
+        if !matches!(
+            variable.kind,
+            VariableKind::Ordered {
+                min_count: 1,
+                max_count: 1,
+                ..
+            }
+        ) {
+            return refused("variable=not_one_ordered_key".to_owned());
+        }
+        if let Some((option, pages)) = option_off_one_page(variable, &seek.members) {
+            return refused(format!("option={option} pages={pages}"));
+        }
+        None
     }
 
     /// The static checks of S0 §2.1 on the step's `layout`, `policy` and the evaluator's targets,

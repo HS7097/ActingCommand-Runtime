@@ -231,7 +231,9 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   revision, so [3, 35]. Workflow #506 S4 (0.12.108, register §1.572) raises it to 36: a press
 ///   step's `{"maximum": true}`, which every Runtime before it refuses at its declaration gate
 ///   (`UnknownField` at `/operations/<i>/presses/maximum`); a pack without it keeps its revision,
-///   so [3, 36].
+///   so [3, 36]. Workflow #500 SEEK (0.12.110) raises it to 37: a scan's `page_order.seek`, which
+///   every Runtime before it refuses at its kernel's reader of `page_order`; a pack without it
+///   keeps its revision, so [3, 37].
 /// - `runtime-client` [2, 2]: request v4, receipt v2; requests v1 to v3 are refused. Workflow
 ///   #429 R-0 (0.12.30, register §1.213) raises `max` to 3: the workbench's request kinds and
 ///   members; every revision-2 request is still answered as before, so [2, 3]. Workflow #429
@@ -292,7 +294,7 @@ const V0120: &[(&str, [u64; 2])] = &[
     ("install-control", [0, 0]),
     ("install-selection", [1, 1]),
     ("ledger", [3, 11]),
-    ("package", [3, 36]),
+    ("package", [3, 37]),
     ("runtime-client", [12, 17]),
     ("runtime-outcomes", [1, 1]),
 ];

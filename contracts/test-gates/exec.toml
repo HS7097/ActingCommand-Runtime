@@ -4833,6 +4833,39 @@ tests = [
 ]
 incident = ["#482 T"]
 
+# #482 S1 (0.12.110; contracts/lab-recording.md, "Checks on a card"): a Lab recording's select declares checks each card must pass besides its name (template, colour, colour digest measured at from on the step's own frame, or a text the card contains), each a passed feature with a target per slot and a boolean_equals gate that drops a card whose check reads nothing; the mark reports every check of every slot on every frame. A colour check excludes the sold-out card item_a, the package and the kernel tap item_b, and item_a where nothing is sold (1); a text check that reads nothing on a card leaves it unchosen, its gate on_unknown drop_candidate (2); a check region outside its slot is check_region_outside, a from outside the frame check_from_outside_frame, the shape's own rules validation_failed, a demonstration pressing the sold-out card select_check_failed, nothing written (3); --name-contains expands into wanted.fixed by the identity's comparison, refused with its reason otherwise (4, and the command line's flag beside --request-json and refused without one); every kind of check goes from the declaration to the kernel's admission, the template's picture an asset and the digest's cells the measured ones (5); sixteen slots with a text check declare provider_evaluations 32, admitted (6); a select without checks generates its policy document byte for byte as before, its layout, targets and decisions unchanged (7).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab::lib::gate_482_s1::s1_a_sold_out_card_is_excluded_by_its_check",
+    "actingcommand-lab::lib::gate_482_s1::s1_a_card_whose_check_reads_nothing_is_dropped",
+    "actingcommand-lab::lib::gate_482_s1::s1_each_check_rule_is_refused_with_its_word",
+    "actingcommand-lab::lib::gate_482_s1::s1_name_contains_expands_into_the_wanted_names",
+    "actingcommand-lab::lib::gate_482_s1::s1_every_kind_of_check_goes_from_the_declaration_to_the_kernels_admission",
+    "actingcommand-lab::lib::gate_482_s1::s1_sixteen_slots_with_a_text_check_declare_their_evaluations",
+    "actingcommand-lab::lib::gate_482_s1::s1_a_select_without_checks_is_generated_as_before",
+    "actingcommand-actinglab::bin:actinglab::commands::session_record::lab2_tests::s1_name_contains_expands_the_requests_wanted_names",
+]
+incident = ["#482 S1"]
+
+# Workflow #500 SEEK (0.12.110; package 37; contracts/selection-graph.md, "A scan that seeks its page"), the kernel's half: a select step's scan paged by page-order evidence that writes seek {variable, members}. Over a stand-in of three pages of two stages: a first screen on the sought page taps nothing (start_check), and the same scan without seek rewinds and reads every page as before; taps go straight toward the sought page either way (rect forward, back_rect back; page 0 and the last page), each a rewind viewport; an absorbed tap is tapped again and a second in a row is selection_scan_start_unconfirmed; a tap over two pages, and a first screen with no page check or two, is selection_scan_alignment_rejected at select_scan_start; a tap past max_reposition_viewports is selection_scan_bounds_exceeded; the wanted stage missing from its page is selection_not_selected and an unread card there selection_result_blocked. Over synthetic neutral packages: admission takes such a scan and refuses each rule with its detail; a linear run with the rule's value taps from page 0 to page 2 and presses the stage, recording early_stopped, rewind_check and two rewind viewports; the default, a replay's --variable and the rule give the sought page offline, and a run with no value is contained_task_variable_value_missing. The Lab's revision table counts page_order.seek as 37.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-execution-kernel::lib::contained_task::gate_500_seek::seek_a_first_screen_on_the_sought_page_taps_nothing",
+    "actingcommand-execution-kernel::lib::contained_task::gate_500_seek::seek_taps_straight_toward_the_sought_page_either_way",
+    "actingcommand-execution-kernel::lib::contained_task::gate_500_seek::seek_an_absorbed_tap_is_tapped_again_and_a_second_in_a_row_fails",
+    "actingcommand-execution-kernel::lib::contained_task::gate_500_seek::seek_a_tap_over_two_pages_fails_unexpected_displacement",
+    "actingcommand-execution-kernel::lib::contained_task::gate_500_seek::seek_a_first_screen_without_a_page_check_or_with_two_fails",
+    "actingcommand-execution-kernel::lib::contained_task::gate_500_seek::seek_taps_count_against_max_reposition_viewports",
+    "actingcommand-execution-kernel::lib::contained_task::gate_500_seek::seek_the_wanted_stage_missing_from_its_page_is_not_selected",
+    "actingcommand-execution-kernel::lib::contained_task::gate_500_seek::seek_admission_takes_a_scan_that_seeks_its_page_and_refuses_each_rule",
+    "actingcommand-execution-kernel::lib::contained_task::gate_500_seek::seek_a_linear_run_taps_from_its_first_screen_to_the_sought_page_and_presses_its_stage",
+    "actingcommand-execution-kernel::lib::contained_task::gate_500_seek::seek_the_value_comes_from_the_default_the_replays_variable_or_the_rule",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_500_seek::seek_a_scan_that_seeks_its_page_needs_revision_37_and_nothing_else_does",
+]
+incident = ["#500 SEEK"]
+
 # Workflow #392 DA-NEAREST (0.12.111; brief rd-1123/brief-392-da-nearest.md, the coordinator's ruling; contracts/display-adapter.md section 10, "Points"): on 1334x750 against 1280x720 (667/640 across, 25/24 down) the input side sends, and a point that rounds outside the device box of its own box goes to the box's nearest pixel, along each axis, at most one device pixel (by hand): every point of (1, 1, 2, 2), inward (2, 2, 1, 1), is sent at (2, 2) (the corner (1, 1) moved one along each axis), every point of (11, 11, 2, 2), inward (12, 12, 1, 1), at (12, 12) (its points 12 at 13 moved back one), the base's far corner (1279, 719) at (1333, 749) and (1270, 710) at (1324, 740) unmoved, the same through send_input; (3, 1) and (0, 1), outside (1, 1, 2, 2), are out of bounds and not moved; (1, 1, 1, 1) is collapsed at display_input_map with the sizes; a path drag in (1, 1, 12, 12) through (1, 1), (12, 12), (6, 3) is sent in (2, 2, 11, 11) through (2, 2), (12, 12), (6, 3); a vertical-brake drag from (1, 1) to the corner (12, 114) drawn in (11, 113, 2, 2) leaves as a drag with a pause and a brake (2, 2) → (12, 118) → (12, 14), the brake 104; a drag with a pause and a brake from (1, 1) to (1209, 360) drawn in (1209, 359, 2, 3) braked to (1279, 360) is sent (2, 2) → (1261, 375) → (1333, 375), its brake's end, one past the frame at 1334, moved to the last column, and braked to (1280, 360), outside the base, is out of bounds (1). The Lab: a stored 1334x750 scene is read on 1280x720 (scene_in_base, frame_coordinates reduced from 1334x750), and presses planned on it in the base leave through lab_display_map and send_input inside their device boxes: (1, 1) in (1, 1, 2, 2) at (2, 2), (12, 12) in (11, 11, 2, 2) at (12, 12), (640, 360) in (600, 340, 80, 40) at (667, 375) and (1279, 719) in (1270, 710, 10, 10) at (1333, 749) (2)
 [[gate]]
 coverage = "Y"
