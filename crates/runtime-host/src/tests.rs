@@ -985,6 +985,9 @@ mod gate_511_hostdesk1;
 // an automatic start until it is gone and refuses a person's; a read that cannot tell and a setting
 // not met hold and refuse nothing.
 mod gate_511_hostdesk2;
+// Workflow #511 HOSTDESK-3 (0.12.114): a start decision that nothing holds or refuses places the
+// emulator host program first and goes on whatever the placement did; attempts are spaced by time.
+mod gate_511_hostdesk3;
 mod home_entry;
 mod input;
 mod input_failure;

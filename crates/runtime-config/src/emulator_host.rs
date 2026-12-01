@@ -6,9 +6,8 @@
 //! decisions read where it runs.
 //!
 //! - `next_start` (`foreground` or `background`, default `foreground`, the vendor's own way): the
-//!   desktop the host program's next start belongs on. Settable; nothing moves a running host
-//!   program by it, and nothing in this release starts the host program by it: the status shows
-//!   it and why the host program's place differs from it.
+//!   desktop the host program's next start belongs on. Settable; the status shows it and why the
+//!   host program's place differs from it, and HOSTDESK-3's placement (below) acts on it.
 //! - `background_desktop` (a desktop name, default from the defaults file): the desktop
 //!   `background` names. Only the configuration file changes it, at the next start
 //!   (`config_key_not_settable`): a name is 1 to 64 ASCII letters, digits, `-`, `_` or `.`, and
@@ -17,6 +16,16 @@
 //!   service running twice (the emulators' windows all on one desktop or none) counts once a second
 //!   read this long after it still finds it, since a service hand-over shows two for a moment.
 //!   Settable, read at every such read.
+//! - Workflow #511 HOSTDESK-3 (the same release, the same `actingd-config` revision 38, not yet
+//!   released): since this slice a start decision places the host program on `next_start`'s
+//!   desktop (`contracts/emulator-control.md`, "Where the emulator host runs"), so `next_start`
+//!   takes effect at the next start decision that may place it.
+//!   `placement_spacing_ms` (milliseconds `60000..=86400000`, default `600000`): how long after
+//!   one placement attempt the next may be made, by time and never by count; settable, read at
+//!   every placement. `placement_wait_ms` (milliseconds `1000..=20000`, default `15000`): the
+//!   bound of one placement, the replaced host program's exit and the new one showing on the
+//!   desktop included; its top keeps a placement inside the margin an automatic start's key is
+//!   renewed by; settable, read at every placement.
 //!
 //! No per-instance form: one host program serves every emulator of the host.
 
@@ -38,6 +47,11 @@ pub const BACKGROUND_DESKTOP: &str = "emulator_host.background_desktop";
 /// How long after a read that finds only a service running twice a second read confirms it, in
 /// milliseconds.
 pub const DUPLICATE_CONFIRM_MS: &str = "emulator_host.duplicate_confirm_ms";
+/// Workflow #511 HOSTDESK-3: how long after one placement attempt the next may be made, in
+/// milliseconds.
+pub const PLACEMENT_SPACING_MS: &str = "emulator_host.placement_spacing_ms";
+/// Workflow #511 HOSTDESK-3: the bound of one placement of the host program, in milliseconds.
+pub const PLACEMENT_WAIT_MS: &str = "emulator_host.placement_wait_ms";
 
 /// The words of `next_start`. Schema.
 const NEXT_START_TOKENS: &[&str] = &["foreground", "background"];
@@ -51,6 +65,17 @@ const DUPLICATE_CONFIRM_MAX_MS: i64 = 60_000;
 const DUPLICATE_CONFIRM_RANGE: KeyRange = KeyRange::Integer {
     min: DUPLICATE_CONFIRM_MIN_MS,
     max: DUPLICATE_CONFIRM_MAX_MS,
+};
+/// The bounds of `placement_spacing_ms`: one minute to one day. Schema, not a threshold.
+const PLACEMENT_SPACING_RANGE: KeyRange = KeyRange::Integer {
+    min: 60_000,
+    max: 86_400_000,
+};
+/// The bounds of `placement_wait_ms`: one to twenty seconds, the top inside the margin an
+/// automatic start's key is renewed by. Schema, not a threshold.
+const PLACEMENT_WAIT_RANGE: KeyRange = KeyRange::Integer {
+    min: 1_000,
+    max: 20_000,
 };
 /// The window station's default desktop, which `background_desktop` may never name.
 const DEFAULT_DESKTOP: &str = "Default";
@@ -69,6 +94,12 @@ pub struct EmulatorHostFile {
     background_desktop: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     duplicate_confirm_ms: Option<Value>,
+    /// Workflow #511 HOSTDESK-3, in revision 38 before its first release.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    placement_spacing_ms: Option<Value>,
+    /// Workflow #511 HOSTDESK-3, in revision 38 before its first release.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    placement_wait_ms: Option<Value>,
 }
 
 /// One row per key of the section.
@@ -107,6 +138,28 @@ pub(crate) static ROWS: &[KeyRow] = &[
         reader: "HOSTDESK-2",
         since: "0.12.114",
     },
+    KeyRow {
+        name: KeyName::Exact(PLACEMENT_SPACING_MS),
+        file_path: FilePath::Key,
+        value_type: ValueType::DurationMs,
+        range: PLACEMENT_SPACING_RANGE,
+        default: DefaultSource::File,
+        // Read at every placement of the host program.
+        settable: Settable::Yes,
+        reader: "HOSTDESK-3",
+        since: "0.12.114",
+    },
+    KeyRow {
+        name: KeyName::Exact(PLACEMENT_WAIT_MS),
+        file_path: FilePath::Key,
+        value_type: ValueType::DurationMs,
+        range: PLACEMENT_WAIT_RANGE,
+        default: DefaultSource::File,
+        // Read at every placement of the host program.
+        settable: Settable::Yes,
+        reader: "HOSTDESK-3",
+        since: "0.12.114",
+    },
 ];
 
 /// The `emulator_host` section in effect.
@@ -118,6 +171,32 @@ pub struct EmulatorHostConfig {
     pub background_desktop: String,
     /// `emulator_host.duplicate_confirm_ms` (`1000..=60000`).
     pub duplicate_confirm_ms: u64,
+    /// Workflow #511 HOSTDESK-3: `emulator_host.placement_spacing_ms` (`60000..=86400000`).
+    pub placement_spacing_ms: u64,
+    /// Workflow #511 HOSTDESK-3: `emulator_host.placement_wait_ms` (`1000..=20000`).
+    pub placement_wait_ms: u64,
+}
+
+/// Workflow #511 HOSTDESK-3: the milliseconds of the key `key` from `value`, of its type and
+/// within `range`; `config_value_invalid` with the range otherwise.
+fn milliseconds(
+    value: &dyn Fn(&str) -> Option<FactScalar>,
+    key: &str,
+    range: KeyRange,
+) -> Result<u64, ConfigFailure> {
+    let invalid = |problem| ConfigFailure::invalid_value(key, problem).with_range(range);
+    let number = match value(key) {
+        Some(FactScalar::DurationMs(ms)) => i128::from(ms),
+        Some(FactScalar::Integer(number)) => i128::from(number),
+        _ => return Err(invalid(ConfigValueProblem::WrongType)),
+    };
+    let KeyRange::Integer { min, max } = range else {
+        return Err(invalid(ConfigValueProblem::OutOfRange));
+    };
+    if !(i128::from(min)..=i128::from(max)).contains(&number) {
+        return Err(invalid(ConfigValueProblem::OutOfRange));
+    }
+    u64::try_from(number).map_err(|_| invalid(ConfigValueProblem::OutOfRange))
 }
 
 /// Whether `name` may be `background_desktop`: 1 to [`BACKGROUND_DESKTOP_MAX_BYTES`] ASCII
@@ -182,6 +261,12 @@ impl EmulatorHostConfig {
             background_desktop,
             duplicate_confirm_ms: u64::try_from(duplicate_confirm_ms)
                 .map_err(|_| invalid_confirm(ConfigValueProblem::OutOfRange))?,
+            placement_spacing_ms: milliseconds(
+                value,
+                PLACEMENT_SPACING_MS,
+                PLACEMENT_SPACING_RANGE,
+            )?,
+            placement_wait_ms: milliseconds(value, PLACEMENT_WAIT_MS, PLACEMENT_WAIT_RANGE)?,
         })
     }
 }

@@ -154,6 +154,9 @@
 //! the ladder's rung, once) asks where the emulator host program runs (`host_placement_holds`,
 //! `emulator_host.rs`): a danger state holds it until it is gone, a read that cannot tell or a
 //! setting not met never does. The memory is kept with the gate's (`AutostartTurn::host`).
+//! HOSTDESK-3 (the same release): a start the gate lets go on (the claim's, not a recognition's;
+//! the rung's pass) places the host program on the setting's desktop first
+//! (`place_emulator_host`), which never holds it.
 
 use super::emulator_host::PlacementReads;
 use super::emulator_watch::{SkippedStart, WatchKind, WatchSkipReason, start_skip_outcome};
@@ -1799,7 +1802,9 @@ impl HostShared {
     /// records or orders. Held, the claim keeps the turn and its key and the caller ticks on.
     /// Workflow #511 HOSTDESK-2: first, where the emulator host program runs
     /// (`host_placement_holds`, with the claim's `placement` reads): a danger state holds the claim
-    /// as the gate does, before the gate is asked.
+    /// as the gate does, before the gate is asked. HOSTDESK-3: once both let the claim go on, the
+    /// host program is placed on the setting's desktop (`place_emulator_host`), which holds
+    /// nothing; a recognition starts nothing and places nothing.
     fn start_gate_open(
         &self,
         pending: &PendingAutostart,
@@ -1812,10 +1817,14 @@ impl HostShared {
         {
             return Ok(false);
         }
-        Ok(self
+        let open = self
             .start_gate(GateAsker::claim(pending), GateTurn::Holder, reads)?
             .0
-            == GateVerdict::Open)
+            == GateVerdict::Open;
+        if open && !pending.recognize {
+            self.place_emulator_host(pending.instance_id, &pending.instance_alias, true)?;
+        }
+        Ok(open)
     }
 
     /// #503 MEM (register §1.556) and #503 MEM-3 (register §1.573, ruling 1): the start gate, the
@@ -1915,7 +1924,12 @@ impl HostShared {
         let (verdict, mark) =
             self.start_gate(asker, GateTurn::Rung, &mut CommitReads::default())?;
         let held = match verdict {
-            GateVerdict::Open => return Ok(RungGate::Pass(mark)),
+            GateVerdict::Open => {
+                // Workflow #511 HOSTDESK-3: the pass places the host program on the setting's
+                // desktop, which holds nothing (an emulator still running leaves it untouched).
+                self.place_emulator_host(instance_id, alias, true)?;
+                return Ok(RungGate::Pass(mark));
+            }
             GateVerdict::Short {
                 sample,
                 reserve_bytes,

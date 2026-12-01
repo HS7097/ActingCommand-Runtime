@@ -2117,6 +2117,22 @@ pub trait ExecutionBackendProvider: Send + Sync + 'static {
         None
     }
 
+    /// Workflow #511 HOSTDESK-3 (since 0.12.114): one placement of the emulator host program on
+    /// the desktop `request` names, as the device crate's placement makes it: it reads, and only
+    /// on strong evidence (no emulator, no busy process, no service twice, a read that could tell)
+    /// starts the host program there when it does not run, or replaces it, back to back, when it
+    /// runs on another desktop, ending nothing but that host program and its own helpers; it does
+    /// nothing within the spacing (`request.may_attempt` `false`) or while the host program's
+    /// updater runs. `None`: the provider has no emulator host (as for
+    /// [`Self::read_emulator_host`]) or the platform has no window stations. Providers without an
+    /// emulator host keep this `None`: they place nothing.
+    fn place_emulator_host(
+        &self,
+        _request: &actingcommand_device::HostPlacementRequest,
+    ) -> Option<actingcommand_device::HostPlacementReport> {
+        None
+    }
+
     /// Workflow #398 RD-2 (model-398 v1.1 §4.1): opens the device-link watch of the provider's
     /// bound handsets, one `adb track-devices` process. `None` when the provider registers no
     /// bound handset: then no watch process runs (§12 RD-2-T9). Providers without handsets keep

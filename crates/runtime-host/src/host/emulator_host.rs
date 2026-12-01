@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Workflow #511 HOSTDESK-2 (0.12.114; `contracts/emulator-control.md`, "Where the emulator host
-//! runs"): what a start decision does with where the emulator host program runs. Read only and
-//! judge only: nothing here creates or opens a desktop, starts, stops, ends or replaces a process,
-//! or runs on a thread or timer of its own.
+//! runs"): what a start decision does with where the emulator host program runs. The read and its
+//! judgement only read: they create or open no desktop and start, stop, end or replace no process
+//! (HOSTDESK-3's placement, below, does, through the provider), and nothing here runs on a thread
+//! or timer of its own.
 //!
 //! - **When it reads.** Only at a decision to start an emulator and for a `Status` answer (the
 //!   latter in `read_events.rs`, which records nothing). Every decision reads through the provider
@@ -31,12 +32,32 @@
 //! - **A person's, an agent's or the Lab's start or restart** (`control_emulator_instance`) is
 //!   refused before its claim and before anything is driven: `emulator_control_host_split` or
 //!   `_misplaced` with the emulators of each side, the failure pair of an emulator control.
+//!
+//! Workflow #511 HOSTDESK-3 (the same release): **the placement** (`place_emulator_host`). Right
+//! after the danger-state check let a start decision pass, and before the vendor's command line is
+//! run, the Runtime asks the provider to place the host program on the desktop
+//! `emulator_host.next_start` names: a person's, an agent's or the Lab's start or restart before
+//! its claim (`control_emulator_instance`), an automatic start once its start gate opened
+//! (`start_gate_open`), the ladder's rung once its gate passed (`rung_start_gate`). The provider
+//! acts only on strong evidence (the device crate's `place_host_program`): it starts the host
+//! program there when it does not run, or replaces it, back to back, when it runs on another
+//! desktop while no emulator runs; otherwise it does nothing. **Nothing of it holds the start**:
+//! whatever it did, the start goes on as before (the vendor's command line brings the host program
+//! up where it does). What it did is one record, `emulator_host_started`, `_replaced`,
+//! `_placement_failed`, `_breakaway_refused`, `_updater_running` or `_placement_spaced`, under the
+//! instance (an automatic start's also its report line); nothing done is no record, and a read
+//! that could not tell is told as the start decision's own read is (`emulator_host_unreadable`,
+//! once per change). Two attempts are at least `emulator_host.placement_spacing_ms` apart on the
+//! Runtime clock, host-wide, and never counted; placements run one at a time
+//! (`HostShared::emulator_host_placement`). No thread and no timer: only a start decision places.
 
 use super::*;
 use crate::codes::{HostCode, HostLocation};
 use actingcommand_contract::outcome::{Outcome, Record};
 use actingcommand_contract::{EmulatorHostPlace, EmulatorHostPlacement, EmulatorHostUnreadable};
-use actingcommand_device::{PlacementHazard, placement_hazard};
+use actingcommand_device::{
+    HostPlacementReport, HostPlacementRequest, PlacementHazard, placement_hazard, target_desktop,
+};
 
 /// How often an automatic start the danger state holds reads where the host program runs again,
 /// on the Runtime clock, as the start gate reads the commit.
@@ -161,6 +182,119 @@ pub(super) struct PlacementReads {
     latest: Option<StartHazard>,
 }
 
+/// Workflow #511 HOSTDESK-3: the memory of the placements, host-wide: when the latest attempt
+/// began on the Runtime's monotonic clock. Its lock is held through a placement, so placements run
+/// one at a time and the next one reads what the last did.
+#[derive(Default)]
+pub(super) struct PlacementAttempts {
+    latest_ms: Option<u64>,
+}
+
+/// Workflow #511 HOSTDESK-3: whether a placement's report is an attempt (it opened, ended or
+/// started something, or failed trying), which the spacing counts from.
+fn placement_attempted(report: &HostPlacementReport) -> bool {
+    match report {
+        HostPlacementReport::Untouched
+        | HostPlacementReport::Unread { .. }
+        | HostPlacementReport::Spaced
+        | HostPlacementReport::UpdaterRunning { .. } => false,
+        HostPlacementReport::Started { .. }
+        | HostPlacementReport::Replaced { .. }
+        | HostPlacementReport::BreakawayRefused { .. }
+        | HostPlacementReport::Failed { .. } => true,
+    }
+}
+
+/// Workflow #511 HOSTDESK-3: the record of a placement's `report` for the start of `alias`, the
+/// target desktop `desktop`, `retry_after_ms` left of the spacing: its severity and outcome;
+/// `None` for a report that is no record (nothing done, or a read that could not tell).
+fn placement_outcome(
+    report: &HostPlacementReport,
+    alias: &str,
+    desktop: &str,
+    retry_after_ms: u64,
+) -> Option<(EventSeverity, Outcome)> {
+    let outcome = |code: HostCode| Outcome::new(code).alias(alias).desktop(desktop);
+    let optional = |outcome: Outcome, pid: Option<u32>, replaced: Option<u32>| {
+        let outcome = match pid {
+            Some(pid) => outcome.pid(pid),
+            None => outcome,
+        };
+        match replaced {
+            Some(replaced) => outcome.replaced_pid(replaced),
+            None => outcome,
+        }
+    };
+    Some(match report {
+        HostPlacementReport::Untouched | HostPlacementReport::Unread { .. } => return None,
+        HostPlacementReport::Spaced => (
+            EventSeverity::Info,
+            outcome(HostCode::EmulatorHostPlacementSpaced).retry_after_ms(retry_after_ms),
+        ),
+        HostPlacementReport::UpdaterRunning { process_id } => (
+            EventSeverity::Info,
+            outcome(HostCode::EmulatorHostUpdaterRunning).pid(*process_id),
+        ),
+        HostPlacementReport::Started {
+            process_id,
+            elapsed,
+        } => (
+            EventSeverity::Info,
+            outcome(HostCode::EmulatorHostStarted)
+                .pid(*process_id)
+                .elapsed_ms(*elapsed),
+        ),
+        HostPlacementReport::Replaced {
+            process_id,
+            replaced,
+            helpers_ended,
+            helpers_left,
+            elapsed,
+        } => (
+            EventSeverity::Info,
+            outcome(HostCode::EmulatorHostReplaced)
+                .pid(*process_id)
+                .replaced_pid(*replaced)
+                .count(*helpers_ended)
+                .remaining_count(*helpers_left)
+                .elapsed_ms(*elapsed),
+        ),
+        HostPlacementReport::BreakawayRefused { replaced, os_error } => {
+            let refused = optional(
+                outcome(HostCode::EmulatorHostBreakawayRefused),
+                None,
+                *replaced,
+            );
+            (
+                EventSeverity::Warning,
+                match os_error {
+                    Some(os_error) => refused.os_error(*os_error),
+                    None => refused,
+                },
+            )
+        }
+        HostPlacementReport::Failed {
+            failure,
+            os_error,
+            process_id,
+            replaced,
+        } => {
+            let failed = optional(
+                outcome(HostCode::EmulatorHostPlacementFailed).placement_failure(*failure),
+                *process_id,
+                *replaced,
+            );
+            (
+                EventSeverity::Warning,
+                match os_error {
+                    Some(os_error) => failed.os_error(*os_error),
+                    None => failed,
+                },
+            )
+        }
+    })
+}
+
 impl HostShared {
     /// One start decision's look at where the emulator host program runs, for the start of
     /// `alias` (`instance_id`): the provider's read; when it finds only a service running twice,
@@ -219,6 +353,20 @@ impl HostShared {
             } => Some((*cause, desktop.clone(), *os_error)),
             EmulatorHostPlace::NotRunning | EmulatorHostPlace::OnDesktop { .. } => None,
         };
+        self.note_unreadable(instance_id, alias, unreadable, automatic)
+    }
+
+    /// What a read could not tell (`unreadable`: its cause, the desktop it concerns and the
+    /// system's error; `None`: it could), told as `emulator_host_unreadable` once per change,
+    /// host-wide: the start decision's own read (`note_placement_read`) and, HOSTDESK-3, the
+    /// placement's.
+    fn note_unreadable(
+        &self,
+        instance_id: InstanceId,
+        alias: &str,
+        unreadable: Option<(EmulatorHostUnreadable, Option<String>, Option<u32>)>,
+        automatic: bool,
+    ) -> RuntimeHostResult<()> {
         let cause = unreadable.as_ref().map(|(cause, _, _)| *cause);
         if !self.autostart_turn(|turn| turn.host.note_unreadable(cause))? {
             return Ok(());
@@ -312,6 +460,70 @@ impl HostShared {
         }
     }
 
+    /// Workflow #511 HOSTDESK-3: the placement of the emulator host program that a start decision
+    /// of `alias` (`instance_id`) makes once nothing holds or refuses its start, before the
+    /// vendor's command line runs (`automatic`: an automatic start's, whose record is also its
+    /// report line).
+    /// It reads the `emulator_host` section, waits for any placement under way, asks the provider
+    /// for one on the setting's desktop, may it attempt now or not (`placement_spacing_ms` since
+    /// the latest attempt), and records what it did (`placement_outcome`). Nothing it did holds the
+    /// start: only a failure of the Runtime itself (a lock, the ledger) is an error.
+    pub(super) fn place_emulator_host(
+        &self,
+        instance_id: InstanceId,
+        alias: &str,
+        automatic: bool,
+    ) -> RuntimeHostResult<()> {
+        let settings = self.emulator_host_settings()?;
+        let desktop = target_desktop(settings.next_start, &settings.background_desktop).to_owned();
+        let mut attempts = lock(
+            &self.emulator_host_placement,
+            HostLocation::EmulatorHostPlacement,
+        )?;
+        let now_ms = self.monotonic_ms()?;
+        let retry_after_ms = attempts.latest_ms.map_or(0, |latest| {
+            latest
+                .saturating_add(settings.placement_spacing_ms)
+                .saturating_sub(now_ms)
+        });
+        let request = HostPlacementRequest {
+            target_desktop: desktop.clone(),
+            wait: Duration::from_millis(settings.placement_wait_ms),
+            may_attempt: retry_after_ms == 0,
+        };
+        let Some(report) = self.execution()?.place_emulator_host(&request) else {
+            return Ok(());
+        };
+        if placement_attempted(&report) {
+            attempts.latest_ms = Some(now_ms);
+        }
+        drop(attempts);
+        if let HostPlacementReport::Unread {
+            cause,
+            desktop,
+            os_error,
+        } = report
+        {
+            return self.note_unreadable(
+                instance_id,
+                alias,
+                Some((cause, desktop, os_error)),
+                automatic,
+            );
+        }
+        let Some((severity, outcome)) = placement_outcome(&report, alias, &desktop, retry_after_ms)
+        else {
+            return Ok(());
+        };
+        self.record_host_event(
+            HostLocation::EmulatorHostPlacement,
+            instance_id,
+            severity,
+            outcome,
+            automatic,
+        )
+    }
+
     /// What a start decision tells a person: a `runtime.failed` record under the instance's links
     /// (fresh system links: it is no record of the start), its severity `severity`; an automatic
     /// start's also its report line, as the start gate's records are.
@@ -322,7 +534,24 @@ impl HostShared {
         outcome: Outcome,
         automatic: bool,
     ) -> RuntimeHostResult<()> {
-        let at = HostLocation::ReadEmulatorHostPlacement;
+        self.record_host_event(
+            HostLocation::ReadEmulatorHostPlacement,
+            instance_id,
+            severity,
+            outcome,
+            automatic,
+        )
+    }
+
+    /// `record_host_placement` at the operation `at` (HOSTDESK-3: the read's or the placement's).
+    fn record_host_event(
+        &self,
+        at: HostLocation,
+        instance_id: InstanceId,
+        severity: EventSeverity,
+        outcome: Outcome,
+        automatic: bool,
+    ) -> RuntimeHostResult<()> {
         let links = self
             .events
             .system_links()?
