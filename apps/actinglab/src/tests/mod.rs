@@ -388,6 +388,10 @@ mod gate_506_s5;
 // pack of either mode, and nothing else so.
 #[path = "gate_500_seek.rs"]
 mod gate_500_seek;
+// Workflow #482 K1-S1: the revision table counts a select step's `others` as `package` 38, in a
+// pack of either mode, and nothing else so.
+#[path = "gate_482_k1s.rs"]
+mod gate_482_k1s;
 use actingcommand_contract::{IdentifierIssuer, InstanceId};
 use actingcommand_device::{CaptureBackend, DeviceError, DeviceResult, InputBackend};
 use actingcommand_runtime_host::{

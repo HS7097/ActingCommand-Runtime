@@ -22,16 +22,16 @@ here.
 
 | Status | Codes |
 |---|---:|
-| active | 4022 |
+| active | 4023 |
 | retired | 91 |
-| all | 4113 |
+| all | 4114 |
 
 ## Active codes by category
 
 | Category | Codes |
 |---|---:|
 | success | 125 |
-| info | 248 |
+| info | 249 |
 | warning | 206 |
 | error | 3428 |
 | fatal | 15 |
@@ -40,12 +40,12 @@ here.
 
 | Active codes | Codes |
 |---|---:|
-| `common_causes` and `handling` both written | 870 |
+| `common_causes` and `handling` both written | 871 |
 | one of the two written, the other `TBD` or empty | 4 |
 | neither written (`TBD` or empty) | 3148 |
 | `settled` | 154 |
-| `pending` | 3868 |
-| all active codes | 4022 |
+| `pending` | 3869 |
+| all active codes | 4023 |
 
 ## By owner
 
@@ -60,7 +60,7 @@ here.
 | [contract](contract.md) | 929 | 905 | 164 | 32 |
 | [device](device.md) | 33 | 33 | 27 | 23 |
 | [display-adapter](display-adapter.md) | 2 | 2 | 0 | 0 |
-| [execution-kernel](execution-kernel.md) | 214 | 211 | 40 | 0 |
+| [execution-kernel](execution-kernel.md) | 215 | 212 | 41 | 0 |
 | [host-metrics](host-metrics.md) | 17 | 17 | 0 | 0 |
 | [lab](lab.md) | 36 | 36 | 34 | 0 |
 | [ledger](ledger.md) | 293 | 292 | 26 | 0 |
@@ -81,4 +81,4 @@ here.
 | [scheduler](scheduler.md) | 14 | 14 | 0 | 0 |
 | [selection-policy](selection-policy.md) | 27 | 27 | 0 | 0 |
 | [vision-ffi](vision-ffi.md) | 4 | 4 | 1 | 0 |
-| all | 4113 | 4022 | 870 | 154 |
+| all | 4114 | 4023 | 871 | 154 |

@@ -3144,6 +3144,30 @@
       "common_causes": "TBD",
       "handling": "TBD"
     },
+    "selection_passed_over": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "execution-kernel",
+      "layer": "kernel",
+      "uncertain": false,
+      "values": {
+        "pack_operation_id": "required",
+        "count": "required",
+        "passed_over_slots": "optional",
+        "passed_over_positions": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.111",
+      "description": "Workflow #482 K1-S1: the result: a select step that declares others pass_over (pack_operation_id) recorded its decision; the operation: judging which of its unknown instances were names out of its dictionary. count is how many cells it passed over (0 included): each an actionable cell whose name the identity mapping read, at or above its confidence floor, further than max_distance plus minimum_margin from every alias of every key, on every viewport that read it. Each is named in passed_over_slots (a single-frame select's slot, slot_index) or passed_over_positions (a scan's position, position_index, and the coverage viewport that first read it, viewport_index), with selection_blocking where the decision did not stand by it: unknown_instances for an empty or insufficient decision (a passed-over cell stays an unknown instance), outranked_possible for a selected decision it might outrank, its upper bound taken over every key but the chosen one. No text read. Written as a recognition error row of the task diagnostic, phase select, without a target, after the step's task.selection_evaluated record, on the frame the run captured last; not written for a run-ending record. No ledger record.",
+      "common_causes": "The step's page showed a card whose name the package's dictionary does not hold, a new name for example, or a name read so wrongly that it lies far from every alias.",
+      "handling": "Nothing is needed when the step selected. When selection_result_blocked followed, the cells marked selection_blocking are the ones that kept the decision from standing: read their name in the step's frames and add it to the layout's identity entries (or as another entry) in the package."
+    },
     "ocr_fields_missing": {
       "category": "error",
       "ladder_class": "declaration_error",

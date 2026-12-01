@@ -652,6 +652,10 @@ listed is present (section Ending empty), and lets the `expect_after` of any ope
   single-frame select may declare it only when its layout is `fixed_slots`: one frame of a
   `repeated_anchor` list cannot show that the list ends, so a list that fits one screen declares
   `scan`, whose start and end checks then both pass on its first viewport.
+- Workflow #482 K1-S1 (since 0.12.111, `package` revision 38): `select` may also declare
+  `"others": "pass_over"` (section Ending empty, "Passing over a name out of the dictionary"). The
+  source gate takes the word `pass_over` alone (`InvalidValue` for another word, `InvalidType` for
+  no string, at `/operations/<i>/select/others`); `null` is absent.
 - A single-frame select may also declare `confirm` (Workflow #411 B4, register §1.166):
   `"candidate_set"`, the default, compares the candidate sets of the two frames (section
   Execution); `"decision"` compares their decisions (section Confirming by the decision). A
@@ -1365,6 +1369,22 @@ key is the step's `outcome_key` only for a known decision whose unknown check do
 in which no candidate is `unknown_dropped`, and its `unknown_outcome_key` otherwise (section Judge
 step, "Which key"); a mapping tells the two apart by its `judge_result` (section Judge step,
 "Mapping the two keys").
+
+#### Passing over a name out of the dictionary
+
+Workflow #482 K1-S1 (since 0.12.111). With `"others": "pass_over"`, an actionable candidate whose
+name the identity mapping reads, at or above its floor, further than `max_distance +
+minimum_margin` from every alias (`CandidateLayout::name_mark`, as a list reading passes over; over
+a scan, on every viewport that read it) is passed over. It stays an unknown instance, so an `empty`
+decision beside it is blocked as before and never ends on the `on_empty` key; only when the step
+selects does its upper bound leave out the chosen key. A single-frame select with `others` applies
+these rules as one with `on_empty` does. After the record, one diagnostic row
+`selection_passed_over` (info) names the cells (`passed_over_slots` or `passed_over_positions`) and
+those the decision did not stand by (`selection_blocking`), never their text. Admission refuses it
+(`contained_task_select_invalid`) beside a loop's opening select (`others loop=declared`), a seek
+(`others seek=declared`), a layout not `reject` (`others layout=not_reject`), no identity feature
+(`others identity=absent`) or one not read as text (`others identity=not_text`), and on a
+single-frame layout not `fixed_slots` (`others layout=not_fixed_slots`).
 
 ### Expected identity
 

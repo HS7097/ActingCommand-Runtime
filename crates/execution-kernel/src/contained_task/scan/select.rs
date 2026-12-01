@@ -20,7 +20,7 @@ use super::{
 };
 use crate::codes::{ExecutionKernelCode, ExecutionKernelLocation};
 use crate::contained_task::{ContainedTaskError, ContainedTaskRunError};
-use actingcommand_contract::outcome::Outcome;
+use actingcommand_contract::outcome::{Outcome, Record};
 use actingcommand_contract::{
     CANDIDATE_PROJECTION_BUDGET_EXCEEDED, CandidateFeature, CandidateFrame, CandidateRect,
     CandidateUnknownReason, SCAN_PROJECTION_MAX_CANDIDATES, ScanAxis, ScanCandidate,
@@ -108,13 +108,112 @@ type Decided = (
 );
 
 /// The decision of a select over a scan, the members of its record besides the projection, and
-/// how the attempt ends.
+/// how the attempt ends. Workflow #482 K1-S1: and, for a scan that passes over, the positions it
+/// passed over (`None` for every other scan).
 pub(in crate::contained_task) struct ScanSelection<E> {
     pub(in crate::contained_task) decision: SelectionDecision,
     pub(in crate::contained_task) coverage: ScanCoverageState,
     pub(in crate::contained_task) unknown_check: TaskSelectionUnknownCheck,
     pub(in crate::contained_task) confirmation: TaskSelectionConfirmation,
     pub(in crate::contained_task) end: ScanSelectEnd<E>,
+    pub(in crate::contained_task) passed_over: Option<Vec<PassedOverCell>>,
+}
+
+/// Workflow #482 K1-S1 (`contracts/selection-graph.md`, "Passing over a name out of the
+/// dictionary"): where a cell a select step passed over stands, as a record names it: a
+/// single-frame select's slot (its candidate's `instance_index`), or a scan's position (its
+/// `position_index`) with the coverage viewport that first read it (`viewport_index`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::contained_task) enum CellPlace {
+    Slot(u32),
+    Position {
+        viewport_index: u32,
+        position_index: u32,
+    },
+}
+
+/// Workflow #482 K1-S1: one cell a select step passed over, and, when the decision did not stand
+/// by it, why ([`cell_blocking`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::contained_task) struct PassedOverCell {
+    pub(in crate::contained_task) place: CellPlace,
+    pub(in crate::contained_task) blocking: Option<SelectionBlocking>,
+}
+
+/// Workflow #482 K1-S1: why the decision did not stand by one unknown instance whose own upper
+/// bound is `bound`, when the decision's check blocks it as `blocking`: an `empty` or
+/// `insufficient` decision is blocked by every unknown instance (`unknown_instances`), a `selected`
+/// one by each whose bound is unbounded or above the chosen score (`outranked_possible`, strictly,
+/// as rule 3 compares); `None` when the decision stands, and for an instance that does not outrank
+/// it.
+pub(in crate::contained_task) fn cell_blocking(
+    decision: &SelectionDecision,
+    blocking: TaskSelectionBlocking,
+    bound: Bound,
+) -> Result<Option<SelectionBlocking>, ContainedTaskError> {
+    Ok(match blocking {
+        TaskSelectionBlocking::None => None,
+        TaskSelectionBlocking::UnknownInstances => Some(SelectionBlocking::UnknownInstances),
+        TaskSelectionBlocking::OutrankedPossible => {
+            let score = chosen_score(decision)?;
+            match bound {
+                Bound::Unbounded => Some(SelectionBlocking::OutrankedPossible),
+                Bound::Max(milli) if milli > score => Some(SelectionBlocking::OutrankedPossible),
+                Bound::Max(_) | Bound::None => None,
+            }
+        }
+    })
+}
+
+/// Workflow #482 K1-S1: the row of the task diagnostic a select step that declares `others:
+/// pass_over` writes once its decision is recorded, `selection_passed_over` (info): the step
+/// (`pack_operation_id`), how many cells it passed over (`count`, 0 included) and each of them, a
+/// slot in `passed_over_slots` (`slot_index`) or a scan's position in `passed_over_positions`
+/// (`viewport_index`, `position_index`), with `selection_blocking` where the decision did not stand
+/// by it. No text read.
+pub(in crate::contained_task) fn passed_over_row(
+    operation_id: &str,
+    cells: &[PassedOverCell],
+) -> Outcome {
+    let blocked = |record: Record, cell: &PassedOverCell| match cell.blocking {
+        Some(blocking) => record.selection_blocking(blocking),
+        None => record,
+    };
+    let slots = cells
+        .iter()
+        .filter_map(|cell| match cell.place {
+            CellPlace::Slot(slot) => Some(blocked(Record::new().slot_index(slot), cell)),
+            CellPlace::Position { .. } => None,
+        })
+        .collect::<Vec<_>>();
+    let positions = cells
+        .iter()
+        .filter_map(|cell| match cell.place {
+            CellPlace::Position {
+                viewport_index,
+                position_index,
+            } => Some(blocked(
+                Record::new()
+                    .viewport_index(viewport_index)
+                    .position_index(position_index),
+                cell,
+            )),
+            CellPlace::Slot(_) => None,
+        })
+        .collect::<Vec<_>>();
+    let outcome = Outcome::new(ExecutionKernelCode::SelectionPassedOver.code())
+        .pack_operation_id(operation_id)
+        .count(u32_of(cells.len()));
+    let outcome = if slots.is_empty() {
+        outcome
+    } else {
+        outcome.passed_over_slots(slots)
+    };
+    if positions.is_empty() {
+        outcome
+    } else {
+        outcome.passed_over_positions(positions)
+    }
 }
 
 /// Why [`bound_inputs`] refused: the `key=value` detail its caller reports under
@@ -133,6 +232,9 @@ impl std::fmt::Display for BoundInputsRefusal {
         formatter.write_str(&self.0)
     }
 }
+
+/// What [`bound_inputs`] gives: every policy field's domain, and the identity domain.
+type BoundInputs = (BTreeMap<String, FieldDomain>, Vec<String>);
 
 /// The upper-bound inputs of a select step (S0 §3.3): every policy field's domain, built from
 /// the layout (`passed` boolean, `measure_milli` and `anchor_milli` 0..=1000, `ocr_integer` its
@@ -400,6 +502,12 @@ impl ScanSession<'_> {
         let scan_end = self.run(source)?;
         let (decision, coverage, unknown_check) = self.decide_attempt(scan_end)?;
         let blocking = unknown_check.blocking;
+        // Workflow #482 K1-S1: what a scan that passes over passed over, judged before `Return`.
+        let passed_over = if self.pass_over {
+            Some(self.passed_over_cells(&decision, blocking)?)
+        } else {
+            None
+        };
         let not_attempted = |end| (TaskSelectionConfirmation::NotAttempted, end);
         let (confirmation, end) = if blocking != TaskSelectionBlocking::None {
             // P6 and P7.
@@ -432,6 +540,7 @@ impl ScanSession<'_> {
             unknown_check,
             confirmation,
             end,
+            passed_over,
         })
     }
 
@@ -462,7 +571,13 @@ impl ScanSession<'_> {
         };
         let unknown = self.unknown_positions();
         let unknown_instances = u32_of(unknown.len());
-        let upper = self.unknown_bound(&unknown)?;
+        // Workflow #482 K1-S1: a passed-over position's bound leaves out the chosen identity.
+        let chosen = if self.pass_over {
+            self.chosen_identity(&decision)?
+        } else {
+            None
+        };
+        let upper = self.unknown_bound(&unknown, chosen.as_deref())?;
         let blocking = decision_blocking(&decision, upper, unknown_instances)?;
         Ok((
             decision,
@@ -571,44 +686,136 @@ impl ScanSession<'_> {
     }
 
     /// The largest upper bound over `unknown` (S0 §3.3): each position at its Known identity, or
-    /// over the whole domain without one; `None` when there is no unknown instance.
-    fn unknown_bound(&self, unknown: &[usize]) -> Result<Option<Bound>, ContainedTaskError> {
+    /// over the whole domain without one; `None` when there is no unknown instance. Workflow #482
+    /// K1-S1: a passed-over position ([`Self::position_passed_over`]) is bounded over the domain less
+    /// `chosen`, the identity the decision chose, when it chose one.
+    fn unknown_bound(
+        &self,
+        unknown: &[usize],
+        chosen: Option<&str>,
+    ) -> Result<Option<Bound>, ContainedTaskError> {
         if unknown.is_empty() {
             return Ok(None);
         }
-        let policy = self.policy()?;
-        let (field_domains, domain) =
-            bound_inputs(self.layout, policy, Some(&self.scan.identity_feature)).map_err(
-                |detail| {
-                    ContainedTaskError::with_detail(
-                        ExecutionKernelCode::ContainedTaskSelectInvalid.code(),
-                        format!("layout={} scan {detail}", self.layout_id),
-                    )
-                },
-            )?;
+        let inputs = self.session_bound_inputs()?;
         let mut upper = Bound::None;
         for &index in unknown {
-            let identities = self.positions[index]
-                .identity
-                .as_ref()
-                .map_or_else(|| domain.clone(), |identity| vec![identity.clone()]);
-            let bound = upper_bound_with_tables(
-                policy,
-                self.tables,
-                self.facts,
-                self.now_unix_ms,
-                &identities,
-                &field_domains,
-            )
-            .map_err(|error| {
-                ContainedTaskError::with_detail(
-                    ExecutionKernelCode::SelectionEvaluationFailed.code(),
-                    error.to_string(),
-                )
-            })?;
-            upper = upper.max(Bound::from(bound));
+            upper = upper.max(self.position_bound(&inputs, index, chosen)?);
         }
         Ok(Some(upper))
+    }
+
+    /// The upper-bound inputs of the session's policy over its scan's identity feature.
+    fn session_bound_inputs(&self) -> Result<BoundInputs, ContainedTaskError> {
+        bound_inputs(
+            self.layout,
+            self.policy()?,
+            Some(&self.scan.identity_feature),
+        )
+        .map_err(|detail| {
+            ContainedTaskError::with_detail(
+                ExecutionKernelCode::ContainedTaskSelectInvalid.code(),
+                format!("layout={} scan {detail}", self.layout_id),
+            )
+        })
+    }
+
+    /// The upper bound of the unknown position `index` with `inputs` (S0 §3.3): at its Known
+    /// identity, or over the whole domain without one. Workflow #482 K1-S1: over the domain less
+    /// `chosen` for a position the scan passed over.
+    fn position_bound(
+        &self,
+        (field_domains, domain): &BoundInputs,
+        index: usize,
+        chosen: Option<&str>,
+    ) -> Result<Bound, ContainedTaskError> {
+        let mut identities = self.positions[index]
+            .identity
+            .as_ref()
+            .map_or_else(|| domain.clone(), |identity| vec![identity.clone()]);
+        if self.position_passed_over(index)
+            && let Some(chosen) = chosen
+        {
+            identities.retain(|identity| identity != chosen);
+        }
+        let bound = upper_bound_with_tables(
+            self.policy()?,
+            self.tables,
+            self.facts,
+            self.now_unix_ms,
+            &identities,
+            field_domains,
+        )
+        .map_err(|error| {
+            ContainedTaskError::with_detail(
+                ExecutionKernelCode::SelectionEvaluationFailed.code(),
+                error.to_string(),
+            )
+        })?;
+        Ok(Bound::from(bound))
+    }
+
+    /// Workflow #482 K1-S1 (`contracts/selection-graph.md`, "Passing over a name out of the
+    /// dictionary"): whether the scan passed over the position `index`: it passes over, and the
+    /// identity mapping marked every read of the position none of the step's keys
+    /// (`CandidateLayout::name_mark`, on each viewport that read it), as a list reading that passes
+    /// over judges a position.
+    fn position_passed_over(&self, index: usize) -> bool {
+        let position = &self.positions[index];
+        self.pass_over && position.none_of_the_keys && !position.read_otherwise
+    }
+
+    /// Workflow #482 K1-S1: the identity of the member a `selected` decision chose; `None` for
+    /// every other decision.
+    fn chosen_identity(
+        &self,
+        decision: &SelectionDecision,
+    ) -> Result<Option<String>, ContainedTaskError> {
+        let (SelectionOutcome::Selected { .. }, [chosen]) =
+            (&decision.outcome, decision.selected.as_slice())
+        else {
+            return Ok(None);
+        };
+        Ok(self
+            .numbered_members()?
+            .into_iter()
+            .enumerate()
+            .find(|(number, _)| self.member_id(*number) == *chosen)
+            .and_then(|(_, index)| self.positions[index].identity.clone()))
+    }
+
+    /// Workflow #482 K1-S1: each unknown position the scan passed over, in first-seen order, at
+    /// the coverage viewport that first read it, with why the decision did not stand by it
+    /// ([`cell_blocking`], `blocking` the decision's check).
+    fn passed_over_cells(
+        &self,
+        decision: &SelectionDecision,
+        blocking: TaskSelectionBlocking,
+    ) -> Result<Vec<PassedOverCell>, ContainedTaskError> {
+        let passed = self
+            .unknown_positions()
+            .into_iter()
+            .filter(|&index| self.position_passed_over(index))
+            .collect::<Vec<_>>();
+        if passed.is_empty() {
+            return Ok(Vec::new());
+        }
+        let inputs = self.session_bound_inputs()?;
+        let chosen = self.chosen_identity(decision)?;
+        passed
+            .into_iter()
+            .map(|index| {
+                let position = &self.positions[index];
+                let bound = self.position_bound(&inputs, index, chosen.as_deref())?;
+                Ok(PassedOverCell {
+                    place: CellPlace::Position {
+                        viewport_index: position.first_read_viewport.unwrap_or_default(),
+                        position_index: position.index,
+                    },
+                    blocking: cell_blocking(decision, blocking, bound)?,
+                })
+            })
+            .collect()
     }
 
     /// `Return` and `Confirm` of the chosen member (S0 §2.2, §3.4): a failure while returning is
