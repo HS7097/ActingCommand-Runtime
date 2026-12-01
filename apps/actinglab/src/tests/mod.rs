@@ -400,6 +400,10 @@ mod gate_482_k1l;
 // `on_empty` as `package` 40, in a `linear_steps` pack, and nothing else so.
 #[path = "gate_482_loop_empty.rs"]
 mod gate_482_loop_empty;
+// Workflow #479 APP-SYS: `resource validate` holds a server's `system_application_ids` to the one
+// check of the member, and the revision table counts a table that writes it as `package` 41.
+#[path = "gate_479_app_sys.rs"]
+mod gate_479_app_sys;
 use actingcommand_contract::{IdentifierIssuer, InstanceId};
 use actingcommand_device::{CaptureBackend, DeviceError, DeviceResult, InputBackend};
 use actingcommand_runtime_host::{
