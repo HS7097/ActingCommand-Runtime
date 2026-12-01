@@ -4958,6 +4958,14 @@ pub struct SchedulingOutcomeMapping {
     /// serializes as before. Joins package revision 6.
     #[serde(default, skip_serializing_if = "is_false")]
     busy: bool,
+    /// Workflow #482 K1-S2 (`contracts/selection-graph.md`, "A second key for a passed-over
+    /// end"): a run that ends on this key ended where a select step passed over names out of its
+    /// dictionary and found none it wants, so whether a wanted one was among them is not known.
+    /// Its key is the step's `on_empty.passed_over_key`; two mappings overlap only when both or
+    /// neither declare it. Never with `busy` or `remedy`. Absent (`false`), the mapping
+    /// serializes as before. Joins package revision 39.
+    #[serde(default, skip_serializing_if = "is_false")]
+    uncertain: bool,
 }
 
 impl SchedulingOutcomeMapping {
@@ -4981,6 +4989,12 @@ impl SchedulingOutcomeMapping {
     /// #411 B37 (A35-S1): whether a run that ends on this key is still busy.
     pub const fn busy(&self) -> bool {
         self.busy
+    }
+
+    /// Workflow #482 K1-S2: whether a run that ends on this key is an uncertain end, a select
+    /// step's end on its `passed_over_key`.
+    pub const fn uncertain(&self) -> bool {
+        self.uncertain
     }
 }
 
@@ -5088,6 +5102,14 @@ impl SchedulingOutcomeDeclaration {
                     "busy",
                 ));
             }
+            // Workflow #482 K1-S2: an uncertain end is neither still busy nor served by a remedy,
+            // which would spend for an end that is not known to want it.
+            if mapping.uncertain && (mapping.busy || mapping.remedy.is_some()) {
+                return Err(SanitizationError::new(
+                    SanitizationCode::InvalidSchedulingOutcomeDeclaration,
+                    "uncertain",
+                ));
+            }
             if mapping.terminal_pages.is_empty() || mapping.terminal_pages.len() > 64 {
                 return Err(SanitizationError::new(
                     SanitizationCode::InvalidSchedulingOutcomeDeclaration,
@@ -5103,7 +5125,9 @@ impl SchedulingOutcomeDeclaration {
                         "terminal_pages",
                     ));
                 }
-                if !conditions.insert((mapping.effect, page.as_str())) {
+                // Workflow #482 K1-S2: an uncertain mapping and an ordinary one map different ends
+                // of one page, so they overlap only with a mapping of their own kind.
+                if !conditions.insert((mapping.effect, mapping.uncertain, page.as_str())) {
                     return Err(SanitizationError::new(
                         SanitizationCode::InvalidSchedulingOutcomeDeclaration,
                         "mapping_overlap",

@@ -1425,3 +1425,407 @@ fn k1s_admission_takes_others_where_its_rules_hold_and_refuses_each_rule() {
         assert_eq!(issue.reason, reason, "{word}");
     }
 }
+
+// Workflow #482 K1-S2 (0.12.112; `package` revision 39; contracts/selection-graph.md, "A second key
+// for a passed-over end"; the coordinator's rulings of 12-01): a step that passes over may give its
+// `on_empty` a second key, `passed_over_key`, mapped by a mapping that declares `uncertain`. An
+// empty decision whose every unknown instance the step passed over ends there, on the list, with
+// no input, its record the one a blocked decision writes; one unknown instance that was not passed
+// over keeps the decision blocked; an empty decision with nothing unknown still ends on the
+// `on_empty` key, and a step that selects is not changed. The packages are K1-S1's above, the
+// second key `card_unsure` mapped, uncertain, to the list.
+
+const UNSURE_KEY: &str = "card_unsure";
+const OUTCOME_INVALID: &str = ExecutionKernelCode::ContainedTaskOutcomeDeclarationInvalid.as_str();
+const LINEAR_INVALID: &str = ExecutionKernelCode::ContainedTaskLinearInvalid.as_str();
+const SECOND_KEY_POINTER: &str = "/operations/0/select/on_empty/passed_over_key";
+
+// The `select` of `pick` over the two fixed slots (`scanned` false) or the scanned list, its
+// `on_empty` key `card_absent` and, where given, its second key, with `others: pass_over` where
+// `passing_over`.
+fn second_key_select(scanned: bool, passing_over: bool, second: Option<&str>) -> Value {
+    let others = passing_over.then(|| json!("pass_over"));
+    let mut declared = if scanned {
+        select("layout/cards", Some(scan()), true, others)
+    } else {
+        select("layout/slots", None, true, others)
+    };
+    if let Some(key) = second {
+        declared["on_empty"]["passed_over_key"] = json!(key);
+    }
+    declared
+}
+
+// An `uncertain` mapping of `key` under no designated effect listing `pages`.
+fn unsure_mapping(key: &str, pages: &[&str]) -> Value {
+    json!({"outcome_key": key, "effect": "no_designated_effect", "terminal_pages": pages,
+           "uncertain": true})
+}
+
+// `task` with `mappings` added to its own.
+fn with_mappings(mut task: Value, mappings: &[Value]) -> Value {
+    task["scheduling_outcome"]["mappings"]
+        .as_array_mut()
+        .expect("the task's mappings")
+        .extend(mappings.iter().cloned());
+    task
+}
+
+// The task of `pick` passing over with the second key `card_unsure`, mapped to the list.
+fn second_key_task(scanned: bool) -> Value {
+    with_mappings(
+        pick_task(second_key_select(scanned, true, Some(UNSURE_KEY))),
+        &[unsure_mapping(UNSURE_KEY, &["list"])],
+    )
+}
+
+// The package of `pick` with the second key, `wanted` the variable's default.
+fn second_key_plan(scanned: bool, wanted: &[&str]) -> PreparedContainedTask {
+    admitted(
+        &format!("scanned {scanned}, wanted {wanted:?}, second key"),
+        &control(wanted, 2, 1),
+        &second_key_task(scanned),
+    )
+}
+
+// The run ended on the list with `key`, tapping nothing, its one record an `empty` decision with
+// `unknown_instances` unknown instances and `blocking`.
+fn assert_ended_on_the_list(
+    case: &str,
+    (result, device): (RunResult, &RunDevice),
+    key: &str,
+    (unknown_instances, blocking): (u32, TaskSelectionBlocking),
+) {
+    let outcome = result.unwrap_or_else(|error| panic!("{case}: the run ends: {error:?}"));
+    assert_eq!(outcome, completed(LIST_PAGE, Some(key)), "{case}");
+    assert!(taps(device).is_empty(), "{case}: nothing tapped");
+    let record = record(case, device);
+    assert_eq!(
+        record.selection_result,
+        TaskSelectionOutcome::Empty,
+        "{case}"
+    );
+    let (unknown, blocked, _) = check(case, &record);
+    assert_eq!((unknown, blocked), (unknown_instances, blocking), "{case}");
+}
+
+// K1-S2 test 1 (fixed slots): every name known and the wanted key absent ends on `card_absent`, the
+// row passing over nothing; slot 0 out of the dictionary beside `bravo` ends on `card_unsure`, with
+// no input, its record the blocked one (`empty`, `unknown_instances`, 1) and the row naming slot 0;
+// slot 0 out of the dictionary beside slot 1 read near `alpha` is blocked as before
+// (`selection_result_blocked`, `unknown_instances`, count 2), the row naming slot 0 alone; a slot
+// read near a key or below its floor beside `bravo` is blocked, nothing passed over; one wanted key
+// beside a name out of the dictionary is selected and tapped as without the second key.
+#[test]
+fn k1s2_fixed_slots_an_empty_end_beside_passed_over_names_only_takes_the_second_key() {
+    let task = second_key_plan(false, &["member_a"]);
+
+    let case = "every name known";
+    let (result, device) = run(
+        &task,
+        &[two_cards((BRAVO, SURE), (CHARLIE, SURE)), page(DETAIL)],
+    );
+    assert_ended_on_the_list(
+        case,
+        (result, &device),
+        ABSENT,
+        (0, TaskSelectionBlocking::None),
+    );
+    assert_eq!(value(row(case, &device), "count"), json!(0), "{case}");
+
+    let case = "a name out of the dictionary";
+    let (result, device) = run(
+        &task,
+        &[two_cards((ZULU, SURE), (BRAVO, SURE)), page(DETAIL)],
+    );
+    assert_ended_on_the_list(
+        case,
+        (result, &device),
+        UNSURE_KEY,
+        (1, TaskSelectionBlocking::UnknownInstances),
+    );
+    let passed = row(case, &device);
+    assert_eq!(value(passed, "count"), json!(1), "{case}");
+    assert_eq!(
+        value(passed, "passed_over_slots"),
+        json!([{"slot_index": 0, "selection_blocking": "unknown_instances"}]),
+        "{case}"
+    );
+
+    let case = "a name out of the dictionary and one not read";
+    let (result, device) = run(
+        &task,
+        &[two_cards((ZULU, SURE), (NEAR_ALPHA, SURE)), page(DETAIL)],
+    );
+    assert_blocked(case, (result, &device), "empty", "unknown_instances", 2);
+    let passed = row(case, &device);
+    assert_eq!(value(passed, "count"), json!(1), "{case}");
+    assert_eq!(
+        value(passed, "passed_over_slots"),
+        json!([{"slot_index": 0, "selection_blocking": "unknown_instances"}]),
+        "{case}"
+    );
+
+    for (case, first) in [
+        ("near", (NEAR_ALPHA, SURE)),
+        ("below the floor", (ZULU, UNSURE)),
+    ] {
+        let (result, device) = run(&task, &[two_cards(first, (BRAVO, SURE)), page(DETAIL)]);
+        assert_blocked(case, (result, &device), "empty", "unknown_instances", 1);
+        assert_eq!(value(row(case, &device), "count"), json!(0), "{case}");
+    }
+
+    let case = "one wanted key beside a name out of the dictionary";
+    let (result, device) = run(
+        &second_key_plan(false, &["member_b"]),
+        &[two_cards((ZULU, SURE), (BRAVO, SURE)), page(DETAIL)],
+    );
+    let outcome = result.unwrap_or_else(|error| panic!("{case}: the run ends: {error:?}"));
+    assert_eq!(outcome, completed(DETAIL_PAGE, None), "{case}");
+    let tapped = taps(&device);
+    assert!(
+        matches!(tapped.as_slice(), [point] if inside(*point, SECOND_CLICK)),
+        "{case}: {tapped:?}"
+    );
+}
+
+// K1-S2 test 2 (a scanned list): on one screen, every card known ends on `card_absent`, and a card
+// out of the dictionary beside `bravo` ends on `card_unsure` with no input, the row naming
+// viewport 0 and position 0; a card read near a key or below its floor is blocked as before. Over
+// two viewports (offsets 0 and 24), card 2 read `zulu` on the first and `alpzz` on the second was
+// not passed over, so the empty decision is blocked; read `zulu` on both it was, and the run ends
+// on `card_unsure`, the row naming viewport 0 and position 2.
+#[test]
+fn k1s2_a_scanned_list_ends_on_the_second_key_only_when_every_unknown_card_was_passed_over() {
+    let task = second_key_plan(true, &["member_a"]);
+
+    let case = "every card known";
+    let (result, device) = run(
+        &task,
+        &[two_cards((BRAVO, SURE), (CHARLIE, SURE)), page(DETAIL)],
+    );
+    assert_ended_on_the_list(
+        case,
+        (result, &device),
+        ABSENT,
+        (0, TaskSelectionBlocking::None),
+    );
+
+    let case = "a card out of the dictionary";
+    let (result, device) = run(
+        &task,
+        &[two_cards((ZULU, SURE), (BRAVO, SURE)), page(DETAIL)],
+    );
+    assert_ended_on_the_list(
+        case,
+        (result, &device),
+        UNSURE_KEY,
+        (1, TaskSelectionBlocking::UnknownInstances),
+    );
+    assert_eq!(
+        value(row(case, &device), "passed_over_positions"),
+        json!([{"viewport_index": 0, "position_index": 0,
+                "selection_blocking": "unknown_instances"}]),
+        "{case}"
+    );
+
+    for (case, first) in [
+        ("near", (NEAR_ALPHA, SURE)),
+        ("below the floor", (ZULU, UNSURE)),
+    ] {
+        let (result, device) = run(&task, &[two_cards(first, (BRAVO, SURE)), page(DETAIL)]);
+        assert_blocked(case, (result, &device), "empty", "unknown_instances", 1);
+    }
+
+    // The six cards, card 2 reading `third`, over two viewports, card 2 reading `zulu` on the
+    // first and `second` on the second.
+    let cards = |third: usize| {
+        [
+            card(0, BRAVO, SURE),
+            card(1, CHARLIE, SURE),
+            card(2, third, SURE),
+            card(3, BRAVO, SURE),
+            card(4, CHARLIE, SURE),
+            card(5, BRAVO, SURE),
+        ]
+    };
+    let viewports = |second: usize| {
+        [
+            list_at(0, false, &cards(ZULU)),
+            list_at(24, true, &cards(second)),
+            page(DETAIL),
+        ]
+    };
+    let case = "far, then near";
+    let (result, device) = run(&task, &viewports(NEAR_ALPHA));
+    assert_blocked(case, (result, &device), "empty", "unknown_instances", 1);
+    assert_eq!(value(row(case, &device), "count"), json!(0), "{case}");
+
+    let case = "far on both";
+    let (result, device) = run(&task, &viewports(ZULU));
+    assert_ended_on_the_list(
+        case,
+        (result, &device),
+        UNSURE_KEY,
+        (1, TaskSelectionBlocking::UnknownInstances),
+    );
+    assert_eq!(
+        value(row(case, &device), "passed_over_positions"),
+        json!([{"viewport_index": 0, "position_index": 2,
+                "selection_blocking": "unknown_instances"}]),
+        "{case}"
+    );
+}
+
+// The refusal of `task` with the control of K1-S1's step plans.
+fn refusal(case: &str, task: &Value) -> ContainedTaskError {
+    match load(&control(&["member_a"], 2, 1), task) {
+        Ok(_) => panic!("{case}: admitted"),
+        Err(error) => error,
+    }
+}
+
+// The refusal is the declaration gate's, `reason` at `pointer`.
+fn assert_gate_refused(
+    case: &str,
+    error: &ContainedTaskError,
+    pointer: &str,
+    reason: ResourceDeclarationReason,
+) {
+    assert_eq!(
+        error.code().as_str(),
+        SharedCode::ResourceDeclarationInvalid.as_str(),
+        "{case}: {error}"
+    );
+    let issue = error
+        .declaration_issue()
+        .unwrap_or_else(|| panic!("{case}: the declaration issue"));
+    assert_eq!(issue.field_path, pointer, "{case}");
+    assert_eq!(issue.reason, reason, "{case}");
+}
+
+// The field the declaration's own check refuses the task's `scheduling_outcome` at.
+fn refused_member(task: &Value) -> &'static str {
+    let declaration: actingcommand_contract::SchedulingOutcomeDeclaration =
+        serde_json::from_value(task["scheduling_outcome"].clone()).expect("the declaration reads");
+    declaration
+        .validate()
+        .expect_err("the declaration is refused")
+        .field()
+}
+
+// K1-S2 test 3 (admission): the second key is admitted over the fixed slots and over the scanned
+// list, and a step beside `others` without it keeps K1-S1's admission (revision 38's packages stay
+// admitted). Each rule refuses: the second key without `others`, or the same as `outcome_key` (the
+// declaration gate, `InvalidValue` at the key); `uncertain` beside `busy` or `remedy` (the
+// declaration's field `uncertain`), and two uncertain mappings of the list under one condition
+// (`mapping_overlap`), each `InvalidValue` at `/scheduling_outcome`; an uncertain mapping whose key
+// is no step's second key, or that lists a page no such step runs from
+// (`contained_task_outcome_declaration_invalid`, its detail naming the mapping); and a second key
+// no uncertain mapping of the list maps, the state rule (`contained_task_linear_invalid`,
+// `select_on_empty_terminal`).
+#[test]
+fn k1s2_admission_takes_the_second_key_where_its_rules_hold_and_refuses_each_rule() {
+    for scanned in [false, true] {
+        admitted(
+            &format!("the second key, scanned {scanned}"),
+            &control(&["member_a"], 2, 1),
+            &second_key_task(scanned),
+        );
+        admitted(
+            &format!("revision 38's step, scanned {scanned}"),
+            &control(&["member_a"], 2, 1),
+            &pick_task(second_key_select(scanned, true, None)),
+        );
+    }
+
+    let without_others = with_mappings(
+        pick_task(second_key_select(false, false, Some(UNSURE_KEY))),
+        &[unsure_mapping(UNSURE_KEY, &["list"])],
+    );
+    let same_key = pick_task(second_key_select(false, true, Some(ABSENT)));
+    for (case, task) in [
+        ("without others", without_others),
+        ("the same key", same_key),
+    ] {
+        assert_gate_refused(
+            case,
+            &refusal(case, &task),
+            SECOND_KEY_POINTER,
+            ResourceDeclarationReason::InvalidValue,
+        );
+    }
+
+    let beside = |member: Value| {
+        let mut mapping = unsure_mapping(UNSURE_KEY, &["list"]);
+        for (name, held) in member.as_object().into_iter().flatten() {
+            mapping[name] = held.clone();
+        }
+        with_mappings(
+            pick_task(second_key_select(false, true, Some(UNSURE_KEY))),
+            &[mapping],
+        )
+    };
+    let overlapping = with_mappings(
+        second_key_task(false),
+        &[unsure_mapping("card_doubt", &["list"])],
+    );
+    for (case, task, member) in [
+        ("beside busy", beside(json!({"busy": true})), "uncertain"),
+        (
+            "beside remedy",
+            beside(json!({"remedy": {"need": "need_a", "capabilities": ["cap_x"]}})),
+            "uncertain",
+        ),
+        (
+            "two uncertain mappings of the list",
+            overlapping,
+            "mapping_overlap",
+        ),
+    ] {
+        assert_eq!(refused_member(&task), member, "{case}");
+        assert_gate_refused(
+            case,
+            &refusal(case, &task),
+            "/scheduling_outcome",
+            ResourceDeclarationReason::InvalidValue,
+        );
+    }
+
+    let orphan = with_mappings(
+        pick_task(second_key_select(false, true, None)),
+        &[unsure_mapping(UNSURE_KEY, &["list"])],
+    );
+    let stray_page = with_mappings(
+        pick_task(second_key_select(false, true, Some(UNSURE_KEY))),
+        &[unsure_mapping(UNSURE_KEY, &["list", "detail"])],
+    );
+    for (case, task, detail) in [
+        (
+            "no step's second key",
+            orphan,
+            "uncertain_mapping outcome_key=card_unsure passed_over_key=absent",
+        ),
+        (
+            "a page no such step runs from",
+            stray_page,
+            "uncertain_mapping outcome_key=card_unsure page=detail passed_over_step=absent",
+        ),
+    ] {
+        let error = refusal(case, &task);
+        assert_eq!(error.code().as_str(), OUTCOME_INVALID, "{case}: {error}");
+        assert_eq!(error.detail(), Some(detail), "{case}");
+    }
+
+    let case = "a second key no uncertain mapping maps";
+    let error = refusal(
+        case,
+        &pick_task(second_key_select(false, true, Some(UNSURE_KEY))),
+    );
+    assert_eq!(error.code().as_str(), LINEAR_INVALID, "{case}: {error}");
+    assert_eq!(
+        error.detail(),
+        Some("reason=select_on_empty_terminal operation=pick"),
+        "{case}"
+    );
+}

@@ -822,8 +822,9 @@ fn sel2l_a_layout_without_the_member_projects_as_before_and_package_20_is_in_ran
     // the readings of a loop's round, Workflow #506 S5 (register §1.571) to 35, what stands for
     // a reading's number, Workflow #506 S4 (register §1.572) to 36, a press of a dialog's
     // maximum, Workflow #500 SEEK to 37, a scan that seeks its page, Workflow #482 K1-S1 to 38, a
-    // select step that passes over a name out of its dictionary, and Workflow #482 K1-L to 39, a
-    // list reading that writes how many it passed over or must be read whole; 20 stays within it.
+    // select step that passes over a name out of its dictionary, and Workflow #482 K1-L and K1-S2
+    // to 39, a list reading that writes how many it passed over or must be read whole and a second
+    // key for a passed-over end; 20 stays within it.
     assert_eq!(own, [3, SHARED_READ_REVISION + 19]);
     assert!(package_edge_holds(own, needs));
     assert!(!package_edge_holds([3, SHARED_READ_REVISION - 1], needs));

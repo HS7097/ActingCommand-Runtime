@@ -109,7 +109,9 @@ type Decided = (
 
 /// The decision of a select over a scan, the members of its record besides the projection, and
 /// how the attempt ends. Workflow #482 K1-S1: and, for a scan that passes over, the positions it
-/// passed over (`None` for every other scan).
+/// passed over (`None` for every other scan). Workflow #482 K1-S2: and whether its
+/// [`ScanSelectEnd::Empty`] is the uncertain end of a session that ends on its step's
+/// `passed_over_key` ([`ends_passed_over`]), its record a blocked one's.
 pub(in crate::contained_task) struct ScanSelection<E> {
     pub(in crate::contained_task) decision: SelectionDecision,
     pub(in crate::contained_task) coverage: ScanCoverageState,
@@ -117,6 +119,7 @@ pub(in crate::contained_task) struct ScanSelection<E> {
     pub(in crate::contained_task) confirmation: TaskSelectionConfirmation,
     pub(in crate::contained_task) end: ScanSelectEnd<E>,
     pub(in crate::contained_task) passed_over: Option<Vec<PassedOverCell>>,
+    pub(in crate::contained_task) passed_over_end: bool,
 }
 
 /// Workflow #482 K1-S1 (`contracts/selection-graph.md`, "Passing over a name out of the
@@ -163,6 +166,22 @@ pub(in crate::contained_task) fn cell_blocking(
             }
         }
     })
+}
+
+/// Workflow #482 K1-S2 (`contracts/selection-graph.md`, "A second key for a passed-over end"):
+/// whether an attempt whose decision is `decision`, its unknown-instance check `check`, ends on its
+/// step's `passed_over_key` once it passed over `passed_over` cells: the decision is `empty`, its
+/// unknown instances block it (`unknown_instances`), and each of them is a cell the step passed
+/// over. One unknown instance more, a name read near a key or below its floor or (over a scan)
+/// marked out of the dictionary on one viewport only, keeps the decision blocked.
+pub(in crate::contained_task) fn ends_passed_over(
+    decision: &SelectionDecision,
+    check: &TaskSelectionUnknownCheck,
+    passed_over: usize,
+) -> bool {
+    matches!(decision.outcome, SelectionOutcome::Empty)
+        && check.blocking == TaskSelectionBlocking::UnknownInstances
+        && check.unknown_instances == u32_of(passed_over)
 }
 
 /// Workflow #482 K1-S1: the row of the task diagnostic a select step that declares `others:
@@ -508,8 +527,16 @@ impl ScanSession<'_> {
         } else {
             None
         };
+        // Workflow #482 K1-S2: a session whose step declares `passed_over_key` ends its empty
+        // decision there when every unknown position is one it passed over.
+        let passed_over_end = self.passed_over_end
+            && passed_over
+                .as_ref()
+                .is_some_and(|cells| ends_passed_over(&decision, &unknown_check, cells.len()));
         let not_attempted = |end| (TaskSelectionConfirmation::NotAttempted, end);
-        let (confirmation, end) = if blocking != TaskSelectionBlocking::None {
+        let (confirmation, end) = if passed_over_end {
+            not_attempted(ScanSelectEnd::Empty)
+        } else if blocking != TaskSelectionBlocking::None {
             // P6 and P7.
             not_attempted(ScanSelectEnd::Failed(
                 result_blocked(&decision, blocking, unknown_check.unknown_instances).into(),
@@ -541,6 +568,7 @@ impl ScanSession<'_> {
             confirmation,
             end,
             passed_over,
+            passed_over_end,
         })
     }
 
