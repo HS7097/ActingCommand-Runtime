@@ -2943,12 +2943,8 @@ fn sold_out(executed_steps: u32) -> ContainedTaskOutcome {
     }
 }
 
-// An end of the select loop, which `pick` opens, in a run without a dispatch.
-fn pick_end(code: &str, made: u32, limit: u32) -> (String, Value) {
-    let (code, mut values) = end(code, made, limit, "requested");
-    values["pack_operation_id"] = json!("pick");
-    (code, values)
-}
+// The ends of the select loop, which `pick` opens, in a run without a dispatch are told by
+// `pick_end` above (the priced loop's).
 
 // The brief's behaviour 1, the first round: on the first round's list both cards are closed, both
 // read. `pick`'s `empty` decision with nothing unknown taps nothing: `pick` finishes on the list
