@@ -494,6 +494,18 @@ without a miss is unchanged; a stream that could not be read (larger than 8 MiB,
 of a miss that does not decode) is `unresolved_readings_unread` with the read's outcome. It only
 shows: the run's end, its failure count and a trial's record stay as they are.
 
+**What the Lab shows of a pass-over** (Workflow #482 K1-V, 0.12.113). The same read answers what
+the run's steps passed over as `passed_over`: one row per
+`contained_task_resource_reading_passed_over` row (a `read_list` step's list) and per
+`selection_passed_over` row (a select step, [selection-graph.md](selection-graph.md), "Passing
+over a name out of the dictionary") whose `count` is not 0, in the order the run wrote them:
+`step_index` as above, `step_kind` (`list` or `select`), then the note's values (`reading_id` and
+`fact_key`, or `pack_operation_id`; `count`; `passed_over_positions`, and a select step's
+`passed_over_slots`). A note that passed over nothing is not listed, and an answer without one is
+unchanged; a stream that could not be read, or a line of a step's start or of such a note that
+does not decode, is `passed_over_unread` with the read's outcome, as `unresolved_readings_unread`
+is.
+
 **Live pools.** Workflow #390 POOL-1 (forced compromise S-04): a `ledger_fact` pool takes its
 data from readings. A reading, or an adjustment write, of the key the pool observes in the
 run's instance scope is published like any other, with its empty `invalidate_on`, and is the

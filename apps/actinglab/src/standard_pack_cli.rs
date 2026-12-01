@@ -1130,10 +1130,11 @@ impl TrialRun<'_> {
     /// its sequence: the time names the record, so a run is recorded under one name), the record
     /// is written once by the resource tooling's writer and the answer is `{sent, plan,
     /// request_id, run_id?, end: {state, outcome_key?, final_page?, failure_code?,
-    /// failure_values?}, unresolved_readings?, unresolved_readings_unread?, expected?, matched?,
-    /// record, part_left?, warnings?}` (Workflow #482 6a: the readings the run left unresolved, as
-    /// `run show` answers them, read after the terminal's record and before the writer; they change
-    /// neither the end nor the record). A run that ended
+    /// failure_values?}, unresolved_readings?, unresolved_readings_unread?, passed_over?,
+    /// passed_over_unread?, expected?, matched?, record, part_left?, warnings?}` (Workflow #482 6a:
+    /// the readings the run left unresolved, and K1-V what its steps passed over, as `run show`
+    /// answers them, read after the terminal's record and before the writer; they change neither
+    /// the end nor the record). A run that ended
     /// normally succeeds (another end than `--expect` named is `matched` false with the warning
     /// `trial_end_unexpected`); a failed or cancelled run is refused with its own code and values
     /// beside the same members, as `run start` answers a failed run. Without a terminal, or

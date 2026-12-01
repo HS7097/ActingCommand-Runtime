@@ -142,7 +142,8 @@ pub mod core_reads;
 pub mod report;
 
 // Workflow #482 6a: the readings an ended run left unresolved, from its task diagnostic stream, as
-// `run show` and actinglab's `standard-pack trial` answer them.
+// `run show` and actinglab's `standard-pack trial` answer them (K1-V: and what its steps passed
+// over).
 pub mod unresolved_readings;
 
 // Test-only: Workflow #434 LAB-1, the slice's named tests (`lab_ops_table_complete`,
@@ -201,6 +202,10 @@ mod gate_480_pg2e;
 // `standard-pack trial`, and an answer without one unchanged.
 #[cfg(test)]
 mod gate_482_6a;
+// Test-only: Workflow #482 K1-V, what a run's steps passed over in the answers of `run show` and
+// `standard-pack trial`, and an answer whose steps passed over nothing unchanged.
+#[cfg(test)]
+mod gate_482_k1v;
 // Test-only: ROUT-L RL-1c (#411), the standard-pack game root fixtures of `packs::tests`.
 #[cfg(test)]
 #[path = "../../../tests/support/standard_pack_schedule.rs"]
