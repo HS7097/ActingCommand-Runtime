@@ -104,7 +104,9 @@ fn da3b_a_vertical_brake_leaves_a_scaled_device_as_a_drag_with_a_pause_and_a_bra
 }
 
 /// Work order test 2, the refusal: a brake whose end would leave the device frame is refused out of
-/// bounds (the host's `contained_task_input_out_of_bounds`), never clamped. The kernel makes no
+/// bounds (the host's `contained_task_input_out_of_bounds`), never clamped (Workflow #392
+/// DA-NEAREST: its end lies above the scale frame too, outside its bound, so it is not moved
+/// either). The kernel makes no
 /// such drag (its corner lies at least the brake below the top, and the rounding keeps that
 /// order), so the drag here is one the interface refuses: its corner at (900, 99), 99 base pixels
 /// below the top. The corner goes to y = 149 (148.5 up), 198, 248 (247.5 up) and 297 at 3/2, 2,

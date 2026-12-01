@@ -11,7 +11,8 @@ onto whatever frame the device delivers. This document grows slice by slice:
 | DA-2a | the capture side for the identity and a pure scale: the frame gate, the scale frame, evidence out of the adapter, the run's declaration, rebuilds and the geometry records | section 8 |
 | DA-2b | translations and cropped frames (region mapping in recognition), the nearest correction window, the `anchor` member, the refusal of crossing positional boxes | later |
 | DA-4b-D | the declared safe area: declaration files of device models, an instance's model setting, the live change (Alice's ruling 69; it replaces DA-4b, which read a device's cutout) | section 9 |
-| DA-3 | the input side: every click and drag kind, `display_map_stale`, the crop offset and the turn undone for input | section 10, built in 0.12.59 for the identity and the pure scales whose double is a whole number (3/2, 2, 5/2, 3, …); every other pure scale waits for the slice that draws the input points in the device box |
+| DA-3 | the input side: every click and drag kind, `display_map_stale`, the crop offset and the turn undone for input | section 10, built in 0.12.59 for the identity and the pure scales whose double is a whole number (3/2, 2, 5/2, 3, …); every other pure scale from DA-NEAREST |
+| DA-NEAREST | the input side under every pure scale: a point that rounds outside the device box of its own box goes to the box's nearest pixel, at most one device pixel along each axis | section 10, "Points", 0.12.111 |
 | DA-5ab | the Lab's online observation and its presses on a display that maps to its package's base, in the base coordinates | section 11, built in 0.12.67 |
 | DA-5cd | the Lab's offline recognition on a stored scene of another size than its package; the base size of a recording and the refusal of a recording on a display that is not the base size | section 12, 0.12.67 |
 | DA-5 | task schema `0.10` and box references; the conversion of a recording made on a display that is not the base size | later |
@@ -139,7 +140,9 @@ Integer arithmetic only, so the same inputs give the same results bit for bit on
 
 `round_half_up` rounds halves towards positive infinity. Workflow #479 F-3b: on a display of
 section 13 each axis takes its own factor in every row, the width's across and the height's down;
-on every other map the two are `s`.
+on every other map the two are `s`. Workflow #392 DA-NEAREST: an input point whose pixel falls
+outside the inward device box of its own box then goes to that box's nearest pixel (section 10,
+"Points").
 
 ## 6 Cropped frames and turned frames
 
@@ -168,7 +171,8 @@ The crate's registry is `crates/display-adapter/src/codes.rs`, its fragment
   whose double is not a whole number, a vertical-brake drag under a scale, and a Lab declared
   operation's input on a frame of another size than its package; DA-3b takes the vertical-brake
   drag out of it, section 10; DA-5ab takes the Lab declared operation out of it, whose input
-  leaves under the frame's map as a run's does, section 11); DA-4b-D adds
+  leaves under the frame's map as a run's does, section 11; DA-NEAREST sends under every pure
+  scale, so no input is refused with it, section 10); DA-4b-D adds
   `safe_area_declaration_invalid`,
   `safe_area_model_repeated`, `safe_area_model_undeclared` and `safe_area_form_undeclared`, with
   the optional values `path`, `other_path`, `json_pointer` and `config_key` (section 9.4).
@@ -232,7 +236,7 @@ DA-3.
   whose map was the plain identity, and under a pure scale the step sent nothing and the run ended
   `display_map_unresolved` (`input_scale_unsupported`, stage `display_input_map`). DA-3 removes
   that refusal for the pure scales whose double is a whole number: their inputs are mapped
-  (section 10).
+  (section 10). DA-NEAREST removes it for every other pure scale.
 - **The safe area.** No capture backend reads insets; a frame's insets are declared (section 9).
   A declaration that measures on the safe area on a frame without insets (a handset that declares
   no device model) ends the run with `contained_task_geometry_unavailable` (`display_problem`
@@ -388,6 +392,10 @@ narrows the pure scales to those whose double is a whole number, routes the Lab'
 operations through the same refusal, and pairs the task evidence in one coordinate system.
 Workflow #392 DA-3b (0.12.59; the coordinator's ruling of 11-13 on board #392, route E) sends the
 vertical-brake drag under those scales too ("The vertical brake"), with no interface revision.
+Workflow #392 DA-NEAREST (0.12.111; the coordinator's ruling in the slice's work order) sends under
+every pure scale: a point that rounds outside the device box of its own box goes to that box's
+nearest pixel, only inside its own box and at most one device pixel along each axis ("Points"),
+with no interface revision, no new code and no record gaining a member.
 
 - **One exit.** Every input of a run (its own steps and its layers', a select's candidate, a
   linear step, a scan's moves and page flips, a store step's tap) leaves for the device at one
@@ -400,17 +408,17 @@ vertical-brake drag under those scales too ("The vertical brake"), with no inter
   path is the check DA-2a made, whether the run's map is the plain identity, and the same check
   where the step's effect intent is recorded; on a Lab declared operation's path, one comparison
   of the frame's size with the package's base.
-- **The maps it sends under.** The identity and a pure scale whose double is a whole number,
-  `s = num / den` reduced with `den` 1 or 2 (3/2, 2, 5/2, 3, …; `DisplayMap::admit_input`).
-  Under any other map the input is refused before anything is sent, with the token the frame gate
-  gives that map, `display_map_unresolved` at stage `display_input_map` with the frame's and the
-  base's sizes: a translation or a cropped frame `translation_unsupported`, a turned frame
+- **The maps it sends under.** The identity and every pure scale (`DisplayMap::admit_input`), each
+  axis's factor whatever it is: 3/2, 2, 5/2, 3, … and, from DA-NEAREST, 5/4, 4/3, 8/5, 9/4, … and
+  the two factors of section 13 (1334×750: 667/640 across and 25/24 down). Under any other map the
+  input is refused before anything is sent, with the token the frame gate gives that map,
+  `display_map_unresolved` at stage `display_input_map` with the frame's and the base's sizes: a
+  translation or a cropped frame `translation_unsupported`, a turned frame
   `orientation_mismatch`. The capture side refuses such frames first, so no run reaches this
-  refusal before DA-2b. A pure scale whose double is not a whole number (5/4, 4/3, 8/5, 9/4, …),
-  which the capture side admits and recognises, is refused `input_scale_unsupported` at the run's
-  first input, whatever its point, before anything is sent; the run ends with it, so the same
-  device always ends the same run the same way. Such a scale waits for the slice that draws the
-  input points in the device box.
+  refusal before DA-2b. Until DA-NEAREST a pure scale whose double is not a whole number was
+  refused `input_scale_unsupported` at the run's first input, whatever its point, because a point
+  on a box's edge could round outside the box's device box; DA-NEAREST moves such a point into its
+  box instead ("Points"), and no input is refused with that token any more.
 - **The vertical brake.** `InputAction` and the device layer hold a
   `single_touch_drag_with_vertical_brake_v1`'s brake at exactly 100 pixels; on a scaled device the
   package's brake of 100 base pixels is `round_half_up(100 · s)` device pixels. DA-3b: under a
@@ -421,8 +429,9 @@ vertical-brake drag under those scales too ("The vertical brake"), with no inter
   (600, 300) → (40, 300) → (40, 100). For the same points the device layer performs both kinds
   with the same events: the press, a segment of the MAA 2.0 curve over 200 ms, a hold of 150 ms, a
   segment over 200 ms, the release (the vertical kind's slopes are constants no plan reads). A
-  brake end outside the device frame is `contained_task_input_out_of_bounds`, never clamped; the
-  kernel makes no such drag, since its corner lies at least the brake below the top. No interface
+  brake end above the scale frame (a corner less than the brake below the top) is
+  `contained_task_input_out_of_bounds`, never moved; the kernel makes no such drag, since its
+  corner lies at least the brake below the top. No interface
   revision moves and no code is added: `InputAction::validate` and the device layer accept the
   drag sent as they do today. Under a scale of 1 the drag leaves as the kind it is, byte for byte
   as before. A reader sees the bundle's kind in the effect intent and the sent kind in the input
@@ -438,22 +447,54 @@ vertical-brake drag under those scales too ("The vertical brake"), with no inter
   input leaves under the map of the last frame. That detection belongs to the rotation
   verification slice.
 - **Points.** Each point goes into the scale frame by the anchor of its own zone (outside it:
-  `outside_frame`), then to the device frame `round_half_up(v · s)` (section 5). It must lie in the
-  device frame and, when the step drew it in a box, in the device box that box maps to, rounded
-  inward: the step's effect intent names those boxes (its sampling regions: a tap's or a long
-  press's one, a drag's press and end). A box with no whole device pixel is `collapsed`; a point
-  outside the device frame or its device box is `contained_task_input_out_of_bounds`. A point is
-  never clamped, and every refusal sends nothing. Under the scales the input side sends under no
-  legal point meets either refusal, the frame's last column and row included (1279 at 3/2 is
-  1919): for a box `a ≤ v < b` the point `⌊v · s + ½⌋` lies in `⌈a · s⌉ .. ⌊b · s⌋` for every
-  `v` exactly when the fraction of every `a · s` is 0 or at least ½, which holds over a base
-  exactly when `den ≤ 2` (`a · num` takes every residue modulo `den`), and the upper edge holds
-  for every `s ≥ 3/2`. Under any other pure scale a point on a box's edge would be refused
-  depending on which point was drawn, and `contained_task_input_out_of_bounds` is a declaration
-  error that must be the same on every run; hence the up-front refusal above.
+  `outside_frame`), then to the device frame `round_half_up(v · s)` (section 5). Its **bound** is
+  the box the step drew it in, cut to the scale frame, and that box's device box rounded inward:
+  the step's effect intent names those boxes (its sampling regions: a tap's or a long press's one,
+  a drag's press and end), and a path drag's points are bound by its own box. A point drawn in no
+  box and a brake's end ("Kinds") are bound by the scale frame and the device frame. A box with no
+  whole device pixel is `collapsed`. A point whose pixel lies in the device frame and in its device
+  bound is sent there. DA-NEAREST (the coordinator's ruling in the slice's work order: a point may
+  move, only inside its own box and by at most one device pixel): a point inside its bound in the
+  scale frame whose pixel falls outside the device bound goes to the device bound's nearest pixel,
+  along each axis on its own (a corner may move one along each); a point outside its bound in the
+  scale frame is `contained_task_input_out_of_bounds` and is not moved. Every refusal sends
+  nothing. So no point inside its bound is refused for its rounding, whichever point of its box
+  was drawn (a declaration error must be the same on every run).
+  - *At most one device pixel* (on one axis, `s = num / den ≥ 1`, which every map has: a smaller
+    factor is `scale_below_base`). A box `a ≤ v < b` whose device box `⌈a · s⌉ ≤ X < ⌊b · s⌋`
+    holds a pixel sends its point `P = ⌊v · s + ½⌋`, and `⌊a · s + ½⌋ ≤ P ≤ ⌊(b − 1) · s + ½⌋`.
+    Below: `⌊a · s + ½⌋ > a · s − ½ > ⌈a · s⌉ − 3/2`, so `P ≥ ⌈a · s⌉ − 1`. Above: `s ≥ 1` gives
+    `(b − 1) · s + ½ ≤ b · s − ½`, so `P ≤ ⌊b · s⌋`, one past the box's last pixel `⌊b · s⌋ − 1`.
+    Either way the nearest pixel of the box is at most one away. A point drawn in no box never
+    moves: the scale frame has `L = round_half_up(W / s)` pixels on an axis of `W`, so
+    `(L − 1) · s ≤ W − s / 2` and `P ≤ W − 1` (for `s > 1`; `P = v` at 1). A brake's end is the end
+    it starts from as sent, within one pixel of `v · s` (`(0, 1)` above it when moved forward,
+    `(−1, −½]` when moved back, `½` at most when not moved), plus `round_half_up(|d| · s)` with the
+    sign of `d`, within `½` of `|d| · s`: it lies strictly within `3/2` of `(v + d) · s`, and for
+    `v + d` in the scale frame (`0 .. L − 1`) that is at most one pixel outside `0 .. W − 1`. A
+    vertical brake's end never moves for a drag the kernel makes: its corner's device bound starts
+    at `⌈a · s⌉ ≥ ⌈100 · s⌉ ≥ round_half_up(100 · s)`, so the end lies at or below the top.
+  - *Nothing moves where nothing moved before.* Under a factor whose double is whole (`den` 1 or 2:
+    1, 3/2, 2, 5/2, 3, …) no point drawn in a box leaves its device box: the fraction of every
+    `a · s` is 0 or ½, so `⌊a · s + ½⌋ ≥ ⌈a · s⌉`, and `s = 1` or `s ≥ 3/2` makes
+    `⌊(b − 1) · s + ½⌋ < ⌊b · s⌋` (DA-3 fix 1's proof); the frame's last column and row are
+    included (1279 at 3/2 is 1919). A point drawn in no box never moves (above). A brake's end
+    stays in the frame on a base whose sides are even (1280×720 among them): it lies within
+    `[x3 · s − ½, x3 · s + 1]` for its end `x3` in the base, `x3 · s + 1` only when `x3 · s` is
+    whole (`x3` even when `den` is 2), and `W ≥ (L − ½) · s` keeps that inside `0 .. W − 1`. So
+    under those factors every input on such a base is sent exactly as before, byte for byte, and
+    every refusal is as before. The one case that differs: under a declared rule at exactly 3/2 on a base
+    with an odd side `L` and a display side of `(3 · L − 1) / 2`, a drag with a pause and a brake
+    whose brake ends at the base's last pixel could round one past the frame and was refused for
+    some drawn ends; its end now moves into the frame. No base in use has an odd side.
+  - *Not moved into a box.* A box with no whole device pixel stays `collapsed`: at 1334×750 a box
+    one base pixel wide has a whole device pixel inward on only 56 of the 1280 columns and 60 of
+    the 720 rows, so a one-pixel box there is nearly always `collapsed`. A point outside its own
+    box, the scale frame or the device frame is refused as above, never moved.
 - **Kinds.** A tap and a long press map their point; a swipe its press and its end; a drag with a
   pause and a brake its press and end, and its brake's cross `round_half_up(|d| · s)` with its
-  sign; a path drag its own box (inward) and every point, each inside that box. Durations, holds,
+  sign from its end as sent (DA-NEAREST: the brake's end is bound by the frame, "Points"); a path
+  drag its own box (inward) and every point, each inside that box. Durations, holds,
   slopes and the number of points never change. Keys, text and the reset carry no coordinate.
   Every input keeps its kind but a vertical-brake drag under a scale ("The vertical brake").
 - **Records.** The task's effect intent keeps what the package asked for, in base pixels: the
@@ -482,7 +523,8 @@ vertical-brake drag under those scales too ("The vertical brake"), with no inter
   command reads, not only in the page it reports: read in pages or whole, a run pairs the same.
   DA-3b: the same conversion turns a scaled vertical-brake step's effect intent into the drag with
   a pause and a brake sent, so the step pairs; an input that is not that drag still pairs with
-  nothing.
+  nothing. DA-NEAREST: the same conversion moves a point into its device box as the host moved it
+  ("Points"), so such a step pairs with the point sent and with nothing at the point's rounding.
 - **The Lab's declared operations.** Until DA-5ab a Lab declared operation sent an input only on
   a frame of its package's size and refused any other, `display_map_unresolved`
   (`input_scale_unsupported`). DA-5ab replaces that refusal: its input leaves under the frame's
@@ -499,9 +541,10 @@ vertical-brake drag under those scales too ("The vertical brake"), with no inter
   drag generated again in its device box (the host maps the points the kernel generated in the
   base box); a landing history kept per device box (it is kept per base box, which under one map
   names one device box); a step that takes its next frame after `display_map_stale` within the
-  run; a geometry change after the last frame was taken (the rotation verification slice); the
-  pure scales whose double is not a whole number (the slice that draws the points in the device
-  box); a Lab declared operation on a scaled frame, and the Lab's own inputs (DA-5ab, section 11).
+  run; a geometry change after the last frame was taken (the rotation verification slice); drawing
+  the points in the device box itself (DA-NEAREST sends the pure scales whose double is not whole
+  by moving a point that rounds outside its box, "Points"); a Lab declared operation on a scaled
+  frame, and the Lab's own inputs (DA-5ab, section 11).
 
 ## 11 The Lab on a display that maps to the base (DA-5ab)
 
@@ -539,8 +582,8 @@ nothing changes, byte for byte.
   13): what a pure
   scale brings that frame to. It knows the
   two sizes and not the package, so it cannot know the package's base: any base of the frame's
-  ratio no larger than the frame passes, and so does a scale whose presses the input side does not
-  send (5/4, whose observation stands); that the projection is the package's base is the
+  ratio no larger than the frame passes, and so did a scale whose presses the input side did not
+  send before DA-NEAREST (5/4, whose observation stands); that the projection is the package's base is the
   verifier's, with the package. No record gains a member and no interface revision moves; the map
   is not recorded, since the frame's size and the base settle it.
 - **Refusals.** A frame the map cannot take is refused with the code a run gives the same frame,
@@ -554,9 +597,14 @@ nothing changes, byte for byte.
   other it leaves through the run's own exit, `DisplayMap::send_input` (`admit_input`, the frame it
   was decided on, `device_input` to the logical display, each point inside the inward device box of
   its box): at 3/2 the base point (640, 360) is sent as (960, 540) and the base column 1279 as 1919.
-  A ratio the input side does not send under (a pure scale whose double is not a whole number, 5/4)
-  refuses the operation at its `input` stage, `display_map_unresolved` (`input_scale_unsupported`
-  at `display_input_map`), with nothing sent. The records keep the base input (the prepared
+  Until DA-NEAREST a pure scale whose double is not a whole number (5/4) refused the operation at
+  its `input` stage, `display_map_unresolved` (`input_scale_unsupported`); from DA-NEAREST it
+  sends there too (section 10, "Points"): at 5/4 (640, 360) is sent as (800, 450). A coordinate
+  selection's box is the one-pixel rectangle at its point, so on such a display a press there has
+  no whole device pixel unless its point's rounding happens to keep one, and is refused `collapsed`
+  at `display_input_map` with nothing sent: at 5/4 a coordinate of 1 or 2 modulo 4 (1, 2, 5, 6, …)
+  on either axis; at 1334×750 nearly every coordinate. An element's or a declared operation's
+  box keeps a pixel. The records keep the base input (the prepared
   record's `action` and `geometry`, an attempt's `action`); the input intent records what was sent,
   in device pixels, as a run's does. The client's `ensure --capture` sends its route's inputs the
   same way. A recorded click (`do --capture --record`) is planned in the recording's coordinates.
@@ -608,8 +656,9 @@ presses on such a display are section 11's.
   resample, area average): a scene of the base's ratio (Workflow #479 F-3b: exactly or within a
   pixel, section 13), not smaller and in its orientation, is
   reduced once to the base and evaluated there, a 5/4 one too (whether a press could land exactly
-  is no reason to refuse a read; a press at 5/4 stays refused where presses are admitted, section
-  11). Every rectangle and point of the answer is the base's, and the answer names
+  is no reason to refuse a read; a press at 5/4 was refused where presses are admitted until
+  DA-NEAREST, which sends it, section 11). Every rectangle and point of the answer is the base's,
+  and the answer names
   `frame_coordinates` in section 11's base form (`{space: "base", base_pixels, reduced_from,
   orientation, applies_to}`; a frame set: each frame reduced, the current frame's size named): an
   answer that stated no `frame_coordinates` before states them for a reduced scene only, and
@@ -730,12 +779,14 @@ declare a rule for them. This is a fact about displays, not about a game.
   on the base, `frame_coordinates` in section 11's base form (`reduced_from` the device's size),
   where they were refused `display_map_unresolved` and `lab_scene_size_unsupported`
   (`layout_undeclared`). The client's check of an observation's projection frame takes the frame
-  reduced to such a base. The input side sends only under factors whose double is whole (section
-  10, `admit_input`, now asked of both factors): the factors of 1334×750 and 1366×768 are not, so a
-  press on such a display is refused at its input, `display_map_unresolved` (`input_scale_unsupported`
-  at `display_input_map`), with nothing sent, as on a 5/4 display (it was `layout_undeclared` at
-  `display_map_build`); `device_input` converts it by the two factors (a length down, a brake, by
-  `sy`) for the slice that draws the points in the device box.
+  reduced to such a base. Until Workflow #392 DA-NEAREST the input side sent only under factors
+  whose double is whole (section 10, `admit_input`, asked of both factors), so a press on such a
+  display was refused at its input, `display_map_unresolved` (`input_scale_unsupported` at
+  `display_input_map`), with nothing sent, as on a 5/4 display (it was `layout_undeclared` at
+  `display_map_build`). From DA-NEAREST (0.12.111) it is sent: `device_input` converts it by the
+  two factors (a length down, a brake, by `sy`), and a point that rounds outside the device box of
+  its own box goes to the box's nearest pixel (section 10, "Points"): (1, 1) drawn in (1, 1, 2, 2),
+  inward (2, 2, 1, 1), is sent at (2, 2), and the base's far corner (1279, 719) at (1333, 749).
 - **The interface revision** (fix round 1; [component-interfaces.md](component-interfaces.md), the
   `runtime-client` row of revision 13). The client's check of a projection frame
   (`ContainedPageObservation::validate`, `reduced_to`) asks the same function, so it takes a frame

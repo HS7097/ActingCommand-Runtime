@@ -2888,13 +2888,13 @@ tests = [
 ]
 incident = ["#392 DA-3"]
 
-# Workflow #392 DA-3 fix 1 (work order point 3; contracts/display-adapter.md section 10): a 16x12 package on a 20x15 device (s = 5/4, admitted by the capture side) recognises its page and ends display_map_unresolved (input_scale_unsupported at display_input_map, frame 20x15, base 16x12) at its first input, whatever the point; the effect intent keeps the tap (1, 0), no input intent, no input
+# Workflow #392 DA-3 fix 1 (work order point 3; contracts/display-adapter.md section 10), as Workflow #392 DA-NEAREST (0.12.111; brief rd-1123/brief-392-da-nearest.md) leaves it: a 16x12 package on a 20x15 device (s = 5/4), which DA-3 fix 1 ended display_map_unresolved (input_scale_unsupported) at its first input, recognises its home page and taps (1, 0), sent at round_half_up(1 · 5/4) = 1, (1, 0); the run completes on its terminal page, the effect intent keeps the tap (1, 0) and the frame size 20x15, the input intent and the device hold (1, 0), and the first geometry record names the pure scale 5/4
 [[gate]]
 coverage = "Y"
 tests = [
-    "actingcommand-runtime-host::lib::tests::gate_392_da3::da3_fix1_a_scale_whose_double_is_not_whole_refuses_the_first_input_up_front",
+    "actingcommand-runtime-host::lib::tests::gate_392_da3::nearest_a_run_at_a_scale_whose_double_is_not_whole_sends_its_input",
 ]
-incident = ["#392 DA-3"]
+incident = ["#392 DA-3", "#392 DA-NEAREST"]
 
 # Workflow #392 DA-3 fix 1 (work order point 1), adapted by DA-5ab (0.12.67; register §1.436; contracts/display-adapter.md section 11, which replaces DA-3's refusal of a Lab declared operation's input on a frame of another size): a Lab declared operation of a 16x9 package tapping (1, 0) sends the literal tap on a 16x9 device; on a 48x27 device, three times the package, the kernel recognises its page on the reduced frame and the device receives the tap (3, 0); either way the operation is confirmed and its attempt keeps the base tap
 [[gate]]
@@ -4184,24 +4184,24 @@ tests = [
 ]
 incident = ["#392 DA-5ab"]
 
-# Workflow #392 DA-5ab (0.12.67; register §1.436; test "presses", a ratio of 5/4): on a 1600x900 device a Lab operation of a 1280x720 package observes its page and fails at its input with display_map_unresolved (input_scale_unsupported at display_input_map, frame 1600x900, base 1280x720), nothing sent; at the adapter's one exit every input at 5/4 is that refusal
+# Workflow #392 DA-5ab (0.12.67; register §1.436; test "presses", a ratio of 5/4), as Workflow #392 DA-NEAREST (0.12.111; brief rd-1123/brief-392-da-nearest.md) leaves it: on a 1600x900 device, where DA-5ab failed the input display_map_unresolved (input_scale_unsupported), a Lab operation of a 1280x720 package observes page_a on the frame brought to the base and sends the base point (640, 360) as (800, 450) and (1279, 719) as (1599, 899), its records keeping the base inputs; at the adapter's one exit at 5/4 (640, 360) leaves at (800, 450), (0, 0) at (0, 0), the swipe (0, 0) to (1279, 719) as (0, 0) to (1599, 899), and every point of the box (1, 1, 2, 2), inward (2, 2, 1, 1), at (2, 2), moved one into it
 [[gate]]
 coverage = "Y"
 tests = [
-    "actingcommand-runtime-host::lib::tests::gate_392_da5ab::da5ab_a_lab_press_on_a_device_five_quarters_the_base_sends_nothing",
-    "actingcommand-display-adapter::lib::gate_392_da5ab::da5ab_an_input_at_five_quarters_is_refused_before_anything_is_converted",
+    "actingcommand-runtime-host::lib::tests::gate_392_da5ab::nearest_a_lab_press_on_a_device_five_quarters_the_base_leaves_at_its_device_point",
+    "actingcommand-display-adapter::lib::gate_392_da5ab::nearest_an_input_at_five_quarters_leaves_inside_its_device_box",
 ]
-incident = ["#392 DA-5ab"]
+incident = ["#392 DA-5ab", "#392 DA-NEAREST"]
 
-# Workflow #392 DA-5ab fix round 1 (0.12.67; register §1.436; the coordinator's work order of 11-16 after the review of pull request #1780, point 5): on a 1920x1080 device, a 1280x720 package's element, the navigation edge of page_a drawn in the box (101, 50, 21, 11), is pressed at its projection's point (111, 55), the record keeping that geometry and the base input and its projection of the base's size, and the device receives (167, 83), inside the box's inward device box (152, 75) to (183, 91), exclusive (1); a declared operation whose click is that box draws its point in it from a seed (its draw's source region that box, the attempt's tap in it) and is confirmed, and the device receives the point at round_half_up(v · 3/2), inside the same device box (2); on a 1600x900 device the declared operation of the 1280x720 package (op_a, the tap (1, 0)) fails at its input with display_map_unresolved (input_scale_unsupported at display_input_map, frame 1600x900, base 1280x720), end failed, its attempt keeping the base tap and never reaching its input, nothing sent (3)
+# Workflow #392 DA-5ab fix round 1 (0.12.67; register §1.436; the coordinator's work order of 11-16 after the review of pull request #1780, point 5): on a 1920x1080 device, a 1280x720 package's element, the navigation edge of page_a drawn in the box (101, 50, 21, 11), is pressed at its projection's point (111, 55), the record keeping that geometry and the base input and its projection of the base's size, and the device receives (167, 83), inside the box's inward device box (152, 75) to (183, 91), exclusive (1); a declared operation whose click is that box draws its point in it from a seed (its draw's source region that box, the attempt's tap in it) and is confirmed, and the device receives the point at round_half_up(v · 3/2), inside the same device box (2); on a 1600x900 device, where the declared operation failed at its input display_map_unresolved (input_scale_unsupported) until Workflow #392 DA-NEAREST (0.12.111), a declared operation of the 1280x720 package whose click is the box (1, 1, 2, 2) draws its point in it from a seed (its draw's source region that box), is confirmed, and the device receives (2, 2), the box's one inward device pixel, whatever point was drawn: a drawn 1 (1.25) and a drawn 2 (2.5, up to 3) each moved one into it (3)
 [[gate]]
 coverage = "Y"
 tests = [
     "actingcommand-runtime-host::lib::tests::gate_392_da5ab::da5ab_fix1_an_element_at_three_halves_leaves_inside_its_device_box",
     "actingcommand-runtime-host::lib::tests::gate_392_da5ab::da5ab_fix1_a_declared_operations_drawn_box_at_three_halves_leaves_inside_its_device_box",
-    "actingcommand-runtime-host::lib::tests::gate_392_da5ab::da5ab_fix1_a_declared_operation_on_a_device_five_quarters_the_base_sends_nothing",
+    "actingcommand-runtime-host::lib::tests::gate_392_da5ab::nearest_a_declared_operation_on_a_device_five_quarters_the_base_is_sent_into_its_device_box",
 ]
-incident = ["#392 DA-5ab"]
+incident = ["#392 DA-5ab", "#392 DA-NEAREST"]
 
 # Workflow #463 S3-8 (0.12.68; register §1.444; brief rd-1116/brief-463-s38-run-variables.md; contracts/runtime-interface.md, "The variable values of a contained run"; contracts/package-variables.md, "Runs without a dispatch"): a direct run's request gives values for its package's variables (ContainedTaskRequest.variables). The host in composer mode over one game root (gate_463_v2's, the package going from home to result in one tap and declaring the choice pick, item_a or item_b, default item_b), a manual Runtime clock, one fake instance on a physical provider whose display is observed, one policy evaluation first so that the workbench judges the root (pick applies in the game), each run on a connection of its own: pick given item_a completes after its one tap and its snapshots are overlaid with session.dispatch.parameter.pick item_a (1); item_z is Denied run_variable_value_refused with package_id, variable_name pick and variable_problem not_an_option, nothing pressed and no run reaching its execution (2); a value under a name the package does not declare is Denied run_variable_undeclared with package_id and variable_name, nothing pressed and no run reaching its execution (3); no value: the run completes and reads the default item_b (4)
 [[gate]]
@@ -5352,3 +5352,19 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_482_t::t_a_scheduled_run_never_takes_the_requests_prerequisite_paths",
 ]
 incident = ["#482 T"]
+
+# #503 OPEN-CAUSE (0.12.110; contracts/outcome-codes, paired_backend_open_failed and the vocabulary capture_open_cause): a paired open that fails before the session writes its own report names the step that failed and how long it took, each failure through a person's read-only capture, the path both failed opens met, into its capture failure record (paired_backend_open_failed with capture_open_cause, elapsed_ms, application_id and instance_index), nothing sleeping. The port check through the registry's own open, the instance rebound off its index's base port: its info read failing, or MuMu reporting another port, is port_check_failed with the time the registry measured, nothing opened and no application index read. The device layer's open as the registry's fake opener, its failure as the device layer gives it, named by the device layer's step with a 29 300 ms step time: the version read's run at its bound manager_version_timeout, a version refused manager_version_failed, a wait at the vendor stdio redirect past its bound vendor_stdio_busy, the worker unanswered within its timeout probe_timeout, the resolution probe's failure probe_failed, a connection that named itself keeps connection_failed and gets the step's time; a failure no step names stays other without elapsed_ms. On Windows, the real redirect gate held by another caller refuses a start past its bound with the wait that expired, which the paired open's probe step names vendor_stdio_busy. Adapted, CaptureOpenFailure gaining a member (elapsed None): gate_411_a50, gate_hs5
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_503_open_cause::oc_a_port_check_that_does_not_pass_names_port_check_failed_with_its_time",
+    "actingcommand-runtime-host::lib::tests::gate_503_open_cause::oc_a_version_read_past_its_bound_names_manager_version_timeout",
+    "actingcommand-runtime-host::lib::tests::gate_503_open_cause::oc_a_version_read_that_fails_names_manager_version_failed",
+    "actingcommand-runtime-host::lib::tests::gate_503_open_cause::oc_a_wait_at_the_vendor_stdio_redirect_names_vendor_stdio_busy",
+    "actingcommand-runtime-host::lib::tests::gate_503_open_cause::oc_a_probe_the_worker_did_not_answer_names_probe_timeout",
+    "actingcommand-runtime-host::lib::tests::gate_503_open_cause::oc_a_probe_that_fails_names_probe_failed",
+    "actingcommand-runtime-host::lib::tests::gate_503_open_cause::oc_a_connection_that_fails_keeps_connection_failed_with_the_steps_time",
+    "actingcommand-runtime-host::lib::tests::gate_503_open_cause::oc_a_failure_no_step_names_stays_other_without_a_time",
+    "actingcommand-device::lib::vendor_stdio::gate_503_oc::oc_a_wait_at_the_held_redirect_past_its_bound_names_vendor_stdio_busy",
+]
+incident = ["#503 OPEN-CAUSE"]

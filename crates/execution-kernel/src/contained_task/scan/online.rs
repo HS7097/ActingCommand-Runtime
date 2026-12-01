@@ -12,7 +12,10 @@
 //! to the latest frame, and then the input; it records no `task.effect_completed`. Slice SEL-L3b
 //! adds two moves, recorded the same way: the drag with a pause and a brake
 //! (`single_touch_drag_with_pause_and_brake_v1`) and the page flip, a tap sampled in its
-//! rectangle; and the page checks of page-order evidence, judged on the latest frame.
+//! rectangle; and the page checks of page-order evidence, judged on the latest frame. Workflow #500
+//! SEEK: a select step's session pins the page its scan seeks from the same facts it evaluates
+//! with, which then hold the variable's rows too; a replayed seek takes its flips, either way, from
+//! the sequence's next frames, as an advance does.
 
 use super::select::not_a_member;
 use super::{
@@ -433,13 +436,20 @@ impl<R: ContainedTaskRuntime> ScanSource for RuntimeScanSource<'_, R> {
     }
 
     fn drag(&mut self, drag: ScanDrag) -> Result<(), ContainedTaskRunError<R::Error>> {
-        if self.replay && drag.motion != ScanDragMotion::Advance {
+        // Workflow #500 SEEK: a seek's flips, either way, take the sequence's next frames, as an
+        // advance does: the sequence is the captures of the run it replays, in order.
+        if self.replay
+            && !matches!(
+                drag.motion,
+                ScanDragMotion::Advance | ScanDragMotion::Seek { .. }
+            )
+        {
             let stage = match drag.motion {
                 ScanDragMotion::Rewind => ExecutionKernelLocation::SelectScanStart,
                 ScanDragMotion::Return { .. } => ExecutionKernelLocation::SelectReturn,
-                ScanDragMotion::Advance | ScanDragMotion::Corrective => {
-                    ExecutionKernelLocation::SelectScanAlign
-                }
+                ScanDragMotion::Advance
+                | ScanDragMotion::Corrective
+                | ScanDragMotion::Seek { .. } => ExecutionKernelLocation::SelectScanAlign,
             };
             return Err(ContainedTaskError::valued(
                 ExecutionKernelCode::SelectionScanReplayFrameMissing.code(),
@@ -756,10 +766,14 @@ pub fn replay_scan_with_tables(
             ),
         ));
     }
+    // Workflow #500 SEEK: and the rows of the variable a scan that seeks its page reads.
+    let seek_key = scan.seek_fact_key();
+    let mut record_lists = prepared.policy().record_list_keys();
+    record_lists.extend(seek_key.as_deref());
     let facts = SelectionFactSnapshot::from_instance_snapshot_with_lists(
         &snapshot,
         now_unix_ms,
-        &prepared.policy().record_list_keys(),
+        &record_lists,
     );
     dry_run_scan_with_tables(
         task,
@@ -858,10 +872,14 @@ pub fn dry_run_scan_decide(
     let policy = policy_override.unwrap_or(prepared.policy());
     let mut snapshot = snapshot.clone();
     run_parameters.overlay(&mut snapshot, now_unix_ms);
+    // Workflow #500 SEEK: and the rows of the variable a scan that seeks its page reads.
+    let seek_key = scan.seek_fact_key();
+    let mut record_lists = policy.record_list_keys();
+    record_lists.extend(seek_key.as_deref());
     let facts = SelectionFactSnapshot::from_instance_snapshot_with_lists(
         &snapshot,
         now_unix_ms,
-        &policy.record_list_keys(),
+        &record_lists,
     );
     let mut runtime = ReplayRuntime {
         frames: frames.into_iter(),
@@ -1096,6 +1114,7 @@ fn scan_session<R: ContainedTaskRuntime, T>(
         frame,
         budget,
     )?;
+    session.pin_seek(&task.control.package_id)?;
     let mut source = RuntimeScanSource::new(
         task,
         runtime,

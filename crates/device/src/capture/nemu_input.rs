@@ -258,7 +258,16 @@ impl NemuIpcSession {
             .nemu_folder
             .as_ref()
             .ok_or_else(|| DeviceError::fatal("Nemu input installation identity is missing"))?;
-        require_input_version(root, input.command_timeout)?;
+        // #503: a version read that fails names its step and how long it took.
+        let version_started = Instant::now();
+        require_input_version(root, input.command_timeout).map_err(|error| {
+            error.with_paired_open_step(
+                crate::PairedOpenStep::ManagerVersion,
+                version_started.elapsed(),
+                Some(application.application_id.to_string_lossy().into_owned()),
+                capture.nemu.instance_id.map(i64::from),
+            )
+        })?;
         let serial = capture.target.label();
         let selection = Arc::new(CaptureSelectionContext {
             requested: CaptureBackendChoice::NemuIpc,
@@ -723,6 +732,15 @@ impl NemuInputState {
         self
     }
 
+    /// #503: the application package whose display the paired session looks up, as a failure of
+    /// its open names it.
+    pub(super) fn application_id(&self) -> String {
+        self.application
+            .application_id
+            .to_string_lossy()
+            .into_owned()
+    }
+
     /// Workflow #463 KB-1 fix round 1 (R1): the key that may still be down (pressed, or its key
     /// up called without a confirmed answer), as a contact that may be down is unresolved.
     fn unreleased_key(&self) -> Option<PressedKey> {
@@ -764,6 +782,7 @@ impl NemuIpcWorkerState {
                     .into_owned()
             }),
             instance_index: Some(i64::from(self.instance_id)),
+            elapsed: None,
         }
     }
 

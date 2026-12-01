@@ -33,7 +33,12 @@
 //! wanted value of every select step is the package's `ordered` variable, marked or not, which the
 //! self-test reads at its default ([`decide`]); `choice: false` on a step without the mark is
 //! refused (`no_choice`).
+//!
+//! #482 S1 (`contracts/lab-recording.md`, "Checks on a card"; `super::checks`): a select's checks
+//! are measured on the primary frame, reported for every slot on every frame, and the slot the
+//! demonstration pressed must pass them (`select_check_failed`).
 
+use super::checks::{CHECK_FAILED, demonstrated_failure, slot_verdicts, without_check_gates};
 use super::frames::{LoadedFrame, rect_inside};
 use super::generate::{
     SELECT_FEATURE, done_key, render, select_policy_document, select_probe_plan,
@@ -426,7 +431,8 @@ fn validate_select_shape(step: Option<u32>, select: &SelectSpec) -> LabResult<()
             format!("the on_empty key '{key}' must match ^[a-z0-9][a-z0-9_]{{0,127}}$"),
         );
     }
-    Ok(())
+    // #482 S1: the checks each card must pass.
+    super::checks::validate_checks(step, select)
 }
 
 /// The request's select becomes the step's effect (before its click guard is applied): the
@@ -557,6 +563,7 @@ pub(crate) fn declare_select(step: &mut RecordingStep, request: &MarkRequest) ->
         },
         click_before,
         scan: None,
+        measured: Vec::new(),
     });
     Ok(fresh)
 }
@@ -743,16 +750,17 @@ pub(crate) struct SelectProbe {
 pub(crate) fn check_step_select(
     recording: &LabRecording,
     stopped: bool,
-    probe: SelectProbe,
+    mut probe: SelectProbe,
     frames: &[SelectFrame<'_>],
     fresh: bool,
     ocr: &LabOcr,
 ) -> LabResult<Option<SelectChecked>> {
-    let Some(current) = probe.step.select.clone() else {
+    let Some(mut current) = probe.step.select.clone() else {
         return Ok(None);
     };
     let index = probe.step.index;
-    let spec = &current.declaration;
+    let declaration = current.declaration.clone();
+    let spec = &declaration;
     let refuse = |problem: SelectProblem, message: String| {
         Err(select_invalid(
             Some(index),
@@ -783,6 +791,8 @@ pub(crate) fn check_step_select(
             );
         }
     }
+    // #482 S1: where each check is measured lies inside the frame.
+    super::checks::check_froms(index, spec, size)?;
     if stopped && super::steps::last_effective(recording) == Some(index) {
         return refuse(
             SelectProblem::OnFinalStep,
@@ -863,9 +873,32 @@ pub(crate) fn check_step_select(
         return super::scan::check_scan_select(recording, probe, frames, ocr, current).map(Some);
     }
 
+    // #482 S1: the checks' colours and digests measured on the primary frame, kept with the
+    // select and held by the probe's step, as `record stop` reads them.
+    let own = frames
+        .iter()
+        .find(|frame| frame.entry.role == "primary")
+        .map(|frame| frame.loaded);
+    if let Some(own) = own {
+        current.measured = super::checks::measure(spec, own)?;
+        if let Some(select) = probe.step.select.as_mut() {
+            select.measured.clone_from(&current.measured);
+        }
+    }
+
     // The probe package: the step as `record stop` generates it, admitted by the kernel.
     let plan = select_probe_plan(recording, &probe.step, probe.marks)?;
-    let entries = render(&plan, None, &probe.crops)?;
+    // #482 S1: and the pictures of its template checks, cut from the primary frame.
+    let mut crops = probe.crops;
+    if let Some(own) = own {
+        crops.extend(super::checks::check_crops(
+            &plan,
+            &plan.steps[0],
+            spec,
+            own,
+        )?);
+    }
+    let entries = render(&plan, None, &crops)?;
     let prepared = PreparedContainedTask::load_content_entries(
         PROBE_INSTANCE,
         entries,
@@ -989,6 +1022,33 @@ pub(crate) fn check_step_select(
             }
         };
         if primary {
+            // #482 S1: the card the demonstration pressed passes every check of the select.
+            let bare = || -> LabResult<Option<u32>> {
+                let document = without_check_gates(&select_policy_document(
+                    &plan,
+                    &plan.steps[0],
+                    spec,
+                    spec.pressed_name(),
+                ));
+                Ok(decide(
+                    &prepared,
+                    &operation,
+                    &frame.loaded.frame,
+                    Some(&document),
+                    instant,
+                )?
+                .ok()
+                .and_then(|decided| decided.kind.slot()))
+            };
+            if let Some(mut detail) = demonstrated_failure(spec, &default, executed, bare)? {
+                detail["frame_id"] = json!(frame_id);
+                rejections.push(MarkRejection::new(
+                    SELECT_REJECTION_ID,
+                    CHECK_FAILED,
+                    detail,
+                ));
+                continue;
+            }
             let Some(slot) = pressed.slot() else {
                 rejections.push(MarkRejection::new(
                     SELECT_REJECTION_ID,
@@ -1029,6 +1089,8 @@ pub(crate) fn check_step_select(
             frame_id: frame_id.to_string(),
             pressed,
             default: default.kind,
+            // #482 S1: each slot's checks on the frame.
+            checks: slot_verdicts(spec, &default),
         });
     }
     if rejections.is_empty() && click_rect.is_none() {
@@ -1070,6 +1132,9 @@ pub(crate) struct Decided {
     /// #463 SEL-GRID G2: what each actionable instance's name read saw (the kernel's dry run,
     /// `SelectionDryRun::name_reads`), by its index.
     pub(crate) reads: BTreeMap<u32, CandidateNameRead>,
+    /// #482 S1: each actionable instance's boolean features besides its name (the select's
+    /// checks), by its index: the value read, `None` where the feature is unknown.
+    pub(crate) booleans: BTreeMap<u32, BTreeMap<String, Option<bool>>>,
 }
 
 impl Decided {
@@ -1277,6 +1342,24 @@ pub(crate) fn decide(
             unread: cause_of(candidate),
         })
         .collect();
+    // #482 S1: the checks' features of every actionable instance, as the policy reads them.
+    let booleans = candidates
+        .iter()
+        .filter(|candidate| candidate.actionable)
+        .map(|candidate| {
+            let read = candidate
+                .features
+                .iter()
+                .filter(|(name, _)| name.as_str() != SELECT_FEATURE)
+                .filter_map(|(name, feature)| match feature {
+                    CandidateFeature::Boolean { value, .. } => Some((name.clone(), Some(*value))),
+                    CandidateFeature::Unknown { .. } => Some((name.clone(), None)),
+                    _ => None,
+                })
+                .collect::<BTreeMap<_, _>>();
+            (candidate.instance_index, read)
+        })
+        .collect();
     Ok(Ok(Decided {
         kind,
         clicks: candidates
@@ -1286,6 +1369,7 @@ pub(crate) fn decide(
         unread,
         instances,
         reads,
+        booleans,
     }))
 }
 

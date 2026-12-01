@@ -5,8 +5,9 @@
 
 use actingcommand_contract::{
     InputFrameReference, InputSamplingEvidence, LabError, LabResult, OcrUnsignedIntegerFormat,
-    OcrValueTrim, SEGMENTED_SWIPE_BRAKE_DURATION_MS, SEGMENTED_SWIPE_CORNER_HOLD_MS,
-    SEGMENTED_SWIPE_HORIZONTAL_DURATION_MS, ScanCoverageState, ValueTestOp,
+    OcrValueTrim, ResourceReadingType, SEGMENTED_SWIPE_BRAKE_DURATION_MS,
+    SEGMENTED_SWIPE_CORNER_HOLD_MS, SEGMENTED_SWIPE_HORIZONTAL_DURATION_MS, ScanCoverageState,
+    ValueTestOp,
 };
 use actingcommand_execution_kernel::DriveDraw;
 use serde::{Deserialize, Serialize};
@@ -1131,6 +1132,22 @@ pub(crate) fn value_test_side_id(id: &str, side: &str) -> String {
     format!("{id}/{side}")
 }
 
+/// #482 R1 (`contracts/lab-recording.md`, "Reading a number"): the reading an OCR mark declares,
+/// the members of the entry task's `resource_readings` entry `record stop` writes for it
+/// (`contracts/resource-readings.md`): its `id`, the instance fact `fact_key` it writes, the
+/// `value` its text is parsed as, its confidence floor and how long the fact stays valid. The
+/// entry's page is the mark's, its target the mark's own OCR target and its `trim`
+/// `whitespace_v1`; the contract crate's rules of a declaration and of a task's readings judge it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReadingSpec {
+    pub id: String,
+    pub fact_key: String,
+    pub value: ResourceReadingType,
+    pub minimum_confidence_milli: u16,
+    pub valid_for_ms: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RecordedMark {
@@ -1182,6 +1199,10 @@ pub struct RecordedMark {
     /// #411 Lab B-9: a value-test mark's declaration; such a mark has no `region`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub value_test: Option<ValueTestSpec>,
+    /// #482 R1: the reading an OCR mark declares; absent on every other mark, so that a recording
+    /// without one is byte-identical to one an earlier build wrote.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reading: Option<ReadingSpec>,
     pub self_test: SelfTest,
     pub created_at_unix_ms: u64,
     /// Workflow #434 LAB-2 (`contracts/lab-two-entries.md` §4.2, §4.3 "Recordings"): the initiator
@@ -1635,6 +1656,108 @@ pub struct SelectSpec {
     /// (`candidate_set`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confirm: Option<SelectConfirmSpec>,
+    /// #482 S1 (`contracts/lab-recording.md`, "Checks on a card"): up to
+    /// [`LAB_RECORDING_MAX_SELECT_CHECKS`] checks each slot or row must pass to be chosen, each a
+    /// `passed` feature of the layout and a `boolean_equals` gate of the policy. Absent, nothing is
+    /// written, so a select without checks is byte for byte what an earlier build wrote.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<SelectCheckSpec>,
+}
+
+/// #482 S1: the most checks one select declares: a layout holds at most 8 features, one of them
+/// the name.
+pub const LAB_RECORDING_MAX_SELECT_CHECKS: usize = 7;
+
+/// #482 S1 (`contracts/lab-recording.md`, "Checks on a card"): one check of a select: its name
+/// (the layout's feature and the policy's field, `^[a-z][a-z0-9_]{0,31}$`, not `name`), the region
+/// it reads, relative to the top-left corner of each slot's rectangle or of the row, how it reads
+/// it (`read`), and whether the card is chosen only where it holds (`want: true`) or only where it
+/// does not (`want: false`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SelectCheckSpec {
+    pub name: String,
+    pub region: RecordRect,
+    pub want: bool,
+    pub read: SelectCheckRead,
+}
+
+/// #482 S1: how a check reads its region, by its `kind`. `template`, `color` and `color_digest`
+/// are measured on the step's own frame (a select of fixed slots: its primary frame; a scrolling
+/// select: the list's first screen) at `from`, a rectangle of the region's size: the template's
+/// picture is cut there, the colour's mean and the digest's cells are measured there.
+/// `ocr_contains` reads the region with the select's OCR members and holds where the read text
+/// contains `text` (case-insensitive).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SelectCheckRead {
+    Template {
+        from: RecordRect,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        threshold_milli: Option<u16>,
+    },
+    Color {
+        from: RecordRect,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_distance: Option<u16>,
+    },
+    ColorDigest {
+        from: RecordRect,
+        columns: u32,
+        rows: u32,
+        max_mean_milli: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_cell: Option<u32>,
+    },
+    OcrContains {
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        minimum_confidence_milli: Option<u16>,
+    },
+}
+
+impl SelectCheckRead {
+    /// The rectangle of the step's own frame the check is measured or cut at; `None` for a text.
+    pub fn from_rect(&self) -> Option<RecordRect> {
+        match self {
+            Self::Template { from, .. }
+            | Self::Color { from, .. }
+            | Self::ColorDigest { from, .. } => Some(*from),
+            Self::OcrContains { .. } => None,
+        }
+    }
+}
+
+/// #482 S1: what the self-test measured of a `color` or `color_digest` check at its `from` on the
+/// step's own frame: the colour's mean (`expected`) or the digest's cells (`cells`), which `record
+/// stop` writes into the check's targets.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SelectCheckMeasure {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected: Option<[u8; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cells: Option<String>,
+}
+
+/// #482 S1: the checks of one slot or row on one frame, each by its name: `passed` where it holds
+/// as the check wants it, `failed` where it does not, `unknown` where it read nothing the policy can
+/// compare.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SelectSlotChecks {
+    pub slot: u32,
+    pub checks: BTreeMap<String, SelectCheckVerdict>,
+}
+
+/// #482 S1: one check's verdict on one slot or row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SelectCheckVerdict {
+    Passed,
+    Failed,
+    Unknown,
 }
 
 impl SelectSpec {
@@ -2072,6 +2195,10 @@ pub struct StepSelect {
     pub click_before: Option<SelectClickBefore>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scan: Option<SelectScanState>,
+    /// #482 S1: what the self-test measured of the select's `color` and `color_digest` checks;
+    /// absent on a select without one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub measured: Vec<SelectCheckMeasure>,
 }
 
 /// #463 R1 fix 1: the rectangle, source and mark of an executed click before a select took it
@@ -2105,6 +2232,10 @@ pub struct SelectFrameDecision {
     pub frame_id: String,
     pub pressed: SelectDecision,
     pub default: SelectDecision,
+    /// #482 S1: each slot's or actionable row's checks on the frame; absent for a select without
+    /// checks.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<SelectSlotChecks>,
 }
 
 /// #463 R1 fix 1: one decision of the kernel's dry run of a select on a frame, by its kind:
@@ -2200,6 +2331,9 @@ pub struct MarkSpec {
     pub op: Option<ValueTestOp>,
     #[serde(default)]
     pub right: Option<ValueTestRight>,
+    /// #482 R1: an OCR mark's reading (`contracts/lab-recording.md`, "Reading a number").
+    #[serde(default)]
+    pub reading: Option<ReadingSpec>,
 }
 
 impl MarkSpec {
@@ -2234,6 +2368,7 @@ impl MarkSpec {
             left: None,
             op: None,
             right: None,
+            reading: None,
         }
     }
 }

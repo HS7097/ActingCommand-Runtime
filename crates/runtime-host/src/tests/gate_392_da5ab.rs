@@ -9,10 +9,9 @@
 //!   column 1279 as 1919, and a swipe from (0, 0) to (1279, 719) as one from (0, 0) to
 //!   (1919, 1079), each with its duration; the records keep the base inputs, and the operation's
 //!   projections are of the base's size.
-//! - On a 1600x900 device (s = 5/4, which the capture side admits and the input side does not) the
-//!   operation observes its page and fails at its input with `display_map_unresolved`
-//!   (`input_scale_unsupported` at `display_input_map`, the frame 1600x900 and the base 1280x720),
-//!   and nothing is sent.
+//! - On a 1600x900 device (s = 5/4) the operation failed at its input with `display_map_unresolved`
+//!   (`input_scale_unsupported`) until Workflow #392 DA-NEAREST; it now sends there too: the base
+//!   point (640, 360) leaves as (800, 450) and (1279, 719) as (1599, 899).
 //!
 //! Fix round 1 (the coordinator's work order of 11-16 after the review of pull request #1780,
 //! point 5), on the same devices:
@@ -21,24 +20,23 @@
 //!   inside the box's inward device box (152, 75) to (183, 91), exclusive;
 //! - at 3/2 a declared operation whose click is that box draws its point in it from a seed, and the
 //!   device receives that point at `round_half_up(v · 3/2)`, inside the same device box;
-//! - at 5/4 a declared operation of the 1280x720 package recognises its page on the reduced frame
-//!   and fails at its input with `display_map_unresolved` (`input_scale_unsupported` at
-//!   `display_input_map`, the frame 1600x900 and the base 1280x720); its attempt keeps the base tap
-//!   and never reached its input, and nothing is sent.
+//! - at 5/4 a declared operation of the 1280x720 package failed at its input until Workflow #392
+//!   DA-NEAREST; a declared operation whose click is the box (1, 1, 2, 2) now draws its point in
+//!   it, is confirmed, and the device receives (2, 2), the device box's one pixel, whatever point
+//!   was drawn.
 //!
 //! The device's frames show `page_a` (before any input) or `page_b` (after one) in their 3x3
 //! top-left block, so the base frame's first pixel keeps the page's colour. The package is
 //! #412 Lab B-3 S2's synthetic and neutral one; the element's is of the same pages.
 
-use super::gate_392_da2a::{number, text};
 use super::gate_412_b3_s2 as lab;
 use super::*;
 use actingcommand_contract::page_projection::{
     ElementRole, Geometry, Point as ProjectionPoint, Rect as ProjectionRect,
 };
 use actingcommand_contract::{
-    ContainedLabOperationRequest, LabOperationEnd, LabOperationSelection, LabOperationStage,
-    LabProjectionHint, ObservationFramePlan,
+    ContainedLabOperationRequest, LabOperationEnd, LabOperationSelection, LabProjectionHint,
+    ObservationFramePlan,
 };
 use actingcommand_runtime_client::{RuntimeClient, VerifiedLabOperation};
 use serde_json::{Value, json};
@@ -82,7 +80,8 @@ fn device_host(root: &TempDir, (width, height): (u32, u32)) -> (RuntimeHost, Arc
 }
 
 /// The 1280x720 package of #412 Lab B-3 S2, whose declared operation `op_a` taps (1, 0) from
-/// `page_a` to `page_b` (run only at 5/4, fix round 1).
+/// `page_a` to `page_b` (the presses here select coordinates; fix round 1 ran `op_a` at 5/4 until
+/// Workflow #392 DA-NEAREST).
 fn package(root: &TempDir) -> PathBuf {
     lab::write_package(
         root,
@@ -193,45 +192,56 @@ fn da5ab_a_lab_press_on_a_device_three_halves_the_base_leaves_at_its_device_poin
     );
 }
 
+/// Workflow #392 DA-NEAREST (it replaces the refusal this test pinned before under the name
+/// `da5ab_a_lab_press_on_a_device_five_quarters_the_base_sends_nothing`): on a 1600x900 device
+/// (s = 5/4) a Lab operation observes on the frame brought to the base (its first press on
+/// `page_a`) and its presses leave: the base point (640, 360) as (800, 450) and (1279, 719) as
+/// (1599, 899) (1598.75 and 898.75 up), each inside the inward device box of its one-pixel
+/// rectangle (800 .. 801 by 450 .. 451; 1599 .. 1600 by 899 .. 900). The records keep the base
+/// inputs.
 #[test]
-fn da5ab_a_lab_press_on_a_device_five_quarters_the_base_sends_nothing() {
+fn nearest_a_lab_press_on_a_device_five_quarters_the_base_leaves_at_its_device_point() {
     let root = TempDir::new().expect("tempdir");
     let (host, state) = device_host(&root, (1600, 900));
     let package = package(&root);
     let client = lab::lab_client(&root);
-    let verified = press(&client, &package, InputAction::Tap { x: 640, y: 360 });
-    let record = &verified.operation().record;
-    let projection = record
-        .prepared
-        .before_projection
-        .as_ref()
-        .expect("the page was observed");
-    assert_eq!(projection.projection.page, "neutral/page_a");
-    let failure = record.failure.as_ref().expect("the operation failed");
-    assert_eq!(failure.code, "display_map_unresolved", "{failure:?}");
-    assert_eq!(failure.stage, LabOperationStage::Input, "{failure:?}");
-    assert!(!record.input_returned, "the input never reached its input");
-    assert_eq!(record.effect, EffectDisposition::NotPerformed);
-    let outcome = verified.receipt().outcome();
-    assert_eq!(outcome.code().as_str(), "display_map_unresolved");
-    assert_eq!(
-        text(outcome, "display_problem"),
-        Some("input_scale_unsupported")
-    );
-    assert_eq!(text(outcome, "stage"), Some("display_input_map"));
-    assert_eq!(number(outcome, "frame_width"), Some(1600));
-    assert_eq!(number(outcome, "frame_height"), Some(900));
-    assert_eq!(number(outcome, "base_width"), Some(1280));
-    assert_eq!(number(outcome, "base_height"), Some(720));
+    let presses = [
+        (
+            InputAction::Tap { x: 640, y: 360 },
+            InputAction::Tap { x: 800, y: 450 },
+        ),
+        (
+            InputAction::Tap { x: 1279, y: 719 },
+            InputAction::Tap { x: 1599, y: 899 },
+        ),
+    ];
+    for (index, (base, _)) in presses.iter().enumerate() {
+        let verified = press(&client, &package, base.clone());
+        let record = &verified.operation().record;
+        assert!(record.failure.is_none(), "{base:?}: {:?}", record.failure);
+        if index == 0 {
+            let projection = record
+                .prepared
+                .before_projection
+                .as_ref()
+                .expect("the page was observed");
+            assert_eq!(projection.projection.page, "neutral/page_a");
+        }
+        assert_eq!(
+            record.prepared.action.as_ref(),
+            Some(base),
+            "the base input"
+        );
+    }
     drop(client);
     host.close().expect("close host");
-    assert_eq!(state.input_count.load(Ordering::Acquire), 0, "no input");
-    assert!(
-        state
-            .input_actions
-            .lock()
-            .expect("fake input actions")
-            .is_empty()
+    assert_eq!(
+        *state.input_actions.lock().expect("fake input actions"),
+        presses
+            .iter()
+            .map(|(_, device)| device.clone())
+            .collect::<Vec<_>>(),
+        "the device received each base input at its device point"
     );
 }
 
@@ -443,50 +453,68 @@ fn da5ab_fix1_a_declared_operations_drawn_box_at_three_halves_leaves_inside_its_
     );
 }
 
+/// Workflow #392 DA-NEAREST (it replaces the refusal this test pinned before under the name
+/// `da5ab_fix1_a_declared_operation_on_a_device_five_quarters_the_base_sends_nothing`): on a
+/// 1600x900 device (s = 5/4) a declared operation of the 1280x720 package whose click is the box
+/// (1, 1, 2, 2) draws its point in it from a seed and is confirmed. The box spans 1.25 .. 3.75 on
+/// each axis, inward 2 .. 3: a drawn 1 goes to 1 (1.25), one before it, and a drawn 2 to 3 (2.5,
+/// up), one past it, each moved one into it, so the device receives (2, 2) whatever point was
+/// drawn. The attempt keeps the drawn base point and its box.
 #[test]
-fn da5ab_fix1_a_declared_operation_on_a_device_five_quarters_the_base_sends_nothing() {
+fn nearest_a_declared_operation_on_a_device_five_quarters_the_base_is_sent_into_its_device_box() {
     let root = TempDir::new().expect("tempdir");
     let (host, state) = device_host(&root, (1600, 900));
-    let package = package(&root);
+    let package = lab::write_package(
+        &root,
+        (1280, 720),
+        json!({
+            "id": lab::OPERATION,
+            "from": "page_a",
+            "to": "page_b",
+            "click": {"kind": "rect", "x": 1, "y": 1, "width": 2, "height": 2},
+            "unguarded_trusted_coordinate": true,
+            "retryable": false
+        }),
+    );
     let client = lab::lab_client(&root);
-    let verified = lab::run_operation(&client, &package, None);
+    let verified = lab::run_operation(&client, &package, Some(SEED));
     let record = &verified.operation().record;
-    let failure = record.failure.as_ref().expect("the operation failed");
-    assert_eq!(failure.code, "display_map_unresolved", "{failure:?}");
-    assert_eq!(failure.stage, LabOperationStage::Input, "{failure:?}");
+    assert!(record.failure.is_none(), "{:?}", record.failure);
     let result = record
         .operation_result
         .as_ref()
         .expect("the declared operation's result");
-    assert_eq!(result.end, LabOperationEnd::Failed);
+    assert_eq!(result.end, LabOperationEnd::Confirmed);
     let [attempt] = result.attempts.as_slice() else {
         panic!("one attempt, got {:?}", result.attempts);
     };
+    let sampling = attempt.sampling.as_ref().expect("the press's draw");
     assert_eq!(
-        attempt.action,
-        InputAction::Tap { x: 1, y: 0 },
-        "the attempt keeps the base tap"
+        sampling
+            .source_regions()
+            .iter()
+            .map(|region| (
+                i64::from(region.x()),
+                i64::from(region.y()),
+                i64::from(region.width()),
+                i64::from(region.height())
+            ))
+            .collect::<Vec<_>>(),
+        [(1, 1, 2, 2)],
+        "the box the point was drawn in, in the base"
     );
-    assert!(!attempt.input_returned, "the tap never reached its input");
-    let outcome = verified.receipt().outcome();
-    assert_eq!(outcome.code().as_str(), "display_map_unresolved");
-    assert_eq!(
-        text(outcome, "display_problem"),
-        Some("input_scale_unsupported")
+    let &InputAction::Tap { x, y } = &attempt.action else {
+        panic!("a tap, got {:?}", attempt.action);
+    };
+    assert!(
+        (1..3).contains(&x) && (1..3).contains(&y),
+        "the drawn point ({x}, {y}) in the base box"
     );
-    assert_eq!(text(outcome, "stage"), Some("display_input_map"));
-    assert_eq!(number(outcome, "frame_width"), Some(1600));
-    assert_eq!(number(outcome, "frame_height"), Some(900));
-    assert_eq!(number(outcome, "base_width"), Some(1280));
-    assert_eq!(number(outcome, "base_height"), Some(720));
     drop(client);
     host.close().expect("close host");
-    assert_eq!(state.input_count.load(Ordering::Acquire), 0, "no input");
-    assert!(
-        state
-            .input_actions
-            .lock()
-            .expect("fake input actions")
-            .is_empty()
+    assert_eq!(
+        *state.input_actions.lock().expect("fake input actions"),
+        [InputAction::Tap { x: 2, y: 2 }],
+        "the device received the device box's one pixel"
     );
 }
