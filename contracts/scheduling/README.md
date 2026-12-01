@@ -3685,6 +3685,19 @@ and a ladder its failure matched could be suppressed by an open cool-down window
 schedules nothing for the window's end. Two instances stayed unavailable for 15 and 16 hours on
 11-20 although a self-check passed at once when a person ran one.
 
+The same hole has three shapes, each closed where it shows: an instance unavailable by its device
+self-check (this section, AVAIL-1); an instance blocked by a failure at the entry
+([policy-suspension.md](../policy-suspension.md), "A failure at the entry", ENTRY-A); and, #503
+LADDER-HOLD (0.12.112), an instance that is available and not blocked, whose scheduled run's main
+package started and failed inside the window: the package left the screen where nothing knows it,
+the ladder recovered it, the same pair was dispatched again seconds later (its first failure's
+immediate rerun) and broke the screen again, and every later trigger in the window was suppressed
+and let go at its run's settlement, so the instance stayed stuck until a failure happened to come
+after the window's end. Now the instance keeps the suppressed recovery, which the lease sweep
+admits at the window's end ([emulator-control.md](../emulator-control.md), "Cool-down"), and the
+pair whose failure started or met the ladder waits for that window's end before it is dispatched
+there again (policy-suspension.md, "A pair whose runs keep failing").
+
 - **Which instances.** The unavailability probed is the device self-check's: one the backend
   self-check gate holds unavailable (its withdrawal `backend_selfcheck:…` in effect) while its
   configured seed is available and no fence, device link, device state or device system holds it,
