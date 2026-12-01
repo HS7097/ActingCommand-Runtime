@@ -26,7 +26,7 @@ use crate::codes::PersonRequiredCode;
 use crate::failure_identity::failure_accumulates;
 use crate::person_required::PersonWait;
 use actingcommand_contract::outcome::{Category, CodeStr, LadderClass, Outcome};
-use actingcommand_contract::{InstanceStuckRecovery, TaskInterruptThen};
+use actingcommand_contract::{InstanceStuckRecovery, RuntimeChannel, TaskInterruptThen};
 use actingcommand_policy::{
     DeviceGroupWait, PolicyCode, PolicyEvaluation, SchedulingDecisionState, TaskDecision,
 };
@@ -506,6 +506,101 @@ fn person_the_ladder_s_application_restart_meeting_the_page_stops_the_ladder() {
         Some("alert".to_owned()),
         "the instance waits for a person"
     );
+}
+
+// ---- The status answer (the coordinator's requirement after the 0.12.114 deploy).
+
+/// Every member a `Status` answer could carry in 0.12.114.
+const STATUS_MEMBERS_0_12_114: [&str; 6] = [
+    "owner_epoch",
+    "instances",
+    "source",
+    "scheduling_pause",
+    "agent_wake",
+    "emulator_host",
+];
+
+/// Every member an instance of a `Status` answer could carry in 0.12.114.
+const INSTANCE_MEMBERS_0_12_114: [&str; 22] = [
+    "instance_alias",
+    "instance_id",
+    "lease_active",
+    "queued_request_count",
+    "takeover_cooldown_active",
+    "destructive_step_active",
+    "preempt_requested",
+    "backend_provenance",
+    "capabilities",
+    "adb_port",
+    "resource_package",
+    "game_id",
+    "pause",
+    "resource_fence",
+    "device_held",
+    "emulator_state",
+    "ladder_busy_hold",
+    "activity",
+    "player_hold",
+    "player_hold_operation",
+    "control",
+    "unavailable",
+];
+
+/// The members of `object` that `known` does not list.
+fn unknown_members<'a>(object: &'a Value, known: &[&str]) -> Vec<&'a String> {
+    object
+        .as_object()
+        .expect("an object")
+        .keys()
+        .filter(|member| !known.contains(&member.as_str()))
+        .collect()
+}
+
+/// The wait is no member of the status: an instance waits for a person, and a `Status` answered
+/// on every channel carries, at its top and in each instance, no member a 0.12.114 answer could
+/// not carry, so a reader of 0.12.114 decodes it as before. The wait is read where it is, the
+/// instance's fact (and the held candidates' `why`).
+#[test]
+fn person_a_waiting_instance_s_status_carries_no_member_0_12_114_could_not() {
+    let root = TempDir::new().expect("tempdir");
+    let host = RuntimeHost::start(
+        config(&root),
+        Arc::new(FakeProvider::one(
+            ALIAS,
+            instance_id(),
+            Arc::new(FakeState::default()),
+        )),
+    )
+    .expect("runtime host");
+    host.record_person_required_for_test(ALIAS, "notice", "person_required:test:notice")
+        .expect("the instance waits for a person");
+    for (channel, actor, source) in [
+        (RuntimeChannel::Lab, EventActor::Lab, EventSource::Lab),
+        (RuntimeChannel::Cli, EventActor::Cli, EventSource::Cli),
+        (RuntimeChannel::Mcp, EventActor::Cli, EventSource::Cli),
+        (RuntimeChannel::Ui, EventActor::Cli, EventSource::Cli),
+    ] {
+        let mut client = super::gate_511_hostdesk1::bound(&host, channel);
+        let status = super::gate_511_hostdesk1::status_of(&mut client, actor, source);
+        let encoded = serde_json::to_value(&status).expect("a status encodes");
+        let unknown = unknown_members(&encoded, &STATUS_MEMBERS_0_12_114);
+        assert!(unknown.is_empty(), "{channel:?}: {unknown:?}: {encoded}");
+        let instances = encoded
+            .get("instances")
+            .and_then(Value::as_array)
+            .expect("the instances");
+        assert_eq!(instances.len(), 1, "{channel:?}: {encoded}");
+        for instance in instances {
+            let unknown = unknown_members(instance, &INSTANCE_MEMBERS_0_12_114);
+            assert!(unknown.is_empty(), "{channel:?}: {unknown:?}: {instance}");
+        }
+    }
+    let (wait, _) = host
+        .person_required_for_test(ALIAS)
+        .expect("the instance fact");
+    assert_eq!(wait.map(|wait| wait.page_id), Some("notice".to_owned()));
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close runtime host");
 }
 
 // ---- The hold on a cycle: two instances, on two devices or on one.

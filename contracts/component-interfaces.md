@@ -556,6 +556,13 @@ wrote this row, raised nothing (main at `6e4119c7` declared [5, 28]).
   require, for example a pack feature that a bundle needs. A consumer that
   requires the capability declares that revision.
 - A change that older peers tolerate keeps the revision.
+- `runtime-client` answers (#479 PERSON, after the 0.12.114 deploy, whose `emulator_host` an
+  older installer's client refused as an unknown member of `Status`): every reader decodes an
+  answer with `deny_unknown_fields`, so an answer that carries, unasked, a member an earlier
+  reader does not know is a raise of `min`, whatever `max` says. A new member of an answer is
+  therefore given only to a request that asks for it (a request member only a new client sends,
+  as revision 16's `InstanceFactSnapshot.page`, or a request kind of its own); an answer to a
+  request without it stays member for member what it was, and only `max` moves.
 - An RT or UI pull request that touches an anchor states in its description
   whether the revision moves, and acceptance checks that statement. Each anchor
   constant carries a one-line comment pointing here.
