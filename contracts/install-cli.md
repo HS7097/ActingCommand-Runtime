@@ -830,7 +830,13 @@ actinglab new <new_root> --build <kept build dir or verified release dir> [--new
     (`application_identity_missing`), so the entry carries one: `--application-id <id>` when it
     is given, else the id the game's root under `standard_packs.root` declares for the server,
     `<game>\applications.json`, `servers.<server>.application_id` (the member the Runtime's idle
-    action reads; a leading byte-order mark is skipped). A given id is checked by the assembly's
+    action reads; a leading byte-order mark is skipped). Since 0.12.116 (Workflow #479 APP-SYS)
+    it is the one the server declares on Android, the system of the emulator the command adds: the
+    `android` row of the server's `system_application_ids` when it writes one, else
+    `application_id`, by the one rule the idle action reads it by
+    ([resource-declarations.md](resource-declarations.md), "The applications table"); a
+    `system_application_ids` that breaks its rules is refused as no declared id is (below). A
+    given id is checked by the assembly's
     own rule and no stricter one: not blank, at most 256 bytes, no control character (otherwise
     `actingctl_usage_invalid`, `unusable`, `--application-id`; one of another type
     `wrong_type`). A given id is written whether or not the root declares another; no refusal
@@ -848,7 +854,8 @@ actinglab new <new_root> --build <kept build dir or verified release dir> [--new
     configuration names no such root), or a server no pack of that bundle names (`game`,
     `server`, `path`); (Workflow #452) no `--application-id` and no id the game's root declares
     for the server (no `applications.json`, one that does not read or is no JSON, no member of the
-    server, no `application_id` there, or one the assembly's rule refuses), with `game`, `server`,
+    server, no `application_id` there, (Workflow #479 APP-SYS) a `system_application_ids` that
+    breaks its rules, or one the assembly's rule refuses), with `game`, `server`,
     the file's `path` and the read's failure as the cause when there is one; a configuration
     without the list `instances` or `policy.facts.instances` (`config_key`, the list's key);
     (Workflow #453 S1) a configuration without `policy`, absent or `null` (`config_key`
