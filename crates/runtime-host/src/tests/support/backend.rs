@@ -777,10 +777,13 @@ pub(super) type FakeEmulatorHostScript =
 
 /// Workflow #511 HOSTDESK-3: the placements a fake provider answers, in order (`untouched` once
 /// they are used up), and every request it was asked (`FakeProvider::with_host_placements`).
+/// HOSTDESK-4: and every host program it was asked to withdraw, each withdrawal answered with
+/// nothing left.
 #[derive(Default)]
 pub(super) struct FakeHostPlacements {
     pub(super) reports: VecDeque<actingcommand_device::HostPlacementReport>,
     pub(super) requests: Vec<actingcommand_device::HostPlacementRequest>,
+    pub(super) withdrawn: Vec<actingcommand_device::StartedProcess>,
 }
 
 /// Workflow #511 HOSTDESK-3: a fake provider's placements, shared with the test.
@@ -1854,6 +1857,21 @@ impl ExecutionBackendProvider for FakeProvider {
                 .pop_front()
                 .unwrap_or(actingcommand_device::HostPlacementReport::Untouched),
         )
+    }
+
+    /// Workflow #511 HOSTDESK-4: the withdrawal recorded and answered with nothing left; `None`
+    /// without a placement script.
+    fn withdraw_emulator_host(
+        &self,
+        placed: actingcommand_device::StartedProcess,
+    ) -> Option<actingcommand_device::HostWithdrawal> {
+        let script = self.host_placements.as_ref()?;
+        script
+            .lock()
+            .expect("the placement script")
+            .withdrawn
+            .push(placed);
+        Some(actingcommand_device::HostWithdrawal::default())
     }
 
     /// Workflow #369 review C-2: `Some(port)` binds the fake's discovered endpoint again,

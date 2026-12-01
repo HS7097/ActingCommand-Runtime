@@ -358,8 +358,17 @@ impl ControlMode<'_> {
         matches!(self, Self::RestartPhase(_) | Self::Ladder(_))
     }
 
+    /// Workflow #511 HOSTDESK-4: an automatic start's (an autostart claim's configured start, the
+    /// ladder's rung), whose records of the emulator host program are also report lines, as its
+    /// placement's.
+    fn automatic(&self) -> bool {
+        matches!(self, Self::Configured { .. } | Self::Ladder(_))
+    }
+
     /// #411 A50: before a restart waits for its old VM to exit, the key is renewed to the wait's
-    /// bound, whoever holds it (the ladder renews its key only before its own steps).
+    /// bound, whoever holds it (the ladder renews its key only before its own steps). Workflow
+    /// #511 HOSTDESK-4: and before a Start's launch is dispatched a second time after its
+    /// placement was withdrawn, to the Start's bound.
     fn renew_for_exit_wait(
         &mut self,
         host: &HostShared,
@@ -1444,9 +1453,36 @@ impl HostShared {
         // Outside the fact write gate and outside any device session, on the control's key; the
         // per-instance admission guard stays held so no keyless observe meets the changing
         // emulator.
-        let controlled = self
+        let mut controlled = self
             .execution()?
             .control_instance(&resolved.instance_alias, action);
+        // Workflow #511 HOSTDESK-4: the first launch after a placement is its check. A Start's
+        // launch the vendor's command line refused, of the instance whose start decision placed
+        // the host program, withdraws that host program (`withdraw_refused_placement`); the key
+        // is renewed to the Start's bound again and the launch is dispatched once more, once, so
+        // that the vendor's command line brings the host program up its own way. Its answer is
+        // the Start's, as any launch's.
+        if self.withdraw_refused_placement(
+            instance_id,
+            &resolved.instance_alias,
+            action,
+            &controlled,
+            mode.automatic(),
+        )? {
+            if let Err(refused) = mode.renew_for_exit_wait(self, OPERATOR_START_BOUND_MS) {
+                return Err(self.renewal_refused(
+                    mode,
+                    links,
+                    record_action,
+                    instance_id,
+                    refused,
+                    EffectDisposition::Indeterminate,
+                ));
+            }
+            controlled = self
+                .execution()?
+                .control_instance(&resolved.instance_alias, action);
+        }
         // #503 MEM (register §1.556): every Start of any kind returns here, whatever its result;
         // the automatic starts' spacing counts from it. Nothing waits here. #503 MEM-3 fix round
         // 1: a ladder rung's mark of this Start under way ends here with the stamp.

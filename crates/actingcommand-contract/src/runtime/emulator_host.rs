@@ -210,10 +210,11 @@ pub enum EmulatorHostPlacementFailure {
     /// Within the bound, the host program the Runtime started was not seen with its windows on
     /// the target desktop.
     NotSeenOnTarget,
-    /// Workflow #511 HOSTDESK-4 (since 0.12.116): the host program the Runtime started was seen
-    /// alone on the target desktop, but the vendor's command line, asked once, read-only, did not
-    /// answer through it: it was ended (only while its creation time was the start's) with its own
-    /// helpers, so the vendor's command line brings the host program up its own way.
+    /// Workflow #511 HOSTDESK-4 (since 0.12.116): the first launch after a placement is its check.
+    /// The host program the Runtime started for an emulator start, and the vendor's command line
+    /// refused that start's launch: it was ended (only while its creation time was the start's)
+    /// with its own helpers, and the launch was dispatched once more, so that the vendor's command
+    /// line brings the host program up its own way.
     NotTakingCommands,
 }
 

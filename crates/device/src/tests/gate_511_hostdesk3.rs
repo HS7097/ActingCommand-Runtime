@@ -5,15 +5,16 @@
 //! placement ends and starts them, on a clock that moves only while the placement waits. Neutral
 //! names as in HOSTDESK-1 (one host program, emulators, two services) and a busy process, a helper
 //! and an updater; the window station lists `Default` and `background`, the calling thread runs on
-//! `Default`. Nothing of this machine is read, started or ended. Workflow #511 HOSTDESK-4: the
-//! fake is also the vendor's command line the placement asks (it answers by default) and serves
-//! HOSTDESK-4's tests.
+//! `Default`. Nothing of this machine is read, started or ended. Workflow #511 HOSTDESK-4: a
+//! placement reports the started host program's creation time, every start is the host program's,
+//! and the fake serves HOSTDESK-4's tests of the withdrawal.
 
 use super::gate_511_hostdesk1::{BACKGROUND, DEFAULT, EMULATOR, HOST, SERVICE_A, SERVICE_B};
 use crate::desktop::{
-    DesktopControl, DesktopSystem, DesktopSystemError, HostCommandCheck, HostPlacementReport,
-    HostPlacementRequest, HostProgram, HostProgramProcesses, HostProgramRoles, ProcessEnd,
+    DesktopControl, DesktopSystem, DesktopSystemError, HostPlacementReport, HostPlacementRequest,
+    HostProgram, HostProgramProcesses, HostProgramRoles, HostWithdrawal, ProcessEnd,
     ProcessSnapshotEntry, ProcessStart, StartError, StartedProcess, place_host_program,
+    withdraw_host_program,
 };
 use actingcommand_contract::{EmulatorHostPlacementFailure, EmulatorHostUnreadable};
 use std::cell::RefCell;
@@ -58,9 +59,6 @@ pub(super) struct Running {
 /// One start the placement asked for: desktop, executable, arguments and directory.
 pub(super) type Start = (String, PathBuf, String, PathBuf);
 
-/// A change the fake makes to its world when the placement asks the vendor's command line.
-pub(super) type OnAsk = Box<dyn FnOnce(&mut World)>;
-
 /// The system as the placement changes it, and what it was asked to do.
 pub(super) struct World {
     now: Duration,
@@ -75,12 +73,6 @@ pub(super) struct World {
     opened: Vec<String>,
     started: Vec<Start>,
     ended: Vec<u32>,
-    /// HOSTDESK-4: whether the vendor's command line answers through the host program.
-    pub(super) answers: bool,
-    /// HOSTDESK-4: what the world does when the vendor's command line is asked, once.
-    pub(super) on_ask: Option<OnAsk>,
-    /// HOSTDESK-4: the bound of each ask of the vendor's command line.
-    asked: Vec<Duration>,
 }
 
 impl World {
@@ -117,8 +109,8 @@ impl World {
 pub(super) struct Fake(RefCell<World>);
 
 impl Fake {
-    /// Nothing running, an executable in place, a job that lets a child leave it, a started
-    /// process's window showing after 2 s, and a vendor's command line that answers.
+    /// Nothing running, an executable in place, a job that lets a child leave it, and a started
+    /// process's window showing after 2 s.
     pub(super) fn new() -> Self {
         Self(RefCell::new(World {
             now: Duration::ZERO,
@@ -131,9 +123,6 @@ impl Fake {
             opened: Vec::new(),
             started: Vec::new(),
             ended: Vec::new(),
-            answers: true,
-            on_ask: None,
-            asked: Vec::new(),
         }))
     }
 
@@ -175,6 +164,11 @@ impl Fake {
         self
     }
 
+    /// HOSTDESK-4: the world changes after a placement, as `change` says.
+    pub(super) fn alter(&self, change: impl FnOnce(&mut World)) {
+        change(&mut self.0.borrow_mut());
+    }
+
     pub(super) fn place(&self, target: &str, may_attempt: bool) -> Option<HostPlacementReport> {
         self.place_from(Path::new(EXECUTABLE), target, may_attempt)
     }
@@ -196,7 +190,12 @@ impl Fake {
             wait: WAIT,
             may_attempt,
         };
-        place_host_program(self, self, &program, self, &request)
+        place_host_program(self, self, &program, &request)
+    }
+
+    /// HOSTDESK-4: the withdrawal of `placed`, a host program a placement started.
+    pub(super) fn withdraw(&self, placed: StartedProcess) -> Option<HostWithdrawal> {
+        withdraw_host_program(self, self, &PROCESSES, placed)
     }
 
     pub(super) fn ended(&self) -> Vec<u32> {
@@ -209,11 +208,6 @@ impl Fake {
 
     fn opened(&self) -> Vec<String> {
         self.0.borrow().opened.clone()
-    }
-
-    /// HOSTDESK-4: the bound of each ask of the vendor's command line.
-    pub(super) fn asked(&self) -> Vec<Duration> {
-        self.0.borrow().asked.clone()
     }
 
     /// HOSTDESK-4: the ids of the running processes of `image_names`, in the order they started.
@@ -233,18 +227,6 @@ impl Fake {
     /// Nothing was opened, started or ended.
     pub(super) fn untouched(&self) -> bool {
         self.opened().is_empty() && self.started().is_empty() && self.ended().is_empty()
-    }
-}
-
-/// HOSTDESK-4: the fake answers as `answers` says, after its world made the change `on_ask` holds.
-impl HostCommandCheck for Fake {
-    fn takes_commands(&self, bound: Duration) -> bool {
-        let mut world = self.0.borrow_mut();
-        world.asked.push(bound);
-        if let Some(change) = world.on_ask.take() {
-            change(&mut *world);
-        }
-        world.answers
     }
 }
 
@@ -428,6 +410,7 @@ fn hostdesk3_a_host_program_on_another_desktop_is_replaced_and_only_its_own_help
         fake.place(BACKGROUND, true),
         Some(HostPlacementReport::Replaced {
             process_id: FIRST_STARTED,
+            created: Some(u64::from(FIRST_STARTED)),
             replaced: 10,
             helpers_ended: 1,
             helpers_left: 0,
@@ -541,6 +524,7 @@ fn hostdesk3_a_host_program_that_does_not_run_is_started_on_the_target() {
         fake.place(BACKGROUND, true),
         Some(HostPlacementReport::Started {
             process_id: FIRST_STARTED,
+            created: Some(u64::from(FIRST_STARTED)),
             elapsed: Duration::from_secs(1),
         })
     );

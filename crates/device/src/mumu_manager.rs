@@ -14,10 +14,7 @@
 //! `not_installed`); the Runtime reads it once before a paired Nemu session opens without a
 //! configured `nemu_app_index`. No other `control ... app` subcommand is dispatched. The hidden
 //! `api` subcommand and every other mutating subcommand (`setting`, `launch`, `shutdown`,
-//! `restart`, ...) are never used. No vendor-private file is read. Workflow #511 HOSTDESK-4: the
-//! placement of the emulator host program asks `info -v all` once more, as its check that a host
-//! program it started takes commands (`answers_instance_listing`), bounded by what is left of the
-//! placement's bound and at most `MUMU_MANAGER_COMMAND_TIMEOUT`.
+//! `restart`, ...) are never used. No vendor-private file is read.
 
 use crate::adb::{
     ACTINGCOMMAND_NEMU_FOLDER_ENV, CommandProgram, decode_adb_text, run_raw_with_timeout,
@@ -1699,38 +1696,8 @@ fn shape_error(args: &[&str], expected: &str, value: &serde_json::Value) -> Devi
     )
 }
 
-/// Workflow #511 HOSTDESK-4 (since 0.12.116): whether the vendor tool answers one `info -v all`,
-/// discovery's read-only read, within `bound` and at most `MUMU_MANAGER_COMMAND_TIMEOUT`: exit 0, a
-/// JSON object, and no `{"errcode","errmsg"}` envelope with `errcode != 0` in it or in an entry.
-/// The placement's check that the emulator host program it started takes the tool's commands;
-/// nothing of the answer is kept, and a failure of any kind is no answer.
-pub(crate) fn answers_instance_listing(mumu_manager_path: &Path, bound: Duration) -> bool {
-    let bound = bound.min(MUMU_MANAGER_COMMAND_TIMEOUT);
-    let Ok(document) = run_json_within(mumu_manager_path, &INSTANCES_ARGS, bound) else {
-        return false;
-    };
-    document.as_object().is_some_and(|object| {
-        errcode_envelope(object).is_none()
-            && object.values().all(|entry| {
-                entry
-                    .as_object()
-                    .is_none_or(|entry| errcode_envelope(entry).is_none())
-            })
-    })
-}
-
 /// Runs one read-only subcommand, requires exit 0 and strict UTF-8 stdout, and parses JSON.
 fn run_json(mumu_manager_path: &Path, args: &[&str]) -> DeviceResult<serde_json::Value> {
-    run_json_within(mumu_manager_path, args, MUMU_MANAGER_COMMAND_TIMEOUT)
-}
-
-/// [`run_json`] bounded by `timeout` (Workflow #511 HOSTDESK-4: the placement's check runs within
-/// what is left of its bound).
-fn run_json_within(
-    mumu_manager_path: &Path,
-    args: &[&str],
-    timeout: Duration,
-) -> DeviceResult<serde_json::Value> {
     let path = mumu_manager_path.to_str().ok_or_else(|| {
         DeviceError::fatal(format!(
             "MuMuManager path is not valid UTF-8: {}",
@@ -1741,13 +1708,18 @@ fn run_json_within(
             crate::codes::DeviceStage::MumuManagerPath.location(),
         )
     })?;
-    let output =
-        run_raw_with_timeout(MUMU_MANAGER_PROGRAM, path, args, timeout).map_err(|error| {
-            error.with_diagnostic_if_absent(
-                DeviceErrorCategory::BackendLaunch,
-                crate::codes::DeviceStage::MumuManagerRun.location(),
-            )
-        })?;
+    let output = run_raw_with_timeout(
+        MUMU_MANAGER_PROGRAM,
+        path,
+        args,
+        MUMU_MANAGER_COMMAND_TIMEOUT,
+    )
+    .map_err(|error| {
+        error.with_diagnostic_if_absent(
+            DeviceErrorCategory::BackendLaunch,
+            crate::codes::DeviceStage::MumuManagerRun.location(),
+        )
+    })?;
     if output.stdout.len() > MAX_MUMU_MANAGER_OUTPUT_BYTES {
         return Err(DeviceError::fatal(format!(
             "MuMuManager {} produced {} stdout bytes, over the {MAX_MUMU_MANAGER_OUTPUT_BYTES} byte bound",

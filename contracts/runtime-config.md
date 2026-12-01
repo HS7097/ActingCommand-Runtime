@@ -1097,7 +1097,7 @@ it keeps its revision. Revision 39 (Workflow #511 HOSTDESK-3, since 0.12.115) ad
 | `emulator_host.background_desktop` | the desktop `background` names: 1 to 64 ASCII letters, digits, `-`, `_` or `.`, never `Default` in any case | `ActingCommandHost` | no (the configuration file changes it at the next start) |
 | `emulator_host.duplicate_confirm_ms` | milliseconds `1000..=60000`: how long after a read that finds only a service running twice a second read confirms it, on the Runtime clock | `5000` | yes |
 | `emulator_host.placement_spacing_ms` | milliseconds `60000..=86400000`: how long after one placement attempt of the host program the next may be made, on the Runtime clock (Workflow #511 HOSTDESK-3) | `600000` | yes |
-| `emulator_host.placement_wait_ms` | milliseconds `1000..=20000`: the bound of one placement, the replaced host program's exit and the new one showing on the desktop included, and since Workflow #511 HOSTDESK-4 the vendor's command line's check that the new one takes commands, asked within what is left of it; its top keeps a placement inside the margin an automatic start's key is renewed by (Workflow #511 HOSTDESK-3) | `15000` | yes |
+| `emulator_host.placement_wait_ms` | milliseconds `1000..=20000`: the bound of one placement, the replaced host program's exit and the new one showing on the desktop included; its top keeps a placement inside the margin an automatic start's key is renewed by (Workflow #511 HOSTDESK-3) | `15000` | yes |
 
 `next_start` moves nothing by itself, and a host program on another desktop holds no start; the
 status shows the setting and why the host program's place differs from it. Since Workflow #511

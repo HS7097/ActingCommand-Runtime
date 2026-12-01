@@ -2249,7 +2249,7 @@ service twice, and a read that could tell.
   or it does not run and the Runtime's own desktop is the setting's (the vendor's command line
   brings it up there).
 
-**Plain paths, and a check before the start goes on (Workflow #511 HOSTDESK-4, since 0.12.116).**
+**Plain paths, and the first launch as the check (Workflow #511 HOSTDESK-4, since 0.12.116).**
 On 12-02 the first replacement left a host program that the vendor's command line could not drive
 (every `control ... launch` exited `-502` until it was ended); the Runtime had started it by a
 verbatim path (`\\?\`), the vendor's command line starts it by a plain one. Discovery finds the
@@ -2260,23 +2260,28 @@ its working directory carry no verbatim prefix. An installation whose root has n
 volume named by its GUID) is not placed. A replaced host program's own arguments are found after
 its program in either writing, in quotes or not, a plain path with blanks too.
 
-Once the host program the Runtime started (or started in place of another) is seen alone on the
-setting's desktop, the vendor's command line is asked once, read-only (`info -v all`), within what
-is left of `emulator_host.placement_wait_ms` and at most its own 10 s bound for one command,
-whether it answers through that host program: exit 0 and a JSON object without a failing
-`{"errcode","errmsg"}` envelope. When it answers, the placement is told as before. When it does
-not, or nothing is left of the bound to ask in, that host program is ended (only while its process
-id still names the process the Runtime started, by its creation time; waited for at most 1 s) and
-then the helper processes that are its own children (by their parent, created after it), and
-nothing else; when its id names no such process any more, nothing under that id is ended:
-`emulator_host_placement_failed` with `placement_failure` `not_taking_commands`,
-`pid` the ended host program, `replaced_pid` the one it replaced, `remaining_count` what could not
-be ended, `os_error` the system's error when the host program itself could not be. No host program
-the Runtime started is left that takes no commands but one the system refused to end, which those
-values tell; one that someone else started (or whose id names another process by then) is never
-ended for it. The start goes on,
-and the vendor's command line brings the host program up its own way; the withdrawal is an attempt,
-so the next placement is `emulator_host.placement_spacing_ms` later at the earliest, never counted.
+No read-only query of the vendor's command line tells whether a host program takes its commands:
+while the host program of 12-02 refused every launch, discovery's `info -v all` kept answering. So
+**the first launch after a placement is its check**. A placement that started the host program
+(or started it in place of another) leaves it pending under the instance whose start decision
+placed it; that instance's next start decision places anew or clears it, and any launch that
+succeeds confirms it. When the vendor's command line refuses the launch of that instance's Start
+itself (a non-zero exit, whatever its code, or an `{"errcode","errmsg"}` envelope; not a launch
+that did not run, one that passed its 60 s bound, or one it took and whose readiness wait then
+failed), the Runtime withdraws that host program: it is ended only while its process id still
+names the process the Runtime started, by its creation time (waited for at most 1 s), then the
+helper processes that are its own children (by their parent, created after it), each waited for at
+most 1 s, and nothing else; when its id names no such process any more, nothing under that id is
+ended. It is recorded as `emulator_host_placement_failed` with `placement_failure`
+`not_taking_commands`, `pid` the ended host program, `replaced_pid` the one it replaced,
+`exit_code` the refused launch's, `remaining_count` what could not be ended and `os_error` the
+system's error when the host program itself could not be. Then, in the same start, on its key
+renewed to the Start's bound, the launch is dispatched once more, once, and the vendor's command
+line brings the host program up its own way; that launch's answer is the Start's, and a second
+refusal fails it as any refused launch (`emulator_control_failed`), with no third. A launch refused
+after a start decision that placed nothing ends nothing, and a host program someone else started
+(or whose id names another process by then) is never ended. The withdrawal is an attempt, so the
+next placement is `emulator_host.placement_spacing_ms` later at the earliest, never counted.
 
 **It never holds the start**: whatever it did, the start goes on as before. What it did is one
 record under the instance (an automatic start's also its report line): `emulator_host_started`,
@@ -2284,10 +2289,9 @@ record under the instance (an automatic start's also its report line): `emulator
 `emulator_host_breakaway_refused` (the Runtime's job lets no child leave it: nothing is started
 inside it), `emulator_host_updater_running` or `emulator_host_placement_spaced`. Two attempts are at
 least `emulator_host.placement_spacing_ms` apart on the Runtime clock, by time and never by count;
-one placement, the exit of the replaced host program, the new one showing and (HOSTDESK-4) the check
-that it takes commands included, is bounded by `emulator_host.placement_wait_ms`, and a withdrawal
-waits at most a second more for each process it ends. Placements run one at a time; no thread or
-timer places.
+one placement, the exit of the replaced host program and the new one showing included, is bounded by
+`emulator_host.placement_wait_ms`. Placements and withdrawals run one at a time; no thread or timer
+places.
 
 **Not supported.** Whether the emulators on a desktop other than the default one keep running and
 showing frames is not guaranteed after the session is locked and unlocked, after the display has

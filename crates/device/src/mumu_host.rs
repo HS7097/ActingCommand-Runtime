@@ -12,19 +12,17 @@
 //!
 //! Workflow #511 HOSTDESK-4 (since 0.12.116): the host program's executable by its plain path
 //! (discovery's path of the vendor's command line is canonical, so verbatim; the command line
-//! itself is still run by that path), and the vendor's command line as the placement's check that
-//! the host program it started takes commands (one `info -v all`).
+//! itself is still run by that path), and the withdrawal of a host program a placement started,
+//! with its own helpers, when the launch that followed it was refused.
 
 use crate::desktop::{
-    HOST_PLACEMENT_READ_BOUND, HostCommandCheck, HostPlacementReport, HostPlacementRequest,
-    HostProgram, HostProgramProcesses, HostProgramRoles, SystemDesktop, place_host_program,
-    plain_path, read_host_placement,
+    HOST_PLACEMENT_READ_BOUND, HostPlacementReport, HostPlacementRequest, HostProgram,
+    HostProgramProcesses, HostProgramRoles, HostWithdrawal, StartedProcess, SystemDesktop,
+    place_host_program, plain_path, read_host_placement, withdraw_host_program,
 };
 use crate::discovery::{DeviceDiscoveryProcess, mumu_instance_id};
-use crate::mumu_manager::answers_instance_listing;
 use actingcommand_contract::EmulatorHostPlacement;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 /// The host program under `nx_main`: it starts every emulator, so an emulator's windows land on
 /// the desktop it runs on.
@@ -94,23 +92,10 @@ pub(crate) fn mumu_host_executable(mumu_manager_path: &Path) -> Option<PathBuf> 
     Some(root.join(HOST_PROGRAM_DIRECTORY).join(HOST_PROGRAM))
 }
 
-/// HOSTDESK-4: the vendor's command line of one installation, by the path it is run by.
-struct MumuCommands<'a> {
-    mumu_manager_path: &'a Path,
-}
-
-impl HostCommandCheck for MumuCommands<'_> {
-    /// One `info -v all` within `bound`, at most the command line's own bound for one command.
-    fn takes_commands(&self, bound: Duration) -> bool {
-        answers_instance_listing(self.mumu_manager_path, bound)
-    }
-}
-
 /// HOSTDESK-3: one placement of MuMu's host program as `request` asks (`place_host_program`),
 /// for the installation whose vendor command line is `mumu_manager_path`. `None` on a platform
 /// without window stations, or when the path names no installation root (HOSTDESK-4: or one
-/// without a plain form). HOSTDESK-4: that command line confirms a host program the placement
-/// started.
+/// without a plain form).
 pub fn place_mumu_host(
     mumu_manager_path: &Path,
     request: &HostPlacementRequest,
@@ -121,6 +106,11 @@ pub fn place_mumu_host(
         processes: &MUMU_HOST_PROCESSES,
         executable: &executable,
     };
-    let commands = MumuCommands { mumu_manager_path };
-    place_host_program(&SystemDesktop, &SystemDesktop, &program, &commands, request)
+    place_host_program(&SystemDesktop, &SystemDesktop, &program, request)
+}
+
+/// HOSTDESK-4: the withdrawal of MuMu's host program `placed`, which a placement started, and of
+/// its own helpers (`withdraw_host_program`). `None` on a platform without window stations.
+pub fn withdraw_mumu_host(placed: StartedProcess) -> Option<HostWithdrawal> {
+    withdraw_host_program(&SystemDesktop, &SystemDesktop, &MUMU_HOST_PROCESSES, placed)
 }

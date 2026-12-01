@@ -72,7 +72,7 @@ fn split() -> EmulatorHostPlacement {
 pub(super) fn placements(reports: Vec<HostPlacementReport>) -> FakeHostPlacementScript {
     Arc::new(std::sync::Mutex::new(FakeHostPlacements {
         reports: VecDeque::from(reports),
-        requests: Vec::new(),
+        ..FakeHostPlacements::default()
     }))
 }
 
@@ -266,6 +266,7 @@ fn hostdesk3_placement_attempts_are_spaced_by_the_runtime_clock_not_counted() {
     let script = placements(vec![
         HostPlacementReport::Replaced {
             process_id: 1_000,
+            created: Some(1_000),
             replaced: 10,
             helpers_ended: 1,
             helpers_left: 0,

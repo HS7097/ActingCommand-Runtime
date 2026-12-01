@@ -31,8 +31,8 @@ mod tests {
     // Workflow #511 HOSTDESK-3 (0.12.115): the placement of a host program on its desktop through
     // a fake desktop system that changes as the placement acts.
     mod gate_511_hostdesk3;
-    // Workflow #511 HOSTDESK-4 (0.12.116): a host program started by plain paths, confirmed to
-    // take the vendor's commands, and withdrawn when it does not.
+    // Workflow #511 HOSTDESK-4 (0.12.116): a host program started by plain paths, and the
+    // withdrawal of one the placement started, which ends nothing of anyone else's.
     mod gate_511_hostdesk4;
 }
 
@@ -74,10 +74,11 @@ pub use codes::{
 };
 pub use desktop::{
     DEFAULT_DESKTOP, DesktopControl, DesktopSystem, DesktopSystemError, HOST_PLACEMENT_READ_BOUND,
-    HostCommandCheck, HostPlacementReport, HostPlacementRequest, HostProgram, HostProgramProcesses,
-    HostProgramRoles, INTERACTIVE_WINDOW_STATION, PlacementHazard, ProcessEnd,
-    ProcessSnapshotEntry, ProcessStart, StartError, StartedProcess, SystemDesktop, landing_desktop,
-    place_host_program, placement_hazard, placement_mismatch, read_host_placement, target_desktop,
+    HostPlacementReport, HostPlacementRequest, HostProgram, HostProgramProcesses, HostProgramRoles,
+    HostWithdrawal, INTERACTIVE_WINDOW_STATION, PlacementHazard, ProcessEnd, ProcessSnapshotEntry,
+    ProcessStart, StartError, StartedProcess, SystemDesktop, landing_desktop, place_host_program,
+    placement_hazard, placement_mismatch, read_host_placement, target_desktop,
+    withdraw_host_program,
 };
 pub use device_serial::{DeviceSerial, handset_label};
 pub use device_state::*;
@@ -92,7 +93,7 @@ pub use minitouch::*;
 pub use mumu::{
     MumuInstallSource, MumuInstanceImages, mumu_installation_root, mumu_instance_images,
 };
-pub use mumu_host::{place_mumu_host, read_mumu_host_placement};
+pub use mumu_host::{place_mumu_host, read_mumu_host_placement, withdraw_mumu_host};
 pub use mumu_manager::{
     BoundedMumuManagerReads, DeviceProcessPresence, DiscoveredMumuInstance, EmulatorControlFailure,
     EmulatorControlOutcome, EmulatorControlResult, InstanceState, MAX_MUMU_INSTANCE_NAME_BYTES,

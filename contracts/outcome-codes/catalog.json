@@ -7213,7 +7213,7 @@
           "description": "Within the bound, the host program the Runtime started was not seen with its windows on the target desktop."
         },
         "not_taking_commands": {
-          "description": "Workflow #511 HOSTDESK-4 (since 0.12.116): the host program the Runtime started was seen alone on the target desktop, but the vendor's command line, asked once and read-only within what was left of the bound, did not answer through it; so that host program was ended (only while its creation time was the start's) with its own helpers, and the vendor's command line brings the host program up its own way."
+          "description": "Workflow #511 HOSTDESK-4 (since 0.12.116): the first launch after a placement is its check. The Runtime started the host program for an emulator start (or started it in place of another), and the vendor's command line refused that start's launch (a non-zero exit, whatever its code, or an error envelope); so that host program was ended (only while its process id named the process of its creation time) with its own helpers, and the launch was dispatched once more in the same start, the vendor's command line bringing the host program up its own way."
         }
       }
     },
