@@ -4846,3 +4846,21 @@ tests = [
     "actingcommand-actinglab::bin:actinglab::commands::session_record::lab2_tests::s1_name_contains_expands_the_requests_wanted_names",
 ]
 incident = ["#482 S1"]
+
+# Workflow #500 SEEK (0.12.110; package 37; contracts/selection-graph.md, "A scan that seeks its page"), the kernel's half: a select step's scan paged by page-order evidence that writes seek {variable, members}. Over a stand-in of three pages of two stages: a first screen on the sought page taps nothing (start_check), and the same scan without seek rewinds and reads every page as before; taps go straight toward the sought page either way (rect forward, back_rect back; page 0 and the last page), each a rewind viewport; an absorbed tap is tapped again and a second in a row is selection_scan_start_unconfirmed; a tap over two pages, and a first screen with no page check or two, is selection_scan_alignment_rejected at select_scan_start; a tap past max_reposition_viewports is selection_scan_bounds_exceeded; the wanted stage missing from its page is selection_not_selected and an unread card there selection_result_blocked. Over synthetic neutral packages: admission takes such a scan and refuses each rule with its detail; a linear run with the rule's value taps from page 0 to page 2 and presses the stage, recording early_stopped, rewind_check and two rewind viewports; the default, a replay's --variable and the rule give the sought page offline, and a run with no value is contained_task_variable_value_missing. The Lab's revision table counts page_order.seek as 37.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-execution-kernel::lib::contained_task::gate_500_seek::seek_a_first_screen_on_the_sought_page_taps_nothing",
+    "actingcommand-execution-kernel::lib::contained_task::gate_500_seek::seek_taps_straight_toward_the_sought_page_either_way",
+    "actingcommand-execution-kernel::lib::contained_task::gate_500_seek::seek_an_absorbed_tap_is_tapped_again_and_a_second_in_a_row_fails",
+    "actingcommand-execution-kernel::lib::contained_task::gate_500_seek::seek_a_tap_over_two_pages_fails_unexpected_displacement",
+    "actingcommand-execution-kernel::lib::contained_task::gate_500_seek::seek_a_first_screen_without_a_page_check_or_with_two_fails",
+    "actingcommand-execution-kernel::lib::contained_task::gate_500_seek::seek_taps_count_against_max_reposition_viewports",
+    "actingcommand-execution-kernel::lib::contained_task::gate_500_seek::seek_the_wanted_stage_missing_from_its_page_is_not_selected",
+    "actingcommand-execution-kernel::lib::contained_task::gate_500_seek::seek_admission_takes_a_scan_that_seeks_its_page_and_refuses_each_rule",
+    "actingcommand-execution-kernel::lib::contained_task::gate_500_seek::seek_a_linear_run_taps_from_its_first_screen_to_the_sought_page_and_presses_its_stage",
+    "actingcommand-execution-kernel::lib::contained_task::gate_500_seek::seek_the_value_comes_from_the_default_the_replays_variable_or_the_rule",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_500_seek::seek_a_scan_that_seeks_its_page_needs_revision_37_and_nothing_else_does",
+]
+incident = ["#500 SEEK"]

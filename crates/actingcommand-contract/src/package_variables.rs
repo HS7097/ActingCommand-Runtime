@@ -523,6 +523,42 @@ pub fn variable_value_json(value: &Value) -> String {
     value.to_string()
 }
 
+/// Workflow #500 SEEK (`contracts/selection-graph.md`, "A scan that seeks its page"): the one page
+/// of `pages` (each the option values it shows, page 0 first) that shows `key`; `None` when no page
+/// shows it or more than one does. A scan that seeks its page by a variable finds the page of the
+/// key the variable ranks first by it.
+pub fn page_holding(pages: &[Vec<String>], key: &str) -> Option<usize> {
+    let mut holding = pages
+        .iter()
+        .enumerate()
+        .filter(|(_, page)| page.iter().any(|shown| shown == key))
+        .map(|(index, _)| index);
+    let page = holding.next()?;
+    holding.next().is_none().then_some(page)
+}
+
+/// Workflow #500 SEEK: the first option of `variable`, in its declaration's order, that does not lie
+/// on exactly one page of `pages` (as [`page_holding`] reads them), with the number of pages that
+/// show it (0, or 2 and more); `None` when every option lies on exactly one. Admission refuses a
+/// scan that seeks its page by `variable` with such an option, so that every value a run reads of
+/// the variable names one page. A variable without options (`integer`, `switch`) has none to place.
+pub fn option_off_one_page(
+    variable: &PackageVariable,
+    pages: &[Vec<String>],
+) -> Option<(String, usize)> {
+    let options: &[GoalOption] = match &variable.kind {
+        VariableKind::Choice { options, .. } | VariableKind::Ordered { options, .. } => options,
+        VariableKind::Integer { .. } | VariableKind::Switch { .. } => &[],
+    };
+    options.iter().find_map(|option| {
+        let showing = pages
+            .iter()
+            .filter(|page| page.contains(&option.value))
+            .count();
+        (showing != 1).then(|| (option.value.clone(), showing))
+    })
+}
+
 /// A variable's type with its members. Workflow #455 TK-1: each `default` is `None` exactly for a
 /// variable a rule gives (`given_by`), which writes none; every other variable has one.
 #[derive(Debug, Clone, PartialEq, Eq)]

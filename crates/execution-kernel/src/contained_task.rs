@@ -118,6 +118,9 @@ mod gate_503_list_c;
 // Workflow #503 LIST-D: a list reading over a layout that declares its own evaluation budget.
 #[cfg(test)]
 mod gate_503_list_d;
+// Workflow #500 SEEK: a select step's paged scan seeks its page by a variable.
+#[cfg(test)]
+mod gate_500_seek;
 // Workflow #450 FL-1a and FL-1b: a list grouped from fields read one position per frame.
 mod field_list;
 // Workflow #450 FL-1a and FL-1b: the field list's named tests, the kernel's halves.
