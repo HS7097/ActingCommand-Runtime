@@ -355,6 +355,12 @@ actingcommand_contract::outcome_vocabulary! {
         /// declaration but its default, the select's policy facts, gates and scoring) or the select's
         /// names it reads are not as `record stop` writes them for a select with a variable.
         MembersEdited => "members_edited",
+        /// #482 S1: the region of a check of the select, relative to the card's top-left corner,
+        /// does not lie inside every slot, or inside the row.
+        CheckRegionOutside => "check_region_outside",
+        /// #482 S1: the rectangle of the step's own frame a check of the select is measured or cut
+        /// at (`from`) does not lie inside the frame.
+        CheckFromOutsideFrame => "check_from_outside_frame",
     }
 }
 

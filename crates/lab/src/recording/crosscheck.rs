@@ -7,6 +7,7 @@
 //! the first step under an overall darkening). Every refusal is
 //! `record_artifact_admission_failed` or `record_step_self_mismatch`; warnings never refuse.
 
+use super::checks::{CHECK_FAILED, demonstrated_failure, slot_verdicts, without_check_gates};
 use super::ending::ending_invalid;
 use super::follow::followed_evaluation_box;
 use super::frames::LoadedFrame;
@@ -1065,6 +1066,16 @@ pub(crate) fn select_checks(
         }
         let override_document = (!spec.keeps_pressed_alone())
             .then(|| select_policy_document(plan, step, spec, spec.pressed_name()));
+        // #482 S1: the pressed name's constant policy without the checks' gates, by which the
+        // slot the demonstration pressed is found before a press is executed.
+        let unchecked = (!spec.checks.is_empty()).then(|| {
+            without_check_gates(&select_policy_document(
+                plan,
+                step,
+                spec,
+                spec.pressed_name(),
+            ))
+        });
         let executed = step
             .step
             .click
@@ -1132,6 +1143,19 @@ pub(crate) fn select_checks(
                 },
             };
             if frame.role == "primary" {
+                // #482 S1: the slot the demonstration pressed passes every check of the select.
+                let bare = || -> LabResult<Option<u32>> {
+                    let Some(document) = unchecked.as_ref() else {
+                        return Ok(None);
+                    };
+                    Ok(run(Some(document))?
+                        .ok()
+                        .and_then(|decided| decided.kind.slot()))
+                };
+                if let Some(detail) = demonstrated_failure(spec, &default, executed, bare)? {
+                    failures.fail(on(), select_mismatch(step, frame, CHECK_FAILED, detail))?;
+                    continue;
+                }
                 let Some(slot) = pressed.slot() else {
                     failures.fail(
                         on(),
@@ -1170,6 +1194,8 @@ pub(crate) fn select_checks(
                 frame_id: frame.frame_id.clone(),
                 pressed,
                 default: default.kind,
+                // #482 S1: each slot's checks on the frame.
+                checks: slot_verdicts(spec, &default),
             });
         }
         records.push(public_select_record(

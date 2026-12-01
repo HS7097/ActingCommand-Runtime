@@ -4831,3 +4831,18 @@ tests = [
     "actingcommand-actinglab::bin:actinglab::tests::gate_463_s311::t482_a_trial_carries_its_prerequisite_from_the_same_checkout",
 ]
 incident = ["#482 T"]
+
+# #482 S1 (0.12.110; contracts/lab-recording.md, "Checks on a card"): a Lab recording's select declares checks each card must pass besides its name (template, colour, colour digest measured at from on the step's own frame, or a text the card contains), each a passed feature with a target per slot and a boolean_equals gate that drops a card whose check reads nothing; the mark reports every check of every slot on every frame. A colour check excludes the sold-out card item_a, the package and the kernel tap item_b, and item_a where nothing is sold (1); a text check that reads nothing on a card leaves it unchosen, its gate on_unknown drop_candidate (2); a check region outside its slot is check_region_outside, a from outside the frame check_from_outside_frame, the shape's own rules validation_failed, a demonstration pressing the sold-out card select_check_failed, nothing written (3); --name-contains expands into wanted.fixed by the identity's comparison, refused with its reason otherwise (4, and the command line's flag beside --request-json and refused without one); every kind of check goes from the declaration to the kernel's admission, the template's picture an asset and the digest's cells the measured ones (5); sixteen slots with a text check declare provider_evaluations 32, admitted (6); a select without checks generates its policy document byte for byte as before, its layout, targets and decisions unchanged (7).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab::lib::gate_482_s1::s1_a_sold_out_card_is_excluded_by_its_check",
+    "actingcommand-lab::lib::gate_482_s1::s1_a_card_whose_check_reads_nothing_is_dropped",
+    "actingcommand-lab::lib::gate_482_s1::s1_each_check_rule_is_refused_with_its_word",
+    "actingcommand-lab::lib::gate_482_s1::s1_name_contains_expands_into_the_wanted_names",
+    "actingcommand-lab::lib::gate_482_s1::s1_every_kind_of_check_goes_from_the_declaration_to_the_kernels_admission",
+    "actingcommand-lab::lib::gate_482_s1::s1_sixteen_slots_with_a_text_check_declare_their_evaluations",
+    "actingcommand-lab::lib::gate_482_s1::s1_a_select_without_checks_is_generated_as_before",
+    "actingcommand-actinglab::bin:actinglab::commands::session_record::lab2_tests::s1_name_contains_expands_the_requests_wanted_names",
+]
+incident = ["#482 S1"]
