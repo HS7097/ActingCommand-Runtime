@@ -5,8 +5,10 @@
 //! adb.
 //!
 //! One command per run (`acib devices`, `info`, `services`, `images`, `apps`, `screenshot`,
-//! `orientation`, `running` and `probe`, which only read; `launch` and `stop`, which start and
-//! end one application on the phone; see `args.rs` and `README.md`). Each run prints one JSON
+//! `orientation`, `running`, `probe` and (ACIB-TOUCH) `hid-probe`, which only read; `launch` and
+//! `stop`, which start and end one application on the phone; (ACIB-TOUCH) `stream`, which starts
+//! and stops the screen's media stream, and `tap`, `long-tap`, `swipe` and `drag`, which touch the
+//! screen; see `args.rs` and `README.md`). Each run prints one JSON
 //! line on standard output and ends with status 0 when the command was answered, 1 when it was
 //! refused or failed, the line then naming this program's `problem` word and, where the library
 //! gave one, its error text (of `probe`'s ways and, from the installation proxy's lookup on, of
@@ -23,6 +25,8 @@ mod answer;
 mod args;
 mod bridge;
 mod framing;
+mod gesture;
+mod hid;
 mod key;
 mod matching;
 mod out_file;
@@ -139,8 +143,10 @@ mod tests {
     /// program never makes", which names each with its file and line and what it would do to the
     /// phone: they restart, shut down, put to sleep or into recovery a phone, unpair it, change
     /// its settings, install, upgrade or remove an application or change its data, or change what
-    /// the phone has mounted, holds on its pasteboard or shows.
-    const NEVER_MADE: [(&str, &str); 40] = [
+    /// the phone has mounted, holds on its pasteboard or shows; (ACIB-TOUCH) or press its
+    /// hardware buttons (the power and lock buttons lock it), type on it, scroll it, make a
+    /// system's edge gesture on it, or send any raw report to any of its HID surfaces.
+    const NEVER_MADE: [(&str, &str); 53] = [
         ("DiagnosticsRelayClient", "restart"),
         ("DiagnosticsRelayClient", "shutdown"),
         ("DiagnosticsRelayClient", "sleep"),
@@ -181,6 +187,19 @@ mod tests {
         ("PasteboardServiceClient", "set_text"),
         ("PasteboardServiceClient", "set_image"),
         ("OrientationServiceClient", "rotate"),
+        ("IndigoHidClient", "send_button"),
+        ("IndigoHidClient", "send_keyboard"),
+        ("IndigoHidClient", "send_digitizer"),
+        ("IndigoHidClient", "send_scroll"),
+        ("IndigoHidClient", "send_vendor_defined"),
+        ("UniversalHidServiceClient", "send_report"),
+        ("UniversalHidServiceClient", "send_digitizer"),
+        ("UniversalHidServiceClient", "create_main_keyboard"),
+        ("UniversalHidServiceClient", "set_main_keyboard_usages"),
+        ("UniversalHidServiceClient", "main_keyboard_key_down"),
+        ("UniversalHidServiceClient", "main_keyboard_key_up"),
+        ("UniversalHidServiceClient", "reset_main_keyboard"),
+        ("UniversalHidServiceClient", "remove_main_keyboard"),
     ];
 
     /// (ACIB-3d, fix round 2) The heading of the README's section of the calls this program never
@@ -190,11 +209,13 @@ mod tests {
     /// (ACIB-3d, fix round 2) Every source file of `acib`, by its path under `src/`, with its text.
     /// A file added under `src/` is added here (its path and `include_str!` of it), or
     /// [`the_source_names_none_of_the_calls_this_program_never_makes`] fails, naming it.
-    const SOURCES: [(&str, &str); 13] = [
+    const SOURCES: [(&str, &str); 15] = [
         ("answer.rs", include_str!("answer.rs")),
         ("args.rs", include_str!("args.rs")),
         ("bridge.rs", include_str!("bridge.rs")),
         ("framing.rs", include_str!("framing.rs")),
+        ("gesture.rs", include_str!("gesture.rs")),
+        ("hid.rs", include_str!("hid.rs")),
         ("key.rs", include_str!("key.rs")),
         ("main.rs", include_str!("main.rs")),
         ("matching.rs", include_str!("matching.rs")),
@@ -259,7 +280,8 @@ mod tests {
     /// that this file names none of the calls itself. The README's section names exactly these
     /// calls, in this order, each as the first call of an item of its list. The files read are
     /// [`SOURCES`], and every file under `src/` is one of them: a file the test does not know fails
-    /// it, by its path.
+    /// it, by its path. (ACIB-TOUCH) No code line names the library's Indigo client (but as a
+    /// quoted name, as [`NEVER_MADE`] does) or its service (`hid.indigo`): `acib` never opens it.
     #[test]
     fn the_source_names_none_of_the_calls_this_program_never_makes() {
         // A method call, one with generic arguments, a path through the type, through an alias of
@@ -344,6 +366,8 @@ mod tests {
         }
         assert_eq!(found.len(), known.len(), "SOURCES names each file once");
 
+        let indigo = ["Indigo", "HidClient"].concat();
+        let indigo_service = ["hid", ".indigo"].concat();
         for (file, text) in SOURCES {
             let code = text
                 .lines()
@@ -355,6 +379,13 @@ mod tests {
                         "src/{file} names {client}::{method}: {line}"
                     );
                 }
+                let names_indigo = line
+                    .match_indices(indigo.as_str())
+                    .any(|(at, _)| !line[..at].ends_with('"'));
+                assert!(
+                    !names_indigo && !line.contains(indigo_service.as_str()),
+                    "src/{file} names the Indigo client: {line}"
+                );
             }
         }
     }

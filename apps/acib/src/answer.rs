@@ -21,8 +21,14 @@
 //! each way it asked the phone a word of its own lists, an error kind, a count of entries and
 //! the counts of what the phone sent ([`PhoneSent`]), and nothing else; the line of `services
 //! --service` ([`ServiceLine`]) what the discovery handshake says of one service, each name
-//! cut as `redact.rs` cuts a service's name.
+//! cut as `redact.rs` cuts a service's name. (ACIB-TOUCH) The lines of `hid-probe` ([`HidProbe`])
+//! and `stream` ([`StreamLine`]) hold of the display service's answers only their [`Shape`]
+//! (kinds, counts, booleans and member names cut as a service's name), of the HID service's
+//! surfaces their numbers and usages and never a product's name, and of the screen's media stream
+//! only counts of its datagrams; the line of a gesture ([`Touch`]) its frame's size, the points it
+//! sent in the normalized space, what was sent and whether the contact was lifted.
 
+use crate::gesture::{FrameOrientation, FrameSize, Normalized, Performed};
 use crate::key::DeviceKey;
 use crate::matching::Look;
 use crate::redact;
@@ -46,6 +52,14 @@ pub enum CommandName {
     Launch,
     Stop,
     Probe,
+    /// (ACIB-TOUCH) `hid-probe` on the command line.
+    HidProbe,
+    Stream,
+    Tap,
+    /// (ACIB-TOUCH) `long-tap` on the command line.
+    LongTap,
+    Swipe,
+    Drag,
 }
 
 /// Why a command was refused or failed: this program's own words, not Runtime outcome codes.
@@ -56,7 +70,7 @@ pub enum CommandName {
 #[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(rename_all = "snake_case")]
 pub enum Problem {
-    /// The command line is not one of the eleven commands with their options.
+    /// The command line is not one of the seventeen commands with their options.
     CommandLineInvalid,
     /// The async runtime of this process could not be built.
     AsyncRuntimeFailed,
@@ -123,7 +137,10 @@ pub enum Problem {
     OutWriteFailed,
     /// The remote service discovery handshake lists no service of the way asked for (of
     /// `services --service`, no service of the name given; of `probe`, no application service;
-    /// of `running`, `launch` and `stop`, no instruments server).
+    /// of `running`, `launch` and `stop`, no instruments server; ACIB-TOUCH: of `stream` and the
+    /// gestures, no display service, and of a gesture no HID service, which it answers on its
+    /// line, with the stream stopped, as it does `service_unreachable` and
+    /// `service_handshake_failed` of the HID service, with the error's kind).
     ServiceNotListed,
     /// A remote service inside the tunnel took the connection, but its own first exchange
     /// failed (a CoreDevice service's XPC handshake, the instruments server's first message).
@@ -180,6 +197,48 @@ pub enum Problem {
     /// and the instruments server was not asked (the line's `installed` is false, as `running`
     /// and `stop` answer it).
     NotInstalled,
+    /// (ACIB-TOUCH) The display service answered a request that starts the screen's media stream
+    /// (the audio stream's, then the video stream's; `audio_started` tells which) with an error,
+    /// or the stream's sockets inside the tunnel could not be made; the line names the error's
+    /// [`ErrorKind`]. The stream is stopped all the same once a start was sent; nothing was
+    /// pressed.
+    StreamStartFailed,
+    /// (ACIB-TOUCH) A start of the stream was sent and not answered before the command's deadline
+    /// less its reserve ([`crate::gesture::RESERVE_MS`]): the stream is stopped all the same;
+    /// nothing was pressed.
+    StreamStartUnanswered,
+    /// (ACIB-TOUCH) The command's deadline less its reserve came before the step that changes the
+    /// phone could be taken, or finished in time: of `stream`, before the start was sent; of a
+    /// gesture, while the stream settled, the HID service was connected or listed its surfaces,
+    /// or before the clearing or the press was sent, or with less time left than the gesture
+    /// takes. Nothing was pressed.
+    NoTimeLeft,
+    /// (ACIB-TOUCH) A gesture: the HID service did not answer its list of surfaces with one; the
+    /// line names the error's [`ErrorKind`]. Nothing was pressed.
+    HidSurfacesFailed,
+    /// (ACIB-TOUCH) A gesture: the HID service's list holds no main touchscreen (surface 257).
+    /// Nothing was pressed.
+    TouchscreenNotListed,
+    /// (ACIB-TOUCH) A gesture: the clearing (every contact identity lifted) could not be sent; the
+    /// line names the error's [`ErrorKind`]. Nothing was pressed.
+    ReleaseAllFailed,
+    /// (ACIB-TOUCH) A gesture: a touch could not be sent (the line's `gesture` names how many were,
+    /// and the error's kind); the lift was sent after it (`released`).
+    TouchSendFailed,
+    /// (ACIB-TOUCH) A gesture: its deadline (the command's, less its reserve) came before its last
+    /// touch was sent; the lift was sent after it (`released`).
+    GestureDeadlineReached,
+    /// (ACIB-TOUCH) A gesture: its lift could not be sent, after the touches ended in any way (the
+    /// line's `gesture` names how): **the phone may still hold the press**. This word comes before
+    /// any other the gesture could answer.
+    ReleaseFailed,
+    /// (ACIB-TOUCH) The display service answered the stop of the stream with an error (the line
+    /// names its [`ErrorKind`]): the stream may still be on. Answered only when nothing before it
+    /// failed.
+    StreamStopFailed,
+    /// (ACIB-TOUCH) The stop of the stream was not answered in the time kept for it: the stream may
+    /// still be on. Answered only when nothing before it failed.
+    StreamStopUnanswered,
 }
 
 /// How a request failed, by this program's own words: what the library's error tells apart, and
@@ -196,7 +255,7 @@ pub enum ErrorKind {
     /// The application service answered with its error in place of an output (the library's
     /// `CoreDevice(DeviceError)`): the phone refused the request. Only `probe` asks that
     /// service; the installation proxy's and the instruments server's errors have no such kind
-    /// in the library.
+    /// in the library. (ACIB-TOUCH) Of the display service, a CoreDevice service too, the same.
     DeviceRefused,
     /// What the phone sent is not in the shape the library reads (`UnexpectedResponse`, `Plist`,
     /// `CoreDevice(MissingField)`, `CoreDevice(MalformedField)`), or (ACIB-3c) not in the shape
@@ -787,8 +846,9 @@ impl Way {
 /// (`--via`): each sends the instruments server's `killPid:` once per process of the application,
 /// on its process control channel, in a form of its own (README). On a phone with iOS 27.0.1
 /// (2026-11-19) the library's own form ended nothing, sent as the library sends it (`library`) and
-/// with its answer waited for (`primitive`); (fix round 1) `primitive`, the form that is known, is
-/// the default, and `archived` is sent only when `--via` names it.
+/// with its answer waited for (`primitive`); (ACIB-TOUCH) on 2026-12-01 the same phone's
+/// application was ended by `archived` in each of three rounds and by `primitive` in none of six,
+/// so `archived` is the default, and `primitive` is sent only when `--via` names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StopWay {
@@ -798,7 +858,8 @@ pub enum StopWay {
     /// The pid archived as a number (the form in which the library's own device information
     /// client sends a pid: idevice 0.1.68, `services/dvt/device_info.rs` 95-122), an answer asked
     /// for and waited for. How the phone's server reads this form of `killPid:` the library's
-    /// source does not show (README): it is never the default.
+    /// source does not show (README); (ACIB-TOUCH) it is the default, the one way that ended an
+    /// application on a phone.
     Archived,
     /// The library's own `kill_app`, unchanged: the pid as a 32-bit number, no answer asked for.
     Library,
@@ -940,6 +1001,36 @@ pub enum Stage {
     /// `look_connection`) and the looks at the list of running processes after the kills, and the
     /// waits between them.
     LooksAfterKills,
+    /// (ACIB-TOUCH) `hid-probe`, `stream` and the gestures: the connection inside the tunnel to the
+    /// display service, `com.apple.coredevice.displayservice`, and its RemoteXPC handshake.
+    DisplayConnection,
+    /// (ACIB-TOUCH) `hid-probe`: the display service's media support information.
+    MediaSupport,
+    /// (ACIB-TOUCH) `hid-probe` and `stream` (with the stream on): the display service's status of
+    /// its media stream server.
+    StreamStatus,
+    /// (ACIB-TOUCH) `stream` and the gestures: the stream's two sockets inside the tunnel, then the
+    /// start of the audio stream and of the video stream, each answered.
+    StreamStart,
+    /// (ACIB-TOUCH) `stream`: the stream held, its datagrams counted.
+    StreamHold,
+    /// (ACIB-TOUCH) The gestures: the stream held a moment before the HID service is connected.
+    StreamSettle,
+    /// (ACIB-TOUCH) `hid-probe` and the gestures: the connection inside the tunnel to the HID
+    /// service, `com.apple.coredevice.hid.universalhidservice`, and its RemoteXPC handshake.
+    HidConnection,
+    /// (ACIB-TOUCH) `hid-probe` and the gestures: the HID service's list of surfaces.
+    HidSurfaces,
+    /// (ACIB-TOUCH) The gestures: the clearing, every contact identity lifted.
+    ReleaseAll,
+    /// (ACIB-TOUCH) The gestures: the press and each touch after it, at their times.
+    Gesture,
+    /// (ACIB-TOUCH) The gestures: the lift.
+    Release,
+    /// (ACIB-TOUCH) `stream` and the gestures: the stop of the stream.
+    StreamStop,
+    /// (ACIB-TOUCH) `stream`: the display service's status once the stream is stopped.
+    StoppedStatus,
 }
 
 /// How long each finished stage of `running`, `launch` or `stop` took, in whole
@@ -1664,6 +1755,267 @@ impl Stop {
     }
 }
 
+/// (ACIB-TOUCH) The levels of a dictionary the display service answered whose members are named
+/// ([`Shape`]): the answer's own and its members'.
+const NAMED_LEVELS: usize = 2;
+/// (ACIB-TOUCH) The most members of one dictionary a [`Shape`] names.
+const MOST_MEMBERS: usize = 64;
+
+/// (ACIB-TOUCH) The kind of a value the display service answered, by this program's own words, as
+/// its answer reads once turned into JSON (a property list's data reads as a list of its bytes,
+/// its date as a text, its numbers of every kind as a number).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ValueKind {
+    Dictionary,
+    List,
+    Text,
+    Number,
+    Boolean,
+    Null,
+}
+
+/// (ACIB-TOUCH) The shape of a value the display service answered, never its content: its kind,
+/// of a dictionary and a list how many members or items it holds (`count`), of a boolean its
+/// value, and of a dictionary of the first [`NAMED_LEVELS`] levels its members, at most
+/// [`MOST_MEMBERS`], in the order the answer holds them, each by its name (cut as a service's name
+/// is: `redact.rs`) with its own shape, and how many more it holds (`unnamed`). No text, number or
+/// byte of the answer is in it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Shape {
+    pub kind: ValueKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub count: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<bool>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub members: Vec<Member>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unnamed: Option<usize>,
+}
+
+/// (ACIB-TOUCH) A member of a dictionary of a [`Shape`]: its name and its shape.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Member {
+    pub name: String,
+    #[serde(flatten)]
+    pub shape: Shape,
+}
+
+impl Shape {
+    /// The shape of `value`, as the display service answered it turned into JSON.
+    pub fn of(value: &serde_json::Value) -> Self {
+        Self::named(value, NAMED_LEVELS)
+    }
+
+    /// The shape of `value`, its dictionaries' members named `levels` levels down.
+    fn named(value: &serde_json::Value, levels: usize) -> Self {
+        use serde_json::Value;
+        let leaf = |kind| Self {
+            kind,
+            count: None,
+            value: None,
+            members: Vec::new(),
+            unnamed: None,
+        };
+        match value {
+            Value::Null => leaf(ValueKind::Null),
+            Value::Bool(value) => Self {
+                value: Some(*value),
+                ..leaf(ValueKind::Boolean)
+            },
+            Value::Number(_) => leaf(ValueKind::Number),
+            Value::String(_) => leaf(ValueKind::Text),
+            Value::Array(items) => Self {
+                count: Some(items.len()),
+                ..leaf(ValueKind::List)
+            },
+            Value::Object(members) => {
+                let named: Vec<Member> = if levels == 0 {
+                    Vec::new()
+                } else {
+                    members
+                        .iter()
+                        .take(MOST_MEMBERS)
+                        .map(|(name, member)| Member {
+                            name: redact::shown_name(name),
+                            shape: Self::named(member, levels - 1),
+                        })
+                        .collect()
+                };
+                let unnamed = members.len() - named.len();
+                Self {
+                    count: Some(members.len()),
+                    members: named,
+                    unnamed: (unnamed > 0).then_some(unnamed),
+                    ..leaf(ValueKind::Dictionary)
+                }
+            }
+        }
+    }
+}
+
+/// (ACIB-TOUCH) What one read of `hid-probe` or `stream` came to, by this program's own words, one
+/// cause each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PartOutcome {
+    /// The service answered (the shape of its answer, or its surfaces, beside).
+    Answered,
+    /// The discovery handshake lists no such service.
+    ServiceNotListed,
+    /// The connection to its port inside the tunnel failed (`error_kind`).
+    ServiceUnreachable,
+    /// The library's RemoteXPC handshake on the connection failed (`error_kind`).
+    HandshakeFailed,
+    /// The request failed (`error_kind`): the phone refused it, its answer was not read, or the
+    /// connection failed.
+    Failed,
+    /// No answer within the wait (of `hid-probe`, `--wait-ms`: the connection, its handshake or the
+    /// request; of `stream`, the time kept for it).
+    NoAnswer,
+    /// The command's deadline left no time to ask.
+    NotAsked,
+}
+
+/// (ACIB-TOUCH) One read of `hid-probe` or `stream`: its word, the kind of its error where the
+/// library gave one, and the shape of what the service answered.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Part {
+    pub outcome: PartOutcome,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_kind: Option<ErrorKind>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shape: Option<Shape>,
+}
+
+impl Part {
+    /// The service answered `value`, of which the shape is named.
+    pub fn answered(value: &serde_json::Value) -> Self {
+        Self {
+            outcome: PartOutcome::Answered,
+            error_kind: None,
+            shape: Some(Shape::of(value)),
+        }
+    }
+
+    /// The read came to `outcome`, of `kind` where the library gave an error.
+    pub fn unanswered(outcome: PartOutcome, kind: Option<ErrorKind>) -> Self {
+        Self {
+            outcome,
+            error_kind: kind,
+            shape: None,
+        }
+    }
+}
+
+/// (ACIB-TOUCH) A surface the HID service lists: its service identifier (a number the phone gives
+/// the surface while it runs; the main touchscreen's is 257), its primary usage page and usage,
+/// and of its product's name only that it has one (`withheld`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Surface {
+    pub service_id: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub usage_page: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub usage: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub product: Option<&'static str>,
+}
+
+/// (ACIB-TOUCH) The HID service's list of surfaces, of `hid-probe`: its word, its error's kind, the
+/// surfaces, and whether the main touchscreen is among them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Surfaces {
+    pub outcome: PartOutcome,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_kind: Option<ErrorKind>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub surfaces: Option<Vec<Surface>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub touchscreen: Option<bool>,
+}
+
+/// (ACIB-TOUCH) `acib hid-probe --device <n> [--wait-ms <ms>]`, read-only: the display service's
+/// media support information and the status of its media stream server, each as a [`Part`], and
+/// the HID service's list of surfaces. The command is answered (status 0) when all three were.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct HidProbe {
+    pub command: CommandName,
+    pub device: u32,
+    pub wait_ms: u64,
+    pub media_support: Part,
+    pub stream_status: Part,
+    pub hid_surfaces: Surfaces,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stage_ms: Option<StageTimes>,
+}
+
+/// (ACIB-TOUCH) What a command did with the screen's media stream: whether a start was sent (from
+/// then on the stream is stopped, however the command goes on), whether the audio stream and the
+/// video stream were started, whether the stop was answered (none when no start was sent) and the
+/// kind of its error, and how many datagrams the stream's two sockets took: counted, never read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+pub struct StreamFacts {
+    pub start_sent: bool,
+    pub audio_started: bool,
+    pub video_started: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stopped: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stop_error_kind: Option<ErrorKind>,
+    pub audio_datagrams: u64,
+    pub video_datagrams: u64,
+}
+
+/// (ACIB-TOUCH) `acib stream --device <n> [--hold-ms <ms>]`: the stream started, held (`held_ms`,
+/// at most `hold_ms`), the display service's status read while it is on (`status`), the stream
+/// stopped and the status read again (`stopped_status`). A problem of the start or the stop is the
+/// line's (status 1); the two reads are parts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StreamLine {
+    pub command: CommandName,
+    pub device: u32,
+    pub hold_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub held_ms: Option<u64>,
+    pub stream: StreamFacts,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<Part>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stopped_status: Option<Part>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub problem: Option<Problem>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_kind: Option<ErrorKind>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stage_ms: Option<StageTimes>,
+}
+
+/// (ACIB-TOUCH) `acib tap`, `long-tap`, `swipe` and `drag`: the frame and how it was read, the
+/// gesture's points in the normalized space as sent (its press, then where each move ends), its
+/// planned length, what the runner did (`gesture`: named once the clearing was tried; `released`
+/// says whether the lift was sent), what was done with the stream, and the problem with its
+/// error's kind.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Touch {
+    pub command: CommandName,
+    pub device: u32,
+    pub frame: FrameSize,
+    pub orientation: FrameOrientation,
+    pub points: Vec<Normalized>,
+    pub planned_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gesture: Option<Performed>,
+    pub stream: StreamFacts,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub problem: Option<Problem>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_kind: Option<ErrorKind>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stage_ms: Option<StageTimes>,
+}
+
 /// A refused or failed command.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Refused {
@@ -1708,6 +2060,9 @@ pub enum Line {
     Stop(Stop),
     Service(ServiceLine),
     Probe(Probe),
+    HidProbe(HidProbe),
+    Stream(StreamLine),
+    Touch(Touch),
     Refused(Refused),
 }
 
@@ -1795,6 +2150,18 @@ impl Line {
                 stage_ms: Some(times),
                 ..stop
             }),
+            Self::HidProbe(probe) => Self::HidProbe(HidProbe {
+                stage_ms: Some(times),
+                ..probe
+            }),
+            Self::Stream(stream) => Self::Stream(StreamLine {
+                stage_ms: Some(times),
+                ..stream
+            }),
+            Self::Touch(touch) => Self::Touch(Touch {
+                stage_ms: Some(times),
+                ..touch
+            }),
             other => other,
         }
     }
@@ -1833,6 +2200,14 @@ impl Line {
                 .candidates
                 .iter()
                 .all(|candidate| candidate.orientation.is_some()),
+            Self::HidProbe(probe) => {
+                let answered = PartOutcome::Answered;
+                probe.media_support.outcome == answered
+                    && probe.stream_status.outcome == answered
+                    && probe.hid_surfaces.outcome == answered
+            }
+            Self::Stream(stream) => stream.problem.is_none(),
+            Self::Touch(touch) => touch.problem.is_none(),
             Self::Devices(_)
             | Self::Services(_)
             | Self::Images(_)
