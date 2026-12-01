@@ -9,6 +9,45 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.116
+
+本版是 v0.12.115 之后的 6 张 PR：#479 IOS-RUN #2009、#479 APP-SYS #2011、#479 TPL-ALLOW #2010、#479 PERSON #2012、#479 G3+G7 #2015、#511 HOSTDESK-4 #2016。
+**写这段说明时（12-02 02:32 JST）生产上跑的是 v0.12.115（12-01 23:28 起）。这一版带账本的单向升级，发布以后不会被自动装上：要人放行以后手动装。**
+接口：`ledger` 从 [3, 11] 到 [3, 12]，**单向**；`actingd-config` 从 [5, 39] 到 [5, 40]；`runtime-client` 从 [12, 18] 到 [12, 19]；`package` 从 [3, 40] 到 [3, 41]。状态回答的形状和 v0.12.115 一样。新结果码七个：`contained_task_person_required`、`person_required_pending`、`person_required_key_reserved`、`person_required_not_waiting`、`input_ios_failed`、`input_ios_frame_required`、`input_ios_press_unsettled`。词表 `host_placement_failure` 多一个词 `not_taking_commands`；`emulator_host_placement_failed` 多两个可选的值 `exit_code`、`remaining_count`；`emulator_host_replaced` 的 `pid` 改成可选（只结束、不起的那一种没有）。
+**使用中的安装会碰到的**：
+- **装上这一版以后不能退回 v0.12.115 及以前**（账本修订 12）。账本里已有的记录一条都不重写。
+- **`emulator_host.next_start` 设成 `background` 的安装**：v0.12.115 起出来的模拟器宿主程序接不了厂商命令行的启动命令，所有模拟器起不来；这一版修了（#511 HOSTDESK-4）。设成 `foreground`（默认）的安装不受影响、什么都不变。
+- 没有 iOS 手机、不写新配置键、资源包不用新词的安装，别的都不变。
+
+- **为什么**：
+  - 看板 #479：让 Runtime 在一部 iOS 手机上调度几款游戏。这一版把缺的几块补上：在手机上跑一趟任务（截图、输入）、一部手机上几个成员轮流、同一款游戏在安卓和 iOS 上应用编号不同、手机画面和模拟器模板略有出入、碰到只有人能处理的页面（登录、付款确认）时停下来等人。
+  - 看板 #511：v0.12.115 的后台桌面放置在生产上第一次动手就把模拟器挡住了，这一版修掉并加了退路。
+
+- **改了什么**：
+  - **iOS 手机上跑一趟任务**（#479 IOS-RUN）：截图走 `acib` 的屏幕截取，几何来源记 `acib_screenshot`（竖屏或横屏照画面自己的形状定）；输入走 `acib` 的触控（点、长按、滑、最多 32 个点的拖动），每次输入一个子进程，手势没收尾（子进程被杀或丢了）时补发一次 `release`。iOS 截图后端打开时把连接这一项记成通过。这些记录是账本修订 12 的第一部分。
+  - **一部手机上几个成员轮流**（#479 G3+G7）：设备组里几个成员都是绑在同一部 iOS 手机上的手机实例时，这个组现在被接受（模拟器、安卓手机、没绑定的手机组成的多成员组照旧拒绝）。轮到哪个成员跑，先问 `acib` 它的应用是不是在前台：是就什么都不停；不是就把同组别的成员的应用停掉，再用它自己的启动包把它起起来。读不出前台时按「不在」办。不在前台又没有启动包的成员换不过去（`application_switch_failed`）。已知的边界：读法排除不了「一秒内刚离开前台」。
+  - **应用编号按设备系统分**（#479 APP-SYS）：游戏根的 `applications.json` 里，一个服务器条目可以写 `system_application_ids`（每行 `{system, application_id}`，`system` 是 `android` 或 `ios`）。空闲动作 `close_app` 核「这台实例的应用是不是表里声明的那一个」时，取这台设备系统的那一行；没有那一行的系统照旧取 `application_id`。写了这个成员的包声明 `package` [41, 41]。
+  - **模板容差**（#479 TPL-ALLOW）：新配置键 `instance.<实例>.execution.template_allowance_milli`（千分之几，整数 0 到 80，不写就是没有）。设了以后，这台实例上每次模板比较的通过线降这么多；证据里多一个成员 `allowance {allowance_milli, reached}`，写明是靠原阈值过的、靠容差过的、还是都没过。没设的实例写出的记录和以前逐字节相同。这是账本修订 12 的第二部分。
+  - **只有人能处理的页面**（#479 PERSON）：共享插页 `interrupts.json` 的条目可以写 `"result": "person_required"`。任务碰到这一页，这一趟以 `contained_task_person_required` 结束，Runtime 记事实 `health.application.person_required`；之后这台实例的任务都等着，恢复阶梯不重启应用、不重启模拟器，启动包、自动起动、空闲唤醒都不动它，同一个设备组的别的成员也等。**只有人说「处理好了」才放开**：Lab `resume --dealt-with`、MCP `ac_resume` 带 `dealt_with`（请求成员 `person_dealt_with`，`runtime-client` 19）。不带这个词的 resume、安装器放开自己的暂停、全局 resume，都不结束等待。写了这个词的包声明 `package` [41, 41]。
+  - **宿主程序的放置修了**（#511 HOSTDESK-4）：
+    - **用普通路径起**：Runtime 起宿主程序时，可执行文件、命令行、工作目录都不带 `\\?\` 前缀。v0.12.115 带着这个前缀，起出来的宿主程序不接厂商命令行的启动命令。
+    - **设定是 `foreground` 时 Runtime 不再自己起宿主程序**：在别的桌面上的那一个只结束，紧跟着的启动命令让厂商命令行照它自己的办法在默认桌面上起。所以 Runtime 自己起的宿主程序只会出现在后台桌面上，把设定改回 `foreground` 是一条确定走得通的退路。
+    - **撤回规则，不靠任何记忆**：某一次 Start 的启动命令被厂商命令行拒了（非零退出，或退出 0 而带错误包；超时、没跑起来、就绪等待失败都不算），Runtime 重新读一次。只有同时满足这几条才动手：没有任何模拟器、虚拟机、厂商命令行、更新程序在跑，服务没有两份；只有一个宿主程序；它所在的桌面读得出、并且不是默认桌面。动手是按这次读到的进程号加创建时刻结束它，再结束它名下的帮手，记 `emulator_host_placement_failed`（`placement_failure` 是 `not_taking_commands`），然后在同一次 Start 里再发一次启动命令，只一次。哪台实例被拒、Runtime 有没有重启过，都一样。**默认桌面上的宿主程序永远不撤**（人可能正看着它的窗口）。撤回算一次放置尝试，下一次放置照 `emulator_host.placement_spacing_ms` 隔开；规则本身不受这个间隔挡，也不按次数。
+
+- **部署和退路**：
+  - **单向**：这一版跑起来以后，这个安装不能再回到 v0.12.115 及以前。自动部署遇到单向的账本升级会停下，要人放行以后才装。
+  - 界面：账本修订 12 新增的两类记录（iOS 手机上跑的、设了模板容差的实例的）界面 v0.12.43 及以前读不了。加 iOS 手机实例或设模板容差之前，先把监控台换成 v0.12.44 或更新的。不用这两样的安装，旧界面照常能读。
+  - 资源包：用到 `system_application_ids` 或 `person_required` 的包要重钉到 `package` 41；不用的包不用动。
+  - 没有要配的。`template_allowance_milli` 不写就没有容差。
+
+- **已知的、留下的**：
+  - 界面上还没有「已处理，继续」的按钮，等人的页面要用 Lab 或 MCP 放开。
+  - iOS 手机上的付款确认是系统盖在游戏上的一层；资源包要把它做成 `person_required` 的页面（只许点取消的那种另做），这一版只提供机制。
+  - 换桌面的命令、界面上的显示和按钮还没做。
+  - 撤回规则是兜底：如果后台桌面上新起的宿主程序每次都不接第一条启动命令，那么每次放置之后都会被撤回，模拟器照样起得来，只是起在默认桌面上，后台的设定达不成。
+  - 安装目录经联接、`subst` 盘或映射盘到达时，Runtime 起宿主程序用的是解开后的路径，和厂商自己的写法不同。
+  - 撤回时系统不让结束宿主程序、或有帮手进程没结束掉（`remaining_count` 大于 0）时，要人去结束剩下的进程。
+
 ## v0.12.115
 
 本版是 v0.12.114 之后的 3 张 PR：#479 G1 #2008、#511 HOSTDESK-3 #2007、#71 FLK-22 #2013（只改测试）。
