@@ -420,10 +420,26 @@ impl DeviceBindings {
 /// Reads the private binding file of `state_root`. An absent file binds nothing; a file that
 /// cannot be read, or breaks a rule of [`parse_device_bindings`], is refused with its problem.
 pub fn read_device_bindings(state_root: &Path) -> Result<DeviceBindings, DeviceBindingProblem> {
-    let path = device_bindings_path(state_root);
-    let metadata = match fs::metadata(&path) {
+    read_bindings_at(&device_bindings_path(state_root), true)
+}
+
+/// Workflow #479 INST-H (`contracts/device-binding.md`, "The private binding file"): reads the
+/// binding file at `path`, which check-config's `--device-bindings <file>` names in place of the
+/// state root's private file, by the rules of [`read_device_bindings`]. A file that is not there is
+/// `unreadable`: a file named is read, never taken for one that binds nothing.
+pub fn read_device_bindings_file(path: &Path) -> Result<DeviceBindings, DeviceBindingProblem> {
+    read_bindings_at(path, false)
+}
+
+/// The binding file at `path`; when it is not there, nothing bound if `absent_binds_nothing`, else
+/// `unreadable`.
+fn read_bindings_at(
+    path: &Path,
+    absent_binds_nothing: bool,
+) -> Result<DeviceBindings, DeviceBindingProblem> {
+    let metadata = match fs::metadata(path) {
         Ok(metadata) => metadata,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+        Err(error) if error.kind() == io::ErrorKind::NotFound && absent_binds_nothing => {
             return Ok(DeviceBindings::default());
         }
         Err(_) => return Err(DeviceBindingProblem::Unreadable),
@@ -434,7 +450,7 @@ pub fn read_device_bindings(state_root: &Path) -> Result<DeviceBindings, DeviceB
     if metadata.len() > MAX_DEVICE_BINDINGS_FILE_BYTES {
         return Err(DeviceBindingProblem::Malformed);
     }
-    let bytes = fs::read(&path).map_err(|_| DeviceBindingProblem::Unreadable)?;
+    let bytes = fs::read(path).map_err(|_| DeviceBindingProblem::Unreadable)?;
     parse_device_bindings(&bytes)
 }
 

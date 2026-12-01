@@ -106,6 +106,10 @@ mod gate_479_f3a;
 // rules on the device each handset is bound to.
 #[cfg(test)]
 mod gate_479_g1;
+// Test-only: Workflow #479 INST-H, check-config's `--device-bindings <file>` and the state the
+// Lab's two swaps leave when stopped between them.
+#[cfg(test)]
+mod gate_479_insth;
 // Test-only: Workflow #452, the real assembly judges the candidate the Lab's rescue module's
 // `instance add` composes (its fixture, crates/lab-rescue/tests/fixtures/inst5-application-id.json).
 #[cfg(test)]
@@ -395,6 +399,10 @@ pub(super) struct ActingdConfigFile {
     /// place of the running executable's (the adb, the default vision root).
     #[serde(skip)]
     install_root_override: Option<PathBuf>,
+    /// Workflow #479 INST-H: the binding file check-config's `--device-bindings <file>` names, read
+    /// in place of the state root's private file; a start never sets it.
+    #[serde(skip)]
+    device_bindings_override: Option<PathBuf>,
 }
 
 /// Workflow #375 R5c: the frame classes' dedup switches the file names, else their defaults
@@ -1637,6 +1645,14 @@ impl ActingdConfigFile {
         self
     }
 
+    /// Workflow #479 INST-H: check-config's `--device-bindings <file>`: the binding file the
+    /// configuration's handsets are bound by, read in place of the state root's private file by
+    /// the same rules; every other check is unchanged.
+    pub(super) fn with_device_bindings(mut self, file: PathBuf) -> Self {
+        self.device_bindings_override = Some(file);
+        self
+    }
+
     pub(super) fn maintenance_config(self) -> Result<RuntimeHostConfig, Code> {
         if self.schema_version != CONFIG_SCHEMA_VERSION
             || self.state_root.as_os_str().is_empty()
@@ -2019,8 +2035,12 @@ impl ActingdConfigFile {
         {
             (Vec::new(), Vec::new(), Vec::new())
         } else {
-            let mut bound = device_binding::bind_handsets(&self.state_root, &handsets)
-                .map_err(|refused| refused.code())?;
+            let mut bound = device_binding::bind_handsets(
+                &self.state_root,
+                self.device_bindings_override.as_deref(),
+                &handsets,
+            )
+            .map_err(|refused| refused.code())?;
             for instance in &mut instances {
                 instance.handset = bound.endpoints.remove(&instance.alias);
             }
@@ -2413,7 +2433,8 @@ impl ActingdConfigFile {
         if handsets.is_empty() {
             return None;
         }
-        match device_binding::bind_handsets(&self.state_root, &handsets) {
+        let file = self.device_bindings_override.as_deref();
+        match device_binding::bind_handsets(&self.state_root, file, &handsets) {
             Err(refused) => Some(DeviceRefusal::BindingFile(refused)),
             // Workflow #479 F-2 fix round 1: a row of another device system than its handset's,
             // which a start ignores (that handset unbound, with a warning), is the refusal
@@ -2421,6 +2442,7 @@ impl ActingdConfigFile {
             Ok(bound) => (!bound.mismatched.is_empty()).then(|| {
                 DeviceRefusal::BindingFile(device_binding::system_mismatch_refusal(
                     &self.state_root,
+                    file,
                 ))
             }),
         }

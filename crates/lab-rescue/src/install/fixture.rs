@@ -15,6 +15,7 @@ use crate::watchdog::decide::LiveOwner;
 use crate::watchdog::start::{StartedProcess, StartedState, Target};
 use actingcommand_contract::SchedulingPauseReason;
 use actingcommand_contract::outcome::Outcome;
+use actingcommand_lab_ops::devices::{AcibCall, AcibRun, AdbRun};
 use actingcommand_lab_ops::initiator;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -333,6 +334,10 @@ pub(super) struct FakeHost {
     pub(super) on_step: RefCell<Option<Box<dyn Fn(usize)>>>,
     /// Every program run and every step, in order.
     pub(super) log: RefCell<Vec<String>>,
+    /// Workflow #479 INST-H: the line every `acib` run answers (none: it does not start), and the
+    /// arguments of each run, in order.
+    pub(super) acib_line: RefCell<Option<Value>>,
+    pub(super) acib_calls: RefCell<Vec<Vec<String>>>,
 }
 
 /// How the fake programs answer.
@@ -440,6 +445,8 @@ impl FakeHost {
             },
             on_step: RefCell::new(None),
             log: RefCell::new(Vec::new()),
+            acib_line: RefCell::new(None),
+            acib_calls: RefCell::new(Vec::new()),
         }
     }
 }
@@ -920,6 +927,20 @@ impl Host for FakeHost {
         line.extend(arguments.iter().cloned());
         self.detached.borrow_mut().push(line);
         Ok(9_999)
+    }
+
+    /// Workflow #479 INST-H: `acib` answers the line the test set, or does not start.
+    fn run_acib(&self, _program: &Path, call: &AcibCall) -> AcibRun {
+        self.acib_calls.borrow_mut().push(call.arguments.clone());
+        match self.acib_line.borrow().as_ref() {
+            Some(line) => AcibRun::Answered(serde_json::to_vec(line).expect("JSON")),
+            None => AcibRun::NotStarted(std::io::Error::from(std::io::ErrorKind::NotFound)),
+        }
+    }
+
+    /// Workflow #479 INST-H: adb lists no device.
+    fn run_adb(&self, _program: &Path) -> AdbRun {
+        AdbRun::Printed("List of devices attached\n".to_owned())
     }
 }
 

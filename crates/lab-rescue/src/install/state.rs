@@ -81,6 +81,18 @@ impl Paths {
         files::join_relative(&self.root, relative)
     }
 
+    /// Workflow #479 INST-H: the path a file step's intent names: an absolute one as it is written
+    /// (a candidate's source, and the private binding file of the state root, outside the root),
+    /// else [`Self::at`].
+    pub(crate) fn step(&self, named: &str) -> PathBuf {
+        let path = Path::new(named);
+        if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            self.at(named)
+        }
+    }
+
     /// Whether the root is a single-location root: `runtime\BUILD-MANIFEST.json` is a file.
     pub(crate) fn is_single_location(&self) -> bool {
         self.root

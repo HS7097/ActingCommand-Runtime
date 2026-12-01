@@ -3312,3 +3312,29 @@ tests = [
     "actingcommand-actingd::bin:actingcommand-actingd::config::gate_479_g1::g7_t2_every_other_group_of_several_stays_refused",
 ]
 incident = ["#479 G7"]
+
+# Workflow #479 INST-H (0.12.117; brief rd-1123/brief-479-inst-handset.md and the coordinator's ruling on it; contracts/install-cli.md, "Instances, the first slice", "A handset" and "What device drives an instance"; contracts/actingd-check-config.md; contracts/device-binding.md, "The private binding file"), actingd: check-config's --device-bindings <file> reads the named file in place of the state root's private file by the same rules (without it an unbound iOS handset is device_binding_missing and a broken private file device_binding_file_invalid naming it; with it the handset is bound, the private file unread and nothing written; a named file that is not there device_binding_file_invalid unreadable naming it; the option twice check_config_option_invalid); the state the Lab's two swaps leave when stopped between them (a handset of the configuration the private file does not bind, beside another bound handset) assembles as a start assembles it, that handset unbound. Made-up keys, no device.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actingd::bin:actingcommand-actingd::config::gate_479_insth::insth_c1_check_config_reads_the_named_binding_file_in_place_of_the_private_file",
+    "actingcommand-actingd::bin:actingcommand-actingd::config::gate_479_insth::insth_c2_a_swap_stopped_between_the_two_files_leaves_a_handset_that_starts_unbound",
+]
+incident = ["#479 INST-H"]
+
+# Workflow #479 INST-H (0.12.117; brief rd-1123/brief-479-inst-handset.md and the coordinator's ruling on it; contracts/install-cli.md, "Instances, the first slice", "A handset" and "What device drives an instance"), the Lab's rescue module on fake roots, a fake Runtime and a fake acib: instance add --handset ios writes the entry {alias, instance_id, application_id, device} (with a group device_group and idle {action: none}; with --like that entry's startup_package and recognition_package alone) and its row, the file otherwise as it was; check-config is given the binding file's part; the private file binds the handset by the phone's key under the installation's secret; the handset starts paused (instance.added; start_paused while the Runtime is stopped); the handset's and the emulator's parameters do not mix (conflicting, required, not_recognised, unusable); a key no phone has, an acib that does not answer and a check-config that refuses leave the live files and open no operation; instance device to a handset changes the entry alone, binds it and pauses it instance.device_changed (the hold's pause handed over), and back to an emulator gives the file's bytes again with the row taken out; each instruction in the way is instance_instruction_conflict naming it; instance device while stopped is runtime_not_running; a stop between the two swaps leaves a handset without its row (the configuration first when adding, the binding file first when making it an emulator again) and op resume finishes; a second swap that fails puts the first back (journalled started again) or answers swap_not_reversed naming the kept copy; an emulator's added, check-config step and journal input keep the members of 0.12.116.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-rescue::lib::install::gate_479_inst_h::insth_l1_a_handset_is_added_with_its_binding_and_starts_paused",
+    "actingcommand-lab-rescue::lib::install::gate_479_inst_h::insth_l2_the_handset_form_and_the_emulator_form_do_not_mix",
+    "actingcommand-lab-rescue::lib::install::gate_479_inst_h::insth_l3_without_a_group_no_idle_and_an_unknown_like_is_refused",
+    "actingcommand-lab-rescue::lib::install::gate_479_inst_h::insth_l4_a_refused_binding_or_check_leaves_the_live_files",
+    "actingcommand-lab-rescue::lib::install::gate_479_inst_h::insth_l5_a_device_there_and_back_gives_the_files_bytes_again",
+    "actingcommand-lab-rescue::lib::install::gate_479_inst_h::insth_l6_each_instruction_in_the_way_is_refused_on_its_own",
+    "actingcommand-lab-rescue::lib::install::gate_479_inst_h::insth_l7_instance_device_while_stopped_is_refused",
+    "actingcommand-lab-rescue::lib::install::gate_479_inst_h::insth_l8_a_stop_between_the_two_swaps_leaves_a_handset_unbound",
+    "actingcommand-lab-rescue::lib::install::gate_479_inst_h::insth_l9_a_failed_second_swap_puts_the_first_back",
+    "actingcommand-lab-rescue::lib::install::gate_479_inst_h::insth_l10_an_emulators_answer_is_the_one_of_before",
+]
+incident = ["#479 INST-H"]

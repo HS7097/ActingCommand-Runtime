@@ -22,8 +22,16 @@ hashed only when the model is first used.
 ## Invocation
 
 ```text
-actingd check-config --config <path> [--install-root <root>]
+actingd check-config --config <path> [--install-root <root>] [--device-bindings <file>]
 ```
+
+`--device-bindings <file>` (Workflow #479 INST-H, since 0.12.117): the handsets are bound by
+`<file>` in place of the state root's private binding file, read by the same rules
+([device-binding.md](device-binding.md), "The private binding file"); a file that is not there
+is `device_binding_file_invalid` `unreadable`, and every refusal of the file names `<file>`.
+Nothing else is judged differently, and without the option the check is what it was. The Lab
+passes the candidate binding file it staged beside its candidate configuration
+([install-cli.md](install-cli.md), "A handset"); a start has no such option.
 
 `--config <path>` is required. `--install-root <root>` (Workflow #421 INST-1,
 [install-cli.md](install-cli.md)) judges the install root as `<root>` instead of
@@ -39,9 +47,9 @@ relative path still resolve against the configuration file's directory, as at
 startup. The daemon start has no such option.
 
 Argument errors print the report with their outcome alone, without `stage` or
-`report` (see "Result"): `check_config_usage_invalid` (more than two option
-pairs), `check_config_option_invalid` (an option other than `--config` and
-`--install-root`, a repeated option, a dangling flag or an empty path),
+`report` (see "Result"): `check_config_usage_invalid` (more than three option
+pairs), `check_config_option_invalid` (an option other than `--config`,
+`--install-root` and `--device-bindings`, a repeated option, a dangling flag or an empty path),
 `check_config_config_missing` (no `--config`) and
 `check_config_install_root_invalid`, each with its developer line
 `ERROR actingd: <code> <text>` on stderr and exit code 1.

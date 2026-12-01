@@ -79,10 +79,10 @@ use crate::codes::{ActingctlCode, ArgumentProblem, DeviceRowProblem, IosListProb
 use actingcommand_contract::codes::{ContractCode, SanitizationCode, SharedCode};
 use actingcommand_contract::outcome::{Detail, IoOp, Outcome, RawSource};
 use actingcommand_contract::{
-    DeviceBinding, DeviceBindingProblem, DeviceBindings, DeviceBindingsFile, DeviceBoundVia,
-    DeviceLinkState, DeviceSystem, InstalledProcess, InstanceDeviceKind, RuntimeErrorCode,
-    SecretField, SecretFingerprinter, device_bindings_path, device_bindings_schema,
-    device_key_valid, parse_device_bindings, read_device_bindings,
+    DEVICE_BINDINGS_FILE, DeviceBinding, DeviceBindingProblem, DeviceBindings, DeviceBindingsFile,
+    DeviceBoundVia, DeviceLinkState, DeviceSystem, InstalledProcess, InstanceDeviceKind,
+    RuntimeErrorCode, SecretField, SecretFingerprinter, device_bindings_path,
+    device_bindings_schema, device_key_valid, parse_device_bindings, read_device_bindings,
 };
 use actingcommand_ledger::Sha256SecretFingerprinter;
 use serde::Deserialize;
@@ -90,7 +90,7 @@ use serde_json::{Map, Value, json};
 use std::ffi::OsString;
 use std::fmt;
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -791,6 +791,13 @@ impl KeySalt {
         let mut salt = Self::given(text, KEY_SALT_ENV_FLAG)?;
         salt.variable = Some(name.to_owned());
         Ok(salt)
+    }
+
+    /// Workflow #479 INST-H: the salt of the environment variable `name` of this process, read and
+    /// refused as `--key-salt-env <NAME>` is (`KEY_SALT_ENV_FLAG` named, never the value): the Lab's
+    /// `instance add --handset` and `instance device --handset` take it the same way.
+    pub fn of_variable(name: &str) -> Result<Self, Outcome> {
+        Self::from_environment(name, &|name: &str| std::env::var_os(name))
     }
 }
 
@@ -1548,6 +1555,26 @@ fn bound_ios(
     request: &Request<'_>,
     secret: &dyn Fn() -> Result<Option<Vec<u8>>, Outcome>,
 ) -> Result<Map<String, Value>, Outcome> {
+    let (kept, device_key) = ios_binding_rows(state_root, devices, instances, request, secret)?;
+    write(state_root, kept)?;
+    let mut answer = Map::new();
+    answer.insert("alias".to_owned(), json!(request.alias));
+    answer.insert(DEVICE_KEY_MEMBER.to_owned(), json!(device_key));
+    answer.insert(SYSTEM_MEMBER.to_owned(), json!(DeviceSystem::Ios.as_str()));
+    answer.insert("restart_required".to_owned(), json!(true));
+    Ok(answer)
+}
+
+/// Workflow #479 INST-H: the rows of the private file of `state_root` once the iOS handset
+/// `request.alias` is bound by [`bound_ios`]'s rules and refusals (its own row replaced), and the
+/// key the request named; nothing is written.
+fn ios_binding_rows(
+    state_root: &Path,
+    devices: &Devices<'_>,
+    instances: &[ConfigInstance],
+    request: &Request<'_>,
+    secret: &dyn Fn() -> Result<Option<Vec<u8>>, Outcome>,
+) -> Result<(Vec<DeviceBinding>, String), Outcome> {
     let bindings = bindings(state_root)?;
     let mismatch = |handle: Option<String>| {
         let refused = Outcome::new(ActingctlCode::DeviceRowUnbindable)
@@ -1616,13 +1643,7 @@ fn bound_ios(
         now_unix_ms()?,
         request.via,
     ));
-    write(state_root, kept)?;
-    let mut answer = Map::new();
-    answer.insert("alias".to_owned(), json!(request.alias));
-    answer.insert(DEVICE_KEY_MEMBER.to_owned(), json!(device_key));
-    answer.insert(SYSTEM_MEMBER.to_owned(), json!(DeviceSystem::Ios.as_str()));
-    answer.insert("restart_required".to_owned(), json!(true));
-    Ok(answer)
+    Ok((kept, device_key.to_owned()))
 }
 
 /// #398 DB-2: the keyer a bind by key finds its device with: the caller's `salt`, else the
@@ -1832,6 +1853,19 @@ fn write(state_root: &Path, bindings: Vec<DeviceBinding>) -> Result<(), Outcome>
             .path(&path)
             .caused_by(Outcome::from_io_error(error, op).path(at))
     };
+    let bytes = checked_bytes(&path, bindings)?;
+    let directory = path.parent().unwrap_or(state_root);
+    fs::create_dir_all(directory)
+        .map_err(|error| write_failed(&error, IoOp::CreateDir, directory))?;
+    let temporary = path.with_extension("json.tmp");
+    fs::write(&temporary, &bytes).map_err(|error| write_failed(&error, IoOp::Write, &temporary))?;
+    fs::rename(&temporary, &path).map_err(|error| write_failed(&error, IoOp::Rename, &path))
+}
+
+/// `bindings` as the bytes of the private file at `path`, checked by the file's own rules
+/// (`device_bindings_invalid` naming `path`); bytes the encoder refuses are
+/// `device_bindings_write_failed`.
+fn checked_bytes(path: &Path, bindings: Vec<DeviceBinding>) -> Result<Vec<u8>, Outcome> {
     // Workflow #479 F-2: version 2 when an iOS row is among them, version 1 otherwise, so a file of
     // Android rows alone is written as before.
     let file = DeviceBindingsFile {
@@ -1840,7 +1874,7 @@ fn write(state_root: &Path, bindings: Vec<DeviceBinding>) -> Result<(), Outcome>
     };
     let bytes = serde_json::to_vec_pretty(&file).map_err(|error| {
         Outcome::new(ActingctlCode::DeviceBindingsWriteFailed)
-            .path(&path)
+            .path(path)
             .caused_by(
                 Outcome::new(ContractCode::ForeignDataError)
                     .raw_source(RawSource::Json)
@@ -1849,15 +1883,141 @@ fn write(state_root: &Path, bindings: Vec<DeviceBinding>) -> Result<(), Outcome>
     })?;
     parse_device_bindings(&bytes).map_err(|problem| {
         Outcome::new(ActingctlCode::DeviceBindingsInvalid)
-            .path(&path)
+            .path(path)
             .device_binding_problem(problem)
     })?;
-    let directory = path.parent().unwrap_or(state_root);
+    Ok(bytes)
+}
+
+/// Workflow #479 INST-H (`contracts/install-cli.md`, "Instances, the first slice", "A handset"):
+/// the private binding file a Lab command puts in place with its candidate configuration, written
+/// beside the live file as `<file>.new-<ms>.part` and never swapped in here: `live`, the file of
+/// the candidate's state root (there or not), and `part`. The Lab checks both with check-config
+/// (`--device-bindings <part>`) and swaps them in by its own journalled operation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StagedBindings {
+    pub live: PathBuf,
+    pub part: PathBuf,
+}
+
+/// Workflow #479 INST-H: one iOS handset the Lab binds with its candidate configuration: the
+/// candidate `config` (the alias is checked in it, and its state root's private file is the one
+/// changed), the install root whose `acib` and adb a bind by key lists with, the phone's key from
+/// `devices` and the salt it was listed under (none: the candidate's own secret), and the runs of
+/// the two programs.
+pub struct IosBinding<'a> {
+    pub config: &'a Path,
+    pub install_root: &'a Path,
+    pub alias: &'a str,
+    pub device_key: &'a str,
+    pub salt: Option<&'a KeySalt>,
+    pub acib: &'a dyn Fn(&Path, &AcibCall) -> AcibRun,
+    pub adb: &'a dyn Fn(&Path) -> AdbRun,
+}
+
+/// Workflow #479 INST-H: the private file of the candidate's state root with the iOS handset
+/// `asked.alias` bound as `devices bind <alias> --device-key <key> --config <candidate>` binds it
+/// (its rules and refusals; `bound_via` `cli`; the alias's own row replaced), staged as a part
+/// ([`stage`]); the live file is not touched, so a refusal leaves it as it was.
+pub fn stage_ios_binding(asked: &IosBinding<'_>, ms: u64) -> Result<StagedBindings, Outcome> {
+    let candidate = read_candidate(asked.config)?;
+    let tools = tools_of(asked.install_root);
+    let devices = Devices {
+        tools: &tools,
+        run: asked.adb,
+        acib: asked.acib,
+    };
+    let instance = candidate
+        .instances
+        .iter()
+        .find(|instance| instance.alias == asked.alias)
+        .ok_or_else(|| {
+            Outcome::new(RuntimeErrorCode::InstanceUnknown).instance_selector(asked.alias)
+        })?;
+    if !instance.ios_handset() {
+        return Err(Outcome::new(ActingctlCode::DeviceKindUnsupported).alias(asked.alias));
+    }
+    let request = Request {
+        alias: asked.alias,
+        chosen: Chosen::Key {
+            device_key: asked.device_key,
+            salt: asked.salt,
+        },
+        via: DeviceBoundVia::Cli,
+    };
+    let secret = || -> Result<Option<Vec<u8>>, Outcome> { Ok(candidate.secret.clone()) };
+    let (rows, _) = ios_binding_rows(
+        &candidate.state_root,
+        &devices,
+        &candidate.instances,
+        &request,
+        &secret,
+    )?;
+    stage(&candidate.state_root, rows, ms)
+}
+
+/// Workflow #479 INST-H: the private file of the candidate `config`'s state root without the row
+/// of `alias`, staged as a part ([`stage`]); `None` when the file holds no row of it, so nothing is
+/// to be put in place. The live file is not touched.
+pub fn stage_unbinding(
+    config: &Path,
+    alias: &str,
+    ms: u64,
+) -> Result<Option<StagedBindings>, Outcome> {
+    let candidate = read_candidate(config)?;
+    let bindings = bindings(&candidate.state_root)?;
+    if bindings.get(alias).is_none() {
+        return Ok(None);
+    }
+    let kept = bindings
+        .iter()
+        .filter(|binding| binding.alias != alias)
+        .cloned()
+        .collect();
+    stage(&candidate.state_root, kept, ms).map(Some)
+}
+
+/// Workflow #479 INST-H: `bindings` checked by the file's rules ([`checked_bytes`]) and written as
+/// `<private file>.new-<ms>.part` beside the private file of `state_root` (its folder created when
+/// missing, as a bind creates it), `<ms>` the first free one from `ms`, created new and flushed;
+/// `device_bindings_write_failed` naming the private file when that fails.
+fn stage(
+    state_root: &Path,
+    bindings: Vec<DeviceBinding>,
+    ms: u64,
+) -> Result<StagedBindings, Outcome> {
+    let live = device_bindings_path(state_root);
+    let write_failed = |error: &std::io::Error, op: IoOp, at: &Path| {
+        Outcome::new(ActingctlCode::DeviceBindingsWriteFailed)
+            .path(&live)
+            .caused_by(Outcome::from_io_error(error, op).path(at))
+    };
+    let bytes = checked_bytes(&live, bindings)?;
+    let directory = live.parent().unwrap_or(state_root);
     fs::create_dir_all(directory)
         .map_err(|error| write_failed(&error, IoOp::CreateDir, directory))?;
-    let temporary = path.with_extension("json.tmp");
-    fs::write(&temporary, &bytes).map_err(|error| write_failed(&error, IoOp::Write, &temporary))?;
-    fs::rename(&temporary, &path).map_err(|error| write_failed(&error, IoOp::Rename, &path))
+    let mut ms = ms;
+    loop {
+        let part = live.with_file_name(format!("{DEVICE_BINDINGS_FILE}.new-{ms}.part"));
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&part)
+        {
+            Ok(mut file) => {
+                file.write_all(&bytes)
+                    .map_err(|error| write_failed(&error, IoOp::Write, &part))?;
+                file.sync_all()
+                    .map_err(|error| write_failed(&error, IoOp::Sync, &part))?;
+                return Ok(StagedBindings {
+                    live: live.clone(),
+                    part,
+                });
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => ms += 1,
+            Err(error) => return Err(write_failed(&error, IoOp::Create, &part)),
+        }
+    }
 }
 
 fn now_unix_ms() -> Result<u64, Outcome> {

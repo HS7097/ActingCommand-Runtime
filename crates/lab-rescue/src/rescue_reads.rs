@@ -34,7 +34,7 @@ const fn reads(row: &'static str, names: &'static [&'static str]) -> Reads {
 }
 
 /// The rows whose parameters the module reads in its process.
-pub static READ_HERE: [Reads; 22] = [
+pub static READ_HERE: [Reads; 23] = [
     reads("restart", &[]),
     reads("alive", &["wait"]),
     reads("deploy", &["target", "plan", "detach", "dir"]),
@@ -53,6 +53,27 @@ pub static READ_HERE: [Reads; 22] = [
             "capture_backend",
             // Workflow #452: optional; without it the id the game's root declares.
             "application_id",
+            // Workflow #479 INST-H: the handset's form, in place of the emulator's three.
+            "handset",
+            "like",
+            "device_group",
+            "device_key",
+            "key_salt_env",
+        ],
+    ),
+    // Workflow #479 INST-H: what device drives an instance: a handset's form or an emulator's.
+    reads(
+        "instance device",
+        &[
+            "alias",
+            "handset",
+            "application_id",
+            "device_group",
+            "device_key",
+            "key_salt_env",
+            "mumu_index",
+            "touch_backend",
+            "capture_backend",
         ],
     ),
     // Workflow #463 S3-2: and the authorization a placement names, with the packages it enables.

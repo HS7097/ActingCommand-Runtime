@@ -31,7 +31,7 @@ use crate::codes::{ActingdCode, DeviceConfigProblem};
 use actingcommand_contract::outcome::{Code, Outcome};
 use actingcommand_contract::{
     BoundDeviceKey, DeviceBindingProblem, DeviceSystem, MAX_HANDSET_ALIAS_BYTES, Sha256Fingerprint,
-    device_bindings_path, read_device_bindings,
+    device_bindings_path, read_device_bindings, read_device_bindings_file,
 };
 use actingcommand_device::{CaptureBackendChoice, DeviceKind, DeviceSerial, TouchBackendChoice};
 use actingcommand_runtime_host::{HandsetBinding, HandsetEndpoint, KeyedHandsetBinding};
@@ -270,16 +270,23 @@ pub(super) struct HandsetBindings {
 /// before. Workflow #479 G1: a device the file binds to several aliases is refused whole
 /// (`duplicate_serial`, as before) when one of them is no handset of `handsets`; whether the
 /// handsets of one device make one device group is the group rules', to which each bound handset's
-/// device is handed (`devices`).
+/// device is handed (`devices`). Workflow #479 INST-H: `file`, check-config's `--device-bindings
+/// <file>`, is read in place of the state root's private file, by the same rules; a refusal names
+/// it.
 pub(super) fn bind_handsets(
     state_root: &Path,
+    file: Option<&Path>,
     handsets: &[(String, DeviceSystem)],
 ) -> Result<HandsetBindings, DeviceBindingRefusal> {
     let refusal = |problem| DeviceBindingRefusal {
-        path: device_bindings_path(state_root),
+        path: bindings_file(state_root, file),
         problem,
     };
-    let bindings = read_device_bindings(state_root).map_err(refusal)?;
+    let bindings = match file {
+        Some(file) => read_device_bindings_file(file),
+        None => read_device_bindings(state_root),
+    }
+    .map_err(refusal)?;
     let configured = |alias: &str| handsets.iter().any(|(handset, _)| handset == alias);
     if bindings.iter().any(|binding| {
         !configured(&binding.alias)
@@ -360,11 +367,20 @@ pub(super) fn bind_handsets(
 /// `state_root` when a row of it is of another device system than its handset's configuration
 /// names, as before this round (`device_binding_file_invalid` `system_mismatch`); a start binds
 /// the rest of the file instead.
-pub(super) fn system_mismatch_refusal(state_root: &Path) -> DeviceBindingRefusal {
+pub(super) fn system_mismatch_refusal(
+    state_root: &Path,
+    file: Option<&Path>,
+) -> DeviceBindingRefusal {
     DeviceBindingRefusal {
-        path: device_bindings_path(state_root),
+        path: bindings_file(state_root, file),
         problem: DeviceBindingProblem::SystemMismatch,
     }
+}
+
+/// Workflow #479 INST-H: the binding file the assembly reads: check-config's `--device-bindings
+/// <file>` when it names one, else the private file of `state_root`.
+fn bindings_file(state_root: &Path, file: Option<&Path>) -> PathBuf {
+    file.map_or_else(|| device_bindings_path(state_root), Path::to_path_buf)
 }
 
 /// Test-only (Workflow #479 F-2's gate, `gate_479_f2`): writes `bytes` as the private binding file

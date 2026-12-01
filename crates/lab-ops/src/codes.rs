@@ -595,6 +595,9 @@ actingcommand_contract::outcome_locations! {
         // build's `actingd claim-state-root` of the root's configuration while the Runtime is
         // stopped.
         StateRootClaim => "install_state_root_claim",
+        // Workflow #479 INST-H (since 0.12.117): the rescue module's `instance device`, which
+        // changes what device drives an instance of the root's configuration.
+        InstanceDevice => "install_instance_device",
     }
 }
 
@@ -689,6 +692,14 @@ actingcommand_contract::outcome_vocabulary! {
         PlaceAuthorizationMissing => "place_authorization_missing",
         PlaceEnablesMismatch => "place_enables_mismatch",
         PlaceEnablesUnknown => "place_enables_unknown",
+        // Workflow #479 INST-H (since 0.12.117): the rescue module's `instance device` meets a
+        // run-time instruction the running Runtime holds for the instance that its new entry
+        // cannot carry (`alias`, the instruction's `config_key`), before anything is written; the
+        // second of the two swaps of `instance add --handset` or `instance device` failed and the
+        // first could not be put back (`path` the copy kept), the cause of
+        // `install_operation_interrupted`.
+        InstanceInstructionConflict => "instance_instruction_conflict",
+        SwapNotReversed => "swap_not_reversed",
     }
 }
 

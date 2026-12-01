@@ -13,6 +13,7 @@ use super::runtime::{RuntimeLink, SystemRuntime};
 use crate::codes::ActingctlCode;
 use crate::watchdog::observe;
 use actingcommand_contract::outcome::{IoOp, Outcome};
+use actingcommand_lab_ops::devices::{self, AcibCall, AcibRun, AdbRun};
 use actingcommand_lab_ops::initiator::Initiator;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -181,6 +182,17 @@ pub(crate) trait Host {
         directory: &Path,
         log: &Path,
     ) -> Result<u32, Outcome>;
+    /// Workflow #479 INST-H: one run of the install root's `acib` (`acib devices` under the salts
+    /// of `call`), which a bind of an iOS handset by its key lists the phones with, as `devices
+    /// bind` runs it (`devices::run_acib`). A test answers it.
+    fn run_acib(&self, program: &Path, call: &AcibCall) -> AcibRun {
+        devices::run_acib(program, call)
+    }
+    /// Workflow #479 INST-H: one `adb devices -l` of the install root's adb (`devices::run_adb`),
+    /// which a bind by key reads to tell a key of the other device system. A test answers it.
+    fn run_adb(&self, program: &Path) -> AdbRun {
+        devices::run_adb(program)
+    }
 }
 
 /// The machine. Workflow #434 LAB-6S2-B1: its Runtime and its watchdog's probe declare the word

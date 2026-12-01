@@ -421,6 +421,16 @@ impl<'h> Operation<'h> {
         step.evidence = Some(evidence);
     }
 
+    /// Workflow #479 INST-H: records step `n` started again with `evidence`: a swap of a
+    /// `config_replace` put back as it was before the operation once the swap after it failed,
+    /// which `resume` swaps again and `undo` sets the part of aside.
+    pub(crate) fn started_again(&mut self, n: usize, evidence: Value) -> Result<(), Outcome> {
+        let step = &mut self.journal.steps[n - 1];
+        step.state = StepState::Started;
+        step.evidence = Some(evidence);
+        self.write()
+    }
+
     /// Records step `n` undone (its part abandoned, its change reversed) with its evidence.
     pub(crate) fn undone(&mut self, n: usize, evidence: Option<Value>) -> Result<(), Outcome> {
         let step = &mut self.journal.steps[n - 1];

@@ -205,27 +205,58 @@ pub(crate) fn check_config(
     let program = runtime.join(DAEMON);
     if let Some(root) = install_root {
         let (checked, refused_arguments) =
-            check_config_once(host, &program, config, Some(root), deadline)?;
+            check_config_once(host, &program, config, Some(root), None, deadline)?;
         if !refused_arguments {
             return Ok(checked);
         }
     }
-    check_config_once(host, &program, config, None, deadline).map(|(checked, _)| checked)
+    check_config_once(host, &program, config, None, None, deadline).map(|(checked, _)| checked)
 }
 
-/// One run of check-config: its answer, and whether it refused its arguments.
+/// Workflow #479 INST-H (`contracts/actingd-check-config.md`): `<runtime>\actingcommand-actingd.exe
+/// check-config --config <config> --install-root <root> --device-bindings <bindings>`, the
+/// candidate configuration checked with the candidate binding file in place of the state root's
+/// private file, once: a build that refuses an argument is not asked again without it (its refusal
+/// is the answer, judged as any). Otherwise as [`check_config`].
+pub(crate) fn check_config_with_bindings(
+    host: &dyn Host,
+    runtime: &Path,
+    config: &Path,
+    install_root: &Path,
+    bindings: &Path,
+    deadline: Deadline,
+) -> Result<Checked, Failure> {
+    let program = runtime.join(DAEMON);
+    check_config_once(
+        host,
+        &program,
+        config,
+        Some(install_root),
+        Some(bindings),
+        deadline,
+    )
+    .map(|(checked, _)| checked)
+}
+
+/// One run of check-config: its answer, and whether it refused its arguments. Workflow #479 INST-H:
+/// with `--device-bindings <bindings>` when `bindings` names a file.
 fn check_config_once(
     host: &dyn Host,
     program: &Path,
     config: &Path,
     install_root: Option<&Path>,
+    bindings: Option<&Path>,
     deadline: Deadline,
 ) -> Result<(Checked, bool), Failure> {
     let config_word = config.to_string_lossy().into_owned();
     let root_word = install_root.map(|root| root.to_string_lossy().into_owned());
+    let bindings_word = bindings.map(|file| file.to_string_lossy().into_owned());
     let mut arguments = vec!["check-config", "--config", config_word.as_str()];
     if let Some(root) = &root_word {
         arguments.extend(["--install-root", root.as_str()]);
+    }
+    if let Some(file) = &bindings_word {
+        arguments.extend(["--device-bindings", file.as_str()]);
     }
     let failed = |ran: Option<&Ran>| {
         let outcome = Outcome::new(ActingctlCode::CheckConfigFailed).path(program);

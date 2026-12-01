@@ -53,18 +53,22 @@ const DEVICE_PATH_NAMES: [&str; 5] = [
 /// missing fact reader) is a `note` link of it. A refused one is the refusal's code with the
 /// `stage` that refused it and the values that name what was refused.
 pub(super) fn run(arguments: Vec<std::ffi::OsString>) -> Result<Reported, ActingdError> {
-    // Workflow #421 INST-1: `--config` and the optional `--install-root`, each once.
-    if arguments.len() > 5 {
+    // Workflow #421 INST-1: `--config` and the optional `--install-root`, each once. Workflow #479
+    // INST-H: and the optional `--device-bindings <file>`, once.
+    if arguments.len() > 7 {
         return Err(ActingdError::config(ActingdCode::CheckConfigUsageInvalid));
     }
     let mut config = None;
     let mut install_root = None;
+    let mut device_bindings = None;
     let (pairs, remaining) = arguments[1..].as_chunks::<2>();
     for pair in pairs {
         let slot = if pair[0] == "--config" {
             &mut config
         } else if pair[0] == "--install-root" {
             &mut install_root
+        } else if pair[0] == "--device-bindings" {
+            &mut device_bindings
         } else {
             return Err(ActingdError::config(ActingdCode::CheckConfigOptionInvalid));
         };
@@ -95,6 +99,12 @@ pub(super) fn run(arguments: Vec<std::ffi::OsString>) -> Result<Reported, Acting
     };
     let file = match install_root {
         Some(root) => file.with_install_root(root),
+        None => file,
+    };
+    // Workflow #479 INST-H: the binding file named in place of the state root's private file;
+    // without the option nothing here changes.
+    let file = match device_bindings {
+        Some(bindings) => file.with_device_bindings(bindings),
         None => file,
     };
     // Workflow #398 RD-1b: the device refusal's outcome, when the assembly meets it.

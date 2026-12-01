@@ -22,11 +22,12 @@
 use super::deploy::HoldStart;
 use super::files;
 use super::host::Host;
-use super::journal::{Opening, Operation, PlannedStep, Previous, StepKind};
+use super::journal::{Opening, Operation, PlannedStep, Previous, StepKind, StepState};
 use super::manifest::Half;
 use super::plan::Loaded;
 use super::programs::{self, Deadline};
 use super::state::{OperationKind, Paths};
+use super::update::SwapIntent;
 use crate::codes::{InstallLocation, InstallRefusal};
 use actingcommand_contract::outcome::{CauseRelation, IoOp, Outcome};
 use actingcommand_lab_ops::initiator::Initiator;
@@ -50,7 +51,9 @@ pub(crate) struct Candidate {
 /// build's check-config passes it as the root's configuration. A file that cannot be resolved,
 /// or whose SHA-256 is not `--sha`, is `actingctl_usage_invalid` (`unusable`); a check-config
 /// that does not answer refuses `check_config_unanswered`, one that refuses the file
-/// `config_refused_by_target`.
+/// `config_refused_by_target`. Workflow #479 INST-H: with `bindings`, the candidate binding file,
+/// check-config judges the file with it in place of the state root's private file
+/// (`--device-bindings`), once.
 pub(crate) fn candidate(
     host: &dyn Host,
     paths: &Paths,
@@ -58,6 +61,7 @@ pub(crate) fn candidate(
     command: InstallLocation,
     file: &Path,
     sha: Option<&str>,
+    bindings: Option<&Path>,
 ) -> Result<Candidate, Outcome> {
     let path = std::fs::canonicalize(file).map_err(|error| {
         super::unusable("<file>").caused_by(files::os_failure(file, &error, IoOp::Canonicalize))
@@ -75,13 +79,19 @@ pub(crate) fn candidate(
         .strip_prefix("sha256:")
         .unwrap_or(&loaded.config_sha256)
         .to_owned();
-    let checked = programs::check_config(
-        host,
-        &paths.root.join(Half::Runtime.dir()),
-        &path,
-        Some(&paths.root),
-        Deadline::check_config(&loaded.settings),
-    )
+    let runtime = paths.root.join(Half::Runtime.dir());
+    let deadline = Deadline::check_config(&loaded.settings);
+    let checked = match bindings {
+        Some(bindings) => programs::check_config_with_bindings(
+            host,
+            &runtime,
+            &path,
+            &paths.root,
+            bindings,
+            deadline,
+        ),
+        None => programs::check_config(host, &runtime, &path, Some(&paths.root), deadline),
+    }
     .map_err(|failure| {
         failure.onto(super::refusal(
             command,
@@ -104,14 +114,99 @@ pub(crate) fn candidate(
 
 /// Workflow #421 INST-5: a candidate `instance add` composed and staged itself beside the live
 /// file. The swap takes it as its part, `part` (a file name in the root), so nothing more is
-/// staged; `added` is what the command added, journalled as the input [`ADDED_INPUT`].
+/// staged; `added` is what the command added, journalled as the input `input` ([`ADDED_INPUT`];
+/// Workflow #479 INST-H: or [`DEVICE_INPUT`]). Workflow #479 INST-H: `bindings`, the private
+/// binding file the command staged beside the live one, swapped in by the same operation.
 pub(crate) struct Staged {
     pub(crate) part: String,
+    pub(crate) input: &'static str,
     pub(crate) added: Value,
+    pub(crate) bindings: Option<BindingsSwap>,
+}
+
+/// Workflow #479 INST-H (`contracts/install-cli.md`, "A handset"): the private binding file put in
+/// place with the configuration: the file (there or not), the part staged beside it, and whether it
+/// is swapped in before the configuration (a binding taken away: `instance device` back to an
+/// emulator) or after it (a binding added: a handset added or made one), so that an operation that
+/// stops between the two swaps leaves a handset the file does not bind, never a row of an alias the
+/// configuration has no handset of.
+pub(crate) struct BindingsSwap {
+    pub(crate) live: PathBuf,
+    pub(crate) part: PathBuf,
+    pub(crate) first: bool,
 }
 
 /// The input of a `config_replace` journal that records the instance `instance add` added.
 pub(crate) const ADDED_INPUT: &str = "instance_add";
+/// Workflow #479 INST-H: the input of a `config_replace` journal that records the instance whose
+/// device `instance device` changed.
+pub(crate) const DEVICE_INPUT: &str = "instance_device";
+
+/// Workflow #479 INST-H: the binding file's two steps as the journal plans them: the file and its
+/// part in their ordinary spelling, their SHA-256 (none for a file that is not there), and the
+/// order.
+struct BindingsPlan {
+    live: String,
+    part: String,
+    sha256: String,
+    live_sha256: Option<String>,
+    first: bool,
+}
+
+impl BindingsPlan {
+    /// The plan of `swap`; a part or a file there that cannot be read is the OS's failure.
+    fn of(swap: &BindingsSwap) -> Result<Self, Outcome> {
+        let sha = |path: &Path| {
+            files::sha256_file(path)
+                .map(|(sha256, _)| sha256)
+                .map_err(|error| files::os_failure(path, &error, IoOp::Read))
+        };
+        Ok(Self {
+            live: files::plain(&swap.live),
+            part: files::plain(&swap.part),
+            sha256: sha(&swap.part)?,
+            live_sha256: if swap.live.exists() {
+                Some(sha(&swap.live)?)
+            } else {
+                None
+            },
+            first: swap.first,
+        })
+    }
+
+    /// Its `stage_file` step: nothing to copy, the part is staged.
+    fn stage(&self) -> PlannedStep {
+        (
+            StepKind::StageFile,
+            self.part.clone(),
+            json!({
+                "dst": self.live,
+                "part": self.part,
+                "source": self.part,
+                "sha256": self.sha256,
+            }),
+        )
+    }
+
+    /// Its `swap_file` step: a file there kept as `<file>.prev-<ms>`.
+    fn swap(&self, ms: u64) -> PlannedStep {
+        let old = self
+            .live_sha256
+            .as_ref()
+            .map(|_| format!("{}.prev-{ms}", self.live));
+        (
+            StepKind::SwapFile,
+            self.live.clone(),
+            json!({
+                "dst": self.live,
+                "part": self.part,
+                "old": old,
+                "old_sha256": self.live_sha256,
+                "sha256": self.sha256,
+            }),
+        )
+    }
+}
 
 /// The input of a `config_replace` journal that names the file the swap keeps the live one as.
 const BACKUP_INPUT: &str = "backup";
@@ -165,11 +260,14 @@ pub(crate) fn stopped_target(
 
 /// The steps: with a hold, the pause and the close first, and after the swap the start, its
 /// checks and the release; the swap alone otherwise. The part is `staged`'s when given (INST-5).
+/// Workflow #479 INST-H: with `bindings`, the binding file's part staged after the configuration's,
+/// and its swap before or after the configuration's by the plan's order.
 fn steps(
     candidate: &Candidate,
     commit: Option<&str>,
     hold: Option<(&HoldStart, &Loaded)>,
     staged: Option<&Staged>,
+    bindings: Option<&BindingsPlan>,
     ms: u64,
 ) -> Vec<PlannedStep> {
     let part = staged.map_or_else(
@@ -204,7 +302,7 @@ fn steps(
             "sha256": candidate.sha256,
         }),
     ));
-    steps.push((
+    let config_swap = (
         StepKind::SwapFile,
         CONFIG_FILE.to_owned(),
         json!({
@@ -214,7 +312,20 @@ fn steps(
             "old_sha256": candidate.live_sha256,
             "sha256": candidate.sha256,
         }),
-    ));
+    );
+    match bindings {
+        None => steps.push(config_swap),
+        Some(bindings) => {
+            steps.push(bindings.stage());
+            if bindings.first {
+                steps.push(bindings.swap(ms));
+                steps.push(config_swap);
+            } else {
+                steps.push(config_swap);
+                steps.push(bindings.swap(ms));
+            }
+        }
+    }
     // The hold stays after the checks: the module reads `alive` first, then releases it.
     if hold.is_some() {
         let commit = json!({"commit": commit});
@@ -248,8 +359,14 @@ pub(crate) fn open<'h>(
         "known_pauses": hold.map(|begun| begun.hold.known.clone()),
     });
     if let Some(staged) = staged {
-        inputs[ADDED_INPUT] = staged.added.clone();
+        inputs[staged.input] = staged.added.clone();
     }
+    // Workflow #479 INST-H: the binding file's part and the file it replaces, read before the
+    // operation opens.
+    let bindings = match staged.and_then(|staged| staged.bindings.as_ref()) {
+        Some(swap) => Some(BindingsPlan::of(swap)?),
+        None => None,
+    };
     let opening = Opening {
         kind: OperationKind::ConfigReplace,
         initiator,
@@ -270,6 +387,7 @@ pub(crate) fn open<'h>(
             commit.as_deref(),
             hold.map(|begun| (begun, loaded)),
             staged,
+            bindings.as_ref(),
             ms,
         )
     })?;
@@ -291,4 +409,114 @@ pub(crate) fn open<'h>(
             .map_err(|cause| operation.interrupted(cause))?;
     }
     Ok(operation)
+}
+
+/// Workflow #479 INST-H (`contracts/install-cli.md`, "A handset"): the swap step `n` of
+/// `operation` failed with `cause` (not a crash: a rename the system refused, or a file that does
+/// not hold its SHA-256 after it). Of a `config_replace` whose earlier swap is done (the
+/// configuration and the private binding file swapped one after the other), that swap is put back
+/// as it was before the operation ([`unswap`]: its file renamed its part again, the file it
+/// replaced renamed back in its place, both checked by their SHA-256) and recorded started again
+/// (`resume` swaps it again, `undo` sets its part aside); a half the failed swap did (its file
+/// renamed aside, its part not in) is put back first. The answer is `install_operation_interrupted`
+/// caused by `cause`; when a file cannot be put back, by `swap_not_reversed` with the `path` of the
+/// copy kept (the replaced file as `.prev-<ms>`, or the file the swap added where there was none),
+/// caused by `cause` and by what kept it. Any other operation, or one with no earlier swap done, is
+/// interrupted as before.
+pub(crate) fn swap_failed(operation: &mut Operation<'_>, n: usize, cause: Outcome) -> Outcome {
+    let earlier = operation.journal().steps[..n.saturating_sub(1)]
+        .iter()
+        .filter(|step| step.kind == StepKind::SwapFile && step.state == StepState::Done)
+        .map(|step| step.n)
+        .collect::<Vec<_>>();
+    if operation.journal().kind != OperationKind::ConfigReplace || earlier.is_empty() {
+        return operation.interrupted(cause);
+    }
+    let paths = operation.paths().clone();
+    let command = operation.journal().kind.location();
+    let not_reversed = |kept: &Path, cause: Outcome, failure: Outcome| {
+        super::refusal(command, InstallRefusal::SwapNotReversed)
+            .path(kept)
+            .joined(CauseRelation::CausedBy, cause)
+            .joined(CauseRelation::CausedBy, failure)
+    };
+    // The failed swap's own first half: its file renamed aside, its part not renamed in.
+    if let Ok(intent) = operation.intent::<SwapIntent>(n) {
+        let dst = paths.step(&intent.dst);
+        if let Some(old) = intent.old.as_deref().map(|old| paths.step(old))
+            && old.exists()
+            && !dst.exists()
+            && let Err(failure) = files::rename(&old, &dst)
+        {
+            return operation.interrupted(not_reversed(&old, cause, failure));
+        }
+    }
+    for step in earlier.into_iter().rev() {
+        let intent = match operation.intent::<SwapIntent>(step) {
+            Ok(intent) => intent,
+            Err(failure) => {
+                return operation.interrupted(cause.joined(CauseRelation::Related, failure));
+            }
+        };
+        let dst = paths.step(&intent.dst);
+        let old = intent.old.as_deref().map(|old| paths.step(old));
+        if let Err(failure) = unswap(
+            command,
+            &dst,
+            &paths.step(&intent.part),
+            old.as_deref(),
+            &intent,
+        ) {
+            let kept = old.unwrap_or(dst);
+            return operation.interrupted(not_reversed(&kept, cause, failure));
+        }
+        if let Err(failure) = operation.started_again(step, json!({"put_back": true})) {
+            return operation.interrupted(cause.joined(CauseRelation::Related, failure));
+        }
+    }
+    operation.interrupted(cause)
+}
+
+/// Workflow #479 INST-H: a done swap put back: when the file it replaced is still kept (`old`), the
+/// file at `dst` renamed `part` again (unless the part is there) and the kept file renamed back to
+/// `dst`; then `part` must hold the swap's SHA-256 and `dst` the replaced file's (no file there when
+/// the swap replaced none), `build_invalid` of `command` naming the file that does not. A kept file
+/// that is gone refuses before anything is moved, naming it.
+fn unswap(
+    command: InstallLocation,
+    dst: &Path,
+    part: &Path,
+    old: Option<&Path>,
+    intent: &SwapIntent,
+) -> Result<(), Outcome> {
+    let holds = |path: &Path, sha256: &str| {
+        files::sha256_file(path).is_ok_and(|(actual, _)| actual == sha256)
+    };
+    let refused = |path: &Path| super::refusal(command, InstallRefusal::BuildInvalid).path(path);
+    if let (Some(old), Some(old_sha256)) = (old, &intent.old_sha256)
+        && !old.exists()
+        && !holds(dst, old_sha256)
+    {
+        return Err(refused(old));
+    }
+    if holds(dst, &intent.sha256) && !part.exists() {
+        files::rename(dst, part)?;
+    }
+    if let Some(old) = old
+        && old.exists()
+        && !dst.exists()
+    {
+        files::rename(old, dst)?;
+    }
+    if !holds(part, &intent.sha256) {
+        return Err(refused(part));
+    }
+    let put_back = match (&intent.old_sha256, old) {
+        (Some(sha256), Some(_)) => holds(dst, sha256),
+        _ => !dst.exists(),
+    };
+    if !put_back {
+        return Err(refused(dst));
+    }
+    Ok(())
 }

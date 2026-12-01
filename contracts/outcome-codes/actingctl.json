@@ -3706,6 +3706,14 @@
       "status": "active",
       "since": "0.12.60",
       "description": "The operation of the Lab's rescue module's state-root claim: while the Runtime is stopped (the update path's stopped rule), the live build's actingd claim-state-root of the root's configuration with the initiator as --actor, which hands the state root over to this installation and keeps every file it replaces (Workflow #453 S12; contracts/state-root-installation.md, Handing a state root over)."
+    },
+    "install_instance_device": {
+      "owner": "actingctl",
+      "layer": "process",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.117",
+      "description": "The operation of the Lab's rescue module's instance device: the device an instance of the root's configuration is driven by, changed between an emulator and an iOS handset with its private binding row, committed with the Runtime restarted under a hold (Workflow #479 INST-H; contracts/install-cli.md, What device drives an instance)."
     }
   }
 }

@@ -171,7 +171,17 @@ No record, key, code or word is added; the switch's refusal no longer names `dis
   (`undeclared_shared_device` outside one group, `device_mismatch` within one); the Lab's `devices
   bind` checks the group in the configuration it binds against ("Choosing a device").
 - Writers: `actingctl devices bind|unbind` (RD-1c; the UI calls the same command) and a person.
-  The Runtime never writes it.
+  The Runtime never writes it. Workflow #479 INST-H (since 0.12.117): and the Lab's `instance add
+  --handset ios` and `instance device`, through the same module and the same rules: the file
+  they would write is staged beside it as a part, checked with their candidate configuration by
+  check-config's `--device-bindings <file>` ([actingd-check-config.md](actingd-check-config.md)),
+  and swapped in by their journalled operation ([install-cli.md](install-cli.md), "A handset").
+- Workflow #479 INST-H: an operation that stops between its two swaps leaves a handset the file
+  does not bind (the configuration is swapped first when a binding is added, the file first when
+  one is taken away), which a start registers unbound and goes on (the table below), never a row
+  of an alias no handset has. In a device group of several the other members are bound, so that
+  state is `device_group_config_invalid` `device_mismatch` at a start as well; the operation is
+  unfinished, so no start of the Lab or the watchdog runs before `op resume` or `undo`.
 - Readers: actingd's configuration assembly, once per start and per check-config, and only when
   the configuration has a handset. A change takes effect at the next start.
 - It is not part of the actingd configuration: no configuration generation, configuration
