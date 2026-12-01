@@ -714,6 +714,9 @@ mod gate_479_ios_app;
 // Workflow #479 IOS-RUN (0.12.116): a bound iOS handset is prepared, self-checked and scheduled; its
 // coordinate inputs pass `acib front` and press on their frame through a scripted `acib`.
 mod gate_479_ios_run;
+// Workflow #479 G3 (0.12.116): the members of a device group on one iOS handset switch by `acib
+// front`: the member in front switches nothing, any other answer stops every other member.
+mod gate_479_g3;
 // STORE-FG-2 (0.12.29): a store update package's store tap goes to exactly its allowed store;
 // every other input expects the assigned application.
 mod gate_store_fg2;

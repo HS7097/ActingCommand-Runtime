@@ -94,8 +94,9 @@ impl ConfiguredProvider {
 /// the label of the endpoint its first member is bound to (`HOST:PORT`; absent while that
 /// endpoint is pending, its emulator stopped). It goes to the daemon log only; each member
 /// records its own `runtime.instance_bound`. A group of one prints nothing, and until the slice
-/// "order within one device" the assembly refuses every group of several, so no start of this
-/// build prints one.
+/// "order within one device" the assembly refuses every group of several but one of handsets bound
+/// to one iOS device (Workflow #479 G7), whose line names no `device_label`: a handset's endpoint
+/// is a stand-in that names no device.
 fn write_device_group_lines(
     registry: &ExecutionBackendRegistry,
     groups: &DeviceGroups,
@@ -112,6 +113,7 @@ fn write_device_group_lines(
                     resolved
                         .adb_endpoint()
                         .and_then(ResolvedInstanceEndpoint::bound)
+                        .filter(|endpoint| endpoint.handset().is_none())
                         .map(|endpoint| format!("{}:{}", endpoint.host(), endpoint.port()))
                 });
             let outcome = Outcome::new(ActingdCode::DeviceGroupAssembled).aliases(&aliases);

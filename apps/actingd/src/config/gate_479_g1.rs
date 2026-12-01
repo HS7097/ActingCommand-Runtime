@@ -7,7 +7,7 @@
 // compare the handsets by the device each is bound to:
 // - g1_t1: a group whose handsets are all bound to one device, or all unbound, meets the rules and
 //   is refused as every group of several still is, `several_members_unsupported`; the file is
-//   taken.
+//   taken. Workflow #479 G7: but iOS handsets all bound to one device, which are accepted (g7_t1).
 // - g1_t2: a group bound to two devices, bound in part, or of an Android and an iOS handset is
 //   `device_mismatch` on `device`.
 // - g1_t3: two handsets outside one group bound to one device are `undeclared_shared_device` on
@@ -17,6 +17,16 @@
 // - g1_t4: a file of one row per device binds each handset to its own device, as before.
 // Each case for an Android and an iOS handset. The ids, aliases, serials, keys and paths are made
 // up.
+//
+// Workflow #479 G7 (0.12.116; brief rd-1123/brief-479-ios-group-g3g7.md; contracts/device-group.md,
+// "The configuration form"): the assembly accepts a group of several only when its members are all
+// handsets bound to one iOS device:
+// - g7_t1: two, and three, iOS handsets of one group bound to one device assemble, as one group of
+//   several keyed by its smallest instance id, each handset registered bound to that device.
+// - g7_t2: every other group of several stays refused: Android handsets bound to one device and iOS
+//   handsets none of which is bound (`several_members_unsupported`), an iOS handset beside an
+//   Android handset or beside an emulator (`device_mismatch` on `device`), and an iOS handset bound
+//   beside one unbound (`device_mismatch` on `device`).
 
 use super::device_binding::write_private_file_for_test;
 use super::*;
@@ -31,6 +41,9 @@ const FIRST: &str = "neutral.g1-a";
 const SECOND: &str = "neutral.g1-b";
 const FIRST_APPLICATION: &str = "com.example.fixture.a";
 const SECOND_APPLICATION: &str = "com.example.fixture.b";
+/// Workflow #479 G7: a group's third member and its application.
+const THIRD: &str = "neutral.g1-c";
+const THIRD_APPLICATION: &str = "com.example.fixture.c";
 const GROUP: &str = "device.g1";
 const OTHER_GROUP: &str = "device.g1-other";
 /// An alias the private file binds that no entry of the configuration has.
@@ -187,11 +200,15 @@ fn nothing_private(outcome: &Outcome, case: &str) {
 
 // g1_t1: the handsets of one group bound to one device, and of one group none of whose handsets is
 // bound, meet every rule of a group; the group is refused as every group of several still is
-// (`several_members_unsupported`, after the rules), and the private file is taken.
+// (`several_members_unsupported`, after the rules), and the private file is taken. Workflow #479
+// G7: but iOS handsets bound to one device, a group the assembly accepts (g7_t1).
 #[test]
 fn g1_t1_a_groups_handsets_on_one_device_meet_the_rules_and_wait_for_several_members() {
     for phone in PHONES {
         for bound in [true, false] {
+            if matches!(phone, Phone::Ios) && bound {
+                continue;
+            }
             let case = format!("{phone:?}, bound {bound}");
             let root = TempDir::new().expect("tempdir");
             if bound {
@@ -392,5 +409,187 @@ fn g1_t4_a_file_of_one_row_per_device_binds_each_handset_as_before() {
                 }
             }
         }
+    }
+}
+
+// ---- Workflow #479 G7 ----
+
+/// An emulator entry of `application` on the daemon's endpoint, in `GROUP`, as a member of a group
+/// of several is written: a startup package, `idle.action` `none` and the profile without
+/// `emulator_restart`.
+fn emulator(root: &Path, alias: &str, application: &str) -> Value {
+    json!({
+        "alias": alias,
+        "instance_id": instance_id(),
+        "application_id": application,
+        "adb_path": "neutral-adb",
+        "connect": false,
+        "host": "127.0.0.1",
+        "port": 16384,
+        "touch_backend": "adb_shell_input",
+        "capture_backend": "adb",
+        "startup_package": {"package": root.join(format!("{alias}-startup.zip"))},
+        "idle": {"action": "none"},
+        "recovery_ladder_profile": "without_emulator_restart",
+        "device_group": GROUP,
+    })
+}
+
+// g7_t1: the iOS handsets of one group, two and then three, all bound to one device, assemble: the
+// file is taken, the group is the one group of several, every member keys the device by the
+// group's smallest instance id, and each handset is registered bound to that device.
+#[test]
+fn g7_t1_a_group_of_ios_handsets_bound_to_one_device_assembles() {
+    let members = [
+        (FIRST, FIRST_APPLICATION),
+        (SECOND, SECOND_APPLICATION),
+        (THIRD, THIRD_APPLICATION),
+    ];
+    for count in [2, 3] {
+        let case = format!("{count} members");
+        let members = &members[..count];
+        let root = TempDir::new().expect("tempdir");
+        bind(
+            root.path(),
+            members
+                .iter()
+                .map(|(alias, _)| Phone::Ios.row(alias, 0))
+                .collect(),
+        );
+        let file = config(
+            root.path(),
+            members
+                .iter()
+                .map(|(alias, application)| {
+                    Phone::Ios.entry(root.path(), alias, application, Some(GROUP))
+                })
+                .collect(),
+        );
+        assert!(
+            file.device_refusal().is_none(),
+            "{case}: the private file is taken"
+        );
+        let assembly = file
+            .assemble()
+            .unwrap_or_else(|code| panic!("{case}: assembles: {code:?}"));
+        assert_eq!(
+            assembly.device_groups.several(),
+            vec![
+                members
+                    .iter()
+                    .map(|(alias, _)| (*alias).to_owned())
+                    .collect::<Vec<_>>()
+            ],
+            "{case}"
+        );
+        let keys = assembly.device_groups.device_keys();
+        assert_eq!(keys.len(), count, "{case}");
+        let smallest = keys.keys().min().copied().expect("a member");
+        assert!(
+            keys.values().all(|device| *device == smallest),
+            "{case}: one device key, the smallest id"
+        );
+        assert!(assembly.unbound_handsets.is_empty(), "{case}");
+        assert!(assembly.mismatched_handsets.is_empty(), "{case}");
+        let registry = assembly
+            .provider
+            .into_registry()
+            .expect("configured registry");
+        for (alias, _) in members {
+            let handset = registry
+                .resolve(alias)
+                .expect("the registered handset")
+                .adb_endpoint()
+                .and_then(ResolvedInstanceEndpoint::bound)
+                .and_then(ResolvedAdbEndpoint::handset)
+                .cloned()
+                .expect("a handset endpoint");
+            match handset {
+                HandsetEndpoint::Ios(Some(bound)) => {
+                    assert_eq!(bound.device_key().as_str(), key(0), "{case}");
+                }
+                other => panic!("{case}: {alias} registered as {other:?}"),
+            }
+        }
+    }
+}
+
+// g7_t2: every other group of several stays refused. Android handsets bound to one device, iOS
+// handsets none of which is bound, and two emulators on one endpoint meet every rule and are
+// refused `several_members_unsupported`; an iOS handset bound beside an Android handset, beside an
+// emulator, or beside an iOS handset that is not bound is `device_mismatch` on `device`.
+#[test]
+fn g7_t2_every_other_group_of_several_stays_refused() {
+    for (phone, bound) in [(Phone::Android, true), (Phone::Ios, false)] {
+        let case = format!("{phone:?}, bound {bound}");
+        let root = TempDir::new().expect("tempdir");
+        if bound {
+            bind(root.path(), vec![phone.row(FIRST, 0), phone.row(SECOND, 0)]);
+        }
+        let file = config(
+            root.path(),
+            vec![
+                phone.entry(root.path(), FIRST, FIRST_APPLICATION, Some(GROUP)),
+                phone.entry(root.path(), SECOND, SECOND_APPLICATION, Some(GROUP)),
+            ],
+        );
+        assert_group_refusal(
+            &refusal(file, &case),
+            &[FIRST, SECOND],
+            "device_group",
+            DeviceGroupProblem::SeveralMembersUnsupported,
+            &case,
+        );
+    }
+    let root = TempDir::new().expect("tempdir");
+    let file = config(
+        root.path(),
+        vec![
+            emulator(root.path(), FIRST, FIRST_APPLICATION),
+            emulator(root.path(), SECOND, SECOND_APPLICATION),
+        ],
+    );
+    assert_group_refusal(
+        &refusal(file, "two emulators"),
+        &[FIRST, SECOND],
+        "device_group",
+        DeviceGroupProblem::SeveralMembersUnsupported,
+        "two emulators",
+    );
+    for case in [
+        "beside an Android handset",
+        "beside an emulator",
+        "beside an unbound iOS handset",
+    ] {
+        let root = TempDir::new().expect("tempdir");
+        let (second, rows) = match case {
+            "beside an Android handset" => (
+                Phone::Android.entry(root.path(), SECOND, SECOND_APPLICATION, Some(GROUP)),
+                vec![Phone::Ios.row(FIRST, 0), Phone::Android.row(SECOND, 0)],
+            ),
+            "beside an emulator" => (
+                emulator(root.path(), SECOND, SECOND_APPLICATION),
+                vec![Phone::Ios.row(FIRST, 0)],
+            ),
+            _ => (
+                Phone::Ios.entry(root.path(), SECOND, SECOND_APPLICATION, Some(GROUP)),
+                vec![Phone::Ios.row(FIRST, 0)],
+            ),
+        };
+        bind(root.path(), rows);
+        let file = config(
+            root.path(),
+            vec![
+                Phone::Ios.entry(root.path(), FIRST, FIRST_APPLICATION, Some(GROUP)),
+                second,
+            ],
+        );
+        assert_group_refusal(
+            &refusal(file, case),
+            &[FIRST, SECOND],
+            "device",
+            DeviceGroupProblem::DeviceMismatch,
+            case,
+        );
     }
 }

@@ -10554,7 +10554,7 @@
           "description": "Two entries outside one device group name the same device: the same instance_index, instance_name, serial, or host and port at assembly, or the same discovered index or ADB port after the start's discovery. config_key is the shared key. Since Workflow #479 G1 (0.12.115) two handsets the private binding file binds to one device are such entries too, config_key device."
         },
         "several_members_unsupported": {
-          "description": "A group of several that breaks no other rule, refused at load by every build before the slice \"order within one device\". config_key is device_group."
+          "description": "A group of several that breaks no other rule, refused at load by every build before the slice \"order within one device\". Since Workflow #479 G7 (0.12.116) a group whose members are all handsets the private binding file binds to one iOS device is accepted; a group of emulators, of Android handsets or of unbound handsets is still refused. config_key is device_group."
         }
       }
     },

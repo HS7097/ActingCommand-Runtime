@@ -354,6 +354,14 @@ impl BoundDevice {
 #[derive(Clone, PartialEq, Eq)]
 pub struct BoundDeviceKey(BoundDevice);
 
+impl BoundDeviceKey {
+    /// Workflow #479 G7: the device system of the bound device, which the rule that accepts a
+    /// device group of several reads (`contracts/device-group.md`, "The configuration form").
+    pub const fn system(&self) -> DeviceSystem {
+        self.0.system()
+    }
+}
+
 impl fmt::Debug for BoundDeviceKey {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter

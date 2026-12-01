@@ -49,7 +49,7 @@ pub use acib::{
     AcibInputBackend, AcibKeySalt, AcibLauncher, AcibProcess, AcibScreenCaptureBackend,
     AcibTouchState, IosFront, IosFrontUnknown, IosOrientation, SystemAcibLauncher,
     acib_screen_geometry, acib_touch_deadline_ms, acib_touch_wait_ms, control_acib_application,
-    observe_acib_front, open_acib_screen_capture, open_acib_touch,
+    observe_acib_application_front, observe_acib_front, open_acib_screen_capture, open_acib_touch,
 };
 pub use nemu_input::{
     InputCheckPhase, InputCheckStop, InputExecutionContext, InputOperationCheck, NemuAppIndex,

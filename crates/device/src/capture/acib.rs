@@ -64,7 +64,7 @@ pub use application::{
 };
 pub use front::{
     ACIB_FRONT_DEADLINE_MS, ACIB_FRONT_WAIT_MS, IosFront, IosFrontUnknown, IosOrientation,
-    observe_acib_front,
+    observe_acib_application_front, observe_acib_front,
 };
 pub use input::{
     ACIB_GESTURE_LIMIT_MS, ACIB_PROBE_DEADLINE_MS, ACIB_PROBE_WAIT_MS, ACIB_TOUCH_RESERVE_MS,
