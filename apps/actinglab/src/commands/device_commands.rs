@@ -929,13 +929,16 @@ fn press_needs_frame(
     }
     let client = RuntimeClient::connect(crate::lab_client_config(state_root))?;
     let status = client.status()?;
+    // Workflow #479 IOS-RUN: an iOS handset's touch (`acib_touch`) presses only on a frame too.
     Ok(status
         .instances()
         .iter()
         .find(|row| row.instance_alias() == instance)
         .and_then(RuntimeInstanceStatus::capabilities)
         .is_some_and(|profile| {
-            profile.evidence(capability).evidence_ref() == TouchBackendChoice::NemuIpc.as_str()
+            let evidence = profile.evidence(capability).evidence_ref();
+            evidence == TouchBackendChoice::NemuIpc.as_str()
+                || evidence == actingcommand_contract::ACIB_TOUCH_BACKEND
         }))
 }
 

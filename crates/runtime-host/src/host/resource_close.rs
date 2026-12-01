@@ -1733,7 +1733,7 @@ impl HostShared {
             (
                 instance.instance_alias.clone(),
                 instance.instance_id,
-                instance.device_system_without_input_backend().is_some(),
+                instance.device_system_not_schedulable().is_some(),
             )
         })
         .collect::<Vec<_>>();

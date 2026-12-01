@@ -66,10 +66,8 @@ pub enum CaptureBackendName {
     /// #402 RD-3: the scrcpy continuous stream, selectable on real devices only.
     Scrcpy,
     /// Workflow #479 F-3a: one `acib screenshot` child per frame, an iOS handset's only capture
-    /// (no configuration selects it). No ledger record of this build carries it: a run's capture,
-    /// whose geometry record names a frame's backend, stays refused on an iOS handset, and (fix
-    /// round 1) the geometry record's check refuses it on the write and on the read
-    /// (`TaskGeometryObservation::validate`).
+    /// (no configuration selects it). Workflow #479 IOS-RUN (`ledger` 12): a run captures through
+    /// it too, so a run's geometry record names it, with the source `acib_screenshot`.
     AcibScreenCapture,
 }
 
@@ -159,6 +157,42 @@ pub enum CaptureGeometrySource {
         sdk_display_id: i32,
         adb_display_mapping: CaptureAdbDisplayMapping,
     },
+    /// Workflow #479 IOS-RUN (`ledger` 12; `contracts/device-binding.md`, "An iOS handset", "A
+    /// run's frames"): an iOS handset's screen as `acib screenshot` gives it, in the orientation
+    /// the interface shows (a landscape application in front gives a landscape picture, which is
+    /// never turned). The display is the picture itself, whole and untransformed; `shape` is the
+    /// orientation the picture came in, which must be the display's.
+    AcibScreenshot { shape: CaptureFrameShape },
+}
+
+/// Workflow #479 IOS-RUN: the shape a picture came in: `landscape` when it is wider than it is
+/// high, else `portrait`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CaptureFrameShape {
+    Portrait,
+    Landscape,
+}
+
+impl CaptureFrameShape {
+    /// The shape of a picture of `extent`.
+    pub const fn of(extent: CaptureExtent) -> Self {
+        if extent.width() > extent.height() {
+            Self::Landscape
+        } else {
+            Self::Portrait
+        }
+    }
+
+    /// The rotation a picture of this shape records (`picture_shape`): `r0` for a portrait one,
+    /// `r90` for a landscape one, whichever side the phone was turned to; which landscape side it
+    /// is, the picture does not tell.
+    pub const fn rotation(self) -> CaptureRotation {
+        match self {
+            Self::Portrait => CaptureRotation::R0,
+            Self::Landscape => CaptureRotation::R90,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -199,6 +233,11 @@ pub enum CaptureRotation {
 pub enum CaptureRotationSource {
     DumpsysDisplayOrientation,
     UserRotation,
+    /// Workflow #479 IOS-RUN (`ledger` 12): an iOS handset's picture, which comes in the
+    /// orientation the interface shows, says its rotation by its shape alone
+    /// (`CaptureFrameShape::rotation`): `r0` portrait, `r90` landscape, either landscape side. Only
+    /// the source `acib_screenshot` records it.
+    PictureShape,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

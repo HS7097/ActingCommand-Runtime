@@ -42,10 +42,14 @@ mod nemu_input;
 mod scrcpy;
 pub use acib::{
     ACIB_ANSWER_LINE_LIMIT_BYTES, ACIB_APPLICATION_DEADLINE_MS, ACIB_APPLICATION_WAIT_MS,
-    ACIB_KEY_SALT_VARIABLE, ACIB_PICTURE_LIMIT_BYTES, ACIB_SCREENSHOT_DEADLINE_MS,
-    ACIB_SCREENSHOT_WAIT_MS, ACIB_STOP_WAY, AcibBounds, AcibCaptureSource, AcibCommand,
-    AcibKeySalt, AcibLauncher, AcibProcess, AcibScreenCaptureBackend, SystemAcibLauncher,
-    control_acib_application, open_acib_screen_capture,
+    ACIB_FRONT_DEADLINE_MS, ACIB_FRONT_WAIT_MS, ACIB_GESTURE_LIMIT_MS, ACIB_KEY_SALT_VARIABLE,
+    ACIB_PICTURE_LIMIT_BYTES, ACIB_PROBE_DEADLINE_MS, ACIB_PROBE_WAIT_MS,
+    ACIB_SCREENSHOT_DEADLINE_MS, ACIB_SCREENSHOT_WAIT_MS, ACIB_STOP_WAY, ACIB_TOUCH_RESERVE_MS,
+    ACIB_TOUCH_SETUP_MS, ACIB_TOUCH_WAIT_MARGIN_MS, AcibBounds, AcibCaptureSource, AcibCommand,
+    AcibInputBackend, AcibKeySalt, AcibLauncher, AcibProcess, AcibScreenCaptureBackend,
+    AcibTouchState, IosFront, IosFrontUnknown, IosOrientation, SystemAcibLauncher,
+    acib_screen_geometry, acib_touch_deadline_ms, acib_touch_wait_ms, control_acib_application,
+    observe_acib_front, open_acib_screen_capture, open_acib_touch,
 };
 pub use nemu_input::{
     InputCheckPhase, InputCheckStop, InputExecutionContext, InputOperationCheck, NemuAppIndex,
@@ -69,6 +73,14 @@ pub trait CaptureBackend {
     /// Dimensions already obtained by construction/probing; this getter performs no I/O.
     fn opened_dimensions(&self) -> Option<(u32, u32)> {
         None
+    }
+
+    /// Workflow #479 IOS-RUN: whether this backend reaches its device anew for each frame, its
+    /// open having reached nothing (`acib screenshot`, one child per frame), so the first frame
+    /// its open's own command takes checks its connection as well as its picture. This getter
+    /// performs no I/O.
+    fn connects_per_frame(&self) -> bool {
+        false
     }
 
     fn capture(&mut self) -> DeviceResult<Frame>;

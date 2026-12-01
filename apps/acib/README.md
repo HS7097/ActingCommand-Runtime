@@ -1069,12 +1069,15 @@ this section.
 - `acib swipe … --from <x>,<y> --to <x>,<y> [--duration-ms <ms>]`: a straight move over
   `--duration-ms` (1 to 60000, default 300), lifted on arrival.
 - `acib drag … --points <x>,<y>;<x>,<y>;… --segment-ms <ms>,… [--pauses-ms <ms>,…]`: one press
-  through 2 to 16 points; segment `i` takes the `i`-th of `--segment-ms` (1 to 60000 each), and the
+  through 2 to 32 points; segment `i` takes the `i`-th of `--segment-ms` (1 to 60000 each), and the
   touch then pauses where it arrived for the `i`-th of `--pauses-ms` (0 to 60000 each; all 0 when
   not given). The Runtime's two segmented drags are of this form: its path drag is its points with
   its corner hold as the pause at every inner point and 0 at the last; its drag with a pause and a
   brake is three points, the drag's and the brake's durations as the two segments and the pause at
-  the second point (without a brake, two points and the pause at the second).
+  the second point (without a brake, two points and the pause at the second). (Workflow #479
+  IOS-RUN fix round 2) 32 is the most points the Runtime's path drag sends; nothing of a drag's
+  schedule is sized by its points (each segment reports by its own time, the whole gesture within
+  60000 ms).
 - `acib release --device <n>` (ACIB-FRONT): no gesture, only what a gesture sends before its press
   and after its lift. An `acib` killed in a gesture leaves its stream and its press on the phone
   (seen on a phone on 2026-12-01: the stream still had its sessions and the pressed tab stayed

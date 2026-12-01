@@ -138,7 +138,11 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   register §1.555) raises `max` to 11: a `fact.invalidated` of the existing shape that reclaims
 ///   a record expired for more than seven days, its trigger a `runtime.failed` the record does not
 ///   list, a changed rule of an existing record that an older history read refuses; revision-3 to
-///   revision-10 ledgers are still read, so [3, 11], one way.
+///   revision-10 ledgers are still read, so [3, 11], one way. Workflow #479 IOS-RUN (0.12.116)
+///   raises `max` to 12: a run's geometry record of an iOS handset's frame, which names the capture
+///   backend `acib_screen_capture` (F-3a's refusal of it gone), the source `acib_screenshot` and the
+///   rotation source `picture_shape`, and a backend open record of the input `acib_touch` with its
+///   check passed; revision-3 to revision-11 ledgers are still read, so [3, 12], one way.
 /// - `package` 3: the one `package` bump of v0.12.0 (register §6); only bundle index v4 is read.
 ///   Workflow #411 B15 R1 (register §1.111) raises `max` to 4 in v0.12.3: a pack's `remedy` and
 ///   `provides`; a revision-3 pack is still read. Workflow #406 T3 (register §1.137) raises it to
@@ -314,7 +318,7 @@ const V0120: &[(&str, [u64; 2])] = &[
     ("actingd-config", [5, 39]),
     ("install-control", [0, 0]),
     ("install-selection", [1, 1]),
-    ("ledger", [3, 11]),
+    ("ledger", [3, 12]),
     ("package", [3, 40]),
     ("runtime-client", [12, 18]),
     ("runtime-outcomes", [1, 1]),

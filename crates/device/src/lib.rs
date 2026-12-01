@@ -66,7 +66,8 @@ pub use backend_open::*;
 pub use capture::*;
 pub use codes::{
     AcibApplicationStage, AcibProblem, AcibStage, DeviceLocation, IosApplicationProblem,
-    IosCaptureProblem, NemuResolutionReason, StreamCaptureCode,
+    IosCaptureProblem, IosFrontMismatch, IosFrontProblem, IosInputProblem, NemuResolutionReason,
+    StreamCaptureCode,
 };
 pub use desktop::{
     DEFAULT_DESKTOP, DesktopControl, DesktopSystem, DesktopSystemError, HOST_PLACEMENT_READ_BOUND,
