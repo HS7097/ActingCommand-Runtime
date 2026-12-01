@@ -659,7 +659,8 @@ impl Host for FakeHost {
                         }
                     }
                     // Workflow #479 INST-H fix round 1: `--instructions <file>`: the rows the file
-                    // holds whose key the test drops, in the report member and as note links.
+                    // holds whose key the test drops, by their keys in the report member and,
+                    // with the code why, as note links.
                     if let Some(at) = words.iter().position(|word| word == "--instructions") {
                         let file = words.get(at + 1).cloned().unwrap_or_default();
                         let read = fs::read(&file)
@@ -668,22 +669,24 @@ impl Host for FakeHost {
                             .unwrap_or(Value::Null);
                         let drops = self.programs.instruction_drops.borrow();
                         let rows = read["rows"].as_array().cloned().unwrap_or_default();
-                        let not_restored = rows
+                        let dropped = rows
                             .iter()
                             .filter_map(|row| {
                                 let key = row["config_key"]["value"].as_str()?;
-                                drops
-                                    .get(key)
-                                    .map(|code| json!({"config_key": key, "code": code}))
+                                drops.get(key).map(|code| (json!(key), json!(code)))
                             })
                             .collect::<Vec<_>>();
-                        let links = not_restored
+                        let links = dropped
                             .iter()
-                            .map(|dropped| {
-                                json!({"code": dropped["code"], "category": "warning",
+                            .map(|(key, code)| {
+                                json!({"code": code, "category": "warning",
                                     "relation": "note",
-                                    "values": {"config_key": dropped["config_key"]}})
+                                    "values": {"config_key": key}})
                             })
+                            .collect::<Vec<_>>();
+                        let not_restored = dropped
+                            .iter()
+                            .map(|(key, _)| json!({"config_key": key}))
                             .collect::<Vec<_>>();
                         if !links.is_empty() {
                             let mut causes =

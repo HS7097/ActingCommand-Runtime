@@ -46,9 +46,10 @@ file layer checked whole, then each row by the start's restore rules (dropped wh
 longer exists, is no longer settable or its value no longer fits; superseded when the file names
 or changed its key; a restored value that breaks its section's whole check drops every value
 restored into that section, every instance's for the `instance` section), with the start's check
-context. The report gains `instructions`, `{"rows": <count>, "not_restored": [{"config_key",
-"code"}]}`, each instruction a start would not restore as it was with `config_override_dropped` or
-`config_override_superseded`, and the outcome a `note` of that code with its `config_key` for each;
+context. The report gains `instructions`, `{"rows": <count>, "not_restored": [{"config_key"}]}`,
+the key of each instruction a start would not restore as it was, and the outcome a `note` for each
+of them, `config_override_dropped` or `config_override_superseded` with its `config_key`, which
+says why (the report names no code);
 no value of the file is printed, and `instruction_values` leaves `not_checked`. The check still
 passes: the Lab decides. One thing a start knows that this check does not: which instances its
 discovery binds, so a `start_emulator` instruction on an instance no discovery binds (a handset)

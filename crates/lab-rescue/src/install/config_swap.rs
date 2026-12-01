@@ -31,6 +31,7 @@ use super::update::SwapIntent;
 use crate::codes::{InstallLocation, InstallRefusal};
 use actingcommand_contract::outcome::{CauseRelation, FileState, IoOp, Outcome, Record};
 use actingcommand_lab_ops::initiator::Initiator;
+use actingcommand_runtime_config::ConfigCode;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
@@ -196,8 +197,11 @@ pub(crate) fn bindings_changed(
 /// `--instructions` (`contracts/actingd-check-config.md`, "Invocation"), as actingd reads it.
 const INSTRUCTIONS_SCHEMA: &str = "actingcommand.actingd.check-config.instructions.v1";
 /// Workflow #479 INST-H fix round 1: the codes check-config gives an instruction a start would not
-/// restore as it was.
-const NOT_RESTORED: [&str; 2] = ["config_override_dropped", "config_override_superseded"];
+/// restore as it was, the configuration mechanism's own.
+const NOT_RESTORED: [ConfigCode; 2] = [
+    ConfigCode::ConfigOverrideDropped,
+    ConfigCode::ConfigOverrideSuperseded,
+];
 
 /// Workflow #479 INST-H fix round 1 (`contracts/install-cli.md`, "A handset", "What device drives an
 /// instance"): the run-time instructions check of the `config_replace` `operation` of `instance add`
@@ -321,7 +325,9 @@ pub(crate) fn instructions_refusal(
         .count(count);
     for link in checked.received.causes() {
         if link.relation().as_str() == "note"
-            && NOT_RESTORED.contains(&link.outcome().code().as_str())
+            && NOT_RESTORED
+                .iter()
+                .any(|code| code.as_str() == link.outcome().code().as_str())
         {
             refusal = refusal.joined(CauseRelation::CausedBy, link.outcome().clone());
         }

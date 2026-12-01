@@ -19,7 +19,7 @@
 //   `--instructions` no report member and the values unchecked; with it, another instance's
 //   instruction that fits is restored and listed nowhere, an idle `stop_emulator` on a handset is
 //   dropped with the other instance's instruction beside it (the `instance` section's check), each
-//   in the report and as a note by key and code, never by value; a file of no shape is
+//   in the report by its key and as a note by key and code, never by value; a file of no shape is
 //   `check_config_instructions_invalid` naming it.
 // - `insth_c4_in_a_group_a_ladder_profile_or_an_idle_action_is_not_restored` (fix round 2): over
 //   a group of iOS handsets on one phone, the ladder profiles made to hold `emulator_restart` are
@@ -462,7 +462,7 @@ fn insth_c3_check_config_restores_the_instructions_over_the_candidate() {
 
     // `stop_emulator` on the handset, an emulator's idle action: its instance's checks fail at the
     // restore, so every instruction of the instance section is dropped, the other instance's too;
-    // each listed by key and code, in the report and as a note, never by its value.
+    // each listed by its key in the report and, with the code why, as a note, never by its value.
     let action = format!("instance.{added_id}.idle.action");
     let both = instructions(
         "both.json",
@@ -479,20 +479,17 @@ fn insth_c3_check_config_restores_the_instructions_over_the_candidate() {
     ];
     expected.sort();
     assert_eq!(not_restored_notes(&outcome), expected, "{outcome}");
+    // The report names the keys alone (the notes say why): each row is `{config_key}`.
     let mut listed = report["instructions"]["not_restored"]
         .as_array()
         .cloned()
-        .unwrap_or_default()
+        .unwrap_or_default();
+    listed.sort_by_key(|row| row["config_key"].as_str().unwrap_or_default().to_owned());
+    let expected_rows = expected
         .iter()
-        .map(|row| {
-            (
-                row["config_key"].as_str().unwrap_or_default().to_owned(),
-                row["code"].as_str().unwrap_or_default().to_owned(),
-            )
-        })
+        .map(|(key, _)| json!({"config_key": key}))
         .collect::<Vec<_>>();
-    listed.sort();
-    assert_eq!(listed, expected, "{report}");
+    assert_eq!(listed, expected_rows, "{report}");
     assert_eq!(report["instructions"]["rows"], json!(2), "{report}");
     assert!(!report.to_string().contains("stop_emulator"), "{report}");
     assert!(!outcome.to_string().contains("stop_emulator"), "{outcome}");

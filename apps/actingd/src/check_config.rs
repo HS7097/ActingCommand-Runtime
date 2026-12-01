@@ -439,8 +439,8 @@ pub(super) fn run(arguments: Vec<std::ffi::OsString>) -> Result<Reported, Acting
     }
     // Workflow #479 INST-H fix round 1: with `--instructions <file>`, the running Runtime's
     // run-time instructions restored over this configuration as a start restores them; each one a
-    // start would not restore as it was is in the report's `instructions` and a note, by its key
-    // and the code why, never its value. Without the option nothing here runs.
+    // start would not restore as it was is in the report's `instructions` by its key and a note
+    // of the code why with that key, never its value. Without the option nothing here runs.
     if let Some(file) = &instructions {
         let (member, not_restored) = restored_instructions(file, &checked)?;
         report["instructions"] = member;
@@ -498,10 +498,10 @@ struct InstructionsFile {
 /// them (the file layer checked whole, then `EffectiveConfig::restore`), with the start's check
 /// context but for the instances it binds by discovery, which only a start knows (check-config
 /// leaves that rule unasked, as for the configuration itself). The report member `instructions`,
-/// `{rows, not_restored: [{config_key, code}]}`, and a note per instruction a start would not
-/// restore as it was (`config_override_dropped`, `config_override_superseded`, its `config_key`);
-/// never a value. A file that cannot be read, is not of this shape, or holds a row a start would
-/// refuse is `check_config_instructions_invalid` naming it.
+/// `{rows, not_restored: [{config_key}]}`, and a note per instruction a start would not restore as
+/// it was (`config_override_dropped`, `config_override_superseded`, its `config_key`): the report
+/// names the keys, the notes say why; never a value. A file that cannot be read, is not of this
+/// shape, or holds a row a start would refuse is `check_config_instructions_invalid` naming it.
 fn restored_instructions(
     file: &Path,
     checked: &CheckedAssembly,
@@ -539,10 +539,7 @@ fn restored_instructions(
         "rows": read.rows.len(),
         "not_restored": not_restored
             .iter()
-            .map(|note| json!({
-                "config_key": note.value("config_key"),
-                "code": note.code().as_str(),
-            }))
+            .map(|note| json!({"config_key": note.value("config_key")}))
             .collect::<Vec<_>>(),
     });
     Ok((member, not_restored))
