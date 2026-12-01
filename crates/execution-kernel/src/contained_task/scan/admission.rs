@@ -26,6 +26,62 @@ const MAX_SETTLE_INTERVAL_MS: u64 = 5_000;
 /// The writer's provisional ceiling of both viewport bounds (S0 §2.1, §8).
 const MAX_SCAN_VIEWPORTS: u32 = 128;
 
+/// Workflow #482 SC (`contracts/selection-graph.md`, "The window of a step"): what a scan declares
+/// that bounds how far one advance may move its list, its declaration's members alone: the axis,
+/// the tracking area (`track.area`), one card (the layout's `instance_rect`), the most two
+/// neighbouring rows lie apart along the axis (`track.spacing.max_axis_gap_px`), the cards of a row
+/// (`track.spacing.columns`), the pairs an alignment needs (`track.min_overlap_instances`) and the
+/// position tolerance (`track.position_tolerance_px`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScanOverlapGeometry {
+    pub axis: ScanAxis,
+    pub area: CandidateRect,
+    pub instance: CandidateRect,
+    pub max_axis_gap_px: u32,
+    pub columns: u32,
+    pub min_overlap_instances: u32,
+    pub position_tolerance_px: u32,
+}
+
+/// Workflow #482 SC: the window of a scan's step ([`overlap_window`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScanOverlapWindow {
+    /// The whole rows two neighbouring viewports must share for an alignment to find its pairs:
+    /// `ceil(min_overlap_instances / columns)`, at least one.
+    pub rows: u32,
+    /// `a − e − rows × P` (`a` the area's and `e` the card's extent along the axis, `P` the largest
+    /// gap between two rows): the largest move of the list between two neighbouring viewports at
+    /// which `rows` whole rows lie inside the tracking area of both, at every phase of the list.
+    pub overlap_px: i64,
+    /// `overlap_px − t` (`t` the tolerance): the largest step an advance may declare, since an
+    /// alignment takes a move up to its largest step plus the tolerance.
+    pub max_step_px: i64,
+}
+
+/// Workflow #482 SC (`contracts/selection-graph.md`, "The window of a step"): the one window of a
+/// scan's step, from its declaration alone ([`ScanOverlapGeometry`]). An alignment pairs the cards
+/// that lie whole inside the tracking area on both viewports; a move of the list by `d` leaves an
+/// interval `a − e − d` long in which a row must start to lie whole in both, and rows that lie at
+/// most `P` apart start `rows` times in every interval `rows × P` long. So a move of at most
+/// `overlap_px` always leaves the rows an alignment needs, and a longer one leaves them or not by
+/// where the rows happen to lie. Admission does not judge it (it holds the largest step to `b − e`
+/// as before); `package check` warns on an advance beyond it, and the Lab's recording takes it as
+/// the largest step it writes and the longest swipe and content step it accepts.
+pub fn overlap_window(geometry: ScanOverlapGeometry) -> ScanOverlapWindow {
+    let area = AxisRect::of(geometry.axis, geometry.area).axis_extent;
+    let extent = AxisRect::of(geometry.axis, geometry.instance).axis_extent;
+    let rows = geometry
+        .min_overlap_instances
+        .div_ceil(geometry.columns.max(1))
+        .max(1);
+    let overlap_px = area - extent - i64::from(rows) * i64::from(geometry.max_axis_gap_px);
+    ScanOverlapWindow {
+        rows,
+        overlap_px,
+        max_step_px: overlap_px - i64::from(geometry.position_tolerance_px),
+    }
+}
+
 /// The largest finger displacement along `axis` a drag between random points of `from` and
 /// `to` allows, taken at the rectangles' extremes.
 fn finger_displacement(axis: ScanAxis, from: DeclaredRect, to: DeclaredRect) -> i64 {
@@ -59,6 +115,39 @@ impl ScanDeclaration {
     /// to the end of its list and has no early stop.
     pub(in crate::contained_task) const fn declares_end(&self) -> bool {
         self.end.is_some()
+    }
+
+    /// Workflow #482 SC: how far the scan's declared largest step exceeds the window of its step
+    /// ([`overlap_window`]) with a card of `instance`, the layout's `instance_rect`, when it does;
+    /// `None` when it lies inside it, and for a page flip by page-order evidence, whose pages need
+    /// not overlap. Nothing of admission reads it.
+    pub(in crate::contained_task) fn step_beyond_overlap(
+        &self,
+        instance: CandidateRect,
+    ) -> Option<i64> {
+        let declared = match &self.advance {
+            DeclaredAdvance::Drag {
+                max_content_step_px,
+                ..
+            } => *max_content_step_px,
+            DeclaredAdvance::Rect {
+                max_content_step_px: Some(maximum),
+                ..
+            } => *maximum,
+            DeclaredAdvance::Rect { .. } => return None,
+        };
+        let track = self.track;
+        let window = overlap_window(ScanOverlapGeometry {
+            axis: self.axis,
+            area: track.area.candidate(),
+            instance,
+            max_axis_gap_px: track.spacing.max_axis_gap_px,
+            columns: track.spacing.columns,
+            min_overlap_instances: track.min_overlap_instances,
+            position_tolerance_px: track.position_tolerance_px,
+        });
+        let beyond = i64::from(declared) - window.max_step_px;
+        (beyond > 0).then_some(beyond)
     }
 
     /// Workflow #500 SEEK: the page a select step's scan seeks by a variable, its `page_order`'s

@@ -22,9 +22,9 @@ here.
 
 | Status | Codes |
 |---|---:|
-| active | 4021 |
+| active | 4022 |
 | retired | 91 |
-| all | 4112 |
+| all | 4113 |
 
 ## Active codes by category
 
@@ -32,7 +32,7 @@ here.
 |---|---:|
 | success | 125 |
 | info | 248 |
-| warning | 205 |
+| warning | 206 |
 | error | 3428 |
 | fatal | 15 |
 
@@ -40,12 +40,12 @@ here.
 
 | Active codes | Codes |
 |---|---:|
-| `common_causes` and `handling` both written | 869 |
+| `common_causes` and `handling` both written | 870 |
 | one of the two written, the other `TBD` or empty | 4 |
 | neither written (`TBD` or empty) | 3148 |
 | `settled` | 154 |
-| `pending` | 3867 |
-| all active codes | 4021 |
+| `pending` | 3868 |
+| all active codes | 4022 |
 
 ## By owner
 
@@ -53,7 +53,7 @@ here.
 |---|---:|---:|---:|---:|
 | [actingctl](actingctl.md) | 210 | 205 | 42 | 8 |
 | [actingd](actingd.md) | 156 | 154 | 99 | 85 |
-| [actinglab](actinglab.md) | 47 | 46 | 46 | 0 |
+| [actinglab](actinglab.md) | 48 | 47 | 47 | 0 |
 | [actinglab-mcp](actinglab-mcp.md) | 3 | 2 | 2 | 0 |
 | [actingledger](actingledger.md) | 4 | 4 | 0 | 0 |
 | [artifact-store](artifact-store.md) | 77 | 77 | 2 | 0 |
@@ -81,4 +81,4 @@ here.
 | [scheduler](scheduler.md) | 14 | 14 | 0 | 0 |
 | [selection-policy](selection-policy.md) | 27 | 27 | 0 | 0 |
 | [vision-ffi](vision-ffi.md) | 4 | 4 | 1 | 0 |
-| all | 4112 | 4021 | 869 | 154 |
+| all | 4113 | 4022 | 870 | 154 |

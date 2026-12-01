@@ -69,7 +69,9 @@ struct PackageCheckResponse {
     entry_task_id: String,
     /// Workflow #411 B34: one `package_check_click_box_single_point` warning per click whose
     /// declared box is one point, in declaration order; empty when there is none. The package
-    /// still passes.
+    /// still passes. Workflow #482 SC: then one `package_check_scan_step_beyond_overlap` warning
+    /// per operation whose scan's largest step exceeds the window of its step, in declaration
+    /// order.
     warnings: Vec<OutcomeEnvelope>,
     /// Workflow #407 LOAD-2 (register §1.258): the loading set the package compiled from its
     /// loading copy, `{pages, max_ms}`; absent for a package without one.
@@ -105,7 +107,7 @@ pub(super) fn run_check(flags: &FlagArgs) -> CliOutcome<Value> {
     let deadline = Instant::now()
         .checked_add(CHECK_BUDGET)
         .ok_or_else(|| CliError::package_invalid("package admission deadline overflow"))?;
-    let (descriptor, single_point_clicks, loading) =
+    let (descriptor, single_point_clicks, loading, scan_steps) =
         actingcommand_lab::PreparedContainedTask::describe_path_with_single_point_clicks(
             CHECK_LABEL,
             &package,
@@ -125,7 +127,7 @@ pub(super) fn run_check(flags: &FlagArgs) -> CliOutcome<Value> {
             }))
         })?;
     // Workflow #411 B34: a click box of one point is a warning; the package still passes.
-    let warnings: Vec<OutcomeEnvelope> = single_point_clicks
+    let mut warnings: Vec<OutcomeEnvelope> = single_point_clicks
         .iter()
         .map(|click| {
             let code = ActinglabCode::PackageCheckClickBoxSinglePoint;
@@ -148,6 +150,21 @@ pub(super) fn run_check(flags: &FlagArgs) -> CliOutcome<Value> {
                 .envelope(Detail::Full)
         })
         .collect();
+    // Workflow #482 SC: a scan's largest step beyond the window of its step is a warning; the
+    // package still passes, as admission admitted it.
+    warnings.extend(scan_steps.iter().map(|scan| {
+        let code = ActinglabCode::PackageCheckScanStepBeyondOverlap;
+        eprintln!(
+            "WARN actinglab: {} pack_operation_id={} gap_px={}",
+            code.as_str(),
+            scan.operation_id,
+            scan.beyond_px
+        );
+        Outcome::new(code)
+            .pack_operation_id(scan.operation_id.as_str())
+            .gap_px(scan.beyond_px)
+            .envelope(Detail::Full)
+    }));
     serialize_response(PackageCheckResponse {
         status: "admitted",
         package_id: descriptor.package_id().to_owned(),
@@ -179,6 +196,12 @@ mod gate_411_e4;
 #[cfg(test)]
 #[path = "tests/gate_448_sbud1.rs"]
 mod gate_448_sbud1;
+
+// Workflow #482 SC: `package check` warns on a scan whose step exceeds the window of its step, and
+// still admits the package.
+#[cfg(test)]
+#[path = "tests/gate_482_sc.rs"]
+mod gate_482_sc;
 
 pub(super) fn is_offline_command(args: &[String]) -> bool {
     matches!(args, [group, command, ..] if group == "package" && matches!(command.as_str(), "dry-run" | "preflight"))

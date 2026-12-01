@@ -121,6 +121,9 @@ mod gate_503_list_d;
 // Workflow #500 SEEK: a select step's paged scan seeks its page by a variable.
 #[cfg(test)]
 mod gate_500_seek;
+// Workflow #482 SC: the one window of a scan's step, from its declaration alone.
+#[cfg(test)]
+mod gate_482_sc;
 // Workflow #450 FL-1a and FL-1b: a list grouped from fields read one position per frame.
 mod field_list;
 // Workflow #450 FL-1a and FL-1b: the field list's named tests, the kernel's halves.
@@ -420,8 +423,9 @@ pub use remedies::{
 pub use run_tables::{RunTableFailure, RunTableRead, RunTables};
 pub use scan::{
     ScanDeclaration, ScanDryRun, ScanDryRunDecided, ScanDryRunMember, ScanDryRunUnknown,
-    ScanDryRunViewport, dry_run_list_reading, dry_run_scan, dry_run_scan_decide,
-    dry_run_scan_with_tables, replay_scan, replay_scan_with_tables,
+    ScanDryRunViewport, ScanOverlapGeometry, ScanOverlapWindow, dry_run_list_reading, dry_run_scan,
+    dry_run_scan_decide, dry_run_scan_with_tables, overlap_window, replay_scan,
+    replay_scan_with_tables,
 };
 pub use selection::{SelectionDryRun, SelectionState, SelectionStateRequest, dry_run_select};
 pub use settled_path::{SettledHolds, SettledPath};
@@ -3419,6 +3423,25 @@ pub struct SinglePointClick {
     pub height: i32,
 }
 
+/// Workflow #482 SC: an operation's scan (a select step's or a list reading's) whose advance
+/// declares a largest step beyond the window of its step ([`overlap_window`];
+/// [`PreparedContainedTask::scan_steps_beyond_overlap`]): the operation and by how many pixels.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScanStepBeyondOverlap {
+    pub operation_id: String,
+    pub beyond_px: i64,
+}
+
+/// What `package check` reads of an admitted package
+/// ([`PreparedContainedTask::describe_path_with_single_point_clicks`]): its description, the clicks
+/// of one point, the loading set and (Workflow #482 SC) the scans whose step exceeds its window.
+pub type PackageCheckReading = (
+    crate::TaskPackageDescriptor,
+    Vec<SinglePointClick>,
+    Option<crate::PackageLoadingSet>,
+    Vec<ScanStepBeyondOverlap>,
+);
+
 pub struct PreparedContainedTask {
     control: TaskControl,
     program: TaskProgram,
@@ -3497,20 +3520,15 @@ impl PreparedContainedTask {
 
     /// Workflow #411 B34: [`Self::describe_path`]'s admission, returning also the clicks whose
     /// declared box is one point ([`Self::single_point_clicks`]), which `package check` warns
-    /// on, and (Workflow #407 LOAD-2) the loading set it answers ([`Self::loading_set`]). The
-    /// verdict is `describe_path`'s.
+    /// on, (Workflow #407 LOAD-2) the loading set it answers ([`Self::loading_set`]) and
+    /// (Workflow #482 SC) the scans whose step exceeds its window
+    /// ([`Self::scan_steps_beyond_overlap`]), which it warns on too. The verdict is
+    /// `describe_path`'s.
     pub fn describe_path_with_single_point_clicks(
         instance_label: &str,
         locator: &std::path::Path,
         deadline: std::time::Instant,
-    ) -> Result<
-        (
-            crate::TaskPackageDescriptor,
-            Vec<SinglePointClick>,
-            Option<crate::PackageLoadingSet>,
-        ),
-        ContainedTaskError,
-    > {
+    ) -> Result<PackageCheckReading, ContainedTaskError> {
         let bundle =
             ExternallyVerifiedBundle::load_metadata_path(instance_label, locator, deadline)
                 .map_err(contained_task_admission_error)?;
@@ -3519,6 +3537,7 @@ impl PreparedContainedTask {
             prepared.package_descriptor(),
             prepared.single_point_clicks(),
             prepared.loading_set(),
+            prepared.scan_steps_beyond_overlap(),
         ))
     }
 
@@ -3987,6 +4006,39 @@ impl PreparedContainedTask {
                     y: click.y?,
                     width,
                     height,
+                })
+            })
+            .collect()
+    }
+
+    /// Workflow #482 SC: the operations whose scan (a select step's or a list reading's) declares
+    /// an advance whose largest step exceeds the window of its step ([`overlap_window`]), from the
+    /// declaration alone, in declaration order. Admission does not judge it; `package check` warns
+    /// on each.
+    pub fn scan_steps_beyond_overlap(&self) -> Vec<ScanStepBeyondOverlap> {
+        self.program
+            .operations
+            .iter()
+            .filter_map(|operation| {
+                let (layout_id, scan) = match (
+                    operation.prepared_select.as_deref(),
+                    operation.prepared_list.as_deref(),
+                ) {
+                    (Some(select), _) => (select.layout_id(), select.scan()?),
+                    (None, Some(list)) => (list.layout_id(), list.scan()),
+                    (None, None) => return None,
+                };
+                let instance = self.evaluator.candidate_layout(layout_id)?.instance_rect?;
+                let card = actingcommand_contract::CandidateRect {
+                    x: instance.x,
+                    y: instance.y,
+                    width: instance.width,
+                    height: instance.height,
+                };
+                let beyond_px = scan.step_beyond_overlap(card)?;
+                Some(ScanStepBeyondOverlap {
+                    operation_id: operation.id.clone(),
+                    beyond_px,
                 })
             })
             .collect()

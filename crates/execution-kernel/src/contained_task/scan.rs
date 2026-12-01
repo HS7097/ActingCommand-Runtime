@@ -59,6 +59,7 @@ mod admission;
 mod online;
 mod select;
 
+pub use admission::{ScanOverlapGeometry, ScanOverlapWindow, overlap_window};
 pub(super) use online::RuntimeScanSource;
 #[cfg(test)]
 pub(super) use online::run_scan;

@@ -729,6 +729,23 @@
       "common_causes": "An operation of the admitted package declares a click of one point: a point click, a long press without a box, or a rect, specific_rect or long-press box of 1x1; a long press recorded at one point in the Lab is generated as such a click.",
       "handling": "The package still passes. The Runtime draws a run's press from the declared box, so a 1x1 box presses the same point every time: where the press may land anywhere on the control, the pack author gives the operation (pack_operation_id) a rect click that covers it."
     },
+    "package_check_scan_step_beyond_overlap": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "actinglab",
+      "layer": "process",
+      "uncertain": false,
+      "values": {
+        "pack_operation_id": "required",
+        "gap_px": "required"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.111",
+      "description": "Workflow #482 SC: actinglab package check admitted the package, and an operation's scan (a select step's or a list reading's) declares an advance whose largest step (max_content_step_px, of a drag or of a rect paged by overlap) exceeds the window of its step by gap_px pixels. The window, from the scan's declaration alone, is a - e - rows x P - t: a the tracking area's and e the instance_rect's extent along the axis, P the spacing's max_axis_gap_px, rows the whole rows an alignment needs (min_overlap_instances over the spacing's columns, rounded up), t the position tolerance. Past it two neighbouring viewports share those rows or not by where the rows happen to lie. A rect paged by page-order evidence is not judged. Admission does not judge it either: the package still passes; one warning per such operation.",
+      "common_causes": "A scan written by hand whose largest step was taken as the list's length less a card's (b - e, the bound admission holds it to) or measured from one fling, without the rows two screens must share.",
+      "handling": "The package still passes. The pack author lowers the operation's (pack_operation_id) advance max_content_step_px by gap_px, and, where one drag moves the list further than that, shortens the drag (its from and to closer together along the axis) so that each move shows the rows the previous screen showed last."
+    },
     "lab_operation_check_failed": {
       "category": "error",
       "ladder_class": "none",
