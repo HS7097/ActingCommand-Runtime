@@ -9,6 +9,44 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.111
+
+本版是 v0.12.110 之后的 8 张 PR：#479 #1981、#392 #1987、#482 R1 #1984、#482 6a #1982、#482 SC #1985、#479 IOS-APP #1986、#479 ACIB-TOUCH #1988、#482 K1-S1 #1989。
+**写这段说明时（12-01 11:57 JST）生产上跑的是 v0.12.110（12-01 11:16 起）。这一版不带账本升级，照常自动装。**
+接口区间：`package` 升到 [3, 38]（38：挑选步的 `others: "pass_over"`）；别的没动。新增结果码三个：`application_ios_failed`（error，带新词表 `ios_application_problem`、`acib_application_stage`）、`package_check_scan_step_beyond_overlap`（warning）、`selection_passed_over`（info，带新键 `slot_index`、`passed_over_slots`、`passed_over_positions`）。`input_scale_unsupported` 这个词留在目录里，不再给出。
+**使用中的安装会碰到的**：
+- **Tools 包多两个文件**：`acib.exe`（iOS 手机的桥，装好在安装根的 `tools\acib.exe`）和它的第三方声明 `acib-third-party-notices.md`，都列在 Tools 的 `BUILD-MANIFEST.json` 里；`tools_payload_layout` 没变。
+- **输入的换算不再整类拒绝「缩放因子乘 2 不是整数」的画面**（1334×750、1600×900 这类）：点四舍五入后落到自己那个框外时，挪到框里最近的像素，每条轴最多一个设备像素。以前能发的各种缩放下，每个点的结果一个字节不变；以前被 `input_scale_unsupported` 拒掉的画面现在会收到输入。
+- **`run show` 对已经结束的运行多读一次它的任务诊断流**（至多 8 MiB、4 秒）：读列表或读数标记没读出来的，列在答复的 `unresolved_readings` 里；诊断流读不到时带 `unresolved_readings_unread` 和原因。`standard-pack trial` 的答复同样。运行的结局、失败计数、试跑记录都不变。
+- **录制滚动挑选时步长的界变严了**：最大步长照「区长 − 卡长 − 行距 − 容差」算，落在旧界和新界之间的演示在标记时被拒，提示每次少拖一点；已经标好的挑选重新生成不变。`package check` 对手写包多一条警告 `package_check_scan_step_beyond_overlap`（带差几个像素），包照收。
+- **iOS 手机实例的应用命令可用了**（拉起、结束、重启，经 `acib`）；输入仍没有后端，手机仍不进排程。
+- 别的要用新的声明或命令才看得到；不用的话，包、录制和运行一个字节不变。
+
+- **为什么**（看板 #482、#479、#392）：
+  - 一步制包还差几处要手改包的地方：录制上标不了读数；读列表读不全只是一条看不到的警告；滚动列表的步长落在「有时对得上、有时对不上」的区间里，录的时候和检查的时候都不报；挑选步里只要有一格的名字不在词典里（新活动的页签、换季的新商品），整步就卡住。
+  - iPhone 这条线：发布包里没有 `acib.exe`，装好的 Runtime 找不到它；手机的画面（1334×750）取帧收、点击一律被拒；Runtime 不能在手机上启停应用；`acib` 不能发触控。
+
+- **改了什么**：
+  - **录制上的 OCR 标记可以声明成读数**（#482 R1）：`reading: {id, fact_key, value, minimum_confidence_milli, valid_for_ms}`，只走请求表单；`record stop` 写进包的 `resource_readings`。标记时在这一步每张实时帧上照内核的读法读一遍，读不出就拒（`reading_unread`）。这个标记仍是它那一页的必过标记，所以 `expected` 要写成数怎么变都能过的样子（`contains` 配十个数字，或区域里一段不变的字）；把录的时候屏上的数写成 `expected` 会被拒（`reading_expected_is_read_text`）。页面过渡上的标记和循环回页那一步的标记不能声明读数。
+  - **读列表读不全在 `run show` 和 `standard-pack trial` 里列出来**（#482 6a）：见上。
+  - **滚动挑选的步长窗口**（#482 SC）：内核多一个只靠声明就能算的函数，录制和 `package check` 用同一个界；内核的准入和运行不变。
+  - **挑选步可以跳过词典外的名字**（#482 K1-S1，`package` 38）：`select.others: "pass_over"`。一格的名字读出来了、置信度够、离词典里每个别名都远，就是「词典外」；滚动列表要每一屏都这样判才算。这样的格仍算未知格：落空（要的不在）时照旧被它挡住、算失败，不会落到 `on_empty` 的结局；选中时，它的上界里去掉已经选中的那个键，所以只要一个键的挑选不再被它挡住，按先后要几个键、选中的不是最靠前那个时照旧挡。每次决定之后写一行诊断 `selection_passed_over`：跳过了几格、是哪几格、哪一格挡住了决定，不带读到的字。准入不许它和循环打头的挑选、`seek` 同用，身份要是读文字的，布局的 `unknown_identity` 要是 `reject`，单帧挑选要是 `fixed_slots`。
+  - **发布包带上 `acib`**（#479）：第三方声明里的依赖表是构建时照锁文件生成的，手写的只有表头和 `idevice` 的来源说明。每次构建（包括 PR 的）都核 Tools 包里有这两个文件。
+  - **点落到框外一像素时挪回自己的框**（#392）：见上。证明写在显示适配的合同第 10 节。原点本来就在自己框外的、框塌了的、转向和裁切的，照旧拒。
+  - **iOS 实例的应用命令**（#479 IOS-APP）：拉起是 `acib launch`（不重启，已经在跑的应用被带回前台）；结束一律 `acib stop --via archived`；重启是先结束再拉起，结束后还在跑就不拉起、算失败。普通失败只让这一条命令失败、不围这台；子进程关不掉才围，和取帧一样。
+  - **`acib` 发触控**（#479 ACIB-TOUCH）：新命令 `hid-probe`（只读探测）、`stream`（只开停画面流）、`tap`、`long-tap`、`swipe`、`drag`；`stop` 的默认发法改成 `archived`。每个手势开画面流、清掉残留的按下、发、补发抬起、停流；画面流的内容不读不存。硬件按键、键盘、滚轮一律不调用，有测试拦着。
+
+- **部署和退路**：
+  - 没有要配的。账本修订没动，可以退回 v0.12.103 到 v0.12.110 的任何一版。
+  - 退回以前：写了 `others` 的包旧版 Runtime 不收，先撤下；带 `reading` 的录制文件旧版工具读不了，生成出来的包只用旧版已有的写法、照常跑；以前因为画面比例被整类拒掉输入的实例，退回后又会被拒。
+
+- **已知的、留下的**：
+  - 挑选步落空而有被跳过的格时仍算失败，没有「不确定、过一会儿再来」的第二个结局；那要改一次运行怎么定结局的规矩，是后面的一片。
+  - 按单个坐标点去点（1×1 的框）在这类画面上多半仍会因为框塌了被拒；声明了框的点击不受影响。
+  - iOS：Runtime 还没有手机的输入后端，手机不进排程；横屏时的方向换算没有实测；手势途中 `acib` 被结束，画面流和按下会留在手机上，由下一条 `acib` 命令收掉，专门的收尾命令在下一版。
+  - `run show` 读诊断流那一段只有读代码的把握，没有带模拟 Runtime 的测试。
+  - 录制上还声明不了循环每轮读数（`reads`），带每轮读数的循环仍要生成后手写。
+
 ## v0.12.110
 
 本版是 v0.12.109 之后的 8 张 PR：#482 P #1973、#482 L1 #1974、#482 CROP #1975、#482 T #1977、#456 #1978、#503 #1979、#482 S1 #1980、#500 SEEK #1976。
