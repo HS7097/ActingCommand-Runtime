@@ -37,8 +37,9 @@ use actingcommand_contract::{
 };
 use actingcommand_device::{CaptureBackendName, Frame, PixelFormat};
 use actingcommand_execution_kernel::{
-    ExternallyVerifiedBundle, OfflineDecision, OfflineSimulationResult, PreparedContainedTask,
-    simulate_contained_task, simulate_contained_task_at,
+    ExternallyVerifiedBundle, OfflineDecision, OfflineDraw, OfflineSimulationResult,
+    PreparedContainedTask, RunTables, simulate_contained_task, simulate_contained_task_at,
+    simulate_contained_task_with_tables,
 };
 use actingcommand_pack_containment::{
     ContainmentError, ContainmentLimits, ContentContainer, expand_content_container,
@@ -394,13 +395,39 @@ pub(crate) fn first_decision(
     // #463 L2: a click on located text confirms its guard on one fresh frame before the input
     // (`input_recheck`), which the simulation is given as the same recorded frame once more.
     let rechecks = follows_located_text(plan, first)?;
+    // #500 SEEK-REC: a package with a paged choice runs with the value a rule gives its variable,
+    // which has no default (a run without it is refused before any input): the simulation is handed
+    // the pressed name, as the demonstration was. A package without one is simulated as before.
+    let given = super::scan::rule_given_values(plan);
+    let parameters = if given.is_empty() {
+        None
+    } else {
+        let values = prepared.given_variable_values(&given).map_err(|refusal| {
+            invalid(
+                "validation_failed",
+                format!("the package's variables take no value of {given:?}: {refusal:?}"),
+            )
+        })?;
+        Some(prepared.default_run_parameters().with_variables(values))
+    };
     let simulate = |frame: &RecordedFrame| -> LabResult<_> {
         let loaded = cached(cache, frame)?;
         let mut frames = vec![device_frame(loaded)?];
         if rechecks {
             frames.push(device_frame(loaded)?);
         }
-        simulate_contained_task(prepared, frames).map_err(|error| {
+        let simulated = match &parameters {
+            None => simulate_contained_task(prepared, frames),
+            Some(parameters) => simulate_contained_task_with_tables(
+                prepared,
+                frames,
+                None,
+                OfflineDraw::default(),
+                RunTables::default(),
+                parameters.clone(),
+            ),
+        };
+        simulated.map_err(|error| {
             admission_failed(
                 "first_decision",
                 format!("the offline simulation failed: {error}"),

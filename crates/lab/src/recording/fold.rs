@@ -18,11 +18,11 @@
 //! `amended_at_unix_ms`, and the next `record stop` generates the package again.
 
 use super::model::{
-    ClickGesture, FoldAxis, FoldDirection, FoldedMove, LabRecording, RecordPoint, RecordingStep,
-    StepScanFold,
+    ClickGesture, FoldAxis, FoldDirection, FoldPages, FoldPagesSpec, FoldedMove, LabRecording,
+    RecordPoint, RecordRect, RecordingStep, StepScanFold,
 };
 use super::steps::{effective_step, step_ref};
-use super::store::{blocked, now_unix_ms, with_details};
+use super::store::{blocked, invalid, now_unix_ms, with_details};
 use crate::codes::{LabCode, ScanProblem};
 use actingcommand_contract::outcome::{Detail, Outcome};
 use actingcommand_contract::{LabError, LabResult};
@@ -117,14 +117,27 @@ pub(crate) fn met_on<'r>(
 /// into the scrolling search of the press `press`. Each folded step keeps every member and frame
 /// and takes `folded_into: press`; the press step takes the fold (`scan_fold`): its first step,
 /// the axis, each folded step with its direction against the first swipe's, and the time. The
-/// recording is changed in memory only when every check holds ([`planned_fold`]).
-pub(crate) fn fold_scan(recording: &mut LabRecording, press: u32, first: u32) -> LabResult<()> {
-    let (axis, moves) = planned_fold(recording, press, first)?;
+/// recording is changed in memory only when every check holds ([`planned_fold`]). #500 SEEK-REC
+/// (`contracts/lab-recording.md`, "A paged choice: straight to the wanted page"): with `pages`,
+/// the steps folded are taps on a paged list's two page controls in place of swipes, each tap's
+/// direction the control its point lies in, and the fold keeps the two boxes and the stated axis
+/// ([`planned_page_fold`]).
+pub(crate) fn fold_scan(
+    recording: &mut LabRecording,
+    press: u32,
+    first: u32,
+    pages: Option<&FoldPagesSpec>,
+) -> LabResult<()> {
+    let (axis, moves) = planned_fold(recording, press, first, pages)?;
     let mut fold = Some(StepScanFold {
         first,
         axis,
         moves,
         folded_at_unix_ms: now_unix_ms(),
+        pages: pages.map(|pages| FoldPages {
+            forward: pages.forward,
+            back: pages.back,
+        }),
     });
     for step in &mut recording.steps {
         if step.index == press {
@@ -219,11 +232,14 @@ pub(crate) fn scan_not_selected(press: u32, fold: &StepScanFold) -> LabError {
 /// `move_axis_unclear`), and no swipe in the first's direction after one against it
 /// (`move_after_back`). An ending a stopped recording took names no step (its frame is a file the
 /// caller gave, its marks carry step 0, and a mark it reuses is an own mark of a step, which the
-/// fold refuses already, `would_lose_marks`), so nothing of an ending is checked here.
+/// fold refuses already, `would_lose_marks`), so nothing of an ending is checked here. #500
+/// SEEK-REC: with `pages`, after the press step's tap, the steps between are taps on the page
+/// controls ([`planned_page_fold`]).
 fn planned_fold(
     recording: &LabRecording,
     press: u32,
     first: u32,
+    pages: Option<&FoldPagesSpec>,
 ) -> LabResult<(FoldAxis, Vec<FoldedMove>)> {
     let range = |at: Option<u32>, why: String| {
         scan_invalid(
@@ -292,6 +308,9 @@ fn planned_fold(
             format!("the effect of step {press} is no executed tap"),
         ));
     }
+    if let Some(pages) = pages {
+        return planned_page_fold(recording, (press, first), &swipes, pages);
+    }
     let mut ends = Vec::with_capacity(swipes.len());
     for step in &swipes {
         let Some(points) = swipe_ends(step) else {
@@ -305,60 +324,7 @@ fn planned_fold(
         };
         ends.push((step.index, points));
     }
-    for step in &swipes {
-        if let Some((problem, what)) = would_lose(step) {
-            return Err(scan_invalid(
-                press,
-                problem,
-                format!(
-                    "step {} {what}, which the fold would lose: a folded step is no step of the \
-                     package; take it off first, or fold another range; nothing was written",
-                    step.index
-                ),
-                json!({"first": first, "at": step.index}),
-            ));
-        }
-        // Fix round 1: an optional step a stopped recording inserted after a swipe of the range
-        // would run after no step of the package.
-        if let Some(inserted) = recording
-            .steps
-            .iter()
-            .find(|other| other.kept_on_path() && other.inserted_after == Some(step.index))
-        {
-            return Err(scan_invalid(
-                press,
-                ScanProblem::WouldLoseInserted,
-                format!(
-                    "step {} has the optional step {} inserted after it after the stop, which the \
-                     fold would lose: a folded step is no step of the package for it to run after; \
-                     give it up first (remove_inserted {}), or fold another range; nothing was \
-                     written",
-                    step.index, inserted.index, inserted.index
-                ),
-                json!({"first": first, "at": step.index, "inserted": inserted.index}),
-            ));
-        }
-        // #506 T2: so would a press step inserted before a swipe of the range, which presses on
-        // that swipe's page.
-        if let Some(inserted) = recording
-            .steps
-            .iter()
-            .find(|other| other.kept_on_path() && other.inserted_before == Some(step.index))
-        {
-            return Err(scan_invalid(
-                press,
-                ScanProblem::WouldLoseInserted,
-                format!(
-                    "step {} has the press step {} inserted before it after the stop, which the \
-                     fold would lose: a folded step has no page of the package for it to press on; \
-                     give it up first (remove_inserted {}), or fold another range; nothing was \
-                     written",
-                    step.index, inserted.index, inserted.index
-                ),
-                json!({"first": first, "at": step.index, "inserted": inserted.index}),
-            ));
-        }
-    }
+    losses(recording, (press, first), &swipes)?;
     let mut first_run = None;
     let mut back_seen = false;
     let mut moves = Vec::with_capacity(ends.len());
@@ -416,6 +382,217 @@ fn planned_fold(
         return Err(range(None, "the range holds no swipe".to_owned()));
     };
     Ok((axis, moves))
+}
+
+/// What a step of the range `first..press` of the fold of the press step `press` would lose, step
+/// by step, each with its word ([`would_lose`]), and (fix round 1) an optional step a stopped
+/// recording inserted after it after the stop and has not given up (`would_lose_inserted`), and
+/// (#506 T2) a press step inserted before it.
+fn losses(
+    recording: &LabRecording,
+    (press, first): (u32, u32),
+    swipes: &[&RecordingStep],
+) -> LabResult<()> {
+    for step in swipes {
+        if let Some((problem, what)) = would_lose(step) {
+            return Err(scan_invalid(
+                press,
+                problem,
+                format!(
+                    "step {} {what}, which the fold would lose: a folded step is no step of the \
+                     package; take it off first, or fold another range; nothing was written",
+                    step.index
+                ),
+                json!({"first": first, "at": step.index}),
+            ));
+        }
+        // Fix round 1: an optional step a stopped recording inserted after a swipe of the range
+        // would run after no step of the package.
+        if let Some(inserted) = recording
+            .steps
+            .iter()
+            .find(|other| other.kept_on_path() && other.inserted_after == Some(step.index))
+        {
+            return Err(scan_invalid(
+                press,
+                ScanProblem::WouldLoseInserted,
+                format!(
+                    "step {} has the optional step {} inserted after it after the stop, which the \
+                     fold would lose: a folded step is no step of the package for it to run after; \
+                     give it up first (remove_inserted {}), or fold another range; nothing was \
+                     written",
+                    step.index, inserted.index, inserted.index
+                ),
+                json!({"first": first, "at": step.index, "inserted": inserted.index}),
+            ));
+        }
+        // #506 T2: so would a press step inserted before a swipe of the range, which presses on
+        // that swipe's page.
+        if let Some(inserted) = recording
+            .steps
+            .iter()
+            .find(|other| other.kept_on_path() && other.inserted_before == Some(step.index))
+        {
+            return Err(scan_invalid(
+                press,
+                ScanProblem::WouldLoseInserted,
+                format!(
+                    "step {} has the press step {} inserted before it after the stop, which the \
+                     fold would lose: a folded step has no page of the package for it to press on; \
+                     give it up first (remove_inserted {}), or fold another range; nothing was \
+                     written",
+                    step.index, inserted.index, inserted.index
+                ),
+                json!({"first": first, "at": step.index, "inserted": inserted.index}),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// #500 SEEK-REC (`contracts/lab-recording.md`, "A paged choice: straight to the wanted page"):
+/// the checks of `fold_scan {step: press, first, pages}` after the press step's own, in order:
+/// the two boxes, each inside the recording's frame and apart from the other (the Lab's own
+/// reading, `validation_failed`); every step between an executed tap (`fold_range_invalid`); what
+/// a folded step would lose ([`losses`]); then each tap by the box its point lies in: in neither
+/// (`tap_outside_controls`); a tap on the back control before any on the forward control
+/// (`back_before_forward`: the demonstration starts on the list's first page); a tap on the
+/// forward control after one on the back control (`move_after_back`). The fold's axis is the one
+/// `pages` states, the axis the list's rows run along on each page.
+fn planned_page_fold(
+    recording: &LabRecording,
+    (press, first): (u32, u32),
+    taps: &[&RecordingStep],
+    pages: &FoldPagesSpec,
+) -> LabResult<(FoldAxis, Vec<FoldedMove>)> {
+    let boxes = [("forward", pages.forward), ("back", pages.back)];
+    if let Some((word, _)) = boxes
+        .iter()
+        .find(|(_, rect)| rect.width < 1 || rect.height < 1)
+    {
+        return Err(invalid(
+            "validation_failed",
+            format!("pages.{word}: a rectangle needs width and height >= 1"),
+        ));
+    }
+    if let Some(size) = recording.coordinate_space
+        && let Some((word, _)) = boxes
+            .iter()
+            .find(|(_, rect)| !super::frames::rect_inside(*rect, size))
+    {
+        return Err(invalid(
+            "validation_failed",
+            format!(
+                "pages.{word} does not lie inside the {}x{} frame",
+                size.width, size.height
+            ),
+        ));
+    }
+    if overlap(pages.forward, pages.back) {
+        return Err(invalid(
+            "validation_failed",
+            "pages.forward and pages.back overlap: each tap is told forward or back by the one \
+             box its point lies in",
+        ));
+    }
+    let mut points = Vec::with_capacity(taps.len());
+    for step in taps {
+        let point = step
+            .click
+            .as_ref()
+            .and_then(|click| click.execution.as_ref())
+            .map(|execution| execution.point)
+            .filter(|_| one_tap(step));
+        let Some(point) = point else {
+            return Err(scan_invalid(
+                press,
+                ScanProblem::FoldRangeInvalid,
+                format!(
+                    "fold_scan with pages folds the taps on the page controls recorded from step \
+                     {first} to step {press} - 1 into the press of step {press}, and the effect of \
+                     step {} is no executed tap; nothing was written",
+                    step.index
+                ),
+                json!({"first": first, "at": step.index}),
+            ));
+        };
+        points.push((step.index, point));
+    }
+    losses(recording, (press, first), taps)?;
+    let mut forward_seen = false;
+    let mut back_seen = false;
+    let mut moves = Vec::with_capacity(points.len());
+    for (index, point) in points {
+        let tapped = json!({"first": first, "at": index, "point": point,
+                            "forward": pages.forward, "back": pages.back});
+        let direction = if inside(point, pages.forward) {
+            FoldDirection::Forward
+        } else if inside(point, pages.back) {
+            FoldDirection::Back
+        } else {
+            return Err(scan_invalid(
+                press,
+                ScanProblem::TapOutsideControls,
+                format!(
+                    "the tap of step {index} at {},{} lies in neither page control (pages.forward, \
+                     pages.back): a fold of page taps holds taps on the two controls alone; \
+                     nothing was written",
+                    point.x, point.y
+                ),
+                tapped,
+            ));
+        };
+        if direction == FoldDirection::Back && !forward_seen {
+            return Err(scan_invalid(
+                press,
+                ScanProblem::BackBeforeForward,
+                format!(
+                    "the tap of step {index} is on the back control before any tap on the forward \
+                     control: the demonstration starts on the list's first page, taps forward to \
+                     its last page, then back to the wanted page (a list that opens on the page \
+                     last shown is set to its first page before the recording); nothing was \
+                     written"
+                ),
+                tapped,
+            ));
+        }
+        if direction == FoldDirection::Forward && back_seen {
+            return Err(scan_invalid(
+                press,
+                ScanProblem::MoveAfterBack,
+                format!(
+                    "the tap of step {index} is on the forward control after a tap on the back \
+                     control: the demonstration taps forward to the list's last page, then back \
+                     to the wanted page, then presses; nothing was written"
+                ),
+                tapped,
+            ));
+        }
+        forward_seen |= direction == FoldDirection::Forward;
+        back_seen |= direction == FoldDirection::Back;
+        moves.push(FoldedMove {
+            step: index,
+            direction,
+        });
+    }
+    Ok((pages.axis, moves))
+}
+
+/// Whether `point` lies in `rect`.
+fn inside(point: RecordPoint, rect: RecordRect) -> bool {
+    i64::from(point.x) >= i64::from(rect.x)
+        && i64::from(point.y) >= i64::from(rect.y)
+        && i64::from(point.x) < i64::from(rect.x) + i64::from(rect.width)
+        && i64::from(point.y) < i64::from(rect.y) + i64::from(rect.height)
+}
+
+/// Whether the rectangles `a` and `b` share a pixel.
+fn overlap(a: RecordRect, b: RecordRect) -> bool {
+    let apart = |start: i32, extent: i32, other: i32, other_extent: i32| {
+        i64::from(start) + i64::from(extent) <= i64::from(other)
+            || i64::from(other) + i64::from(other_extent) <= i64::from(start)
+    };
+    !(apart(a.x, a.width, b.x, b.width) || apart(a.y, a.height, b.y, b.height))
 }
 
 /// Why `step` cannot be in a fold's range: dropped, converted into a transition, or folded into
