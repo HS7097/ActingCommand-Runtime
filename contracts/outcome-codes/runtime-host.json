@@ -5411,6 +5411,27 @@
       "common_causes": "TBD",
       "handling": "TBD"
     },
+    "contained_task_prerequisite_path_unused": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "package_id": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.110",
+      "description": "A direct run (RunContainedTask; actinglab run start --prerequisite, standard-pack trial) gives the path of the prerequisite package package_id in its request's prerequisite_paths, and no declared layer of the run's prerequisite chain takes it: the chain declares no package of that id, the id is the registry's return-home layer, or the request gives the id a second time (Workflow #482 T, contracts/runtime-interface.md \"The prerequisite paths of a contained run\"). Result: Denied in the run's preparation, after its package and its chain were read and before any record, claim or lease; nothing ran.",
+      "common_causes": "A path given for a package the run's package does not declare as its prerequisite_package_id (or that a layer of its chain does not), a return-home package given by path, or one id given twice.",
+      "handling": "Give a path only for a package the chain declares (control.json prerequisite_package_id of the package and of each layer), each id once; a return-home package is always the registry's."
+    },
     "contained_task_previous_attempt_incomplete": {
       "category": "error",
       "ladder_class": "none",

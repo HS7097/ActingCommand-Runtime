@@ -329,6 +329,9 @@ mod gate_503_spc1;
 // catalogue is read at the workbench's next check: the remedy table and the recognition
 // maintenance packages' marks are read again.
 mod gate_503_placer;
+// #503 OPEN-CAUSE (0.12.110): a paired open that fails before the session's own report names the
+// step that failed and how long it took.
+mod gate_503_open_cause;
 
 // #503 PACE (0.12.100; register §1.545): a pair whose scheduled runs keep failing waits a growing
 // interval between its dispatches from its second failure in a row on, and is set aside for its
@@ -961,6 +964,9 @@ mod gate_506_loop;
 // #506 S5 fix round 1 (0.12.108; register §1.571): a run writes a reading mark's check as a
 // target row of the post-admission phase and publishes the number the check stands for.
 mod gate_506_s5;
+// Workflow #482 T (0.12.110): a direct run reads a declared prerequisite layer at the path its
+// request gives; a scheduled run never does.
+mod gate_482_t;
 mod home_entry;
 mod input;
 mod input_failure;

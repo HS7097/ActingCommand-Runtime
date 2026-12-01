@@ -18,7 +18,9 @@
 //! - #456: a keyless observation's capture fails and its close lease is refused for a reason of
 //!   the instance's own key (the takeover cooldown, a queued claim its routine gate holds back,
 //!   the lapsed lease the close reused): the observation answers its capture failure, and the
-//!   instance alone is fenced.
+//!   instance alone is fenced. Since Runtime 0.12.110 an instance without a lease of its own
+//!   closes that session under the session close ahead, which neither the cooldown nor a held
+//!   claim refuses: nothing is fenced, and the next capture opens a fresh session.
 //! - #461 (register §1.431): two paths meet the lapsed lease before the sweep does. A client's
 //!   connection closes after its lease lapsed, and the connection's clean-up closes the session
 //!   under it; an input is under way when its lease lapses, the input fails, and its clean-up
@@ -1177,50 +1179,42 @@ fn close458_a_members_lapsed_lease_hands_the_device_on_only_after_its_session_is
     fixture.close();
 }
 
-/// Why a keyless observation's close lease is refused in the #456 test.
+/// What held a keyless observation's close back before #456's 0.12.110, in the #456 test.
 #[derive(Debug, Clone, Copy)]
-enum Refusal {
-    /// The device's takeover cooldown (`lease_cooldown`).
+enum Hold {
+    /// A queued claim of the instance that its own scheduling pause holds back (its dedicated
+    /// close lease refused as a queue ahead, `lease_busy`, before).
+    PausedClaim,
+    /// The device's takeover cooldown (its dedicated close lease refused `lease_cooldown`, before).
     Cooldown,
-    /// A queued claim of the instance that its own routine gate holds back (`lease_busy`).
-    HeldClaim,
 }
 
-/// #456: LONE's first observation opens its session; then its capture fails, and the capture
-/// failure's dedicated close lease is refused, in the device's takeover cooldown (`lease_cooldown`)
-/// and, out of it, by LONE's own startup claim that LONE's scheduling pause holds back in the
-/// queue (a queue ahead, `lease_busy`); the third reason, the lapsed lease the close reuses, is
-/// `gate_411_a52`'s T2. Each time: the observation answers its own capture failure as a capture
-/// failure whose close a waiting entry refused does (failed, `capture_failed`, not fatal); the
-/// Runtime's health stays clean; LONE alone is fenced, with the refusal as its cause; the refusal
-/// is recorded once under the observation's request, naming LONE.
+/// #456 (Runtime 0.12.110): LONE holds no lease of its own and its paired session does not open,
+/// so its keyless observation fails, with LONE's own startup claim waiting in the queue, held back
+/// by LONE's scheduling pause, and then, on another host, in the device's takeover cooldown (each
+/// refused the capture failure's dedicated close lease and fenced LONE before). Each time: the
+/// observation fails, not fatal; the Runtime's health stays clean; nothing is fenced (no
+/// `instance_resources_fenced` record, no fence in LONE's status) and no refusal is recorded; the
+/// session the failed open left is closed once, confirmed, under the observation's request, by the
+/// session close ahead; the held claim still waits in its place; and with the paired session
+/// opening again, the next observation completes. That a lease holding the device still fences is
+/// `gate_mapp1d`'s close456 test; the lapsed lease the close reuses is `gate_411_a52`'s T2.
 #[test]
-fn close456_a_keyless_observations_close_lease_refused_for_its_own_key_fences_only_its_instance() {
-    for refusal in [Refusal::Cooldown, Refusal::HeldClaim] {
-        let fixture = Fixture::alone(&alone_ids(), matches!(refusal, Refusal::Cooldown));
-        let opened = fixture.observe(LONE).1;
-        assert_eq!(
-            opened.state(),
-            RuntimeReceiptState::Completed,
-            "{refusal:?}: {opened:?}"
-        );
-        let code = match refusal {
-            Refusal::Cooldown => RuntimeErrorCode::LeaseCooldown.as_str(),
-            Refusal::HeldClaim => {
-                fixture.pause(LONE);
-                let held = fixture.claim(LONE, ClaimKind::StartupPackage);
-                assert!(
-                    held.queued.is_some() && held.granted.is_none(),
-                    "LONE's startup claim waits, held back by its pause: {held:?}"
-                );
-                RuntimeErrorCode::LeaseBusy.as_str()
-            }
-        };
+fn close456_a_keyless_capture_failure_without_a_lease_closes_its_session_ahead_and_fences_nothing()
+{
+    for hold in [Hold::PausedClaim, Hold::Cooldown] {
+        let fixture = Fixture::alone(&alone_ids(), matches!(hold, Hold::Cooldown));
+        if let Hold::PausedClaim = hold {
+            fixture.pause(LONE);
+            let held = fixture.claim(LONE, ClaimKind::StartupPackage);
+            assert!(
+                held.queued.is_some() && held.granted.is_none(),
+                "LONE's startup claim waits, held back by its pause: {held:?}"
+            );
+        }
         let state = &fixture.states[LONE];
-        state.fail_capture.store(true, Ordering::Release);
-        state
-            .transient_capture_failure
-            .store(true, Ordering::Release);
+        *state.nemu_open_error.lock().expect("nemu open error") =
+            Some(DeviceError::transient("fixture paired open failed"));
         let mark = fixture.head();
 
         let (request, failed) = fixture.observe(LONE);
@@ -1228,37 +1222,74 @@ fn close456_a_keyless_observations_close_lease_refused_for_its_own_key_fences_on
         assert_eq!(
             failed.state(),
             RuntimeReceiptState::Failed,
-            "{refusal:?}: {failed:?}"
+            "{hold:?}: {failed:?}"
         );
         let projection = failed
             .error_projection()
             .expect("the observation's failure");
-        assert!(!projection.fatal, "{refusal:?}: {failed:?}");
+        assert!(!projection.fatal, "{hold:?}: {failed:?}");
+        fixture.assert_runtime_runs();
+        let events = fixture.events_after(mark);
+        let fences = fence_records(&events);
+        assert!(fences.is_empty(), "{hold:?}: nothing fenced: {fences:#?}");
         assert_eq!(
-            projection.code,
-            RuntimeErrorCode::CaptureFailed,
-            "{refusal:?}: {failed:?}"
+            status_fence(&fixture.host, LONE),
+            None,
+            "{hold:?}: LONE is not fenced"
+        );
+        for code in [
+            RuntimeErrorCode::LeaseBusy.as_str(),
+            RuntimeErrorCode::LeaseCooldown.as_str(),
+            RuntimeErrorCode::LeaseExpired.as_str(),
+        ] {
+            let refusals = failures(&events, code);
+            assert!(
+                refusals.is_empty(),
+                "{hold:?}: no refusal of the close: {refusals:#?}"
+            );
+        }
+        assert!(
+            !fixture
+                .host
+                .holds_device_session_for_test(LONE)
+                .expect("the session"),
+            "{hold:?}: LONE's session is closed"
+        );
+        let closes = confirmed_closes(&events, fixture.ids[LONE]);
+        let [closed] = closes.as_slice() else {
+            panic!("{hold:?}: LONE's session closed once: {closes:?}");
+        };
+        let close = events
+            .iter()
+            .find(|event| event.sequence() == *closed)
+            .expect("the close's record");
+        assert_eq!(
+            close.links().request_id(),
+            Some(&request.request_id()),
+            "{hold:?}: closed under the observation"
+        );
+        if let Hold::PausedClaim = hold {
+            assert_eq!(
+                fixture
+                    .host
+                    .instance_claims_for_test(LONE)
+                    .expect("the device's claims"),
+                (None, vec![ClaimKind::StartupPackage]),
+                "the device is free and LONE's held claim still waits in its place"
+            );
+        }
+
+        *state.nemu_open_error.lock().expect("nemu open error") = None;
+        let next = fixture.observe(LONE).1;
+
+        assert_eq!(
+            next.state(),
+            RuntimeReceiptState::Completed,
+            "{hold:?}: the next observation opens a fresh session: {next:?}"
         );
         fixture.assert_runtime_runs();
-        fixture.assert_only_fenced(LONE, code, mark);
-        let events = fixture.events_after(mark);
-        let refusals = failures(&events, code);
-        let [refused] = refusals.as_slice() else {
-            panic!("{refusal:?}: one record of the refusal: {refusals:#?}");
-        };
-        assert_eq!(
-            refused.links().request_id(),
-            Some(&request.request_id()),
-            "{refusal:?}"
-        );
-        assert_eq!(
-            refused.links().instance_id(),
-            Some(&fixture.ids[LONE]),
-            "{refusal:?}"
-        );
-        // The session the fence keeps open is closed by the fence's own paths (its recheck, a
-        // person's self-check), which this test does not drive; the Host close's own close of it
-        // is not its subject.
+        // LONE keeps the session the last observation opened; the Host close's own close of it
+        // (behind the held claim, or in the cooldown) is not this test's subject.
         fixture.close_unchecked();
     }
 }

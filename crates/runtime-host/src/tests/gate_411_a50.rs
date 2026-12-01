@@ -174,6 +174,7 @@ fn nemu_capture_open_failure(cause: CaptureOpenCause) -> DeviceError {
             cause,
             application_id: Some(PACKAGE.to_owned()),
             instance_index: Some(INSTANCE_INDEX),
+            elapsed: None,
         })
 }
 

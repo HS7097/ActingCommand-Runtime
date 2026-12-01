@@ -89,7 +89,9 @@ use actingcommand_contract::{
     content_directory_digest, package_id_names_one_path_segment, parse_package_variables,
     read_standard_pack_root,
 };
-use actingcommand_execution_kernel::{PreparedContainedTask, canonical_page_anchor};
+use actingcommand_execution_kernel::{
+    MAX_PREREQUISITE_DEPTH, PreparedContainedTask, canonical_page_anchor,
+};
 use actingcommand_pack_containment::{Containment, Sha256Hash};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -114,6 +116,9 @@ const MAX_RECORD_BYTES: u64 = 1024 * 1024;
 const TRIAL_LABEL: &str = "standard-pack-trial";
 /// A package's control declaration, at the top of its directory.
 const CONTROL_FILE: &str = "control.json";
+/// Workflow #482 T: the directory of a checkout's packs; a package tried at `packs/<id>` is a
+/// checkout's, and its prerequisite packages are its siblings there.
+const PACKS_DIRECTORY: &str = "packs";
 /// The `execution_mode` whose other ends are ending pages (`contracts/linear-steps.md`,
 /// "Endings").
 const LINEAR_STEPS: &str = "linear_steps";
@@ -199,6 +204,10 @@ pub struct TrialPlan {
     pub ends: Vec<TrialDeclaredEnd>,
     /// Every variable the package declares, in declaration order.
     pub variables: Vec<TrialVariable>,
+    /// Workflow #482 T: the prerequisite packages the run carries by path from the same checkout,
+    /// outermost first ([`TrialPrerequisite`]); absent when it carries none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub prerequisites: Vec<TrialPrerequisite>,
     /// The irreversible mark: information, which nothing refuses (Workflow #503 TRIAL).
     pub irreversible: TrialIrreversible,
     /// What the mark was judged over; absent when it was not judged.
@@ -233,6 +242,10 @@ pub struct TrialRecordPlan {
     pub ends: Vec<TrialDeclaredEnd>,
     /// Every variable the package declares, in declaration order.
     pub variables: Vec<TrialVariable>,
+    /// Workflow #482 T: the prerequisite packages the run carried by path, each with the prefix of
+    /// its content as read; absent when it carried none, so a record without them keeps its shape.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub prerequisites: Vec<TrialPrerequisite>,
     pub irreversible: TrialIrreversible,
     /// What the mark was judged over; absent when it was not judged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -274,12 +287,28 @@ impl TryFrom<TrialPlan> for TrialRecordPlan {
             authorization,
             ends: plan.ends,
             variables: plan.variables,
+            prerequisites: plan.prerequisites,
             irreversible: plan.irreversible,
             irreversible_basis: plan.irreversible_basis,
             irreversible_acknowledged: false,
             expect: plan.expect,
         })
     }
+}
+
+/// Workflow #482 T (`contracts/standard-pack-trial.md`, "The prerequisites"): one prerequisite
+/// package a trial's run carries by path from the checkout of the package tried.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TrialPrerequisite {
+    /// The id the layer above declares as its `prerequisite_package_id`, the id the run's request
+    /// names the path by.
+    pub package_id: String,
+    /// The first [`CONTENT_PREFIX_DIGITS`] hex digits of the content hash of [`Self::package`],
+    /// measured as the package tried is.
+    pub content_hash_prefix: String,
+    /// The directory carried, `packs/<package_id>` beside the package tried, absolute.
+    pub package: String,
 }
 
 /// One end the entry task declares: a `scheduling_outcome` mapping.
@@ -421,6 +450,8 @@ struct TriedPackage {
     content_hash_prefix: String,
     ends: Vec<TrialDeclaredEnd>,
     variables: Vec<PackageVariable>,
+    /// Workflow #482 T: the prerequisite package its control declares.
+    prerequisite: Option<String>,
 }
 
 /// Workflow #463 S3-10 (module doc): the plan of the trial `request` asks for, or its refusal, in
@@ -460,6 +491,8 @@ pub fn plan_standard_pack_trial(
     let state = absolute(&request.state_dir)?;
     check_trial_state_dir(&state)?;
     let tried = read_tried_package(&package)?;
+    // Workflow #482 T: the prerequisite packages its checkout holds beside it.
+    let prerequisites = checkout_prerequisites(&package, tried.prerequisite.as_deref())?;
     let variables = trial_variables(&tried.variables, &request.variables)?;
     if let Some(expected) = &request.expect
         && !tried.ends.iter().any(|end| end.outcome_key == *expected)
@@ -511,6 +544,7 @@ pub fn plan_standard_pack_trial(
             authorization,
             ends: tried.ends,
             variables,
+            prerequisites,
             irreversible,
             irreversible_basis,
             expect: request.expect.clone(),
@@ -695,7 +729,75 @@ fn read_tried_package(package: &Path) -> LabResult<TriedPackage> {
         content_hash_prefix,
         ends: declared_ends(&prepared, &task),
         variables,
+        prerequisite: prepared.prerequisite_package_id().map(str::to_owned),
     })
+}
+
+/// Workflow #482 T (`contracts/standard-pack-trial.md`, "The prerequisites"): the prerequisite
+/// packages a trial of the directory `package` carries by path. Only a package tried at
+/// `packs/<id>` of a checkout carries any: the prerequisite package it declares, `first`, read at
+/// `packs/<first>` beside it when that directory is there, then that package's own, and so on, at
+/// most [`MAX_PREREQUISITE_DEPTH`] layers. The walk ends at the first id that names no directory
+/// or that the checkout holds no directory of, and after a directory whose package declares
+/// another id (the Runtime refuses that layer, `contained_task_prerequisite_mismatch`); every
+/// layer not carried is the Runtime's registry's. Each directory is read as the package tried is
+/// ([`read_prerequisite`]).
+fn checkout_prerequisites(
+    package: &Path,
+    first: Option<&str>,
+) -> LabResult<Vec<TrialPrerequisite>> {
+    let Some(packs) = package.parent().filter(|parent| {
+        parent
+            .file_name()
+            .is_some_and(|name| name == PACKS_DIRECTORY)
+    }) else {
+        return Ok(Vec::new());
+    };
+    let mut carried = Vec::new();
+    let mut next = first.map(str::to_owned);
+    while let Some(package_id) = next.take() {
+        if carried.len() == MAX_PREREQUISITE_DEPTH || !names_directory(&package_id) {
+            break;
+        }
+        let directory = packs.join(&package_id);
+        if !fs::metadata(&directory).is_ok_and(|metadata| metadata.is_dir()) {
+            break;
+        }
+        let (declared, content_hash_prefix, prerequisite) = read_prerequisite(&directory)?;
+        let holds_it = declared == package_id;
+        carried.push(TrialPrerequisite {
+            package_id,
+            content_hash_prefix,
+            package: directory.display().to_string(),
+        });
+        if holds_it {
+            next = prerequisite;
+        }
+    }
+    Ok(carried)
+}
+
+/// Workflow #482 T: the prerequisite package directory `directory`, read as the package tried is
+/// (one bounded snapshot by the containment crate, admitted by the kernel offline): the id its
+/// control declares, the prefix of its content ([`content_hash_prefix_of`]) and the prerequisite
+/// package it declares. A refusal of either is `package_invalid` naming the directory.
+fn read_prerequisite(directory: &Path) -> LabResult<(String, String, Option<String>)> {
+    let deadline = Instant::now() + PACK_DEADLINE;
+    let invalid = |error: &dyn std::fmt::Display| {
+        LabError::package_invalid(format!("{}: {error}", directory.display()))
+    };
+    let entries = Containment::new()
+        .snapshot_content_directory(directory, deadline)
+        .map_err(|error| invalid(&error))?;
+    let content_hash_prefix = content_hash_prefix_of(&entries);
+    let prepared =
+        PreparedContainedTask::load_content_entries(TRIAL_LABEL, entries, None, deadline)
+            .map_err(|error| invalid(&error))?;
+    Ok((
+        prepared.package_label().to_owned(),
+        content_hash_prefix,
+        prepared.prerequisite_package_id().map(str::to_owned),
+    ))
 }
 
 /// Workflow #463 S3-12: the content prefix of the package files `entries` (each by its

@@ -175,7 +175,13 @@ pub static READ_HERE: [Reads; 35] = [
     reads(
         "run start",
         &[
-            "instance", "package", "recovery", "deadline", "wait", "variable",
+            "instance",
+            "package",
+            "recovery",
+            "deadline",
+            "wait",
+            "variable",
+            "prerequisite",
         ],
     ),
     reads("run stop", &["id", "cancel_only"]),

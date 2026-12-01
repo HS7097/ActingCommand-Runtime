@@ -334,10 +334,11 @@ pub use standard_pack_trial::{
     CONTENT_PREFIX_DIGITS, MAX_AUTHORIZATION_BYTES, PACK_TRIAL_SCHEMA, PackTrialRecord,
     StandardPackTrialAnswer, StandardPackTrialRequest, TRIALS_DIRECTORY, TrialDeclaredEnd,
     TrialEndKind, TrialIrreversible, TrialIrreversibleBasis, TrialNotRead, TrialPlan,
-    TrialRecordPlan, TrialReference, TrialRunEnd, TrialRunRequirement, TrialSummary,
-    TrialValueSource, TrialVariable, WrittenTrialRecord, check_trial_run, check_trial_state_dir,
-    installed_root_containing, latest_trial_record, plan_standard_pack_trial, trial_record_of_run,
-    trial_record_path, trial_records, trial_summary, write_trial_record,
+    TrialPrerequisite, TrialRecordPlan, TrialReference, TrialRunEnd, TrialRunRequirement,
+    TrialSummary, TrialValueSource, TrialVariable, WrittenTrialRecord, check_trial_run,
+    check_trial_state_dir, installed_root_containing, latest_trial_record,
+    plan_standard_pack_trial, trial_record_of_run, trial_record_path, trial_records, trial_summary,
+    write_trial_record,
 };
 // Workflow #463 S3-14: the one read of where each pack of a game root stands, and its words.
 pub use codes::{AuthorizationUnrecorded, EnabledState, PackAuthorization, StageState};
