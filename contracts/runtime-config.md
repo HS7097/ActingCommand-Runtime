@@ -1088,7 +1088,8 @@ Where the emulator host program belongs, and how a start decision reads where it
 ([emulator-control.md](emulator-control.md), "Where the emulator host runs"). Host-wide, no
 per-instance form; console tier `hidden`. `actingd-config` revision 38
 ([component-interfaces.md](component-interfaces.md)) adds the section; a file that does not name
-it keeps its revision.
+it keeps its revision. Revision 39 (Workflow #511 HOSTDESK-3, since 0.12.115) adds the keys
+`placement_spacing_ms` and `placement_wait_ms`; a file that names neither keeps its revision.
 
 | Key | Type | Default (`actingd.defaults.json`) | Settable |
 |---|---|---|---|

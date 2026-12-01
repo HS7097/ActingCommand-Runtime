@@ -18,7 +18,7 @@
 //! read, both only from what it found: the danger states ([`placement_hazard`]) and why it differs
 //! from where the setting wants the host program ([`placement_mismatch`]).
 //!
-//! Workflow #511 HOSTDESK-3 (the same release): the write primitives ([`DesktopControl`]: open or
+//! Workflow #511 HOSTDESK-3 (since 0.12.115): the write primitives ([`DesktopControl`]: open or
 //! create a desktop and keep it, start a process on a desktop outside this process's job with the
 //! user's default environment, end a process only while its creation time is the one read, and
 //! wait for its exit) and the one placement built on them ([`place_host_program`]), which acts only

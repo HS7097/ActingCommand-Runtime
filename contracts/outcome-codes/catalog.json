@@ -344,11 +344,11 @@
     },
     "placement_failure": {
       "type": "vocab:host_placement_failure",
-      "description": "The step at which the Runtime's placement of the emulator host program on the setting's desktop failed, on emulator_host_placement_failed (Workflow #511 HOSTDESK-3, since 0.12.114; contracts/emulator-control.md \"Where the emulator host runs\")."
+      "description": "The step at which the Runtime's placement of the emulator host program on the setting's desktop failed, on emulator_host_placement_failed (Workflow #511 HOSTDESK-3, since 0.12.115; contracts/emulator-control.md \"Where the emulator host runs\")."
     },
     "replaced_pid": {
       "type": "integer",
-      "description": "The process id of the emulator host program the Runtime ended to start it again on the setting's desktop (Workflow #511 HOSTDESK-3, since 0.12.114)."
+      "description": "The process id of the emulator host program the Runtime ended to start it again on the setting's desktop (Workflow #511 HOSTDESK-3, since 0.12.115)."
     },
     "carried_bytes": {
       "type": "integer",
@@ -7163,7 +7163,7 @@
       }
     },
     "host_placement_failure": {
-      "description": "The step at which the Runtime's placement of the emulator host program on the setting's desktop failed, the value placement_failure of emulator_host_placement_failed (Workflow #511 HOSTDESK-3, since 0.12.114; contracts/emulator-control.md \"Where the emulator host runs\"). The emulator start that asked for the placement goes on in every case.",
+      "description": "The step at which the Runtime's placement of the emulator host program on the setting's desktop failed, the value placement_failure of emulator_host_placement_failed (Workflow #511 HOSTDESK-3, since 0.12.115; contracts/emulator-control.md \"Where the emulator host runs\"). The emulator start that asked for the placement goes on in every case.",
       "review": "pending",
       "source": {
         "file": "crates/actingcommand-contract/src/runtime/emulator_host.rs",

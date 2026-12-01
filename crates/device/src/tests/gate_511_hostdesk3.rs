@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Workflow #511 HOSTDESK-3 (0.12.114): the placement of a host program on its desktop
+//! Workflow #511 HOSTDESK-3 (0.12.115): the placement of a host program on its desktop
 //! (`place_host_program`) through a fake desktop system whose processes and windows change as the
 //! placement ends and starts them, on a clock that moves only while the placement waits. Neutral
 //! names as in HOSTDESK-1 (one host program, emulators, two services) and a busy process, a helper

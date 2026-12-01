@@ -154,7 +154,7 @@
 //! the ladder's rung, once) asks where the emulator host program runs (`host_placement_holds`,
 //! `emulator_host.rs`): a danger state holds it until it is gone, a read that cannot tell or a
 //! setting not met never does. The memory is kept with the gate's (`AutostartTurn::host`).
-//! HOSTDESK-3 (the same release): a start the gate lets go on (the claim's, not a recognition's;
+//! HOSTDESK-3 (since 0.12.115): a start the gate lets go on (the claim's, not a recognition's;
 //! the rung's pass) places the host program on the setting's desktop first
 //! (`place_emulator_host`), which never holds it.
 

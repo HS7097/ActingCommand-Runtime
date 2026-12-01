@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Workflow #511 HOSTDESK-3 (0.12.114; `contracts/emulator-control.md`, "Where the emulator host
+//! Workflow #511 HOSTDESK-3 (0.12.115; `contracts/emulator-control.md`, "Where the emulator host
 //! runs"): a decision to start an emulator that nothing holds or refuses asks the provider to place
 //! the emulator host program on the setting's desktop, before the vendor's command line runs, and
 //! goes on whatever the placement did; what it did is one record under the instance. Attempts are

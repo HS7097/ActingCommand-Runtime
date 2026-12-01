@@ -23445,7 +23445,7 @@
       },
       "review": "pending",
       "status": "active",
-      "since": "0.12.114",
+      "since": "0.12.115",
       "description": "The emulator host program did not run, no emulator ran and the Runtime's own desktop is not the one emulator_host.next_start names, desktop; so before the start of alias the Runtime started it there, without arguments, outside the Runtime's job, with the user's default environment, and saw it there alone (Workflow #511 HOSTDESK-3; contracts/emulator-control.md, \"Where the emulator host runs\"). pid is the host program started, elapsed_ms how long the placement took. A runtime.failed record under the instance, an automatic start's also its report line; the start goes on.",
       "common_causes": "The setting is background and the host program was not running (after a restart of the machine, or after it ended).",
       "handling": "Nothing to do."
@@ -23472,7 +23472,7 @@
       },
       "review": "pending",
       "status": "active",
-      "since": "0.12.114",
+      "since": "0.12.115",
       "description": "The emulator host program ran on another desktop than the one emulator_host.next_start names, desktop, while no emulator ran and no service ran twice; so before the start of alias the Runtime replaced it back to back (Workflow #511 HOSTDESK-3; contracts/emulator-control.md, \"Where the emulator host runs\"): it ended replaced_pid only while its creation time was the one read, waited for its exit, at once started pid on desktop with replaced_pid's own arguments, ended count helper processes that were replaced_pid's own children (remaining_count could not be ended) and saw pid there alone. elapsed_ms is how long the placement took. A runtime.failed record under the instance, an automatic start's also its report line; the start goes on.",
       "common_causes": "The setting was changed, or the host program was started on another desktop by hand or by the vendor.",
       "handling": "Nothing to do. A remaining_count above 0 leaves helper processes of the ended host program running."
@@ -23498,7 +23498,7 @@
       },
       "review": "pending",
       "status": "active",
-      "since": "0.12.114",
+      "since": "0.12.115",
       "description": "A placement of the emulator host program on desktop, the one emulator_host.next_start names, failed at the step placement_failure before the start of alias (Workflow #511 HOSTDESK-3; contracts/emulator-control.md, \"Where the emulator host runs\"): os_error is the system's error, pid the host program the Runtime started and replaced_pid the one it ended, when there are. The start goes on as before: the vendor's command line brings the host program up where it does. The next attempt is emulator_host.placement_spacing_ms later at the earliest. A runtime.failed record under the instance, an automatic start's also its report line.",
       "common_causes": "The vendor's installation moved, the desktop could not be created, the host program's id changed before it was ended, or the host program the Runtime started did not show its window on the desktop in emulator_host.placement_wait_ms.",
       "handling": "Look at placement_failure and os_error. When the host program needs longer to show its window, raise emulator_host.placement_wait_ms; with other_host_running, another program or the vendor's own service starts the host program."
@@ -23522,7 +23522,7 @@
       },
       "review": "pending",
       "status": "active",
-      "since": "0.12.114",
+      "since": "0.12.115",
       "description": "The Runtime runs in a job that lets no child leave it, or whether it does could not be read (os_error), so the emulator host program was not started on desktop before the start of alias: started inside the Runtime's job it would end with the Runtime (Workflow #511 HOSTDESK-3; contracts/emulator-control.md, \"Where the emulator host runs\"). The job is checked before anything is ended; replaced_pid names a host program ended before the system refused the start all the same. The start goes on as before. A runtime.failed record under the instance, an automatic start's also its report line.",
       "common_causes": "The Runtime was started by a program that put it in a job without breakaway.",
       "handling": "Start the Runtime outside such a job (the watchdog's scheduled task starts it outside any job)."
@@ -23545,7 +23545,7 @@
       },
       "review": "pending",
       "status": "active",
-      "since": "0.12.114",
+      "since": "0.12.115",
       "description": "A placement of the emulator host program on desktop was due before the start of alias, while the host program's updater pid runs, so nothing was started or ended (Workflow #511 HOSTDESK-3; contracts/emulator-control.md, \"Where the emulator host runs\"). The start goes on; the next start decision looks again. A runtime.failed record under the instance, an automatic start's also its report line.",
       "common_causes": "The vendor's program is updating itself.",
       "handling": "Nothing to do: once the update is over, a start decision places the host program."
@@ -23568,7 +23568,7 @@
       },
       "review": "pending",
       "status": "active",
-      "since": "0.12.114",
+      "since": "0.12.115",
       "description": "A placement of the emulator host program on desktop was due before the start of alias, within emulator_host.placement_spacing_ms of the latest attempt, so nothing was done (Workflow #511 HOSTDESK-3; contracts/emulator-control.md, \"Where the emulator host runs\"): retry_after_ms is what is left of the spacing on the Runtime clock. Attempts are spaced by time, never counted. The start goes on. A runtime.failed record under the instance, an automatic start's also its report line.",
       "common_causes": "The latest attempt failed or was made a short while ago.",
       "handling": "Nothing to do; the first start decision after retry_after_ms attempts again. Look at the latest attempt's record."
@@ -28911,7 +28911,7 @@
       "layer": "host",
       "review": "pending",
       "status": "active",
-      "since": "0.12.114",
+      "since": "0.12.115",
       "description": "A Runtime host operation or stage: the placement of the emulator host program on the desktop emulator_host.next_start names that a decision to start an emulator makes, and its spacing (Workflow #511 HOSTDESK-3)."
     },
     "read_execution_close_result": {

@@ -2117,7 +2117,7 @@ pub trait ExecutionBackendProvider: Send + Sync + 'static {
         None
     }
 
-    /// Workflow #511 HOSTDESK-3 (since 0.12.114): one placement of the emulator host program on
+    /// Workflow #511 HOSTDESK-3 (since 0.12.115): one placement of the emulator host program on
     /// the desktop `request` names, as the device crate's placement makes it: it reads, and only
     /// on strong evidence (no emulator, no busy process, no service twice, a read that could tell)
     /// starts the host program there when it does not run, or replaces it, back to back, when it

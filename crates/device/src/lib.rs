@@ -28,7 +28,7 @@ mod tests {
     // Workflow #511 HOSTDESK-2 (0.12.114): each desktop's emulators and the Runtime's own desktop
     // in the read, the two danger states and the mismatch with the setting.
     mod gate_511_hostdesk2;
-    // Workflow #511 HOSTDESK-3 (0.12.114): the placement of a host program on its desktop through
+    // Workflow #511 HOSTDESK-3 (0.12.115): the placement of a host program on its desktop through
     // a fake desktop system that changes as the placement acts.
     mod gate_511_hostdesk3;
 }

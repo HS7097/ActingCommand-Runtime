@@ -2171,7 +2171,7 @@ link. A configuration the module cannot read is its usual `config_unreadable` or
 `actinglab serve --stdio`, and a tool of the Lab's MCP server, as every rescue row the module
 serves.
 
-## Where the emulator host runs (Workflow #511 HOSTDESK-1, HOSTDESK-2 and HOSTDESK-3, since 0.12.114)
+## Where the emulator host runs (Workflow #511 HOSTDESK-1 and HOSTDESK-2, since 0.12.114; HOSTDESK-3, since 0.12.115)
 
 A read of where the emulator host program (the vendor's program that starts the emulators) runs:
 one bounded read of the desktops of the Runtime's own window station, within 2 s, made only for a
@@ -2228,7 +2228,7 @@ A stop never reads and is never held. **A read that cannot tell holds and refuse
 told once per change, `emulator_host_unreadable`. **A setting not met holds and refuses nothing**:
 it is a preference, which the status shows and the placement below meets when it may.
 
-**The placement (Workflow #511 HOSTDESK-3, the same release).** A start decision that nothing held
+**The placement (Workflow #511 HOSTDESK-3, since 0.12.115).** A start decision that nothing held
 or refused places the host program on the setting's desktop before the vendor's command line runs:
 a person's, an agent's or the Lab's start or restart before its claim, an automatic start once its
 start gate opened, the ladder's rung once its gate passed (a recognition starts nothing and places

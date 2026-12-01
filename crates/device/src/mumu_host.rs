@@ -5,7 +5,7 @@
 //! services. The read itself is vendor-neutral (`desktop.rs`); the Runtime host only sees where
 //! "the emulator host program" runs, through the execution backend provider.
 //!
-//! Workflow #511 HOSTDESK-3 (the same release): and for the placement, which starts or replaces
+//! Workflow #511 HOSTDESK-3 (since 0.12.115): and for the placement, which starts or replaces
 //! the host program on a desktop (`desktop.rs`, `place_host_program`): where its executable is in
 //! the installation, the processes whose running holds a placement (an emulator's virtual machine
 //! and the vendor's command line), the helpers the host program starts and its updater.

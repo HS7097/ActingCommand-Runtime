@@ -33,7 +33,7 @@
 //!   refused before its claim and before anything is driven: `emulator_control_host_split` or
 //!   `_misplaced` with the emulators of each side, the failure pair of an emulator control.
 //!
-//! Workflow #511 HOSTDESK-3 (the same release): **the placement** (`place_emulator_host`). Right
+//! Workflow #511 HOSTDESK-3 (since 0.12.115): **the placement** (`place_emulator_host`). Right
 //! after the danger-state check let a start decision pass, and before the vendor's command line is
 //! run, the Runtime asks the provider to place the host program on the desktop
 //! `emulator_host.next_start` names: a person's, an agent's or the Lab's start or restart before

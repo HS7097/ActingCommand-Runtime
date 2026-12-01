@@ -16,8 +16,8 @@
 //!   service running twice (the emulators' windows all on one desktop or none) counts once a second
 //!   read this long after it still finds it, since a service hand-over shows two for a moment.
 //!   Settable, read at every such read.
-//! - Workflow #511 HOSTDESK-3 (the same release, the same `actingd-config` revision 38, not yet
-//!   released): since this slice a start decision places the host program on `next_start`'s
+//! - Workflow #511 HOSTDESK-3 (since 0.12.115, `actingd-config` revision 39, the release after
+//!   the section's): since this slice a start decision places the host program on `next_start`'s
 //!   desktop (`contracts/emulator-control.md`, "Where the emulator host runs"), so `next_start`
 //!   takes effect at the next start decision that may place it.
 //!   `placement_spacing_ms` (milliseconds `60000..=86400000`, default `600000`): how long after
@@ -85,6 +85,10 @@ const DEFAULT_DESKTOP: &str = "Default";
 // Interface anchor `actingd-config` revision 38 (contracts/component-interfaces.md; Workflow #511
 // HOSTDESK-2): a Runtime before HOSTDESK-2 refuses a file that names the section, because the file
 // denies unknown members; a file that does not name it keeps its revision.
+// Interface anchor `actingd-config` revision 39 (contracts/component-interfaces.md; Workflow #511
+// HOSTDESK-3): a Runtime before HOSTDESK-3 refuses a section that names `placement_spacing_ms` or
+// `placement_wait_ms`, because the section denies unknown members; a file that names neither keeps
+// its revision.
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct EmulatorHostFile {
@@ -94,10 +98,10 @@ pub struct EmulatorHostFile {
     background_desktop: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     duplicate_confirm_ms: Option<Value>,
-    /// Workflow #511 HOSTDESK-3, in revision 38 before its first release.
+    /// Workflow #511 HOSTDESK-3 (`actingd-config` revision 39).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     placement_spacing_ms: Option<Value>,
-    /// Workflow #511 HOSTDESK-3, in revision 38 before its first release.
+    /// Workflow #511 HOSTDESK-3 (`actingd-config` revision 39).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     placement_wait_ms: Option<Value>,
 }
@@ -147,7 +151,7 @@ pub(crate) static ROWS: &[KeyRow] = &[
         // Read at every placement of the host program.
         settable: Settable::Yes,
         reader: "HOSTDESK-3",
-        since: "0.12.114",
+        since: "0.12.115",
     },
     KeyRow {
         name: KeyName::Exact(PLACEMENT_WAIT_MS),
@@ -158,7 +162,7 @@ pub(crate) static ROWS: &[KeyRow] = &[
         // Read at every placement of the host program.
         settable: Settable::Yes,
         reader: "HOSTDESK-3",
-        since: "0.12.114",
+        since: "0.12.115",
     },
 ];
 
