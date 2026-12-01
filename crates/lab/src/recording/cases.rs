@@ -1166,8 +1166,9 @@ fn reading_declarations(
 /// of a reading): the rectangles of the frame whose pixels the package of `plan`, admitted as
 /// `pack`, keeps itself, each with its target: each template's crop, the picture its asset holds
 /// (a template mark's region, cut from its frame by `record mark`; a scrolling select's anchor,
-/// start and end marks, cut from its screens by `record stop`), then each colour digest's region,
-/// whose `cells` keep its colours cell by cell (up to 32 by 32 cells, five bits a channel). No
+/// start and end marks, cut from its screens by `record stop`; #482 S1: a select's template and
+/// digest checks, at their `from`), then each colour digest's region, whose `cells` keep its
+/// colours cell by cell (up to 32 by 32 cells, five bits a channel). No
 /// other kind of target keeps a pixel of a frame: a colour probe and a template's colour check
 /// keep one mean colour of their region, an OCR target the texts it expects, an NN target its
 /// labels, and a check, a value test and a click-only target nothing of a frame.
@@ -1188,6 +1189,10 @@ fn kept_pictures(plan: &Plan, pack: &RecognitionPack) -> LabResult<Vec<(String, 
     }
     for (target, crop) in super::scan::template_crops(plan)? {
         kept.push((target, pack_rect(crop)));
+    }
+    // #482 S1: a select check's template picture and digest cells, taken at its `from`.
+    for (key, from) in super::checks::kept_pictures(plan) {
+        kept.push((key, pack_rect(from)));
     }
     for target in &pack.targets {
         if let RecognitionTarget::ColorDigest(digest) = target {

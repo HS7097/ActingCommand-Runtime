@@ -5419,6 +5419,12 @@
         },
         "members_edited": {
           "description": "package fix-select: a member the conversion rewrites is not as record stop writes it for a select with a variable: the variable's declaration but its default (made of the package's locale and the select's names), or the policy document's facts, gates and scoring; or the select's layout holds no names to read; so the package was edited by hand and is not converted (#463 SEL-F, since 0.12.83)."
+        },
+        "check_region_outside": {
+          "description": "The region of a check of the select (select.checks), relative to the card's top-left corner, does not lie inside every slot, or inside the row: a check reads its own card (#482 S1, since 0.12.110)."
+        },
+        "check_from_outside_frame": {
+          "description": "The rectangle of the step's own frame a template, colour or colour-digest check of the select is measured or cut at (its from) does not lie inside the frame (#482 S1, since 0.12.110)."
         }
       }
     },
