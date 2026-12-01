@@ -74,7 +74,7 @@ and the one subdirectory
 `AdbWinApi.dll`, `AdbWinUsbApi.dll`, `NOTICE.txt` and `source.properties`. The
 manifest binds all nine payload files (paths use `/`). The OCR engine is linked
 into `actingcommand-actingd.exe`, so no vision provider DLL ships (Workflow #360).
-Since 0.12.110 the root also holds `acib.exe`, the iOS device bridge the Runtime
+Since 0.12.111 the root also holds `acib.exe`, the iOS device bridge the Runtime
 and the Lab run as `<install root>\tools\acib.exe`, and its third-party notices
 `acib-third-party-notices.md`, both in the manifest.
 The device-test probe `actingcommand-device-test.exe` was retired in Runtime

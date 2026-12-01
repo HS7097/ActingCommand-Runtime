@@ -98,8 +98,11 @@ naming this file.
   base, every rectangle and point of the answer is the base's, `ac_do` takes `tap`, `tap_rect`,
   `swipe` and an element in the base, and its `frame_path` and `preview` are the reduced frames.
   A display the base does not map to (another ratio, a smaller one) is refused
-  `display_map_unresolved`; a press at a ratio the input side does not send under (5/4) is refused
-  `display_map_unresolved` (`input_scale_unsupported`), nothing sent. `ac_lab_observe` and `ac_do`
+  `display_map_unresolved`. From Runtime 0.12.111 (Workflow #392 DA-NEAREST) a press is sent under
+  every pure scale (5/4, 1334×750 included), a point that rounds out of its box moved at most one
+  device pixel into it; a box with no whole device pixel is refused `display_map_unresolved`
+  (`collapsed`), nothing sent, as most one-pixel `tap` boxes are at 1334×750 (an element's box
+  keeps a pixel; until 0.12.111 every such press was refused `input_scale_unsupported`). `ac_lab_observe` and `ac_do`
   with `record` on such a display are refused before anything is sent or written (the train of
   DA-5ab and DA-5cd; `contracts/lab-recording.md`, "A recording's size"):
   `record_display_not_base` when the recording has no frame yet, `record_frame_size_mismatch` when

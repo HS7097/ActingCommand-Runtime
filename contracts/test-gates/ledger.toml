@@ -943,7 +943,7 @@ tests = [
 ]
 incident = ["#429 RG-STOP"]
 
-# Workflow #392 DA-3 fix 1 (work order point 2; contracts/display-adapter.md section 10, "The task evidence"): the task evidence pairs an input with its effect intent in one coordinate system, through the display adapter's admit_input and device_input on the map of the run's geometry record's base and the effect intent's frame_extent: a scaled tap, swipe and path drag at 2, 3 and 3/2 pair; the base input sent unconverted, one device pixel off, another kind, or any input under 5/4 pairs with nothing; without a recorded map the comparison is byte for byte, as before
+# Workflow #392 DA-3 fix 1 (work order point 2; contracts/display-adapter.md section 10, "The task evidence"): the task evidence pairs an input with its effect intent in one coordinate system, through the display adapter's admit_input and device_input on the map of the run's geometry record's base and the effect intent's frame_extent: a scaled tap, swipe and path drag at 2, 3 and 3/2 pair; the base input sent unconverted, one device pixel off or another kind pairs with nothing; Workflow #392 DA-NEAREST (0.12.111), where any input under 5/4 paired with nothing: at 5/4 the tap (1, 1) drawn in (1, 1, 2, 2) pairs with (2, 2), where the input side moves it into its device box, and with nothing at (1, 1); without a recorded map the comparison is byte for byte, as before
 [[gate]]
 coverage = "Y"
 tests = [
@@ -951,7 +951,7 @@ tests = [
     "actingcommand-ledger-forensics::lib::input_pairing::tests::da3_fix1_a_mismatched_input_under_a_scale_is_still_reported",
     "actingcommand-ledger-forensics::lib::input_pairing::tests::da3_fix1_under_the_identity_the_pairing_compares_byte_for_byte",
 ]
-incident = ["#392 DA-3"]
+incident = ["#392 DA-3", "#392 DA-NEAREST"]
 
 # Workflow #392 DA-3 fix 2 (the review's one point; contracts/display-adapter.md section 10, "The task evidence"): the task evidence finds the run's geometry record in the whole snapshot, backwards from the effect intent, not only in the page read: on a page that starts after a scaled run's geometry record (a pure scale of 2), the tap sent at its device point relates linked to its effect intent and the tap sent one device pixel off is still source_mismatch
 [[gate]]

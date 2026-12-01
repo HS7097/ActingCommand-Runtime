@@ -441,8 +441,9 @@ pub(crate) fn loop_places(
 
 /// The own marks of the step at `returning`, which takes the loop page and whose own marks are not
 /// generated, that anything else names: another step's page (reused or forbidden) or check, a page
-/// transition (its own's too) or an ending, or its own click, which follows it. One is
-/// `record_mark_in_use`, as for `--drop-step`, naming them.
+/// transition (its own's too) or an ending, or its own click, which follows it; #482 R1: and those
+/// that declare a reading, which would never be read. One is `record_mark_in_use`, as for
+/// `--drop-step`, naming them.
 fn returning_marks_in_use(
     recording: &LabRecording,
     effective: &[&RecordingStep],
@@ -486,6 +487,13 @@ fn returning_marks_in_use(
             named.extend(mark.check_members().iter().cloned());
         }
     }
+    // #482 R1: a mark of it that declares a reading, which the package would never read.
+    named.extend(
+        step.marks
+            .iter()
+            .filter(|mark| mark.reading.is_some())
+            .map(|mark| mark.id.clone()),
+    );
     let used = named
         .into_iter()
         .filter(|id| ids.contains(id))
@@ -498,8 +506,8 @@ fn returning_marks_in_use(
             "record_mark_in_use",
             format!(
                 "step {} takes the loop page, so its own marks are not generated, and marks of it \
-                 are named elsewhere; reuse a mark of the loop's first step there instead; nothing \
-                 was written",
+                 are named elsewhere or declare a reading; reuse a mark of the loop's first step \
+                 there instead, and declare a reading on another step's mark; nothing was written",
                 step.index
             ),
         ),

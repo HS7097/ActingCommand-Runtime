@@ -3219,6 +3219,16 @@ tests = [
 ]
 incident = ["#506 S4"]
 
+# Workflow #482 6a (0.12.111; brief rd-1123/brief-onestep-6a.md; contracts/resource-readings.md, "What the Lab shows of a miss"; contracts/standard-pack-trial.md, "The end"), on made-up task diagnostic streams of the Runtime's framing, no Runtime and no clock: a stream with a mark's miss in its first step, a list's miss with its count in its second and a miss written outside a step, beside a target row, a list's info note and the terminal, gives three rows in the stream's order, each its step (none for the third) and the warning's values, and run show's answer (run_show::answer_with) and a trial's members (unresolved_readings::insert, as the trial inserts them after its end) list them as unresolved_readings, the rest of each answer as before (1); a stream read whole without a miss, and a run without a stream, leave run show's answer and the trial's members byte for byte as before (2); a line of a miss that is no JSON record: the misses read are listed and both answers carry unresolved_readings_unread foreign_data_error (3). Adapted: the actinglab trial tests of gate_463_s311 (exec.toml), whose scripted connections answer the one more read of an ended run's diagnostic stream with a made-up ledger that holds none
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-ops::lib::gate_482_6a::u6a_a_runs_misses_are_listed_in_run_show_and_the_trial",
+    "actingcommand-lab-ops::lib::gate_482_6a::u6a_a_run_read_whole_answers_as_before",
+    "actingcommand-lab-ops::lib::gate_482_6a::u6a_a_line_naming_a_miss_that_does_not_read_is_named",
+]
+incident = ["#482 6a"]
+
 # Workflow #479 ACIB-TOUCH (0.12.111; apps/acib, its README, "Touching the screen"; brief rd-1123/brief-479-acib-touch.md): acib's tap, long-tap, swipe and drag, run with the phone's HID service as the runner's pad, and against a pad of the tests with a clock of its own. A frame pixel lands at the centre of its share of the normalized space, floor((p + 1/2) * 65536 / L), never above 65535: the four corners and the centre of a 750x1334 portrait frame, the four corners of a 1334x750 frame read landscape_right and landscape_left as the README's two turns put them, a pixel outside the frame and a frame that cannot be read in its orientation refused, a tap's line naming its point so (1); a gesture's schedule ends at its planned length (a tap's lift at 50 ms, a long tap's at its hold, a swipe's touches every 16 ms or less on the straight line, a drag's segments and pauses), the runner sends nothing but the clearing when that length no longer ends by the gesture's deadline (no_time_left, nothing pressed), and a command line whose gesture and the 3000 ms reserve do not fit its --timeout-ms is refused (2); a touch that fails, a deadline that comes during slow sends, and a gesture that completes each end with the lift of identity 2 where the last touch was tried, sent by the lift's own deadline (released true; touch_send_failed, gesture_deadline_reached, none), a lift that fails answers release_failed before any other, a clearing that fails presses nothing (release_all_failed) (3). The test of the calls acib never makes, in this row's version, also holds the HID clients' buttons, keyboard, scrolling, edge gestures and raw reports, and no source line naming the Indigo client.
 [[gate]]
 coverage = "Y"

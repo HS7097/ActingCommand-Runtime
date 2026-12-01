@@ -552,6 +552,13 @@ outcome_keys! {
     acib_problem: vocab(acib_problem),
     acib_stage: vocab(acib_stage),
     // ---- Workflow #479 F-3a: end ----
+    // ---- Workflow #479 IOS-APP (an iOS handset's application commands through `acib`,
+    // contracts/device-binding.md "An iOS handset"): begin. Why `application_ios_failed` failed
+    // and, beside `acib`'s `deadline_passed`, the step it was waiting in (`acib_problem` above
+    // keeps its word of the device, the tunnel or the instruments server). ----
+    ios_application_problem: vocab(ios_application_problem),
+    acib_application_stage: vocab(acib_application_stage),
+    // ---- Workflow #479 IOS-APP: end ----
     // ---- Workflow #385 P-m (the shadow measurement's codes, PERF §11): begin ----
     pacing_stage_from: vocab(pacing_stage),
     pacing_stage_to: vocab(pacing_stage),

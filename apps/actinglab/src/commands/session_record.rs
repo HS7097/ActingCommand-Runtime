@@ -31,6 +31,8 @@ use actingcommand_lab::RecordingLoop;
 // #463 S1-R: the ruler of `record review`'s previews.
 use actingcommand_lab::PreviewRuler;
 use actingcommand_lab::RecordDestination;
+// #482 S1: `--name-contains` expands into the request's select's wanted names.
+use actingcommand_lab::expand_name_contains;
 use actingcommand_recognition::{MatchMetric, Rect as RecognitionRect};
 use actingcommand_resource_tooling::canonical_locale;
 use serde::{Deserialize, Serialize};
@@ -3286,9 +3288,15 @@ pub(crate) const RECORD_MARK_SHORTCUT_FLAGS: &[&str] = &[
 ];
 
 /// Workflow #434 LAB-5B2: the other flags `record mark` takes besides its shortcut flags: the
-/// request as a file or as text, the state directory and the dry run.
-pub(crate) const RECORD_MARK_REQUEST_FLAGS: [&str; 4] =
-    ["--request", "--request-json", "--state-dir", "--dry-run"];
+/// request as a file or as text, the state directory and the dry run; #482 S1: and
+/// `--name-contains`, which only expands the request's select.
+pub(crate) const RECORD_MARK_REQUEST_FLAGS: [&str; 5] = [
+    "--request",
+    "--request-json",
+    "--state-dir",
+    "--dry-run",
+    "--name-contains",
+];
 
 /// `record mark`: flags or a `actingcommand.lab-record-mark.v1` request, applied by the Lab
 /// recording core under the recording lock.
@@ -3318,9 +3326,24 @@ fn run_record_mark(
             unknown.join(", ")
         )));
     }
+    let request = record_mark_request(flags)?;
+    let dry_run = global.dry_run || record_flag_switch(flags, "--dry-run")?;
+    let outcome = record_mark(lock, &request, dry_run, crate::offline_ocr::lab_ocr())?;
+    serde_json::to_value(outcome)
+        .map_err(|error| CliError::usage(format!("failed to encode record mark output: {error}")))
+}
+
+/// The request of `record mark`: `--request <file>` or `--request-json <json>`, which no shortcut
+/// flag joins, else the shortcut flags' (`record_mark_request_from_flags`). #482 S1
+/// (`contracts/lab-recording.md`, "Checks on a card"): `--name-contains <text>` (MCP
+/// `name_contains`) beside a request whose select gives `wanted.name` alone makes every name one
+/// of whose aliases contains the text the select's `wanted.fixed` (`expand_name_contains`), and
+/// is refused without a request.
+fn record_mark_request(flags: &FlagArgs) -> CliOutcome<MarkRequest> {
     let request_file = record_flag_value(flags, "--request")?;
     let request_json = record_flag_value(flags, "--request-json")?;
-    let request = match (request_file, request_json) {
+    let given = request_file.is_some() || request_json.is_some();
+    let mut request = match (request_file, request_json) {
         (Some(_), Some(_)) => {
             return Err(CliError::usage(
                 "record mark takes --request <file> or --request-json <json>, not both",
@@ -3343,10 +3366,17 @@ fn run_record_mark(
             }
         }
     };
-    let dry_run = global.dry_run || record_flag_switch(flags, "--dry-run")?;
-    let outcome = record_mark(lock, &request, dry_run, crate::offline_ocr::lab_ocr())?;
-    serde_json::to_value(outcome)
-        .map_err(|error| CliError::usage(format!("failed to encode record mark output: {error}")))
+    if let Some(text) = record_flag_value(flags, "--name-contains")? {
+        if !given {
+            return Err(CliError::usage(
+                "--name-contains needs --request <file> or --request-json <json> whose select \
+                 gives wanted.name alone",
+            )
+            .with_details(json!({"argument": "name_contains", "reason": "request_only"})));
+        }
+        expand_name_contains(&mut request, &text)?;
+    }
+    Ok(request)
 }
 
 /// The request of `record mark --request <file>`: the file's text, decoded as `--request-json`'s
@@ -4676,6 +4706,53 @@ mod lab2_tests {
                 error.message
             );
         }
+    }
+
+    // #482 S1 (contracts/lab-recording.md, "Checks on a card"): `record mark --request-json <json>
+    // --name-contains alpha` is the request whose select's wanted.fixed holds every name one of
+    // whose aliases contains the text, in declaration order, so the command line and the MCP tool
+    // (name_contains) give the Lab the same request; the flag without a request is refused.
+    #[test]
+    fn s1_name_contains_expands_the_requests_wanted_names() {
+        let select = json!({
+            "slots": [{"rect": {"x": 8, "y": 8, "width": 32, "height": 32},
+                       "name": {"x": 10, "y": 28, "width": 28, "height": 8}}],
+            "read": {"languages": ["en"], "timeout_ms": 1000, "minimum_confidence_milli": 800,
+                     "model_ref": "neutral-ocr",
+                     "model_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+            "names": [{"id": "item_a", "aliases": ["ALPHA"]},
+                      {"id": "item_b", "aliases": ["BRAVO"]},
+                      {"id": "item_c", "aliases": ["Alpha Plus"]}],
+            "match": {"max_distance": 1, "minimum_margin": 1},
+            "wanted": {"name": "list_item"}
+        });
+        let text = json!({"schema_version": LAB_RECORD_MARK_SCHEMA, "step": 1, "select": select})
+            .to_string();
+
+        let request = record_mark_request(&flags(&[
+            "--request-json",
+            text.as_str(),
+            "--name-contains",
+            "alpha",
+        ]))
+        .expect("request");
+
+        let mut expanded = select.clone();
+        expanded["wanted"]["fixed"] = json!(["item_a", "item_c"]);
+        let expected: MarkRequest = serde_json::from_value(json!({
+            "schema_version": LAB_RECORD_MARK_SCHEMA,
+            "step": 1,
+            "select": expanded
+        }))
+        .expect("the request form");
+        assert_eq!(request, expected);
+        let error =
+            record_mark_request(&flags(&["--name-contains", "alpha"])).expect_err("refused");
+        assert_eq!(error.code, "validation_failed", "{}", error.message);
+        assert_eq!(
+            error.details,
+            Some(json!({"argument": "name_contains", "reason": "request_only"}))
+        );
     }
 
     // #463 S2-5 (contracts/lab-recording.md, "Drawing a box"): `record mark --box

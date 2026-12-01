@@ -8,6 +8,10 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(test)]
 mod gate_411_a36a;
+// #503 OPEN-CAUSE (0.12.110): the redirect's refusal names the wait that expired, and a paired
+// open's probe step names it `vendor_stdio_busy`.
+#[cfg(all(test, windows))]
+mod gate_503_oc;
 #[cfg(windows)]
 mod native_facts;
 #[cfg(any(windows, test))]
@@ -285,7 +289,8 @@ impl RedirectGate {
                 crate::codes::VendorStdioCode::VendorStdioRedirectBusy.as_str(),
                 bound.as_millis(),
                 state.waiting
-            )));
+            ))
+            .with_wait_expired(crate::DeviceWaitExpired::VendorStdioGate));
         }
         state.held = true;
         Ok(RedirectGateTicket(self))

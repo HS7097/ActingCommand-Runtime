@@ -130,6 +130,11 @@ impl PreparedListReading {
         &self.layout_id
     }
 
+    /// Workflow #482 SC: the step's admitted scan, whose step `package check` holds to its window.
+    pub(super) const fn scan(&self) -> &ScanDeclaration {
+        &self.scan
+    }
+
     /// Workflow #450 FL-1b: the key the step writes, which a field list's key must differ from.
     pub(super) fn fact_key(&self) -> &str {
         &self.fact_key
@@ -665,6 +670,10 @@ pub(super) fn prepare_list_readings(
         }
         if read.scan.declares_early_stop() {
             return Err(refuse(&member("scan/early_stop")));
+        }
+        // Workflow #500 SEEK: a list reading reads every page; only a select step seeks one.
+        if read.scan.declares_seek() {
+            return Err(refuse(&member("scan/advance/page_order/seek")));
         }
         // Workflow #463 K-c: a select's scan may leave out `end` beside `early_stop`; a list
         // reading reads to its end, so its scan declares one (the declaration gate refuses it

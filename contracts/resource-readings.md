@@ -485,6 +485,15 @@ stuck recovery. `contained_task_resource_reading_unresolved` is no failure code 
 #384 D2-S2: a mark that gives no reading is a warning (task diagnostic row above) and the run
 settles as it would without it; it adds nothing to `failure_streak`.
 
+**What the Lab shows of a miss** (Workflow #482 6a, 0.12.111). The Lab's `run show` and
+`standard-pack trial` answer an ended run's misses, read from its task diagnostic stream, as
+`unresolved_readings`: one row per `contained_task_resource_reading_unresolved` row, in the order
+the run wrote them, `step_index` (the step the run was in; absent outside a step) and then the
+warning's values (`reading_id`, `fact_key`, `reading_problem`, a list's `count`). An answer
+without a miss is unchanged; a stream that could not be read (larger than 8 MiB, evicted, a line
+of a miss that does not decode) is `unresolved_readings_unread` with the read's outcome. It only
+shows: the run's end, its failure count and a trial's record stay as they are.
+
 **Live pools.** Workflow #390 POOL-1 (forced compromise S-04): a `ledger_fact` pool takes its
 data from readings. A reading, or an adjustment write, of the key the pool observes in the
 run's instance scope is published like any other, with its empty `invalidate_on`, and is the

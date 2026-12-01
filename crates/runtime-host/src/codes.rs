@@ -1862,8 +1862,9 @@ actingcommand_contract::outcome_codes! {
         /// `device_system_unsupported`). The `caused_by` of the operation's own failure; only that
         /// instance's operation fails. Fix round 2: also of a person's self-check and ladder drill
         /// on it, each refused at its entry (its pause and its resume are not refused). Workflow
-        /// #479 F-3a: its read-only capture has one (`capture_ios_failed`); an input, an
-        /// application command, a run's capture and a monitor's configuration stay refused.
+        /// #479 F-3a: its read-only capture has one (`capture_ios_failed`); an input, a run's
+        /// capture and a monitor's configuration stay refused. Workflow #479 IOS-APP: its
+        /// application commands have one too (`application_ios_failed`).
         DeviceSystemBackendMissing => "device_system_backend_missing": error / declaration_error,
         /// Error. Workflow #479 F-2 fix round 2: a person's drill of the recovery ladder of an
         /// instance whose device system has no backend in this build (an iOS handset, bound or
@@ -1896,6 +1897,17 @@ actingcommand_contract::outcome_codes! {
         /// unconfirmed resource (fix round 2). No lock state is read.
         CaptureFrameAllBlack => "capture_frame_all_black": error / none,
         // ---- Workflow #479 F-3a: end
+        // ---- Workflow #479 IOS-APP (`contracts/device-binding.md`, "An iOS handset", "The
+        // application commands"): begin
+        /// Error. An application command of an iOS handset through `acib` (`acib launch`, `acib
+        /// stop --via archived`, a restart a stop then a launch) failed. The `caused_by` of
+        /// `application_backend_operation_failed`, with the existing failure records; its one
+        /// cause is the required `ios_application_problem`, beside `acib`'s own word
+        /// (`acib_problem`) and stage (`acib_application_stage`) where it answered them. Only that
+        /// command fails; a child whose end cannot be confirmed (`acib_not_ended`) fences that
+        /// instance alone.
+        ApplicationIosFailed => "application_ios_failed": error / environment_fault,
+        // ---- Workflow #479 IOS-APP: end
         // ---- Workflow #463 S3-8 (`contracts/runtime-interface.md`, "The variable values of a
         // contained run"): begin. Each refuses a direct run in its preparation, before any record,
         // claim or lease (keys `package_id` the run's package, `variable_name` the value's name).

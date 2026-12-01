@@ -15,6 +15,8 @@ pub(crate) mod around;
 pub(crate) mod boxes;
 // #463 S2-10: the regression cases `record stop` writes beside its package, each run first.
 pub(crate) mod cases;
+// #482 S1: the checks a select gives each card besides its name, and `--name-contains`.
+pub(crate) mod checks;
 pub(crate) mod container;
 pub(crate) mod crosscheck;
 // #463 R2: a screen that ends the business another way after the last press, taken by a stopped
@@ -61,6 +63,8 @@ pub use around::{
     RecordFramesFrame, RecordFramesOutcome, RecordFramesPress, RecordFramesPressFrame,
     RecordFramesRequest, RecordFramesWarning, record_frames,
 };
+// #482 S1: `record mark --name-contains <text>` expands into the select's wanted names.
+pub use checks::expand_name_contains;
 // #463 SC-1 fix round 1: the warning `record_select_page_passes_after_press`.
 pub use crosscheck::SelectPagePassesAfterPress;
 pub use hold::{

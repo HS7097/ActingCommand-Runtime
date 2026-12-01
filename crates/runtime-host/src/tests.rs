@@ -329,6 +329,9 @@ mod gate_503_spc1;
 // catalogue is read at the workbench's next check: the remedy table and the recognition
 // maintenance packages' marks are read again.
 mod gate_503_placer;
+// #503 OPEN-CAUSE (0.12.110): a paired open that fails before the session's own report names the
+// step that failed and how long it took.
+mod gate_503_open_cause;
 
 // #503 PACE (0.12.100; register §1.545): a pair whose scheduled runs keep failing waits a growing
 // interval between its dispatches from its second failure in a row on, and is set aside for its
@@ -699,8 +702,11 @@ mod gate_398_rd5b;
 // before anything opens.
 mod gate_479_f2;
 // Workflow #479 F-3a (0.12.75): a bound iOS handset's read-only observations take its frames from
-// a scripted `acib`; its inputs, application commands, self-check, drill and monitor stay refused.
+// a scripted `acib`; its inputs, self-check, drill and monitor stay refused.
 mod gate_479_f3a;
+// Workflow #479 IOS-APP (0.12.111): a bound iOS handset's application commands run through a
+// scripted `acib`; the handset stays unscheduled, and an Android handset's take the adb path.
+mod gate_479_ios_app;
 // STORE-FG-2 (0.12.29): a store update package's store tap goes to exactly its allowed store;
 // every other input expects the assigned application.
 mod gate_store_fg2;

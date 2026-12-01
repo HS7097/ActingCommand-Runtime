@@ -44,7 +44,14 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
+// Workflow #479 IOS-APP: an iOS handset's application commands, one `acib` child per command,
+// started and read by the same runner as a frame's ([`run_child`]).
+mod application;
 mod picture;
+
+pub use application::{
+    ACIB_APPLICATION_DEADLINE_MS, ACIB_APPLICATION_WAIT_MS, ACIB_STOP_WAY, control_acib_application,
+};
 
 // Workflow #479 F-3a: the device crate's gate of this slice (exec gate map row "#479 F-3a").
 #[cfg(test)]
@@ -412,6 +419,15 @@ impl Refused {
         Self::from(IosCaptureFailure::of(problem))
     }
 
+    /// Workflow #479 IOS-APP: what the Runtime saw of the child (`refused`), as the capture's
+    /// cause, with what of it could not be confirmed.
+    fn seen(refused: ChildRefused) -> Self {
+        Self {
+            failure: IosCaptureFailure::of(capture_cause_of(refused.problem)),
+            unconfirmed: refused.unconfirmed.map(|cleanup| *cleanup),
+        }
+    }
+
     /// The device error: a fixed text naming the cause and `acib`'s word, never its error text,
     /// its standard error, the command line or the salt.
     fn into_error(self) -> DeviceError {
@@ -475,6 +491,70 @@ const fn cause_of(problem: AcibProblem) -> IosCaptureProblem {
         AcibProblem::CommandLineInvalid
         | AcibProblem::AsyncRuntimeFailed
         | AcibProblem::KeySaltUnusable => IosCaptureProblem::AcibCallRefused,
+    }
+}
+
+/// Workflow #479 IOS-APP: what the Runtime itself saw of an `acib` child that gave no answer it
+/// could read ([`run_child`], shared by every command the Runtime runs); each command names it as
+/// a cause of its own vocabulary, word for word.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ChildProblem {
+    /// The file is there but the system could not start it.
+    NotStarted,
+    /// The child started but the system did not start the readers of its streams.
+    ReadersNotStarted,
+    /// Its output could not be read (or was given as no pipe).
+    AnswerUnreadable,
+    /// Its standard error could not be read to its end.
+    ErrorsUnreadable,
+    /// Its output is over the reader's cap.
+    AnswerTooLong,
+    /// Whether it ended could not be read; it was ended.
+    StateUnreadable,
+    /// The Runtime's wait passed before it ended; it was ended.
+    NoAnswerInTime,
+    /// It ended, but a stream of it did not.
+    AnswerIncomplete,
+    /// It was asked to end and its end could not be confirmed.
+    NotEnded,
+}
+
+/// Workflow #479 IOS-APP: an `acib` child that gave no answer: what the Runtime saw of it, and the
+/// end of the child or of a stream that could not be confirmed (`None` when everything ended;
+/// boxed, so the runner's error stays small).
+struct ChildRefused {
+    problem: ChildProblem,
+    unconfirmed: Option<Box<DeviceError>>,
+}
+
+impl ChildRefused {
+    fn of(problem: ChildProblem) -> Self {
+        Self {
+            problem,
+            unconfirmed: None,
+        }
+    }
+}
+
+/// Workflow #479 IOS-APP: an `acib` child that ended: its output read to its end, and whether it
+/// ended with status 0.
+struct ChildEnded {
+    output: Vec<u8>,
+    success: bool,
+}
+
+/// The capture's cause of what the Runtime saw of a child.
+const fn capture_cause_of(problem: ChildProblem) -> IosCaptureProblem {
+    match problem {
+        ChildProblem::NotStarted => IosCaptureProblem::AcibNotStarted,
+        ChildProblem::ReadersNotStarted => IosCaptureProblem::AcibReadersNotStarted,
+        ChildProblem::AnswerUnreadable => IosCaptureProblem::AcibAnswerUnreadable,
+        ChildProblem::ErrorsUnreadable => IosCaptureProblem::AcibErrorsUnreadable,
+        ChildProblem::AnswerTooLong => IosCaptureProblem::AcibAnswerTooLong,
+        ChildProblem::StateUnreadable => IosCaptureProblem::AcibStateUnreadable,
+        ChildProblem::NoAnswerInTime => IosCaptureProblem::AcibNoAnswerInTime,
+        ChildProblem::AnswerIncomplete => IosCaptureProblem::AcibAnswerIncomplete,
+        ChildProblem::NotEnded => IosCaptureProblem::AcibNotEnded,
     }
 }
 
@@ -586,11 +666,11 @@ impl Readers {
     /// The cause a stream gives on its own: the output over its cap, the output that could not
     /// be read (its answer cannot be read), or, fix round 1, the errors that could not be read,
     /// which is no answer's fault: a cause of its own.
-    fn stream_problem(&self) -> Option<IosCaptureProblem> {
+    fn stream_problem(&self) -> Option<ChildProblem> {
         match (&self.output, &self.errors) {
-            (Some(StreamRead::TooLong), _) => Some(IosCaptureProblem::AcibAnswerTooLong),
-            (Some(StreamRead::Failed), _) => Some(IosCaptureProblem::AcibAnswerUnreadable),
-            (_, Some(StreamRead::Failed)) => Some(IosCaptureProblem::AcibErrorsUnreadable),
+            (Some(StreamRead::TooLong), _) => Some(ChildProblem::AnswerTooLong),
+            (Some(StreamRead::Failed), _) => Some(ChildProblem::AnswerUnreadable),
+            (_, Some(StreamRead::Failed)) => Some(ChildProblem::ErrorsUnreadable),
             _ => None,
         }
     }
@@ -610,27 +690,109 @@ fn readers_unconfirmed() -> DeviceError {
         )
 }
 
-/// Ends `process` and waits for its streams. `refused` is the cause, `acib_not_ended` when its end
+/// Ends `process` and waits for its streams. `refused` is the cause, `NotEnded` when its end
 /// cannot be confirmed (the cleanup error carries the unconfirmed resource); streams that do not
 /// end after it are an unconfirmed reader beside the cause.
 fn end_with(
     process: &mut dyn AcibProcess,
     readers: Option<&mut Readers>,
-    mut refused: Refused,
-) -> Refused {
+    mut refused: ChildRefused,
+) -> ChildRefused {
     if let Err(cleanup) = process.end()
         && cleanup.resource_quiescence() != Some(DeviceResourceQuiescence::Confirmed)
     {
-        refused.failure = IosCaptureFailure::of(IosCaptureProblem::AcibNotEnded);
-        refused.unconfirmed = Some(cleanup);
+        refused.problem = ChildProblem::NotEnded;
+        refused.unconfirmed = Some(Box::new(cleanup));
         return refused;
     }
     if let Some(readers) = readers
         && !readers.settle(ACIB_END_WAIT)
     {
-        refused.unconfirmed = Some(readers_unconfirmed());
+        refused.unconfirmed = Some(Box::new(readers_unconfirmed()));
     }
     refused
+}
+
+/// Workflow #479 IOS-APP (F-3a's runner, shared by every `acib` command the Runtime runs): starts
+/// `command` through `launcher` and reads the child to its end, its output kept up to
+/// `output_limit` bytes and its errors read and dropped, each stream on a reader of its own; it is
+/// looked at every `poll`, and past `wait` it is ended and its end confirmed. A child that gave no
+/// answer is what the Runtime saw of it ([`ChildRefused`]).
+fn run_child(
+    launcher: &dyn AcibLauncher,
+    command: &AcibCommand,
+    wait: Duration,
+    poll: Duration,
+    output_limit: usize,
+) -> Result<ChildEnded, ChildRefused> {
+    let mut process = launcher
+        .launch(command)
+        .map_err(|_| ChildRefused::of(ChildProblem::NotStarted))?;
+    let (Some(output), Some(errors)) = (process.output(), process.errors()) else {
+        // Both were asked for as pipes; without them no answer can be read.
+        return Err(end_with(
+            &mut *process,
+            None,
+            ChildRefused::of(ChildProblem::AnswerUnreadable),
+        ));
+    };
+    // Fix round 1: a reader the system did not start is a cause of its own, the child ended as
+    // at every other cause (`acib_not_ended` when its end cannot be confirmed).
+    let Ok(mut readers) = Readers::start(output, errors, output_limit) else {
+        return Err(end_with(
+            &mut *process,
+            None,
+            ChildRefused::of(ChildProblem::ReadersNotStarted),
+        ));
+    };
+    let success = loop {
+        readers.poll();
+        if let Some(problem) = readers.stream_problem() {
+            return Err(end_with(
+                &mut *process,
+                Some(&mut readers),
+                ChildRefused::of(problem),
+            ));
+        }
+        match process.ended() {
+            Ok(Some(success)) => break success,
+            Ok(None) => {}
+            Err(_) => {
+                return Err(end_with(
+                    &mut *process,
+                    Some(&mut readers),
+                    ChildRefused::of(ChildProblem::StateUnreadable),
+                ));
+            }
+        }
+        if process.elapsed() >= wait {
+            return Err(end_with(
+                &mut *process,
+                Some(&mut readers),
+                ChildRefused::of(ChildProblem::NoAnswerInTime),
+            ));
+        }
+        if process.pause(poll).is_err() {
+            return Err(end_with(
+                &mut *process,
+                Some(&mut readers),
+                ChildRefused::of(ChildProblem::StateUnreadable),
+            ));
+        }
+    };
+    if !readers.settle(ACIB_END_WAIT) {
+        // The child ended, but a stream of it did not: its answer is cut short where it stands.
+        let mut refused = ChildRefused::of(ChildProblem::AnswerIncomplete);
+        refused.unconfirmed = Some(Box::new(readers_unconfirmed()));
+        return Err(refused);
+    }
+    if let Some(problem) = readers.stream_problem() {
+        return Err(ChildRefused::of(problem));
+    }
+    match readers.output.take() {
+        Some(StreamRead::Ended(output)) => Ok(ChildEnded { output, success }),
+        _ => Err(ChildRefused::of(ChildProblem::AnswerUnreadable)),
+    }
 }
 
 /// One `acib screenshot` of the phone whose key is `device_key`: the picture's bytes, or the
@@ -640,84 +802,21 @@ fn take_picture(source: &AcibCaptureSource, device_key: &str) -> DeviceResult<Ve
         return Err(Refused::of(IosCaptureProblem::AcibMissing).into_error());
     };
     let command = source.command(program, device_key);
-    let mut process = source
-        .launcher
-        .launch(&command)
-        .map_err(|_| Refused::of(IosCaptureProblem::AcibNotStarted).into_error())?;
-    let (Some(output), Some(errors)) = (process.output(), process.errors()) else {
-        // Both were asked for as pipes; without them no answer can be read.
-        return Err(end_with(
-            &mut *process,
-            None,
-            Refused::of(IosCaptureProblem::AcibAnswerUnreadable),
-        )
-        .into_error());
-    };
     let bounds = source.bounds;
     let output_limit = bounds
         .line_limit
         .saturating_add(1)
         .saturating_add(bounds.picture_limit);
-    // Fix round 1: a reader the system did not start is a cause of its own, the child ended as
-    // at every other cause (`acib_not_ended` when its end cannot be confirmed).
-    let Ok(mut readers) = Readers::start(output, errors, output_limit) else {
-        return Err(end_with(
-            &mut *process,
-            None,
-            Refused::of(IosCaptureProblem::AcibReadersNotStarted),
-        )
-        .into_error());
-    };
-    let success = loop {
-        readers.poll();
-        if let Some(problem) = readers.stream_problem() {
-            return Err(
-                end_with(&mut *process, Some(&mut readers), Refused::of(problem)).into_error(),
-            );
-        }
-        match process.ended() {
-            Ok(Some(success)) => break success,
-            Ok(None) => {}
-            Err(_) => {
-                return Err(end_with(
-                    &mut *process,
-                    Some(&mut readers),
-                    Refused::of(IosCaptureProblem::AcibStateUnreadable),
-                )
-                .into_error());
-            }
-        }
-        if process.elapsed() >= bounds.wait {
-            return Err(end_with(
-                &mut *process,
-                Some(&mut readers),
-                Refused::of(IosCaptureProblem::AcibNoAnswerInTime),
-            )
-            .into_error());
-        }
-        if process.pause(bounds.poll).is_err() {
-            return Err(end_with(
-                &mut *process,
-                Some(&mut readers),
-                Refused::of(IosCaptureProblem::AcibStateUnreadable),
-            )
-            .into_error());
-        }
-    };
-    if !readers.settle(ACIB_END_WAIT) {
-        // The child ended, but a stream of it did not: its answer is cut short where it stands.
-        let mut refused = Refused::of(IosCaptureProblem::AcibAnswerIncomplete);
-        refused.unconfirmed = Some(readers_unconfirmed());
-        return Err(refused.into_error());
-    }
-    if let Some(problem) = readers.stream_problem() {
-        return Err(Refused::of(problem).into_error());
-    }
-    match readers.output.take() {
-        Some(StreamRead::Ended(answer)) => read_answer(answer, success, &bounds)
-            .map_err(|failure| Refused::from(failure).into_error()),
-        _ => Err(Refused::of(IosCaptureProblem::AcibAnswerUnreadable).into_error()),
-    }
+    let ended = run_child(
+        &*source.launcher,
+        &command,
+        bounds.wait,
+        bounds.poll,
+        output_limit,
+    )
+    .map_err(|refused| Refused::seen(refused).into_error())?;
+    read_answer(ended.output, ended.success, &bounds)
+        .map_err(|failure| Refused::from(failure).into_error())
 }
 
 /// The members of `acib screenshot`'s line the Runtime reads (`apps/acib/README.md`); every other

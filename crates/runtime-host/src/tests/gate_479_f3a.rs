@@ -9,7 +9,9 @@
 // picture answers its own cause and closes, fences and stores nothing; a child that cannot be ended
 // fences its instance alone while another instance observes; a refusal of `acib` answers its cause
 // and its errors reach no record or receipt. The scripted child's time is its own, so no clock is
-// read here. The key is a neutral fake; no identifier of a phone exists anywhere here.
+// read here. The key is a neutral fake; no identifier of a phone exists anywhere here. Workflow
+// #479 IOS-APP: the application launch left the second test (`gate_479_ios_app`), and the status
+// holds the three application rows of `acib_application_lifecycle`.
 //
 // Fix round 1 (rd-1119/brief-479-f3a-fix1.md, items 3 and 5; the review's must-fix 3): a run's
 // capture on a bound iOS handset is refused with `device_system_backend_missing` before it is
@@ -41,11 +43,14 @@ use actingcommand_device::{
 use std::io::Read;
 use std::sync::Mutex;
 
-const KEY: &str = "sha256:479f3a00000000000000000000000000000000000000000000000000000f3a02";
-const SALT: &str = "neutral-installation-secret-f3a";
-const STDERR_MARKER: &str = "NEUTRAL-STDERR-MARKER-F3A-HOST";
+// Workflow #479 IOS-APP: the scripted `acib`, the registrations and the readers below are shared
+// with `gate_479_ios_app` (`pub(super)`).
+pub(super) const KEY: &str =
+    "sha256:479f3a00000000000000000000000000000000000000000000000000000f3a02";
+pub(super) const SALT: &str = "neutral-installation-secret-f3a";
+pub(super) const STDERR_MARKER: &str = "NEUTRAL-STDERR-MARKER-F3A-HOST";
 
-fn bound_ios() -> HandsetEndpoint {
+pub(super) fn bound_ios() -> HandsetEndpoint {
     HandsetEndpoint::Ios(Some(KeyedHandsetBinding::new(
         Sha256Fingerprint::stored(KEY).expect("a key of the fingerprint's form"),
         1_700_000_000_479,
@@ -56,7 +61,10 @@ fn bound_ios() -> HandsetEndpoint {
 /// The registration of the handset `alias` with stand-in backends on the stand-in target of an
 /// unbound handset and an adb of a neutral name that never runs, as actingd registers an iOS
 /// handset, or an Android handset the private binding file binds no device to.
-fn stand_in_registration(alias: &str, instance_id: InstanceId) -> ExecutionBackendRegistration {
+pub(super) fn stand_in_registration(
+    alias: &str,
+    instance_id: InstanceId,
+) -> ExecutionBackendRegistration {
     let target = DeviceTarget {
         serial: Some(DeviceSerial::unbound_handset(alias)),
         port: 0,
@@ -80,7 +88,7 @@ fn stand_in_registration(alias: &str, instance_id: InstanceId) -> ExecutionBacke
 
 /// The registration of the bound iOS handset `alias`, as actingd registers one (stand-in backends
 /// that open nothing), its frames from `launcher`.
-fn ios_registration(
+pub(super) fn ios_registration(
     alias: &str,
     instance_id: InstanceId,
     launcher: Arc<ScriptedAcib>,
@@ -173,14 +181,14 @@ fn answer(png: &[u8]) -> Vec<u8> {
 
 /// One scripted child: its output (with a marker on its errors), whether it ends by itself
 /// (`Some(success)`) or hangs (`None`), and whether its end can be confirmed.
-struct Child {
-    output: Vec<u8>,
-    status: Option<bool>,
-    end_confirmed: bool,
+pub(super) struct Child {
+    pub(super) output: Vec<u8>,
+    pub(super) status: Option<bool>,
+    pub(super) end_confirmed: bool,
 }
 
 impl Child {
-    fn answering(output: Vec<u8>, success: bool) -> Self {
+    pub(super) fn answering(output: Vec<u8>, success: bool) -> Self {
         Self {
             output,
             status: Some(success),
@@ -190,21 +198,21 @@ impl Child {
 }
 
 #[derive(Default)]
-struct ScriptedAcib {
+pub(super) struct ScriptedAcib {
     children: Mutex<VecDeque<Child>>,
     launches: AtomicUsize,
-    arguments: Mutex<Vec<Vec<String>>>,
+    pub(super) arguments: Mutex<Vec<Vec<String>>>,
 }
 
 impl ScriptedAcib {
-    fn with(children: Vec<Child>) -> Arc<Self> {
+    pub(super) fn with(children: Vec<Child>) -> Arc<Self> {
         Arc::new(Self {
             children: Mutex::new(children.into()),
             ..Self::default()
         })
     }
 
-    fn launches(&self) -> usize {
+    pub(super) fn launches(&self) -> usize {
         self.launches.load(Ordering::Acquire)
     }
 }
@@ -290,7 +298,10 @@ impl AcibProcess for Running {
 }
 
 /// A host over the registry of `registrations`.
-fn host_of(root: &TempDir, registrations: Vec<ExecutionBackendRegistration>) -> RuntimeHost {
+pub(super) fn host_of(
+    root: &TempDir,
+    registrations: Vec<ExecutionBackendRegistration>,
+) -> RuntimeHost {
     let registry = ExecutionBackendRegistry::new(registrations).expect("the registry");
     RuntimeHost::start(config(root), Arc::new(registry)).expect("runtime host")
 }
@@ -306,7 +317,7 @@ fn observe(host: &RuntimeHost, alias: &str) -> RuntimeReceipt {
 }
 
 /// Whether `receipt`'s outcome names `code` as a cause, and that cause.
-fn cause_of<'a>(
+pub(super) fn cause_of<'a>(
     receipt: &'a RuntimeReceipt,
     code: &str,
 ) -> Option<&'a actingcommand_contract::outcome::Outcome> {
@@ -330,12 +341,12 @@ fn refused_without_backend(receipt: &RuntimeReceipt, code: &str) {
     );
 }
 
-fn events_of(host: &RuntimeHost) -> Vec<PersistedEvent> {
+pub(super) fn events_of(host: &RuntimeHost) -> Vec<PersistedEvent> {
     host.query_persisted_events_for_test(EventQuery::default())
         .expect("ledger events")
 }
 
-fn count(events: &[PersistedEvent], kind: EventType) -> usize {
+pub(super) fn count(events: &[PersistedEvent], kind: EventType) -> usize {
     events
         .iter()
         .filter(|event| event.event_type() == kind)
@@ -345,6 +356,8 @@ fn count(events: &[PersistedEvent], kind: EventType) -> usize {
 /// Test 6: the read-only observe and a capture sequence of a bound iOS handset open and answer
 /// `acib_screen_capture`, one child per frame, each named by the handset's key; the status's frame
 /// row is implemented by `acib_screen_capture`, every other row refused from `device_system:ios`.
+/// Workflow #479 IOS-APP (adapted, the requirement changing what it pins): but its three
+/// application rows, which `acib_application_lifecycle` implements, not verified.
 #[test]
 fn f3a_h1_the_observations_of_a_bound_ios_handset_open_on_acib() {
     const ALIAS: &str = "neutral.iphone";
@@ -409,6 +422,17 @@ fn f3a_h1_the_observations_of_a_bound_ios_handset_open_on_acib() {
                 EmulatorCapabilityAvailability::Unverified,
                 Some(EmulatorCapabilityImplementation::Supported),
             )
+        } else if matches!(
+            capability,
+            EmulatorCapability::ApplicationLaunch
+                | EmulatorCapability::ApplicationStop
+                | EmulatorCapability::ApplicationRestart
+        ) {
+            (
+                "acib_application_lifecycle",
+                EmulatorCapabilityAvailability::Unverified,
+                Some(EmulatorCapabilityImplementation::Supported),
+            )
         } else {
             (
                 "device_system:ios",
@@ -428,11 +452,12 @@ fn f3a_h1_the_observations_of_a_bound_ios_handset_open_on_acib() {
     assert_eq!(count(&events, EventType::CaptureCompleted), 3);
 }
 
-/// Test 6: on the same bound handset an input (a tap on a person's lease), an application launch,
-/// a self-check and a drill stay refused with their codes caused by `device_system_backend_missing`,
-/// and no child is started.
+/// Test 6: on the same bound handset an input (a tap on a person's lease), a self-check and a
+/// drill stay refused with their codes caused by `device_system_backend_missing`, and no child is
+/// started. Workflow #479 IOS-APP (adapted and renamed, the requirement changing what it pins): an
+/// application launch has its backend, `acib`, and left this test (`gate_479_ios_app`).
 #[test]
-fn f3a_h2_inputs_applications_a_self_check_and_a_drill_stay_refused() {
+fn f3a_h2_an_input_a_self_check_and_a_drill_stay_refused() {
     const ALIAS: &str = "neutral.iphone";
     let root = TempDir::new().expect("tempdir");
     let acib = ScriptedAcib::with(Vec::new());
@@ -471,21 +496,6 @@ fn f3a_h2_inputs_applications_a_self_check_and_a_drill_stay_refused() {
             token: token.clone(),
         },
         4798,
-    );
-    let launched = send(
-        &host,
-        RuntimeOperation::application_lifecycle(
-            ALIAS,
-            ids.mint_holder_id().expect("holder"),
-            ApplicationLifecycleAction::Launch,
-        ),
-        4799,
-    );
-    refused_without_backend(
-        &launched,
-        SharedCode::ApplicationBackendOperationFailed
-            .code()
-            .as_str(),
     );
     let checked = send(
         &host,
@@ -651,7 +661,7 @@ fn f3a_h5_a_refusal_of_acib_answers_its_cause_and_its_errors_reach_nothing() {
 // ---- fix round 1 ----
 
 /// Whether `outcome` is `code` or names it among its causes, at any depth.
-fn names(outcome: &actingcommand_contract::outcome::Outcome, code: &str) -> bool {
+pub(super) fn names(outcome: &actingcommand_contract::outcome::Outcome, code: &str) -> bool {
     outcome.code().as_str() == code
         || outcome
             .causes()

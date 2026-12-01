@@ -918,6 +918,13 @@ impl RuntimeHostError {
             }
             None => runtime_error,
         };
+        // Workflow #479 IOS-APP (`contracts/device-binding.md`, "An iOS handset", "The application
+        // commands"): an iOS handset's application command through `acib` that failed names its
+        // one cause, with `acib`'s own word and stage where it answered them.
+        let runtime_error = match error.failure_context().ios_application_failure() {
+            Some(failure) => runtime_error.with_caused_by(ios_application_cause(failure)),
+            None => runtime_error,
+        };
         if error.resource_quiescence() == Some(ResourceQuiescence::Unconfirmed) {
             runtime_error.into_fatal()
         } else {
@@ -1227,7 +1234,8 @@ pub trait RuntimeDaemonReporter: Send + Sync {
 }
 
 /// #411 A50: a capture open failure's cause as a token of the catalog vocabulary
-/// `capture_open_cause`; `other` when the device backend could not tell.
+/// `capture_open_cause`; `other` when the device backend could not tell. #503: the steps of a
+/// paired open before the session's own report have their own tokens.
 #[derive(Clone, Copy)]
 struct CaptureOpenCauseToken(Option<actingcommand_device::CaptureOpenCause>);
 
@@ -1235,9 +1243,16 @@ impl VocabularyToken for CaptureOpenCauseToken {
     const VOCABULARY: &'static str = "capture_open_cause";
 
     fn token(self) -> &'static str {
+        use actingcommand_device::CaptureOpenCause as Cause;
         match self.0 {
-            Some(actingcommand_device::CaptureOpenCause::DisplayMissing) => "display_missing",
-            Some(actingcommand_device::CaptureOpenCause::ConnectionFailed) => "connection_failed",
+            Some(Cause::DisplayMissing) => "display_missing",
+            Some(Cause::ConnectionFailed) => "connection_failed",
+            Some(Cause::PortCheckFailed) => "port_check_failed",
+            Some(Cause::ManagerVersionFailed) => "manager_version_failed",
+            Some(Cause::ManagerVersionTimeout) => "manager_version_timeout",
+            Some(Cause::VendorStdioBusy) => "vendor_stdio_busy",
+            Some(Cause::ProbeFailed) => "probe_failed",
+            Some(Cause::ProbeTimeout) => "probe_timeout",
             None => "other",
         }
     }
@@ -1253,6 +1268,22 @@ fn ios_capture_cause(failure: actingcommand_device::IosCaptureFailure) -> Outcom
     };
     match failure.acib_stage {
         Some(stage) => cause.acib_stage(stage),
+        None => cause,
+    }
+}
+
+/// Workflow #479 IOS-APP: the cause of an iOS handset's application command through `acib` that
+/// failed: `application_ios_failed` with its one cause, `acib`'s word and its stage where it
+/// answered them.
+fn ios_application_cause(failure: actingcommand_device::IosApplicationFailure) -> Outcome {
+    let cause =
+        Outcome::new(HostCode::ApplicationIosFailed).ios_application_problem(failure.problem);
+    let cause = match failure.acib_problem {
+        Some(word) => cause.acib_problem(word),
+        None => cause,
+    };
+    match failure.acib_stage {
+        Some(stage) => cause.acib_application_stage(stage),
         None => cause,
     }
 }
@@ -1281,7 +1312,8 @@ impl VocabularyToken for NemuAppIndexProblemToken {
 
 /// #411 A50: the values of a failed capture open: its cause, and the application package and
 /// the emulator instance index when the device backend knows them. Without a cause the backend's
-/// own text, the outcome's foreign link, is the evidence of `other`.
+/// own text, the outcome's foreign link, is the evidence of `other`. #503: a paired open's step
+/// that failed also says how long it took (`elapsed_ms`).
 fn capture_open_values(
     outcome: Outcome,
     failure: Option<&actingcommand_device::CaptureOpenFailure>,
@@ -1295,8 +1327,12 @@ fn capture_open_values(
         Some(application_id) => outcome.application_id(application_id),
         None => outcome,
     };
-    match failure.instance_index {
+    let outcome = match failure.instance_index {
         Some(instance_index) => outcome.instance_index(instance_index),
+        None => outcome,
+    };
+    match failure.elapsed {
+        Some(elapsed) => outcome.elapsed_ms(elapsed),
         None => outcome,
     }
 }

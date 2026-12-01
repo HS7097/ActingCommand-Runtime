@@ -2914,6 +2914,7 @@ fn lab2_command_contracts() -> Vec<Lab2CommandContract> {
                 "--unfold-scan <b>",
                 "--key back",
                 "--no-key",
+                "--name-contains <text>",
                 "--dry-run",
                 "--state-dir <dir>",
             ],

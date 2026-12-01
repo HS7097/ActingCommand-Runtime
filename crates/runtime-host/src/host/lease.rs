@@ -4647,7 +4647,8 @@ pub(super) enum DeviceOperation {
     /// probe (`capture_backend_open_failed`); an iOS handset has none, as nothing acts on it
     /// without a person asking.
     MonitorCapture,
-    /// An application command (`application_backend_operation_failed`).
+    /// An application command (`application_backend_operation_failed`). Workflow #479 IOS-APP:
+    /// an iOS handset has one, through `acib`.
     Application,
     /// Fix round 2: a connection preparation a person asks for, a self-check
     /// (`SelfCheckInstance`; `input_backend_open_failed`, the code such a preparation ends with
@@ -4676,12 +4677,16 @@ impl DeviceOperation {
 
     /// Workflow #479 F-3a (`contracts/device-binding.md`, "An iOS handset"): whether this build
     /// has a backend of this operation for a handset of `system`. An Android handset has every
-    /// one; an iOS handset only the read-only capture (`acib`), and no input, application
-    /// command, run's capture, monitor, preparation or drill.
+    /// one; an iOS handset only the read-only capture (`acib`), and no input, run's capture,
+    /// monitor, preparation or drill. Workflow #479 IOS-APP: and its application commands
+    /// (`acib launch`, `acib stop --via archived`). Its input has none still, which keeps it inert
+    /// (`RegisteredInstance::device_system_without_input_backend`): nothing is scheduled on it.
     pub(super) const fn has_backend_on(self, system: actingcommand_contract::DeviceSystem) -> bool {
         match system {
             actingcommand_contract::DeviceSystem::Android => true,
-            actingcommand_contract::DeviceSystem::Ios => matches!(self, Self::Capture),
+            actingcommand_contract::DeviceSystem::Ios => {
+                matches!(self, Self::Capture | Self::Application)
+            }
         }
     }
 }

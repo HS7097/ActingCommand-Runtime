@@ -5,12 +5,19 @@
 //! refuse a declaration whose numbers cannot hold before any run reads it. Each refusal is a
 //! `key=value` detail of `contained_task_select_invalid`.
 
-use super::{AxisRect, DeclaredAdvance, DeclaredRect, DeclaredReposition, Moves, ScanDeclaration};
-use actingcommand_contract::{CandidateLayoutKind, CandidateRect, ScanAxis};
+use super::{
+    AxisRect, DeclaredAdvance, DeclaredRect, DeclaredReposition, DeclaredSeek, Moves,
+    ScanDeclaration,
+};
+use actingcommand_contract::{
+    CandidateLayoutKind, CandidateRect, PackageVariable, ScanAxis, VARIABLE_FACT_KEY_PREFIX,
+    VariableKind, option_off_one_page,
+};
 use actingcommand_recognition_pack::{
     CandidateLayout, RecognitionEvaluator, RecognitionTarget, UnknownIdentityHandling,
 };
 use actingcommand_selection_policy::{SelectionPolicy, SortDirection, TieBreakKey};
+use std::collections::BTreeSet;
 
 /// The longest `settle.interval_ms` (`contracts/selection-graph.md`: 1..=5000). It shared the
 /// capture interval's bound until PERF-B1 moved that one to the configuration; it is unchanged.
@@ -18,6 +25,62 @@ const MAX_SETTLE_INTERVAL_MS: u64 = 5_000;
 
 /// The writer's provisional ceiling of both viewport bounds (S0 §2.1, §8).
 const MAX_SCAN_VIEWPORTS: u32 = 128;
+
+/// Workflow #482 SC (`contracts/selection-graph.md`, "The window of a step"): what a scan declares
+/// that bounds how far one advance may move its list, its declaration's members alone: the axis,
+/// the tracking area (`track.area`), one card (the layout's `instance_rect`), the most two
+/// neighbouring rows lie apart along the axis (`track.spacing.max_axis_gap_px`), the cards of a row
+/// (`track.spacing.columns`), the pairs an alignment needs (`track.min_overlap_instances`) and the
+/// position tolerance (`track.position_tolerance_px`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScanOverlapGeometry {
+    pub axis: ScanAxis,
+    pub area: CandidateRect,
+    pub instance: CandidateRect,
+    pub max_axis_gap_px: u32,
+    pub columns: u32,
+    pub min_overlap_instances: u32,
+    pub position_tolerance_px: u32,
+}
+
+/// Workflow #482 SC: the window of a scan's step ([`overlap_window`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScanOverlapWindow {
+    /// The whole rows two neighbouring viewports must share for an alignment to find its pairs:
+    /// `ceil(min_overlap_instances / columns)`, at least one.
+    pub rows: u32,
+    /// `a − e − rows × P` (`a` the area's and `e` the card's extent along the axis, `P` the largest
+    /// gap between two rows): the largest move of the list between two neighbouring viewports at
+    /// which `rows` whole rows lie inside the tracking area of both, at every phase of the list.
+    pub overlap_px: i64,
+    /// `overlap_px − t` (`t` the tolerance): the largest step an advance may declare, since an
+    /// alignment takes a move up to its largest step plus the tolerance.
+    pub max_step_px: i64,
+}
+
+/// Workflow #482 SC (`contracts/selection-graph.md`, "The window of a step"): the one window of a
+/// scan's step, from its declaration alone ([`ScanOverlapGeometry`]). An alignment pairs the cards
+/// that lie whole inside the tracking area on both viewports; a move of the list by `d` leaves an
+/// interval `a − e − d` long in which a row must start to lie whole in both, and rows that lie at
+/// most `P` apart start `rows` times in every interval `rows × P` long. So a move of at most
+/// `overlap_px` always leaves the rows an alignment needs, and a longer one leaves them or not by
+/// where the rows happen to lie. Admission does not judge it (it holds the largest step to `b − e`
+/// as before); `package check` warns on an advance beyond it, and the Lab's recording takes it as
+/// the largest step it writes and the longest swipe and content step it accepts.
+pub fn overlap_window(geometry: ScanOverlapGeometry) -> ScanOverlapWindow {
+    let area = AxisRect::of(geometry.axis, geometry.area).axis_extent;
+    let extent = AxisRect::of(geometry.axis, geometry.instance).axis_extent;
+    let rows = geometry
+        .min_overlap_instances
+        .div_ceil(geometry.columns.max(1))
+        .max(1);
+    let overlap_px = area - extent - i64::from(rows) * i64::from(geometry.max_axis_gap_px);
+    ScanOverlapWindow {
+        rows,
+        overlap_px,
+        max_step_px: overlap_px - i64::from(geometry.position_tolerance_px),
+    }
+}
 
 /// The largest finger displacement along `axis` a drag between random points of `from` and
 /// `to` allows, taken at the rectangles' extremes.
@@ -52,6 +115,129 @@ impl ScanDeclaration {
     /// to the end of its list and has no early stop.
     pub(in crate::contained_task) const fn declares_end(&self) -> bool {
         self.end.is_some()
+    }
+
+    /// Workflow #482 SC: how far the scan's declared largest step exceeds the window of its step
+    /// ([`overlap_window`]) with a card of `instance`, the layout's `instance_rect`, when it does;
+    /// `None` when it lies inside it, and for a page flip by page-order evidence, whose pages need
+    /// not overlap. Nothing of admission reads it.
+    pub(in crate::contained_task) fn step_beyond_overlap(
+        &self,
+        instance: CandidateRect,
+    ) -> Option<i64> {
+        let declared = match &self.advance {
+            DeclaredAdvance::Drag {
+                max_content_step_px,
+                ..
+            } => *max_content_step_px,
+            DeclaredAdvance::Rect {
+                max_content_step_px: Some(maximum),
+                ..
+            } => *maximum,
+            DeclaredAdvance::Rect { .. } => return None,
+        };
+        let track = self.track;
+        let window = overlap_window(ScanOverlapGeometry {
+            axis: self.axis,
+            area: track.area.candidate(),
+            instance,
+            max_axis_gap_px: track.spacing.max_axis_gap_px,
+            columns: track.spacing.columns,
+            min_overlap_instances: track.min_overlap_instances,
+            position_tolerance_px: track.position_tolerance_px,
+        });
+        let beyond = i64::from(declared) - window.max_step_px;
+        (beyond > 0).then_some(beyond)
+    }
+
+    /// Workflow #500 SEEK: the page a select step's scan seeks by a variable, its `page_order`'s
+    /// `seek`.
+    fn seek(&self) -> Option<&DeclaredSeek> {
+        match &self.advance {
+            DeclaredAdvance::Rect {
+                page_order: Some(order),
+                ..
+            } => order.seek.as_ref(),
+            DeclaredAdvance::Rect { .. } | DeclaredAdvance::Drag { .. } => None,
+        }
+    }
+
+    /// Workflow #500 SEEK: whether the scan seeks its page by a variable, which a list reading
+    /// refuses: it reads every page.
+    pub(in crate::contained_task) fn declares_seek(&self) -> bool {
+        self.seek().is_some()
+    }
+
+    /// Workflow #500 SEEK: the fact key under which a run reads the variable the scan seeks its
+    /// page by (`session.dispatch.parameter.<variable>`), whose rows the step's pinned facts hold
+    /// beside the record lists its policy declares; `None` for a scan that does not seek.
+    pub(in crate::contained_task) fn seek_fact_key(&self) -> Option<String> {
+        self.seek()
+            .map(|seek| format!("{VARIABLE_FACT_KEY_PREFIX}{}", seek.variable))
+    }
+
+    /// Workflow #500 SEEK (`contracts/selection-graph.md`, "A scan that seeks its page"): the
+    /// static checks of a select step's scan that seeks its page, beside those of S0 §2.1
+    /// ([`Self::admission_refusal`], which also holds one group of `members` per page check), on
+    /// the step's `layout`, the package's declared `variables` and whether the step may end empty
+    /// (`ends_empty`: it declares `on_empty`, or it opens a round of a linear loop); the first that
+    /// fails, as its detail, or `None`, also for a scan that does not seek. In this order: the step
+    /// does not end empty (a scan that reads one page never covers its list); every member is an
+    /// entry of the identity feature's dictionary; the variable is one the package declares, of
+    /// the type `ordered` with `min_count` and `max_count` 1 (one key a run reads); every option
+    /// of it lies on exactly one page (the contract crate's `option_off_one_page`).
+    pub(in crate::contained_task) fn seek_refusal(
+        &self,
+        layout: &CandidateLayout,
+        variables: &[PackageVariable],
+        ends_empty: bool,
+    ) -> Option<String> {
+        let seek = self.seek()?;
+        let refused = |detail: String| Some(format!("scan seek {detail}"));
+        if ends_empty {
+            return refused("on_empty=declared".to_owned());
+        }
+        let entries = layout
+            .features
+            .iter()
+            .find(|feature| feature.name == self.identity_feature)
+            .and_then(|feature| feature.identity.as_ref())
+            .map(|identity| {
+                identity
+                    .entries
+                    .iter()
+                    .map(|entry| entry.id.as_str())
+                    .collect::<BTreeSet<_>>()
+            })
+            .unwrap_or_default();
+        if let Some(member) = seek
+            .members
+            .iter()
+            .flatten()
+            .find(|member| !entries.contains(member.as_str()))
+        {
+            return refused(format!("member={member} identity=undeclared"));
+        }
+        let Some(variable) = variables
+            .iter()
+            .find(|variable| variable.name == seek.variable)
+        else {
+            return refused("variable=undeclared".to_owned());
+        };
+        if !matches!(
+            variable.kind,
+            VariableKind::Ordered {
+                min_count: 1,
+                max_count: 1,
+                ..
+            }
+        ) {
+            return refused("variable=not_one_ordered_key".to_owned());
+        }
+        if let Some((option, pages)) = option_off_one_page(variable, &seek.members) {
+            return refused(format!("option={option} pages={pages}"));
+        }
+        None
     }
 
     /// The static checks of S0 §2.1 on the step's `layout`, `policy` and the evaluator's targets,

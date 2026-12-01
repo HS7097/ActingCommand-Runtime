@@ -54,7 +54,9 @@ actingcommand_contract::outcome_vocabulary! {
         /// with a pause and a brake, so the token no longer names it. Workflow #392 DA-5ab: a Lab
         /// operation's input (an element, coordinates or a declared operation) on a frame of
         /// another size than its package leaves under that frame's map as a run's input does, so
-        /// the token names it only under such a scale (5/4), as a run's.
+        /// the token names it only under such a scale (5/4), as a run's. Workflow #392
+        /// DA-NEAREST: the input side sends under every pure scale, a point that rounds outside
+        /// its device box going to the box's nearest pixel, so no input is refused with it.
         InputScaleUnsupported => "input_scale_unsupported",
         /// Workflow #392 DA-2a: the game's declaration measures on the safe area and the frame's
         /// geometry has no insets: a handset that declares no device model (Workflow #392

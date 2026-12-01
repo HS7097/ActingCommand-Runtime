@@ -26,7 +26,7 @@ MuMu/Nemu, model, provider, or Runtime binaries.
   `actingcommand-mcp-entry.exe` (Workflow #421 MCP-ENTRY, since v0.12.18), the Lab's MCP server
   `actinglab-mcp.exe` and the MCP entry's second generation `actingcommand-mcp-entry-g2.exe`
   (Workflow #434 LAB-5G6, since 0.12.57), the iOS device bridge `acib.exe` and its third-party
-  notices `acib-third-party-notices.md` (Workflow #479, since 0.12.110; the build writes the
+  notices `acib-third-party-notices.md` (Workflow #479, since 0.12.111; the build writes the
   notices' table of packages with `cargo tree`), plus the official Android platform-tools 37.0.1 files under `platform-tools/`:
   `adb.exe`, `AdbWinApi.dll`, `AdbWinUsbApi.dll`, `NOTICE.txt` and
   `source.properties`. The OCR engine is linked into `actingcommand-actingd.exe`;
@@ -66,7 +66,7 @@ exactly `actinglab.exe`, `actingledger.exe`, `actingcommand-vision-provider-chec
 the three MCP programs above that the manifest declares, and allows no directory other than
 `platform-tools`. A build since v0.12.18 declares `actingcommand-mcp-entry.exe` (ten payloads),
 and one since 0.12.57 also `actinglab-mcp.exe` and `actingcommand-mcp-entry-g2.exe` (twelve);
-one since 0.12.110 also `acib.exe` and `acib-third-party-notices.md` (fourteen; a manifest that
+one since 0.12.111 also `acib.exe` and `acib-third-party-notices.md` (fourteen; a manifest that
 declares either requires both); the layout name stays, so an artifact built before any of them
 still verifies with nine. A
 `platform-tools-v3` manifest built before

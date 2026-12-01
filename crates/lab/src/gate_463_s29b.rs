@@ -915,7 +915,8 @@ fn s29b_a_wanted_default_no_screen_shows_fails_the_self_check() {
 // The work order's test 5: record review's sheet of the press step says the kind (`scan.stop`),
 // whether an end is declared and what a run does when the wanted item is in no row: without the end
 // mark it fails with the kernel's `selection_scan_early_stop_unreached`; with it, it ends normally
-// with the select's `on_empty` key. The sheet lists every number: the window 1 to 72 and the
+// with the select's `on_empty` key. The sheet lists every number: the window 1 to 56 (#482 SC: the
+// list's 80 px less the row's 8, the rows' largest gap 12 + 2 and the tolerance 2) and the
 // tolerance 2 (so 1 <= 2 x 2 + 1), as the first kind takes them; and, the demonstration stopping at
 // the wanted row, the numbers derived from what its three forward screens show (the coordinator's
 // ruling after S2-9a's review): the trailing gap the list's 80 px (the kernel checks it only where
@@ -941,7 +942,7 @@ fn s29b_record_review_says_the_kind_the_end_and_what_a_run_does_without_the_item
     let numbers = &sheet["numbers"];
     for (name, value) in [
         ("advance_min_content_step_px", 1),
-        ("advance_max_content_step_px", 72),
+        ("advance_max_content_step_px", 56),
         ("position_tolerance_px", 2),
     ] {
         assert_eq!(number(numbers, name)["value"], value, "{sheet}");

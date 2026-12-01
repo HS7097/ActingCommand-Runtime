@@ -764,6 +764,7 @@ impl HostShared {
         // refused here, before its admission is recorded, its resources are prepared or any
         // backend of its stand-in registration is looked at: `application_backend_operation_failed`
         // caused by `device_system_backend_missing`, denied; nothing is recorded or changed.
+        // Workflow #479 IOS-APP: an iOS handset's passes; its registry runs it through `acib`.
         if let Some(refused) = super::lease::device_system_refusal(
             &resolved,
             super::lease::DeviceOperation::Application,

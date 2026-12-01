@@ -1557,6 +1557,7 @@ fn display_missing() -> DeviceError {
             cause: CaptureOpenCause::DisplayMissing,
             application_id: Some(hs3::PACKAGE.to_owned()),
             instance_index: Some(i64::from(INDEX)),
+            elapsed: None,
         },
     )
 }

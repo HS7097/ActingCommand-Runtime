@@ -2019,11 +2019,19 @@
     },
     "acib_problem": {
       "type": "vocab:acib_problem",
-      "description": "acib's own word for a refused or failed screenshot, kept beside the cause it maps to; never its error text (Workflow #479 F-3a)."
+      "description": "acib's own word for a refused or failed screenshot, kept beside the cause it maps to; never its error text (Workflow #479 F-3a). Workflow #479 IOS-APP: also beside application_ios_failed, acib's word of the device, the tunnel or the instruments server for a launch or a stop."
     },
     "acib_stage": {
       "type": "vocab:acib_stage",
       "description": "The step acib screenshot was waiting in when its own deadline passed, its stage beside deadline_passed (Workflow #479 F-3a)."
+    },
+    "ios_application_problem": {
+      "type": "vocab:ios_application_problem",
+      "description": "Why an iOS handset's application command through acib launch or acib stop --via archived failed, the one cause beside application_ios_failed (Workflow #479 IOS-APP)."
+    },
+    "acib_application_stage": {
+      "type": "vocab:acib_application_stage",
+      "description": "The step acib launch or acib stop was waiting in when its own deadline passed, its stage beside deadline_passed (Workflow #479 IOS-APP)."
     },
     "device_row_problem": {
       "type": "vocab:device_row_problem",
@@ -5419,6 +5427,12 @@
         },
         "members_edited": {
           "description": "package fix-select: a member the conversion rewrites is not as record stop writes it for a select with a variable: the variable's declaration but its default (made of the package's locale and the select's names), or the policy document's facts, gates and scoring; or the select's layout holds no names to read; so the package was edited by hand and is not converted (#463 SEL-F, since 0.12.83)."
+        },
+        "check_region_outside": {
+          "description": "The region of a check of the select (select.checks), relative to the card's top-left corner, does not lie inside every slot, or inside the row: a check reads its own card (#482 S1, since 0.12.110)."
+        },
+        "check_from_outside_frame": {
+          "description": "The rectangle of the step's own frame a template, colour or colour-digest check of the select is measured or cut at (its from) does not lie inside the frame (#482 S1, since 0.12.110)."
         }
       }
     },
@@ -7199,13 +7213,31 @@
       }
     },
     "capture_open_cause": {
-      "description": "Why opening an instance's capture backend failed, as far as the backend can tell (#411 A50).",
+      "description": "Why opening an instance's capture backend failed, as far as the backend can tell (#411 A50). #503 (since 0.12.110): a paired open that failed before the session wrote its own open report names the step that failed, with elapsed_ms, how long that step took.",
       "tokens": {
         "display_missing": {
           "description": "The display of the instance's application package does not exist: the application is not running (a Nemu display lookup by package answered no display). Since 0.12.40 (#402 HS-5a) no paired session reports it: one without its package's display takes the main display."
         },
         "connection_failed": {
-          "description": "The connection to the emulator instance failed (a Nemu connect answered no handle)."
+          "description": "The connection to the emulator instance failed (a Nemu connect answered no handle). #503 (since 0.12.110): in a paired open, with elapsed_ms, how long the worker's library load, connection and resolution probe took up to it."
+        },
+        "port_check_failed": {
+          "description": "#503 (since 0.12.110): a paired open's port check did not pass: the instance is bound off its index's base port, and the bounded read of the instance's information through MuMuManager (info -v <index>) failed or reported another port than the bound one."
+        },
+        "manager_version_failed": {
+          "description": "#503 (since 0.12.110): a paired open's MuMuManager version read failed (it could not run, exited with an error or answered no version the Nemu input accepts), before its bound."
+        },
+        "manager_version_timeout": {
+          "description": "#503 (since 0.12.110): a paired open's MuMuManager version read did not end within its bound (the instance's adb command timeout)."
+        },
+        "vendor_stdio_busy": {
+          "description": "#503 (since 0.12.110): while a paired open's worker loaded the vendor library, connected or probed the display's resolution, another vendor library call of the process held the stdio redirect past its bound (vendor_stdio_redirect_busy), such as another instance's capture or open."
+        },
+        "probe_failed": {
+          "description": "#503 (since 0.12.110): a paired open's worker answered a failure of its vendor library load, its display lookup or its resolution probe (a failed connection is connection_failed)."
+        },
+        "probe_timeout": {
+          "description": "#503 (since 0.12.110): a paired open's worker did not answer its vendor library load, connection, display lookup and resolution probe within its timeout (the capture timeout); the worker is not used again."
         },
         "other": {
           "description": "Any other failure, or a backend that cannot tell the causes apart; the backend's own text is the raw_text of the outcome's foreign link."
@@ -7585,7 +7617,7 @@
       }
     },
     "acib_problem": {
-      "description": "acib's own word for a refused or failed screenshot (apps/acib/README.md, The commands), kept beside the cause it maps to; a word of none of these is an answer the Runtime does not read (acib_answer_unreadable) (Workflow #479 F-3a).",
+      "description": "acib's own word for a refused or failed screenshot (apps/acib/README.md, The commands), kept beside the cause it maps to; a word of none of these is an answer the Runtime does not read (acib_answer_unreadable) (Workflow #479 F-3a). Workflow #479 IOS-APP: beside application_ios_failed, its words of the device, the tunnel and the instruments server for a launch or a stop (not channel_refused, screenshot_failed or the picture's, which only a screenshot answers); a launch's or a stop's own words are each a cause of ios_application_problem.",
       "tokens": {
         "command_line_invalid": {
           "description": "acib refused its command line."
@@ -7645,10 +7677,10 @@
           "description": "The remote service discovery handshake failed."
         },
         "service_not_listed": {
-          "description": "The remote service discovery handshake lists no screen capture service."
+          "description": "The remote service discovery handshake lists no screen capture service (of a launch or a stop, no instruments server)."
         },
         "service_handshake_failed": {
-          "description": "The screen capture service took the connection but its own first exchange failed."
+          "description": "The screen capture service took the connection but its own first exchange failed (of a launch or a stop, the instruments server's first message)."
         },
         "channel_refused": {
           "description": "The instruments server did not open its screenshot channel."
@@ -7681,6 +7713,127 @@
         },
         "picture_request": {
           "description": "The picture's request."
+        }
+      }
+    },
+    "ios_application_problem": {
+      "description": "Why an iOS handset's application command through acib failed, the one cause beside application_ios_failed: a word of acib's of the device, the tunnel or the instruments server mapped to the cause its step names (the word kept in acib_problem), a word of the application's own steps a cause of its own, or what the Runtime saw of the child, each word one cause (Workflow #479 IOS-APP, contracts/device-binding.md, An iOS handset, The application commands).",
+      "tokens": {
+        "ios_device_not_listed": {
+          "description": "No phone usbmuxd lists has the handset's key (acib: device_key_unknown, device_not_listed)."
+        },
+        "ios_device_service_unreachable": {
+          "description": "Apple's device service (usbmuxd) gave no usable answer (acib: usbmuxd_unreachable, usbmuxd_list_failed, pair_record_unreadable)."
+        },
+        "ios_not_paired": {
+          "description": "This host holds no pairing record of the phone (acib: not_paired)."
+        },
+        "ios_tunnel_failed": {
+          "description": "A lockdown session, a service it starts, the tunnel or its remote service discovery failed (acib: lockdown_unreachable, lockdown_read_failed, lockdown_value_unexpected, session_refused, service_refused, tunnel_failed, rsd_unreachable, rsd_handshake_failed)."
+        },
+        "ios_instruments_server_failed": {
+          "description": "The instruments server is not listed, could not be reached or its first message failed (acib: service_not_listed, service_unreachable, service_handshake_failed; acib answers service_unreachable also for a service a lockdown session starts, which the Runtime cannot tell apart)."
+        },
+        "ios_application_lookup_failed": {
+          "description": "The installation proxy's lookup of the bundle failed (acib: application_lookup_failed)."
+        },
+        "ios_application_not_installed": {
+          "description": "A launch of a bundle the installation proxy's lookup does not hold; nothing was sent (acib: not_installed). A stop of such a bundle succeeds: nothing runs."
+        },
+        "ios_bundle_path_unreadable": {
+          "description": "A stop found the bundle's record without a path, and nothing was sent (acib: bundle_path_unreadable)."
+        },
+        "ios_process_list_failed": {
+          "description": "A stop's look at the running processes failed, before or after the kill (acib: process_list_failed)."
+        },
+        "ios_process_paths_unreadable": {
+          "description": "A stop's look located no process, so whether the application runs is not told (acib: process_paths_unreadable)."
+        },
+        "ios_application_entry_ambiguous": {
+          "description": "A stop's first look did not tell which entry is the application itself, and nothing was sent (acib: application_entry_ambiguous)."
+        },
+        "ios_application_launch_failed": {
+          "description": "The instruments server's launch failed; it may still have started the application (acib: launch_failed)."
+        },
+        "ios_application_still_running": {
+          "description": "After a stop the application still runs: acib's still_running, or a stop whose answer says it runs; a restart sends no launch then."
+        },
+        "acib_deadline_passed": {
+          "description": "acib's own deadline passed (acib: deadline_passed, with the stage it was waiting in as acib_application_stage)."
+        },
+        "acib_call_refused": {
+          "description": "acib refused the call itself before it asked the phone (acib: command_line_invalid, key_salt_unusable, async_runtime_failed)."
+        },
+        "acib_no_answer_in_time": {
+          "description": "The Runtime's wait (18 s, above the 15 s deadline it gives acib) passed before acib ended with its answer; the Runtime ended it and its end is confirmed."
+        },
+        "acib_answer_incomplete": {
+          "description": "acib ended without its whole answer (ended by another party, or no line end)."
+        },
+        "acib_answer_unreadable": {
+          "description": "The output is not one of the command's answers: not one JSON line of its shape, bytes after the line, a word of none of its answers, a launch without its pid or a stop without whether the application runs, or an output that could not be read."
+        },
+        "acib_errors_unreadable": {
+          "description": "The Runtime could not read the child's standard error to its end; the answer is not taken and the child is ended."
+        },
+        "acib_answer_too_long": {
+          "description": "The answer is over the Runtime's cap of one line of 4 KiB; the child ended."
+        },
+        "acib_state_unreadable": {
+          "description": "The Runtime could not read whether acib had ended, so it ended it, and its end is confirmed: what it did is not known."
+        },
+        "acib_not_ended": {
+          "description": "The Runtime asked acib to end and could not confirm its end: it may still run, the command's resources are unconfirmed, and that instance alone is fenced until the Runtime restarts."
+        },
+        "acib_missing": {
+          "description": "No acib where the Runtime runs it from: no tools\\acib.exe under the install root, or the Runtime runs from no install root."
+        },
+        "acib_not_started": {
+          "description": "The file is there but the system could not start it."
+        },
+        "acib_readers_not_started": {
+          "description": "The child started but the system did not start the Runtime's readers of its output and errors: the child is ended and nothing of it is read."
+        }
+      }
+    },
+    "acib_application_stage": {
+      "description": "The step acib launch or acib stop was waiting in when its own deadline passed (apps/acib/README.md, Where a command waits) (Workflow #479 IOS-APP).",
+      "tokens": {
+        "usbmuxd": {
+          "description": "usbmuxd's device list and the pairing record it holds for the device."
+        },
+        "application_lookup": {
+          "description": "A lockdown session, the installation proxy started in it and its lookup of the one bundle."
+        },
+        "proxy_tunnel": {
+          "description": "The lockdown session that starts the tunnel's service, its exchange, the TCP stack over it and the connection to the remote service discovery port."
+        },
+        "discovery_handshake": {
+          "description": "The remote service discovery handshake."
+        },
+        "service_connection": {
+          "description": "The connection inside the tunnel to the instruments server's port."
+        },
+        "server_first_message": {
+          "description": "The instruments server's first message."
+        },
+        "process_list": {
+          "description": "The device information channel's request and the list of running processes (a stop's first look)."
+        },
+        "launch_request": {
+          "description": "The process control channel's request, the launch request and its answer."
+        },
+        "kill_requests": {
+          "description": "The process control channel's request and one kill request per process of the application."
+        },
+        "kill_replies": {
+          "description": "The server's answer to each kill request."
+        },
+        "look_connection": {
+          "description": "Another connection to the instruments server, for the looks after the kills, and its first message."
+        },
+        "looks_after_kills": {
+          "description": "The looks at the list after the kills and the waits between them."
         }
       }
     },
@@ -9623,7 +9776,7 @@
           "description": "The map moves regions (a translation, or a frame cropped from its display), which this Runtime does not map yet: translations and crops come with Workflow #392 DA-2b. The kernel's frame gate refuses the frame and the run ends with no input."
         },
         "input_scale_unsupported": {
-          "description": "The frame's map is not the plain identity (a pure scale) and the input side does not map the input to the device frame: the host sends nothing and the run ends. Until Workflow #392 DA-3 every input under a pure scale; from DA-3 every input under a pure scale whose double is not a whole number (a point on a box's edge could map outside the box's device box); from DA-3 until Workflow #392 DA-5ab also every input of a Lab declared operation on a frame of another size than its package, which DA-5ab sends under the frame's map as a run's input, so that a Lab operation's input too is refused only under such a scale. From DA-3 until Workflow #392 DA-3b also a vertical-brake drag under any scale, whose brake the contract holds at exactly 100 pixels while the map would change it; DA-3b sends that drag as a drag with a pause and a brake."
+          "description": "The frame's map is not the plain identity (a pure scale) and the input side does not map the input to the device frame: the host sends nothing and the run ends. Until Workflow #392 DA-3 every input under a pure scale; from DA-3 every input under a pure scale whose double is not a whole number (a point on a box's edge could map outside the box's device box); from DA-3 until Workflow #392 DA-5ab also every input of a Lab declared operation on a frame of another size than its package, which DA-5ab sends under the frame's map as a run's input, so that a Lab operation's input too is refused only under such a scale. From DA-3 until Workflow #392 DA-3b also a vertical-brake drag under any scale, whose brake the contract holds at exactly 100 pixels while the map would change it; DA-3b sends that drag as a drag with a pause and a brake. From Workflow #392 DA-NEAREST (0.12.111) no input is refused with it: the input side sends under every pure scale, and a point that rounds outside its device box goes to the box's nearest pixel, at most one device pixel along each axis (contracts/display-adapter.md section 10)."
         },
         "safe_area_unavailable": {
           "description": "The game's display declaration measures on the safe area and the frame's geometry has no insets: a handset that declares no device model (Workflow #392 DA-4b-D: no capture backend reads a cutout; an emulator's insets are 0): the value of contained_task_geometry_unavailable, and of display_map_unresolved where a frame reaches the kernel's gate without the host's check."
