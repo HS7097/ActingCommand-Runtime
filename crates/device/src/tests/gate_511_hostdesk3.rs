@@ -104,12 +104,6 @@ impl World {
             command_line: None,
         });
     }
-
-    /// HOSTDESK-4: the process `process_id` exits by itself.
-    pub(super) fn exit(&mut self, process_id: u32) {
-        self.processes
-            .retain(|process| process.entry.process_id != process_id);
-    }
 }
 
 pub(super) struct Fake(RefCell<World>);
@@ -171,11 +165,6 @@ impl Fake {
     pub(super) fn change(self, change: impl FnOnce(&mut World)) -> Self {
         change(&mut self.0.borrow_mut());
         self
-    }
-
-    /// HOSTDESK-4: the world changes after a placement, as `change` says.
-    pub(super) fn alter(&self, change: impl FnOnce(&mut World)) {
-        change(&mut self.0.borrow_mut());
     }
 
     pub(super) fn place(&self, target: &str, may_attempt: bool) -> Option<HostPlacementReport> {
