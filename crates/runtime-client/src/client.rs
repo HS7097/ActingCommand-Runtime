@@ -5421,6 +5421,19 @@ fn official_ocr_marker_expected(
     Ok(expected)
 }
 
+/// #479 TPL-ALLOW (ledger revision 12): whether an anchor's recorded comparison is one the
+/// template allowance rule makes: a passed anchor reaches the bar of the allowance it records (its
+/// threshold without one), and recorded allowance evidence names an allowance above 0 and the
+/// reach that rule gives its score.
+fn anchor_comparison_holds(anchor: &actingcommand_contract::OcrAnchorMatch) -> bool {
+    let allowance = actingcommand_contract::TemplateAllowance::of_evidence(anchor.allowance);
+    (!anchor.passed || allowance.admits(anchor.score, anchor.threshold))
+        && anchor.allowance.is_none_or(|used| {
+            used.allowance_milli > 0
+                && used.reached == allowance.reach(anchor.score, anchor.threshold)
+        })
+}
+
 fn validate_ocr_region_evidence(
     region: &actingcommand_contract::OcrRegionEvidence,
 ) -> RuntimeClientResult<()> {
@@ -5466,7 +5479,7 @@ fn validate_ocr_region_evidence(
                 || !(0.0..=1.0).contains(&anchor.score)
                 || !anchor.threshold.is_finite()
                 || !(0.0..=1.0).contains(&anchor.threshold)
-                || (anchor.passed && anchor.score < anchor.threshold)
+                || !anchor_comparison_holds(anchor)
             {
                 return Err(invalid());
             }

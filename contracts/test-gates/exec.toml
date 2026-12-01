@@ -5013,3 +5013,17 @@ tests = [
     "actingcommand-lab::lib::gate_500_seek_rec::seekrec_a_paged_choice_on_the_first_step_decides_first_along_its_way",
 ]
 incident = ["#500 SEEK-REC"]
+
+# #479 TPL-ALLOW (0.12.115; contracts/runtime-config.md, "Template allowance"; contracts/component-interfaces.md, the actingd-config row of revision 39 and the ledger row of revision 12): an instance's template score allowance. The one rule: without an allowance the bar is the threshold bit for bit and nothing is recorded; with 30 thousandths 0.946 passes a threshold of 0.97 by the allowance and 0.93 does not. The key instance.<id>.execution.template_allowance_milli: no row and none (0) for an instance that names none, so the manifest is unchanged; an entry or an instruction sets it for that instance alone; 0 and 80 taken, 81 and -1 out_of_range, a word wrong_type, from the file and through an instruction; clearing leaves none. A task prepared with 30 judges its guard (verify_template) and its pages under it: on a frame whose badge scores 0.024 below the threshold the guard lets the input through and the page that requires the badge matches while the page that forbids it does not, the guard's evidence and both page rows one evidence (declared threshold, score, allowance 30, reached allowance); without the allowance the guard refuses with zero inputs; 0.04 below, both refuse with reached neither. A task prepared with none judges and serializes byte for byte as one never given an allowance, with no allowance member; only the task prepared with 30 takes it. A template row of the task diagnostics records the declared threshold, the score and allowance {allowance_milli 30, reached allowance} for a required and a forbidden page target alike and round-trips; without one it carries no allowance member.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::template_allowance::tests::tpl_allow_no_allowance_is_the_threshold_bit_for_bit",
+    "actingcommand-contract::lib::template_allowance::tests::tpl_allow_thirty_admits_0_946_and_not_0_93_at_0_97",
+    "actingcommand-runtime-config::lib::gate_479_tpl_allow::tpl_allow_the_key_is_per_instance_none_by_default_settable_and_bounded_by_its_schema",
+    "actingcommand-execution-kernel::lib::contained_task::gate_479_tpl_allow::tpl_allow_the_guard_and_the_page_marks_judge_under_the_tasks_one_allowance",
+    "actingcommand-execution-kernel::lib::contained_task::gate_479_tpl_allow::tpl_allow_a_score_past_the_allowance_fails_with_the_allowance_recorded",
+    "actingcommand-execution-kernel::lib::contained_task::gate_479_tpl_allow::tpl_allow_none_is_byte_for_byte_and_only_the_prepared_task_takes_an_allowance",
+    "actingcommand-runtime-host::lib::host::task_diagnostic::tests::tpl_allow_a_template_row_tells_a_pass_by_the_allowance_and_round_trips",
+]
+incident = ["#479 TPL-ALLOW"]

@@ -68,7 +68,8 @@ pub use actingcommand_recognition::color_digest::{
 };
 use actingcommand_recognition_pack::{
     OcrProviderExecutionEvidence, OcrTextEvidence, PackRect, PackRegion, RecognitionEvaluator,
-    RecognitionPackErrorCode, RecognitionTarget, TargetEvaluation, TargetKind, VisionProvider,
+    RecognitionPackErrorCode, RecognitionTarget, TargetEvaluation, TargetKind, TemplateAllowance,
+    VisionProvider,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
@@ -409,6 +410,10 @@ mod gate_392_da2a;
 // #402 HS-5d (register §1.279): the arrival wait goes on across a display's change.
 #[cfg(test)]
 mod gate_hs5d;
+// #479 TPL-ALLOW: a task's guards and its pages judge under the one template allowance it was
+// prepared with.
+#[cfg(test)]
+mod gate_479_tpl_allow;
 pub use actingcommand_selection_policy::LoadedTable;
 use actingcommand_selection_policy::SelectionPolicy;
 pub use capture_cadence::CaptureCadence;
@@ -5267,6 +5272,22 @@ impl PreparedContainedTask {
 
     pub const fn task_count(&self) -> usize {
         self.task_count
+    }
+
+    /// #479 TPL-ALLOW (`contracts/runtime-config.md`, "Template allowance"): the same task judging
+    /// every template comparison of its runs and its page reads under `allowance`, the template
+    /// allowance of the instance it is prepared for: its pages' targets (required and forbidden
+    /// alike), its checks, its guards, its waits and its scans' layouts, through its one
+    /// evaluator. The runtime that prepares the task for an instance sets it once, before the
+    /// task runs; [`TemplateAllowance::NONE`] judges as before, bit for bit.
+    pub fn with_template_allowance(mut self, allowance: TemplateAllowance) -> Self {
+        self.evaluator = self.evaluator.with_template_allowance(allowance);
+        self
+    }
+
+    /// #479 TPL-ALLOW: the template allowance this task judges under.
+    pub fn template_allowance(&self) -> TemplateAllowance {
+        self.evaluator.template_allowance()
     }
 
     pub fn run<R: ContainedTaskRuntime>(
@@ -18785,6 +18806,7 @@ mod retry_wiring_tests {
                 threshold: 0.9,
                 scale_milli: None,
                 luma: None,
+                allowance: None,
             }),
             color: None,
             ocr: None,
@@ -18934,6 +18956,7 @@ mod retry_wiring_tests {
                 threshold: 0.9,
                 scale_milli: None,
                 luma: None,
+                allowance: None,
             }),
             color: None,
             ocr: None,

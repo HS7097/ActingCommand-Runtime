@@ -249,6 +249,10 @@ mod gate_407_b1;
 #[cfg(test)]
 mod gate_still1;
 
+// #479 TPL-ALLOW: the template allowance's key, per instance only, none by default.
+#[cfg(test)]
+mod gate_479_tpl_allow;
+
 // ACT-1, ACT-2 (Workflow #407, register §1.250): the `execution.action_gap` keys.
 #[cfg(test)]
 mod gate_act2;

@@ -24,6 +24,13 @@
 //!   (`instance.<instance id>.execution.loading.mode`; an instance that names none takes the
 //!   section's).
 //!
+//! - `template_allowance_milli` (#479 TPL-ALLOW, `contracts/runtime-config.md`, "Template
+//!   allowance"): per instance only (`instance.<instance id>.execution.template_allowance_milli`,
+//!   in the entry's `execution` member), the instance's template score allowance in thousandths,
+//!   integer 0 to 80; no default row: an instance that names none, or whose instruction is
+//!   cleared, has none (0). Settable: the host reads it when it prepares a package for the
+//!   instance, so an instruction takes effect at the instance's next run and next observation.
+//!
 //! Host-wide but for those per-instance keys. The host hands every key to the kernel with each
 //! step's pacing, so an instruction may change each while the Runtime runs: the ceiling takes
 //! effect at the next run, the back-off, the still limit and the loading mode at the next step.
@@ -56,6 +63,13 @@ pub const CAPTURE_STILL_LIMIT_MS: &str = "execution.capture.still_limit_ms";
 pub const LOADING_MODE: &str = "execution.loading.mode";
 /// The values of [`LOADING_MODE`].
 pub const LOADING_MODE_TOKENS: &[&str] = &["off", "shadow", "on"];
+/// #479 TPL-ALLOW: an instance's template score allowance, in thousandths, its entry's
+/// `execution.template_allowance_milli` (`instance.<instance id>.execution.template_allowance_milli`).
+/// Per instance only: no section key holds one for every instance.
+pub const TEMPLATE_ALLOWANCE_MILLI: &str = "execution.template_allowance_milli";
+/// #479 TPL-ALLOW: the bounds of the allowance, in thousandths. Schema, and the only place a
+/// bound of it is written: 0 (none) to 80, eight points of a normalized score.
+pub const TEMPLATE_ALLOWANCE_RANGE: KeyRange = KeyRange::Integer { min: 0, max: 80 };
 
 /// The bounds of `capture.max_interval_ms`. Schema: at least the 5 000 ms every package was held
 /// to before PERF-B1, so no configuration refuses a package that was admitted before; at most the
@@ -150,6 +164,12 @@ pub struct InstanceExecutionFile {
     // LOAD-3 (register §1.260): the instance's own loading mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     loading: Option<LoadingFile>,
+    // #479 TPL-ALLOW: the instance's template score allowance, in thousandths. Interface anchor
+    // `actingd-config` revision 39 (contracts/component-interfaces.md): a Runtime before it refuses
+    // an entry that names it, because the member denies unknown members; an entry that does not
+    // keeps its revision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    template_allowance_milli: Option<Value>,
 }
 
 /// STILL-1: the `execution.capture` member of an `instances[]` entry.
@@ -296,6 +316,48 @@ pub(crate) const INSTANCE_STILL_LIMIT_ROW: KeyRow = KeyRow {
     reader: "STILL-1",
     since: "0.12.37",
 };
+
+/// #479 TPL-ALLOW: the instance's template score allowance. No default: an instance whose entry
+/// names none and that no instruction sets reports no row and has none; settable (Workflow #429
+/// R-1: an instruction sets it over no base), read when the host prepares a package for the
+/// instance.
+pub(crate) const INSTANCE_TEMPLATE_ALLOWANCE_ROW: KeyRow = KeyRow {
+    name: KeyName::PerInstance(TEMPLATE_ALLOWANCE_MILLI),
+    file_path: FilePath::InstanceMember,
+    value_type: ValueType::Integer,
+    range: TEMPLATE_ALLOWANCE_RANGE,
+    default: DefaultSource::None,
+    settable: Settable::Yes,
+    reader: "#479 TPL-ALLOW",
+    since: "0.12.115",
+};
+
+/// #479 TPL-ALLOW: the template allowance in effect for the instance whose registry id is
+/// `instance_id`, in thousandths: its own `instance.<instance_id>.execution.template_allowance_milli`,
+/// within [`TEMPLATE_ALLOWANCE_RANGE`]; 0 when the configuration carries none. Another type or a
+/// value outside the range is `config_value_invalid` for the key.
+pub(crate) fn instance_template_allowance_milli(
+    value: &dyn Fn(&str) -> Option<FactScalar>,
+    instance_id: &str,
+) -> Result<u32, ConfigFailure> {
+    let key = instance_key(instance_id, TEMPLATE_ALLOWANCE_MILLI);
+    let invalid = |problem| {
+        ConfigFailure::invalid_value(key.clone(), problem).with_range(TEMPLATE_ALLOWANCE_RANGE)
+    };
+    let number = match value(&key) {
+        None => return Ok(0),
+        Some(FactScalar::Integer(number)) => number,
+        Some(_) => return Err(invalid(ConfigValueProblem::WrongType)),
+    };
+    let within = match TEMPLATE_ALLOWANCE_RANGE {
+        KeyRange::Integer { min, max } => (min..=max).contains(&number),
+        KeyRange::Any | KeyRange::Tokens(_) => true,
+    };
+    if !within {
+        return Err(invalid(ConfigValueProblem::OutOfRange));
+    }
+    u32::try_from(number).map_err(|_| invalid(ConfigValueProblem::OutOfRange))
+}
 
 /// The `execution.capture` keys in effect: the kernel's capture cadence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

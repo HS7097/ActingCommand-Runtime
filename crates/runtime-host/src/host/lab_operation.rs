@@ -97,7 +97,9 @@ impl HostShared {
                 self.execution()?.vision_provider(),
                 deadline,
             )
-            .map_err(observation_kernel_error)?;
+            .map_err(observation_kernel_error)?
+            // #479 TPL-ALLOW: the instance's template allowance, as its runs judge.
+            .with_template_allowance(self.template_allowance(instance_alias)?);
             if input
                 .after
                 .as_ref()
@@ -684,15 +686,20 @@ impl HostShared {
                     )
                 })?;
             let provider = self.execution()?.vision_provider();
+            // #479 TPL-ALLOW: the declared operation's run and its observations judge the
+            // instance's frames under its template allowance, as its runs do.
+            let allowance = self.template_allowance(instance_alias)?;
             let task =
                 PreparedContainedTask::load_path(instance_alias, path, provider.clone(), deadline)
-                    .map_err(lab_declared_admission_error)?;
+                    .map_err(lab_declared_admission_error)?
+                    .with_template_allowance(allowance);
             let declared = task
                 .declared_operation(operation_id)
                 .map_err(lab_declared_admission_error)?;
             let observer =
                 PreparedPageObservation::load_path(instance_alias, path, &[], provider, deadline)
-                    .map_err(observation_kernel_error)?;
+                    .map_err(observation_kernel_error)?
+                    .with_template_allowance(allowance);
             Ok((task, declared, observer))
         })();
         let (task, declared, observer) = admitted.map_err(|error| {

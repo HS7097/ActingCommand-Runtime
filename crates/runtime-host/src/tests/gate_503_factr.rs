@@ -1259,23 +1259,31 @@ fn factr_j_a_fact_that_lists_runtime_failed_is_dropped_by_the_warning_and_counte
     store.close();
 }
 
-// Test 11: the Runtime's declaration says `ledger` [3, 11], and the interfaces document's `ledger`
-// row of revision 11 states that range.
+// Test 11: the interfaces document's `ledger` row of revision 11 states [3, 11]. #479 TPL-ALLOW
+// (0.12.115, the ledger row of revision 12) raises `max` to 12: the Runtime's declaration says
+// [3, 12], and the row of revision 12 states that range (renamed from
+// `factr_k_the_declaration_and_the_ledger_row_say_3_to_11`, its retirement in
+// ci/retired-gates.toml).
 #[test]
-fn factr_k_the_declaration_and_the_ledger_row_say_3_to_11() {
+fn factr_k_the_declaration_says_3_to_12_and_the_ledger_rows_11_and_12_say_so() {
     let declaration: serde_json::Value = serde_json::from_str(include_str!(
         "../../../../distribution/windows/component-interfaces.json"
     ))
     .expect("the declaration is JSON");
-    assert_eq!(declaration["speaks"]["ledger"], serde_json::json!([3, 11]));
-    let row = include_str!("../../../../contracts/component-interfaces.md")
-        .lines()
-        .skip_while(|line| !line.starts_with("| `ledger` |"))
-        .skip(1)
-        .take_while(|line| line.starts_with("| | | | "))
-        .find(|line| line.starts_with("| | | | 11 |"))
-        .expect("the ledger row of revision 11");
-    assert!(row.contains("declares [3, 11]"), "{row}");
+    assert_eq!(declaration["speaks"]["ledger"], serde_json::json!([3, 12]));
+    let row = |revision: u32| {
+        include_str!("../../../../contracts/component-interfaces.md")
+            .lines()
+            .skip_while(|line| !line.starts_with("| `ledger` |"))
+            .skip(1)
+            .take_while(|line| line.starts_with("| | | | "))
+            .find(|line| line.starts_with(&format!("| | | | {revision} |")))
+            .unwrap_or_else(|| panic!("the ledger row of revision {revision}"))
+    };
+    let eleven = row(11);
+    assert!(eleven.contains("declares [3, 11]"), "{eleven}");
+    let twelve = row(12);
+    assert!(twelve.contains("declares [3, 12]"), "{twelve}");
 }
 
 // Test 12 (fix round 1, review F3): a plan that holds at the publication's time and not at its

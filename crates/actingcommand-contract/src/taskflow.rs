@@ -2921,6 +2921,11 @@ pub struct OcrAnchorMatch {
     pub score: f32,
     pub threshold: f32,
     pub passed: bool,
+    /// Ledger revision 12 (#479 TPL-ALLOW): the anchor's comparison under the template allowance
+    /// of the instance whose frame it was, when that allowance is above 0; absent otherwise.
+    /// `passed` is the comparison with the bar the allowance lowered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allowance: Option<crate::TemplateAllowanceEvidence>,
 }
 
 // Recognition and transport admission require finite scores.

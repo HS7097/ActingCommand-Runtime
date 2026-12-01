@@ -1895,3 +1895,11 @@ test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_de
 ruling = "Workflow #511 HOSTDESK-1 (Runtime 0.12.114; contracts/component-interfaces.md, the runtime-client row of revision 18: the status member emulator_host takes runtime-client 18, declared [12, 18])"
 reason = "Renamed: the name gave the range [12, 17] and the row of revision 17, while the test asserts the declaration [12, 18] and the rows of revision 12 (its floor 12) and 18 (the range), so the name said a range the build no longer declares."
 covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_12_to_18_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [12, 18], the row of revision 12 says min is 12 and the row of revision 18 declares [12, 18]."
+
+# host.toml, the row of #503 FACT-R (the build's ledger range and the row that states it; #479 TPL-ALLOW).
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_k_the_declaration_and_the_ledger_row_say_3_to_11"
+ruling = "#479 TPL-ALLOW (Runtime 0.12.115; contracts/component-interfaces.md, the ledger row of revision 12: the template evidence's member allowance takes ledger 12, declared [3, 12])"
+reason = "Renamed: the name gave the declaration [3, 11] of #503 FACT-R, while the test asserts the declaration [3, 12] since #479 TPL-ALLOW (ledger max 12), so the name said a range the build no longer declares."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_k_the_declaration_says_3_to_12_and_the_ledger_rows_11_and_12_say_so, in the host.toml row of #503 FACT-R: the declaration speaks ledger [3, 12], the row of revision 11 declares [3, 11] and the row of revision 12 declares [3, 12]."

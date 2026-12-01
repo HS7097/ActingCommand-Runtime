@@ -16,8 +16,8 @@ use actingcommand_lab::{
 use serde_json::{Value, json};
 use std::time::Duration;
 
-/// The flags `layout probe` reads: the saved frame, the page and the tolerance, and the package by
-/// its path; it takes no positional word.
+/// The flags `layout probe` reads: the saved frame, the page and the tolerance, (#479 TPL-ALLOW)
+/// the template allowance, and the package by its path; it takes no positional word.
 pub(super) const LAYOUT_PROBE_READS: FlagReads = FlagReads {
     row: "layout probe",
     parts: &[
@@ -26,6 +26,7 @@ pub(super) const LAYOUT_PROBE_READS: FlagReads = FlagReads {
             switches: &[],
             refused: &[],
         },
+        &super::readonly_cli::TEMPLATE_ALLOWANCE_READS,
         &super::contained_resources::PACKAGE_LOCATOR_READS,
     ],
     positionals: &[],
@@ -42,8 +43,9 @@ pub(super) fn run_layout(subcommand: &str, args: &[String]) -> CliOutcome<Value>
 }
 
 /// `layout probe --scene <png> (--package <path> | --zip <file>) [--page <id>] [--tolerance-px
-/// <n>]`: every option given once, the scene required, the tolerance a whole number of pixels
-/// (`LAYOUT_PROBE_DEFAULT_TOLERANCE_PX` without it).
+/// <n>] [--template-allowance-milli <n>]`: every option given once, the scene required, the
+/// tolerance a whole number of pixels (`LAYOUT_PROBE_DEFAULT_TOLERANCE_PX` without it), the
+/// allowance a whole number of thousandths (none without it).
 fn run_probe(args: &[String]) -> CliOutcome<Value> {
     let flags = FlagArgs::parse_reading(args, &LAYOUT_PROBE_READS)?;
     refuse_repeated_options(&flags, "layout probe", &[])?;
@@ -67,6 +69,8 @@ fn run_probe(args: &[String]) -> CliOutcome<Value> {
             }))
         })?,
     };
+    // #479 TPL-ALLOW: the allowance every mark's comparison takes.
+    let template_allowance = super::readonly_cli::template_allowance_option(&flags)?;
     let resources = super::contained_resources::load(&flags, "layout-probe")?;
     let mut lab = super::env_detection::build_readonly_lab()?;
     let response = lab.layout_probe(LayoutProbeRequest {
@@ -78,6 +82,7 @@ fn run_probe(args: &[String]) -> CliOutcome<Value> {
             capture_config: None,
             require_fresh: false,
             fresh_delay: Duration::ZERO,
+            template_allowance,
         },
         page,
         tolerance_px,

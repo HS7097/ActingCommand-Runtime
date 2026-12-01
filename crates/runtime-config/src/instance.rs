@@ -55,7 +55,9 @@
 //! declared valuation (`EffectiveConfig::apply`, the check context's valued pools). Workflow #438
 //! HELD-1 (register §1.322 HELD-R8) adds `scheduling.task_held.enabled` and `.after_ms`, in the
 //! entry's `scheduling` member, each defaulting to the `scheduling` section's key of the same
-//! name, settable.
+//! name, settable. #479 TPL-ALLOW adds `execution.template_allowance_milli`, in the entry's
+//! `execution` member: the instance's template score allowance, no default (absent is none),
+//! settable, checked with the instance.
 
 use crate::codes::ConfigValueProblem;
 use crate::display_safe_area;
@@ -339,6 +341,11 @@ pub(crate) static ROWS: &[KeyRow] = &[
         reader: "#453 S2",
         since: "0.12.60",
     },
+    // #479 TPL-ALLOW (`actingd-config` revision 39): the instance's template score allowance, in
+    // thousandths; reported only for an entry that names it or an instruction that sets it (no
+    // default row: absent is none), settable, so a configuration without it renders the rows it
+    // rendered before.
+    execution::INSTANCE_TEMPLATE_ALLOWANCE_ROW,
 ];
 
 /// Workflow #438 HELD-1: one instance's held-record member, named as the section-level key whose
@@ -634,6 +641,9 @@ pub(crate) fn check_instance(
     if value(&still_limit_key).is_some() {
         execution::still_limit_ms(&read, &still_limit_key)?;
     }
+    // #479 TPL-ALLOW: the instance's template allowance, when it names one, is an integer within
+    // its range.
+    execution::instance_template_allowance_milli(&read, instance)?;
     // IDLE-1: the instance's idle keys in effect, checked whole; an instance whose action in
     // effect is `stop_emulator` is one whose emulator the Runtime starts (`start_emulator`), since
     // its wake starts the emulator through that configured start. IDLE-2: `auto` needs no
