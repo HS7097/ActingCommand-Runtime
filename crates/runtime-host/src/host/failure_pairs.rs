@@ -35,24 +35,41 @@ impl HostShared {
     /// #503 PACE: what the execution record `data`, recorded now by the live settlement of a
     /// scheduled run, tells its pair (`context` the run when the settlement had it, `rule` what
     /// the policy knows of its dispatch and task). A failure that sets a wait writes its record;
-    /// one that sets the pair aside tells a person instead.
+    /// one that sets the pair aside tells a person instead. #503 LADDER-HOLD: `laddered`, the end
+    /// of the cool-down window the run's failure started a ladder in or was suppressed by, as its
+    /// lease end noted it: a failure the pair counts keeps the pair off the instance until then,
+    /// or until the instance's window in force now ends when that is later (a ladder that got the
+    /// key since opened it), and its record names that end.
     pub(super) fn settle_failure_pacing(
         &self,
         data: &PolicyExecutionEventData,
         context: Option<&PolicyRunContext>,
         rule: PacingRule,
+        laddered: Option<u64>,
     ) -> RuntimeHostResult<()> {
         let Some(instance_id) = self.settled_instance(data, context)? else {
             return Ok(());
         };
         let config = self.unavailable_probe_config()?;
-        let record = lock(&self.failure_pairs, HostLocation::InstanceTaskFailurePacing)?.settle(
-            instance_id,
-            &data.task_id,
-            PacedSettlement::of(data),
-            rule,
-            config,
-        );
+        let settlement = PacedSettlement::of(data);
+        let held = match laddered {
+            Some(until_unix_ms)
+                if !rule.store_task && matches!(settlement, PacedSettlement::Failed { .. }) =>
+            {
+                Some(until_unix_ms.max(self.cooldown_window_until(instance_id)?))
+            }
+            Some(_) | None => None,
+        };
+        let record = {
+            let mut pairs = lock(&self.failure_pairs, HostLocation::InstanceTaskFailurePacing)?;
+            let record = pairs.settle(instance_id, &data.task_id, settlement, rule, config);
+            match held {
+                Some(until_unix_ms) => {
+                    pairs.hold_for_ladder(instance_id, &data.task_id, until_unix_ms, record)
+                }
+                None => record,
+            }
+        };
         let outcome = match record {
             Some(PacedRecord::Waits(pair)) => {
                 pair_outcome(HostCode::InstanceTaskFailureWaiting, data, &pair)
@@ -198,9 +215,25 @@ impl HostShared {
                 against: u32::from(set_aside),
                 threshold: if set_aside { 1 } else { u16::MAX },
                 set_aside,
+                ladder_until_unix_ms: 0,
             },
         );
         Ok(())
+    }
+
+    /// #503 LADDER-HOLD, test only: the end of the cool-down window the latest failure of the pair
+    /// of `task_id` on `instance_id` met the ladder in (`0`: none), if it has a pair.
+    #[cfg(test)]
+    pub(super) fn failure_pair_ladder_hold_for_test(
+        &self,
+        instance_id: InstanceId,
+        task_id: &str,
+    ) -> RuntimeHostResult<Option<u64>> {
+        Ok(
+            lock(&self.failure_pairs, HostLocation::InstanceTaskFailurePacing)?
+                .pair(instance_id, task_id)
+                .map(|pair| pair.ladder_until_unix_ms),
+        )
     }
 }
 

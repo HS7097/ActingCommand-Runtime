@@ -5659,6 +5659,39 @@ impl RuntimeHost {
         shared.entry_block_for_test(instance_id)
     }
 
+    /// #503 LADDER-HOLD: when the recovery the cool-down suppressed that `instance_alias` keeps is
+    /// due at the earliest, if it keeps one.
+    #[cfg(test)]
+    pub(crate) fn cooled_recovery_for_test(
+        &self,
+        instance_alias: &str,
+    ) -> RuntimeHostResult<Option<u64>> {
+        let shared =
+            self.shared_ref(crate::codes::test_spellings::TestLocation::EntryBlockForTest)?;
+        let instance_id = shared
+            .resolve_instance(instance_alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        shared.cooled_recovery_for_test(instance_id)
+    }
+
+    /// #503 LADDER-HOLD: the end of the cool-down window the latest failure of `task_id`'s pair on
+    /// `instance_alias` met the ladder in (`0`: none), if the pair is kept.
+    #[cfg(test)]
+    pub(crate) fn failure_pair_ladder_hold_for_test(
+        &self,
+        instance_alias: &str,
+        task_id: &str,
+    ) -> RuntimeHostResult<Option<u64>> {
+        let shared =
+            self.shared_ref(crate::codes::test_spellings::TestLocation::FailurePairForTest)?;
+        let instance_id = shared
+            .resolve_instance(instance_alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        shared.failure_pair_ladder_hold_for_test(instance_id, task_id)
+    }
+
     /// Workflow #490 ENTRY-A: one tick of the entry-blocked instances' held recoveries at the host
     /// clock, as the lease sweep runs it.
     #[cfg(test)]

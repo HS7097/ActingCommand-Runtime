@@ -1220,9 +1220,11 @@ Cool-down: `cooldown_secs` (default 600), overridden per instance by
 `stuck_recovery_cooldown_secs`; at most one ladder per window. The window opens when a ladder
 gets the key under `rules.cooldown_opens_on = admitted` (the default), or whenever an item
 matches under `triggered`. A trigger inside the window whose item respects the cool-down
-records `recovery_ladder_suppressed { reason: "cooldown", until_unix_ms, rule }` and does
-nothing else; a trigger while a ladder holds or waits for the instance (read from the
-scheduler) records `reason: "already_running"` (`until_unix_ms` is the window end) under
+records `recovery_ladder_suppressed { reason: "cooldown", until_unix_ms, rule }` and starts no
+ladder then; since #503 LADDER-HOLD (0.12.112) a scheduled run's task-stage trigger so suppressed
+is not dropped but held for the window's end (below), as AVAIL-1 and ENTRY-A hold theirs, and a
+preparation's or a direct run's still does nothing else; a trigger while a ladder holds or
+waits for the instance (read from the scheduler) records `reason: "already_running"` (`until_unix_ms` is the window end) under
 `rules.already_running = suppress` (the default), and under `queue` waits behind that ladder in
 the same queue and is judged against the cool-down again when it gets the key. Scheduling
 pause, shutdown or capacity denial suppresses admission (`admission_denied`).
@@ -1250,6 +1252,25 @@ second `cooldown` suppression. Which windows open, and when, is unchanged: a sup
 opens the window that suppressed it (the admission reads the window's end before a `triggered`
 item writes a new one), so a `cooldown` suppression names a window an earlier admitted ladder
 (`admitted`) or an earlier matched trigger (`triggered`) opened.
+
+#503 LADDER-HOLD (0.12.112; the third shape of the hole AVAIL-1 and ENTRY-A closed, see
+[scheduling/README.md](scheduling/README.md)): a scheduled run's task-stage trigger the cool-down
+suppresses on an instance that is available and not blocked at its entry (the run's main package
+started and failed, so ENTRY-A blocks nothing) is no longer let go at the run's settlement. The
+instance keeps it, one per instance (a later suppression replaces it, the replaced one's drop
+recorded as AVAIL-1 records its drops), and the lease sweep, after the entry blocks', admits it as
+AVAIL-1 admits its held recovery (the cool-down not read, every other admission rule as for every
+ladder) once the instance's window in force, read again at each tick, has ended and no ladder
+holds or waits for the instance; one window, one ladder still, and no count bounds it. While it is
+kept, a run on the instance that succeeds (a scheduled run, a client's or the Lab's, a startup
+package, a rung's run), anything that ends an entry block, a pause of the instance or the global
+one, a resume, a fence, an idle stop, a blackout that covers the instance and an entry block set
+on it drop it, with the same `recovery_ladder_suppressed` `cooldown` once more. It lives in memory
+only, as the window does: a Runtime restart drops it with the window, unrecorded. A trigger so
+ends in `recovery_ladder_started`, a suppression of another reason, or a second `cooldown`
+suppression; no code is added. The pair (instance, task) whose failure started a ladder or had it
+so suppressed waits for that window's end before it is dispatched again on the instance
+([policy-suspension.md](policy-suspension.md), "A pair whose runs keep failing").
 
 The rules that stay in code (M387 §2.2b, Alice 10-10): only a physical instance starts a ladder;
 the ladder's own preparation never does; shutdown and an install drain refuse a trigger and end

@@ -2348,13 +2348,15 @@ impl HostShared {
             // gate the evaluation reads the blocks under. The execution is committed, so a failure
             // here is fatal, as the settlement facts' is.
             if recorded_now {
-                self.settle_entry(&data, entry, context, entry_rule)
+                let laddered = self
+                    .settle_entry(&data, entry, context, entry_rule)
                     .map_err(RuntimeHostError::into_fatal)?;
                 // #503 PACE (register §1.545): the run counts in or starts again its pair's pacing,
                 // under the same gate the evaluation reads the pairs under; an interrupted
-                // settlement leaves the pair as it is. Fatal for the same reason.
+                // settlement leaves the pair as it is. Fatal for the same reason. #503 LADDER-HOLD:
+                // with the end of the cool-down window its failure met the ladder in.
                 if settled_by == SettledBy::Run {
-                    self.settle_failure_pacing(&data, context, pacing_rule)
+                    self.settle_failure_pacing(&data, context, pacing_rule, laddered)
                         .map_err(RuntimeHostError::into_fatal)?;
                 }
             }

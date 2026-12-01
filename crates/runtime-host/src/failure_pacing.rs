@@ -40,6 +40,13 @@
 //! - **Its end.** A success of the pair, a settlement that pauses it, the window's end, a
 //!   catalogue's activation, the scheduler workbench's changed package, a store update task's
 //!   success on the instance (every pair of it) and a restart (memory only).
+//! - **A failure that met the recovery ladder** (#503 LADDER-HOLD). A counted failure whose lease
+//!   end started a ladder, or had it suppressed by the instance's cool-down window, keeps the pair
+//!   off its instance until that window ends (`FailurePair::ladder_until_unix_ms`), the first
+//!   failure in a row too, so the package that just left the screen broken does not run again
+//!   while the window allows no ladder. It waits as above (`instance_task_failure_waiting`, its
+//!   end the later of the window's and the pacing's, the record written at that settlement), and
+//!   the activity window's end does not cut it. The pair's other ends end it too.
 //!
 //! The host keeps the pairs (`host/failure_pairs.rs`) and hands the evaluation each pair by alias
 //! as the cycle's inputs are read; this is the memory and what the evaluation answers. The Runtime
@@ -138,12 +145,16 @@ pub(crate) struct FailurePair {
     /// which sets the pair aside until `window_end`.
     pub(crate) threshold: u16,
     pub(crate) set_aside: bool,
+    /// #503 LADDER-HOLD: the end of the cool-down window its latest failure started a ladder in
+    /// or was suppressed by, before which it is not dispatched on its instance (`0`: none).
+    pub(crate) ladder_until_unix_ms: u64,
 }
 
 impl FailurePair {
-    /// The end of its wait as the evaluation reads it: never past its window's end.
+    /// The end of its wait as the evaluation reads it: the pacing's, never past its window's end,
+    /// or (#503 LADDER-HOLD) the cool-down window's when that is later.
     pub(crate) fn wait_end(&self) -> u64 {
-        wait_end(self.until_unix_ms, self.window_end)
+        wait_end(self.until_unix_ms, self.window_end).max(self.ladder_until_unix_ms)
     }
 }
 
@@ -260,6 +271,11 @@ impl FailurePairs {
                 } else {
                     0
                 };
+                // #503 LADDER-HOLD: a hold an earlier failure's ladder set still stands.
+                let ladder_until_unix_ms = self
+                    .pairs
+                    .get(&key)
+                    .map_or(0, |pair| pair.ladder_until_unix_ms);
                 let pair = FailurePair {
                     window_end: rule.window_end,
                     decision_id,
@@ -271,6 +287,7 @@ impl FailurePairs {
                     against,
                     threshold: rule.threshold,
                     set_aside,
+                    ladder_until_unix_ms,
                 };
                 let record = if after_end {
                     None
@@ -283,6 +300,31 @@ impl FailurePairs {
                 self.pairs.insert(key, pair);
                 record
             }
+        }
+    }
+
+    /// #503 LADDER-HOLD: the failure of the pair of `task_id` on `instance_id` that [`Self::settle`]
+    /// counted just now started a ladder at its lease end, or had it suppressed by the instance's
+    /// cool-down window, which ends at `until_unix_ms`: the pair is not dispatched on the instance
+    /// before then. `record` is what that settlement returned; the record it writes instead names
+    /// the wait's end with the hold: a set-aside report stays as it is, and a failure that set no
+    /// wait of its own (the first in a row, one settled after its activity window's end) now sets
+    /// one and is said as a wait. Nothing changes for a pair the settlement did not keep.
+    pub(crate) fn hold_for_ladder(
+        &mut self,
+        instance_id: InstanceId,
+        task_id: &str,
+        until_unix_ms: u64,
+        record: Option<PacedRecord>,
+    ) -> Option<PacedRecord> {
+        let Some(pair) = self.pairs.get_mut(&(instance_id, task_id.to_owned())) else {
+            return record;
+        };
+        pair.ladder_until_unix_ms = pair.ladder_until_unix_ms.max(until_unix_ms);
+        match record {
+            Some(PacedRecord::SetAside(_)) => record,
+            Some(PacedRecord::Waits(_)) | None => (pair.wait_end() > pair.observed_at_unix_ms)
+                .then(|| PacedRecord::Waits(pair.clone())),
         }
     }
 
@@ -326,6 +368,9 @@ pub(crate) struct FailurePacingGate {
     /// Set aside until the window's end, with the failures against it and the rule's
     /// `escalation_threshold`.
     pub(crate) set_aside: Option<(u32, u16)>,
+    /// #503 LADDER-HOLD: the pair is not dispatched on the instance before the end of the cool-down
+    /// window its latest failure met the ladder in (`0`: none), whatever its activity window.
+    pub(crate) ladder_until_unix_ms: u64,
 }
 
 impl FailurePacingGate {
@@ -339,6 +384,7 @@ impl FailurePacingGate {
             until_unix_ms: pair.until_unix_ms,
             window_end_unix_ms: pair.window_end,
             set_aside: pair.set_aside.then_some((pair.against, pair.threshold)),
+            ladder_until_unix_ms: pair.ladder_until_unix_ms,
         }
     }
 }
@@ -359,7 +405,9 @@ impl FailurePacingGates {
     /// instance `instance_id` (its alias) at `now_unix_ms`, when its pair is set aside until its
     /// activity window's end (`instance_task_failure_set_aside`) or waits after its latest failure
     /// (`instance_task_failure_waiting`); each wakes at its end, and neither holds once the window
-    /// has ended. `None` for any other candidate. A fact refresh's names the code as its gate.
+    /// has ended. #503 LADDER-HOLD: the wait lasts at least to the end of the cool-down window its
+    /// latest failure met the ladder in, which the activity window's end does not cut. `None` for
+    /// any other candidate. A fact refresh's names the code as its gate.
     pub(crate) fn deferral(
         &self,
         instance_id: &str,
@@ -371,7 +419,8 @@ impl FailurePacingGates {
             .pairs
             .get(&(instance_id.to_owned(), task_id.to_owned()))?;
         let window_end = pair.window_end_unix_ms;
-        if window_end > 0 && now_unix_ms >= window_end {
+        let window_open = window_end == 0 || now_unix_ms < window_end;
+        if !window_open && now_unix_ms >= pair.ladder_until_unix_ms {
             return None;
         }
         let pair_outcome = |code: HostCode| {
@@ -386,7 +435,7 @@ impl FailurePacingGates {
             }
         };
         let (code, outcome, wake) = match pair.set_aside {
-            Some((count, threshold)) if window_end > 0 => {
+            Some((count, threshold)) if window_end > 0 && window_open => {
                 let code = HostCode::InstanceTaskFailureSetAside;
                 let outcome = pair_outcome(code)
                     .count(count)
@@ -395,7 +444,12 @@ impl FailurePacingGates {
                 (code, outcome, window_end)
             }
             _ => {
-                let until = wait_end(pair.until_unix_ms, window_end);
+                let paced = if window_open {
+                    wait_end(pair.until_unix_ms, window_end)
+                } else {
+                    0
+                };
+                let until = paced.max(pair.ladder_until_unix_ms);
                 if now_unix_ms >= until {
                     return None;
                 }

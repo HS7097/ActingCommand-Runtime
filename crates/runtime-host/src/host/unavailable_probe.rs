@@ -309,8 +309,9 @@ impl HostShared {
     /// with it and taken up when the cool-down ends. Fix round 2 (item 4): one is held per
     /// instance; a later one replaces the earlier, whose drop is recorded. Workflow #490 ENTRY-A:
     /// otherwise it is held with the instance's entry block, or kept for the settlement of the
-    /// scheduled run its trigger names (`hold_entry_recovery`); for any other instance nothing
-    /// changes.
+    /// scheduled run its trigger names; #503 LADDER-HOLD: a scheduled run's that blocks nothing
+    /// is kept with the instance until the cool-down's end (`hold_cooled_entry_recovery`); any
+    /// other is dropped, as before.
     pub(super) fn hold_cooled_down_recovery(
         &self,
         instance_id: InstanceId,
@@ -335,7 +336,7 @@ impl HostShared {
         };
         self.drop_held_recovery(replaced)?;
         match not_held {
-            Some(ladder) => self.hold_entry_recovery(instance_id, ladder, until_unix_ms),
+            Some(ladder) => self.hold_cooled_entry_recovery(instance_id, ladder, until_unix_ms),
             None => Ok(()),
         }
     }
