@@ -5380,3 +5380,13 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_479_ios_app::ios_app_h5_an_android_handsets_application_command_takes_the_adb_path_as_before",
 ]
 incident = ["#479 IOS-APP"]
+
+# Workflow #482 K1-L and 6b (0.12.112; package 39; contracts/resource-readings.md, "How many were passed over" and "A list that must be read whole"; no ledger change): on S168-4's host fixture (one column of cards on one screen, the tap leave after the reading), a scripted OCR provider reading cards 0 to 2 as the wanted member-00 to member-02, cards 3 to 5 as zulu, yankee and xray, card 6 as nothing, and a page-graph package whose read_members passes over: a run over member-00, zulu, member-01, yankee publishes the list of the two wanted keys and beside it the integer 2 under passed_over_fact_key, of the list's scope, observation, expiry, lifetime, detector and package, confidence 1000, its snapshot the list's with /passed_over, the note contained_task_resource_reading_passed_over with count 2 and passed_over_positions viewport 0 positions 1 and 3, no card's text; a second run over member-00, member-01 publishes the list and the count 0, its note without positions (1); after a run published both, a run whose list shows card 6 succeeds, warns list_position_unread and publishes neither, both earlier records staying (2); a reading that declares on_unresolved fail completes over a list it writes, and on hosts of their own, its list over the host's lowered bound for its key fails the run contained_task_list_reading_unresolved with read_members, the key, list_bytes_exceeded, count 3 and stage read_list, and a list showing card 6 the same with list_position_unread and count 1, each publishing nothing (3). Mechanical: gate_428_s168_4's start takes its OCR provider through start_reading_with.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_482_k1l::k1l_a_list_read_whole_publishes_how_many_it_passed_over_beside_it",
+    "actingcommand-runtime-host::lib::tests::gate_482_k1l::k1l_a_list_that_gives_no_reading_publishes_neither_the_list_nor_its_count",
+    "actingcommand-runtime-host::lib::tests::gate_482_k1l::k1l_6b_a_list_too_large_to_write_fails_the_run_that_must_read_it_whole",
+]
+incident = ["#482 K1-L"]

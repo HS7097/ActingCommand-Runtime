@@ -127,6 +127,10 @@ mod gate_482_sc;
 // Workflow #482 K1-S1: a select step passes over names outside its dictionary.
 #[cfg(test)]
 mod gate_482_k1s;
+// Workflow #482 K1-L and 6b: a list reading names where it passed over and the key its count is
+// written under, and may fail its run when its list gives no reading.
+#[cfg(test)]
+mod gate_482_k1l;
 // Workflow #450 FL-1a and FL-1b: a list grouped from fields read one position per frame.
 mod field_list;
 // Workflow #450 FL-1a and FL-1b: the field list's named tests, the kernel's halves.
@@ -411,8 +415,9 @@ pub use capture_cadence::CaptureCadence;
 pub use declared_operation::{DeclaredOperation, DeclaredOperationOutcome};
 pub use linear::linear_main_interface;
 pub use list_reading::{
-    ListDryRunPosition, ListDryRunSummary, ListDryRunUnknown, ListPositionAnswer, ListPositionRead,
-    ListReadingDeclaration, ListReadingDryRun, ListReadingMiss, ListReadingRows, ListUnreadCause,
+    ListDryRunPosition, ListDryRunSummary, ListDryRunUnknown, ListPassedOverPosition,
+    ListPositionAnswer, ListPositionRead, ListReadingDeclaration, ListReadingDryRun,
+    ListReadingMiss, ListReadingRows, ListUnreadCause,
 };
 pub use loading::{LoadingEvent, LoadingMode, LoadingRecord};
 pub use readings::{
@@ -3315,6 +3320,15 @@ pub trait ContainedTaskRuntime {
     /// ([`Self::record_loop_round`]); the default records nothing.
     fn record_select_passed_over(&mut self, _outcome: Outcome) -> Result<(), Self::Error> {
         Ok(())
+    }
+
+    /// Workflow #482 6b (`contracts/resource-readings.md`, "List readings", "A list that must be
+    /// read whole"): asked once a `read_list` step's `ListReading` record carried its list whole,
+    /// the miss this runtime found of that list itself and for which it keeps nothing for the
+    /// run's end (`list_bytes_exceeded`: only the runtime that writes the list's record measures
+    /// it), `None` when it keeps the list. The default keeps every list.
+    fn list_reading_unkept(&mut self) -> Option<ListReadingMiss> {
+        None
     }
 }
 

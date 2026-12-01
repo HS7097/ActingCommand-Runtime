@@ -2206,6 +2206,13 @@ pub fn list_reading_fact_key_valid(value: &str) -> bool {
     crate::fact::is_list_reading_key(value) && crate::fact::validate_fact_key(value).is_ok()
 }
 
+/// Workflow #482 K1-L (`contracts/resource-readings.md`, "List readings", "How many were passed
+/// over"): a list reading's `passed_over_fact_key`, the integer key the Runtime writes beside its
+/// list: the key rule of reading marks and adjustments, so never under `inventory.list.`.
+pub fn list_reading_passed_over_fact_key_valid(value: &str) -> bool {
+    resource_fact_key(value)
+}
+
 /// Workflow #450 FL-1a (`contracts/resource-readings.md`, "Lists from fields"): the most field
 /// lists one task declares in this revision.
 pub const MAX_FIELD_LISTS: usize = 1;

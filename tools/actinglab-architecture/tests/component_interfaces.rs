@@ -236,11 +236,13 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   keeps its revision, so [3, 37]. Workflow #482 K1-S1 (0.12.111) raises it to 38: a select
 ///   step's `others`, which every Runtime before it refuses at its declaration gate
 ///   (`UnknownField` at `/operations/<i>/select/others`); a pack without it keeps its revision,
-///   so [3, 38]. Workflow #482 K1-S2 (0.12.112) raises it to 39: a select step's
-///   `on_empty.passed_over_key` and a mapping's `uncertain`, which every Runtime before it refuses
-///   at its declaration gate (`UnknownField` at `…/select/on_empty/passed_over_key` and at
-///   `/scheduling_outcome/mappings/<j>/uncertain`); a pack without them keeps its revision, so
-///   [3, 39].
+///   so [3, 38]. Workflow #482 K1-L and 6b (0.12.112) raise it to 39: a list reading's
+///   `passed_over_fact_key` and `on_unresolved`, which every Runtime before it refuses at its
+///   declaration gate (`UnknownField` at `/operations/<i>/read_list/<member>`); and Workflow #482
+///   K1-S2 (0.12.112) joins the same revision: a select step's `on_empty.passed_over_key` and a
+///   mapping's `uncertain`, refused there too (`UnknownField` at
+///   `…/select/on_empty/passed_over_key` and at `/scheduling_outcome/mappings/<j>/uncertain`); a
+///   pack without any of them keeps its revision, so [3, 39].
 /// - `runtime-client` [2, 2]: request v4, receipt v2; requests v1 to v3 are refused. Workflow
 ///   #429 R-0 (0.12.30, register §1.213) raises `max` to 3: the workbench's request kinds and
 ///   members; every revision-2 request is still answered as before, so [2, 3]. Workflow #429

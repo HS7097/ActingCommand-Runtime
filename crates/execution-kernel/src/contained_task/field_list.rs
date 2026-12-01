@@ -178,7 +178,8 @@ impl PreparedFieldList {
     }
 
     /// The declaration the host publishes the list by, with the frames a miss names. A field list
-    /// passes over nothing (Workflow #503 LIST-A).
+    /// passes over nothing (Workflow #503 LIST-A), so it writes no count beside it (Workflow #482
+    /// K1-L).
     fn declaration(&self, frame_indices: Vec<u32>) -> ListReadingDeclaration {
         ListReadingDeclaration {
             operation_id: self.id.clone(),
@@ -186,6 +187,8 @@ impl PreparedFieldList {
             valid_for_ms: self.valid_for_ms,
             frame_indices,
             passed_over: None,
+            passed_over_positions: Vec::new(),
+            passed_over_fact_key: None,
         }
     }
 

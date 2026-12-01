@@ -164,6 +164,18 @@ pub fn list_reading_snapshot_id(run: &str, frame: &str, operation_id: &str) -> S
     resource_reading_snapshot_id(run, frame, operation_id)
 }
 
+/// Workflow #482 K1-L (`contracts/resource-readings.md`, "List readings", "How many were passed
+/// over"): the `source_snapshot_id` of the count a list reading writes beside its list,
+/// `run:<run>/frame:<frame>/<operation id>/passed_over`, the list's own frame. The count and the
+/// list are two observations, as a mark's value and its capacity are
+/// ([`resource_reading_capacity_snapshot_id`]), so each needs a snapshot id of its own.
+pub fn list_reading_passed_over_snapshot_id(run: &str, frame: &str, operation_id: &str) -> String {
+    format!(
+        "{}/passed_over",
+        list_reading_snapshot_id(run, frame, operation_id)
+    )
+}
+
 /// Workflow #375 R5c: the `source_snapshot_id` of a resource reading taken on a run's terminal
 /// frame, `run:<run>/frame:<frame>/<reading id>`, where `run` and `frame` are the identifiers'
 /// canonical text. The frame retention view reads it back with
