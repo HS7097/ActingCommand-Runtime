@@ -41,11 +41,13 @@ const TOUCH_VERBS: [&str; 7] = [
 ];
 
 /// One scripted `acib`: what it prints, when (in its own time) it ends by itself and with what
-/// status (`None`: it never does), and whether its end can be confirmed.
+/// status (`None`: it never does), whether its end can be confirmed, and (fix round 2) whether no
+/// look can read its state.
 struct Script {
     output: Vec<u8>,
     ends: Option<(Duration, bool)>,
     end_confirmed: bool,
+    state_unreadable: bool,
 }
 
 impl Script {
@@ -58,6 +60,7 @@ impl Script {
             output: format!("{line}\n").into_bytes(),
             ends: Some((at, success)),
             end_confirmed: true,
+            state_unreadable: false,
         }
     }
 
@@ -67,6 +70,7 @@ impl Script {
             output: Vec::new(),
             ends: Some((Duration::from_millis(400), false)),
             end_confirmed: true,
+            state_unreadable: false,
         }
     }
 
@@ -75,6 +79,17 @@ impl Script {
             output: Vec::new(),
             ends: None,
             end_confirmed,
+            state_unreadable: false,
+        }
+    }
+
+    /// Fix round 2: a child whose state no look can read, until the Runtime ends it.
+    fn unreadable() -> Self {
+        Self {
+            output: Vec::new(),
+            ends: None,
+            end_confirmed: true,
+            state_unreadable: true,
         }
     }
 }
@@ -171,6 +186,9 @@ impl AcibProcess for Scripted {
     fn ended(&mut self) -> io::Result<Option<bool>> {
         if self.ended_by_runtime {
             return Ok(Some(false));
+        }
+        if self.script.state_unreadable {
+            return Err(io::Error::other("neutral state read failure"));
         }
         Ok(self
             .script
@@ -430,7 +448,7 @@ fn ios_run_t1_each_gesture_is_one_child_on_the_frame_and_orientation_its_gate_re
 /// just before the wait, past its own deadline, is never ended and is done; one whose child never
 /// ends is ended once, only when its own time reached the wait, which is past `acib`'s own
 /// deadline: the input fails `acib_no_answer_in_time`, its result unknown, and the press is
-/// unsettled.
+/// unsettled. Fix round 2: one `acib release` follows it, which ends by itself.
 #[test]
 fn ios_run_t2_the_runtime_never_ends_a_touching_child_before_its_wait() {
     let hold_ms = 5_000;
@@ -447,6 +465,7 @@ fn ios_run_t2_the_runtime_never_ends_a_touching_child_before_its_wait() {
         ),
         in_front("landscape_left"),
         Script::hanging(true),
+        released(),
     ]);
     let touch = Arc::new(AcibTouchState::new());
     let mut input = backend(&launcher, &touch);
@@ -479,18 +498,30 @@ fn ios_run_t2_the_runtime_never_ends_a_touching_child_before_its_wait() {
         touch.press_unsettled(),
         "its press is not known to have ended"
     );
+    assert_eq!(
+        launcher.verbs(),
+        ["front", "long-tap", "front", "long-tap", "release"],
+        "one release follows the child the Runtime ended"
+    );
+    assert_eq!(
+        error.ios_input_release_failure(),
+        None,
+        "the release was done"
+    );
 }
 
 /// A child that is gone (it ended otherwise than with its answer and printed nothing) fails the
-/// input `acib_answer_incomplete`, its result unknown, and leaves the press unsettled. Then the
-/// gate asks nothing (`PressUnsettled`) and a tap is refused `ios_press_unsettled`, no child
-/// started; a release runs and lifts nothing of that state; a launch alone does not either; a stop
-/// and then a launch do, and the next tap is one child again.
+/// input `acib_answer_incomplete`, its result unknown, and leaves the press unsettled; fix round
+/// 2: one `acib release` follows it at once and settles nothing. Then the gate asks nothing
+/// (`PressUnsettled`) and a tap is refused `ios_press_unsettled`, no child started; a release runs
+/// and lifts nothing of that state; a launch alone does not either; a stop and then a launch do,
+/// and the next tap is one child again.
 #[test]
 fn ios_run_t3_a_child_that_is_gone_refuses_every_coordinate_input_until_a_restart() {
     let launcher = ScriptedLauncher::with(vec![
         in_front("landscape_right"),
         Script::gone(),
+        released(),
         released(),
         in_front("landscape_right"),
         touched(),
@@ -502,7 +533,13 @@ fn ios_run_t3_a_child_that_is_gone_refuses_every_coordinate_input_until_a_restar
     front_of(&launcher, &touch, LANDSCAPE).expect("the gate's read");
     let error = input.tap(&witness, 10, 20).expect_err("the child is gone");
     assert_eq!(problem_of(&error), IosInputProblem::AcibAnswerIncomplete);
-    assert!(touch.press_unsettled());
+    assert_eq!(
+        error.ios_input_release_failure(),
+        None,
+        "the release was done"
+    );
+    assert!(touch.press_unsettled(), "the release settles nothing");
+    assert_eq!(launcher.verbs(), ["front", "tap", "release"]);
 
     let launched = launcher.launches.load(Ordering::Acquire);
     assert_eq!(
@@ -536,7 +573,7 @@ fn ios_run_t3_a_child_that_is_gone_refuses_every_coordinate_input_until_a_restar
     input.tap(&witness, 10, 20).expect("the next tap");
     assert_eq!(
         launcher.verbs(),
-        ["front", "tap", "release", "front", "tap"]
+        ["front", "tap", "release", "release", "front", "tap"]
     );
 }
 
@@ -544,7 +581,9 @@ fn ios_run_t3_a_child_that_is_gone_refuses_every_coordinate_input_until_a_restar
 /// `release_failed` (pressed, not lifted) leaves it unsettled (`ios_release_failed`); a refusal of
 /// the display service before any gesture (`service_unreachable`, no `gesture`) and a cut gesture
 /// whose lift was sent (`gesture_deadline_reached`, released) settle it, each with its cause; a
-/// child that cannot be ended is `acib_not_ended`, its resources unconfirmed.
+/// child that cannot be ended is `acib_not_ended`, its resources unconfirmed. Fix round 2: an
+/// `acib release` follows the unsettled `release_failed` alone, none the two settled gestures nor
+/// the child that may still run.
 #[test]
 fn ios_run_t4_only_an_answer_that_says_the_press_was_lifted_settles_it() {
     let launcher = ScriptedLauncher::with(vec![
@@ -563,6 +602,7 @@ fn ios_run_t4_only_an_answer_that_says_the_press_was_lifted_settles_it() {
             "{\"command\":\"tap\",\"device\":3,\"gesture\":{\"cleared\":true,\"pressed\":true,\"reports\":1,\"ended\":\"completed\",\"released\":false},\"problem\":\"release_failed\"}",
             false,
         ),
+        released(),
     ]);
     let touch = Arc::new(AcibTouchState::new());
     let mut input = backend(&launcher, &touch);
@@ -591,6 +631,11 @@ fn ios_run_t4_only_an_answer_that_says_the_press_was_lifted_settles_it() {
         touch.press_unsettled(),
         "the phone may still hold the press"
     );
+    assert_eq!(
+        launcher.verbs(),
+        ["front", "tap", "front", "swipe", "front", "tap", "release"],
+        "a release follows the unsettled press alone"
+    );
 
     let stuck = ScriptedLauncher::with(vec![in_front("portrait"), Script::hanging(false)]);
     let stuck_touch = Arc::new(AcibTouchState::new());
@@ -605,6 +650,11 @@ fn ios_run_t4_only_an_answer_that_says_the_press_was_lifted_settles_it() {
         Some(DeviceResourceQuiescence::Unconfirmed)
     );
     assert!(stuck_touch.press_unsettled());
+    assert_eq!(
+        stuck.verbs(),
+        ["front", "tap"],
+        "no release while the child may still run"
+    );
 }
 
 /// No key, no text and nothing outside the frame the gate read: a key and a text are refused as
@@ -809,4 +859,134 @@ fn ios_run_t8_a_picture_is_its_display_and_its_shape_says_its_rotation() {
         assert_eq!(geometry.sampled_at, at);
         assert!(geometry.frame_matches_display(extent));
     }
+}
+
+/// Fix round 2 (the coordinator's rulings): one `acib release` follows a gesture whose press is not
+/// known to have ended, under the key and with the release's own deadline. A release that fails
+/// (`stream_stop_unanswered`) is kept beside the input's failure (`ios_stream_stop_failed`), which
+/// stays `acib_answer_incomplete`, the press unsettled and nothing unconfirmed; a release whose
+/// child cannot be ended makes the input's resources unconfirmed (`acib_not_ended` beside it). A
+/// gesture's child whose state no look could read until its wait passed is ended then, once, as
+/// `acib_state_unreadable`, and a release follows it too.
+#[test]
+fn ios_run_t9_a_release_follows_an_unsettled_press_and_an_unread_state_is_its_own_cause() {
+    let witness = witness();
+
+    let launcher = ScriptedLauncher::with(vec![
+        in_front("portrait"),
+        Script::gone(),
+        Script::answering(
+            "{\"command\":\"release\",\"device\":3,\"cleared\":true,\"stream\":{\"start_sent\":true,\"stopped\":false},\"problem\":\"stream_stop_unanswered\"}",
+            false,
+        ),
+    ]);
+    let touch = Arc::new(AcibTouchState::new());
+    let mut input = backend(&launcher, &touch);
+    front_of(&launcher, &touch, PORTRAIT).expect("the gate's read");
+    let error = input.tap(&witness, 10, 20).expect_err("the child is gone");
+    assert_eq!(problem_of(&error), IosInputProblem::AcibAnswerIncomplete);
+    assert_eq!(
+        error
+            .ios_input_release_failure()
+            .map(|failure| failure.problem),
+        Some(IosInputProblem::IosStreamStopFailed)
+    );
+    assert_ne!(
+        error.resource_quiescence(),
+        Some(DeviceResourceQuiescence::Unconfirmed)
+    );
+    assert!(touch.press_unsettled(), "the release settles nothing");
+    assert_eq!(launcher.verbs(), ["front", "tap", "release"]);
+    let release = launcher.arguments().last().cloned().expect("the release");
+    assert_eq!(value_of(&release, "--device-key"), Some(KEY));
+    assert_eq!(
+        value_of(&release, "--timeout-ms").and_then(|value| value.parse::<u64>().ok()),
+        Some(acib_touch_deadline_ms(0))
+    );
+    assert!(release.iter().all(|argument| !argument.contains(SALT)));
+
+    // The release's own child cannot be ended.
+    let stuck = ScriptedLauncher::with(vec![
+        in_front("portrait"),
+        Script::gone(),
+        Script::hanging(false),
+    ]);
+    let stuck_touch = Arc::new(AcibTouchState::new());
+    let mut stuck_input = backend(&stuck, &stuck_touch);
+    front_of(&stuck, &stuck_touch, PORTRAIT).expect("the gate's read");
+    let error = stuck_input
+        .tap(&witness, 10, 20)
+        .expect_err("the child is gone");
+    assert_eq!(problem_of(&error), IosInputProblem::AcibAnswerIncomplete);
+    assert_eq!(
+        error
+            .ios_input_release_failure()
+            .map(|failure| failure.problem),
+        Some(IosInputProblem::AcibNotEnded)
+    );
+    assert_eq!(
+        error.resource_quiescence(),
+        Some(DeviceResourceQuiescence::Unconfirmed)
+    );
+    assert!(stuck_touch.press_unsettled());
+
+    // A gesture's child whose state no look could read.
+    let hold_ms = 1_000;
+    let wait = Duration::from_millis(acib_touch_wait_ms(hold_ms));
+    let unread =
+        ScriptedLauncher::with(vec![in_front("portrait"), Script::unreadable(), released()]);
+    let unread_touch = Arc::new(AcibTouchState::new());
+    let mut unread_input = backend(&unread, &unread_touch);
+    front_of(&unread, &unread_touch, PORTRAIT).expect("the gate's read");
+    let error = unread_input
+        .long_tap(&witness, 10, 20, hold_ms)
+        .expect_err("its state was never read");
+    assert_eq!(problem_of(&error), IosInputProblem::AcibStateUnreadable);
+    let ended_at = unread.ended_at();
+    assert_eq!(ended_at.len(), 1, "ended once");
+    assert!(
+        ended_at[0] >= wait,
+        "{ended_at:?} ended before the wait {wait:?}"
+    );
+    assert!(unread_touch.press_unsettled());
+    assert_eq!(unread.verbs(), ["front", "long-tap", "release"]);
+    assert_eq!(
+        error.ios_input_release_failure(),
+        None,
+        "the release was done"
+    );
+}
+
+/// Fix round 2: a path drag of the most points the Runtime takes (32) is one `acib drag` through all
+/// of them, its corner hold at each of the 30 inner points and 0 at the last.
+#[test]
+fn ios_run_t10_a_path_drag_of_thirty_two_points_is_one_drag() {
+    let launcher = ScriptedLauncher::with(vec![in_front("landscape_right"), touched()]);
+    let touch = Arc::new(AcibTouchState::new());
+    let mut input = backend(&launcher, &touch);
+    let witness = witness();
+    let path = prepare_path_drag(PathDragAction {
+        points: (0..32)
+            .map(|index| (10 + index * 20, 100))
+            .collect::<Vec<(i32, i32)>>(),
+        segment_duration_ms: vec![20; 31],
+        corner_hold_ms: 10,
+    })
+    .expect("a path drag of 32 points");
+    front_of(&launcher, &touch, LANDSCAPE).expect("the gate's read");
+    input
+        .segmented_swipe_prepared(&witness, &path)
+        .expect("one drag");
+    let drag = launcher.arguments().last().cloned().expect("the drag");
+    assert_eq!(drag[0], "drag");
+    assert_eq!(
+        value_of(&drag, "--points").map(|points| points.split(';').count()),
+        Some(32)
+    );
+    let mut pauses = vec!["10"; 30];
+    pauses.push("0");
+    let pauses = pauses.join(",");
+    assert_eq!(value_of(&drag, "--pauses-ms"), Some(pauses.as_str()));
+    assert_eq!(launcher.verbs(), ["front", "drag"]);
+    assert!(!touch.press_unsettled());
 }

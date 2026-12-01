@@ -22,7 +22,7 @@
 // instance fenced). The run and the last test are on the host's fake provider (a run's capture is
 // refused before any provider is asked; the fake answers a failure the test builds).
 //
-// Workflow #479 IOS-RUN (0.12.115; brief rd-1123/brief-479-ios-input.md): a bound iOS handset is no
+// Workflow #479 IOS-RUN (0.12.116; brief rd-1123/brief-479-ios-input.md): a bound iOS handset is no
 // longer inert, so the start prepares it (`prepared`: its input's `acib hid-probe`, then one frame)
 // before each test's own children, and no ladder climbs after a failed preparation (`host_of`). Its
 // input, its self-check and a run's capture have their backends now: the input's and the
@@ -103,7 +103,7 @@ pub(super) fn ios_registration(
 
 /// The registration of the iOS handset `alias` as `handset` (bound or not), its frames from
 /// `launcher`.
-fn ios_registration_as(
+pub(super) fn ios_registration_as(
     alias: &str,
     instance_id: InstanceId,
     handset: HandsetEndpoint,
@@ -186,6 +186,7 @@ pub(super) fn answer(png: &[u8]) -> Vec<u8> {
 
 /// One scripted child: its output (with a marker on its errors), whether it ends by itself
 /// (`Some(success)`) or hangs (`None`), and whether its end can be confirmed.
+#[derive(Clone)]
 pub(super) struct Child {
     pub(super) output: Vec<u8>,
     pub(super) status: Option<bool>,
@@ -207,6 +208,13 @@ pub(super) struct ScriptedAcib {
     children: Mutex<VecDeque<Child>>,
     launches: AtomicUsize,
     pub(super) arguments: Mutex<Vec<Vec<String>>>,
+    /// Workflow #479 IOS-RUN fix round 2: the answers of the input's probes, in turn, before the
+    /// probe the scripted `acib` answers itself (`probed`).
+    probes: Mutex<VecDeque<Child>>,
+    /// Fix round 2: the child of every launch past `children` (none: such a launch fails the test).
+    fallback: Option<Child>,
+    /// Fix round 2: the verb and the own time of each child the Runtime ended, when it ended it.
+    ends: Arc<Mutex<Vec<(String, Duration)>>>,
 }
 
 impl ScriptedAcib {
@@ -217,8 +225,28 @@ impl ScriptedAcib {
         })
     }
 
+    /// Fix round 2: the input's probes answered by `probes` in turn (then found, as `with`'s), the
+    /// other children by `children`, then by `fallback`.
+    pub(super) fn scripted(
+        probes: Vec<Child>,
+        children: Vec<Child>,
+        fallback: Option<Child>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            children: Mutex::new(children.into()),
+            probes: Mutex::new(probes.into()),
+            fallback,
+            ..Self::default()
+        })
+    }
+
     pub(super) fn launches(&self) -> usize {
         self.launches.load(Ordering::Acquire)
+    }
+
+    /// Fix round 2: the verb and the own time of each child the Runtime ended, in turn.
+    pub(super) fn ended_at(&self) -> Vec<(String, Duration)> {
+        self.ends.lock().expect("ends").clone()
     }
 }
 
@@ -229,22 +257,29 @@ impl AcibLauncher for ScriptedAcib {
             .lock()
             .expect("arguments")
             .push(command.arguments.clone());
+        let verb = command.arguments.first().cloned().unwrap_or_default();
         // Workflow #479 IOS-RUN: an input's open probes the touch whenever a session opens the
         // input; the scripted `acib` answers that read-only probe itself, found, so a test scripts
-        // only the children it is about.
-        let child = if command.arguments.first().map(String::as_str) == Some("hid-probe") {
-            probed()
-        } else {
-            self.children
+        // only the children it is about (fix round 2: unless the test scripted its probes).
+        let child = if verb == "hid-probe" {
+            self.probes
                 .lock()
-                .expect("children")
+                .expect("probes")
                 .pop_front()
-                .expect("a child for every launch")
+                .unwrap_or_else(probed)
+        } else {
+            let next = self.children.lock().expect("children").pop_front();
+            match next {
+                Some(child) => child,
+                None => self.fallback.clone().expect("a child for every launch"),
+            }
         };
         Ok(Box::new(Running {
             child: Some(child),
             ended: false,
             waited: Duration::ZERO,
+            verb,
+            ends: Arc::clone(&self.ends),
         }))
     }
 }
@@ -253,6 +288,8 @@ struct Running {
     child: Option<Child>,
     ended: bool,
     waited: Duration,
+    verb: String,
+    ends: Arc<Mutex<Vec<(String, Duration)>>>,
 }
 
 impl Running {
@@ -289,6 +326,10 @@ impl AcibProcess for Running {
     }
 
     fn end(&mut self) -> actingcommand_device::DeviceResult<DeviceResourceCloseOutcome> {
+        self.ends
+            .lock()
+            .expect("ends")
+            .push((self.verb.clone(), self.waited));
         if self.child().end_confirmed {
             self.ended = true;
             return Ok(DeviceResourceCloseOutcome::confirmed(1));

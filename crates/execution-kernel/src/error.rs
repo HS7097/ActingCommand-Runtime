@@ -176,6 +176,9 @@ pub struct ExecutionFailureContext {
     /// Workflow #479 IOS-RUN: why an iOS handset's input through `acib` failed or was refused (the
     /// primary device failure's).
     ios_input: Option<actingcommand_device::IosInputFailure>,
+    /// Workflow #479 IOS-RUN fix round 2: why the `acib release` that followed an iOS handset's
+    /// gesture whose press is not known to have ended failed (the primary device failure's).
+    ios_input_release: Option<actingcommand_device::IosInputFailure>,
 }
 
 impl ExecutionFailureContext {
@@ -183,6 +186,12 @@ impl ExecutionFailureContext {
     /// one (`DeviceError::ios_input_failure`).
     pub const fn ios_input_failure(&self) -> Option<actingcommand_device::IosInputFailure> {
         self.ios_input
+    }
+
+    /// Workflow #479 IOS-RUN fix round 2: why the `acib release` that followed the iOS handset's
+    /// gesture this failure ended failed, when it did (`DeviceError::ios_input_release_failure`).
+    pub const fn ios_input_release_failure(&self) -> Option<actingcommand_device::IosInputFailure> {
+        self.ios_input_release
     }
 
     /// Workflow #479 IOS-APP: why the iOS handset's application command this failure ended failed,
@@ -582,6 +591,7 @@ impl ExecutionKernelError {
                 frame_refused: error.frame_refused(),
                 ios_application: error.ios_application_failure(),
                 ios_input: error.ios_input_failure(),
+                ios_input_release: error.ios_input_release_failure(),
                 causes,
                 resources: error
                     .resource_contributions()

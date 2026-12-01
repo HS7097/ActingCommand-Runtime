@@ -711,6 +711,9 @@ struct StoredDeviceEvidence {
     ios_application: Option<IosApplicationFailure>,
     /// Workflow #479 IOS-RUN: why an iOS handset's input through `acib` failed or was refused.
     ios_input: Option<IosInputFailure>,
+    /// Workflow #479 IOS-RUN fix round 2: why the `acib release` that followed a gesture whose
+    /// press is not known to have ended failed, when it did.
+    ios_input_release: Option<IosInputFailure>,
 }
 
 /// Workflow #479 IOS-RUN (`contracts/device-binding.md`, "An iOS handset", "The input"): why an iOS
@@ -834,6 +837,24 @@ impl DeviceError {
         self.evidence
             .as_deref()
             .and_then(|evidence| evidence.ios_input)
+    }
+
+    /// Workflow #479 IOS-RUN fix round 2: this error, an iOS handset's gesture whose press is not
+    /// known to have ended, with the failure of the `acib release` that followed it (`failure`),
+    /// which changes nothing of the gesture's own.
+    pub fn with_ios_input_release_failure(mut self, failure: IosInputFailure) -> Self {
+        self.evidence
+            .get_or_insert_with(Default::default)
+            .ios_input_release = Some(failure);
+        self
+    }
+
+    /// Workflow #479 IOS-RUN fix round 2: why the `acib release` that followed the gesture this
+    /// error ended failed, when it did ([`Self::with_ios_input_release_failure`]).
+    pub fn ios_input_release_failure(&self) -> Option<IosInputFailure> {
+        self.evidence
+            .as_deref()
+            .and_then(|evidence| evidence.ios_input_release)
     }
 
     /// Workflow #479 F-3a: this error as a picture its backend refused as no frame (`refusal`),

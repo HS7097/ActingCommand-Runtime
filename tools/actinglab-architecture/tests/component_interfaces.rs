@@ -138,7 +138,7 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   register §1.555) raises `max` to 11: a `fact.invalidated` of the existing shape that reclaims
 ///   a record expired for more than seven days, its trigger a `runtime.failed` the record does not
 ///   list, a changed rule of an existing record that an older history read refuses; revision-3 to
-///   revision-10 ledgers are still read, so [3, 11], one way. Workflow #479 IOS-RUN (0.12.115)
+///   revision-10 ledgers are still read, so [3, 11], one way. Workflow #479 IOS-RUN (0.12.116)
 ///   raises `max` to 12: a run's geometry record of an iOS handset's frame, which names the capture
 ///   backend `acib_screen_capture` (F-3a's refusal of it gone), the source `acib_screenshot` and the
 ///   rotation source `picture_shape`, and a backend open record of the input `acib_touch` with its

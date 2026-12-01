@@ -33,6 +33,10 @@
 //! [`AcibTouchState`] then refuses every coordinate input of the handset (`ios_press_unsettled`,
 //! nothing sent) until its application was stopped and launched again (a restart, or a stop then a
 //! launch). An `acib release` does not lift it: on a phone it stopped the stream and left the press.
+//! Fix round 2: such a gesture is followed by one bounded `acib release`, which stops the stream a
+//! killed child left on the phone; it changes nothing of the above, and its failure is kept beside
+//! the input's own. None follows while the gesture's child may still run (its end not confirmed).
+//! A drag goes through up to 32 points, every drag the Runtime prepares.
 
 use super::front::IosOrientation;
 use super::{
@@ -78,6 +82,12 @@ const ACIB_PROBE_STEP_WAIT_MS: u64 = 4_000;
 pub const ACIB_PROBE_WAIT_MS: u64 = 12_000;
 /// The press of `acib tap`, its library's own (50 ms).
 const ACIB_TAP_PRESS_MS: u64 = 50;
+/// Fix round 2: the most points `acib drag` goes through (`apps/acib`, `MAX_DRAG_POINTS`), so
+/// every drag the Runtime prepares, a path drag of up to `MAX_PATH_DRAG_POINTS` among them, is one
+/// `acib drag`.
+const ACIB_DRAG_POINTS: usize = 32;
+
+const _: () = assert!(actingcommand_contract::MAX_PATH_DRAG_POINTS <= ACIB_DRAG_POINTS);
 
 /// `acib`'s own deadline for a gesture planned to take `planned_ms`: the setup, the gesture and the
 /// reserve `acib` keeps to end it.
@@ -436,6 +446,26 @@ fn refused(verb: &str, problem: IosInputProblem) -> DeviceError {
     failed(verb, IosInputFailure::of(problem), None)
 }
 
+/// The verb of a release (`acib release`), the reset's and the one after a gesture whose press is
+/// not known to have ended.
+const RELEASE_VERB: &str = "release";
+
+/// Fix round 2: `error`, the failure of a gesture whose press is not known to have ended, with the
+/// end of the `acib release` that followed it: that release's failure kept beside the gesture's own
+/// (`DeviceError::with_ios_input_release_failure`), and what of its child could not be confirmed
+/// merged in (the instance's resources are then unconfirmed). A release that was done adds
+/// nothing.
+fn with_follow_up(error: DeviceError, follow_up: TouchEnd) -> DeviceError {
+    let error = match follow_up.failure {
+        Some(failure) => error.with_ios_input_release_failure(failure),
+        None => error,
+    };
+    match follow_up.unconfirmed {
+        Some(cleanup) => error.merge_resource_cleanup(cleanup),
+        None => error,
+    }
+}
+
 /// The input's cause of what the Runtime saw of a child.
 const fn input_cause_of(problem: ChildProblem) -> IosInputProblem {
     match problem {
@@ -598,8 +628,9 @@ fn read_probe(ended: ChildEnded) -> Result<(), IosInputFailure> {
 /// `launcher` and read to its end. **It is never ended before `wait` has passed**: not for its
 /// streams, not when whether it ended cannot be read, not when its readers could not be started.
 /// Past the wait it is ended and its end confirmed, as the capture's runner ends a child
-/// (`acib_no_answer_in_time`, or `acib_not_ended`). What the Runtime saw of a child that gave no
-/// answer is a [`ChildRefused`].
+/// (`acib_no_answer_in_time`, or `acib_not_ended`; fix round 2: `acib_state_unreadable` when the
+/// last look before the wait passed could not read whether it ended). What the Runtime saw of a
+/// child that gave no answer is a [`ChildRefused`].
 fn run_touch_child(
     launcher: &dyn AcibLauncher,
     command: &AcibCommand,
@@ -621,16 +652,25 @@ fn run_touch_child(
         if let Some(readers) = readers.as_mut() {
             readers.poll();
         }
-        if let Ok(Some(success)) = process.ended() {
-            break success;
-        }
+        // Fix round 2: whether the last look could read the child's state, which names the cause
+        // when the wait passes.
+        let state_read = match process.ended() {
+            Ok(Some(success)) => break success,
+            Ok(None) => true,
+            Err(_) => false,
+        };
         if process.elapsed() >= wait {
             // Past `acib`'s own deadline, which is below the wait: its gesture has ended by its own
             // schedule, so ending it now ends no gesture in progress.
+            let problem = if state_read {
+                ChildProblem::NoAnswerInTime
+            } else {
+                ChildProblem::StateUnreadable
+            };
             return Err(end_with(
                 &mut *process,
                 readers.as_mut(),
-                ChildRefused::of(ChildProblem::NoAnswerInTime),
+                ChildRefused::of(problem),
             ));
         }
         if process.pause(poll).is_err() {
@@ -816,31 +856,52 @@ impl AcibInputBackend {
             "--timeout-ms".to_owned(),
             acib_touch_deadline_ms(planned_ms).to_string(),
         ]);
-        let end = match run_touch_child(
+        let (end, child_running) = match run_touch_child(
             &*self.source.launcher,
             &command,
             Duration::from_millis(acib_touch_wait_ms(planned_ms)),
             self.bounds.poll,
             self.bounds.line_limit.saturating_add(1),
         ) {
-            Ok(ended) => read_gesture(ended, self.bounds.line_limit),
-            Err(refused) => TouchEnd::refused(refused),
+            Ok(ended) => (read_gesture(ended, self.bounds.line_limit), false),
+            Err(refused) => {
+                let running = refused.problem == ChildProblem::NotEnded;
+                (TouchEnd::refused(refused), running)
+            }
         };
-        self.finish(verb, end)
+        // Fix round 2 (the coordinator's ruling): a gesture whose press is not known to have ended
+        // may have left the screen's media stream on the phone too (seen when a child was killed in
+        // a gesture), so one bounded `acib release` follows to stop it. Neither its success nor its
+        // failure changes the input's result or lifts the unsettled press; its failure is kept
+        // beside the input's own (`with_ios_input_release_failure`). None is sent while the
+        // gesture's child may still run (its end not confirmed): two children would touch at once.
+        let follows = end.unsettled && !child_running;
+        let result = self.finish(verb, end);
+        if !follows {
+            return result;
+        }
+        let follow_up = self.release_end();
+        result.map_err(|error| with_follow_up(error, follow_up))
     }
 
     /// One `acib release`: every contact lifted and the stream stopped, nothing pressed.
     fn release(&mut self) -> DeviceResult<()> {
-        const VERB: &str = "release";
+        let end = self.release_end();
+        self.finish(RELEASE_VERB, end)
+    }
+
+    /// One `acib release` run to its end, as its answer says it ended. A release presses nothing,
+    /// so no way it ends leaves a press unsettled.
+    fn release_end(&self) -> TouchEnd {
         let Some(program) = self.source.program().filter(|program| program.is_file()) else {
-            return Err(refused(VERB, IosInputProblem::AcibMissing));
+            return TouchEnd::failed(IosInputProblem::AcibMissing, false);
         };
-        let mut command = command_base(&self.source, program, VERB, &self.device_key);
+        let mut command = command_base(&self.source, program, RELEASE_VERB, &self.device_key);
         command.arguments.extend([
             "--timeout-ms".to_owned(),
             acib_touch_deadline_ms(0).to_string(),
         ]);
-        let end = match run_touch_child(
+        match run_touch_child(
             &*self.source.launcher,
             &command,
             Duration::from_millis(acib_touch_wait_ms(0)),
@@ -853,8 +914,7 @@ impl AcibInputBackend {
                 unsettled: false,
                 ..TouchEnd::refused(refused)
             },
-        };
-        self.finish(VERB, end)
+        }
     }
 
     fn finish(&self, verb: &str, end: TouchEnd) -> DeviceResult<()> {

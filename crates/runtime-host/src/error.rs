@@ -928,8 +928,17 @@ impl RuntimeHostError {
         // Workflow #479 IOS-RUN (`contracts/device-binding.md`, "An iOS handset", "The input"): an
         // iOS handset's input through `acib` that failed names its one cause, with `acib`'s own
         // word where it answered one.
+        // Fix round 2: the `acib release` that followed a gesture whose press is not known to have
+        // ended, when it failed, is that cause's `cleanup` link, the same code with its own cause.
         let runtime_error = match error.failure_context().ios_input_failure() {
-            Some(failure) => runtime_error.with_caused_by(ios_input_cause(failure)),
+            Some(failure) => {
+                let cause = ios_input_cause(failure);
+                let cause = match error.failure_context().ios_input_release_failure() {
+                    Some(release) => cause.link(CauseRelation::Cleanup, ios_input_cause(release)),
+                    None => cause,
+                };
+                runtime_error.with_caused_by(cause)
+            }
             None => runtime_error,
         };
         if error.resource_quiescence() == Some(ResourceQuiescence::Unconfirmed) {

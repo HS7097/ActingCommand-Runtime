@@ -11,7 +11,7 @@
 // the adb path as before. The scripted child's time is its own, so no clock is read here. The key
 // is a neutral fake; no identifier of a phone exists anywhere here.
 //
-// Workflow #479 IOS-RUN (0.12.115): the start prepares a bound iOS handset (its `acib hid-probe` and
+// Workflow #479 IOS-RUN (0.12.116): the start prepares a bound iOS handset (its `acib hid-probe` and
 // one frame) before the tests' own children, and the handset is no longer unscheduled: the fourth
 // test, which pinned that it stays so, left this file (its retirement in ci/retired-gates.toml) for
 // `gate_479_ios_run`, which pins it scheduled.

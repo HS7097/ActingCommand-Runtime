@@ -1990,7 +1990,9 @@ actingcommand_contract::outcome_codes! {
         /// (`acib_problem`) where it answered one. An input whose child ended without an answer
         /// saying its press was lifted has an unknown result, and the handset refuses every
         /// coordinate input after it (`input_ios_press_unsettled`); a child whose end cannot be
-        /// confirmed fences that instance alone.
+        /// confirmed fences that instance alone. Fix round 2: such a gesture is followed by one
+        /// bounded `acib release` that stops the stream left on the phone; when it fails, its own
+        /// `input_ios_failed` is this cause's `cleanup` link.
         InputIosFailed => "input_ios_failed": error / environment_fault,
         /// Error. A coordinate input (a tap, a long tap, a swipe, a drag) of an iOS handset named
         /// no frame: its touch presses only on the frame it was decided on, whose size and

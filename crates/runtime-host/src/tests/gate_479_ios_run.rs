@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Workflow #479 IOS-RUN (0.12.115; contracts/device-binding.md, "An iOS handset"; the
+// Workflow #479 IOS-RUN (0.12.116; contracts/device-binding.md, "An iOS handset"; the
 // coordinator's work order rd-1123/brief-479-ios-input.md): a bound iOS handset on the registry's
 // own registration, `acib` scripted behind its launcher (`gate_479_f3a`'s, which answers an input's
 // read-only probe itself). It is prepared at the start (its input's probe, one frame), passes its
@@ -11,21 +11,34 @@
 // application was restarted, a release not enough; a run's capture is no longer refused. The
 // scripted child's time is its own, so no clock is read here. The key is a neutral fake; no
 // identifier of a phone exists anywhere here.
+//
+// Fix round 2 (the review's coverage of the tests IOS-RUN retired; the coordinator's rulings): a
+// release follows a gone gesture, its failure the cause's `cleanup` link (h5); a person's pause
+// then resume reconnects the handset with a probe and a frame (h7); a person's self-check does
+// the same (h8); a run's frame through the scripted `acib` writes its geometry record of the
+// source `acib_screenshot` (h9); an emulator beside an iOS handset whose preparation fails is
+// prepared and available (h10); a probe that never ends holds the start no longer than its bound,
+// and an iOS handset beside it is prepared and available (h11).
 
-use super::gate_369_s6c::{instance_status, send};
+use super::gate_369_s6c::{instance_scope, instance_status, pause, resume, send};
 use super::gate_398_rd1b::resolved_handset;
 use super::gate_398_rd2::{fact, instance_facts};
 use super::gate_479_f2::availabilities;
 use super::gate_479_f3a::{
     Child, KEY, SALT, ScriptedAcib, after_preparation, answer, bound_ios, cause_of, count,
-    events_of, host_of, ios_registration, names, picture, prepared,
+    events_of, host_of, ios_registration, ios_registration_as, names, picture, prepared,
 };
+use super::instance_workers::phases;
 use super::*;
 use crate::codes::HostCode;
 use actingcommand_contract::codes::{DeviceSelfCheckFailure, SharedCode};
 use actingcommand_contract::{
+    CaptureExtent, CaptureFrameShape, CaptureGeometryObservation, CaptureGeometrySource,
+    CaptureRotation, CaptureRotationObservation, CaptureRotationSource, DeviceBoundVia,
     EmulatorCapability, EmulatorCapabilityAvailability, EmulatorCapabilityImplementation,
-    InputFrameReference, RecoveryDrillMode,
+    InputFrameReference, InstanceStuckRecovery, RecoveryDrillMode, RecoveryTriggerStage,
+    RuntimeLifecyclePhase, SchedulingResumeSelfCheck, Sha256Fingerprint, TaskGeometryConclusion,
+    TaskGeometryPhase,
 };
 
 const ALIAS: &str = "neutral.iphone";
@@ -64,6 +77,14 @@ fn touched() -> Child {
 /// A child that is gone: it ended otherwise than with its answer, and printed nothing.
 fn gone() -> Child {
     Child::answering(Vec::new(), false)
+}
+
+/// Fix round 2: `acib release`'s answer when the stream's stop was not answered.
+fn release_unanswered() -> Child {
+    Child::answering(
+        b"{\"command\":\"release\",\"device\":3,\"cleared\":true,\"stream\":{\"start_sent\":true,\"stopped\":false},\"problem\":\"stream_stop_unanswered\"}\n".to_vec(),
+        false,
+    )
 }
 
 /// `acib release`'s answer: the clearing sent and the stream stopped.
@@ -455,7 +476,9 @@ fn ios_run_h4_a_frameless_press_a_key_a_text_and_a_drill_are_refused() {
 /// caused by `input_ios_failed` (`acib_answer_incomplete`), its result unknown; every later
 /// coordinate input is denied `input_ios_press_unsettled` before anything is asked or sent; a reset
 /// (one `acib release`) completes and lifts nothing of that; a restart of the application (a stop,
-/// then a launch) does, and the next tap asks the gate and presses again.
+/// then a launch) does, and the next tap asks the gate and presses again. Fix round 2: one `acib
+/// release` follows the gone tap at once; its failure (`stream_stop_unanswered`) is that cause's
+/// `cleanup` link, `input_ios_failed` with `ios_stream_stop_failed`, and changes nothing else.
 #[test]
 fn ios_run_h5_a_gone_gesture_refuses_coordinate_inputs_until_a_restart() {
     let root = TempDir::new().expect("tempdir");
@@ -463,6 +486,7 @@ fn ios_run_h5_a_gone_gesture_refuses_coordinate_inputs_until_a_restart() {
         frame(),
         in_front(),
         gone(),
+        release_unanswered(),
         frame(),
         released(),
         stopped(),
@@ -496,6 +520,17 @@ fn ios_run_h5_a_gone_gesture_refuses_coordinate_inputs_until_a_restart() {
     assert_eq!(
         cause.values().get("ios_input_problem"),
         Some(&serde_json::json!("acib_answer_incomplete"))
+    );
+    let cleanup = cause
+        .causes()
+        .iter()
+        .find(|link| link.relation().as_str() == "cleanup")
+        .map(|link| link.outcome())
+        .unwrap_or_else(|| panic!("the release's failure beside it: {lost:?}"));
+    assert_eq!(cleanup.code().as_str(), HostCode::InputIosFailed.as_str());
+    assert_eq!(
+        cleanup.values().get("ios_input_problem"),
+        Some(&serde_json::json!("ios_stream_stop_failed"))
     );
     // A failed input of a person's lease may end that lease; a new one is taken either way.
     send(&host, RuntimeOperation::ReleaseLease { token }, 4860);
@@ -553,6 +588,7 @@ fn ios_run_h5_a_gone_gesture_refuses_coordinate_inputs_until_a_restart() {
             "screenshot",
             "front",
             "tap",
+            "release",
             "screenshot",
             "release",
             "stop",
@@ -611,6 +647,376 @@ fn ios_run_h6_a_runs_capture_on_a_bound_ios_handset_is_no_longer_refused() {
             .filter(|event| event.links().request_id() == Some(&request_id))
             .any(|event| event.event_type() == EventType::CaptureRequested),
         "the run's capture was requested: {run:?}"
+    );
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close host");
+}
+
+// ---- Workflow #479 IOS-RUN fix round 2 ----
+
+/// A second key, of another phone, as the private file would hold it.
+const OTHER_KEY: &str = "sha256:479f3a00000000000000000000000000000000000000000000000000000f3a03";
+
+/// An iOS handset bound by [`OTHER_KEY`].
+fn other_ios() -> HandsetEndpoint {
+    HandsetEndpoint::Ios(Some(KeyedHandsetBinding::new(
+        Sha256Fingerprint::stored(OTHER_KEY).expect("a key of the fingerprint's form"),
+        1_700_000_000_479,
+        DeviceBoundVia::Cli,
+    )))
+}
+
+/// How many read-only probes of the input the scripted `acib` was asked.
+fn probes(acib: &ScriptedAcib) -> usize {
+    acib.arguments
+        .lock()
+        .expect("arguments")
+        .iter()
+        .filter(|arguments| arguments.first().map(String::as_str) == Some("hid-probe"))
+        .count()
+}
+
+/// No stuck-recovery ladder for `aliases`, as `host_of` keeps none: a failed preparation climbs
+/// none.
+fn no_ladder(aliases: &[&str]) -> BTreeMap<String, InstanceStuckRecovery> {
+    aliases
+        .iter()
+        .map(|alias| {
+            (
+                (*alias).to_owned(),
+                InstanceStuckRecovery {
+                    enabled: false,
+                    cooldown_secs: 600,
+                },
+            )
+        })
+        .collect()
+}
+
+/// Whether the start's preparation of `instance` finished without a failure.
+fn prepared_at_start(events: &[PersistedEvent], instance: InstanceId) -> bool {
+    phases(events).into_iter().any(|(event, phase)| {
+        event.links().instance_id() == Some(&instance)
+            && matches!(
+                phase,
+                RuntimeLifecyclePhase::InstancePreparationFinished {
+                    stage: RecoveryTriggerStage::StartupPreparation,
+                    outcome: None,
+                    ..
+                }
+            )
+    })
+}
+
+/// The self-check of a bound iOS handset whose probe found its touchscreen and whose frame was
+/// taken: its capture `acib_screen_capture` on the 2 x 1 frame and its touch `acib_touch`, both
+/// ok, no bounds (the probe reads none), nothing sent, no failure.
+#[track_caller]
+fn assert_passing_ios_selfcheck(selfcheck: &SchedulingResumeSelfCheck) {
+    assert!(selfcheck.capture.ok, "{selfcheck:?}");
+    assert_eq!(
+        (selfcheck.capture.width, selfcheck.capture.height),
+        (Some(2), Some(1))
+    );
+    assert_eq!(
+        selfcheck.capture.capture_backend.as_deref(),
+        Some("acib_screen_capture")
+    );
+    assert!(selfcheck.touch.ok, "{selfcheck:?}");
+    assert_eq!(selfcheck.touch.backend.as_deref(), Some("acib_touch"));
+    assert_eq!((selfcheck.touch.max_x, selfcheck.touch.max_y), (None, None));
+    assert!(!selfcheck.touch.invasive);
+    assert_eq!(selfcheck.failure_code, None);
+}
+
+/// The review's coverage of the retired pause tests: a person's pause of a bound iOS handset
+/// completes, and its resume reconnects it as an ordinary instance's does: its input's read-only
+/// `acib hid-probe` again and one frame, the answer's self-check passing on both sides.
+#[test]
+fn ios_run_h7_a_paused_ios_handset_resumes_with_a_probe_and_a_frame() {
+    let root = TempDir::new().expect("tempdir");
+    let acib = ScriptedAcib::with(after_preparation(vec![frame()]));
+    let host = host_of(
+        &root,
+        vec![ios_registration(ALIAS, instance_id(), Arc::clone(&acib))],
+    );
+    assert_eq!(probes(&acib), 1, "the start's probe");
+
+    let paused = pause(&host, instance_scope(ALIAS), 4880);
+    assert_eq!(paused.state(), RuntimeReceiptState::Completed, "{paused:?}");
+    let resumed = resume(&host, instance_scope(ALIAS), 4881);
+    let Some(RuntimeResult::SchedulingResumed {
+        selfcheck: Some(selfcheck),
+        ..
+    }) = resumed.result()
+    else {
+        panic!("a resume that reconnected: {resumed:?}");
+    };
+    assert_passing_ios_selfcheck(selfcheck);
+    assert_eq!(probes(&acib), 2, "the resume probed the touch again");
+    assert_eq!(
+        verbs(&acib),
+        ["screenshot", "screenshot"],
+        "the start's frame, then the resume's"
+    );
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close host");
+}
+
+/// The review's coverage of the retired self-check test: a person's self-check of a bound iOS
+/// handset runs its preparation, its input's read-only `acib hid-probe` and one frame, and answers
+/// a self-check passing on both sides.
+#[test]
+fn ios_run_h8_a_persons_self_check_of_an_ios_handset_probes_and_takes_a_frame() {
+    let root = TempDir::new().expect("tempdir");
+    let acib = ScriptedAcib::with(after_preparation(vec![frame()]));
+    let host = host_of(
+        &root,
+        vec![ios_registration(ALIAS, instance_id(), Arc::clone(&acib))],
+    );
+    let checked = send(
+        &host,
+        RuntimeOperation::SelfCheckInstance {
+            instance_alias: ALIAS.to_owned(),
+        },
+        4890,
+    );
+    let Some(RuntimeResult::InstanceSelfChecked { selfcheck, .. }) = checked.result() else {
+        panic!("a self-check result: {checked:?}");
+    };
+    assert_passing_ios_selfcheck(selfcheck);
+    assert_eq!(probes(&acib), 2, "the self-check probed the touch");
+    assert_eq!(verbs(&acib), ["screenshot", "screenshot"]);
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close host");
+}
+
+/// The review's coverage of a run's frame through `acib` (`ledger` 12): a person's run on a bound
+/// iOS handset of the registry's own registration takes its frames from the scripted `acib`, and
+/// its first geometry record holds the frame of `acib_screen_capture` (2 x 1), its producer's and
+/// the display's observation each the source `acib_screenshot` of the landscape shape, its
+/// rotation `r90` by `picture_shape`, concluding `pass`. The frames match none of the package's
+/// pages, so nothing is pressed.
+#[test]
+fn ios_run_h9_a_runs_frame_through_acib_writes_its_acib_screenshot_geometry() {
+    let root = TempDir::new().expect("tempdir");
+    let package = root.path().join("neutral-ios-run.zip");
+    fs::write(&package, neutral_contained_task_package(false)).expect("write package");
+    let acib = ScriptedAcib::scripted(Vec::new(), prepared(), Some(frame()));
+    let host = host_of(
+        &root,
+        vec![ios_registration(ALIAS, instance_id(), Arc::clone(&acib))],
+    );
+    let ids = IdentifierIssuer::new().expect("identifier issuer");
+    let run = send(
+        &host,
+        RuntimeOperation::run_contained_task(
+            ALIAS,
+            ids.mint_holder_id().expect("holder"),
+            ContainedTaskRequest::new(package.display().to_string()).expect("task request"),
+        ),
+        4900,
+    );
+    assert!(
+        !names(run.outcome(), HostCode::DeviceSystemBackendMissing.as_str()),
+        "{run:?}"
+    );
+    let events = events_of(&host);
+    let geometry = events
+        .iter()
+        .find_map(|event| match event.payload() {
+            EventPayload::Task(TaskPayload::Semantic(payload)) => match payload.fact() {
+                TaskSemanticFact::GeometryObserved { observation }
+                    if observation.phase == TaskGeometryPhase::Initial =>
+                {
+                    Some(observation.as_ref().clone())
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("the run's first geometry record: {run:?}"));
+    assert_eq!(
+        geometry.conclusion,
+        TaskGeometryConclusion::Pass,
+        "{geometry:?}"
+    );
+    let run_frame = geometry.frame.as_ref().expect("the run's frame");
+    assert_eq!(run_frame.backend, CaptureBackendName::AcibScreenCapture);
+    assert_eq!(Some(run_frame.extent), CaptureExtent::new(2, 1));
+    let observation = geometry
+        .observation
+        .as_ref()
+        .expect("the display's observation");
+    for observed in [&run_frame.producer, observation] {
+        let CaptureGeometryObservation::Observed(observed) = observed else {
+            panic!("an observed geometry: {observed:?}");
+        };
+        assert_eq!(observed.backend, CaptureBackendName::AcibScreenCapture);
+        assert_eq!(
+            observed.source,
+            CaptureGeometrySource::AcibScreenshot {
+                shape: CaptureFrameShape::Landscape,
+            }
+        );
+        assert_eq!(
+            observed.rotation,
+            CaptureRotationObservation::Observed {
+                rotation: CaptureRotation::R90,
+                source: CaptureRotationSource::PictureShape,
+            }
+        );
+        assert_eq!(
+            Some(observed.logical_display_extent),
+            CaptureExtent::new(2, 1)
+        );
+    }
+    assert!(
+        verbs(&acib).iter().all(|verb| verb == "screenshot"),
+        "frames alone, nothing pressed: {:?}",
+        verbs(&acib)
+    );
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close host");
+}
+
+/// The guarantee the retired start test held, for an iOS handset that is no longer inert: when its
+/// preparation fails at the start (its input does not open), the emulator beside it, the other
+/// policy instance, is prepared as it is alone and available after its self-check; the handset is
+/// not prepared and not available.
+#[test]
+fn ios_run_h10_an_emulator_beside_a_failing_ios_preparation_is_prepared_and_available() {
+    const IPHONE: &str = POLICY_INSTANCE_ALIAS;
+    const EMULATOR: &str = POLICY_INSTANCE_ALIAS_B;
+    let root = TempDir::new().expect("tempdir");
+    let (iphone, emulator) = (instance_id(), instance_id());
+    let opening = || {
+        let state = Arc::new(FakeState::default());
+        state.observed_open.store(true, Ordering::Release);
+        state
+    };
+    let iphone_state = opening();
+    *iphone_state
+        .input_open_error
+        .lock()
+        .expect("the fake's input open") =
+        Some(DeviceError::transient("neutral iOS input open failure"));
+    let host = RuntimeHost::start(
+        config(&root)
+            .with_policy_inputs(PolicyInputSnapshot::new(
+                pending_policy_facts(),
+                pending_policy_resources(),
+            ))
+            .with_stuck_recovery(no_ladder(&[IPHONE, EMULATOR])),
+        Arc::new(
+            FakeProvider::from_entries([
+                (IPHONE.to_owned(), iphone, Arc::clone(&iphone_state)),
+                (EMULATOR.to_owned(), emulator, opening()),
+            ])
+            .with_device_endpoints()
+            .with_resolved_for(IPHONE, resolved_handset(IPHONE, iphone, bound_ios())),
+        ),
+    )
+    .expect("the start goes on beside a failing iOS handset");
+    let events = events_of(&host);
+    assert!(
+        prepared_at_start(&events, emulator),
+        "the emulator beside is prepared as alone"
+    );
+    assert!(
+        !prepared_at_start(&events, iphone),
+        "the iOS handset's preparation failed"
+    );
+    assert_eq!(
+        availabilities(&events, EMULATOR)
+            .last()
+            .map(|(value, _)| *value),
+        Some(Some(true)),
+        "the emulator is available: {:?}",
+        availabilities(&events, EMULATOR)
+    );
+    assert_eq!(
+        availabilities(&events, IPHONE)
+            .last()
+            .map(|(value, _)| *value),
+        Some(Some(false)),
+        "the iOS handset is not: {:?}",
+        availabilities(&events, IPHONE)
+    );
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close host");
+}
+
+/// The bound of the start the retired start test held: an iOS handset whose input's probe never
+/// ends holds the start's preparation only until the Runtime's wait for that probe, which ends it
+/// once, at its own time of at least `ACIB_PROBE_WAIT_MS` and less than the bound of one iOS
+/// handset's preparation (`ACIB_PROBE_WAIT_MS` and `ACIB_SCREENSHOT_WAIT_MS`), and asks it nothing
+/// more (its open failed); the start goes on, that handset is not prepared, and the iOS handset
+/// beside it, the other policy instance, is prepared and available.
+#[test]
+fn ios_run_h11_a_probe_that_never_ends_holds_the_start_no_longer_than_its_bound() {
+    const IPHONE: &str = POLICY_INSTANCE_ALIAS;
+    const BESIDE: &str = POLICY_INSTANCE_ALIAS_B;
+    let root = TempDir::new().expect("tempdir");
+    let (iphone, beside) = (instance_id(), instance_id());
+    let never_ends = Child {
+        output: Vec::new(),
+        status: None,
+        end_confirmed: true,
+    };
+    let hung = ScriptedAcib::scripted(vec![never_ends], Vec::new(), Some(frame()));
+    let other = ScriptedAcib::with(prepared());
+    let registry = ExecutionBackendRegistry::new([
+        ios_registration(IPHONE, iphone, Arc::clone(&hung)),
+        ios_registration_as(BESIDE, beside, other_ios(), Arc::clone(&other)),
+    ])
+    .expect("the registry");
+    let host = RuntimeHost::start(
+        config(&root)
+            .with_policy_inputs(PolicyInputSnapshot::new(
+                pending_policy_facts(),
+                pending_policy_resources(),
+            ))
+            .with_stuck_recovery(no_ladder(&[IPHONE, BESIDE])),
+        Arc::new(registry),
+    )
+    .expect("the start goes on past a probe that never ends");
+    let ended = hung.ended_at();
+    let events = events_of(&host);
+
+    let [(verb, at)] = ended.as_slice() else {
+        panic!("one child the Runtime ended: {ended:?}");
+    };
+    assert_eq!(verb.as_str(), "hid-probe");
+    let probe_wait = Duration::from_millis(actingcommand_device::ACIB_PROBE_WAIT_MS);
+    let bound = Duration::from_millis(
+        actingcommand_device::ACIB_PROBE_WAIT_MS + actingcommand_device::ACIB_SCREENSHOT_WAIT_MS,
+    );
+    assert!(
+        *at >= probe_wait,
+        "{at:?} ended before its wait {probe_wait:?}"
+    );
+    assert!(*at < bound, "{at:?} is past the bound {bound:?}");
+    assert_eq!(
+        hung.arguments.lock().expect("arguments")[0][0],
+        "hid-probe",
+        "the start asked the hung handset its probe first"
+    );
+    assert!(
+        !prepared_at_start(&events, iphone),
+        "the hung handset's preparation failed"
+    );
+    assert!(
+        prepared_at_start(&events, beside),
+        "the iOS handset beside is prepared"
+    );
+    assert_eq!(
+        availabilities(&events, BESIDE)
+            .last()
+            .map(|(value, _)| *value),
+        Some(Some(true)),
+        "the handset beside is available: {:?}",
+        availabilities(&events, BESIDE)
     );
     assert!(host.fatal_error().expect("runtime health").is_none());
     host.close().expect("close host");

@@ -6,7 +6,7 @@
 // private file's key as its fingerprint, as it is, in the record of an Android handset's shape. The
 // key is a neutral fake, and no identifier of a phone exists anywhere here.
 //
-// Workflow #479 IOS-RUN (0.12.115; brief rd-1123/brief-479-ios-input.md): an iOS handset has an
+// Workflow #479 IOS-RUN (0.12.116; brief rd-1123/brief-479-ios-input.md): an iOS handset has an
 // input, a run's capture, a self-check and a foreground gate now, so it is no longer inert: it is
 // prepared at the start, available to policy after its self-check, and its tap, swipe, pause,
 // resume and self-check are an ordinary instance's. The tests of this row that pinned its inertness
