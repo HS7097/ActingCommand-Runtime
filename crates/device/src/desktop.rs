@@ -576,7 +576,7 @@ mod os {
     }
 
     /// The enumeration callback of [`desktop_names`]: one desktop's name.
-    unsafe extern "system" fn push_desktop_name(name: *mut u16, names: isize) -> i32 {
+    unsafe extern "system" fn push_desktop_name(name: *const u16, names: isize) -> i32 {
         // SAFETY: `names` is the `Vec<String>` `desktop_names` passes, alive and not otherwise
         // used during the enumeration; `name` is the NUL-terminated name the system passes.
         let names = unsafe { &mut *(names as *mut Vec<String>) };
