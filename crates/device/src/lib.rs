@@ -31,8 +31,8 @@ mod tests {
     // Workflow #511 HOSTDESK-3 (0.12.115): the placement of a host program on its desktop through
     // a fake desktop system that changes as the placement acts.
     mod gate_511_hostdesk3;
-    // Workflow #511 HOSTDESK-4 (0.12.116): a host program started by plain paths, and the
-    // withdrawal of one the placement started, which ends nothing of anyone else's.
+    // Workflow #511 HOSTDESK-4 (0.12.116): a host program started by plain paths, a placement on
+    // the default desktop that starts nothing, and the rule of the withdrawal (fix round 2).
     mod gate_511_hostdesk4;
 }
 
@@ -78,7 +78,7 @@ pub use desktop::{
     HostWithdrawal, INTERACTIVE_WINDOW_STATION, PlacementHazard, ProcessEnd, ProcessSnapshotEntry,
     ProcessStart, StartError, StartedProcess, SystemDesktop, landing_desktop, place_host_program,
     placement_hazard, placement_mismatch, read_host_placement, target_desktop,
-    withdraw_host_program,
+    withdraw_host_program, withdrawal_desktop,
 };
 pub use device_serial::{DeviceSerial, handset_label};
 pub use device_state::*;

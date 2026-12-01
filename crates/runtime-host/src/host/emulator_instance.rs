@@ -367,8 +367,8 @@ impl ControlMode<'_> {
 
     /// #411 A50: before a restart waits for its old VM to exit, the key is renewed to the wait's
     /// bound, whoever holds it (the ladder renews its key only before its own steps). Workflow
-    /// #511 HOSTDESK-4: and before a Start's launch is dispatched a second time after its
-    /// placement was withdrawn, to the Start's bound.
+    /// #511 HOSTDESK-4: and before a Start's launch is dispatched a second time after the rule of
+    /// the withdrawal ended the host program, to the Start's bound.
     fn renew_for_exit_wait(
         &mut self,
         host: &HostShared,
@@ -1456,39 +1456,19 @@ impl HostShared {
         let mut controlled = self
             .execution()?
             .control_instance(&resolved.instance_alias, action);
-        // Workflow #511 HOSTDESK-4: the first launch after a placement is its check. A Start's
-        // launch the vendor's command line refused, of the instance whose start decision placed
-        // the host program, withdraws that host program (`withdraw_refused_placement`); the key
-        // is renewed to the Start's bound again and the launch is dispatched once more, once, so
-        // that the vendor's command line brings the host program up its own way. Its answer is
-        // the Start's, as any launch's.
-        if self.withdraw_refused_placement(
-            instance_id,
-            &resolved.instance_alias,
-            action,
-            &controlled,
-            mode.automatic(),
-        )? {
-            if let Err(refused) = mode.renew_for_exit_wait(self, OPERATOR_START_BOUND_MS) {
-                return Err(self.renewal_refused(
-                    mode,
-                    links,
-                    record_action,
-                    instance_id,
-                    refused,
-                    EffectDisposition::Indeterminate,
-                ));
-            }
-            controlled = self
-                .execution()?
-                .control_instance(&resolved.instance_alias, action);
-        }
+        // Workflow #511 HOSTDESK-4 fix round 2: a Start's launch the vendor's command line refused
+        // asks the rule of the withdrawal; when it ended the host program, the launch is
+        // dispatched once more, once (`launch_again_after_withdrawal`).
+        let again =
+            self.launch_again_after_withdrawal(resolved, &links, action, mode, &mut controlled);
         // #503 MEM (register §1.556): every Start of any kind returns here, whatever its result;
         // the automatic starts' spacing counts from it. Nothing waits here. #503 MEM-3 fix round
-        // 1: a ladder rung's mark of this Start under way ends here with the stamp.
+        // 1: a ladder rung's mark of this Start under way ends here with the stamp. Workflow #511
+        // HOSTDESK-4 fix round 2: a Start whose renewal before its second launch was refused too.
         if action == EmulatorInstanceAction::Start {
             self.note_emulator_start_returned(instance_id)?;
         }
+        again?;
         let outcome = match controlled {
             Ok(outcome) => outcome,
             Err(failure) => {
@@ -1842,6 +1822,52 @@ impl HostShared {
             effect,
             None,
         ))
+    }
+
+    /// Workflow #511 HOSTDESK-4 fix round 2: after the launch of `resolved`'s `action`, answered
+    /// `controlled`, the rule of the withdrawal (`withdraw_refusing_host`). When it ended the host
+    /// program, the key is renewed to the Start's bound and the launch dispatched once more, once:
+    /// its answer replaces `controlled`, its time the whole Start's (the refused launch's, the
+    /// withdrawal's and its own). A refused renewal ends the control as any refused renewal does,
+    /// its effect indeterminate (a launch ran); the caller stamps the Start's return first.
+    fn launch_again_after_withdrawal(
+        &self,
+        resolved: &RegisteredInstance,
+        links: &EventLinksDraft,
+        action: EmulatorInstanceAction,
+        mode: &mut ControlMode<'_>,
+        controlled: &mut actingcommand_device::EmulatorControlResult<EmulatorControlOutcome>,
+    ) -> Result<(), ControlFailure> {
+        let instance_id = resolved.instance_id();
+        let Some(before_ms) = self.withdraw_refusing_host(
+            instance_id,
+            &resolved.instance_alias,
+            action,
+            controlled,
+            mode.automatic(),
+        )?
+        else {
+            return Ok(());
+        };
+        if let Err(refused) = mode.renew_for_exit_wait(self, OPERATOR_START_BOUND_MS) {
+            let record_action = mode.record_action(action);
+            return Err(self.renewal_refused(
+                mode,
+                links.clone(),
+                record_action,
+                instance_id,
+                refused,
+                EffectDisposition::Indeterminate,
+            ));
+        }
+        *controlled = self
+            .execution()?
+            .control_instance(&resolved.instance_alias, action);
+        match controlled {
+            Ok(outcome) => outcome.elapsed_ms = outcome.elapsed_ms.saturating_add(before_ms),
+            Err(failure) => failure.elapsed_ms = failure.elapsed_ms.saturating_add(before_ms),
+        }
+        Ok(())
     }
 
     /// Workflow #369 Q-5: an operator control whose renewal was refused (`lease_expired`,

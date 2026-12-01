@@ -12,13 +12,13 @@
 //!
 //! Workflow #511 HOSTDESK-4 (since 0.12.116): the host program's executable by its plain path
 //! (discovery's path of the vendor's command line is canonical, so verbatim; the command line
-//! itself is still run by that path), and the withdrawal of a host program a placement started,
-//! with its own helpers, when the launch that followed it was refused.
+//! itself is still run by that path), and, fix round 2, the rule of the withdrawal of the host
+//! program, with its own helpers, when a launch was refused.
 
 use crate::desktop::{
     HOST_PLACEMENT_READ_BOUND, HostPlacementReport, HostPlacementRequest, HostProgram,
-    HostProgramProcesses, HostProgramRoles, HostWithdrawal, StartedProcess, SystemDesktop,
-    place_host_program, plain_path, read_host_placement, withdraw_host_program,
+    HostProgramProcesses, HostProgramRoles, HostWithdrawal, SystemDesktop, place_host_program,
+    plain_path, read_host_placement, withdraw_host_program,
 };
 use crate::discovery::{DeviceDiscoveryProcess, mumu_instance_id};
 use actingcommand_contract::EmulatorHostPlacement;
@@ -109,8 +109,13 @@ pub fn place_mumu_host(
     place_host_program(&SystemDesktop, &SystemDesktop, &program, request)
 }
 
-/// HOSTDESK-4: the withdrawal of MuMu's host program `placed`, which a placement started, and of
-/// its own helpers (`withdraw_host_program`). `None` on a platform without window stations.
-pub fn withdraw_mumu_host(placed: StartedProcess) -> Option<HostWithdrawal> {
-    withdraw_host_program(&SystemDesktop, &SystemDesktop, &MUMU_HOST_PROCESSES, placed)
+/// HOSTDESK-4 fix round 2: the rule of the withdrawal of MuMu's host program and its own helpers
+/// (`withdraw_host_program`), whoever started it. `None` on a platform without window stations.
+pub fn withdraw_mumu_host() -> Option<HostWithdrawal> {
+    withdraw_host_program(
+        &SystemDesktop,
+        &SystemDesktop,
+        &MUMU_HOST_ROLES,
+        &MUMU_HOST_PROCESSES,
+    )
 }

@@ -564,14 +564,11 @@ impl ExecutionKernel {
         self.provider.place_emulator_host(request)
     }
 
-    /// Workflow #511 HOSTDESK-4: the withdrawal of the host program `placed` that a placement
-    /// started, driven on the provider directly: no session is opened or touched. `None` when the
+    /// Workflow #511 HOSTDESK-4 (fix round 2): the rule of the withdrawal of the emulator host
+    /// program, driven on the provider directly: no session is opened or touched. `None` when the
     /// provider has no emulator host.
-    pub fn withdraw_emulator_host(
-        &self,
-        placed: actingcommand_device::StartedProcess,
-    ) -> Option<actingcommand_device::HostWithdrawal> {
-        self.provider.withdraw_emulator_host(placed)
+    pub fn withdraw_emulator_host(&self) -> Option<actingcommand_device::HostWithdrawal> {
+        self.provider.withdraw_emulator_host()
     }
 
     /// Rebinds the provider's endpoint after emulator control. A retained session would keep

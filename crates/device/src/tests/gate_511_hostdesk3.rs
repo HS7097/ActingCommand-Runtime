@@ -5,9 +5,9 @@
 //! placement ends and starts them, on a clock that moves only while the placement waits. Neutral
 //! names as in HOSTDESK-1 (one host program, emulators, two services) and a busy process, a helper
 //! and an updater; the window station lists `Default` and `background`, the calling thread runs on
-//! `Default`. Nothing of this machine is read, started or ended. Workflow #511 HOSTDESK-4: a
-//! placement reports the started host program's creation time, every start is the host program's,
-//! and the fake serves HOSTDESK-4's tests of the withdrawal.
+//! `Default`. Nothing of this machine is read, started or ended. Workflow #511 HOSTDESK-4: every
+//! start is the host program's, and the fake serves HOSTDESK-4's tests of the rule of the
+//! withdrawal (a process found exited or not ended at its end, a helper born just before it).
 
 use super::gate_511_hostdesk1::{BACKGROUND, DEFAULT, EMULATOR, HOST, SERVICE_A, SERVICE_B};
 use crate::desktop::{
@@ -21,9 +21,9 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-const BUSY: &str = "vendor-tool.exe";
+pub(super) const BUSY: &str = "vendor-tool.exe";
 pub(super) const HELPER: &str = "helper.exe";
-const UPDATER: &str = "updater.exe";
+pub(super) const UPDATER: &str = "updater.exe";
 /// The executable, relative: no path of a machine.
 const EXECUTABLE: &str = "vendor/host/host-program.exe";
 /// The placement's bound.
@@ -70,6 +70,12 @@ pub(super) struct World {
     breakaway_allowed: bool,
     /// The id whose process the end finds of another creation time (its id reused meanwhile).
     pub(super) reused_at_end: Option<u32>,
+    /// HOSTDESK-4: the id whose process the end finds exited already (gone, ended all the same).
+    pub(super) exited_at_end: Option<u32>,
+    /// HOSTDESK-4: the id whose process the end cannot end (the system's error 5).
+    pub(super) end_fails: Option<u32>,
+    /// HOSTDESK-4: helpers (id, parent, creation time) born just before the first process ends.
+    pub(super) born_at_end: Vec<(u32, u32, u64)>,
     opened: Vec<String>,
     started: Vec<Start>,
     ended: Vec<u32>,
@@ -120,6 +126,9 @@ impl Fake {
             executable_present: true,
             breakaway_allowed: true,
             reused_at_end: None,
+            exited_at_end: None,
+            end_fails: None,
+            born_at_end: Vec::new(),
             opened: Vec::new(),
             started: Vec::new(),
             ended: Vec::new(),
@@ -193,9 +202,9 @@ impl Fake {
         place_host_program(self, self, &program, &request)
     }
 
-    /// HOSTDESK-4: the withdrawal of `placed`, a host program a placement started.
-    pub(super) fn withdraw(&self, placed: StartedProcess) -> Option<HostWithdrawal> {
-        withdraw_host_program(self, self, &PROCESSES, placed)
+    /// HOSTDESK-4 fix round 2: the rule of the withdrawal, made now.
+    pub(super) fn withdraw(&self) -> Option<HostWithdrawal> {
+        withdraw_host_program(self, self, &ROLES, &PROCESSES)
     }
 
     pub(super) fn ended(&self) -> Vec<u32> {
@@ -356,6 +365,12 @@ impl DesktopControl for Fake {
         _wait: Duration,
     ) -> Result<ProcessEnd, DesktopSystemError> {
         let mut world = self.0.borrow_mut();
+        for (helper, parent, born) in std::mem::take(&mut world.born_at_end) {
+            world.add(helper, HELPER, parent, born, None);
+        }
+        if world.end_fails == Some(process_id) {
+            return Err(DesktopSystemError::Os(5));
+        }
         let reused = world.reused_at_end == Some(process_id);
         let Some(index) = world
             .processes
@@ -371,7 +386,10 @@ impl DesktopControl for Fake {
             return Ok(ProcessEnd::IdentityChanged);
         }
         world.processes.remove(index);
-        world.ended.push(process_id);
+        // HOSTDESK-4: one that had exited already is gone, ended by no one.
+        if world.exited_at_end != Some(process_id) {
+            world.ended.push(process_id);
+        }
         Ok(ProcessEnd::Exited)
     }
 
@@ -410,7 +428,6 @@ fn hostdesk3_a_host_program_on_another_desktop_is_replaced_and_only_its_own_help
         fake.place(BACKGROUND, true),
         Some(HostPlacementReport::Replaced {
             process_id: FIRST_STARTED,
-            created: Some(u64::from(FIRST_STARTED)),
             replaced: 10,
             helpers_ended: 1,
             helpers_left: 0,
@@ -524,7 +541,6 @@ fn hostdesk3_a_host_program_that_does_not_run_is_started_on_the_target() {
         fake.place(BACKGROUND, true),
         Some(HostPlacementReport::Started {
             process_id: FIRST_STARTED,
-            created: Some(u64::from(FIRST_STARTED)),
             elapsed: Duration::from_secs(1),
         })
     );

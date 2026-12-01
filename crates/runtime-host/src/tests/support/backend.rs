@@ -777,14 +777,22 @@ pub(super) type FakeEmulatorHostScript =
 
 /// Workflow #511 HOSTDESK-3: the placements a fake provider answers, in order (`untouched` once
 /// they are used up), and every request it was asked (`FakeProvider::with_host_placements`).
-/// HOSTDESK-4: and every host program it was asked to withdraw, each withdrawal answered with
-/// nothing left.
+/// HOSTDESK-4 fix round 2: the rule of the withdrawal reads where the host program runs (the
+/// provider's next read) and, where the device crate's `withdrawal_desktop` lets it act, answers
+/// the next of `withdrawals` (once they are used up: the host program `FAKE_HOST_PROGRAM` ended
+/// on the read's desktop, nothing left); every answer that is not `untouched` is kept in
+/// `withdrawn`.
 #[derive(Default)]
 pub(super) struct FakeHostPlacements {
     pub(super) reports: VecDeque<actingcommand_device::HostPlacementReport>,
     pub(super) requests: Vec<actingcommand_device::HostPlacementRequest>,
-    pub(super) withdrawn: Vec<actingcommand_device::StartedProcess>,
+    pub(super) withdrawals: VecDeque<actingcommand_device::HostWithdrawal>,
+    pub(super) withdrawn: Vec<actingcommand_device::HostWithdrawal>,
 }
+
+/// Workflow #511 HOSTDESK-4 fix round 2: the process id of the host program a fake provider's
+/// withdrawal ends unless its script says otherwise.
+pub(super) const FAKE_HOST_PROGRAM: u32 = 10;
 
 /// Workflow #511 HOSTDESK-3: a fake provider's placements, shared with the test.
 pub(super) type FakeHostPlacementScript = Arc<std::sync::Mutex<FakeHostPlacements>>;
@@ -1859,19 +1867,27 @@ impl ExecutionBackendProvider for FakeProvider {
         )
     }
 
-    /// Workflow #511 HOSTDESK-4: the withdrawal recorded and answered with nothing left; `None`
-    /// without a placement script.
-    fn withdraw_emulator_host(
-        &self,
-        placed: actingcommand_device::StartedProcess,
-    ) -> Option<actingcommand_device::HostWithdrawal> {
+    /// Workflow #511 HOSTDESK-4 fix round 2: the rule of the withdrawal on the provider's next
+    /// read of where the host program runs (`FakeHostPlacements`); `None` without a placement
+    /// script or a read script.
+    fn withdraw_emulator_host(&self) -> Option<actingcommand_device::HostWithdrawal> {
         let script = self.host_placements.as_ref()?;
-        script
-            .lock()
-            .expect("the placement script")
-            .withdrawn
-            .push(placed);
-        Some(actingcommand_device::HostWithdrawal::default())
+        let placement = self.read_emulator_host()?;
+        let mut script = script.lock().expect("the placement script");
+        let Some(desktop) = actingcommand_device::withdrawal_desktop(&placement) else {
+            return Some(actingcommand_device::HostWithdrawal::Untouched);
+        };
+        let answer = script.withdrawals.pop_front().unwrap_or_else(|| {
+            actingcommand_device::HostWithdrawal::Ended {
+                process_id: FAKE_HOST_PROGRAM,
+                desktop: desktop.to_owned(),
+                left: 0,
+            }
+        });
+        if answer != actingcommand_device::HostWithdrawal::Untouched {
+            script.withdrawn.push(answer.clone());
+        }
+        Some(answer)
     }
 
     /// Workflow #369 review C-2: `Some(port)` binds the fake's discovered endpoint again,

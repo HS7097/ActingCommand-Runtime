@@ -266,7 +266,6 @@ fn hostdesk3_placement_attempts_are_spaced_by_the_runtime_clock_not_counted() {
     let script = placements(vec![
         HostPlacementReport::Replaced {
             process_id: 1_000,
-            created: Some(1_000),
             replaced: 10,
             helpers_ended: 1,
             helpers_left: 0,

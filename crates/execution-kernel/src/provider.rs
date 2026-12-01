@@ -2148,16 +2148,13 @@ pub trait ExecutionBackendProvider: Send + Sync + 'static {
         None
     }
 
-    /// Workflow #511 HOSTDESK-4 (since 0.12.116): the withdrawal of the emulator host program
-    /// `placed` that [`Self::place_emulator_host`] started, when the vendor's command line refused
-    /// the launch that followed it: that host program is ended only while its id names the process
-    /// of `placed`'s creation time, then its own helpers; nothing else. `None`: the provider has no
-    /// emulator host or the platform has no window stations. Providers without an emulator host
-    /// keep this `None`: they end nothing.
-    fn withdraw_emulator_host(
-        &self,
-        _placed: actingcommand_device::StartedProcess,
-    ) -> Option<actingcommand_device::HostWithdrawal> {
+    /// Workflow #511 HOSTDESK-4 (since 0.12.116; fix round 2): the rule of the withdrawal of the
+    /// emulator host program, asked when the vendor's command line refused a launch: on the
+    /// strong evidence a placement needs, a host program that runs alone on a desktop other than
+    /// the default one is ended by its id and creation time, whoever started it, then its own
+    /// helpers; nothing else. `None`: the provider has no emulator host or the platform has no
+    /// window stations. Providers without an emulator host keep this `None`: they end nothing.
+    fn withdraw_emulator_host(&self) -> Option<actingcommand_device::HostWithdrawal> {
         None
     }
 

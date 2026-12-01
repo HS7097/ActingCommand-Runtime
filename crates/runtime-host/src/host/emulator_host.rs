@@ -52,21 +52,21 @@
 //! (`HostShared::emulator_host_placement`). No thread and no timer: only a start decision places.
 //!
 //! Workflow #511 HOSTDESK-4 (since 0.12.116): the provider starts the host program by plain paths,
-//! and **the first launch after a placement is its check** (a read-only query of the vendor's
-//! command line answered while the host program took no command, so none is asked). A placement
-//! that started a host program (or started one in place of another) leaves it pending under the
-//! instance whose start decision placed it (`PlacementAttempts::placed`); each start decision of
-//! that instance places anew or clears it, and any launch that succeeds confirms it. When the
-//! vendor's command line refuses the launch of that instance's Start (a non-zero exit, whatever
-//! its code, or an error envelope; `launch_refused`), the provider withdraws that host program
-//! with its own helpers, `emulator_host_placement_failed` is recorded with `placement_failure`
-//! `not_taking_commands` (the ended host program `pid`, the replaced one `replaced_pid`, the
-//! launch's `exit_code`, what could not be ended `remaining_count`, the system's error
-//! `os_error`), and the Start's launch is dispatched once more, in the same start, so that the
-//! vendor's command line brings the host program up its own way (`withdraw_refused_placement`,
-//! asked by the provider step of every control). The withdrawal is an attempt, so the next
-//! placement is `placement_spacing_ms` later; nothing is counted. A launch refused without such a
-//! placement ends nothing.
+//! and a placement whose desktop is the default one starts none (it only ends one found on another
+//! desktop; the vendor's command line brings its own up there), so a host program the Runtime
+//! starts runs only on another desktop. Fix round 1: **one rule, nothing remembered**
+//! (`withdraw_refusing_host`, asked by the provider step of every control). When the vendor's
+//! command line refuses a Start's launch (a non-zero exit, whatever its code, or an error envelope;
+//! `launch_refused`), whichever instance's, before or after a restart of the Runtime, the provider
+//! reads again and, only on the strong evidence a placement needs and only for a host program on a
+//! desktop other than the default one, ends it with its own helpers, whoever started it.
+//! `emulator_host_placement_failed` is recorded with `placement_failure` `not_taking_commands`
+//! (the host program `pid` and its `desktop`, the launch's `exit_code`, what could not be ended
+//! `remaining_count`, the system's error `os_error` when the host program could not be ended);
+//! when it was ended, the Start's launch is dispatched once more, in the same start, so that the
+//! vendor's command line brings the host program up its own way. Anything else ends nothing and
+//! dispatches nothing more. The withdrawal is an attempt, so the next placement is
+//! `placement_spacing_ms` later; the rule itself is held by no spacing and counts nothing.
 
 use super::*;
 use crate::codes::{HostCode, HostLocation};
@@ -76,7 +76,7 @@ use actingcommand_contract::{
 };
 use actingcommand_device::{
     EmulatorControlFailure, EmulatorControlOutcome, EmulatorControlResult, HostPlacementReport,
-    HostPlacementRequest, PlacementHazard, StartedProcess, placement_hazard, target_desktop,
+    HostPlacementRequest, HostWithdrawal, PlacementHazard, placement_hazard, target_desktop,
 };
 
 /// How often an automatic start the danger state holds reads where the host program runs again,
@@ -204,55 +204,11 @@ pub(super) struct PlacementReads {
 
 /// Workflow #511 HOSTDESK-3: the memory of the placements, host-wide: when the latest attempt
 /// began on the Runtime's monotonic clock. Its lock is held through a placement, so placements run
-/// one at a time and the next one reads what the last did. HOSTDESK-4: and the host program the
-/// latest placement started, until a launch tells whether it takes commands; held through a
-/// withdrawal too.
+/// one at a time and the next one reads what the last did. HOSTDESK-4 fix round 2: held through a
+/// withdrawal too, which is an attempt.
 #[derive(Default)]
 pub(super) struct PlacementAttempts {
     latest_ms: Option<u64>,
-    placed: Option<PlacedHost>,
-}
-
-/// Workflow #511 HOSTDESK-4: a host program a start decision's placement started: the instance
-/// whose start decision placed it, the process (its id and creation time), the host program it
-/// replaced, and the desktop it was placed on.
-struct PlacedHost {
-    instance_id: InstanceId,
-    host: StartedProcess,
-    replaced: Option<u32>,
-    desktop: String,
-}
-
-/// Workflow #511 HOSTDESK-4: the host program `report` started for the start decision of
-/// `instance_id` on `desktop`, if it started one.
-fn placed_host(
-    report: Option<&HostPlacementReport>,
-    instance_id: InstanceId,
-    desktop: &str,
-) -> Option<PlacedHost> {
-    let (process_id, created, replaced) = match report? {
-        HostPlacementReport::Started {
-            process_id,
-            created,
-            ..
-        } => (*process_id, *created, None),
-        HostPlacementReport::Replaced {
-            process_id,
-            created,
-            replaced,
-            ..
-        } => (*process_id, *created, Some(*replaced)),
-        _ => return None,
-    };
-    Some(PlacedHost {
-        instance_id,
-        host: StartedProcess {
-            process_id,
-            created,
-        },
-        replaced,
-        desktop: desktop.to_owned(),
-    })
 }
 
 /// Workflow #511 HOSTDESK-4: whether the vendor's command line refused a Start's launch itself:
@@ -277,6 +233,7 @@ fn placement_attempted(report: &HostPlacementReport) -> bool {
         | HostPlacementReport::UpdaterRunning { .. } => false,
         HostPlacementReport::Started { .. }
         | HostPlacementReport::Replaced { .. }
+        | HostPlacementReport::Ended { .. }
         | HostPlacementReport::BreakawayRefused { .. }
         | HostPlacementReport::Failed { .. } => true,
     }
@@ -315,7 +272,6 @@ fn placement_outcome(
         HostPlacementReport::Started {
             process_id,
             elapsed,
-            ..
         } => (
             EventSeverity::Info,
             outcome(HostCode::EmulatorHostStarted)
@@ -328,11 +284,25 @@ fn placement_outcome(
             helpers_ended,
             helpers_left,
             elapsed,
-            ..
         } => (
             EventSeverity::Info,
             outcome(HostCode::EmulatorHostReplaced)
                 .pid(*process_id)
+                .replaced_pid(*replaced)
+                .count(*helpers_ended)
+                .remaining_count(*helpers_left)
+                .elapsed_ms(*elapsed),
+        ),
+        // HOSTDESK-4 fix round 2: on the default desktop the vendor's command line, run next,
+        // brings the host program up; the Runtime started none, so no `pid`.
+        HostPlacementReport::Ended {
+            replaced,
+            helpers_ended,
+            helpers_left,
+            elapsed,
+        } => (
+            EventSeverity::Info,
+            outcome(HostCode::EmulatorHostReplaced)
                 .replaced_pid(*replaced)
                 .count(*helpers_ended)
                 .remaining_count(*helpers_left)
@@ -570,15 +540,7 @@ impl HostShared {
             wait: Duration::from_millis(settings.placement_wait_ms),
             may_attempt: retry_after_ms == 0,
         };
-        let report = self.execution()?.place_emulator_host(&request);
-        // HOSTDESK-4: this decision's placement replaces what an earlier one of this instance left
-        // pending; another instance's stays.
-        let kept = attempts
-            .placed
-            .take()
-            .filter(|placed| placed.instance_id != instance_id);
-        attempts.placed = placed_host(report.as_ref(), instance_id, &desktop).or(kept);
-        let Some(report) = report else {
+        let Some(report) = self.execution()?.place_emulator_host(&request) else {
             return Ok(());
         };
         if placement_attempted(&report) {
@@ -611,63 +573,77 @@ impl HostShared {
         )
     }
 
-    /// Workflow #511 HOSTDESK-4: what the launch of `alias`'s (`instance_id`) `action`, answered
-    /// `controlled`, tells of the host program a placement started. A launch that succeeded
-    /// confirms it: it is pending no more. A Start's launch that the vendor's command line refused
-    /// (`launch_refused`), of the instance whose start decision placed it, withdraws it through the
-    /// provider (by its id and creation time, with its own helpers) and records
-    /// `emulator_host_placement_failed` `not_taking_commands` (`automatic`: also as a report line);
-    /// `true` then, so that the Start's launch is dispatched once more. Anything else ends nothing:
-    /// `false`. The withdrawal is an attempt: the spacing counts from it.
-    pub(super) fn withdraw_refused_placement(
+    /// Workflow #511 HOSTDESK-4 fix round 2: the rule of the withdrawal after the launch of
+    /// `alias`'s (`instance_id`) `action`, answered `controlled`. Only a Start's launch that the
+    /// vendor's command line refused (`launch_refused`) asks for it, whichever instance's and with
+    /// nothing remembered of any placement; the placements' lock is taken then and only then. The
+    /// provider ends a host program only on the strong evidence a placement needs and only on a
+    /// desktop other than the default one (the device crate's `withdraw_host_program`). What it
+    /// did is one `emulator_host_placement_failed` `not_taking_commands` (`automatic`: also as a
+    /// report line) and an attempt, which the placements' spacing counts from; the rule itself is
+    /// held by no spacing. `Some` when the host program was ended: how long the Start took before
+    /// its second launch (the refused launch's own time and the withdrawal's on the Runtime clock),
+    /// so that the launch is dispatched once more. `None` when nothing was ended: nothing more is
+    /// dispatched.
+    pub(super) fn withdraw_refusing_host(
         &self,
         instance_id: InstanceId,
         alias: &str,
         action: actingcommand_contract::EmulatorInstanceAction,
         controlled: &EmulatorControlResult<EmulatorControlOutcome>,
         automatic: bool,
-    ) -> RuntimeHostResult<bool> {
+    ) -> RuntimeHostResult<Option<u64>> {
         if action != actingcommand_contract::EmulatorInstanceAction::Start {
-            return Ok(false);
+            return Ok(None);
         }
+        let failure = match controlled {
+            Err(failure) if launch_refused(failure) => failure,
+            _ => return Ok(None),
+        };
+        let began_ms = self.monotonic_ms()?;
         let mut attempts = lock(
             &self.emulator_host_placement,
             HostLocation::EmulatorHostPlacement,
         )?;
-        let exit_code = match controlled {
-            Ok(_) => {
-                attempts.placed = None;
-                return Ok(false);
+        let Some(withdrawal) = self.execution()?.withdraw_emulator_host() else {
+            return Ok(None);
+        };
+        let withdrawn = |process_id: u32, desktop: &str, left: u32| {
+            Outcome::new(HostCode::EmulatorHostPlacementFailed)
+                .alias(alias)
+                .desktop(desktop)
+                .placement_failure(EmulatorHostPlacementFailure::NotTakingCommands)
+                .pid(process_id)
+                .remaining_count(left)
+        };
+        let (outcome, ended) = match withdrawal {
+            HostWithdrawal::Untouched => return Ok(None),
+            HostWithdrawal::Ended {
+                process_id,
+                desktop,
+                left,
+            } => (withdrawn(process_id, &desktop, left), true),
+            HostWithdrawal::EndFailed {
+                process_id,
+                desktop,
+                left,
+                os_error,
+            } => {
+                let outcome = withdrawn(process_id, &desktop, left);
+                let outcome = match os_error {
+                    Some(os_error) => outcome.os_error(os_error),
+                    None => outcome,
+                };
+                (outcome, false)
             }
-            Err(failure) if launch_refused(failure) => failure.exit_code,
-            Err(_) => return Ok(false),
         };
-        let Some(placed) = attempts
-            .placed
-            .take_if(|placed| placed.instance_id == instance_id)
-        else {
-            return Ok(false);
-        };
-        let Some(withdrawal) = self.execution()?.withdraw_emulator_host(placed.host) else {
-            return Ok(false);
-        };
-        attempts.latest_ms = Some(self.monotonic_ms()?);
+        let now_ms = self.monotonic_ms()?;
+        attempts.latest_ms = Some(now_ms);
         drop(attempts);
-        let mut outcome = Outcome::new(HostCode::EmulatorHostPlacementFailed)
-            .alias(alias)
-            .desktop(placed.desktop.as_str())
-            .placement_failure(EmulatorHostPlacementFailure::NotTakingCommands)
-            .pid(placed.host.process_id)
-            .remaining_count(withdrawal.left);
-        if let Some(replaced) = placed.replaced {
-            outcome = outcome.replaced_pid(replaced);
-        }
-        if let Some(exit_code) = exit_code {
-            outcome = outcome.exit_code(exit_code);
-        }
-        if let Some(os_error) = withdrawal.os_error {
-            outcome = outcome.os_error(os_error);
-        }
+        let outcome = match failure.exit_code {
+            Some(exit_code) => outcome.exit_code(exit_code),
+            None => outcome,
+        };
         self.record_host_event(
             HostLocation::EmulatorHostPlacement,
             instance_id,
@@ -675,7 +651,10 @@ impl HostShared {
             outcome,
             automatic,
         )?;
-        Ok(true)
+        let before_ms = failure
+            .elapsed_ms
+            .saturating_add(now_ms.saturating_sub(began_ms));
+        Ok(ended.then_some(before_ms))
     }
 
     /// What a start decision tells a person: a `runtime.failed` record under the instance's links

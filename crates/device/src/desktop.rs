@@ -34,13 +34,17 @@
 //! the vendor's own start by a plain one. So a host program's executable is named by its plain
 //! path (`plain_path`, applied where the provider derives it from the installation), from which
 //! its command line (`start_command_line`) and working directory follow; a replaced one's own
-//! arguments are found after its program in either writing (`arguments_of`). A read-only query
-//! of the vendor's command line answered while that host program took no command, so no such
-//! query tells whether a host program takes commands: the first launch after a placement does.
-//! A placement reports the started host program's creation time, and [`withdraw_host_program`]
-//! ends that host program (by its id and creation time) and its own helpers, nothing else, when
-//! the Runtime finds the launch refused. A host program someone else started is never ended for
-//! it.
+//! arguments are found after its program in either writing (`arguments_of`). A placement whose
+//! target is the default desktop starts nothing: it only ends a host program found elsewhere, and
+//! the vendor's command line brings its own up there; so a host program the Runtime starts runs
+//! only on another desktop. A read-only query of the vendor's command line answered while that
+//! host program took no command, so no query tells whether a host program takes commands; fix
+//! round 1: nor does any memory of a placement. [`withdraw_host_program`] is one rule, made when
+//! the Runtime finds a launch refused: on the strong evidence a placement needs (no emulator, no
+//! busy process, no updater, no service twice, one host program, a read that could tell), a host
+//! program that runs on a desktop other than the default one is ended by its id and creation time,
+//! whoever started it, then its own helpers; one on the default desktop, where a person may be
+//! looking at it, is never ended.
 
 use actingcommand_contract::{
     EmulatorHostMismatch, EmulatorHostPlace, EmulatorHostPlacement, EmulatorHostPlacementFailure,
@@ -521,8 +525,8 @@ fn side(
 
 /// Workflow #511 HOSTDESK-3: how long a helper process of a replaced host program is waited for
 /// once it was ended, at most (its end is certain once asked; the wait only lets it go first).
-/// HOSTDESK-4: and how long a withdrawn host program and each of its helpers is waited for, at
-/// most, so that it is gone before the vendor's command line brings up its own.
+/// HOSTDESK-4: and how long a host program the rule of the withdrawal ends and each of its helpers
+/// is waited for, at most, so that it is gone before the vendor's command line brings up its own.
 const HELPER_EXIT_WAIT: Duration = Duration::from_secs(1);
 /// Workflow #511 HOSTDESK-3: how often a placement reads again while it waits for the host program
 /// it started to show on the target desktop.
@@ -588,15 +592,29 @@ pub(crate) fn plain_path(path: &Path) -> Option<PathBuf> {
     Some(plain)
 }
 
-/// Workflow #511 HOSTDESK-4: what one withdrawal of a host program the placement started did
-/// ([`withdraw_host_program`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct HostWithdrawal {
-    /// How many of the host program and its own helpers could not be ended (a listing of its
-    /// helpers that failed counts one); 0 when nothing of it is left.
-    pub left: u32,
-    /// The system's error when the host program itself could not be ended.
-    pub os_error: Option<u32>,
+/// Workflow #511 HOSTDESK-4 fix round 2: what one withdrawal did ([`withdraw_host_program`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HostWithdrawal {
+    /// Nothing was ended: the read did not show the strong evidence the rule needs, the host
+    /// program runs on the default desktop or none runs, or its id named another process by the
+    /// time it was to be ended.
+    Untouched,
+    /// The host program `process_id`, which ran alone on `desktop`, was ended (or found to have
+    /// exited), then its own helpers; `left` of them could not be ended (a second listing of them
+    /// that failed counts one).
+    Ended {
+        process_id: u32,
+        desktop: String,
+        left: u32,
+    },
+    /// The host program `process_id` on `desktop` could not be ended (`os_error`, the system's
+    /// error): nothing was ended; `left` counts it and its own helpers listed.
+    EndFailed {
+        process_id: u32,
+        desktop: String,
+        left: u32,
+        os_error: Option<u32>,
+    },
 }
 
 /// Workflow #511 HOSTDESK-3: a process [`DesktopControl::start_process`] started: its id and its
@@ -713,20 +731,24 @@ pub enum HostPlacementReport {
     /// A start or a replacement was due while the updater `process_id` runs: nothing was done.
     UpdaterRunning { process_id: u32 },
     /// The host program did not run; the one started, `process_id`, was seen alone on the target
-    /// desktop `elapsed` after the placement began. HOSTDESK-4: `created`, its creation time
-    /// (`None` when it could not be read), names it for a withdrawal.
-    Started {
-        process_id: u32,
-        created: Option<u64>,
-        elapsed: Duration,
-    },
+    /// desktop `elapsed` after the placement began.
+    Started { process_id: u32, elapsed: Duration },
     /// The host program `replaced` on another desktop was ended and `process_id` started on the
     /// target desktop with its arguments, seen there alone `elapsed` after the placement began;
     /// `helpers_ended` of the replaced one's helpers were ended, `helpers_left` could not be.
-    /// HOSTDESK-4: `created`, as for `Started`.
     Replaced {
         process_id: u32,
-        created: Option<u64>,
+        replaced: u32,
+        helpers_ended: u32,
+        helpers_left: u32,
+        elapsed: Duration,
+    },
+    /// Workflow #511 HOSTDESK-4 fix round 2: the target is the default desktop and the host
+    /// program `replaced` ran on another one: it was ended, then `helpers_ended` of its own helpers
+    /// (`helpers_left` could not be), `elapsed` after the placement began, and nothing was started:
+    /// the vendor's command line, run next, brings the host program up on the Runtime's own
+    /// desktop, which is the default one.
+    Ended {
         replaced: u32,
         helpers_ended: u32,
         helpers_left: u32,
@@ -759,6 +781,10 @@ pub enum HostPlacementReport {
 ///   back: ended only while its creation time is the read's, waited for, and started again at
 ///   once on the target desktop with its own arguments; then the helpers that are its own
 ///   children (by their parent and created after it) are ended, and nothing else;
+/// - HOSTDESK-4 fix round 2: when the target is the default desktop nothing is started. The host
+///   program that runs on another desktop is only ended, then its own helpers (`ended`), while the
+///   Runtime's own desktop is the default one: the vendor's command line, run next, brings the
+///   host program up there. So a host program the Runtime starts runs only on another desktop;
 /// - everything else is `untouched`.
 ///
 /// Due work is `updater_running` while an updater runs and `spaced` while `request.may_attempt`
@@ -787,7 +813,7 @@ pub fn place_host_program(
             os_error: *os_error,
         });
     }
-    let listed = match system.processes_named(&placement_names(program)) {
+    let listed = match system.processes_named(&placement_names(program.roles, program.processes)) {
         Ok(listed) => listed,
         Err(DesktopSystemError::Unsupported) => return None,
         Err(error) => return Some(unlisted(error)),
@@ -817,17 +843,19 @@ pub fn place_host_program(
     let attempt = match plan {
         PlacementPlan::Start => placing.start_anew(),
         PlacementPlan::Replace { old, created } => placing.replace(&listed, old, created),
+        PlacementPlan::End { old, created } => placing.end_only(&listed, old, created),
     };
     Some(match attempt {
         Ok(report) | Err(report) => report,
     })
 }
 
-/// Every image name a placement lists: the roles', the busy processes', the helpers' and the
-/// updaters'.
-fn placement_names(program: &HostProgram<'_>) -> Vec<&'static str> {
-    let roles = program.roles;
-    let processes = program.processes;
+/// Every image name a placement (HOSTDESK-4 fix round 2: and the rule of the withdrawal) lists:
+/// the roles', the busy processes', the helpers' and the updaters'.
+fn placement_names(
+    roles: &HostProgramRoles,
+    processes: &HostProgramProcesses,
+) -> Vec<&'static str> {
     roles
         .host
         .iter()
@@ -884,6 +912,35 @@ enum PlacementPlan<'a> {
         old: &'a ProcessSnapshotEntry,
         created: u64,
     },
+    /// HOSTDESK-4 fix round 2: the target is the default desktop; end the host program `old`,
+    /// created at `created`, which runs on another one, and start none.
+    End {
+        old: &'a ProcessSnapshotEntry,
+        created: u64,
+    },
+}
+
+/// Whether `placement` and the listing `listed` of `roles` and `processes` show the strong
+/// evidence a placement acts on (HOSTDESK-4 fix round 2: and the rule of the withdrawal): no
+/// process of an emulator or of the busy ones runs, no service runs twice, and the read found no
+/// emulator's window.
+fn quiet(
+    placement: &EmulatorHostPlacement,
+    listed: &[ProcessSnapshotEntry],
+    roles: &HostProgramRoles,
+    processes: &HostProgramProcesses,
+) -> bool {
+    let busy = listed
+        .iter()
+        .any(|entry| named(entry, roles.emulators) || named(entry, processes.busy));
+    let service_twice = roles.services.iter().any(|service| {
+        listed
+            .iter()
+            .filter(|entry| service.eq_ignore_ascii_case(&entry.image_name))
+            .count()
+            > 1
+    });
+    !(busy || service_twice || placement.service_duplicated || !placement.emulators.is_empty())
 }
 
 /// What `placement` and the listing `listed` call for, by strong evidence only; `None`: nothing.
@@ -894,27 +951,21 @@ fn placement_plan<'a>(
     target: &str,
 ) -> Option<PlacementPlan<'a>> {
     let roles = program.roles;
-    let busy = listed
-        .iter()
-        .any(|entry| named(entry, roles.emulators) || named(entry, program.processes.busy));
-    let service_twice = roles.services.iter().any(|service| {
-        listed
-            .iter()
-            .filter(|entry| service.eq_ignore_ascii_case(&entry.image_name))
-            .count()
-            > 1
-    });
-    if busy || service_twice || placement.service_duplicated || !placement.emulators.is_empty() {
+    if !quiet(placement, listed, roles, program.processes) {
         return None;
     }
     let hosts = listed
         .iter()
         .filter(|entry| named(entry, roles.host))
         .collect::<Vec<_>>();
+    // HOSTDESK-4 fix round 2: the vendor's command line brings the host program up on the default
+    // desktop; the Runtime starts none there.
+    let to_default = target.eq_ignore_ascii_case(DEFAULT_DESKTOP);
     match &placement.host {
         EmulatorHostPlace::NotRunning => {
             let own = placement.runtime_desktop.as_deref()?;
-            (hosts.is_empty() && !own.eq_ignore_ascii_case(target)).then_some(PlacementPlan::Start)
+            (hosts.is_empty() && !own.eq_ignore_ascii_case(target) && !to_default)
+                .then_some(PlacementPlan::Start)
         }
         EmulatorHostPlace::OnDesktop { desktop } => {
             if desktop.eq_ignore_ascii_case(target) {
@@ -924,6 +975,13 @@ fn placement_plan<'a>(
                 return None;
             };
             let created = old.created?;
+            if to_default {
+                // Only where the vendor's command line, run by the Runtime, brings it up there.
+                let own = placement.runtime_desktop.as_deref()?;
+                return own
+                    .eq_ignore_ascii_case(target)
+                    .then_some(PlacementPlan::End { old, created });
+            }
             Some(PlacementPlan::Replace { old, created })
         }
         EmulatorHostPlace::Unreadable { .. } => None,
@@ -977,80 +1035,123 @@ fn after_program<'a>(line: &'a str, program: &str) -> Option<&'a str> {
     .then_some(rest)
 }
 
-/// Workflow #511 HOSTDESK-4: the withdrawal of the host program `placed` that a placement of
-/// `processes`' program started, through `system` and `control`, when the vendor's command line
-/// refused the launch that followed it. `None` when the platform has no window stations. The host
-/// program is ended only while its id names the process created at `placed.created` (none is
-/// ended when that could not be read), waited for at most [`HELPER_EXIT_WAIT`]; once it was so
-/// ended, the helpers that are its own children (by their parent, created after it, listed before
-/// it was ended) are ended, each waited for at most as long; nothing else. When its id names no
-/// such process any more (it ended, or the id names another process), nothing under that id is
-/// ended. What could not be ended is counted in `left`.
+/// Workflow #511 HOSTDESK-4 fix round 2: the desktop of the host program the rule of the
+/// withdrawal may end, by what the read `placement` found: the one desktop it runs on, when that
+/// is not the default desktop (where a person may be looking at it), no emulator's window shows
+/// and no service runs twice. `None` otherwise: it does not run, the read could not tell where,
+/// it runs on the default desktop, an emulator shows or a service runs twice.
+pub fn withdrawal_desktop(placement: &EmulatorHostPlacement) -> Option<&str> {
+    let EmulatorHostPlace::OnDesktop { desktop } = &placement.host else {
+        return None;
+    };
+    (!desktop.eq_ignore_ascii_case(DEFAULT_DESKTOP)
+        && placement.emulators.is_empty()
+        && !placement.service_duplicated)
+        .then_some(desktop.as_str())
+}
+
+/// Workflow #511 HOSTDESK-4 fix round 2: the rule of the withdrawal, made when the vendor's command
+/// line refused a launch: whichever instance's, whoever started the host program, with nothing
+/// remembered of any placement. Through `system` and `control`, for the host program of `roles`
+/// with its other `processes`; `None` when the platform has no window stations. It reads (within
+/// [`HOST_PLACEMENT_READ_BOUND`]) and lists the processes, and ends something only when all of
+/// this holds: the host program runs on one desktop that is not the default one
+/// ([`withdrawal_desktop`]); no process of an emulator, of the busy ones or of an updater runs and
+/// no service runs twice (`quiet`); exactly one host program runs, its creation time read. Then
+/// that host program is ended only while its id names the process of that creation time (one that
+/// has exited by then counts as ended), waited for at most `HELPER_EXIT_WAIT`; once so ended,
+/// its own helpers (its children by their parent, created after it), of the listing before its end
+/// and of a second one after, each only while its id names the process listed (one gone by then
+/// counts as ended) and waited for at most as long. Anything else ends nothing: `untouched`.
 pub fn withdraw_host_program(
     system: &dyn DesktopSystem,
     control: &dyn DesktopControl,
+    roles: &HostProgramRoles,
     processes: &HostProgramProcesses,
-    placed: StartedProcess,
 ) -> Option<HostWithdrawal> {
-    let process_id = placed.process_id;
-    let listed = match system.processes_named(processes.helpers) {
+    let placement = read_host_placement(system, roles, HOST_PLACEMENT_READ_BOUND)?;
+    let Some(desktop) = withdrawal_desktop(&placement) else {
+        return Some(HostWithdrawal::Untouched);
+    };
+    let listed = match system.processes_named(&placement_names(roles, processes)) {
+        Ok(listed) => listed,
         Err(DesktopSystemError::Unsupported) => return None,
-        listed => listed,
+        Err(_) => return Some(HostWithdrawal::Untouched),
     };
-    let mut left = 0u32;
-    let Some(created) = placed.created else {
-        let helpers = listed
-            .as_deref()
-            .map_or(1, |listed| own_helpers(listed, process_id, None).len());
-        left = left
-            .saturating_add(1)
-            .saturating_add(u32::try_from(helpers).unwrap_or(u32::MAX));
-        return Some(HostWithdrawal {
-            left,
-            os_error: None,
-        });
+    let updating = listed.iter().any(|entry| named(entry, processes.updaters));
+    if updating || !quiet(&placement, &listed, roles, processes) {
+        return Some(HostWithdrawal::Untouched);
+    }
+    let hosts = listed
+        .iter()
+        .filter(|entry| named(entry, roles.host))
+        .collect::<Vec<_>>();
+    let &[host] = hosts.as_slice() else {
+        return Some(HostWithdrawal::Untouched);
     };
-    let helpers = match listed.as_deref() {
-        Ok(listed) => own_helpers(listed, process_id, Some(created)),
-        Err(_) => {
-            left = left.saturating_add(1);
-            Vec::new()
+    let Some(created) = host.created else {
+        return Some(HostWithdrawal::Untouched);
+    };
+    let process_id = host.process_id;
+    let desktop = desktop.to_owned();
+    let mut helpers = own_helpers(&listed, processes.helpers, process_id, created);
+    match control.end_process(process_id, created, HELPER_EXIT_WAIT) {
+        Ok(ProcessEnd::Exited | ProcessEnd::StillRunning) => {}
+        Ok(ProcessEnd::IdentityChanged) => return Some(HostWithdrawal::Untouched),
+        Err(error) => {
+            let listed_helpers = u32::try_from(helpers.len()).unwrap_or(u32::MAX);
+            return Some(HostWithdrawal::EndFailed {
+                process_id,
+                desktop,
+                left: listed_helpers.saturating_add(1),
+                os_error: os_error_of(error),
+            });
         }
-    };
-    let os_error = match control.end_process(process_id, created, HELPER_EXIT_WAIT) {
-        Ok(ProcessEnd::Exited | ProcessEnd::StillRunning) => {
-            for helper in helpers {
-                let ended = helper.created.map(|helper_created| {
-                    control.end_process(helper.process_id, helper_created, HELPER_EXIT_WAIT)
-                });
-                if !matches!(ended, Some(Ok(_))) {
-                    left = left.saturating_add(1);
+    }
+    // A helper it started between the first listing and its end is in the second one.
+    let mut left = 0u32;
+    match system.processes_named(processes.helpers) {
+        Ok(again) => {
+            for helper in own_helpers(&again, processes.helpers, process_id, created) {
+                if !helpers.contains(&helper) {
+                    helpers.push(helper);
                 }
             }
-            None
         }
-        Ok(ProcessEnd::IdentityChanged) => None,
-        Err(error) => {
-            let helpers = u32::try_from(helpers.len()).unwrap_or(u32::MAX);
-            left = left.saturating_add(1).saturating_add(helpers);
-            os_error_of(error)
+        Err(_) => left = left.saturating_add(1),
+    }
+    for (helper, helper_created) in helpers {
+        if control
+            .end_process(helper, helper_created, HELPER_EXIT_WAIT)
+            .is_err()
+        {
+            left = left.saturating_add(1);
         }
-    };
-    Some(HostWithdrawal { left, os_error })
+    }
+    Some(HostWithdrawal::Ended {
+        process_id,
+        desktop,
+        left,
+    })
 }
 
-/// Workflow #511 HOSTDESK-4: the processes of `listed` that are children of `process_id` by their
-/// parent, created at `created` or after it (when it is known).
+/// Workflow #511 HOSTDESK-4 fix round 2: the processes of `listed` named one of `helpers` that are
+/// children of `process_id` by their parent, created at `created` or after it: each one's id and
+/// creation time.
 fn own_helpers(
     listed: &[ProcessSnapshotEntry],
+    helpers: &[&str],
     process_id: u32,
-    created: Option<u64>,
-) -> Vec<&ProcessSnapshotEntry> {
+    created: u64,
+) -> Vec<(u32, u64)> {
     listed
         .iter()
-        .filter(|entry| {
-            entry.parent_process_id == process_id
-                && created.is_none_or(|created| entry.created.is_some_and(|at| at >= created))
+        .filter(|entry| named(entry, helpers) && entry.parent_process_id == process_id)
+        .filter_map(|entry| {
+            entry
+                .created
+                .filter(|at| *at >= created)
+                .map(|at| (entry.process_id, at))
         })
         .collect()
 }
@@ -1197,7 +1298,77 @@ impl Placing<'_> {
         self.verify(started, None)?;
         Ok(HostPlacementReport::Started {
             process_id: started.process_id,
-            created: started.created,
+            elapsed: self.elapsed(),
+        })
+    }
+
+    /// The own helpers of the host program `old` (created at `created`) in `listed`: children of
+    /// it by their parent, created after it.
+    fn old_helpers<'a>(
+        &self,
+        listed: &'a [ProcessSnapshotEntry],
+        old: &ProcessSnapshotEntry,
+        created: u64,
+    ) -> Vec<&'a ProcessSnapshotEntry> {
+        listed
+            .iter()
+            .filter(|entry| {
+                named(entry, self.program.processes.helpers)
+                    && entry.parent_process_id == old.process_id
+                    && entry.created.is_some_and(|at| at >= created)
+            })
+            .collect()
+    }
+
+    /// Ends the host program `old` only while its creation time is `created`, and waits for its
+    /// exit within the bound; else the failure.
+    fn end_old(&self, old: &ProcessSnapshotEntry, created: u64) -> Result<(), HostPlacementReport> {
+        match self
+            .control
+            .end_process(old.process_id, created, self.left())
+        {
+            Ok(ProcessEnd::Exited) => Ok(()),
+            Ok(ProcessEnd::IdentityChanged) => Err(failed(
+                EmulatorHostPlacementFailure::HostIdentityChanged,
+                None,
+                None,
+                None,
+            )),
+            Ok(ProcessEnd::StillRunning) => Err(failed(
+                EmulatorHostPlacementFailure::ExitTimedOut,
+                None,
+                None,
+                Some(old.process_id),
+            )),
+            Err(error) => Err(failed(
+                EmulatorHostPlacementFailure::EndFailed,
+                os_error_of(error),
+                None,
+                None,
+            )),
+        }
+    }
+
+    /// HOSTDESK-4 fix round 2: the target is the default desktop and the host program `old`
+    /// (created at `created`) runs on another one: ended, then its own helpers in `listed`; nothing
+    /// is started (the vendor's command line, run next, brings the host program up on the default
+    /// desktop).
+    fn end_only(
+        &self,
+        listed: &[ProcessSnapshotEntry],
+        old: &ProcessSnapshotEntry,
+        created: u64,
+    ) -> Result<HostPlacementReport, HostPlacementReport> {
+        let helpers = self.old_helpers(listed, old, created);
+        if let Some(report) = self.changed_meanwhile(false) {
+            return Ok(report);
+        }
+        self.end_old(old, created)?;
+        let (helpers_ended, helpers_left) = self.end_helpers(&helpers);
+        Ok(HostPlacementReport::Ended {
+            replaced: old.process_id,
+            helpers_ended,
+            helpers_left,
             elapsed: self.elapsed(),
         })
     }
@@ -1224,55 +1395,18 @@ impl Placing<'_> {
             })?;
         let arguments = arguments_of(&command_line, self.program.executable);
         // Its own helpers only: children of this host program by their parent, created after it.
-        let helpers = listed
-            .iter()
-            .filter(|entry| {
-                named(entry, self.program.processes.helpers)
-                    && entry.parent_process_id == old.process_id
-                    && entry.created.is_some_and(|at| at >= created)
-            })
-            .collect::<Vec<_>>();
+        let helpers = self.old_helpers(listed, old, created);
         let directory = self.prepare()?;
         if let Some(report) = self.changed_meanwhile(false) {
             return Ok(report);
         }
         let replaced = Some(old.process_id);
-        match self
-            .control
-            .end_process(old.process_id, created, self.left())
-        {
-            Ok(ProcessEnd::Exited) => {}
-            Ok(ProcessEnd::IdentityChanged) => {
-                return Err(failed(
-                    EmulatorHostPlacementFailure::HostIdentityChanged,
-                    None,
-                    None,
-                    None,
-                ));
-            }
-            Ok(ProcessEnd::StillRunning) => {
-                return Err(failed(
-                    EmulatorHostPlacementFailure::ExitTimedOut,
-                    None,
-                    None,
-                    replaced,
-                ));
-            }
-            Err(error) => {
-                return Err(failed(
-                    EmulatorHostPlacementFailure::EndFailed,
-                    os_error_of(error),
-                    None,
-                    None,
-                ));
-            }
-        }
+        self.end_old(old, created)?;
         let started = self.start(directory, &arguments, replaced)?;
         let (helpers_ended, helpers_left) = self.end_helpers(&helpers);
         self.verify(started, replaced)?;
         Ok(HostPlacementReport::Replaced {
             process_id: started.process_id,
-            created: started.created,
             replaced: old.process_id,
             helpers_ended,
             helpers_left,
@@ -2108,7 +2242,14 @@ mod os {
         }
         // SAFETY: a live handle opened with terminate access.
         if unsafe { TerminateProcess(handle.0, 1) } == 0 {
-            return Err(last_error());
+            let error = last_error();
+            // Workflow #511 HOSTDESK-4 fix round 2: a process that has already exited (its object
+            // still held by a handle) cannot be terminated; it is ended all the same.
+            // SAFETY: a live handle opened with synchronize access; the wait does not block.
+            if unsafe { WaitForSingleObject(handle.0, 0) } == WAIT_OBJECT_0 {
+                return Ok(ProcessEnd::Exited);
+            }
+            return Err(error);
         }
         // Never INFINITE (u32::MAX): the wait is bounded.
         let millis = u32::try_from(wait.as_millis())

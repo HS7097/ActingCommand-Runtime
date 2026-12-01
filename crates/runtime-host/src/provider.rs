@@ -2261,13 +2261,10 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
         actingcommand_device::place_mumu_host(&installation, request)
     }
 
-    /// Workflow #511 HOSTDESK-4: the withdrawal of the vendor's host program `placed`, which a
-    /// placement started, while the registry holds an instance bound by the vendor's discovery (as
-    /// for the read); `None` without one.
-    fn withdraw_emulator_host(
-        &self,
-        placed: actingcommand_device::StartedProcess,
-    ) -> Option<actingcommand_device::HostWithdrawal> {
+    /// Workflow #511 HOSTDESK-4 (fix round 2): the rule of the withdrawal of the vendor's host
+    /// program, while the registry holds an instance bound by the vendor's discovery (as for the
+    /// read); `None` without one.
+    fn withdraw_emulator_host(&self) -> Option<actingcommand_device::HostWithdrawal> {
         let emulator_bound = self.entries.values().any(|entry| match entry {
             RegistryEntry::Real(entry) => entry.endpoint().state.discovered_binding().is_some(),
             #[cfg(feature = "fixture-backends")]
@@ -2276,7 +2273,7 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
         if !emulator_bound {
             return None;
         }
-        actingcommand_device::withdraw_mumu_host(placed)
+        actingcommand_device::withdraw_mumu_host()
     }
 }
 
