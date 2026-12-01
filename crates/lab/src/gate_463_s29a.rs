@@ -31,6 +31,11 @@
 // - `s29a_fix1_a_first_swipe_longer_than_the_kernel_admits_has_its_own_word`
 // - `s29a_fix1_a_folded_swipe_without_its_screen_after_is_refused`
 // - `s29a_fix1_a_scrolling_select_on_the_first_step_decides_first_over_its_screens`
+// #482 SC (the window of the step; the coordinator's rulings: admission unchanged, the recording
+// stricter):
+// - `sc_a_content_step_on_the_window_stands_and_one_pixel_more_is_refused`
+// - `sc_a_first_swipe_on_the_window_stands_and_one_pixel_more_is_refused`
+// - `sc_a_recording_marked_before_is_generated_again_as_it_was`
 
 use crate::recording::generate::{
     DEFAULT_APPLICATION_ARRIVAL_TIMEOUT_MS, DEFAULT_ARRIVAL_TIMEOUT_MS, StopSettings,
@@ -739,7 +744,9 @@ fn derived(name: &str, value: u64, from: &str) -> Value {
 
 // Every number the select writes on this demonstration, in order, by the work order's rules and
 // the geometry, each labelled by what it is (fix round 1, the coordinator's ruling): the list 80 px
-// and the row 8 px along the axis (window 1, a constant, to 72 = 80 - 8, derived); the first
+// and the row 8 px along the axis (window 1, a constant, to 56 = 80 - 8 - 14 - 2, derived: #482
+// SC, the kernel's window of the step, less the rows' largest gap 14 and the tolerance 2; the
+// reposition's largest step 72 = 80 - 8); the first
 // forward swipe 300 ms with its after loop's interval 100 (measured); every swipe's screen captured
 // 800 ms after it (settle 2 x 800 + 100, derived); tolerance max(2, 8 / 10) = 2 and the edge margin
 // (derived); the row 40 x 8, 5 cells of it, one across (derived); the Runtime's frame-change bound
@@ -751,7 +758,7 @@ fn derived(name: &str, value: u64, from: &str) -> Value {
 fn every_number() -> Value {
     json!([
         labelled("advance_min_content_step_px", 1, "default", "generator"),
-        derived("advance_max_content_step_px", 72, "list_and_row"),
+        derived("advance_max_content_step_px", 56, "overlap_window"),
         measured("advance_duration_ms", 300, "first_forward_swipe"),
         derived("reposition_max_content_step_px", 72, "list_and_row"),
         measured("settle_interval_ms", 100, "first_forward_swipe"),
@@ -874,7 +881,7 @@ fn s29a_three_forward_two_back_and_the_press_are_marked_generated_and_admitted()
         scan["advance"],
         json!({"kind": "drag", "from": {"x": 64, "y": 80, "width": 1, "height": 1},
                "to": {"x": 64, "y": 56, "width": 1, "height": 1}, "duration_ms": 300,
-               "min_content_step_px": 1, "max_content_step_px": 72}),
+               "min_content_step_px": 1, "max_content_step_px": 56}),
         "{operation}"
     );
     assert_eq!(
@@ -1036,7 +1043,7 @@ fn s29a_each_refusal_of_the_request_and_of_the_self_test_writes_nothing() {
         "scan_step_outside_window",
     );
     assert_eq!(detail["content_step_px"], 24, "{detail}");
-    assert_eq!(detail["window"], json!([30, 72]), "{detail}");
+    assert_eq!(detail["window"], json!([30, 56]), "{detail}");
     // A row whose name reads no known name on the screens that show it.
     let unread = folded(Some(8));
     let detail = rejection(unread.refused(on_press(scrolling())), "select_name_unread");
@@ -1356,4 +1363,218 @@ fn s29a_fix1_a_scrolling_select_on_the_first_step_decides_first_over_its_screens
     assert_eq!(decision["operation_label"], "step_01_select", "{lab}");
     assert_eq!(decision["name"], "delta", "{lab}");
     assert_eq!(decision["position"], 3, "{lab}");
+}
+
+// #482 SC (`contracts/lab-recording.md`, "A scrolling choice: reading the list to its end"): the
+// window of the step on S2-9a's list, the kernel's `overlap_window` over the list's 80 px, the row's
+// 8, the rows' largest gap 12 + 2 = 14, one column, one overlapping row and the tolerance 2:
+// 80 - 8 - 14 - 2 = 56, the largest step the select writes, the longest content step its
+// demonstration may show and the longest first swipe's finger move plus one.
+
+// The number `name` among `numbers`, as the select's scan holds it.
+fn number_of(numbers: &Value, name: &str) -> Value {
+    numbers
+        .as_array()
+        .and_then(|numbers| numbers.iter().find(|number| number["name"] == name))
+        .cloned()
+        .unwrap_or_else(|| panic!("no {name} in {numbers}"))
+}
+
+// #482 SC: the demonstration whose first forward swipe `first` moves the list from offset 0 to `to`,
+// the second (S2-9a's) on to the list's end at 72, two swipes back to 48 and 24, the press on
+// `delta` there and the detail screen: steps 1 (the tap), 2 and 3 (forward), 4 and 5 (back), 6 (the
+// press), 7 (the detail); each page marked, the swipes folded into the press step 6.
+fn stepped(first: Swipe, to: u32) -> Bench {
+    let bench = Bench::new();
+    bench.press_at(START_POINT, [start(), list_at(0, None)]);
+    for (swipe, (from, until)) in
+        [first, FORWARD, BACK, BACK]
+            .into_iter()
+            .zip([(0, to), (to, 72), (72, 48), (48, 24)])
+    {
+        bench.drag_list(swipe, [list_at(from, None), list_at(until, None)]);
+    }
+    bench.press_at(ROW_POINT, [list_at(24, None), detail()]);
+    bench.marked(json!({"step": 1, "add": [color("ui/start", SQUARE)]}));
+    bench.marked(json!({"step": 6, "add": [color("ui/list", SQUARE)]}));
+    bench.marked(json!({"step": 7, "add": [color("ui/detail", SQUARE)]}));
+    bench.marked(json!({"step_action": {"kind": "fold_scan", "step": 6, "first": 2}}));
+    bench
+}
+
+// The select operation of the package's task.
+fn select_operation(task: &mut Value) -> &mut Value {
+    task["operations"]
+        .as_array_mut()
+        .and_then(|operations| {
+            operations
+                .iter_mut()
+                .find(|operation| operation["id"] == "step_02_select")
+        })
+        .expect("the select operation")
+}
+
+// #482 SC: a first forward swipe whose finger moves 24 px while the list moves 56, the window of
+// the step: the select stands, its largest step 56 from the window, the content steps 56 and 16,
+// and record stop writes the advance's window 1 to 56, admitted. The list moved 57 instead (one
+// pixel past the window, where one row is still shared at this phase of the list): the mark is
+// refused `scan_step_outside_window` on swipe 2 with the window 1 to 56 and the hint to drag less,
+// nothing written.
+#[test]
+fn sc_a_content_step_on_the_window_stands_and_one_pixel_more_is_refused() {
+    let bench = stepped(FORWARD, 56);
+    let marked = bench.marked(json!({"step": 6, "select": scrolling()}));
+    let select = serde_json::to_value(&marked.select).expect("select JSON");
+    assert_eq!(select["self_test"]["status"], "passed", "{select}");
+    assert_eq!(
+        number_of(&select["scan"]["numbers"], "advance_max_content_step_px"),
+        derived("advance_max_content_step_px", 56, "overlap_window"),
+        "{select}"
+    );
+    assert_eq!(
+        select["scan"]["outcome"]["steps"],
+        json!([{"step": 2, "content_step_px": 56}, {"step": 3, "content_step_px": 16}]),
+        "{select}"
+    );
+    let lab = bench.stopped();
+    assert_eq!(lab["lab_status"], "generated", "{lab}");
+    let mut task = task_of(&package(&lab));
+    let advance = select_operation(&mut task)["select"]["scan"]["advance"].clone();
+    assert_eq!(advance["min_content_step_px"], 1, "{advance}");
+    assert_eq!(advance["max_content_step_px"], 56, "{advance}");
+
+    let past = stepped(FORWARD, 57);
+    let detail = rejection(
+        past.refused(json!({"step": 6, "select": scrolling()})),
+        "scan_step_outside_window",
+    );
+    assert_eq!(detail["swipe"], 2, "{detail}");
+    assert_eq!(detail["content_step_px"], 57, "{detail}");
+    assert_eq!(detail["window"], json!([1, 56]), "{detail}");
+    assert!(
+        detail["hint"]
+            .as_str()
+            .is_some_and(|hint| hint.contains("a little less")),
+        "{detail}"
+    );
+}
+
+// #482 SC: a first forward swipe whose finger moves 55 px (55 + 1 = 56, the window of the step)
+// and the list as far: the select stands, its first content step 55. The finger moved 56 px (and
+// the list as far, a content step inside the window): within the kernel's admission (56 + 1 <= 72,
+// so every probe reads the screens), and past the window once the screens are read: refused
+// `record_select_invalid` with `scan_swipe_too_long`, swipe 2, 56 and 55 and the hint, nothing
+// written.
+#[test]
+fn sc_a_first_swipe_on_the_window_stands_and_one_pixel_more_is_refused() {
+    let bench = stepped(((64, 90), (64, 35)), 55);
+    let marked = bench.marked(json!({"step": 6, "select": scrolling()}));
+    let select = serde_json::to_value(&marked.select).expect("select JSON");
+    assert_eq!(select["self_test"]["status"], "passed", "{select}");
+    assert_eq!(select["scan"]["advance_to"], json!({"x": 64, "y": 35}));
+    assert_eq!(
+        select["scan"]["outcome"]["steps"][0],
+        json!({"step": 2, "content_step_px": 55}),
+        "{select}"
+    );
+
+    let past = stepped(((64, 90), (64, 34)), 56);
+    let details = refusal(
+        past.refused(json!({"step": 6, "select": scrolling()})),
+        LabCode::RecordSelectInvalid.as_str(),
+        "select_problem",
+        "scan_swipe_too_long",
+    );
+    assert_eq!(details["swipe"], 2, "{details}");
+    assert_eq!(details["displacement_px"], 56, "{details}");
+    assert_eq!(details["most_px"], 55, "{details}");
+    assert!(details["hint"].is_string(), "{details}");
+}
+
+// #482 SC: a recording inside the window is generated again byte for byte: record stop takes the
+// numbers the select holds and never derives them again. The select marked on S2-9a's demonstration
+// (its steps of 24 px inside the window), then its largest step set back to what a Lab before this
+// slice stored, 72 = 80 - 8 from the list and the row: the package built twice from that recording
+// and the one record stop writes (its self-checks passing, the kernel's admission unchanged) are
+// one; its advance declares 72; and every entry is the package of the recording as marked now but
+// for that one number.
+#[test]
+fn sc_a_recording_marked_before_is_generated_again_as_it_was() {
+    let bench = folded(None);
+    bench.marked(on_press(scrolling()));
+    let path = recording_path(&bench.state(), RECORD_ID);
+    let settings = StopSettings {
+        game: Some("neutral".to_owned()),
+        server: Some("test".to_owned()),
+        locale: Some("en-US".to_owned()),
+        package_id: None,
+        requires: None,
+        timeout_ms: None,
+        arrival_timeout_ms: DEFAULT_ARRIVAL_TIMEOUT_MS,
+        application_arrival_timeout_ms: DEFAULT_APPLICATION_ARRIVAL_TIMEOUT_MS,
+    };
+    let build = |recording: &LabRecording| {
+        let plan = generate_plan(recording, &settings)
+            .unwrap_or_else(|error| panic!("the plan: {}: {}", error.code, error.message));
+        package_without_cases(&plan, &bench.ocr).expect("the package")
+    };
+    let now: LabRecording =
+        serde_json::from_slice(&fs::read(&path).expect("step table")).expect("step table JSON");
+    let marked_now = build(&now);
+
+    let mut table: Value =
+        serde_json::from_slice(&fs::read(&path).expect("step table")).expect("step table JSON");
+    let numbers = table["steps"]
+        .as_array_mut()
+        .expect("steps")
+        .iter_mut()
+        .find(|entry| entry["index"] == 7)
+        .expect("the press step")["select"]["scan"]["numbers"]
+        .as_array_mut()
+        .expect("the numbers");
+    let most = numbers
+        .iter_mut()
+        .find(|number| number["name"] == "advance_max_content_step_px")
+        .expect("the largest step");
+    *most = derived("advance_max_content_step_px", 72, "list_and_row");
+    fs::write(
+        &path,
+        serde_json::to_vec_pretty(&table).expect("step table bytes"),
+    )
+    .expect("the edited step table");
+    let before: LabRecording = serde_json::from_value(table).expect("the edited step table");
+    let first = build(&before);
+    assert!(
+        first == build(&before),
+        "the package was built otherwise again"
+    );
+    let lab = bench.stopped();
+    assert_eq!(lab["lab_status"], "generated", "{lab}");
+    let written = fs::read(lab["path"].as_str().expect("package path")).expect("package");
+    assert!(written == first, "record stop wrote another package");
+
+    let entries = package(&lab);
+    let container = if lab["container"] == "zip" {
+        ContentContainer::Zip
+    } else {
+        ContentContainer::Json
+    };
+    let entries_now =
+        expand_content_container(&marked_now, container, ContainmentLimits::default())
+            .expect("the package marked now");
+    let mut task = task_of(&entries);
+    let advance = &mut select_operation(&mut task)["select"]["scan"]["advance"];
+    assert_eq!(advance["max_content_step_px"], 72, "{advance}");
+    advance["max_content_step_px"] = json!(56);
+    assert_eq!(task, task_of(&entries_now));
+    assert_eq!(
+        entries.keys().collect::<Vec<_>>(),
+        entries_now.keys().collect::<Vec<_>>()
+    );
+    let task_file = format!("resources/operations/{TASK_ID}/task.json");
+    for (name, bytes) in &entries {
+        if *name != task_file {
+            assert!(entries_now.get(name) == Some(bytes), "{name} differs");
+        }
+    }
 }

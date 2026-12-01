@@ -1772,7 +1772,7 @@ scan"; [linear-steps.md](linear-steps.md), "Select steps"). This is the first ki
 | Number | Label | From | The constant or the formula |
 |---|---|---|---|
 | `advance_min_content_step_px` | default | `generator` | 1 |
-| `advance_max_content_step_px` | derived | `list_and_row` | `b − e` |
+| `advance_max_content_step_px` | derived | `overlap_window` | #482 SC: the kernel's window of the step over the numbers the select takes, `b − e − ⌈m / c⌉ × P − t` (`P` the spacing's gap along the axis, `c` its columns, `m` the overlapping rows, `t` the tolerance); before the screens are read, `b − e` |
 | `advance_duration_ms` | measured | `first_forward_swipe` | that swipe's duration |
 | `reposition_max_content_step_px` | derived | `list_and_row` | `b − e` |
 | `settle_interval_ms` | measured | `first_forward_swipe` | that swipe's after loop's interval |
@@ -1802,6 +1802,14 @@ scan"; [linear-steps.md](linear-steps.md), "Select steps"). This is the first ki
   cures: the self-test refuses it before any probe, `record_select_invalid` with
   `scan_swipe_too_long` (`details.swipe`, `displacement_px`, `most_px`, `hint`): record the scroll
   again with shorter swipes, so that neighbouring screens share at least one row (fix round 1).
+  **#482 SC (since 0.12.111): one window bounds the step.** Once the screens are read, the first
+  swipe's finger move plus one, the largest step written and every content step of the
+  demonstration are held to the window of the step ([selection-graph.md](selection-graph.md), "The
+  window of a step"), whatever `advance_max_content_step_px` is given as: a longer first swipe is
+  `scan_swipe_too_long` with its `most_px`, a longer content step `scan_step_outside_window` with
+  `hint`. A demonstration whose list moved between `b − e` and that window, which earlier marks
+  took, is refused now: drag a little less each time. A select marked before keeps its numbers, and
+  `record stop` generates it as before.
 - **The self-test at mark time**, on probe packages the kernel admits (`kernel_refused` with
   `details.loader_code` otherwise), refusals of `record_mark_rejected` (`{id: "select", reason,
   frame_id, …}`): every screen of the demonstration is read by the kernel's dry run of the step,

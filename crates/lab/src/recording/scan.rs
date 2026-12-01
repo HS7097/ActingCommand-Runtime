@@ -62,13 +62,13 @@ use super::store::{blocked, invalid, with_details};
 use crate::LabOcr;
 use crate::codes::{LabCode, ScanProblem, SelectProblem};
 use actingcommand_contract::{
-    InstanceFactContext, InstanceFactSnapshot, LabError, LabResult, ScanCoverageState,
-    TaskSelectionBlocking, TaskSelectionOutcome,
+    CandidateRect, InstanceFactContext, InstanceFactSnapshot, LabError, LabResult, ScanAxis,
+    ScanCoverageState, TaskSelectionBlocking, TaskSelectionOutcome,
 };
 use actingcommand_device::{CaptureBackendName, Frame};
 use actingcommand_execution_kernel::{
     ContainedTaskError, ExecutionKernelCode, PreparedContainedTask, ScanDryRunDecided,
-    dry_run_scan_decide,
+    ScanOverlapGeometry, dry_run_scan_decide, overlap_window,
 };
 use actingcommand_recognition::color_digest::FRAME_CHANGE_MAX_MILLI;
 use serde::Serialize;
@@ -914,6 +914,15 @@ struct Numbers<'a> {
 }
 
 impl Numbers<'_> {
+    /// #482 SC: the value [`Self::take`] will take for `name` where the Lab writes `written`: the
+    /// request's when it gives one, else `written`. Nothing is taken.
+    fn given_or(&self, name: ScanNumber, written: u64) -> u64 {
+        self.given
+            .get(number_word(name).as_str())
+            .copied()
+            .unwrap_or(written)
+    }
+
     /// The number `name`: the request's when it gives one (`given`, with the measured value beside
     /// it), else `measured` (from `from`); one the Lab cannot measure and the request does not give
     /// is `scan_number_not_measured`.
@@ -970,6 +979,65 @@ impl Numbers<'_> {
     }
 }
 
+/// #463 S2-9a: the overlapping rows a scrolling select's scan writes (`min_overlap_instances`): one,
+/// since every pair of rows matches by its name read.
+const OVERLAPPING_ROWS: u64 = 1;
+
+/// #482 SC: the numbers of a scrolling select the window of its step reads, as the select takes
+/// them: the spacing's largest gap along the axis and its columns, the overlapping rows and the
+/// position tolerance.
+#[derive(Debug, Clone, Copy)]
+struct WindowNumbers {
+    axis_gap: u64,
+    columns: u64,
+    overlapping: u64,
+    tolerance: u64,
+}
+
+impl WindowNumbers {
+    /// The numbers of the window as `state` holds them.
+    fn of(state: &SelectScanState) -> Self {
+        Self {
+            axis_gap: state.number(ScanNumber::SpacingMaxAxisGapPx),
+            columns: state.number(ScanNumber::SpacingColumns),
+            overlapping: state.number(ScanNumber::MinOverlapInstances),
+            tolerance: state.number(ScanNumber::PositionTolerancePx),
+        }
+    }
+}
+
+/// #482 SC (`contracts/lab-recording.md`, "A scrolling choice: reading the list to its end"): the
+/// kernel's window of the step of a scrolling select over `scan.list` whose row is `rows.row`
+/// along `axis`, with `numbers` (the execution kernel's [`overlap_window`], called, never copied):
+/// its `max_step_px`, the largest content step the select's advance writes and the longest finger
+/// move plus one and content step its demonstration may show.
+fn overlap_step(
+    axis: FoldAxis,
+    (rows, scan): (SelectRowsSpec, &SelectScanSpec),
+    numbers: WindowNumbers,
+) -> i64 {
+    let rect = |rect: RecordRect| CandidateRect {
+        x: rect.x,
+        y: rect.y,
+        width: rect.width,
+        height: rect.height,
+    };
+    let narrow = |value: u64| u32::try_from(value).unwrap_or(u32::MAX);
+    overlap_window(ScanOverlapGeometry {
+        axis: match axis {
+            FoldAxis::Vertical => ScanAxis::Vertical,
+            FoldAxis::Horizontal => ScanAxis::Horizontal,
+        },
+        area: rect(scan.list),
+        instance: rect(rows.row),
+        max_axis_gap_px: narrow(numbers.axis_gap),
+        columns: narrow(numbers.columns),
+        min_overlap_instances: narrow(numbers.overlapping),
+        position_tolerance_px: narrow(numbers.tolerance),
+    })
+    .max_step_px
+}
+
 /// The after loop's record of a swipe.
 fn after_of(swipe: &RecordingStep) -> Option<&AfterCaptureRecord> {
     swipe
@@ -999,8 +1067,11 @@ fn swipe_duration(swipe: &RecordingStep) -> Option<u64> {
 /// duration, the settle interval and the spacing's columns; `default` the smallest step 1, the
 /// signature distance (the Runtime's frame-change bound) and the one overlapping row; `derived`
 /// every other, by the formula below; `given` the request's:
-/// the advance's window, 1 to `b − e`, and the reposition's largest step `b − e`, from the list and
-/// the row; the advance's duration, the first forward swipe's; the settle's interval, the first
+/// the advance's window, 1 to the kernel's window of the step over the numbers taken here (#482 SC,
+/// [`overlap_step`]: `b − e − ⌈m / c⌉ × P − t`, `P` the spacing's gap along the axis, `c` its
+/// columns, `m` the overlapping rows and `t` the tolerance; before the screens are read, the widest
+/// the list allows, `b − e`), and the reposition's largest step `b − e`, from the list and the row;
+/// the advance's duration, the first forward swipe's; the settle's interval, the first
 /// forward swipe's after loop's, and its timeout, twice the longest time a swipe's screen took to
 /// be captured after it plus the interval, from the fold's swipes; the position tolerance,
 /// `max(2, e / 10)`, and the edge margin, the tolerance, from the row; the signature's grid, the row
@@ -1048,6 +1119,43 @@ fn scan_numbers(
         .collect::<Option<Vec<_>>>()
         .and_then(|waited| waited.into_iter().max());
     let screen_count = u64::try_from(forward.len()).unwrap_or(u64::MAX) + 1;
+    // #482 SC: the numbers the window of the step reads, each as it is taken below (the request's
+    // where it gives one): the tolerance, the rows the screens show, their columns and their largest
+    // gap along the axis, and the overlapping rows.
+    let derived_tolerance = (unsigned(row_length) / 10).max(2);
+    let tolerance = numbers.given_or(ScanNumber::PositionTolerancePx, derived_tolerance);
+    let measure = screens.map(|screens| {
+        measure_rows(
+            axis,
+            scan.list,
+            screens,
+            i64::try_from(tolerance).unwrap_or(i64::MAX),
+        )
+    });
+    let spaced = |pick: fn(&RowMeasure) -> u64, widest: u64| {
+        measure
+            .as_ref()
+            .map_or(widest, |found| pick(found).saturating_add(tolerance))
+    };
+    let measured_columns = measure.as_ref().map_or(1, |found| found.columns.max(1));
+    let axis_gap = spaced(|measure| measure.axis_gap, unsigned(list_length));
+    // #482 SC: the advance's largest step is the kernel's window of the step over the numbers the
+    // select takes; before the screens are read, the widest the list allows, `b − e`.
+    let most = if measure.is_some() {
+        let window = overlap_step(
+            axis,
+            (rows, scan),
+            WindowNumbers {
+                axis_gap: numbers.given_or(ScanNumber::SpacingMaxAxisGapPx, axis_gap),
+                columns: numbers.given_or(ScanNumber::SpacingColumns, measured_columns),
+                overlapping: numbers.given_or(ScanNumber::MinOverlapInstances, OVERLAPPING_ROWS),
+                tolerance,
+            },
+        );
+        unsigned(window).max(1)
+    } else {
+        room
+    };
 
     numbers.take_labelled(
         ScanNumber::AdvanceMinContentStepPx,
@@ -1057,8 +1165,8 @@ fn scan_numbers(
     )?;
     numbers.take_labelled(
         ScanNumber::AdvanceMaxContentStepPx,
-        ScanNumberSource::ListAndRow,
-        Some(room),
+        ScanNumberSource::OverlapWindow,
+        Some(most),
         ScanNumberOrigin::Derived,
     )?;
     let duration = numbers.take(
@@ -1085,10 +1193,10 @@ fn scan_numbers(
         waited.map(|waited| waited.saturating_mul(2).saturating_add(interval)),
         ScanNumberOrigin::Derived,
     )?;
-    let tolerance = numbers.take_labelled(
+    numbers.take_labelled(
         ScanNumber::PositionTolerancePx,
         ScanNumberSource::Row,
-        Some((unsigned(row_length) / 10).max(2)),
+        Some(derived_tolerance),
         ScanNumberOrigin::Derived,
     )?;
     numbers.take_labelled(
@@ -1123,24 +1231,9 @@ fn scan_numbers(
     numbers.take_labelled(
         ScanNumber::MinOverlapInstances,
         ScanNumberSource::Generator,
-        Some(1),
+        Some(OVERLAPPING_ROWS),
         ScanNumberOrigin::Default,
     )?;
-    let measure = screens.map(|screens| {
-        measure_rows(
-            axis,
-            scan.list,
-            screens,
-            i64::try_from(tolerance).unwrap_or(i64::MAX),
-        )
-    });
-    let spaced = |pick: fn(&RowMeasure) -> u64, widest: u64| {
-        Some(
-            measure
-                .as_ref()
-                .map_or(widest, |found| pick(found).saturating_add(tolerance)),
-        )
-    };
     // #463 S2-9b: a scan without an end mark was demonstrated up to the wanted row, not to the
     // list's end, so the numbers the first kind takes from the screens up to the end are derived
     // from what its screens do show, each by its stated formula below.
@@ -1148,12 +1241,12 @@ fn scan_numbers(
     let spacing_columns = numbers.take(
         ScanNumber::SpacingColumns,
         ScanNumberSource::Screens,
-        Some(measure.as_ref().map_or(1, |found| found.columns.max(1))),
+        Some(measured_columns),
     )?;
     numbers.take_labelled(
         ScanNumber::SpacingMaxAxisGapPx,
         ScanNumberSource::Screens,
-        spaced(|measure| measure.axis_gap, unsigned(list_length)),
+        Some(axis_gap),
         ScanNumberOrigin::Derived,
     )?;
     // #463 S2-9b: the kernel checks the trailing gap only on the screen where the end check passes,
@@ -1169,20 +1262,20 @@ fn scan_numbers(
         numbers.take_labelled(
             ScanNumber::SpacingMaxTrailingGapPx,
             ScanNumberSource::Screens,
-            spaced(|measure| measure.trailing, unsigned(list_length)),
+            Some(spaced(|measure| measure.trailing, unsigned(list_length))),
             ScanNumberOrigin::Derived,
         )?;
     }
     numbers.take_labelled(
         ScanNumber::SpacingMaxCrossLeadPx,
         ScanNumberSource::Screens,
-        spaced(|measure| measure.cross_lead, unsigned(list_cross)),
+        Some(spaced(|measure| measure.cross_lead, unsigned(list_cross))),
         ScanNumberOrigin::Derived,
     )?;
     numbers.take_labelled(
         ScanNumber::SpacingMaxCrossGapPx,
         ScanNumberSource::Screens,
-        spaced(|measure| measure.cross_gap, unsigned(list_cross)),
+        Some(spaced(|measure| measure.cross_gap, unsigned(list_cross))),
         ScanNumberOrigin::Derived,
     )?;
     let shown_anchors = measure.as_ref().map_or(MAX_INSTANCES, |found| {
@@ -1629,42 +1722,44 @@ fn widest(state: &SelectScanState, room: u64) -> SelectScanState {
     wide
 }
 
-/// Fix round 1: what a refusal `scan_swipe_too_long` tells the agent to do.
-const SWIPE_HINT: &str = "record the scroll again with shorter swipes, each shorter than the \
-    list's visible length, so that neighbouring screens share at least one row";
+/// Fix round 1: what a refusal `scan_swipe_too_long` tells the agent to do. #482 SC: and what a
+/// content step beyond the window of the step (`scan_step_outside_window`) tells it.
+const SWIPE_HINT: &str = "record the scroll again with shorter swipes, dragging a little less \
+    each time, so that neighbouring screens share a whole row: each swipe may move the list by at \
+    most the list's length less a row's, less the largest gap between two rows and the position \
+    tolerance";
 
 /// Fix round 1 (the review's answer 1): `scan_swipe_too_long` when the first swipe of the fold of
 /// step `index` (forward, from `from` to `to`: the package's advance and reposition, a drag between
 /// one-pixel boxes at those points) moves the finger further along the fold's axis than the
-/// kernel's admission allows: the move plus one at most the list's length less the row's,
-/// `b − e`, so the move at most `b − e − 1`. No given number changes it (the kernel holds the
-/// declared largest step to `b − e` too); `None` when it holds.
+/// largest step `step` allows: the move plus one at most `step`, so the move at most `step − 1`.
+/// Before any probe `step` is the bound of the kernel's admission, the list's length less the
+/// row's, `b − e`, which no given number changes; #482 SC: once the screens are read, the window of
+/// the step ([`overlap_step`]), which only the numbers it reads change. `None` when it holds.
 fn swipe_too_long(
     index: u32,
     fold: &StepScanFold,
-    (rows, scan): (SelectRowsSpec, &SelectScanSpec),
+    step: i64,
     (from, to): (RecordPoint, RecordPoint),
 ) -> Option<LabError> {
-    let (_, list_length) = along(fold.axis, scan.list);
-    let (_, row_length) = along(fold.axis, rows.row);
-    let room = unsigned(list_length - row_length);
     let moved = match fold.axis {
-        FoldAxis::Vertical => (i64::from(to.y) - i64::from(from.y)).unsigned_abs(),
-        FoldAxis::Horizontal => (i64::from(to.x) - i64::from(from.x)).unsigned_abs(),
+        FoldAxis::Vertical => (i64::from(to.y) - i64::from(from.y)).abs(),
+        FoldAxis::Horizontal => (i64::from(to.x) - i64::from(from.x)).abs(),
     };
-    if moved.saturating_add(1) <= room {
+    if moved.saturating_add(1) <= step {
         return None;
     }
-    let most = room.saturating_sub(1);
+    let most = step.saturating_sub(1);
     let swipe = fold.moves.first().map(|first| first.step);
     let mut refused = select_invalid(
         Some(index),
         SelectProblem::ScanSwipeTooLong,
         format!(
             "the first swipe of the fold of step {index} moves the finger {moved} px along the \
-             list, and the kernel admits a drag of at most {most} px on a list of {list_length} px \
-             whose row is {row_length} px (the list's length less a row's, less one), which no \
-             given number changes: {SWIPE_HINT}; nothing was written"
+             list, and its scan takes a drag of at most {most} px (its largest step, {step} px, \
+             less one: the list's length less a row's before the screens are read, and once they \
+             are, less the largest gap between two rows and the position tolerance too): \
+             {SWIPE_HINT}; nothing was written"
         ),
     );
     if let Some(details) = refused.details.as_mut().and_then(Value::as_object_mut) {
@@ -1689,8 +1784,11 @@ fn swipe_too_long(
 /// first forward screen it passes on, on every later one (`scan_end_mark_missing`,
 /// `scan_end_mark_lost`), fix round 1: and on no forward screen before the last one
 /// (`scan_end_mark_early`: the kernel ends its coverage where the end check first passes); the
-/// first swipe no longer than the kernel admits (`scan_swipe_too_long`); the content step of every
-/// forward swipe, measured in the widest window, inside the declared window (`scan_step_outside_window`); the kernel's offline entry over the
+/// first swipe no longer than the kernel admits (`scan_swipe_too_long`; #482 SC: and, once the
+/// screens are read, than the window of the step, [`overlap_step`]); the content step of every
+/// forward swipe, measured in the widest window, inside the declared window, its largest step no
+/// more than the window of the step (`scan_step_outside_window`, with the hint where it is longer);
+/// the kernel's offline entry over the
 /// forward screens deciding the pressed name over complete coverage with every position read
 /// (`scan_coverage_incomplete`, `scan_position_unread`, `scan_decision_mismatch`), and a name no
 /// screen shows empty over complete coverage (`scan_absent_not_empty`); and on the step's own live
@@ -1824,7 +1922,8 @@ pub(crate) fn check_scan_select(
     // Fix round 1 (the review's answer 1): the package's advance is the first forward swipe, and
     // the kernel's admission holds its finger's move along the list to the list's length less a
     // row's, less one; a longer one no number cures, so it is judged before any probe.
-    if let Some(refused) = swipe_too_long(index, &fold, (rows, scan), (advance_from, advance_to)) {
+    let room = along(fold.axis, scan.list).1 - along(fold.axis, rows.row).1;
+    if let Some(refused) = swipe_too_long(index, &fold, room, (advance_from, advance_to)) {
         return Err(refused);
     }
     let mut state = SelectScanState {
@@ -1912,6 +2011,12 @@ pub(crate) fn check_scan_select(
     }
     state.screens.clone_from(&screens);
     state.numbers = scan_numbers(index, &spec, fold.axis, &swipes, Some(read_rows.as_slice()))?;
+    // #482 SC: the window of the step over the numbers the select takes; its first swipe's finger
+    // moves at most one less than it, whatever the advance's largest step is given as.
+    let overlap = overlap_step(fold.axis, (rows, scan), WindowNumbers::of(&state));
+    if let Some(refused) = swipe_too_long(index, &fold, overlap, (advance_from, advance_to)) {
+        return Err(refused);
+    }
     if let Some(rejection) = stop_window_rejection(scan, &state) {
         return Ok(SelectChecked {
             select: current,
@@ -2104,20 +2209,25 @@ pub(crate) fn check_scan_select(
                 Vec::new()
             }
         };
+        // #482 SC: the declared window, its largest step no more than the window of the step, so
+        // that a content step past it is refused whatever the largest step is given as.
         let window = (
             state.number(ScanNumber::AdvanceMinContentStepPx),
-            state.number(ScanNumber::AdvanceMaxContentStepPx),
+            state
+                .number(ScanNumber::AdvanceMaxContentStepPx)
+                .min(unsigned(overlap)),
         );
         for step in &steps {
             let inside = u64::try_from(step.content_step_px)
                 .is_ok_and(|content| (window.0..=window.1).contains(&content));
             if !inside {
-                reject(
-                    &mut rejections,
-                    STEP_OUTSIDE_WINDOW,
-                    json!({"swipe": step.step, "content_step_px": step.content_step_px,
-                           "window": [window.0, window.1]}),
-                );
+                let mut detail = json!({"swipe": step.step, "content_step_px": step.content_step_px,
+                                        "window": [window.0, window.1]});
+                // #482 SC: a step beyond the window says how to record again.
+                if u64::try_from(step.content_step_px).is_ok_and(|content| content > window.1) {
+                    detail["hint"] = json!(SWIPE_HINT);
+                }
+                reject(&mut rejections, STEP_OUTSIDE_WINDOW, detail);
             }
         }
         if rejections.is_empty() {

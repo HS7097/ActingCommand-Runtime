@@ -2012,10 +2012,12 @@ pub enum ScanNumberOrigin {
 /// demonstration's screens show (`screens`), the Runtime's frame-change bound
 /// (`frame_change_bound`), the names read, by which every pair of rows matches (`names_read`), and
 /// the moves, their settle and one screen's reads (`scan_moves`). #463 S2-9a fix round 1: a
-/// constant of the generator, which the contract names (`generator`).
+/// constant of the generator, which the contract names (`generator`). #482 SC: the kernel's window
+/// of the step over the list, the row and the numbers it reads (`overlap_window`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ScanNumberSource {
+    OverlapWindow,
     ListAndRow,
     Row,
     FirstForwardSwipe,

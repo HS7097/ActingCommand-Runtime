@@ -130,6 +130,11 @@ impl PreparedListReading {
         &self.layout_id
     }
 
+    /// Workflow #482 SC: the step's admitted scan, whose step `package check` holds to its window.
+    pub(super) const fn scan(&self) -> &ScanDeclaration {
+        &self.scan
+    }
+
     /// Workflow #450 FL-1b: the key the step writes, which a field list's key must differ from.
     pub(super) fn fact_key(&self) -> &str {
         &self.fact_key
