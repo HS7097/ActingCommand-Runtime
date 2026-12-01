@@ -7199,13 +7199,31 @@
       }
     },
     "capture_open_cause": {
-      "description": "Why opening an instance's capture backend failed, as far as the backend can tell (#411 A50).",
+      "description": "Why opening an instance's capture backend failed, as far as the backend can tell (#411 A50). #503 (since 0.12.110): a paired open that failed before the session wrote its own open report names the step that failed, with elapsed_ms, how long that step took.",
       "tokens": {
         "display_missing": {
           "description": "The display of the instance's application package does not exist: the application is not running (a Nemu display lookup by package answered no display). Since 0.12.40 (#402 HS-5a) no paired session reports it: one without its package's display takes the main display."
         },
         "connection_failed": {
-          "description": "The connection to the emulator instance failed (a Nemu connect answered no handle)."
+          "description": "The connection to the emulator instance failed (a Nemu connect answered no handle). #503 (since 0.12.110): in a paired open, with elapsed_ms, how long the worker's library load, connection and resolution probe took up to it."
+        },
+        "port_check_failed": {
+          "description": "#503 (since 0.12.110): a paired open's port check did not pass: the instance is bound off its index's base port, and the bounded read of the instance's information through MuMuManager (info -v <index>) failed or reported another port than the bound one."
+        },
+        "manager_version_failed": {
+          "description": "#503 (since 0.12.110): a paired open's MuMuManager version read failed (it could not run, exited with an error or answered no version the Nemu input accepts), before its bound."
+        },
+        "manager_version_timeout": {
+          "description": "#503 (since 0.12.110): a paired open's MuMuManager version read did not end within its bound (the instance's adb command timeout)."
+        },
+        "vendor_stdio_busy": {
+          "description": "#503 (since 0.12.110): while a paired open's worker loaded the vendor library, connected or probed the display's resolution, another vendor library call of the process held the stdio redirect past its bound (vendor_stdio_redirect_busy), such as another instance's capture or open."
+        },
+        "probe_failed": {
+          "description": "#503 (since 0.12.110): a paired open's worker answered a failure of its vendor library load, its display lookup or its resolution probe (a failed connection is connection_failed)."
+        },
+        "probe_timeout": {
+          "description": "#503 (since 0.12.110): a paired open's worker did not answer its vendor library load, connection, display lookup and resolution probe within its timeout (the capture timeout); the worker is not used again."
         },
         "other": {
           "description": "Any other failure, or a backend that cannot tell the causes apart; the backend's own text is the raw_text of the outcome's foreign link."
