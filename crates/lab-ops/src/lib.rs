@@ -141,6 +141,10 @@ pub mod core_reads;
 // failed and unfinished runs, the ledger's errors view, the versions), which `core_ops` serves.
 pub mod report;
 
+// Workflow #482 6a: the readings an ended run left unresolved, from its task diagnostic stream, as
+// `run show` and actinglab's `standard-pack trial` answer them.
+pub mod unresolved_readings;
+
 // Test-only: Workflow #434 LAB-1, the slice's named tests (`lab_ops_table_complete`,
 // `lab_ops_locate_defaults`).
 #[cfg(test)]
@@ -193,6 +197,10 @@ mod gate_479_f2;
 // through; the `status` and `pause` rows keep their parameters (register §1.485).
 #[cfg(test)]
 mod gate_480_pg2e;
+// Test-only: Workflow #482 6a, a run's unresolved readings in the answers of `run show` and
+// `standard-pack trial`, and an answer without one unchanged.
+#[cfg(test)]
+mod gate_482_6a;
 // Test-only: ROUT-L RL-1c (#411), the standard-pack game root fixtures of `packs::tests`.
 #[cfg(test)]
 #[path = "../../../tests/support/standard_pack_schedule.rs"]

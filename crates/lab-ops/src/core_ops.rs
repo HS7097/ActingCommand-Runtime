@@ -52,7 +52,7 @@ use crate::{
     capability_gap, code_lookup, configure, devices, diagnose, emulators, events, evidence_read,
     fact_publish, facts, frames, ladder_drill, material, material_export, observe_export, overview,
     packs, perf_preset, remedy, report, routine_summary, run_evidence, run_list, run_show,
-    schedule, scheduling, shutdown, targets, wait, wake_test,
+    schedule, scheduling, shutdown, targets, unresolved_readings, wait, wake_test,
 };
 use actingcommand_contract::codes::{ContractLocation, ReceiptCode};
 use actingcommand_contract::outcome::{Detail, Outcome};
@@ -645,7 +645,9 @@ fn served(
                 .or_else(|| run_show::by_run_id(id))
                 .ok_or_else(|| usage("<id>", ArgumentProblem::NotRecognised))?;
             let status = run_show::read(client, key).map_err(|error| client_failed(&error))?;
-            completed(run_show::answer(&status))
+            // Workflow #482 6a: an ended run's unresolved readings, from its diagnostic stream.
+            let readings = unresolved_readings::read(client, &status);
+            completed(run_show::answer_with(&status, &readings))
         }
         "material" => match material_read(params.map())? {
             MaterialRead::Text {
