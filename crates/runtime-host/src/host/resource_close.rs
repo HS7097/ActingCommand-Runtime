@@ -921,7 +921,9 @@ impl HostShared {
     /// place, with the token its own grant gives it; in a cooldown the claim waits for the
     /// cooldown's end, as before. Nothing is taken when the member has no session. A failed close
     /// is returned as the close path recorded (and, unconfirmed, settled) it; an unconfirmed close
-    /// keeps its lease, as every dedicated close lease is kept then.
+    /// keeps its lease, as every dedicated close lease is kept then. Workflow #456 (0.12.110): so
+    /// is the close after a capture failure of an instance that holds no lease of its own, alone on
+    /// its device or a member (`finish_capture_failure_while_guarded`).
     fn close_session_ahead_while_guarded(
         &self,
         instance_id: InstanceId,
@@ -1592,13 +1594,30 @@ impl HostShared {
         let Some(instance_id) = primary.instance_id() else {
             return Ok(primary);
         };
-        match self.close_retained_instance_while_guarded(
-            instance_id,
-            links.clone(),
-            true,
-            LeaseReleaseReason::HostShutdown,
-            admission,
-        ) {
+        // Workflow #456 (Runtime 0.12.110, `contracts/read-session-resource-close.md`): an
+        // instance that holds no lease of its own (a keyless observation, a monitor probe) closes
+        // its session under the session close ahead (`close_session_ahead_while_guarded`), which
+        // neither a claim waiting in the device's queue (one its pause holds back too) nor the
+        // device's takeover cooldown refuses and which hands the device to no one: only this
+        // capture fails, its session is closed now and the next capture opens a fresh one. A
+        // lease that holds the device (another member's, `lease_busy`) or a lapsed one it still
+        // holds (`lease_expired`) refuses it, and that refusal fences the instance below, as
+        // before. An instance whose own lease holds the device closes under that lease.
+        let holds_own_lease = lock(&self.scheduler, HostLocation::ReadResourceCloseLease)?
+            .active_lease(instance_id)
+            .is_some_and(|active| active.token().instance_id() == instance_id);
+        let closed = if holds_own_lease {
+            self.close_retained_instance_while_guarded(
+                instance_id,
+                links.clone(),
+                true,
+                LeaseReleaseReason::HostShutdown,
+                admission,
+            )
+        } else {
+            self.close_session_ahead_while_guarded(instance_id, links.clone(), admission)
+        };
+        match closed {
             Ok(Ok(())) => Ok(primary),
             Ok(Err(cleanup)) => Ok(ExecutionKernelError::merge_cleanup(primary, cleanup)),
             // #411 A52: the dedicated close lease was refused because an entry waits in the
@@ -1607,7 +1626,9 @@ impl HostShared {
             // an unconfirmed close): the refusal is recorded once and the capture failure ends
             // only its own work. The session keeps its backends and must close: the waiting
             // entry, granted once this work lets the instance go, closes it at its lease end or
-            // in its preparation (`read-session-resource-close.md`).
+            // in its preparation (`read-session-resource-close.md`). Since Workflow #456's
+            // 0.12.110 an instance without a lease of its own closes ahead (above), which no
+            // waiting entry refuses, and one with its own lease reuses it.
             Err(mut refused) if close_lease_refused_by_queue(&refused) => {
                 refused.lifecycle.instance_id = Some(instance_id);
                 self.append_lifecycle_failure(
@@ -1619,10 +1640,11 @@ impl HostShared {
                 Ok(primary)
             }
             // Workflow #456 (`contracts/read-session-resource-close.md`): the close was refused
-            // before it began for a reason of this instance's own key (the takeover cooldown, a
-            // queued claim its routine gate holds back, the lapsed lease the close reused). As an
-            // unconfirmed close does, the refusal fences this instance only (Workflow #403): it is
-            // recorded, the instance is fenced, and the capture failure ends only its own work.
+            // before it began for a reason of this instance's own key (the lapsed lease the close
+            // reused; since 0.12.110, a lease that holds the device or a lapsed one it still
+            // holds, which refused the session close ahead). As an unconfirmed close does, the
+            // refusal fences this instance only (Workflow #403): it is recorded, the instance is
+            // fenced, and the capture failure ends only its own work.
             // The session keeps its backends and must close: the lapsed lease's expiry closes it
             // once that lease has ended (#458, `close_expired_lease_session_guarded`), a waiting
             // entry at its lease end, and a preparation (the fence's ladder or recheck, a person's
@@ -2876,7 +2898,9 @@ fn close_lease_refused_by_queue(error: &RuntimeHostError) -> bool {
 /// device's takeover cooldown (`lease_cooldown`), by a queued claim the instance's routine gate
 /// holds back or a lease that holds the device (a queue ahead or busy, `lease_busy`) or by a
 /// lapsed lease the device still holds (`lease_expired`); or the close's write authority refused on the instance's own lease because
-/// it lapsed (`lease_expired`) or the takeover cooldown runs (`lease_cooldown`). The refusal by a
+/// it lapsed (`lease_expired`) or the takeover cooldown runs (`lease_cooldown`). Workflow #456's
+/// 0.12.110: or its session close ahead refused, at the same operation, by a lease that holds the
+/// device (`lease_busy`) or a lapsed one it still holds (`lease_expired`). The refusal by a
 /// waiting entry (`close_lease_refused_by_queue`) is #411 A52's, and every other failure (a record,
 /// a lock, an identifier, an invariant of the scheduler) keeps its fatality.
 fn close_refused_for_instance(error: &RuntimeHostError) -> bool {
