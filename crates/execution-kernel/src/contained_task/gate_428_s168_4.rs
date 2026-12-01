@@ -598,6 +598,8 @@ fn list_reading_miss_publishes_nothing() {
         valid_for_ms: 86_400_000,
         frame_indices: Vec::new(),
         passed_over: None,
+        passed_over_positions: Vec::new(),
+        passed_over_fact_key: None,
     });
     assert_eq!(
         warning.code().as_str(),

@@ -66,7 +66,15 @@ const READ_LIST_MEMBERS: &[&str] = &[
 const READ_LIST_OTHERS: &str = "others";
 const READ_LIST_PASS_OVER: &str = "pass_over";
 
-/// The members a `read_list` object may hold: [`READ_LIST_MEMBERS`] and [`READ_LIST_OTHERS`].
+/// Workflow #482 K1-L and 6b (`package` revision 39): the optional members of a `read_list`
+/// object that name the key its count of positions passed over is written under, and what a list
+/// that gives no reading does to its run, with the one word of its closed vocabulary.
+const READ_LIST_PASSED_OVER_FACT_KEY: &str = "passed_over_fact_key";
+const READ_LIST_ON_UNRESOLVED: &str = "on_unresolved";
+const READ_LIST_FAIL: &str = "fail";
+
+/// The members a `read_list` object may hold: [`READ_LIST_MEMBERS`], [`READ_LIST_OTHERS`],
+/// [`READ_LIST_PASSED_OVER_FACT_KEY`] and [`READ_LIST_ON_UNRESOLVED`].
 const READ_LIST_DECLARED: &[&str] = &[
     "layout_id",
     "key_feature",
@@ -76,6 +84,8 @@ const READ_LIST_DECLARED: &[&str] = &[
     "valid_for_ms",
     "scan",
     READ_LIST_OTHERS,
+    READ_LIST_PASSED_OVER_FACT_KEY,
+    READ_LIST_ON_UNRESOLVED,
 ];
 
 /// Workflow #428 S168-4 ("Members of a `read_list` step"): the operation members a `read_list`
@@ -1511,7 +1521,9 @@ impl Declaration<'_> {
     /// the step's only effect (`InvalidValue` at `read_list` beside another). The step declares
     /// its `guard`, is never retried and takes none of [`READ_LIST_REFUSED_MEMBERS`] (that it
     /// stays on its page is [`Self::list_readings`]', which knows the task's game). Its
-    /// `read_list` holds every one of [`READ_LIST_MEMBERS`] and may hold [`READ_LIST_OTHERS`]: a
+    /// `read_list` holds every one of [`READ_LIST_MEMBERS`] and may hold [`READ_LIST_OTHERS`],
+    /// (Workflow #482 K1-L) [`READ_LIST_PASSED_OVER_FACT_KEY`] beside it and (Workflow #482 6b)
+    /// [`READ_LIST_ON_UNRESOLVED`]: a
     /// candidate layout id, a key feature, a key column and 0..=63 distinct columns that are
     /// tokens, a `fact_key` under `inventory.list.`, a `valid_for_ms` of a fact's lifetime and a
     /// scan with every member but `early_stop`, which is refused. The task-level rules and the
@@ -1627,6 +1639,34 @@ impl Declaration<'_> {
                 return Err(self.error(&others_pointer, ResourceDeclarationReason::InvalidValue));
             }
         }
+        // Workflow #482 K1-L: `passed_over_fact_key`, when declared (a `null` is an absent one), is
+        // a key of a mark's key rule (never under `inventory.list.`), beside `others: pass_over`;
+        // that it is unique among the task's keys is [`Self::list_readings`]'.
+        if declares(read, READ_LIST_PASSED_OVER_FACT_KEY) {
+            let key_pointer = member_pointer(READ_LIST_PASSED_OVER_FACT_KEY);
+            let key = &read[READ_LIST_PASSED_OVER_FACT_KEY];
+            self.string(key, &key_pointer)?;
+            if !declares(read, READ_LIST_OTHERS)
+                || !actingcommand_contract::list_reading_passed_over_fact_key_valid(
+                    key.as_str().unwrap_or_default(),
+                )
+            {
+                return Err(self.error(&key_pointer, ResourceDeclarationReason::InvalidValue));
+            }
+        }
+        // Workflow #482 6b: `on_unresolved`, when declared (a `null` is an absent one), is the
+        // word `fail`.
+        if declares(read, READ_LIST_ON_UNRESOLVED) {
+            let on_unresolved_pointer = member_pointer(READ_LIST_ON_UNRESOLVED);
+            let on_unresolved = &read[READ_LIST_ON_UNRESOLVED];
+            self.string(on_unresolved, &on_unresolved_pointer)?;
+            if on_unresolved.as_str() != Some(READ_LIST_FAIL) {
+                return Err(self.error(
+                    &on_unresolved_pointer,
+                    ResourceDeclarationReason::InvalidValue,
+                ));
+            }
+        }
         // Every position is read: the scan declares every member of a select step's but
         // `early_stop`; Runtime admission reads their values and runs a select step's static
         // checks.
@@ -1685,8 +1725,9 @@ impl Declaration<'_> {
     /// the task-level rules of its `read_list` steps, once each step's structure passed: at most
     /// 16 of them (`InvalidValue` at `/operations` for the 17th), a task that declares
     /// `scheduling_outcome`, each step's `to` its `from` page (`InvalidValue` at `to`), each
-    /// `fact_key` unique among every key the task writes (each mark's keys and each other list),
-    /// and the references in the task's own `candidate_layouts`: a
+    /// `fact_key` (Workflow #482 K1-L: and each `passed_over_fact_key`) unique among every key the
+    /// task writes (each mark's keys and each other list), and the references in the task's own
+    /// `candidate_layouts`: a
     /// `repeated_anchor` layout on the step's `from` page whose `unknown_identity` is `reject`, a
     /// key feature that is one of its `identity` features and the scan's `identity_feature`, and
     /// columns that read other features of it, each at most once, of value `passed`,
@@ -1824,6 +1865,15 @@ impl Declaration<'_> {
                     .unwrap_or_default(),
             ) {
                 return Err(refuse("fact_key"));
+            }
+            // Workflow #482 K1-L: the key a count of positions passed over is written under is one
+            // more key the task writes.
+            if let Some(key) = read
+                .get(READ_LIST_PASSED_OVER_FACT_KEY)
+                .and_then(Value::as_str)
+                && !written.insert(key)
+            {
+                return Err(refuse(READ_LIST_PASSED_OVER_FACT_KEY));
             }
         }
         Ok(())
@@ -7656,6 +7706,64 @@ mod tests {
             assert_eq!(
                 refusal_at(check(&task)),
                 (pointer.to_owned(), reason.to_owned()),
+                "{task}"
+            );
+        }
+    }
+
+    /// Workflow #482 K1-L (`contracts/resource-readings.md`, "How many were passed over"), the
+    /// declaration gate's rule of the whole task: the key a list reading's count of positions passed
+    /// over is written under is one more key the task writes, so a key a mark writes (its
+    /// `fact_key` or its `capacity_fact_key`) and a key another list's count is written under are
+    /// refused `InvalidValue` at the second one's `passed_over_fact_key`; a key of its own is
+    /// declared. The step's structure (the key beside `others: pass_over`, outside
+    /// `inventory.list.`, of a mark's key rule; `on_unresolved` the word `fail`) is the operation's
+    /// own check, exercised through admission by the execution-kernel test `gate_482_k1l`.
+    #[test]
+    fn k1l_the_gate_refuses_a_count_key_the_task_writes_twice() {
+        const COUNT_KEY: &str = "inventory.example_kind_a_passed_over";
+        let counted = |id: &str, list_key: &str| {
+            let mut step = list_step();
+            step["id"] = serde_json::json!(id);
+            step["read_list"]["fact_key"] = serde_json::json!(list_key);
+            step["read_list"]["others"] = serde_json::json!("pass_over");
+            step["read_list"]["passed_over_fact_key"] = serde_json::json!(COUNT_KEY);
+            step
+        };
+        let file = list_task_file("0.9");
+        file.operation(
+            &counted("read_members", "inventory.list.example_kind_a"),
+            "/operations/0",
+            true,
+        )
+        .expect("the step declares the count's key beside others");
+        let check = |task: &Value| file.list_readings(task.as_object().expect("task"));
+        let mut own = list_task();
+        own["operations"][0] = counted("read_members", "inventory.list.example_kind_a");
+        check(&own).expect("a count key of its own is declared");
+
+        let mark = |member: &str| {
+            let mut mark = serde_json::json!({"id": "k1", "fact_key": "inventory.example_count"});
+            mark[member] = serde_json::json!(COUNT_KEY);
+            mark
+        };
+        let mut twice = own.clone();
+        twice["operations"]
+            .as_array_mut()
+            .expect("operations")
+            .insert(1, counted("read_again", "inventory.list.example_kind_b"));
+        let mut marked = own.clone();
+        marked["resource_readings"] = serde_json::json!([mark("fact_key")]);
+        let mut capacity = own;
+        capacity["resource_readings"] = serde_json::json!([mark("capacity_fact_key")]);
+        for (task, pointer) in [
+            (twice, "/operations/1/read_list/passed_over_fact_key"),
+            (marked, "/operations/0/read_list/passed_over_fact_key"),
+            (capacity, "/operations/0/read_list/passed_over_fact_key"),
+        ] {
+            assert_eq!(
+                refusal_at(check(&task)),
+                (pointer.to_owned(), "invalid_value".to_owned()),
                 "{task}"
             );
         }

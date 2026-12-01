@@ -147,6 +147,8 @@ fn declaration_naming(frame_indices: Vec<u32>) -> ListReadingDeclaration {
         valid_for_ms: 86_400_000,
         frame_indices,
         passed_over: None,
+        passed_over_positions: Vec::new(),
+        passed_over_fact_key: None,
     }
 }
 

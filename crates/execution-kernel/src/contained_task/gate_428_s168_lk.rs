@@ -624,6 +624,8 @@ fn declaration() -> ListReadingDeclaration {
         valid_for_ms: VALID_FOR_MS,
         frame_indices: Vec::new(),
         passed_over: None,
+        passed_over_positions: Vec::new(),
+        passed_over_fact_key: None,
     }
 }
 

@@ -98,6 +98,9 @@
 //! - **A select step that passes over a name out of its dictionary**, 38 (Workflow #482 K1-S1):
 //!   the member `others` of an operation's `select`, whatever it holds, in a pack of either mode, a
 //!   row of [`ROWS`].
+//! - **A list reading that writes how many it passed over, or must be read whole**, 39 (Workflow
+//!   #482 K1-L and 6b): the members `passed_over_fact_key` and `on_unresolved` of an operation's
+//!   `read_list`, whatever they hold, in a pack of either mode, two rows of [`ROWS`].
 //!
 //! Any other file needs nothing here, and so does a JSON file that does not read (the format step
 //! refuses it). A feature that adds a `package` revision adds its row here, in its own slice.
@@ -216,6 +219,10 @@ const SEEK_REVISION: u64 = 37;
 /// Revision 38: a select step that passes over a name out of its dictionary (Workflow #482
 /// K1-S1), the member `others` of an operation's `select` (a row of [`ROWS`]).
 const SELECT_OTHERS_REVISION: u64 = 38;
+/// Revision 39: a list reading that writes how many positions it passed over, or whose list must
+/// be read whole (Workflow #482 K1-L and 6b), the members `passed_over_fact_key` and
+/// `on_unresolved` of an operation's `read_list` (two rows of [`ROWS`]).
+const LIST_PASSED_OVER_REVISION: u64 = 39;
 const VARIABLES: &str = "variables";
 const PROVIDES: &str = "provides";
 const IRREVERSIBLE: &str = "irreversible";
@@ -348,10 +355,11 @@ const fn when(
 /// (Workflow #455 TK-1) 26, (Workflow #503 LIST-A) 27, (Workflow #503 LIST-B) 29, (Workflow #503
 /// LIST-C) 30, (Workflow #503 LIST-D) 31, (Workflow #506 S1) 33, (Workflow #506 S2) 34 and
 /// (Workflow #506 S5) 35, and (Workflow #506 S4) 36, and (Workflow #500 SEEK) 37, and (Workflow
-/// #482 K1-S1) 38, and the register sections they cite, and the B train's sections, put into a
-/// revision: each with its file, its place, what it holds, its condition and its revision
-/// (`contracts/resource-verify.md`, "The `package` revision", lists them with their sources).
-const ROWS: [Row; 66] = [
+/// #482 K1-S1) 38, and (Workflow #482 K1-L and 6b) 39, and the register sections they cite, and
+/// the B train's sections, put into a revision: each with its file, its place, what it holds, its
+/// condition and its revision (`contracts/resource-verify.md`, "The `package` revision", lists
+/// them with their sources).
+const ROWS: [Row; 68] = [
     // 4, Workflow #411 B15 (register §1.110 B15-10, §1.111): a `scheduling_outcome` mapping's
     // `remedy`, `control.json`'s `provides`.
     row(TASK, "remedy", Place::Under("mappings"), 4),
@@ -739,6 +747,26 @@ const ROWS: [Row; 66] = [
     // `/operations/<i>/select/others`), whose `select` object denies unknown members, and at its
     // kernel's reader of `select`, which denies them too. A list reading's `others` is row 27's.
     row(TASK, "others", Place::Under(SELECT), SELECT_OTHERS_REVISION),
+    // 39, Workflow #482 K1-L and 6b (contracts/resource-readings.md, "How many were passed over"
+    // and "A list that must be read whole"): a list reading's `passed_over_fact_key` and
+    // `on_unresolved`, the members of the object an operation's `read_list` holds, whatever they
+    // hold and in a pack of either mode (a list reading runs in both): every Runtime before it
+    // refuses either member's name at its declaration gate (`UnknownField` at
+    // `/operations/<i>/read_list/passed_over_fact_key` and `…/on_unresolved`), whose `read_list`
+    // object denies unknown members, and at its kernel's reader of `read_list`, which denies them
+    // too.
+    row(
+        TASK,
+        "passed_over_fact_key",
+        Place::Under("read_list"),
+        LIST_PASSED_OVER_REVISION,
+    ),
+    row(
+        TASK,
+        "on_unresolved",
+        Place::Under("read_list"),
+        LIST_PASSED_OVER_REVISION,
+    ),
 ];
 
 /// What the rows read of the document they walk.

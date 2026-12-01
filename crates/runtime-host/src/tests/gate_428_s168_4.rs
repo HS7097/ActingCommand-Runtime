@@ -370,6 +370,15 @@ pub(super) fn write_package(root: &TempDir, name: &str, fact_key: &str) -> PathB
 }
 
 pub(super) fn start(root: &TempDir, devices: &[(&str, &Device)]) -> RuntimeHost {
+    start_reading_with(root, devices, Arc::new(CardNames))
+}
+
+// Workflow #482 K1-L: the host of `start`, its cards' names read by `names`.
+pub(super) fn start_reading_with(
+    root: &TempDir,
+    devices: &[(&str, &Device)],
+    names: Arc<dyn VisionProvider>,
+) -> RuntimeHost {
     let provider = FakeProvider::from_entries(devices.iter().map(|(alias, device)| {
         (
             (*alias).to_owned(),
@@ -377,7 +386,7 @@ pub(super) fn start(root: &TempDir, devices: &[(&str, &Device)]) -> RuntimeHost 
             Arc::clone(&device.state),
         )
     }))
-    .with_vision_provider(Arc::new(CardNames));
+    .with_vision_provider(names);
     RuntimeHost::start(config(root), Arc::new(provider)).expect("runtime host")
 }
 

@@ -743,6 +743,8 @@ only; the numbers and names are neutral examples, not values:
 | `scan` | required: a select step's `scan` ([selection-graph.md](selection-graph.md), "Select step"), with every static check admission runs on it, but no `early_stop`: every position is read; so its `end` is required, which a select step's scan may leave out beside `early_stop` since Workflow #463 K-c (0.12.70); a `null` `end` is a missing one, as in a select step's scan (its fix round 1). Workflow #503 LIST-C (since 0.12.97, `package` revision 30): its `end` may write `require_stationary: true`, as a select step's (below, "An end that must also be stationary") | `MissingField` @ `…/read_list/scan`; `early_stop`: `UnknownField` @ `…/scan/early_stop`; no `end`, or a `null` one: `MissingField` @ `…/scan/end`; `require_stationary` written `false`: `InvalidValue`, as anything else but `true`: `InvalidType`, @ `…/scan/end/require_stationary`; another member of `end`: `read_list`, as every malformed scan; the static checks as a select step's |
 | `guard` | required, any guard a select step takes; judged on every viewport | `MissingField` @ `/operations/<i>/guard` |
 | `others` | optional (Workflow #503 LIST-A, since 0.12.90, `package` revision 27): the one word `pass_over` of a closed vocabulary, `null` being an absent member; a card the identity mapping marks none of the wanted keys then makes no row and does not make the list unread (section "A list of the wanted keys only" below). Without it every rule of this section is as before, byte for byte | another word: `InvalidValue` @ `…/read_list/others`; another type: `InvalidType` @ `…/read_list/others`; a Runtime before 0.12.90: `UnknownField` @ `…/read_list/others`; Workflow #503 LIST-B: `pass_over` over a picture identity whose pool holds no `other` entry, which could never pass a card over: admission's `read_list/others` |
+| `passed_over_fact_key` | optional (Workflow #482 K1-L, since 0.12.112, `package` revision 39), beside `others: pass_over` only, `null` being an absent member: the integer instance fact key the count of positions passed over is written under, beside the list read whole (section "How many were passed over" below); a mark's key rule (under `resource.` or `inventory.`, never under `inventory.list.`) and unique among every key the task writes, its own list's included | beside no `others`, under `inventory.list.`, outside a mark's key rule, or a key the task writes elsewhere (a mark's keys, another list's count): `InvalidValue` @ `…/read_list/passed_over_fact_key`; another type: `InvalidType`; a Runtime before 0.12.112: `UnknownField` |
+| `on_unresolved` | optional (Workflow #482 6b, since 0.12.112, `package` revision 39): the one word `fail` of a closed vocabulary, `null` being an absent member; a list that gives no reading then fails its run at the step (section "A list that must be read whole" below). Without it a list that gives no reading warns and the run goes on, as before | another word: `InvalidValue` @ `…/read_list/on_unresolved`; another type: `InvalidType`; a Runtime before 0.12.112: `UnknownField` |
 | the operation's other members | as the table "Members of a `read_list` step" below says | as that table says |
 | any other member of `read_list` | none | `UnknownField` @ `…/read_list/<member>` |
 
@@ -941,7 +943,11 @@ scan's `spacing.columns`.
   and `count` (0 included), on the frame the list is observed on (for a miss, before its warning
   row on the same frame). No card's text is written: a card's name is what the account holds. The
   run's `ListReading` record carries the count in memory (`ListReadingDeclaration::passed_over`,
-  `None` for a list without the member and for a field list).
+  `None` for a list without the member and for a field list). Workflow #482 K1-L (since 0.12.112):
+  when it passed over any, the row also names where each stands, by numbers only:
+  `passed_over_positions`, in first-seen order, each the coverage viewport that first read it
+  (`viewport_index`) and its index in first-seen order (`position_index`), the place the Lab's
+  offline check names a position by.
 - **The cost.** A wanted card whose name is read wrong, far from every alias, with confidence,
   every time, reads 0 every time, and the next reading does not correct it. The remedy is an
   alias for the misreading in the identity's entries. The count in the run's row only says how
@@ -969,6 +975,40 @@ passed over is decided by the marks of its identity's reads before anything else
 other features read (a count the column's format refuses, an abbreviated number, a column that
 changed) does not make the list unread. A key's position whose column does not read is unread
 (`feature_unread`), as before.
+
+### How many were passed over (Workflow #482 K1-L, since 0.12.112)
+
+A card read so wrongly that it lies far from every alias is passed over as a card nobody wants,
+and the list then reads its key as absent (a `keyed_fact` read gives `absent`, known). A rule that
+must not take such a list for sure declares, beside `others: pass_over`, `passed_over_fact_key`:
+whenever the list is published, the Runtime writes beside it how many positions it passed over,
+an instance fact the rule reads as any integer fact (`{"source": "fact"}`,
+[selection-policy.md](selection-policy.md)), for example a gate that holds only on 0.
+
+- **Beside the list, and only then.** The count is written at the run's successful end with its
+  list, 0 included, and only when the list is: a list that gave no reading (every miss, and
+  `list_bytes_exceeded`) writes neither, and both earlier records stay.
+- **Its record.** The list's scope, `observed_at_unix_ms`, `expires_at_unix_ms`, `ttl_policy`,
+  `source_detector`, `resource_bundle_hash` and `invalidate_on`; the value an inline integer; the
+  confidence 1000 (the scan's own count, which no feature's confidence lowers); the snapshot
+  `run:<run id>/frame:<frame id>/<operation id>/passed_over`. It is its own observation, of the
+  Runtime's ordinary kind, published just before its list, so a refused count publishes no list;
+  a refusal of either fails the run as a list's refusal does (section Publication), and a count
+  published before its list was refused stands beside the list from before.
+- **Its cost.** One more fact identity of the instance's bound, as a list's
+  (section "Capacity and reserved keys").
+
+### A list that must be read whole (Workflow #482 6b, since 0.12.112)
+
+A `read_list` that declares `"on_unresolved": "fail"` makes a list that gives no reading a failure
+of its run: after the step records its miss (its warning row is written as for every list, on the
+step's last viewport), the run ends at the step with `contained_task_list_reading_unresolved`
+(error, `pack_logic_mismatch`: `reading_id` the operation's id, `fact_key`, `reading_problem` and
+`count` as the warning gives them, `stage` `read_list`), before any later step, and counts as a
+failed run. `list_bytes_exceeded`, which only the host finds when it takes the list, fails the run
+the same way: the kernel asks the host after every list it handed over whole
+(`ContainedTaskRuntime::list_reading_unkept`). A list read whole ends the run as before, and a
+reading without the member warns and goes on, as before.
 
 ### A list of cards identified by pictures (Workflow #503 LIST-B, since 0.12.93)
 
@@ -1084,7 +1124,8 @@ The host writes the lists, through `publish_facts`, at a successful terminal, in
 successful terminal that carries lists goes through the three stages as one that carries
 readings), and each list is its own single-record observation, published in the order of the capture times of
 the viewports their end checks passed on, after the readings of the same frame. No write site is
-added.
+added. Workflow #482 K1-L: a list whose reading declares `passed_over_fact_key` has its count
+published just before it, in the same stage (section "How many were passed over").
 
 | Field | Value |
 | --- | --- |
@@ -1156,7 +1197,8 @@ the run the same way.
   every instance that runs it, each of that instance's own bound. On an instance at its bound the
   publication is refused (`fact_store_capacity_exceeded`, the run fails
   `contained_task_resource_reading_rejected` with the store's refusal as its cause); nothing is
-  evicted, and the other instances' lists go on.
+  evicted, and the other instances' lists go on. Workflow #482 K1-L: a list that declares
+  `passed_over_fact_key` costs one more identity, its count's.
 - A client never writes a list: a `PublishFact` or `PublishFacts` of a key under
   `inventory.list.` is refused before the fact write gate, as the non-fatal request error
   `list_reading_key_reserved` (`fact_key`), with nothing appended, from every client envelope

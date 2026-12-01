@@ -46,11 +46,12 @@ use super::{
     step_point_draw,
 };
 use crate::codes::{ExecutionKernelCode, ExecutionKernelLocation};
-use actingcommand_contract::outcome::Outcome;
+use actingcommand_contract::outcome::{Outcome, Record};
 use actingcommand_contract::{
     CandidateFeature, CandidateLayoutKind, CandidateUnknownReason, FactScalar, MAX_FACT_TTL_MS,
     MAX_LIST_READING_COLUMNS, MAX_LIST_READINGS, MIN_FACT_TTL_MS, TaskSchema,
     list_reading_column_valid, list_reading_fact_key_valid,
+    list_reading_passed_over_fact_key_valid,
 };
 use actingcommand_recognition_pack::{
     CandidateFeatureValue, CandidateIdentityDeclaration, CandidateNameMark, CandidateNameReading,
@@ -83,6 +84,15 @@ struct TaskReadList {
     /// of the keys its identity declares; absent (or `null`), every card is read as before.
     #[serde(default)]
     others: Option<TaskListOthers>,
+    /// Workflow #482 K1-L (`package` revision 39): the integer instance fact key under which a
+    /// list that passes over writes how many positions it passed over, beside the list read
+    /// whole; absent (or `null`), nothing is written beside it.
+    #[serde(default)]
+    passed_over_fact_key: Option<String>,
+    /// Workflow #482 6b (`package` revision 39): what a list that gives no reading does to its
+    /// run; absent (or `null`), the run goes on, as before.
+    #[serde(default)]
+    on_unresolved: Option<TaskListOnUnresolved>,
 }
 
 /// Workflow #503 LIST-A: the closed vocabulary of `read_list.others`.
@@ -92,6 +102,15 @@ enum TaskListOthers {
     /// A position the identity mapping marks none of the wanted keys on every read makes no row
     /// and does not make the list unread.
     PassOver,
+}
+
+/// Workflow #482 6b: the closed vocabulary of `read_list.on_unresolved`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum TaskListOnUnresolved {
+    /// A list that gives no reading fails its run at the step
+    /// (`contained_task_list_reading_unresolved`).
+    Fail,
 }
 
 /// One declared column: the row member `column` holds the fixed reading of the layout's
@@ -116,6 +135,11 @@ pub(super) struct PreparedListReading {
     scan: ScanDeclaration,
     /// Workflow #503 LIST-A: the reading declares `others: pass_over`.
     pass_over: bool,
+    /// Workflow #482 K1-L: the key the count of positions passed over is written under, beside
+    /// the list read whole.
+    passed_over_fact_key: Option<String>,
+    /// Workflow #482 6b: the reading declares `on_unresolved: fail`.
+    fails_unresolved: bool,
 }
 
 impl PreparedListReading {
@@ -142,11 +166,14 @@ impl PreparedListReading {
 
     /// Workflow #428 S168-LK: the list's declaration as the step `operation_id` records it with
     /// its list, and as the dry run answers it. Workflow #503 LIST-A: with the positions its scan
-    /// passed over, `passed_over` (`None` for a reading that declares no `others`).
+    /// passed over, `passed_over` (`None` for a reading that declares no `others`). Workflow #482
+    /// K1-L: with where each of them stands, read from `positions` (every position the scan read,
+    /// [`ScannedList::positions`]), and the key its count is written under.
     pub(super) fn declaration(
         &self,
         operation_id: &str,
         passed_over: Option<u32>,
+        positions: &[ListDryRunPosition],
     ) -> ListReadingDeclaration {
         ListReadingDeclaration {
             operation_id: operation_id.to_owned(),
@@ -154,6 +181,15 @@ impl PreparedListReading {
             valid_for_ms: self.valid_for_ms,
             frame_indices: Vec::new(),
             passed_over,
+            passed_over_positions: positions
+                .iter()
+                .filter(|position| matches!(position.answer, ListPositionAnswer::PassedOver))
+                .map(|position| ListPassedOverPosition {
+                    viewport_index: position.first_read_viewport,
+                    position_index: position.position_index,
+                })
+                .collect(),
+            passed_over_fact_key: self.passed_over_fact_key.clone(),
         }
     }
 }
@@ -175,6 +211,24 @@ pub struct ListReadingDeclaration {
     /// positions its scan passed over, whole list or miss alike, which the host writes as the
     /// note [`Self::passed_over_outcome`]; `None` for every other list, a field list's included.
     pub passed_over: Option<u32>,
+    /// Workflow #482 K1-L: where each of those positions stands, in first-seen order; empty for
+    /// every other list.
+    pub passed_over_positions: Vec<ListPassedOverPosition>,
+    /// Workflow #482 K1-L (`contracts/resource-readings.md`, "List readings", "How many were
+    /// passed over"): for a `read_list` step that declares `passed_over_fact_key`, the integer
+    /// instance fact key the host writes `passed_over` under, beside the list read whole, on the
+    /// same frame and for the same time; `None` for every other list.
+    pub passed_over_fact_key: Option<String>,
+}
+
+/// Workflow #482 K1-L (`contracts/resource-readings.md`, "List readings", "A list of the wanted
+/// keys only"): where one position a list passed over stands, by numbers only: the coverage
+/// viewport that first read it and its index in first-seen order, as the list's dry run names a
+/// position. No text read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ListPassedOverPosition {
+    pub viewport_index: u32,
+    pub position_index: u32,
 }
 
 impl ListReadingDeclaration {
@@ -182,13 +236,28 @@ impl ListReadingDeclaration {
     /// wanted keys only"): the note of a list that passes over, `contained_task_resource_reading_
     /// passed_over` (info) with the operation's id as `reading_id`, the list's `fact_key` and
     /// `count` the positions passed over (0 included); `None` for a list that declares no
-    /// `others`. No card's text is in it.
+    /// `others`. No card's text is in it. Workflow #482 K1-L: and, when it passed over any,
+    /// `passed_over_positions`, each position's `viewport_index` and `position_index`.
     pub fn passed_over_outcome(&self) -> Option<Outcome> {
         self.passed_over.map(|count| {
-            Outcome::new(ExecutionKernelCode::ContainedTaskResourceReadingPassedOver)
+            let outcome = Outcome::new(ExecutionKernelCode::ContainedTaskResourceReadingPassedOver)
                 .reading_id(self.operation_id.as_str())
                 .fact_key(self.fact_key.as_str())
-                .count(count)
+                .count(count);
+            if self.passed_over_positions.is_empty() {
+                outcome
+            } else {
+                outcome.passed_over_positions(
+                    self.passed_over_positions
+                        .iter()
+                        .map(|position| {
+                            Record::new()
+                                .viewport_index(position.viewport_index)
+                                .position_index(position.position_index)
+                        })
+                        .collect::<Vec<_>>(),
+                )
+            }
         })
     }
 }
@@ -226,6 +295,25 @@ impl ListReadingMiss {
         } else {
             outcome.frame_indices(declaration.frame_indices.iter().copied())
         }
+    }
+
+    /// Workflow #482 6b (`contracts/resource-readings.md`, "List readings", "A list that must be
+    /// read whole"): the run's failure for this miss of the `read_list` step `operation_id`, whose
+    /// list is `fact_key` and which declares `on_unresolved: fail`:
+    /// `contained_task_list_reading_unresolved` with the warning's values (`reading_id`,
+    /// `fact_key`, `reading_problem`, `count`) at the stage `read_list`.
+    fn failure(&self, operation_id: &str, fact_key: &str) -> ContainedTaskError {
+        ContainedTaskError::valued(
+            ExecutionKernelCode::ContainedTaskListReadingUnresolved.code(),
+            |outcome| {
+                outcome
+                    .reading_id(operation_id)
+                    .fact_key(fact_key)
+                    .reading_problem(self.problem)
+                    .count(self.count)
+                    .stage(ExecutionKernelLocation::ReadList)
+            },
+        )
     }
 }
 
@@ -589,8 +677,9 @@ impl TaskProgram {
 /// `identity`; its `fact_key` lies under `inventory.list.`, is a valid instance fact key and is
 /// unique among every key the task writes; `valid_for_ms` is `1..=31_536_000_000`; and its scan
 /// declares no `early_stop`, declares `end` (Workflow #463 K-c) and passes a select step's static
-/// checks. Each refusal is
-/// `contained_task_resource_reading_invalid`, `<operation id>:<reason>`.
+/// checks. Workflow #482 K1-L: its `passed_over_fact_key`, when declared, stands beside `others:
+/// pass_over`, follows a mark's key rule and is unique among every key the task writes. Each
+/// refusal is `contained_task_resource_reading_invalid`, `<operation id>:<reason>`.
 pub(super) fn prepare_list_readings(
     program: &mut TaskProgram,
     control: &TaskControl,
@@ -668,6 +757,17 @@ pub(super) fn prepare_list_readings(
         if !(MIN_FACT_TTL_MS..=MAX_FACT_TTL_MS).contains(&read.valid_for_ms) {
             return Err(refuse(&member("valid_for_ms")));
         }
+        // Workflow #482 K1-L (`contracts/resource-readings.md`, "How many were passed over"): the
+        // count's key is declared beside `others: pass_over` only, follows the key rule of a
+        // mark's (never under `inventory.list.`), and is unique among every key the task writes,
+        // its own list's included.
+        if let Some(key) = &read.passed_over_fact_key
+            && (read.others != Some(TaskListOthers::PassOver)
+                || !list_reading_passed_over_fact_key_valid(key)
+                || !written.insert(key.clone()))
+        {
+            return Err(refuse(&member("passed_over_fact_key")));
+        }
         if read.scan.declares_early_stop() {
             return Err(refuse(&member("scan/early_stop")));
         }
@@ -704,6 +804,8 @@ pub(super) fn prepare_list_readings(
             valid_for_ms: read.valid_for_ms,
             scan: read.scan,
             pass_over: read.others == Some(TaskListOthers::PassOver),
+            passed_over_fact_key: read.passed_over_fact_key,
+            fails_unresolved: read.on_unresolved == Some(TaskListOnUnresolved::Fail),
         }));
     }
     Ok(())
@@ -889,7 +991,10 @@ impl PreparedContainedTask {
     /// ListReading`]; the step's last viewport is returned, on which the step finishes. A failure
     /// of the scan ends the run with its code at the stage `read_list`, publishing nothing.
     /// Workflow #428 S168-LK: the step of a page graph and of a step plan alike; its scan and its
-    /// list are [`Self::scan_list`]'s.
+    /// list are [`Self::scan_list`]'s. Workflow #482 6b: a reading that declares `on_unresolved:
+    /// fail` whose list gave no reading (its miss, or the one the runtime found of the list it was
+    /// given whole, [`ContainedTaskRuntime::list_reading_unkept`]) ends the run with
+    /// `contained_task_list_reading_unresolved` once the list's record is made.
     pub(super) fn read_list_step<R: ContainedTaskRuntime>(
         &self,
         runtime: &mut R,
@@ -906,13 +1011,26 @@ impl PreparedContainedTask {
             (step_index, timing),
             false,
         )?;
+        let missed = scanned.list.as_ref().err().copied();
         runtime
             .record(ContainedTaskTrace::ListReading {
-                declaration: prepared.declaration(&operation.id, scanned.passed_over),
+                declaration: prepared.declaration(
+                    &operation.id,
+                    scanned.passed_over,
+                    &scanned.positions,
+                ),
                 captured_at: scanned.captured_at,
                 list: scanned.list,
             })
             .map_err(ContainedTaskRunError::Boundary)?;
+        // Asked after every list read whole, so that what the runtime found of one list is never
+        // read for another.
+        let missed = missed.or_else(|| runtime.list_reading_unkept());
+        if prepared.fails_unresolved
+            && let Some(miss) = missed
+        {
+            return Err(miss.failure(&operation.id, &prepared.fact_key).into());
+        }
         Ok(scanned.last)
     }
 

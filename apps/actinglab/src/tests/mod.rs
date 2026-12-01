@@ -392,6 +392,10 @@ mod gate_500_seek;
 // pack of either mode, and nothing else so.
 #[path = "gate_482_k1s.rs"]
 mod gate_482_k1s;
+// Workflow #482 K1-L and 6b: the revision table counts a list reading's `passed_over_fact_key` and
+// `on_unresolved` as `package` 39, in a pack of either mode, and nothing else so.
+#[path = "gate_482_k1l.rs"]
+mod gate_482_k1l;
 use actingcommand_contract::{IdentifierIssuer, InstanceId};
 use actingcommand_device::{CaptureBackend, DeviceError, DeviceResult, InputBackend};
 use actingcommand_runtime_host::{

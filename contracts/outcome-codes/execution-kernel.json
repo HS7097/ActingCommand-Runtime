@@ -2348,6 +2348,7 @@
         "reading_id": "required",
         "fact_key": "required",
         "count": "required",
+        "passed_over_positions": "optional",
         "operation": "optional",
         "runtime_code": "optional",
         "host_halted": "optional",
@@ -2357,9 +2358,34 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.90",
-      "description": "Workflow #503 LIST-A: a read_list step that declares others pass_over read its list, whole or not, and passed over count positions (0 included): each a card whose name the identity mapping read, with at least its confidence floor, further than max_distance plus minimum_margin from every alias of every wanted key, on every viewport that read it. reading_id is the operation's id and fact_key the list's key; no card's text is written. Written as a recognition error row of the task diagnostic, without a target, on the frame the list was observed on (the frame its end check passed on for a whole list, the step's last viewport for a miss, whose warning row follows it); nothing else of the run changes.",
+      "description": "Workflow #503 LIST-A: a read_list step that declares others pass_over read its list, whole or not, and passed over count positions (0 included): each a card whose name the identity mapping read, with at least its confidence floor, further than max_distance plus minimum_margin from every alias of every wanted key, on every viewport that read it. reading_id is the operation's id and fact_key the list's key; no card's text is written. Written as a recognition error row of the task diagnostic, without a target, on the frame the list was observed on (the frame its end check passed on for a whole list, the step's last viewport for a miss, whose warning row follows it); nothing else of the run changes. Workflow #482 K1-L (since 0.12.112): when count is above 0, passed_over_positions names each position passed over, in first-seen order, by numbers only: the coverage viewport that first read it (viewport_index) and its index in first-seen order (position_index), as the Lab's offline check of the list names a position; a reading that declares passed_over_fact_key also writes count beside its list read whole, as an instance fact of that key (contracts/resource-readings.md, \"How many were passed over\").",
       "common_causes": "The list screen shows cards of items the reading does not want, which is what the member is for.",
       "handling": "Nothing is needed. A count larger than the cards the screen shows of unwanted items may mean a wanted name is read wrong, far from every alias, every time, which reads its item as 0 at every run. The count is the sign to look; the Lab's offline check (actinglab package list-check, since 0.12.91) then shows, over saved frames of the step, each passed-over position with the text it was read as and its distance to the nearest wanted name: add an alias for the misreading."
+    },
+    "contained_task_list_reading_unresolved": {
+      "category": "error",
+      "ladder_class": "pack_logic_mismatch",
+      "owner": "execution-kernel",
+      "layer": "kernel",
+      "uncertain": false,
+      "values": {
+        "reading_id": "required",
+        "fact_key": "required",
+        "reading_problem": "required",
+        "count": "required",
+        "stage": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.112",
+      "description": "Workflow #482 6b: the result: the run failed at a read_list step that declares on_unresolved fail (reading_id the operation's id, fact_key the list's key, stage read_list), because its list gave no reading; the operation: reading the list whole. reading_problem and count are the miss's, as the warning contained_task_resource_reading_unresolved written just before on the step's last viewport gives them (list_position_unread, list_duplicate_key, list_rows_exceeded, or list_bytes_exceeded for a list read whole whose record is over one observation). The run ends there with this code, after the step's moves and before any later step; nothing is written for the list and the key's earlier record stays. A reading without the member warns and goes on, as before (contracts/resource-readings.md, \"A list that must be read whole\").",
+      "common_causes": "The list's screen showed a card the reading could not read: a name out of its dictionary or read too unsure, two cards of one key, more cards than a list holds, or a list too large to write.",
+      "handling": "Read the warning row before it and the step's frames; the Lab's offline check (actinglab package list-check) names each position it could not read. Add the missing name to the layout's identity entries, or declare others pass_over for cards nobody wants, then run the package again."
     },
     "contained_task_stability_comparison_failed": {
       "category": "error",
