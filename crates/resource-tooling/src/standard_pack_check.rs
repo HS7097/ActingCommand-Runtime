@@ -61,7 +61,9 @@
 //! §1.567): then a held rule's `trigger` or `feedback_stop` that does not read as a predicate is
 //! refused the same way at the member (fix round 1), and a member that names an outcome key of a
 //! rule, held or not, that the rule's package does not declare refuses the root,
-//! `standard_pack_rule_outcome_undeclared`.
+//! `standard_pack_rule_outcome_undeclared`. Workflow #482 K1-C: then a rule's `feedback_stop` that
+//! names a key its package's mapping declares `uncertain` refuses the root,
+//! `standard_pack_rule_stop_uncertain`.
 //!
 //! Last, with or without `pages.json`, the remedy report (Workflow #411 B15, contracts/remedies.md
 //! section 10): every package of the root is read by the Runtime's metadata reader, and one
@@ -148,9 +150,10 @@ use actingcommand_execution_kernel::{
     ContainedTaskError, NavigationPackageDescriptor, PreparedContainedTask, RemedyDeclarations,
 };
 use actingcommand_policy::{
-    CATALOG_BUSINESS_SUBSYSTEM, CompiledCatalog, StandardPackUndeclaredOutcome,
-    standard_pack_fact_probes, standard_pack_maximum_not_opted_in,
-    standard_pack_undeclared_outcomes, standard_pack_unread_held_predicate,
+    CATALOG_BUSINESS_SUBSYSTEM, CompiledCatalog, StandardPackUncertainStop,
+    StandardPackUndeclaredOutcome, standard_pack_fact_probes, standard_pack_maximum_not_opted_in,
+    standard_pack_uncertain_stops, standard_pack_undeclared_outcomes,
+    standard_pack_unread_held_predicate,
 };
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
@@ -326,29 +329,42 @@ pub fn check_standard_pack_root(
 }
 
 /// #503 SPC-1 (register §1.567): what a root check does with the rules whose outcome a member
-/// names by a key the rule's package does not declare ([`undeclared_rule_outcomes`]).
+/// names by a key the rule's package does not declare ([`undeclared_rule_outcomes`]). Workflow
+/// #482 K1-C: and with the rules whose `feedback_stop` names an uncertain end
+/// ([`uncertain_rule_stops`]), after them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RuleOutcomes {
-    /// It refuses the root at the first ([`rule_outcome_undeclared`]): `standard-pack check` and
-    /// every reader of its answer.
+    /// It refuses the root at the first ([`rule_outcome_undeclared`], then
+    /// [`rule_stop_uncertain`]): `standard-pack check` and every reader of its answer.
     Judged,
-    /// It hands them all to its caller with its answer: `standard-pack adopt`, which judges the
-    /// adopted rule's by the same comparison first, at the pointer of its decision's member, and
+    /// It hands them all to its caller with its answer ([`DeferredRuleOutcomes`]):
+    /// `standard-pack adopt`, which judges the adopted rule's by the same comparisons first, and
     /// then refuses at the first of the rest.
     Deferred,
+}
+
+/// What a root check with [`RuleOutcomes::Deferred`] hands back of the rules of `schedule.json`
+/// instead of refusing them; both empty without the file.
+#[derive(Debug, Default)]
+pub(crate) struct DeferredRuleOutcomes {
+    /// #503 SPC-1: every rule outcome a member names by a key the rule's package does not declare.
+    pub(crate) undeclared: Vec<StandardPackUndeclaredOutcome>,
+    /// Workflow #482 K1-C: every place a rule's `feedback_stop` names an uncertain end.
+    pub(crate) uncertain_stops: Vec<StandardPackUncertainStop>,
 }
 
 /// [`check_standard_pack_root`], and the catalog its composition of `schedule.json` compiled
 /// (`None` for a root without the file). Workflow #464 P1 fix round 2: `standard-pack adopt`
 /// reads the adopted rule in it as the Runtime reads it. #503 SPC-1: with `outcomes`
-/// [`RuleOutcomes::Deferred`], and every rule outcome its packages do not declare.
+/// [`RuleOutcomes::Deferred`], and every rule outcome its packages do not declare (Workflow #482
+/// K1-C: and every stop on an uncertain end).
 pub(crate) fn check_standard_pack_root_with_catalog(
     request: StandardPackCheckRequest,
     outcomes: RuleOutcomes,
 ) -> LabResult<(
     StandardPackCheckResponse,
     Option<CompiledCatalog>,
-    Vec<StandardPackUndeclaredOutcome>,
+    DeferredRuleOutcomes,
 )> {
     #[cfg(test)]
     ROOT_CHECKS.with(|count| count.set(count.get() + 1));
@@ -474,8 +490,9 @@ pub(crate) fn check_standard_pack_root_with_catalog(
     let mut consumption_facts = None;
     // Workflow #464 P1 fix round 2: and the catalog the composition compiled.
     let mut compiled = None;
-    // #503 SPC-1: and, deferred, the rule outcomes the packages do not declare.
-    let mut undeclared = Vec::new();
+    // #503 SPC-1: and, deferred, the rule outcomes the packages do not declare (Workflow #482
+    // K1-C: and the stops on an uncertain end).
+    let mut deferred = DeferredRuleOutcomes::default();
     if let Some(schedule) = bytes(STANDARD_PACK_SCHEDULE_FILE) {
         let maintenance = bytes(STANDARD_PACK_BUNDLE_FILE)
             .and_then(|bundle| serde_json::from_slice::<BundleIndex>(bundle).ok())
@@ -518,7 +535,7 @@ pub(crate) fn check_standard_pack_root_with_catalog(
         // #503 SPC-1: every outcome key a member names of a rule's outcome, held or not, is one
         // the rule's package declares.
         let schedule_path = root.join(STANDARD_PACK_SCHEDULE_FILE);
-        undeclared = undeclared_rule_outcomes(
+        deferred.undeclared = undeclared_rule_outcomes(
             &game,
             &checked,
             schedule,
@@ -526,9 +543,27 @@ pub(crate) fn check_standard_pack_root_with_catalog(
             &|directory: &str| root.join(directory),
         )?;
         if outcomes == RuleOutcomes::Judged
-            && let Some(first) = undeclared.first()
+            && let Some(first) = deferred.undeclared.first()
         {
             return Err(rule_outcome_undeclared(&game, &schedule_path, first));
+        }
+        // Workflow #482 K1-C: and no rule's `feedback_stop` names an uncertain end of a rule.
+        deferred.uncertain_stops = uncertain_rule_stops(
+            &game,
+            &checked,
+            schedule,
+            &schedule_path,
+            &|directory: &str| root.join(directory),
+        )?;
+        if outcomes == RuleOutcomes::Judged
+            && let Some(first) = deferred.uncertain_stops.first()
+        {
+            return Err(rule_stop_uncertain(
+                &game,
+                &schedule_path,
+                &first.reference.file_pointer(),
+                first,
+            ));
         }
         // Workflow #506 S4 (register §1.572): a rule, held or not, whose package presses a
         // dialog's maximum and that does not opt in to its dispatch's values never runs under the
@@ -613,7 +648,7 @@ pub(crate) fn check_standard_pack_root_with_catalog(
         variable_provenance,
         catalog,
     };
-    Ok((response, compiled, undeclared))
+    Ok((response, compiled, deferred))
 }
 
 /// Workflow #477 PC-1 (register §1.438; contracts/pack-catalog.md, "What the tools say"): the
@@ -1343,6 +1378,39 @@ pub(crate) fn undeclared_rule_outcomes(
     })
 }
 
+/// Workflow #482 K1-C (contracts/standard-pack-schedule.md, "Outcome keys a rule names"): every
+/// place a rule's `feedback_stop` in `schedule` (the bytes of `schedule.json` at `path`, already
+/// composed by `report_schedule` and judged by [`undeclared_rule_outcomes`]), held or not, names an
+/// uncertain end of one of its rules, by the policy crate's one comparison
+/// (`standard_pack_uncertain_stops`), each package's uncertain keys read by the Runtime's metadata
+/// reader (`read_remedy_declarations`, its `uncertain_outcome_keys`), once, and only for a rule
+/// whose outcome a `feedback_stop` names: every one, in the comparison's order. The root check
+/// refuses at the first ([`rule_stop_uncertain`], [`RuleOutcomes`]); so does `package bundle
+/// --schedule`.
+pub(crate) fn uncertain_rule_stops(
+    game: &str,
+    root: &StandardPackRoot,
+    schedule: &[u8],
+    path: &Path,
+    pack_directory: &dyn Fn(&str) -> PathBuf,
+) -> LabResult<Vec<StandardPackUncertainStop>> {
+    let schedule =
+        parse_standard_pack_schedule(schedule).map_err(|issue| root_invalid(game, path, &issue))?;
+    standard_pack_uncertain_stops(&schedule, |package_id| {
+        let entry = root.registry.get(package_id).ok_or_else(|| {
+            LabError::package_invalid(format!("{package_id} is no package of the bundle"))
+        })?;
+        let package = pack_directory(&entry.directory);
+        PreparedContainedTask::read_remedy_declarations(
+            CHECK_LABEL,
+            &package,
+            Instant::now() + PACK_DEADLINE,
+        )
+        .map(|read| Some(read.uncertain_outcome_keys.into_iter().collect()))
+        .map_err(|error| LabError::package_invalid(format!("{}: {error}", package.display())))
+    })
+}
+
 /// Workflow #506 S4 (register §1.572; contracts/standard-pack-schedule.md, "A maximum press and
 /// the opt-in"): one `standard_pack_rule_maximum_not_opted_in` warning per rule of `schedule` (the
 /// bytes of `schedule.json` at `path`, already composed by `report_schedule`), held or not, in
@@ -1422,6 +1490,46 @@ pub(crate) fn rule_outcome_undeclared(
             reference.outcome_key,
             reference.task_id,
             undeclared.package_id
+        ),
+        &[],
+    )
+    .with_details(json!({"outcome": outcome.envelope(Detail::Full)}))
+}
+
+/// Workflow #482 K1-C: `standard_pack_rule_stop_uncertain` of `found`, a rule's `feedback_stop`
+/// that names an uncertain end of a rule of `game`, written in the file at `path` at `pointer`
+/// (the `schedule.json` and the key's member, or, for `standard-pack adopt`'s own rule, the
+/// decision's member that gave it): the rule whose end it names, its package and the key; a usage
+/// error (exit status 2).
+pub(crate) fn rule_stop_uncertain(
+    game: &str,
+    path: &Path,
+    pointer: &str,
+    found: &StandardPackUncertainStop,
+) -> LabError {
+    let code = SharedCode::StandardPackRuleStopUncertain;
+    let reference = &found.reference;
+    let outcome = Outcome::new(code)
+        .game(game)
+        .path(path)
+        .json_pointer(pointer.to_owned())
+        .task_id(reference.task_id.as_str())
+        .package_id(found.package_id.as_str())
+        .outcome_key(reference.outcome_key.as_str());
+    LabError::new(
+        LabErrorClass::UsageValidation,
+        code.as_str(),
+        format!(
+            "{}: the rule {}'s feedback_stop names at {pointer} the outcome key {:?} of the rule \
+             {}, which its package {} declares uncertain (a select step passed over names out of \
+             its dictionary and found none it wants): the rule would stop for the day on a run \
+             that does not know whether a wanted one was there; take the key out of the \
+             feedback_stop",
+            path.display(),
+            reference.holder_id,
+            reference.outcome_key,
+            reference.task_id,
+            found.package_id
         ),
         &[],
     )

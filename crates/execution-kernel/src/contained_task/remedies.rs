@@ -185,6 +185,10 @@ pub struct RemedyDeclarations {
     /// in mapping order (`SchedulingOutcomeDeclaration::outcome_keys`); empty without the member.
     /// `standard-pack check` and the scheduler workbench hold the keys a rule names to them.
     pub outcome_keys: Vec<String>,
+    /// Workflow #482 K1-C (`contracts/standard-pack-schedule.md`, "Outcome keys a rule names"): the
+    /// keys among them of a mapping that declares `"uncertain": true`, in mapping order; empty
+    /// without one. `standard-pack check` refuses a rule whose `feedback_stop` names one.
+    pub uncertain_outcome_keys: Vec<String>,
     /// Workflow #506 S4 (register §1.572): the id of the first operation of its entry task whose
     /// press step presses the dialog's maximum (`"presses": {"maximum": true}`); `None` without
     /// one. `standard-pack check` and the scheduler workbench warn of a rule of such a package
@@ -329,6 +333,13 @@ impl PreparedContainedTask {
             .flat_map(|declaration| declaration.outcome_keys())
             .map(str::to_owned)
             .collect();
+        // Workflow #482 K1-C: and those of an uncertain end, which no rule may stop on.
+        let uncertain_outcome_keys = scheduling
+            .iter()
+            .flat_map(SchedulingOutcomeDeclaration::mappings)
+            .filter(|mapping| mapping.uncertain())
+            .map(|mapping| mapping.outcome_key().to_owned())
+            .collect();
         Ok(RemedyDeclarations {
             store_update: control.store_update.is_some(),
             package_id: control.package_id,
@@ -345,6 +356,7 @@ impl PreparedContainedTask {
             variables: control.variables,
             cap_fact_keys,
             outcome_keys,
+            uncertain_outcome_keys,
             maximum_press,
             prerequisite_package_id: control.prerequisite_package_id,
         })

@@ -288,6 +288,10 @@ mod tests {
     // `prerequisite`, not unclassified; nothing composed moves.
     mod gate_482_p;
 
+    // Workflow #482 K1-C (0.12.112): the comparison of the stops with a package's uncertain keys,
+    // beside the comparison with its declared keys.
+    mod gate_482_k1c;
+
     /// Workflow #455 G-R2s: the composer's required input for `root` when every package its
     /// registry lists reads and provides nothing, so nothing is warned unreadable: the gate tests'
     /// roots hold no package files.

@@ -4970,3 +4970,19 @@ tests = [
     "actingcommand-actinglab::bin:actinglab::tests::gate_482_k1s::k1s2_a_second_key_or_an_uncertain_mapping_needs_revision_39_and_nothing_else_does",
 ]
 incident = ["#482 K1-S2"]
+
+# Workflow #482 K1-C (0.12.112; no interface revision; contracts/standard-pack-schedule.md, "A stop on an uncertain end"; new code standard_pack_rule_stop_uncertain, error, usage_validation): a rule's feedback_stop may not name a key its package's mapping declares uncertain; a trigger, a pool's observation and a goal's metric may. The policy crate's comparison beside the undeclared one, over a schedule.json read by its reader, no clock, no file: an open rule's stop through any, another rule's stop on that rule's end and a held rule's stop through not are three findings, rule by rule of the end named, each by pointer, rule, package and key, only the packages of the two stopped rules asked (p1); the key named by a trigger, a pool's observation and a goal's metric is found by none of them (p2); packages without uncertain keys, or unread, give nothing (p3). The check's own step (which package bundle --schedule runs too, and whose deferred list adopt refuses at the tree's first) over assembled neutral packages read by the Runtime's metadata reader: a stop on the key and one through not are named and the first refused with the new code naming schedule.json, the pointer, the rule, its package and the key (r1); a trigger on the key and a stop on a package without uncertain keys name nothing (r2). Adopt reads a package's uncertain keys from its mappings (uncertain false is no such key) (a1) and refuses the adopted rule's own stop on one at the decision's overrides.feedback_stop (through not), another rule's stop on it or the rule's kept stop at the checkout's schedule.json (a2). The installer's place, on fixture.rs's fake host: a bundle whose rule stops on its pack's uncertain key is refused by place --plan and place, install_command_refused pack_invalid caused by the new code with game, schedule.json, pointer, rule, pack and key, no pause, no journal, nothing in the game root (l1); a stop through not alike, and a trigger on the key or a stop on a key the pack does not declare uncertain is planned as before (l2). Mechanical: RemedyDeclarations gains uncertain_outcome_keys, so gate_411_b15p_host's literal names it empty; gate_503_spc1's fixture parts these tests read are pub(crate) and pub(super).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-policy::lib::tests::gate_482_k1c::k1c_p1_each_stop_on_an_uncertain_key_is_found_under_any_not_and_a_hold",
+    "actingcommand-policy::lib::tests::gate_482_k1c::k1c_p2_a_trigger_a_pool_and_a_goal_may_name_the_uncertain_key",
+    "actingcommand-policy::lib::tests::gate_482_k1c::k1c_p3_without_uncertain_keys_nothing_is_found_and_only_a_stopped_rules_package_is_asked",
+    "actingcommand-resource-tooling::lib::gate_482_k1c::k1c_r1_the_checks_step_names_each_stop_on_an_uncertain_key_and_refuses_with_its_code",
+    "actingcommand-resource-tooling::lib::gate_482_k1c::k1c_r2_a_trigger_on_the_uncertain_key_and_a_package_without_one_name_nothing",
+    "actingcommand-resource-tooling::lib::adopt::gate_482_k1c::k1c_adopt_reads_the_uncertain_keys_of_the_entry_tasks_mappings",
+    "actingcommand-resource-tooling::lib::adopt::gate_482_k1c::k1c_adopt_refuses_a_stop_on_its_own_uncertain_end_at_the_member_that_gave_it",
+    "actingcommand-lab-rescue::lib::install::gate_482_k1c::k1c_l1_a_rule_stopping_on_an_uncertain_key_refuses_the_plan_and_place_writes_nothing",
+    "actingcommand-lab-rescue::lib::install::gate_482_k1c::k1c_l2_a_stop_under_not_is_refused_alike_and_a_trigger_or_a_certain_key_is_planned",
+]
+incident = ["#482 K1-C"]

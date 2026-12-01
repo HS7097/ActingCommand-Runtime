@@ -30,7 +30,7 @@ use crate::notices_directory::{NoticesDirectory, bundle_source};
 use crate::package_loading::{LoadingRoot, check_loading, named_packs, stale_copies};
 use crate::standard_pack_check::{
     RootFileInputs, RuleOutcomes, cross_check, probe_keys_marked, rule_outcome_undeclared,
-    store_update_cooldowns, undeclared_rule_outcomes,
+    rule_stop_uncertain, store_update_cooldowns, uncertain_rule_stops, undeclared_rule_outcomes,
 };
 use crate::standard_pack_goals::{GoalFiles, goal_issues, refuse_goals, root_irreversibility};
 use crate::standard_pack_schedule::{ScheduleReport, report_schedule, switched_catalog};
@@ -405,6 +405,22 @@ fn write_bundle(
                     return Err(rule_outcome_undeclared(
                         &applications.game,
                         &schedule.path,
+                        first,
+                    ));
+                }
+                // Workflow #482 K1-C: and no rule's `feedback_stop` names an uncertain end.
+                let uncertain = uncertain_rule_stops(
+                    &applications.game,
+                    &root,
+                    &schedule.bytes,
+                    &schedule.path,
+                    &|directory: &str| packs_dir.join(directory),
+                )?;
+                if let Some(first) = uncertain.first() {
+                    return Err(rule_stop_uncertain(
+                        &applications.game,
+                        &schedule.path,
+                        &first.reference.file_pointer(),
                         first,
                     ));
                 }

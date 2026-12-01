@@ -216,6 +216,11 @@ mod gate_503_spc1;
 #[cfg(test)]
 mod gate_506_s4;
 
+// Workflow #482 K1-C: standard-pack check, package bundle --schedule and adopt refuse a rule's
+// feedback_stop that names a key its package's mapping declares uncertain.
+#[cfg(test)]
+mod gate_482_k1c;
+
 mod maa_task_graph;
 // Workflow #444 NOTICES-3: a notices directory on disk, held to the contract crate's rules.
 mod notices_directory;

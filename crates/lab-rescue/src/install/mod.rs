@@ -152,6 +152,10 @@ mod gate_477_pc1;
 // held or not, names an outcome key its pack does not declare.
 #[cfg(test)]
 mod gate_503_spc1;
+// Test-only: Workflow #482 K1-C, the rescue module's `place` refuses in its plan a bundle whose
+// rule's `feedback_stop` names a key its pack's mapping declares uncertain.
+#[cfg(test)]
+mod gate_482_k1c;
 // Test-only: Workflow #463 V1, the `package` revision 14 a bundle whose packages declare variables
 // (and, fix round 3, one that carries `goals.json` version 2) declares, at the installer's edge,
 // and this build's declaration of it.

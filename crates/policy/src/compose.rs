@@ -90,10 +90,11 @@ use crate::{
     ActivityProfile, BENEFIT_FIXED_VALUE_SUBSYSTEM, CATALOG_BUSINESS_SUBSYSTEM,
     CONSUMPTION_FACT_SUBSYSTEM, CatalogDiagnosticCode, CatalogDocumentSource, CatalogSources,
     CompiledCatalog, FACT_REFERENCE_SUBSYSTEM, FACT_REFERENCE_TYPE, FACT_UNKNOWN_PROBE_SUBSYSTEM,
-    MetricRef, ObservationRef, OutcomeKeyReference, POOL_FACT_REFERENCE_SUBSYSTEM,
-    POOL_LINES_SUBSYSTEM, PoolSpec, PredicateSpec, RESET_EXCLUSIONS_SUBSYSTEM,
-    SCHEDULING_SCHEMA_VERSION_V2, SchedulingDocumentKind, TaskSpec, TaskTerminalState,
-    TimelineEvent, compile_composed_catalog, undeclared_outcome_keys,
+    MetricRef, ObservationRef, OutcomeKeyMember, OutcomeKeyReference,
+    POOL_FACT_REFERENCE_SUBSYSTEM, POOL_LINES_SUBSYSTEM, PoolSpec, PredicateSpec,
+    RESET_EXCLUSIONS_SUBSYSTEM, SCHEDULING_SCHEMA_VERSION_V2, SchedulingDocumentKind, TaskSpec,
+    TaskTerminalState, TimelineEvent, compile_composed_catalog, uncertain_stop_outcome_keys,
+    undeclared_outcome_keys,
 };
 
 /// The catalog id of every composition (model §3.2 step 4).
@@ -2706,6 +2707,57 @@ pub fn standard_pack_undeclared_outcomes<E>(
         };
         for reference in undeclared_outcome_keys(&references, &rule.id, keys) {
             found.push(StandardPackUndeclaredOutcome {
+                reference: reference.clone(),
+                package_id: rule.package_id.clone(),
+            });
+        }
+    }
+    Ok(found)
+}
+
+/// Workflow #482 K1-C (`contracts/standard-pack-schedule.md`, "Outcome keys a rule names"): one
+/// place a rule's `feedback_stop` in a `schedule.json` names an uncertain end of a rule, a key its
+/// package's mapping declares `"uncertain": true`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StandardPackUncertainStop {
+    /// Where it is named; its `task_id` is the rule whose end it names.
+    pub reference: OutcomeKeyReference,
+    /// That rule's package.
+    pub package_id: String,
+}
+
+/// Workflow #482 K1-C (`contracts/standard-pack-schedule.md`, "Outcome keys a rule names"): every
+/// place a rule's `feedback_stop` in `schedule` names an uncertain end of one of its rules, held or
+/// not, by the one comparison ([`uncertain_stop_outcome_keys`]) over
+/// [`standard_pack_outcome_key_references`]: rule by rule in file order, each rule's in the order
+/// of the references. `uncertain` answers a package's uncertain keys (those of its entry task's
+/// `scheduling_outcome` mappings that declare `"uncertain": true`), asked once per package and only
+/// for a package of a rule whose outcome a `feedback_stop` names; `Ok(None)`, a package whose
+/// declaration could not be read, leaves its rules unjudged here; its error ends the walk. The
+/// standard pack's check, `package bundle --schedule`, `standard-pack adopt` and the installer's
+/// placement call it after [`standard_pack_undeclared_outcomes`].
+pub fn standard_pack_uncertain_stops<E>(
+    schedule: &StandardPackSchedule,
+    mut uncertain: impl FnMut(&str) -> Result<Option<BTreeSet<String>>, E>,
+) -> Result<Vec<StandardPackUncertainStop>, E> {
+    let references = standard_pack_outcome_key_references(schedule);
+    let mut read = BTreeMap::<&str, Option<BTreeSet<String>>>::new();
+    let mut found = Vec::new();
+    for rule in &schedule.rules {
+        if !references.iter().any(|reference| {
+            reference.member == OutcomeKeyMember::FeedbackStop && reference.task_id == rule.id
+        }) {
+            continue;
+        }
+        let keys = match read.entry(rule.package_id.as_str()) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => entry.insert(uncertain(&rule.package_id)?),
+        };
+        let Some(keys) = keys else {
+            continue;
+        };
+        for reference in uncertain_stop_outcome_keys(&references, &rule.id, keys) {
+            found.push(StandardPackUncertainStop {
                 reference: reference.clone(),
                 package_id: rule.package_id.clone(),
             });

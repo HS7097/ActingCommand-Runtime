@@ -387,6 +387,21 @@ a rule is a defect told before it is placed, not at every dispatch.
   game root's file), while the rule names it, and again only after a composition in which it does
   not: a warning beside the problems it records today. The generation is activated as without
   it; every dispatch of the rule stays refused.
+- **A stop on an uncertain end** (Workflow #482 K1-C, since 0.12.112). A mapping that declares
+  `"uncertain": true` ([selection-graph.md](selection-graph.md), "A second key for a passed-over
+  end") maps an end where whether a wanted name was there is not known, so no rule may stop on it.
+  A second function of the policy crate beside the comparison (`uncertain_stop_outcome_keys`, over
+  the same references; over the file `standard_pack_uncertain_stops`) finds each `feedback_stop`,
+  of any rule, held or not, through `all`, `any` and `not` alike, that names such a key of a rule's
+  outcome; a package's uncertain keys are read where its declared keys are (the metadata reader's
+  `uncertain_outcome_keys`, the installer's reader of the zip, adopt's reader of the package). The
+  first, after the undeclared keys, is `standard_pack_rule_stop_uncertain` (an error, exit status
+  2) with the values above: `standard-pack check` and `package bundle --schedule` fail;
+  `standard-pack adopt` refuses the adopted rule's own first (its `path` and `json_pointer` the
+  decision's `overrides.feedback_stop` when the decision gave it, the checkout's `schedule.json`
+  otherwise), then the tree's first, naming the checkout's `schedule.json`; `place` refuses the
+  bundle in its plan, `pack_invalid` with this code its cause. A `trigger`, a pool's `observation`
+  and a goal's `metric` may name the key. The Runtime's workbench and dispatch do not judge it.
 
 ### A maximum press and the opt-in
 
