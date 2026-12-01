@@ -10,8 +10,9 @@
 //
 // Frames are synthetic: 96x64 pixels of flat gray (60) with neutral noise patches. The scripted OCR
 // provider reads a text chosen by the gray value of the top-left pixel of the region it reads, at
-// confidence 0.95. The kernel run's clock is the scripted clock of `scripted_clock.rs`, which moves
-// only by the run's pauses; the tests sleep nowhere and read no clock.
+// confidence 0.95, and gives a reading's read the evidence of one CPU read. The kernel run's clock
+// is the scripted clock of `scripted_clock.rs`, which moves only by the run's pauses; the tests
+// sleep nowhere and read no clock.
 
 use crate::recording::crosscheck::admit;
 use crate::recording::store::{old_record_path, recording_path};
@@ -30,8 +31,9 @@ use actingcommand_pack_containment::{
     ContainmentLimits, ContentContainer, expand_content_container,
 };
 use actingcommand_recognition_pack::{
-    NnProviderRequest, NnProviderResult, OcrProviderRequest, OcrProviderResult,
-    OcrProviderTextBlock, VisionProvider, VisionProviderError, VisionProviderErrorCode,
+    NnProviderRequest, NnProviderResult, OcrExecutionProviderKind, OcrProviderExecutionEvidence,
+    OcrProviderObservation, OcrProviderRequest, OcrProviderResult, OcrProviderTextBlock,
+    VisionProvider, VisionProviderError, VisionProviderErrorCode,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -145,6 +147,42 @@ impl VisionProvider for ScriptedOcr {
             blocks,
             confidence: Some(0.95),
             detection: None,
+        })
+    }
+
+    // A reading is read as the kernel reads it, by the raw observation of the mark's target
+    // (`RecognitionEvaluator::evaluate_ocr_observation`), which refuses a read without the evidence
+    // of its execution, and `judge_resource_reading` then gives `provider_failed`. The same answer
+    // as `read_text`, with the evidence of one CPU read of the request's model, as the kernel's
+    // reading gates' providers give it (`gate_506_loop`'s).
+    fn read_text_with_execution_evidence(
+        &self,
+        request: OcrProviderRequest<'_>,
+    ) -> Result<OcrProviderObservation, VisionProviderError> {
+        let result = self.read_text(request)?;
+        Ok(OcrProviderObservation {
+            result,
+            execution: Some(OcrProviderExecutionEvidence {
+                invocation_id: "reading-ocr".to_owned(),
+                session_id: "reading-session".to_owned(),
+                session_generation: 1,
+                requested_provider: OcrExecutionProviderKind::Cpu,
+                resolved_provider: OcrExecutionProviderKind::Cpu,
+                requested_cuda_ordinal: None,
+                requested_cuda_identity: None,
+                resolved_cuda_ordinal: None,
+                resolved_cuda_identity: None,
+                provider_implementation: "fixture-ocr".to_owned(),
+                provider_binary_sha256: "b".repeat(64),
+                runtime_version: "fixture-runtime".to_owned(),
+                model_ref: request.model_ref.to_owned(),
+                model_sha256: request.model_sha256.to_owned(),
+                cpu_ep_registered: true,
+                cpu_fallback_disabled: false,
+                fallback_forbidden: true,
+                fallback_observed: None,
+                complete: true,
+            }),
         })
     }
 
