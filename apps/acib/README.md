@@ -4,7 +4,7 @@
 program of its own: the Runtime will speak to it as a separate process, as it speaks to adb.
 Nothing of the workspace depends on it.
 
-## This version (ACIB-0, ACIB-1 in 0.12.73; ACIB-2, ACIB-3 in 0.12.74; ACIB-3b, ACIB-3c in 0.12.75; ACIB-3d in 0.12.76; ACIB-TOUCH, ACIB-FRONT in 0.12.111)
+## This version (ACIB-0, ACIB-1 in 0.12.73; ACIB-2, ACIB-3 in 0.12.74; ACIB-3b, ACIB-3c in 0.12.75; ACIB-3d in 0.12.76; ACIB-TOUCH in 0.12.111; ACIB-FRONT in 0.12.112)
 
 Each run is one command; it prints **one JSON line** on standard output and ends with status 0
 when the command was answered, or 1 when it was refused or failed. A refused or failed line
@@ -913,7 +913,9 @@ neither changes the phone. Both take `--bundle <id>` as `running` does, and take
     `landscape_left` are `landscape`). **Not a proof**: it is what agrees with the application in
     front. Another view of the same shape over a running application (a system sheet or alert,
     another application) reads the same, and the frame the question is about was taken before
-    the reads.
+    the reads. Seen on a phone on 2026-12-01: with one application in front and another left in
+    the background, both of the shape asked about, `front` answered `in_front` of each; the
+    list still holds the process of an application the phone has suspended.
   - `not_in_front` (status 0), with `mismatch`, the first read that disagrees: `not_installed` (the
     lookup does not hold the bundle; no tunnel is built and no orientation read), `not_running`
     (the list locates processes and none of the application itself), `orientation_differs` (the
@@ -966,13 +968,22 @@ neither changes the phone. Both take `--bundle <id>` as `running` does, and take
   `discovery_handshake`, `service_connection`, `server_first_message`, `process_list`,
   `notifications_on`, `notifications_wait`, `notifications_off`.
 
-  **Reading it on a phone** (not yet run): with nothing launched or switched while it listens,
+  **Reading it on a phone**: with nothing launched or switched while it listens,
   `on_open` `several_processes`, the application among `target` within `window_ms`, means turning
   the notifications on brings an account of the present, so one run can tell what is in front;
   `nothing` means they tell only what changes after they are turned on (a mode that stays up would
   then be needed, which this version does not have). Bringing another application to the front and
   back while it listens shows which `state` words mark the application coming to the front and
   leaving it, and which of `by` the phone's notifications allow.
+
+  **Read on a phone** (2026-12-01): turning the notifications on brought one notification of
+  every process within the first milliseconds (`on_open` `several_processes`, the application
+  among `target`, told `by` `pid` and `path`). The `state` of the application in front was
+  `Running`, and of one left in the background `Suspended`. While the command listened, the
+  application brought forward gave `Running`, and another brought forward in its place gave
+  `Suspended` of it within a second. So one run can tell an application that is not in front
+  (`Suspended`); whether `Running` is ever said of an application behind another was not seen.
+  `front` does not read these notifications in this version.
 
 ### Touching the screen: `hid-probe`, `stream`, `tap`, `long-tap`, `swipe`, `drag` (ACIB-TOUCH)
 
@@ -1030,10 +1041,17 @@ this section.
   its corner hold as the pause at every inner point and 0 at the last; its drag with a pause and a
   brake is three points, the drag's and the brake's durations as the two segments and the pause at
   the second point (without a brake, two points and the pause at the second).
-- `acib release --device <n>` (ACIB-FRONT): no gesture, only what ends one. An `acib` killed in a
-  gesture leaves its stream and its press on the phone (seen on a phone on 2026-12-01: the stream
-  still had its sessions and the pressed tab stayed lit until the next command), so whoever killed
-  it sends this. As a gesture takes them: the stream started (the phone drops a synthetic touch
+- `acib release --device <n>` (ACIB-FRONT): no gesture, only what a gesture sends before its press
+  and after its lift. An `acib` killed in a gesture leaves its stream and its press on the phone
+  (seen on a phone on 2026-12-01: the stream still had its sessions and the pressed tab stayed
+  lit), so whoever killed it sends this to stop the stream. **It does not end the press.** Seen on
+  the same phone: after `release`, sent twice, the tab stayed pressed, as it did after ten seconds
+  left alone, after `launch` of the application already in front and after `stream`. What ended
+  it was the next whole tap of a new run (at the pressed tab or at another) and, as well, another
+  application brought forward; either way the press was cancelled and not completed (a pressed
+  tab that was not the selected one did not become selected). So whoever killed a gesture also
+  ends the press by one of those two, and until then the application holds a finger down. As a
+  gesture takes them: the stream started (the phone drops a synthetic touch
   while no stream is on, so the clearing reaches it whether or not a stream was left on), held
   300 ms, the HID service connected and its list read (it must hold 257); then **the clearing
   alone**, one report lifting every identity, 0 to 4, at the centre of the screen, and nothing
@@ -1135,15 +1153,17 @@ phone's state changes):
    a `screenshot`: passes when the second picture differs from the first below the status bar and
    the third does not, `acib running` names the same pid throughout, and `released` is true.
 4. T4: `acib long-tap … --hold-ms 5000`, and the process killed during the hold; then a tap as in
-   T3: passes when the screen answers it as in T3 (the clearing lifted what was left). A gesture
+   T3: passes when the screen answers it as in T3 (the tap's own press ends what was left; the
+   clearing alone does not, `release` above). A gesture
    whose hold does not fit what is left of the deadline is refused before any press
    (`no_time_left`, the stream stopped); a deadline that comes during a gesture whose sends are
    slower than planned (`gesture_deadline_reached`, the lift sent after it) is held by the tests,
    not made on the phone. (ACIB-FRONT) Then a long tap killed the same way and, in place of the
-   tap, `acib release --device <n>`: passes when `cleared` and `stopped` are true,
-   `stopped_status` shows no session where the killed run's stream had its sessions, and the tab is
-   no longer held; and `release` once more with nothing held and no stream on: passes when it
-   answers the same, status 0.
+   tap, `acib release --device <n>`: passes when `cleared` and `stopped` are true and
+   `stopped_status` shows no session where the killed run's stream had its sessions (the tab
+   stays pressed until a whole tap or another application in front: made on a phone on
+   2026-12-01, `release` above); and `release` once more with nothing held and no stream on:
+   passes when it answers the same, status 0.
 5. T5: `acib swipe … --from <x>,<y> --to <x>,<y>` on the clock's list of world clocks, and
    `acib long-tap …` on a tab: passes when the list scrolled and nothing else was hit.
 6. T6: once a landscape frame's size is known, a tap on a harmless place of a landscape
