@@ -30,7 +30,12 @@
 //!   threshold and how many places reach the threshold, overlaps suppressed (`matches`; above one
 //!   the mark is `repeated`). Every other mark (a colour, a colour digest, an OCR, a check, a value
 //!   test, a template this build cannot evaluate) is listed as not probed, with its kind and its
-//!   declared rectangle.
+//!   declared rectangle. #479 TPL-ALLOW: under a template allowance (the input's, the request's
+//!   `--template-allowance-milli`), the threshold is lowered by it, as a run of an instance of that
+//!   allowance lowers it (`TemplateAllowance::bar`): a mark is found when its best score reaches
+//!   the lowered bar, `matches` counts the places that reach it, and the mark carries `allowance`
+//!   with how its score stood (`threshold`, `allowance`: found by the allowance alone, a forbidden
+//!   mark counted present by it, or `neither`).
 //! - **The base place** ([`base_place`]). A package keeps a mark's search box, not where its
 //!   template was cut. On each axis the base place is the recording's default box read backwards
 //!   (`default_search`, the crop grown by `LAB_RECORDING_DEFAULT_SEARCH_MARGIN` on each side and
@@ -72,8 +77,8 @@ use actingcommand_recognition::{
     RecognitionError, RegionSpectra, Scene, SearchClock, TemplateMatchTimingStage,
 };
 use actingcommand_recognition_pack::{
-    PackRect, PackRegion, RecognitionEvaluator, RecognitionTarget, TargetKind, TemplateTarget,
-    scored_mask, searched_factors,
+    PackRect, PackRegion, RecognitionEvaluator, RecognitionTarget, TargetKind, TemplateAllowance,
+    TemplateAllowanceEvidence, TemplateTarget, scored_mask, searched_factors,
 };
 use serde::Serialize;
 use std::cmp::Ordering;
@@ -232,9 +237,17 @@ pub struct MarkProbe {
     pub best: ProbeRect,
     /// The best place's score, normalised (0 to 1).
     pub score: f32,
-    /// The mark's threshold: it is found when its score reaches it.
+    /// The mark's threshold: it is found when its score reaches it (#479 TPL-ALLOW: the bar the
+    /// request's template allowance lowers it to).
     pub threshold: f32,
-    /// How many places of the scale frame reach the threshold, overlapping places taken once.
+    /// #479 TPL-ALLOW: with a template allowance above 0 (`--template-allowance-milli`), the
+    /// allowance and whether the best score reached `threshold`, only the lowered bar
+    /// (`allowance`: found by the allowance alone, a forbidden mark counted present by it) or
+    /// neither; absent without one, so the answer is as before.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allowance: Option<TemplateAllowanceEvidence>,
+    /// How many places of the scale frame reach the threshold (the lowered bar under an
+    /// allowance), overlapping places taken once.
     pub matches: u32,
     /// More than one place reaches the threshold: the best place is one of them.
     pub repeated: bool,
@@ -248,9 +261,10 @@ pub struct MarkProbe {
 }
 
 impl MarkProbe {
-    /// Whether the mark is found: its best score reaches its threshold.
+    /// Whether the mark is found: its best score reaches its threshold, or (#479 TPL-ALLOW) the bar
+    /// the allowance it was probed under lowered it to.
     pub fn found(&self) -> bool {
-        self.score >= self.threshold
+        TemplateAllowance::of_evidence(self.allowance).admits(self.score, self.threshold)
     }
 
     /// Whether the mark takes part in its page's reading: found, its base place across known, not
@@ -928,6 +942,9 @@ impl Search<'_> {
         let template = (own.width(), own.height());
         let pack = self.evaluator.pack();
         let threshold = pack.template_threshold(target);
+        // #479 TPL-ALLOW: the request's allowance (the evaluator's), the bar every comparison of
+        // the mark takes, as a run of an instance of that allowance takes it.
+        let allowance = self.evaluator.template_allowance();
         let searched = |error: RecognitionError| {
             LabError::device(format!(
                 "the layout probe could not search the mark {}: {error}",
@@ -949,7 +966,7 @@ impl Search<'_> {
             .map_err(searched)?;
         let best = maps.best().map_err(searched)?.matched;
         let at_threshold = maps
-            .matches_at_least(threshold, |_| Ok(true))
+            .matches_at_least(allowance.bar(threshold), |_| Ok(true))
             .and_then(|places_found| maps.suppress_overlaps(places_found, 0))
             .map_err(searched)?;
         let matches = u32::try_from(at_threshold.len()).unwrap_or(u32::MAX);
@@ -963,7 +980,7 @@ impl Search<'_> {
         let base = base_place(region, template, self.base);
         let dx = base.x.at.map(|at| best_place.x - at);
         let dy = base.y.at.map(|at| best_place.y - at);
-        let found = best.score >= threshold;
+        let found = allowance.admits(best.score, threshold);
         Ok(MarkProbe {
             id: target.id.clone(),
             rule: MarkRule::Required,
@@ -976,6 +993,7 @@ impl Search<'_> {
             best: best_place,
             score: best.score,
             threshold,
+            allowance: allowance.evidence(best.score, threshold),
             matches,
             repeated: matches > 1,
             dx,

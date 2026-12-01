@@ -22,7 +22,7 @@ use actingcommand_page_detector::{PageDetector, PageTargetEvaluation, PageTarget
 use actingcommand_recognition::Scene;
 use actingcommand_recognition_pack::{
     CandidateLayout, CandidateProjectionFailure, PackRect, RecognitionEvaluator, RecognitionTarget,
-    TargetEvaluation, TargetKind, VisionProvider,
+    TargetEvaluation, TargetKind, TemplateAllowance, VisionProvider,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -116,6 +116,9 @@ pub struct PreparedPageObservation {
     targets: Vec<String>,
     frame_plan: ObservationFramePlan,
     series_plan: ObservationSeriesPlan,
+    /// #479 TPL-ALLOW: the template allowance of the instance whose frames the observation reads
+    /// ([`Self::with_template_allowance`]); none by default.
+    template_allowance: TemplateAllowance,
 }
 
 /// #411 Lab L5: what an online observation is for. `observe` inspects the page and projects the
@@ -438,7 +441,32 @@ impl PreparedPageObservation {
             targets: targets.to_vec(),
             frame_plan,
             series_plan,
+            template_allowance: TemplateAllowance::NONE,
         })
+    }
+
+    /// #479 TPL-ALLOW: the same observation judging every template comparison under `allowance`,
+    /// the template allowance of the instance whose frames it reads, as that instance's runs do.
+    pub fn with_template_allowance(mut self, allowance: TemplateAllowance) -> Self {
+        self.template_allowance = allowance;
+        self
+    }
+
+    /// #479 TPL-ALLOW: the package's evaluator under the observation's allowance: the admitted
+    /// one itself without an allowance, otherwise a copy that judges under it.
+    fn allowed_evaluator<'e>(
+        &self,
+        admitted: &'e RecognitionEvaluator,
+    ) -> std::borrow::Cow<'e, RecognitionEvaluator> {
+        if self.template_allowance.is_none() {
+            std::borrow::Cow::Borrowed(admitted)
+        } else {
+            std::borrow::Cow::Owned(
+                admitted
+                    .clone()
+                    .with_template_allowance(self.template_allowance),
+            )
+        }
     }
 
     /// Workflow #392 DA-5ab: the package's base (width, height), the coordinate space of its
@@ -566,7 +594,8 @@ impl PreparedPageObservation {
             return false;
         }
         let loaded = self.bundle.loaded_bundle();
-        let evaluator = loaded.evaluator().expect("admitted evaluator");
+        let allowed = self.allowed_evaluator(loaded.evaluator().expect("admitted evaluator"));
+        let evaluator: &RecognitionEvaluator = &allowed;
         let detector = loaded.detector().expect("admitted detector");
         let frames = transaction.iter().collect::<Vec<_>>();
         let Ok(context) = evaluator.scene_context_with_samples(&frames) else {
@@ -604,7 +633,9 @@ impl PreparedPageObservation {
     ) -> Result<EvaluatedPageObservation, ObservationSeriesError<S::Error>> {
         let loaded = self.bundle.loaded_bundle();
         let metadata = loaded.projection_metadata().expect("admitted metadata");
-        let evaluator = loaded.evaluator().expect("admitted evaluator");
+        // #479 TPL-ALLOW: under the instance's allowance, as its runs judge.
+        let allowed = self.allowed_evaluator(loaded.evaluator().expect("admitted evaluator"));
+        let evaluator: &RecognitionEvaluator = &allowed;
         let detector = loaded.detector().expect("admitted detector");
         let decode_error = |cause: String| {
             OnlineObservationError::new(

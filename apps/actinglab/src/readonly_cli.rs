@@ -49,7 +49,8 @@ pub(super) const RECOGNIZE_READS: FlagReads = FlagReads {
     positionals: &[],
 };
 
-/// Workflow #434 LAB-5B3: the flags `detect-page` reads.
+/// Workflow #434 LAB-5B3: the flags `detect-page` reads. #479 TPL-ALLOW: and the template
+/// allowance its reading judges under ([`TEMPLATE_ALLOWANCE_READS`]).
 pub(super) const DETECT_PAGE_READS: FlagReads = FlagReads {
     row: "detect-page",
     parts: &[
@@ -60,10 +61,48 @@ pub(super) const DETECT_PAGE_READS: FlagReads = FlagReads {
             refused: &[],
         },
         &READONLY_INPUT_READS,
+        &TEMPLATE_ALLOWANCE_READS,
         &super::contained_resources::PACKAGE_LOCATOR_READS,
     ],
     positionals: &[],
 };
+
+/// #479 TPL-ALLOW (`contracts/runtime-config.md`, "Template allowance"): the option that gives an
+/// offline reading the template allowance of the instance whose frame it reads, in thousandths.
+pub(super) const TEMPLATE_ALLOWANCE_FLAG: &str = "--template-allowance-milli";
+
+/// #479 TPL-ALLOW: the part of the read lists of `detect-page` and `layout probe` that reads the
+/// template allowance.
+pub(super) const TEMPLATE_ALLOWANCE_READS: ReadPart = ReadPart {
+    options: &[TEMPLATE_ALLOWANCE_FLAG],
+    switches: &[],
+    refused: &[],
+};
+
+/// #479 TPL-ALLOW: the template allowance `--template-allowance-milli` gives, a whole number of
+/// thousandths; none without it. With it a saved frame answers what the runs of an instance of
+/// that allowance see: every template comparison takes the bar the allowance lowers, and a mark
+/// that passed only by it says so (`template.allowance`).
+pub(super) fn template_allowance_option(
+    flags: &FlagArgs,
+) -> CliOutcome<actingcommand_recognition_pack::TemplateAllowance> {
+    match flags.optional(TEMPLATE_ALLOWANCE_FLAG) {
+        None => Ok(actingcommand_recognition_pack::TemplateAllowance::NONE),
+        Some(text) => text
+            .parse::<u32>()
+            .map(actingcommand_recognition_pack::TemplateAllowance::from_milli)
+            .map_err(|_| {
+                CliError::usage(format!(
+                    "{TEMPLATE_ALLOWANCE_FLAG} takes a whole number of thousandths from 0 to {}, got {text}",
+                    u32::MAX
+                ))
+                .with_details(json!({
+                    "argument": TEMPLATE_ALLOWANCE_FLAG,
+                    "argument_problem": "wrong_type",
+                }))
+            }),
+    }
+}
 
 /// Workflow #434 LAB-5B3: the flags `current-page` reads.
 pub(super) const CURRENT_PAGE_READS: FlagReads = FlagReads {
@@ -162,7 +201,9 @@ pub(super) fn run_detect_page(global: &GlobalOptions, args: &[String]) -> CliOut
     refuse_repeated_options(&flags, "detect-page", &FRAME_SET_REPEATS)?;
     let mut ledger = semantic_ledger_context("detect-page", global, args);
     let result = (|| -> CliOutcome<Value> {
-        let prepared = prepare_frame_input(global, &flags, true)?;
+        let mut prepared = prepare_frame_input(global, &flags, true)?;
+        // #479 TPL-ALLOW: the allowance the detection judges under.
+        prepared.input.template_allowance = template_allowance_option(&flags)?;
         let check_pages = flags.bool("--check-pages");
         // `--check-pages` validates the page set and evaluates nothing.
         if !check_pages {
@@ -469,6 +510,8 @@ fn prepare_recognition_input_with_config(
             capture_config,
             require_fresh: flags.bool("--require-fresh"),
             fresh_delay,
+            // #479 TPL-ALLOW: none unless the command reads `--template-allowance-milli`.
+            template_allowance: actingcommand_recognition_pack::TemplateAllowance::NONE,
         },
         capture_instance_alias,
         ocr_deadline_max,

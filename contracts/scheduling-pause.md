@@ -540,6 +540,28 @@ carries on lift nothing; a `quiet_or_lift` pause waits past the grace for nothin
 global resume answers `SchedulingResumed { scope, revision, selfcheck: absent }` and
 reconnects nothing.
 
+**A person's word that the page is dealt with** (#479 PERSON fix round 1, since 0.12.116,
+`runtime-client` 19; [instance-fact-store.md](instance-fact-store.md), "Person required facts"):
+`ResumeScheduling { scope, expected?, person_dealt_with: true }`. Only this ends an instance's wait
+for a person. It names one instance whose `health.application.person_required` names a page; any
+other (an instance that waits for no person, or the global scope) is `Denied`
+`person_required_not_waiting` (`instance_id` the alias named) before anything is lifted. Such an
+instance resumes whether it is paused or not, as a fenced one does: its pause, if one holds it, is
+lifted as every pause (a person's in any stage; a tool's hold keeps its refusals); then, before the
+reconnect's preparation and self-check, which run as below (an iOS handset's none), its fact is
+written the empty text from `person_required:resume:<request_id>` and the entry blocks' stretch of
+the instance ends ([policy-suspension.md](policy-suspension.md), "A failure at the entry"), so its
+next run starts from its entry and a later block climbs and tells a person again. With
+`expected`, an instance that holds no pause has no revision a status shows, so its expectation is
+held to its owner epoch alone. A refusal of the store fails the resume (`Failed`, the reconnect
+claim released), and the instance still waits. **Without the word nothing ends a wait**: the
+request is revision 18's byte for byte and answered as before: a resume of a waiting instance that
+holds a pause lifts the pause alone, one that holds none is `scheduling_not_paused`, and a global
+resume ends no wait. So no tool's release of its own hold (the installer's and the rescue
+module's `release_own`, a recording's `release_recording_hold`), which never sends the word, ends a
+person's wait. The Lab's `resume` sends it with `dealt_with` (`actinglab resume <instance>
+--dealt-with`, `ac_resume` with `dealt_with: true`).
+
 #480 PG-2c (since 0.12.73; the coordinator's ruling 5 on board #480): **a person's pause
 (`stand`) is resumable in every stage**. In stage `draining` or `paused` on an instance that is not
 fenced, the resume lifts the gate at once, under the persist gate as every resume (its rows recorded
@@ -704,7 +726,8 @@ stage changes `draining` to `paused` to `released` do not.
 | Situation | Receipt | Host code |
 |---|---|---|
 | Pause while the same scope is already paused (either stage) | `Denied`, `InvalidRequest` | `scheduling_already_paused` |
-| Resume of a scope that is not paused | `Denied`, `InvalidRequest` | `scheduling_not_paused` |
+| Resume of a scope that is not paused (but an instance that is fenced, Workflow #403, or, with `person_dealt_with`, one that waits for a person, #479 PERSON fix round 1: its resume reconnects it and, for the wait, ends it) | `Denied`, `InvalidRequest` | `scheduling_not_paused` |
+| Resume with `person_dealt_with` that names no instance that waits for a person (one that waits for none, or the global scope), #479 PERSON fix round 1 | `Denied`, `InvalidRequest` | `person_required_not_waiting` |
 | Resume of an instance whose tool's hold (`quiet_or_lift`) is still draining | `Denied`, `InvalidRequest` | `scheduling_pause_draining` |
 | Resume of an instance whose tool's hold (`quiet_or_lift`) is still handing its device back (`paused`) | `Denied`, `InvalidRequest` | `scheduling_pause_releasing` |
 | Conditional resume naming another owner epoch | `Denied`, `InvalidRequest` | `scheduling_pause_owner_epoch_mismatch` |

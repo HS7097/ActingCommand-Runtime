@@ -160,6 +160,8 @@ impl HostShared {
                         "admission deadline overflow",
                     )
                 })?;
+            // #479 TPL-ALLOW: the instance's template allowance, as its runs judge.
+            let allowance = self.template_allowance(instance_alias)?;
             PreparedPageObservation::load_path(
                 instance_alias,
                 path,
@@ -167,6 +169,7 @@ impl HostShared {
                 self.execution()?.vision_provider(),
                 deadline,
             )
+            .map(|observer| observer.with_template_allowance(allowance))
             .map_err(observation_kernel_error)
         })()
         .map_err(|error| {

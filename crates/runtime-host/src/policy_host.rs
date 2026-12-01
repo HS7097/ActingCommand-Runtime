@@ -4800,6 +4800,9 @@ impl PolicyHost {
         // UPD-1 (design §4.2, `scheduling-blackout.md` position 4a): the instances whose
         // `health.application.update_required` is true in this evaluation's facts.
         let update_pending = crate::application_update::pending_instances(facts);
+        // #479 PERSON (the person's wait, before position 4a): the instances whose
+        // `health.application.person_required` names a page in this evaluation's facts.
+        let person_pending = crate::person_required::pending_instances(facts);
         // Workflow #411 B15 R4 (model-b15 §9.1): the remedy table of the active catalog, built at
         // the first evaluation under it, and again at most once per interval while a round is
         // open or a stop is recorded; UPD-1: or while an instance waits for its client update,
@@ -4943,6 +4946,10 @@ impl PolicyHost {
             &update_pending,
             &store_tasks,
         );
+        // #479 PERSON: every candidate of an instance that waits for a person the round settles
+        // before it asks the closure waits with that reason as well, a store update task's too;
+        // it replaces the holds of positions 4a and 4b above.
+        crate::person_required::hold(&mut instance_holds, &person_pending);
         // Workflow #437 MAPP-2b (`contracts/device-group.md`, "The member's switch cooldown"): a
         // member in its switch cooldown is held whole at position 2, so every candidate of it the
         // round settles before asking the closure below (behind another member's winner of the
@@ -5232,6 +5239,17 @@ impl PolicyHost {
                 if let Some(covering) = blackout_holds.get(&intent.instance_id) {
                     return Ok(BlackoutGate::Active(covering.clone())
                         .eligibility(&intent.instance_id, refresh));
+                }
+                // #479 PERSON (`scheduling-blackout.md`, "Order of the deferrals", the person's
+                // wait, before position 4a): the instance waits for a person; every candidate (a
+                // store update package's task, an owed rerun, an immediate rerun, a remedy
+                // request, the fact refresh) waits with no wake of its own.
+                if let Some(wait) = person_pending.get(&intent.instance_id) {
+                    return Ok(crate::person_required::deferral(
+                        &intent.instance_id,
+                        wait,
+                        refresh,
+                    ));
                 }
                 // UPD-1 (`scheduling-blackout.md`, "Order of the deferrals", position 4a): the
                 // instance waits for its client update; only a store update package's task

@@ -304,6 +304,7 @@ fn gate_documented_operations_wait_their_contract_receipt_budget() {
                     instance_alias: "node-01".to_owned(),
                 },
                 expected: None,
+                person_dealt_with: false,
             },
             Duration::from_millis(33_000) + io,
         ),
@@ -313,6 +314,7 @@ fn gate_documented_operations_wait_their_contract_receipt_budget() {
             RuntimeOperation::ResumeScheduling {
                 scope: SchedulingPauseScope::Global,
                 expected: None,
+                person_dealt_with: false,
             },
             io,
         ),

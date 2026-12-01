@@ -800,15 +800,20 @@ fn served(
         }
         "resume" => {
             let scope = scheduling::pause_scope(optional_alias(client, params)?);
+            let expected = params
+                .get("expect")
+                .map(|expected| {
+                    serde_json::from_value::<SchedulingPauseExpectation>(expected.clone())
+                        .map_err(|_| usage("--expect", ArgumentProblem::WrongType))
+                })
+                .transpose()?;
             // #480 PG-2d: the result with the receipt's outcome, whose cause the answer carries.
-            let resumed = match params.get("expect") {
-                Some(expected) => {
-                    let expected =
-                        serde_json::from_value::<SchedulingPauseExpectation>(expected.clone())
-                            .map_err(|_| usage("--expect", ArgumentProblem::WrongType))?;
-                    scheduling::resume_expected_as(client, scope, expected)
-                }
-                None => scheduling::resume_as(client, scope),
+            // #479 PERSON fix round 1: `dealt_with`, a person's word that the page the instance
+            // waits on is dealt with, also ends its wait for a person.
+            let resumed = match (switch(params, "dealt_with"), expected) {
+                (true, expected) => scheduling::resume_dealt_with_as(client, scope, expected),
+                (false, Some(expected)) => scheduling::resume_expected_as(client, scope, expected),
+                (false, None) => scheduling::resume_as(client, scope),
             }
             .map_err(|error| client_failed(&error))?;
             reported_with_cause(

@@ -306,7 +306,8 @@
         "perf_hold_expired",
         "cost_commit_time_insufficient",
         "contained_task_paused",
-        "contained_task_application_update_required"
+        "contained_task_application_update_required",
+        "contained_task_person_required"
       ],
       "max_per_occurrence": 2,
       "resume_stage": "s2",

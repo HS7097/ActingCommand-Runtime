@@ -104,8 +104,8 @@ fn v1_the_build_declares_package_through_revision_14() {
     // (register §1.570, 0.12.108) to 34, Workflow #506 S5 (register §1.571, 0.12.108) to 35,
     // Workflow #506 S4 (register §1.572, 0.12.108) to 36, Workflow #500 SEEK (0.12.110) to 37,
     // Workflow #482 K1-S1 (0.12.111) to 38, Workflow #482 K1-L and K1-S2 (0.12.112) to 39,
-    // Workflow #482 LOOP-EMPTY (0.12.112) to 40 and Workflow #479 APP-SYS (0.12.116) to 41; the
-    // revision this test is about, 14, stays read.
+    // Workflow #482 LOOP-EMPTY (0.12.112) to 40 and Workflow #479 APP-SYS and PERSON (0.12.116)
+    // to 41; the revision this test is about, 14, stays read.
     assert_eq!(speaks.get("package"), Some(&[3, 41]));
     assert!(
         speaks

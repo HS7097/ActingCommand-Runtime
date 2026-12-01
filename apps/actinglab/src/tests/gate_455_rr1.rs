@@ -526,7 +526,7 @@ fn rr1_lab_both_files_need_package_28_and_a_bundle_below_it_is_refused() {
     // [3, 33], Workflow #506 S2 (register §1.570) to [3, 34], Workflow #506 S5 (register §1.571)
     // to [3, 35], Workflow #506 S4 (register §1.572) to [3, 36], Workflow #500 SEEK to [3, 37],
     // Workflow #482 K1-S1 to [3, 38], Workflow #482 K1-L and K1-S2 to [3, 39], Workflow #482
-    // LOOP-EMPTY to [3, 40], and Workflow #479 APP-SYS to [3, 41].
+    // LOOP-EMPTY to [3, 40], and Workflow #479 APP-SYS and PERSON to [3, 41].
     let own = own_package();
     assert_eq!(own, [3, 41]);
     let needed = [GOAL_TABLES_PACKAGE_REVISION, GOAL_TABLES_PACKAGE_REVISION];
@@ -580,8 +580,8 @@ fn named_tables(class: &str) -> Value {
 // register §1.570, to [3, 34], Workflow #506 S5, register §1.571, to [3, 35], Workflow #506 S4,
 // register §1.572, to [3, 36], Workflow #500 SEEK to [3, 37], Workflow #482 K1-S1 to [3, 38],
 // Workflow #482 K1-L and K1-S2 to [3, 39], Workflow #482 LOOP-EMPTY to [3, 40], and Workflow #479
-// APP-SYS to [3, 41]) and places such a zip; an installer of [3, 31] refuses it at its `package`
-// edge and places the zip of 28.
+// APP-SYS and PERSON to [3, 41]) and places such a zip; an installer of [3, 31] refuses it at its
+// `package` edge and places the zip of 28.
 #[test]
 fn rr4a_lab_a_tables_file_that_writes_names_needs_package_32_and_one_without_keeps_28() {
     let revision_of = |value: &Value| {

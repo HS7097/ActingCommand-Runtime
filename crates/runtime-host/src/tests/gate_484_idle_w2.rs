@@ -1388,6 +1388,7 @@ impl OwnHost {
                 instance_alias: ALIAS.to_owned(),
             },
             expected: None,
+            person_dealt_with: false,
         });
     }
 

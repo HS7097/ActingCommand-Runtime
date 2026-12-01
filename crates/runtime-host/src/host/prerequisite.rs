@@ -393,6 +393,7 @@ impl HostShared {
                 &request,
                 self.execution()?.vision_provider(),
                 deadline,
+                self.template_allowance(instance_alias)?,
             )
             .map_err(|failure| prerequisite_admission_failure(failure, link.detail("")))?;
             qualification

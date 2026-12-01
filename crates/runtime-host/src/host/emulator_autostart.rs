@@ -1330,22 +1330,54 @@ impl HostShared {
     /// expired lease only when the guard is free (`cleanup_expired_if_guard_free`: `let
     /// Some(admission) = self.try_lock_admission(..) else { return Ok(false) }`). Whoever changes
     /// one of the three changes what a pause lists in its way.
+    ///
+    /// #479 PERSON fix round 1 (`contracts/emulator-control.md`, "A page for a person"): a third
+    /// thing holds it, after the two pauses: a person's wait of the instance or of another member
+    /// of its device, as `skip_reason` `person_required` at the wait's observation (its first
+    /// time), so no automatic start, an idle wake's after relief's stop included, starts the
+    /// emulator of a waiting instance; its startup package waits at the routine gate in any case.
     pub(super) fn automatic_start_hold(
         &self,
         alias: &str,
         at: impl Into<Location>,
     ) -> RuntimeHostResult<Option<AutomaticStartHold>> {
-        let pauses = lock(&self.scheduling_pause, at)?;
-        if let Some(pause) = pauses.instance_state(alias) {
-            return Ok(Some(AutomaticStartHold {
-                reason: WatchSkipReason::InstancePaused,
-                revision: pause.revision,
-            }));
+        self.automatic_start_hold_as(alias, at, true)
+    }
+
+    /// [`Self::automatic_start_hold`], a person's wait read into it with `person` (#479 PERSON fix
+    /// round 1); without, the pauses alone: what relief's choice reads (`relief_pick`), since
+    /// relief may still stop a waiting instance's emulator, whose wake the hold then keeps owed
+    /// until a person's word ends the wait.
+    pub(super) fn automatic_start_hold_as(
+        &self,
+        alias: &str,
+        at: impl Into<Location>,
+        person: bool,
+    ) -> RuntimeHostResult<Option<AutomaticStartHold>> {
+        {
+            let pauses = lock(&self.scheduling_pause, at)?;
+            if let Some(pause) = pauses.instance_state(alias) {
+                return Ok(Some(AutomaticStartHold {
+                    reason: WatchSkipReason::InstancePaused,
+                    revision: pause.revision,
+                }));
+            }
+            if let Some(pause) = pauses.global_state() {
+                return Ok(Some(AutomaticStartHold {
+                    reason: WatchSkipReason::GlobalPaused,
+                    revision: pause.revision,
+                }));
+            }
         }
-        Ok(pauses.global_state().map(|pause| AutomaticStartHold {
-            reason: WatchSkipReason::GlobalPaused,
-            revision: pause.revision,
-        }))
+        if !person {
+            return Ok(None);
+        }
+        Ok(self
+            .person_wait_holding_alias(alias)?
+            .map(|since_unix_ms| AutomaticStartHold {
+                reason: WatchSkipReason::PersonRequired,
+                revision: since_unix_ms,
+            }))
     }
 
     /// #480 PG-1 fix round 1 (item 3): whether a queued autostart claim of `instance_id` ends at

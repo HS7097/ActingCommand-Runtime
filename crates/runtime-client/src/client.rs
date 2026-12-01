@@ -2109,11 +2109,39 @@ impl RuntimeClient {
         &self,
         scope: SchedulingPauseScope,
     ) -> RuntimeClientResult<SchedulingResumeAnswer> {
+        self.resume_unconditional_as(scope, false)
+    }
+
+    /// #479 PERSON fix round 1 (`runtime-client` 19; `contracts/scheduling-pause.md`, "Resume"):
+    /// a person's resume of one instance that also says the page it waits on is dealt with
+    /// (`ResumeScheduling.person_dealt_with`): its wait for a person ends, and its pause with it
+    /// when one holds it. With `expected` it is [`Self::resume_scheduling_expected_as`]'s request,
+    /// with its reading after a dropped connection; without, [`Self::resume_scheduling_as`]'s. The
+    /// same receipt wait and answer. A Runtime of revision 18 or lower cannot decode the member.
+    pub fn resume_scheduling_dealt_with_as(
+        &self,
+        scope: SchedulingPauseScope,
+        expected: Option<SchedulingPauseExpectation>,
+    ) -> RuntimeClientResult<SchedulingResumeAnswer> {
+        match expected {
+            Some(expected) => self.resume_expected_with_as(scope, expected, true),
+            None => self.resume_unconditional_as(scope, true),
+        }
+    }
+
+    /// [`Self::resume_scheduling_as`], its request saying `person_dealt_with` (#479 PERSON fix
+    /// round 1; `false`: the request of revision 18 byte for byte).
+    fn resume_unconditional_as(
+        &self,
+        scope: SchedulingPauseScope,
+        person_dealt_with: bool,
+    ) -> RuntimeClientResult<SchedulingResumeAnswer> {
         let receipt = self.execute_receipt(
             ContractLocation::ResumeScheduling.location(),
             RuntimeOperation::ResumeScheduling {
                 scope: scope.clone(),
                 expected: None,
+                person_dealt_with,
             },
             None,
         )?;
@@ -2177,12 +2205,24 @@ impl RuntimeClient {
         scope: SchedulingPauseScope,
         expected: SchedulingPauseExpectation,
     ) -> RuntimeClientResult<SchedulingResumeAnswer> {
+        self.resume_expected_with_as(scope, expected, false)
+    }
+
+    /// [`Self::resume_scheduling_expected_as`], its request saying `person_dealt_with` (#479
+    /// PERSON fix round 1; `false`: the request of revision 18 byte for byte).
+    fn resume_expected_with_as(
+        &self,
+        scope: SchedulingPauseScope,
+        expected: SchedulingPauseExpectation,
+        person_dealt_with: bool,
+    ) -> RuntimeClientResult<SchedulingResumeAnswer> {
         const OPERATION: Location = ContractLocation::ResumeScheduling.location();
         let receipt = match self.send_or_dropped_receipt(
             OPERATION,
             RuntimeOperation::ResumeScheduling {
                 scope: scope.clone(),
                 expected: Some(expected),
+                person_dealt_with,
             },
         )? {
             SentReceipt::Answered(receipt) => receipt,
@@ -5421,6 +5461,19 @@ fn official_ocr_marker_expected(
     Ok(expected)
 }
 
+/// #479 TPL-ALLOW (ledger revision 12): whether an anchor's recorded comparison is one the
+/// template allowance rule makes: a passed anchor reaches the bar of the allowance it records (its
+/// threshold without one), and recorded allowance evidence names an allowance above 0 and the
+/// reach that rule gives its score.
+fn anchor_comparison_holds(anchor: &actingcommand_contract::OcrAnchorMatch) -> bool {
+    let allowance = actingcommand_contract::TemplateAllowance::of_evidence(anchor.allowance);
+    (!anchor.passed || allowance.admits(anchor.score, anchor.threshold))
+        && anchor.allowance.is_none_or(|used| {
+            used.allowance_milli > 0
+                && used.reached == allowance.reach(anchor.score, anchor.threshold)
+        })
+}
+
 fn validate_ocr_region_evidence(
     region: &actingcommand_contract::OcrRegionEvidence,
 ) -> RuntimeClientResult<()> {
@@ -5466,7 +5519,7 @@ fn validate_ocr_region_evidence(
                 || !(0.0..=1.0).contains(&anchor.score)
                 || !anchor.threshold.is_finite()
                 || !(0.0..=1.0).contains(&anchor.threshold)
-                || (anchor.passed && anchor.score < anchor.threshold)
+                || !anchor_comparison_holds(anchor)
             {
                 return Err(invalid());
             }

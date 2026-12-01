@@ -189,7 +189,8 @@ impl RecognitionEvaluator {
             .map_err(|error| search_error(&target.id, stage, error))?;
         let best = found.matched;
         let threshold = self.pack.template_threshold(target);
-        let template_ok = best.score >= threshold;
+        // #479 TPL-ALLOW: the instance's allowance lowers the bar.
+        let template_ok = self.template_allowance.admits(best.score, threshold);
         let color = match &target.color_check {
             Some(check) => Some(self.evaluate_color_check(scene, &target.id, check)?),
             None => None,
@@ -213,6 +214,7 @@ impl RecognitionEvaluator {
                 threshold,
                 scale_milli: target.scales.as_ref().map(|_| found.scale_milli),
                 luma: None,
+                allowance: self.template_allowance.evidence(best.score, threshold),
             }),
             color,
             ocr: None,

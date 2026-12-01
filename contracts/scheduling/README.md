@@ -2665,7 +2665,8 @@ that hold ended.
     `heavy_scene_budget_exhausted`, `heavy_scene_budget_deferred`,
     `policy_concurrent_runs_deferred`, `instance_already_selected`,
     `policy_chain_handover_waiting`, `dispatch_instance_held` (whatever its `holder_kind`),
-    `application_update_pending`, `selection_input_unknown`, `decision_reason_missing`,
+    `application_update_pending`, `person_required_pending` (#479 PERSON, 0.12.116),
+    `selection_input_unknown`, `decision_reason_missing`,
     `device_group_waiting` (whatever its `device_group_wait`; classed by Workflow #437 MAPP-1a,
     [v012-register.md](../v012-register.md) §1.328).
   - *Held, undecidable* (eligibility `unknown`): `trigger_unknown`, `feedback_stop_unknown`.

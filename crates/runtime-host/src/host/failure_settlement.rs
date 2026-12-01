@@ -245,6 +245,7 @@ impl HostShared {
             task_request,
             self.execution()?.vision_provider(),
             material_deadline,
+            self.template_allowance(instance_alias)?,
         ) {
             Ok(prepared) => prepared,
             Err((failure, refused)) => {

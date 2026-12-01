@@ -68,6 +68,8 @@ pub use pack_admission::pack_admission_notes;
 mod pack_schedule;
 mod performance;
 mod performance_control;
+// #479 PERSON: the instance fact `health.application.person_required` and the hold it gives.
+mod person_required;
 mod planning;
 mod policy_control;
 mod policy_host;
