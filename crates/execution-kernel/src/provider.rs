@@ -1981,6 +1981,21 @@ pub trait ExecutionBackendProvider: Send + Sync + 'static {
         )
     }
 
+    /// Workflow #479 IOS-RUN (`contracts/device-binding.md`, "An iOS handset", "The foreground
+    /// gate"): read-only, whether the instance's assigned application is in front of its iOS
+    /// handset for a frame of `width` x `height`, the one the coordinate input about to be sent was
+    /// decided on. Opens no device session. Providers without an iOS handset keep this refusal.
+    fn observe_ios_front(
+        &self,
+        _instance_alias: &str,
+        _width: u32,
+        _height: u32,
+    ) -> DeviceResult<actingcommand_device::IosFront> {
+        Err(DeviceError::transient(
+            "iOS foreground observation unsupported by this provider",
+        ))
+    }
+
     /// Starts, stops or restarts the emulator instance itself through its provider. Opens no
     /// device session. Providers without an instance-control surface keep this typed refusal.
     fn control_instance(
@@ -2114,6 +2129,22 @@ pub trait ExecutionBackendProvider: Send + Sync + 'static {
     /// by its vendor's discovery) or the platform has no window stations. Providers without an
     /// emulator host keep this `None`.
     fn read_emulator_host(&self) -> Option<EmulatorHostPlacement> {
+        None
+    }
+
+    /// Workflow #511 HOSTDESK-3 (since 0.12.115): one placement of the emulator host program on
+    /// the desktop `request` names, as the device crate's placement makes it: it reads, and only
+    /// on strong evidence (no emulator, no busy process, no service twice, a read that could tell)
+    /// starts the host program there when it does not run, or replaces it, back to back, when it
+    /// runs on another desktop, ending nothing but that host program and its own helpers; it does
+    /// nothing within the spacing (`request.may_attempt` `false`) or while the host program's
+    /// updater runs. `None`: the provider has no emulator host (as for
+    /// [`Self::read_emulator_host`]) or the platform has no window stations. Providers without an
+    /// emulator host keep this `None`: they place nothing.
+    fn place_emulator_host(
+        &self,
+        _request: &actingcommand_device::HostPlacementRequest,
+    ) -> Option<actingcommand_device::HostPlacementReport> {
         None
     }
 

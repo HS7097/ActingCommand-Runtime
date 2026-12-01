@@ -5259,7 +5259,8 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
             // session of its stand-in registration is looked at: `capture_backend_open_failed`
             // caused by `device_system_backend_missing`, not severe; nothing is recorded or
             // changed. Workflow #479 F-3a: an iOS handset's read-only capture opens, its run's
-            // capture does not (no geometry of its frames is observed).
+            // capture does not (no geometry of its frames is observed). Workflow #479 IOS-RUN: its
+            // run's capture opens too, its frames carrying their geometry (`acib_screenshot`).
             if let Some(refused) = self.host.device_system_refusal_of(
                 self.instance_alias,
                 super::lease::DeviceOperation::RunCapture,

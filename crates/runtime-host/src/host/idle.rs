@@ -568,7 +568,7 @@ impl HostShared {
             .values()
             .filter(|instance| {
                 instance.provenance() == ExecutionBackendProvenance::PhysicalDevice
-                    && instance.device_system_without_input_backend().is_none()
+                    && instance.device_system_not_schedulable().is_none()
             })
             .map(|instance| {
                 (
@@ -932,7 +932,7 @@ impl HostShared {
             .values()
             .filter(|instance| {
                 instance.provenance() == ExecutionBackendProvenance::PhysicalDevice
-                    && instance.device_system_without_input_backend().is_none()
+                    && instance.device_system_not_schedulable().is_none()
             })
             .map(|instance| (instance.instance_id(), instance.instance_alias.clone()))
             .collect::<Vec<_>>();
@@ -1065,7 +1065,7 @@ impl HostShared {
             .values()
             .filter(|instance| {
                 instance.provenance() == ExecutionBackendProvenance::PhysicalDevice
-                    && instance.device_system_without_input_backend().is_none()
+                    && instance.device_system_not_schedulable().is_none()
             })
             .map(|instance| (instance.instance_alias.clone(), instance.instance_id()))
             .collect::<Vec<_>>();
@@ -1965,7 +1965,7 @@ impl HostShared {
             .values()
             .filter(|instance| {
                 instance.provenance() == ExecutionBackendProvenance::PhysicalDevice
-                    && instance.device_system_without_input_backend().is_none()
+                    && instance.device_system_not_schedulable().is_none()
                     && matches!(instance.emulator_state, EmulatorRunningState::On { .. })
                     && !instance.endpoint_pending()
             })

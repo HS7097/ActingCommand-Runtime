@@ -35,8 +35,11 @@ pub const SAMPLE_INTERVAL_MS: u64 = 16;
 /// The longest gesture, from its press to its lift, and the longest of each duration a command
 /// line names (the Runtime's bound of an input's duration).
 pub const MAX_GESTURE_MS: u64 = 60_000;
-/// The most points a `drag` goes through.
-pub const MAX_DRAG_POINTS: usize = 16;
+/// The most points a `drag` goes through: (Workflow #479 IOS-RUN fix round 2) the most the
+/// Runtime's path drag sends (`MAX_PATH_DRAG_POINTS`, 32). Nothing in a drag's schedule is sized by
+/// its points: each segment's reports follow its time ([`SAMPLE_INTERVAL_MS`]), and the whole
+/// gesture stays within [`MAX_GESTURE_MS`].
+pub const MAX_DRAG_POINTS: usize = 32;
 /// The time kept after a gesture's deadline for its lift.
 pub const RELEASE_RESERVE_MS: u64 = 1_000;
 /// The time kept after the lift's deadline for stopping the stream.
@@ -1055,6 +1058,44 @@ mod tests {
         assert_eq!(line("1000", &(fits - 1).to_string()), None);
         assert_eq!(line("60001", "120000"), None);
         assert_eq!(line("0", "30000"), None);
+    }
+
+    /// (Workflow #479 IOS-RUN fix round 2) A drag goes through as many points as the Runtime's
+    /// path drag sends: two and 32 points parse, every point as given, one report at least for
+    /// each segment of 1 ms; 33 points and a single point are refused.
+    #[test]
+    fn a_drag_takes_as_many_points_as_the_runtimes_path_drag() {
+        assert_eq!(MAX_DRAG_POINTS, 32);
+        let drag = |count: u32| {
+            let points = (0..count)
+                .map(|index| format!("{index},{index}"))
+                .collect::<Vec<_>>()
+                .join(";");
+            let segments = vec!["1"; count.saturating_sub(1).max(1) as usize].join(",");
+            touch_line(&[
+                "drag",
+                "--device",
+                "4",
+                "--frame",
+                "750x1334",
+                "--orientation",
+                "portrait",
+                "--points",
+                points.as_str(),
+                "--segment-ms",
+                segments.as_str(),
+            ])
+        };
+        let most = drag(32).expect("a drag of 32 points parses");
+        assert_eq!(most.command, CommandName::Drag);
+        let points = most.gesture.points();
+        assert_eq!(points.len(), 32);
+        assert_eq!(points[31], at(axis(31, 750), axis(31, 1334)));
+        assert_eq!(most.gesture.duration_ms(), 31);
+        assert_eq!(most.gesture.plan().touches.len(), 32);
+        assert!(drag(2).is_some());
+        assert_eq!(drag(33), None);
+        assert_eq!(drag(1), None);
     }
 
     /// Whatever ends a gesture, the contact it pressed is lifted, with the same identity, where

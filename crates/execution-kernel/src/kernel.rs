@@ -505,6 +505,19 @@ impl ExecutionKernel {
         self.provider.observe_foreground_application(instance_alias)
     }
 
+    /// Workflow #479 IOS-RUN: read-only, the foreground gate of an iOS handset for a frame of
+    /// `width` x `height` (`ExecutionBackendProvider::observe_ios_front`), driven on the provider
+    /// directly outside any session; the device error comes back untyped for the host.
+    pub fn observe_ios_front(
+        &self,
+        instance_alias: &str,
+        width: u32,
+        height: u32,
+    ) -> actingcommand_device::DeviceResult<actingcommand_device::IosFront> {
+        self.provider
+            .observe_ios_front(instance_alias, width, height)
+    }
+
     /// Drives the provider's instance control surface directly: no session is opened, touched
     /// or closed here. The host closes the instance's device session first; after a start or
     /// restart its preparation phase reopens the session and keeps it (Workflow #191 H), after a
@@ -539,6 +552,16 @@ impl ExecutionKernel {
     /// provider has no emulator host to read.
     pub fn read_emulator_host(&self) -> Option<actingcommand_contract::EmulatorHostPlacement> {
         self.provider.read_emulator_host()
+    }
+
+    /// Workflow #511 HOSTDESK-3: one placement of the emulator host program on the desktop
+    /// `request` names, driven on the provider directly: no session is opened or touched. `None`
+    /// when the provider has no emulator host.
+    pub fn place_emulator_host(
+        &self,
+        request: &actingcommand_device::HostPlacementRequest,
+    ) -> Option<actingcommand_device::HostPlacementReport> {
+        self.provider.place_emulator_host(request)
     }
 
     /// Rebinds the provider's endpoint after emulator control. A retained session would keep

@@ -48,6 +48,7 @@ impl HostShared {
     /// store, which must still be allowed). Workflow #463 KB-1 (the coordinator's ruling of 11-16):
     /// a key is an input and passes the gate a tap passes, a package's key and the Lab's `key`
     /// alike. Text, the reset and fixture instances pass untouched.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn require_foreground_application(
         &self,
         request: &ValidatedRuntimeRequest<'_>,
@@ -56,20 +57,32 @@ impl HostShared {
         action: &InputAction,
         run_links: Option<RuntimeRunLinks>,
         foreground_expected: &InputForeground,
+        input_frame: Option<actingcommand_contract::InputFrameReference>,
     ) -> Result<(), RequestFailure> {
         if resolved.provenance() != ExecutionBackendProvenance::PhysicalDevice
-            || !matches!(
-                action,
-                InputAction::Tap { .. }
-                    | InputAction::LongTap { .. }
-                    | InputAction::Swipe { .. }
-                    | InputAction::SingleTouchDragWithVerticalBrakeV1 { .. }
-                    | InputAction::SingleTouchDragWithPauseAndBrakeV1 { .. }
-                    | InputAction::SingleTouchPathDragV1 { .. }
-                    | InputAction::Key { .. }
-            )
+            || !(coordinate_input(action) || matches!(action, InputAction::Key { .. }))
         {
             return Ok(());
+        }
+        // Workflow #479 IOS-RUN (`contracts/device-binding.md`, "An iOS handset", "The foreground
+        // gate"): an iOS handset reports no Android foreground; its gate asks `acib front` for the
+        // frame the input was decided on (its key and text never reach here).
+        if resolved.handset_system() == Some(actingcommand_contract::DeviceSystem::Ios) {
+            return match input_frame {
+                Some(frame) => {
+                    self.require_ios_front(request, token, resolved, action, run_links, frame)
+                }
+                // The input's admission refused a coordinate input without a frame before this.
+                None => {
+                    let mut refused = RuntimeHostError::request(
+                        HostCode::InputIosFrameRequired,
+                        GATE_OPERATION,
+                        RuntimeErrorCode::InvalidRequest,
+                    );
+                    refused.lifecycle.instance_id = Some(resolved.instance_id());
+                    Err(self.reject_input(request, token, action, run_links, refused)?)
+                }
+            };
         }
         let instance_id = resolved.instance_id();
         let alias = resolved.instance_alias.as_str();
@@ -166,6 +179,96 @@ impl HostShared {
             return Err(self.reject_input(request, token, action, run_links, error)?);
         }
         Ok(())
+    }
+
+    /// Workflow #479 IOS-RUN (`contracts/device-binding.md`, "An iOS handset", "The foreground
+    /// gate"): before a coordinate input of an iOS handset, one read-only `acib front` for the
+    /// frame `frame` the input was decided on, its words answered as they are: `in_front` passes
+    /// (its reading of the interface's orientation is the input's); `not_in_front` is
+    /// `application_not_foreground` with what disagreed (`ios_front_mismatch`); a read that could
+    /// not tell is `application_foreground_unknown` with why (`ios_front_problem`, and `acib`'s
+    /// own word beside it); a handset whose earlier gesture's press is not known to have ended is
+    /// `input_ios_press_unsettled`, nothing asked. Each refusal is the gate's (`command.rejected`,
+    /// denied, nothing recorded as an intent and nothing sent). A child whose end cannot be
+    /// confirmed fences the instance, and the input fails with the fence.
+    fn require_ios_front(
+        &self,
+        request: &ValidatedRuntimeRequest<'_>,
+        token: &LeaseToken,
+        resolved: &RegisteredInstance,
+        action: &InputAction,
+        run_links: Option<RuntimeRunLinks>,
+        frame: actingcommand_contract::InputFrameReference,
+    ) -> Result<(), RequestFailure> {
+        use actingcommand_device::IosFront;
+        let instance_id = resolved.instance_id();
+        let alias = resolved.instance_alias.as_str();
+        let detail = format!(
+            "instance_alias={alias}; frame_width={}; frame_height={}",
+            frame.width, frame.height
+        );
+        let observed = self.execution()?.observe_ios_front(
+            &resolved.instance_alias,
+            frame.width,
+            frame.height,
+        );
+        let refusal = match observed {
+            Ok(IosFront::InFront(_)) => return Ok(()),
+            Ok(IosFront::NotInFront(mismatch)) => {
+                gate_error(HostCode::ApplicationNotForeground, instance_id, detail)
+                    .with_outcome_values(|outcome| outcome.ios_front_mismatch(mismatch))
+            }
+            Ok(IosFront::Unknown(unknown)) => {
+                gate_error(HostCode::ApplicationForegroundUnknown, instance_id, detail)
+                    .with_outcome_values(|outcome| {
+                        let outcome = outcome.ios_front_problem(unknown.problem);
+                        match unknown.acib_problem {
+                            Some(word) => outcome.acib_problem(word),
+                            None => outcome,
+                        }
+                    })
+            }
+            Ok(IosFront::PressUnsettled) => {
+                gate_error(HostCode::InputIosPressUnsettled, instance_id, detail)
+            }
+            Err(error)
+                if error.resource_quiescence() == Some(DeviceResourceQuiescence::Unconfirmed) =>
+            {
+                // The `acib front` child (or a stream of it) may still run: the instance is
+                // fenced, and the input, refused as an unknown foreground, fails with the fence.
+                let mut unconfirmed = RuntimeHostError::fatal(
+                    HostCode::ApplicationForegroundUnknown,
+                    GATE_OPERATION,
+                    RuntimeErrorCode::RuntimeHalted,
+                )
+                .with_native_detail(format!("{detail}; acib_front_failed={error}"));
+                unconfirmed.lifecycle.instance_id = Some(instance_id);
+                unconfirmed.lifecycle.resource_quiescence = Some(ResourceQuiescence::Unconfirmed);
+                let mut links = self.events.request_links(
+                    request,
+                    Some(token.instance_id()),
+                    Some(token.lease_id()),
+                    None,
+                );
+                if let Some(run_links) = run_links {
+                    links = run_links.apply(links);
+                }
+                let fence = self
+                    .settle_unconfirmed_adb(unconfirmed, instance_id, links)
+                    .map_err(RequestFailure::poison_without_terminal)?;
+                let refusal =
+                    gate_error(HostCode::ApplicationForegroundUnknown, instance_id, detail);
+                return Err(self
+                    .reject_input(request, token, action, run_links, refusal)?
+                    .fenced(fence));
+            }
+            Err(error) => gate_error(
+                HostCode::ApplicationForegroundUnknown,
+                instance_id,
+                format!("{detail}; acib_front_failed={error}"),
+            ),
+        };
+        Err(self.reject_input(request, token, action, run_links, refusal)?)
     }
 
     /// STORE-FG-2 (design-store-fg §2.2, §3; Alice's question 95, option A): the start of a
@@ -289,6 +392,20 @@ impl HostShared {
         }
         Ok(())
     }
+}
+
+/// Workflow #479 IOS-RUN: whether `action` is a coordinate input, one the gate checks and an iOS
+/// handset's touch presses on its frame: a tap, a long tap, a swipe or a drag.
+pub(super) const fn coordinate_input(action: &InputAction) -> bool {
+    matches!(
+        action,
+        InputAction::Tap { .. }
+            | InputAction::LongTap { .. }
+            | InputAction::Swipe { .. }
+            | InputAction::SingleTouchDragWithVerticalBrakeV1 { .. }
+            | InputAction::SingleTouchDragWithPauseAndBrakeV1 { .. }
+            | InputAction::SingleTouchPathDragV1 { .. }
+    )
 }
 
 fn gate_error(code: impl Into<Code>, instance_id: InstanceId, detail: String) -> RuntimeHostError {

@@ -16,8 +16,8 @@
 // - (2) a tool's hold in `draining` behind a rung run held in a capture answers `quiet_or_lift` and
 //   what its drain read, `contained_run`; a hold quiet in its time answers `quiet_or_lift`, and the
 //   same pause restored at the next start `stand`; a pause held at a first start (`instance.added`)
-//   `stand`; an iOS handset's pause, a person's and a tool's, `released` at once with its mode;
-//   none of them anything in its way;
+//   `stand`; none of them anything in its way (Workflow #479 IOS-RUN: an iOS handset's pause, which
+//   was `released` at once while the handset was inert, is an ordinary instance's now);
 // - (3) while the continuation of a standing pause is held inside its check (the hand-back's hook
 //   at its meeting with the lease), twenty status reads each answer what that check noted and the
 //   count of the hand-back's checks does not move: a read runs no check;
@@ -26,13 +26,11 @@
 //   path): no `scheduling_pause_settled` is written after it, the standing record comes before the
 //   lift's record and is the pause's one record of its life.
 //
-// On the fake device of one physical instance (`gate_480_pg2d`'s fixture, built here), the ladder
-// fixture of `gate_480_pg2c` (`climb_with_a_held_rung_run`) and `gate_398_rd1b`'s registration of
-// an iOS handset. Every wait returns as soon as what it waits for is seen; `GATE_WAIT` only bounds a
-// broken run; no clock is read.
+// On the fake device of one physical instance (`gate_480_pg2d`'s fixture, built here) and the
+// ladder fixture of `gate_480_pg2c` (`climb_with_a_held_rung_run`). Every wait returns as soon as
+// what it waits for is seen; `GATE_WAIT` only bounds a broken run; no clock is read.
 
 use super::gate_369_s6c::{head, instance_scope, instance_status, resume, send};
-use super::gate_398_rd1b::resolved_handset;
 use super::gate_480_pg2b::{assert_cause, instance_pause_as, names_instance, pause_stage};
 use super::gate_480_pg2c::{climb_with_a_held_rung_run, let_the_run_go};
 use super::instance_workers::{all_events, phases, wait_for_ladder_end, wait_until};
@@ -49,7 +47,6 @@ const GATE_WAIT: Duration = Duration::from_secs(120);
 const STAND: SchedulingPauseMode = SchedulingPauseMode::Stand;
 const HOLD: SchedulingPauseMode = SchedulingPauseMode::QuietOrLift;
 const CLIENT: &str = "pg2e.client";
-const IPHONE: &str = "pg2e.iphone";
 /// The runtime fact of the held pauses.
 const PAUSE_FACT_KEY: &str = "host.scheduling_pause";
 /// How many times test (3) reads the status.
@@ -318,37 +315,10 @@ fn pg2e_2_a_pause_held_at_a_first_start_answers_stand_and_nothing_in_its_way() {
     host.close().expect("close host");
 }
 
-// (2): an iOS handset (here not bound) is inert, so its pause is `released` at once in both modes:
-// the status answers a person's pause `stand` and a tool's hold `quiet_or_lift`, each with nothing
-// in its way; each is then resumed.
-#[test]
-fn pg2e_2_an_ios_handsets_pause_answers_its_mode_and_nothing_in_its_way() {
-    let root = TempDir::new().expect("tempdir");
-    let instance = instance_id();
-    let host = RuntimeHost::start(
-        config(&root),
-        Arc::new(
-            FakeProvider::one(IPHONE, instance, Arc::new(FakeState::default())).with_resolved_for(
-                IPHONE,
-                resolved_handset(IPHONE, instance, HandsetEndpoint::Ios(None)),
-            ),
-        ),
-    )
-    .expect("runtime host");
-
-    for (mode, connection) in [(STAND, 5031), (HOLD, 5033)] {
-        let paused = process(&host, &instance_pause_as(IPHONE, mode), connection);
-        completed(&paused);
-        assert!(paused.outcome().causes().is_empty(), "quiet: {paused:?}");
-        let pause = answered(&host, IPHONE).expect("the handset's pause in the status");
-        assert_eq!(pause.stage, InstancePauseStage::Released, "{mode:?}");
-        assert_eq!(pause.pause_mode, Some(mode));
-        assert!(pause.in_the_way.is_empty(), "{mode:?}: {pause:?}");
-        completed(&resume(&host, instance_scope(IPHONE), connection + 1));
-    }
-    assert!(host.fatal_error().expect("runtime health").is_none());
-    host.close().expect("close host");
-}
+// (2), the iOS handset's half: `pg2e_2_an_ios_handsets_pause_answers_its_mode_and_nothing_in_its_way`
+// left this file with Workflow #479 IOS-RUN (its retirement in ci/retired-gates.toml): an iOS
+// handset is no longer inert, so its pause is an ordinary instance's, which the other tests of (2)
+// pin.
 
 // (3): a person's pause stands behind a client's lease and its continuation is held inside its next
 // check that meets the lease (the hand-back's hook, after that check noted what it read). Twenty

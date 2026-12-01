@@ -1173,6 +1173,19 @@ impl HostShared {
         )
     }
 
+    /// Workflow #479 IOS-RUN: whether `record` is a withdrawal for a device system, of any system.
+    /// A start of a build whose device system has every backend scheduling needs (an iOS handset
+    /// since IOS-RUN) finds the one an earlier build wrote still in effect, and the self-check gate
+    /// lifts it as it lifts its own once a preparation passed.
+    pub(super) fn withdrawn_by_device_system(record: Option<&FactRecord>) -> bool {
+        record.is_some_and(|record| {
+            record.source_detector == DEVICE_SYSTEM_AVAILABILITY_DETECTOR
+                && record
+                    .source_snapshot_id
+                    .starts_with(DEVICE_SYSTEM_AVAILABILITY_SNAPSHOT_PREFIX)
+        })
+    }
+
     /// Workflow #479 F-2: whether `record` is the withdrawal for the device system `system`.
     pub(super) fn withdrawn_for_device_system(
         record: Option<&FactRecord>,

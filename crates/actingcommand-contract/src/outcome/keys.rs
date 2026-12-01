@@ -95,6 +95,9 @@ outcome_keys! {
     emulators: records(desktop; instance_index),
     service_duplicated: boolean,
     placement_unreadable: vocab(host_placement_unreadable),
+    // Workflow #511 HOSTDESK-3: the Runtime's placement of the emulator host program.
+    placement_failure: vocab(host_placement_failure),
+    replaced_pid: integer,
     carried_bytes: integer,
     count_known: boolean,
     event_count: integer,
@@ -565,6 +568,15 @@ outcome_keys! {
     ios_application_problem: vocab(ios_application_problem),
     acib_application_stage: vocab(acib_application_stage),
     // ---- Workflow #479 IOS-APP: end ----
+    // ---- Workflow #479 IOS-RUN (an iOS handset's input and its foreground check through `acib`,
+    // contracts/device-binding.md "An iOS handset"): begin. Why `input_ios_failed` failed, and
+    // what `acib front` read beside `application_not_foreground` or could not read beside
+    // `application_foreground_unknown` (`acib_problem` above keeps its word of the device or the
+    // tunnel). ----
+    ios_input_problem: vocab(ios_input_problem),
+    ios_front_mismatch: vocab(ios_front_mismatch),
+    ios_front_problem: vocab(ios_front_problem),
+    // ---- Workflow #479 IOS-RUN: end ----
     // ---- Workflow #385 P-m (the shadow measurement's codes, PERF §11): begin ----
     pacing_stage_from: vocab(pacing_stage),
     pacing_stage_to: vocab(pacing_stage),

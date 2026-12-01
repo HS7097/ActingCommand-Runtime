@@ -25,9 +25,10 @@
 // - f2_t5: by construction, no row, answer, member or file row of this slice has a member that
 //   could hold an identifier of a phone, and a call's `Debug` shows no salt.
 // - f2_t6: the private file reads a version-1 file as before and writes it back byte for byte; a
-//   version-2 file holds iOS rows, each key of its form and none twice; a version-1 file with an
-//   iOS row and a row of another shape are malformed; fix round 1: a version-1 Android row with a
-//   `system` member, `null` included, is malformed, as before this slice.
+//   version-2 file holds iOS rows, each key of its form (Workflow #479 G1: a key twice is no rule
+//   of the file's own any more, gate_479_g1); a version-1 file with an iOS row and a row of
+//   another shape are malformed; fix round 1: a version-1 Android row with a `system` member,
+//   `null` included, is malformed, as before this slice.
 // - f2_t7 (fix round 1, item 4): `acib` is called with its own deadline and followed within the
 //   Lab's: on a scripted child and a clock that moves only when it is asked to wait, a child that
 //   never ends is ended past the wait, `no_answer_in_time`; one that prints without end is ended
@@ -547,8 +548,12 @@ fn f2_t3_a_bind_writes_the_key_under_the_secret_and_no_identifier_and_unbind_rem
     // A listing finds the alias on the phone's row.
     let exit = run(&at, &["devices", "list"], &[], &acib, &nothing);
     let (listed, _) = answered(&exit);
-    assert_eq!(rows(&listed)[1]["bound_alias"], IPHONE, "{listed}");
-    assert!(rows(&listed)[0].get("bound_alias").is_none(), "{listed}");
+    assert_eq!(
+        rows(&listed)[1]["bound_aliases"],
+        json!([IPHONE]),
+        "{listed}"
+    );
+    assert!(rows(&listed)[0].get("bound_aliases").is_none(), "{listed}");
 
     // unbind removes it; the file is version 1 again, with no binding.
     let state = text(&at.state_root);
@@ -708,7 +713,7 @@ fn f2_t5_no_row_answer_or_file_row_of_this_slice_has_a_member_for_an_identifier(
             "device_key",
             "system",
             "transport",
-            "bound_alias"
+            "bound_aliases"
         ])),
         "{phone}"
     );
@@ -867,10 +872,8 @@ fn f2_t6_the_private_file_reads_version_1_as_before_and_version_2_with_ios_rows(
             file(v2, vec![ios(IPHONE, "sha256:NOT-A-KEY")]),
             DeviceBindingProblem::DeviceKeyInvalid,
         ),
-        (
-            file(v2, vec![ios(IPHONE, &key), ios(IPHONE_B, &key)]),
-            DeviceBindingProblem::DuplicateSerial,
-        ),
+        // Workflow #479 G1: two rows of one key are no rule of the file's own any more; the
+        // reader takes them (gate_479_g1), and the assembly and the bind hold them to a group.
         (file(v2, vec![wrong_shape]), DeviceBindingProblem::Malformed),
         (
             file(v2, vec![unknown_member]),

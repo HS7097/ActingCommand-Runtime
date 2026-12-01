@@ -1,23 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // Workflow #479 F-3a fix round 1 (register §1.486; work order rd-1119/brief-479-f3a-fix1.md, item
-// 4; contracts/component-interfaces.md, the `runtime-client` row of revision 13): the run's
-// geometry record (`task.geometry_observed`) holds no capture backend `acib_screen_capture`, an iOS
-// handset's, which `ledger` 9 does not hold. The writer refuses a record that names it as its
-// frame's backend, as its frame's producer's or as its observation's, and so does the reader of a
-// stored record; the same records of an Android handset's frame write and read back as before. No
-// writer of this build names the value (a run's capture of an iOS handset is refused before any
-// frame), so each record here is built with the contract's own types, or is a written record with
-// the value put in.
+// 4): the run's geometry record (`task.geometry_observed`) held no capture backend
+// `acib_screen_capture`, which `ledger` 9 to 11 did not hold; the writer and the reader refused it.
+// Workflow #479 IOS-RUN (`ledger` 12; contracts/component-interfaces.md, the `ledger` row of
+// revision 12; contracts/device-binding.md, "An iOS handset", "A run's frames"): a run captures
+// from an iOS handset, so the record names it, with the source `acib_screenshot`, whose display is
+// the picture itself and whose rotation its shape says (`picture_shape`). The two tests of F-3a
+// are adapted to what the revision pins (their retirements in ci/retired-gates.toml): such a record
+// is written and read back, its conclusion `pass`; and one whose source disagrees with its display
+// is refused by the writer and the reader alike. The same records of an Android handset's frame
+// write and read back as before. Each record here is built with the contract's own types, or is a
+// written record with a member changed.
 
 use super::sh1::{AT_MS, holder, ids, read_back, refused, written};
 use super::*;
 use crate::{
-    CaptureBackendName, CaptureExtent, CaptureGeometry, CaptureGeometryObservation,
-    CaptureGeometrySource, CaptureGeometryUnknownReason, CaptureRotation,
-    CaptureRotationObservation, CaptureRotationSource, CaptureWmSizeKind,
+    CaptureBackendName, CaptureExtent, CaptureFrameShape, CaptureFrameTransform, CaptureGeometry,
+    CaptureGeometryObservation, CaptureGeometrySource, CaptureGeometryUnknownReason,
+    CaptureRotation, CaptureRotationObservation, CaptureRotationSource, CaptureWmSizeKind,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use std::time::{Duration, SystemTime};
 
 const ACIB: CaptureBackendName = CaptureBackendName::AcibScreenCapture;
@@ -27,8 +30,9 @@ fn at() -> SystemTime {
     SystemTime::UNIX_EPOCH + Duration::from_millis(AT_MS)
 }
 
-fn extent() -> CaptureExtent {
-    CaptureExtent::new(750, 1334).expect("an extent")
+/// A landscape picture's size, as a landscape application in front gives it.
+fn landscape() -> CaptureExtent {
+    CaptureExtent::new(1334, 750).expect("an extent")
 }
 
 /// A display observed through adb, its geometry naming `backend`.
@@ -37,10 +41,10 @@ fn observed(backend: CaptureBackendName) -> CaptureGeometryObservation {
         backend,
         source: CaptureGeometrySource::AdbDefaultDisplay {
             serial: "handset:neutral.handset".to_owned(),
-            wm_extent: extent(),
+            wm_extent: landscape(),
             wm_size_kind: CaptureWmSizeKind::Physical,
         },
-        logical_display_extent: extent(),
+        logical_display_extent: landscape(),
         rotation: CaptureRotationObservation::Observed {
             rotation: CaptureRotation::R0,
             source: CaptureRotationSource::DumpsysDisplayOrientation,
@@ -51,27 +55,46 @@ fn observed(backend: CaptureBackendName) -> CaptureGeometryObservation {
     })
 }
 
-/// What a frame whose producer observed no geometry carries, as an iOS handset's frame does.
+/// An iOS handset's picture of `extent`, as its capture records it: the picture its display, its
+/// shape's rotation.
+fn picture(extent: CaptureExtent) -> CaptureGeometry {
+    let shape = CaptureFrameShape::of(extent);
+    CaptureGeometry {
+        backend: ACIB,
+        source: CaptureGeometrySource::AcibScreenshot { shape },
+        logical_display_extent: extent,
+        rotation: CaptureRotationObservation::Observed {
+            rotation: shape.rotation(),
+            source: CaptureRotationSource::PictureShape,
+        },
+        sampled_at: at(),
+        frame_transform: Some(CaptureFrameTransform::Identity),
+        safe_insets: None,
+    }
+}
+
+/// What a frame whose producer observed no geometry carries.
 fn absent() -> CaptureGeometryObservation {
     CaptureGeometryObservation::Unknown(CaptureGeometryUnknownReason::ProducerObservationAbsent)
 }
 
-/// The initial geometry record of a frame of `frame_backend` whose producer observed `producer`,
-/// and of the observation `observation`, its conclusion the contract's own assessment.
+/// The initial geometry record of a frame of `frame_backend` and `extent` whose producer observed
+/// `producer`, and of the observation `observation`, its conclusion the contract's own assessment.
 fn record(
     frame_backend: CaptureBackendName,
+    extent: CaptureExtent,
     producer: CaptureGeometryObservation,
     observation: CaptureGeometryObservation,
-) -> EventPayloadDraft {
+) -> (EventPayloadDraft, TaskGeometryConclusion) {
     let frame = TaskGeometryFrame {
         frame_id: *ids().mint_frame_id().expect("frame id").transport(),
-        extent: extent(),
+        extent,
         backend: frame_backend,
         captured_at: at(),
         producer,
     };
     let conclusion = TaskGeometryObservation::assess(&frame, &observation);
-    TaskPayloadDraft::semantic(
+    let draft = TaskPayloadDraft::semantic(
         TaskSemanticFact::GeometryObserved {
             observation: Box::new(TaskGeometryObservation {
                 phase: TaskGeometryPhase::Initial,
@@ -86,48 +109,94 @@ fn record(
         },
         AuditInput::new(),
     )
-    .into()
+    .into();
+    (draft, conclusion)
 }
 
-/// The writer refuses a geometry record that names `acib_screen_capture` anywhere, and writes the
-/// same records of an Android handset's frame.
+/// An iOS handset's run frame records its geometry: a landscape picture and a portrait one, each
+/// the frame's producer and the observation, conclude `pass` (the picture is its display, of the
+/// frame's size), are written and read back unchanged, the source `acib_screenshot` with its
+/// `shape`, the rotation `r90` and `r0` by `picture_shape`; the records of an Android handset's
+/// frame are written and read back as before.
 #[test]
-fn f3a_a_geometry_record_naming_acib_is_refused_by_the_writer() {
-    read_back(&written(record(ADB, observed(ADB), observed(ADB))));
-    read_back(&written(record(ADB, absent(), absent())));
-    for (place, draft) in [
-        ("the frame's backend", record(ACIB, absent(), absent())),
+fn ios_run_a_geometry_record_of_an_ios_handsets_run_frame_is_written_and_read_back() {
+    let (android, _) = record(ADB, landscape(), observed(ADB), observed(ADB));
+    read_back(&written(android));
+    let (unknown, _) = record(ADB, landscape(), absent(), absent());
+    read_back(&written(unknown));
+    for (extent, shape, rotation) in [
+        (landscape(), "landscape", "r90"),
         (
-            "the producer's backend",
-            record(ADB, observed(ACIB), observed(ADB)),
-        ),
-        (
-            "the observation's backend",
-            record(ADB, observed(ADB), observed(ACIB)),
+            CaptureExtent::new(750, 1334).expect("an extent"),
+            "portrait",
+            "r0",
         ),
     ] {
+        let geometry = CaptureGeometryObservation::Observed(picture(extent));
+        let (draft, conclusion) = record(ACIB, extent, geometry.clone(), geometry);
+        assert_eq!(conclusion, TaskGeometryConclusion::Pass, "{shape}");
+        let mut stored = written(draft);
+        read_back(&stored);
+        let source = holder(&mut stored, "shape").expect("the source").clone();
+        assert_eq!(
+            Value::Object(source),
+            json!({"kind": "acib_screenshot", "shape": shape})
+        );
+        let turned = holder(&mut stored, "rotation")
+            .and_then(|holder| holder.get("rotation"))
+            .cloned()
+            .expect("the rotation");
+        assert_eq!(
+            turned,
+            json!({"state": "observed", "rotation": rotation, "source": "picture_shape"})
+        );
+    }
+}
+
+/// An `acib_screenshot` source that disagrees with its display is refused by the writer and by the
+/// reader: a landscape shape on a portrait display, a rotation its shape does not say, and a
+/// rotation by `picture_shape` beside an adb source.
+#[test]
+fn ios_run_an_acib_screenshot_that_disagrees_with_its_display_is_refused() {
+    let mut wrong_shape = picture(landscape());
+    wrong_shape.source = CaptureGeometrySource::AcibScreenshot {
+        shape: CaptureFrameShape::Portrait,
+    };
+    let mut wrong_rotation = picture(landscape());
+    wrong_rotation.rotation = CaptureRotationObservation::Observed {
+        rotation: CaptureRotation::R0,
+        source: CaptureRotationSource::PictureShape,
+    };
+    let CaptureGeometryObservation::Observed(mut adb_by_shape) = observed(ADB) else {
+        panic!("an observed geometry");
+    };
+    adb_by_shape.rotation = CaptureRotationObservation::Observed {
+        rotation: CaptureRotation::R0,
+        source: CaptureRotationSource::PictureShape,
+    };
+    for (place, geometry, backend) in [
+        ("a landscape display named portrait", wrong_shape, ACIB),
+        ("a landscape display at r0", wrong_rotation, ACIB),
+        ("an adb source by its shape", adb_by_shape, ADB),
+    ] {
+        let observation = CaptureGeometryObservation::Observed(geometry);
+        let (draft, _) = record(backend, landscape(), observation.clone(), observation);
         let error = draft
             .sanitize(&SpyFingerprinter::new())
-            .expect_err("the writer refuses the value");
+            .expect_err("the writer refuses it");
         assert_eq!(
             error.code(),
             SanitizationCode::InvalidTaskSemanticPayload.code(),
             "{place}"
         );
     }
-}
-
-/// The reader refuses a stored geometry record whose frame names `acib_screen_capture`, the record
-/// otherwise the one of an Android handset's frame it reads back: the value decodes and is refused
-/// by the record's check, as the writer refuses it.
-#[test]
-fn f3a_a_stored_geometry_record_naming_acib_is_refused_by_the_reader() {
-    let stored = written(record(ADB, absent(), absent()));
-    read_back(&stored);
-    let mut named = stored;
-    holder(&mut named, "captured_at").expect("the record's frame")["backend"] =
-        json!("acib_screen_capture");
-    let error = refused(named);
+    let geometry = CaptureGeometryObservation::Observed(picture(landscape()));
+    let (draft, _) = record(ACIB, landscape(), geometry.clone(), geometry);
+    let mut stored = written(draft);
+    holder(&mut stored, "shape")
+        .expect("the source")
+        .insert("shape".to_owned(), json!("portrait"));
+    let error = refused(stored);
     assert_eq!(
         error.code(),
         SanitizationCode::InvalidTaskSemanticPayload.code()

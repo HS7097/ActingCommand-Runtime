@@ -2357,6 +2357,7 @@ impl RuntimeHost {
             emulator_autostart: OnceLock::new(),
             emulator_autostart_turn: Mutex::new(emulator_autostart::AutostartTurn::default()),
             emulator_autostart_reports: EmulatorAutostartReports::default(),
+            emulator_host_placement: Mutex::new(emulator_host::PlacementAttempts::default()),
             emulator_watch: Mutex::new(emulator_watch::EmulatorWatch::default()),
             #[cfg(test)]
             emulator_watch_polled: Condvar::new(),
@@ -7316,9 +7317,13 @@ impl RegisteredInstance {
     /// no backend at the front of its admission (`lease::device_system_refusal`). Workflow #479
     /// F-3a: the predicate is split into the input's (this one) and the capture's
     /// (`lease::DeviceOperation::has_backend_on`): an iOS handset has a read-only capture.
-    fn device_system_without_input_backend(&self) -> Option<actingcommand_contract::DeviceSystem> {
+    /// Workflow #479 IOS-RUN (the coordinator's ruling 5): such a handset is inert while its system
+    /// lacks any one of the four things scheduling needs (`lease::SchedulingNeeds`: an input, a
+    /// run's capture, a preparation and a foreground gate); an iOS handset has all four since
+    /// IOS-RUN, so it is scheduled like any instance.
+    fn device_system_not_schedulable(&self) -> Option<actingcommand_contract::DeviceSystem> {
         self.handset_system()
-            .filter(|system| !lease::DeviceOperation::Input.has_backend_on(*system))
+            .filter(|system| !lease::SchedulingNeeds::of(*system).all_met())
     }
 
     /// Workflow #429 R-3 (register §1.272): whether an automatic emulator start may start this
@@ -7562,6 +7567,10 @@ struct HostShared {
     emulator_autostart: OnceLock<Vec<(InstanceId, String)>>,
     emulator_autostart_turn: Mutex<emulator_autostart::AutostartTurn>,
     emulator_autostart_reports: EmulatorAutostartReports,
+    // Workflow #511 HOSTDESK-3: when the latest placement of the emulator host program was
+    // attempted; held through a placement, so placements run one at a time (taken under no other
+    // lock but an instance's admission guard, and it takes none but the leaf locks of a record).
+    emulator_host_placement: Mutex<emulator_host::PlacementAttempts>,
     // emu-watch: the emulator watch's thread, its restarts in the window and its streaks (a leaf
     // lock), and, test only, the signal of each finished poll.
     emulator_watch: Mutex<emulator_watch::EmulatorWatch>,

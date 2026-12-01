@@ -268,6 +268,41 @@ actingcommand_contract::outcome_codes! {
         /// host-wide; a `runtime.failed` record under the instance.
         EmulatorHostUnreadable => "emulator_host_unreadable": warning / none,
         // Workflow #511 HOSTDESK-2 end
+        // Workflow #511 HOSTDESK-3 begin: the Runtime places the emulator host program on the
+        // desktop `emulator_host.next_start` names, at a start decision, never holding the start.
+        /// Info (Workflow #511 HOSTDESK-3). The emulator host program did not run and the Runtime
+        /// started it on the setting's desktop, where it was seen (keys `alias`, `desktop`, `pid`,
+        /// `elapsed_ms`). A `runtime.failed` record under the instance; an automatic start's also
+        /// its report line.
+        EmulatorHostStarted => "emulator_host_started": info / none,
+        /// Info (Workflow #511 HOSTDESK-3). The emulator host program ran on another desktop
+        /// while no emulator ran; the Runtime ended it and started it again on the setting's
+        /// desktop with its own arguments, where it was seen (keys `alias`, `desktop`, `pid`,
+        /// `replaced_pid`, `count` of its helpers ended, `remaining_count` of those that could not
+        /// be, `elapsed_ms`). A `runtime.failed` record under the instance; an automatic start's
+        /// also its report line.
+        EmulatorHostReplaced => "emulator_host_replaced": info / none,
+        /// Warning (Workflow #511 HOSTDESK-3). A placement of the emulator host program failed at
+        /// one step (keys `alias`, `desktop`, `placement_failure`, `os_error`, `pid` of the one
+        /// started, `replaced_pid` of the one ended); the start goes on. A `runtime.failed` record
+        /// under the instance; an automatic start's also its report line.
+        EmulatorHostPlacementFailed => "emulator_host_placement_failed": warning / none,
+        /// Warning (Workflow #511 HOSTDESK-3). The Runtime's job lets no child leave it, or that
+        /// could not be read, so the emulator host program was not started (keys `alias`,
+        /// `desktop`, `os_error`, `replaced_pid` when one was ended first); the start goes on. A
+        /// `runtime.failed` record under the instance; an automatic start's also its report line.
+        EmulatorHostBreakawayRefused => "emulator_host_breakaway_refused": warning / none,
+        /// Info (Workflow #511 HOSTDESK-3). A placement was due while the emulator host program's
+        /// updater runs, so nothing was done (keys `alias`, `desktop`, `pid` of the updater); the
+        /// start goes on, the next start decision looks again. A `runtime.failed` record under the
+        /// instance; an automatic start's also its report line.
+        EmulatorHostUpdaterRunning => "emulator_host_updater_running": info / none,
+        /// Info (Workflow #511 HOSTDESK-3). A placement was due within
+        /// `emulator_host.placement_spacing_ms` of the latest attempt, so nothing was done (keys
+        /// `alias`, `desktop`, `retry_after_ms`); the start goes on. A `runtime.failed` record
+        /// under the instance; an automatic start's also its report line.
+        EmulatorHostPlacementSpaced => "emulator_host_placement_spaced": info / none,
+        // Workflow #511 HOSTDESK-3 end
         /// Info. A configured start was performed and the connection preparation after it passed
         /// (Workflow #369 S6c; keys `alias`). A report line.
         EmulatorAutostartStarted => "emulator_autostart_started": info / none,
@@ -1899,7 +1934,9 @@ actingcommand_contract::outcome_codes! {
         /// on it, each refused at its entry (its pause and its resume are not refused). Workflow
         /// #479 F-3a: its read-only capture has one (`capture_ios_failed`); an input, a run's
         /// capture and a monitor's configuration stay refused. Workflow #479 IOS-APP: its
-        /// application commands have one too (`application_ios_failed`).
+        /// application commands have one too (`application_ios_failed`). Workflow #479 IOS-RUN:
+        /// and its coordinate inputs and reset, a run's capture and a self-check; a key, a text,
+        /// a monitor's configuration and a drill stay refused.
         DeviceSystemBackendMissing => "device_system_backend_missing": error / declaration_error,
         /// Error. Workflow #479 F-2 fix round 2: a person's drill of the recovery ladder of an
         /// instance whose device system has no backend in this build (an iOS handset, bound or
@@ -1943,6 +1980,32 @@ actingcommand_contract::outcome_codes! {
         /// instance alone.
         ApplicationIosFailed => "application_ios_failed": error / environment_fault,
         // ---- Workflow #479 IOS-APP: end
+        // ---- Workflow #479 IOS-RUN (`contracts/device-binding.md`, "An iOS handset", "The
+        // input" and "The foreground gate"): begin
+        /// Error. An input of an iOS handset through `acib` (one child per input) failed, or was
+        /// refused by its backend before anything was sent. The `caused_by` of
+        /// `input_backend_operation_failed` (or `input_backend_open_failed` when its open's probe
+        /// failed), with the existing failure records; its one cause is the required
+        /// `ios_input_problem`, beside `acib`'s own word of the device or the tunnel
+        /// (`acib_problem`) where it answered one. An input whose child ended without an answer
+        /// saying its press was lifted has an unknown result, and the handset refuses every
+        /// coordinate input after it (`input_ios_press_unsettled`); a child whose end cannot be
+        /// confirmed fences that instance alone. Fix round 2: such a gesture is followed by one
+        /// bounded `acib release` that stops the stream left on the phone; when it fails, its own
+        /// `input_ios_failed` is this cause's `cleanup` link.
+        InputIosFailed => "input_ios_failed": error / environment_fault,
+        /// Error. A coordinate input (a tap, a long tap, a swipe, a drag) of an iOS handset named
+        /// no frame: its touch presses only on the frame it was decided on, whose size and
+        /// orientation it sends. Denied before its foreground gate and its intent; nothing is
+        /// sent.
+        InputIosFrameRequired => "input_ios_frame_required": error / none,
+        /// Error. A coordinate input of an iOS handset was refused at its foreground gate: an
+        /// earlier gesture's child ended without an answer saying its press was lifted, so the
+        /// phone may still hold it. Denied, nothing asked or sent, until the application was
+        /// stopped and launched again (a restart, or a stop then a launch); a release does not
+        /// lift it.
+        InputIosPressUnsettled => "input_ios_press_unsettled": error / environment_fault,
+        // ---- Workflow #479 IOS-RUN: end
         // ---- Workflow #463 S3-8 (`contracts/runtime-interface.md`, "The variable values of a
         // contained run"): begin. Each refuses a direct run in its preparation, before any record,
         // claim or lease (keys `package_id` the run's package, `variable_name` the value's name).
@@ -2507,6 +2570,9 @@ actingcommand_contract::outcome_locations! {
         /// Workflow #511 HOSTDESK-2: the read of where the emulator host program runs that a start
         /// decision makes, and what it holds or refuses.
         ReadEmulatorHostPlacement => "read_emulator_host_placement",
+        /// Workflow #511 HOSTDESK-3: the placement of the emulator host program on the setting's
+        /// desktop that a start decision makes, and its spacing.
+        EmulatorHostPlacement => "emulator_host_placement",
         ReadExecutionCloseResult => "read_execution_close_result",
         ReadFactSnapshot => "read_fact_snapshot",
         ReadFactSource => "read_fact_source",

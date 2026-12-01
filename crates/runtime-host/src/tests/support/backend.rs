@@ -775,6 +775,17 @@ fn bind_fake_emulator(
 pub(super) type FakeEmulatorHostScript =
     Arc<std::sync::Mutex<VecDeque<actingcommand_contract::EmulatorHostPlacement>>>;
 
+/// Workflow #511 HOSTDESK-3: the placements a fake provider answers, in order (`untouched` once
+/// they are used up), and every request it was asked (`FakeProvider::with_host_placements`).
+#[derive(Default)]
+pub(super) struct FakeHostPlacements {
+    pub(super) reports: VecDeque<actingcommand_device::HostPlacementReport>,
+    pub(super) requests: Vec<actingcommand_device::HostPlacementRequest>,
+}
+
+/// Workflow #511 HOSTDESK-3: a fake provider's placements, shared with the test.
+pub(super) type FakeHostPlacementScript = Arc<std::sync::Mutex<FakeHostPlacements>>;
+
 pub(super) struct FakeProvider {
     entries: BTreeMap<String, FakeEntry>,
     advertised_aliases: Option<Vec<String>>,
@@ -802,6 +813,10 @@ pub(super) struct FakeProvider {
     // HOSTDESK-2: the reads to answer in order, the last one every read after it
     // (`with_emulator_host_script`).
     emulator_host: Option<(FakeEmulatorHostScript, Arc<AtomicUsize>)>,
+    // Workflow #511 HOSTDESK-3: the placements of the emulator host program to answer, and the
+    // requests asked (`with_host_placements`); without them the provider places nothing, as the
+    // default.
+    host_placements: Option<FakeHostPlacementScript>,
 }
 
 // Workflow #398 RD-5b: the device state of a fake handset, answered in the shapes RD-5a's
@@ -1089,7 +1104,15 @@ impl FakeProvider {
             link_watches: None,
             handsets: BTreeMap::new(),
             emulator_host: None,
+            host_placements: None,
         }
+    }
+
+    /// Workflow #511 HOSTDESK-3: every placement of the emulator host program answers the next
+    /// report of `script` (`untouched` once they are used up) and is recorded there.
+    fn with_host_placements(mut self, script: FakeHostPlacementScript) -> Self {
+        self.host_placements = Some(script);
+        self
     }
 
     /// Workflow #511 HOSTDESK-1: every read of the emulator host answers `placement` and counts
@@ -1814,6 +1837,23 @@ impl ExecutionBackendProvider for FakeProvider {
         } else {
             script.front().cloned()
         }
+    }
+
+    /// Workflow #511 HOSTDESK-3: the script's next placement report, the request recorded;
+    /// `None` without a script.
+    fn place_emulator_host(
+        &self,
+        request: &actingcommand_device::HostPlacementRequest,
+    ) -> Option<actingcommand_device::HostPlacementReport> {
+        let script = self.host_placements.as_ref()?;
+        let mut script = script.lock().expect("the placement script");
+        script.requests.push(request.clone());
+        Some(
+            script
+                .reports
+                .pop_front()
+                .unwrap_or(actingcommand_device::HostPlacementReport::Untouched),
+        )
     }
 
     /// Workflow #369 review C-2: `Some(port)` binds the fake's discovered endpoint again,

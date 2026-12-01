@@ -7,15 +7,21 @@
 //! - **The name** comes first, on every entry that names a group: 1 to 64 bytes under the alias
 //!   rules (`name_invalid`, [`name_refusal`]).
 //! - **The rules of a group of several**, at assembly, in check-config and at start alike, each a
-//!   refusal `device_group_config_invalid` with its `device_group_problem`: no member is a handset
-//!   (`handset_member`) or a fixture (`fixture_member`); every member names the device by the same
-//!   key with the same value (`device_mismatch`); every member has its own `application_id`
-//!   (`application_shared`) and a `startup_package` (`startup_package_missing`); no member turns
-//!   on a device-level action the first slice refuses (`device_action_unsupported`).
+//!   refusal `device_group_config_invalid` with its `device_group_problem`: no member is a fixture
+//!   (`fixture_member`); every member names the device by the same key with the same value
+//!   (`device_mismatch`); every member has its own `application_id` (`application_shared`) and a
+//!   `startup_package` (`startup_package_missing`); no member turns on a device-level action the
+//!   first slice refuses (`device_action_unsupported`).
 //! - **Undeclared sharing**: two entries outside one group that name the same `instance_index`,
 //!   `instance_name`, `serial`, or `host` and `port` (`undeclared_shared_device`). After the
 //!   start's discovery the provider startup checks the same of the endpoints it resolved
 //!   (`provider_startup.rs`).
+//! - Workflow #479 G1 (`contracts/device-group.md`, "The configuration form"): a handset is a
+//!   member like any entry (the rule `handset_member` went). It names its device by the private
+//!   binding file's row, which the assembly hands in after it read the file
+//!   ([`GroupEntry::bind_handset`]): the members of one group are all bound to one device or all
+//!   unbound (`device_mismatch`, `config_key` `device` otherwise), and two handsets outside one
+//!   group bound to one device share it undeclared (`undeclared_shared_device`, `device`).
 //! - **Until the slice "order within one device"**, every group of several is refused after these
 //!   rules (`several_members_unsupported`); a group of one is accepted and behaves as an entry
 //!   without `device_group`.
@@ -25,8 +31,8 @@
 
 use super::{InstanceConfig, default_device_host, default_device_port};
 use crate::codes::{ActingdCode, DeviceGroupProblem};
-use actingcommand_contract::InstanceId;
 use actingcommand_contract::outcome::{Code, Outcome};
+use actingcommand_contract::{BoundDeviceKey, InstanceId};
 use actingcommand_runtime_config::{CheckContext, ConfigFailure, EffectiveConfig};
 use std::collections::BTreeMap;
 
@@ -34,7 +40,8 @@ use std::collections::BTreeMap;
 /// form": 1 to 64 bytes under the alias rules, whose own bound is longer). A bound of the form,
 /// not a tunable.
 const MAX_DEVICE_GROUP_BYTES: usize = 64;
-/// The entry's member a refusal names for a handset member: its `device` (kind).
+/// The entry's member a refusal names for a handset (Workflow #479 G1): its `device`, whose device
+/// the private binding file's row names.
 const DEVICE_KEY: &str = "device";
 /// The entry's member a refusal names for a fixture member.
 const FIXTURE_BACKEND_KEY: &str = "fixture_backend";
@@ -52,9 +59,12 @@ const SERIAL_KEY: &str = "serial";
 /// How one entry names its device, as the group rules compare it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum DeviceNaming {
-    /// A fixture or a handset: the entry names no device the rules compare (a handset's serial
-    /// is the private binding file's, which binds one serial to one alias).
+    /// A fixture: the entry names no device the rules compare.
     Unnamed,
+    /// Workflow #479 G1: a handset, named by the device the private binding file's row binds it
+    /// to (compared, never shown); `None` while it is unbound (no row, or a row of the other
+    /// device system).
+    Handset(Option<BoundDeviceKey>),
     /// `instance_index`, resolved by the start's discovery.
     Index(u16),
     /// `instance_name`, resolved by the start's discovery.
@@ -72,7 +82,7 @@ impl DeviceNaming {
     /// The key this naming uses, as a refusal names it.
     const fn naming_member(&self) -> &'static str {
         match self {
-            Self::Unnamed => DEVICE_KEY,
+            Self::Unnamed | Self::Handset(_) => DEVICE_KEY,
             Self::Index(_) => INSTANCE_INDEX_KEY,
             Self::Name(_) => INSTANCE_NAME_KEY,
             Self::Endpoint { .. } => PORT_KEY,
@@ -80,9 +90,11 @@ impl DeviceNaming {
     }
 
     /// The key a mismatch between this naming and `other` names: the first member of the
-    /// endpoint that differs, or the key `other` uses when the two use different keys.
+    /// endpoint that differs, or the key `other` uses when the two use different keys. Workflow
+    /// #479 G1: `device` when either is a handset.
     fn differing_key(&self, other: &Self) -> &'static str {
         match (self, other) {
+            (Self::Handset(_), _) | (_, Self::Handset(_)) => DEVICE_KEY,
             (
                 Self::Endpoint { host, port, serial },
                 Self::Endpoint {
@@ -110,9 +122,13 @@ impl DeviceNaming {
     /// explicit entries are one device when both name the same serial, or when neither names a
     /// serial and their `host` and `port` are equal; a serial beside another serial, or beside an
     /// endpoint, proves no sharing here. `None` for entries that name no device or different
-    /// devices.
+    /// devices. Workflow #479 G1: two handsets bound to one device share it (named `device`); an
+    /// unbound handset shares nothing.
     pub(super) fn shared_key(&self, other: &Self) -> Option<&'static str> {
         match (self, other) {
+            (Self::Handset(Some(device)), Self::Handset(Some(other))) if device == other => {
+                Some(DEVICE_KEY)
+            }
             (Self::Index(index), Self::Index(other)) if index == other => Some(INSTANCE_INDEX_KEY),
             (Self::Name(name), Self::Name(other)) if name == other => Some(INSTANCE_NAME_KEY),
             (
@@ -151,18 +167,20 @@ pub(super) struct GroupEntry {
     instance_key: String,
     device_group: Option<String>,
     naming: DeviceNaming,
-    handset: bool,
     fixture: bool,
     application_id: Option<String>,
     startup_package: bool,
 }
 
 impl GroupEntry {
-    /// The entry as the rules read it; `handset` is the device kind `assemble` checked.
+    /// The entry as the rules read it; `handset` is the device kind `assemble` checked. Workflow
+    /// #479 G1: a handset is unbound here until [`Self::bind_handset`].
     pub(super) fn of(instance: &InstanceConfig, instance_key: String, handset: bool) -> Self {
         let fixture = instance.fixture_backend.is_some();
-        let naming = if fixture || handset {
+        let naming = if fixture {
             DeviceNaming::Unnamed
+        } else if handset {
+            DeviceNaming::Handset(None)
         } else {
             match (instance.instance_index, instance.instance_name.as_deref()) {
                 (Some(index), _) => DeviceNaming::Index(index),
@@ -180,10 +198,18 @@ impl GroupEntry {
             instance_key,
             device_group: instance.device_group.clone(),
             naming,
-            handset,
             fixture,
             application_id: instance.application_id.clone(),
             startup_package: instance.startup_package.is_some(),
+        }
+    }
+
+    /// Workflow #479 G1: a handset entry named by the device the private binding file binds it to,
+    /// from `devices` (the bound handsets' devices by alias, as the assembly read the file); an
+    /// entry not in `devices` stays unbound, and any other entry is left as it is.
+    pub(super) fn bind_handset(&mut self, devices: &BTreeMap<String, BoundDeviceKey>) {
+        if let DeviceNaming::Handset(device) = &mut self.naming {
+            *device = devices.get(&self.alias).cloned();
         }
     }
 }
@@ -287,11 +313,12 @@ impl DeviceGroups {
     }
 
     /// The rules of the device groups with the values in effect, in order: each group of
-    /// several by name against its rules (`handset_member`, `fixture_member`, `device_mismatch`,
+    /// several by name against its rules (`fixture_member`, `device_mismatch`,
     /// `application_shared`, `startup_package_missing`, `device_action_unsupported`), then
     /// undeclared sharing over every two entries outside one group, in configuration order, then
     /// the first group of several (`several_members_unsupported`). A group of one meets only
-    /// the sharing rule.
+    /// the sharing rule. Workflow #479 G1: a handset is compared by the device it is bound to
+    /// ([`GroupEntry::bind_handset`]), so these rules run after the private binding file is read.
     pub(super) fn check(
         &self,
         effective: &EffectiveConfig,
@@ -304,13 +331,6 @@ impl DeviceGroups {
         };
         let groups = self.groups();
         for members in groups.values().filter(|members| members.len() > 1) {
-            if let Some(member) = members.iter().find(|member| member.handset) {
-                return refused(
-                    vec![member.alias.clone()],
-                    DEVICE_KEY,
-                    DeviceGroupProblem::HandsetMember,
-                );
-            }
             if let Some(member) = members.iter().find(|member| member.fixture) {
                 return refused(
                     vec![member.alias.clone()],
