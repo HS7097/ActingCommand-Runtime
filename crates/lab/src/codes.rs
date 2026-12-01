@@ -502,6 +502,18 @@ actingcommand_contract::outcome_vocabulary! {
         LoopScanEndAbsent => "loop_scan_end_absent",
         /// `first`'s click declares a retry.
         LoopFirstRetry => "loop_first_retry",
+        /// #482 R2: `reads` beside a `first` that is no select step, whose decision alone reads a
+        /// round's readings (the kernel's `loop_reads_first`).
+        LoopReadsFirst => "loop_reads_first",
+        /// #482 R2: an entry of `reads` names a reading an earlier entry names (the kernel's
+        /// `loop_reads_duplicate`).
+        LoopReadsDuplicate => "loop_reads_duplicate",
+        /// #482 R2: an entry of `reads` names no reading the package declares: no mark of the
+        /// recording declares it, or its mark is not generated (the kernel's `loop_reads_mark`).
+        LoopReadsMark => "loop_reads_mark",
+        /// #482 R2: an entry of `reads` names a reading whose mark recognizes another page than the
+        /// loop page, `first`'s (the kernel's `loop_reads_mark`, for a mark of another page).
+        LoopReadsPage => "loop_reads_page",
         /// `continue` names no mark the package would declare (none, or an own mark of the step
         /// after `last`, which takes the loop page).
         LoopContinue => "loop_continue",

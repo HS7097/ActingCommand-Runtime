@@ -16,7 +16,10 @@
 //! then the stream is stopped. From the start of the stream to the gesture's end everything is
 //! bounded by the command's deadline less [`gesture::RESERVE_MS`], the lift by the deadline less
 //! the time kept for the stop and the line, the stop by the deadline less the line's margin: the
-//! command ends what it started before its own deadline cuts it.
+//! command ends what it started before its own deadline cuts it. (ACIB-FRONT) `release` takes the
+//! same steps without a gesture: the clearing alone, then the stop of every stream, an earlier
+//! run's too (an `acib` killed in a gesture leaves its stream and its press on the phone, as
+//! seen on a phone on 2026-12-01).
 //!
 //! Of the stream nothing is read: the datagrams the phone sends to its two sockets inside the
 //! tunnel are taken off them and counted, their bytes dropped unread, every [`DRAIN_INTERVAL`]
@@ -28,8 +31,8 @@
 //! touchscreen.
 
 use crate::answer::{
-    CommandName, ErrorKind, Failure, HidProbe, Line, Part, PartOutcome, Problem, Stage,
-    StreamFacts, StreamLine, Surface, Surfaces, Touch, whole_milliseconds,
+    CommandName, ErrorKind, Failure, HidProbe, Line, Part, PartOutcome, Problem, ReleaseLine,
+    Stage, StreamFacts, StreamLine, Surface, Surfaces, Touch, whole_milliseconds,
 };
 use crate::args::Target;
 use crate::bridge::{self, Context};
@@ -431,6 +434,14 @@ impl Stream {
         if !self.facts.start_sent {
             return None;
         }
+        self.stop_every(by, context).await
+    }
+
+    /// (ACIB-FRONT) The stop of [`Self::stop`], sent whether or not this command's own start was:
+    /// the library's `stop_media_stream` asks the display service to stop every stream
+    /// (`stopAll`: idevice 0.1.68, `services/core_device/display_stream/client.rs` 59-68), one an
+    /// earlier run left among them.
+    async fn stop_every(&mut self, by: Instant, context: &Context) -> Option<Trouble> {
         self.drain().await;
         context.enter(Stage::StreamStop);
         let trouble = if Instant::now() >= by {
@@ -723,4 +734,70 @@ pub async fn touch(
     line.stream = stream.facts;
     (line.problem, line.error_kind) = split(trouble.or(stopped));
     Ok(Line::Touch(line))
+}
+
+/// (ACIB-FRONT) `release`: what ends a gesture, and no gesture. In the tunnel, the display service
+/// (`display_connection`); then, as a gesture takes them, by the gesture's deadline, the steps
+/// before the press ([`prepare`]: a stream of its own started, for the phone drops a synthetic
+/// touch while no stream is on, so the clearing reaches it whether or not an earlier run left a
+/// stream on); then the clearing alone (`release_all`: every contact identity, 0 to 4, lifted, by
+/// the lift's deadline: [`gesture::release_all`]); then the stop of every stream (`stream_stop`,
+/// sent once the display service is connected, whether or not this command's own start was) and
+/// the status read again (`stopped_status`). Nothing pressed and no stream left on is the same
+/// run, answered alike. The line names the problem of the first step that failed, the stop's only
+/// when nothing before it failed.
+pub async fn release(target: &Target, context: &Context) -> Result<Line, Failure> {
+    let (device, mut tunnel, handshake) = tunnel_to(target, context).await?;
+    let deadlines = Deadlines::of(context);
+    let mut line = ReleaseLine {
+        command: CommandName::Release,
+        device: device.device_id,
+        cleared: false,
+        clear_error_kind: None,
+        stream: StreamFacts::default(),
+        stopped_status: None,
+        problem: None,
+        error_kind: None,
+        stage_ms: None,
+    };
+    context.enter(Stage::DisplayConnection);
+    let display = match connect::<Display>(&mut tunnel, &handshake).await {
+        Ok(display) => display,
+        Err(unconnected) => {
+            (line.problem, line.error_kind) = split(Some(unconnected.problem()));
+            return Ok(Line::Release(line));
+        }
+    };
+    let mut stream = Stream::new(display);
+    let mut hid = None;
+    let prepared = if Instant::now() >= deadlines.gesture {
+        Err((Problem::NoTimeLeft, None))
+    } else {
+        let steps = prepare(&mut stream, &mut hid, &mut tunnel, &handshake, context);
+        tokio::time::timeout_at(deadlines.gesture, steps)
+            .await
+            .unwrap_or_else(|_| Err(stream.cut()))
+    };
+    let mut trouble = prepared.err();
+    if let (None, Some(hid)) = (trouble, hid.as_mut()) {
+        let epoch = Instant::now();
+        let mut pad = Touchscreen {
+            hid,
+            stream: &mut stream,
+            context,
+            epoch,
+        };
+        let by = deadlines.lift.saturating_duration_since(epoch);
+        let cleared = gesture::release_all(&mut pad, by).await;
+        line.cleared = cleared.cleared;
+        line.clear_error_kind = cleared.error_kind;
+        trouble = cleared.problem();
+    }
+    let stopped = stream.stop_every(deadlines.stop, context).await;
+    context.enter(Stage::StoppedStatus);
+    let status = stream.client.get_media_stream_server_status();
+    line.stopped_status = Some(read(deadlines.last, status).await);
+    line.stream = stream.facts;
+    (line.problem, line.error_kind) = split(trouble.or(stopped));
+    Ok(Line::Release(line))
 }
