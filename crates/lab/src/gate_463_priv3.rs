@@ -253,7 +253,8 @@ fn patches(expected: &[(PackRect, &[&str])]) -> BTreeMap<Patch, Vec<String>> {
         .collect()
 }
 
-// The scene the Lab builds of `package` for a public recording on the synthetic screen.
+// The scene the Lab builds of `package` for a public recording on the synthetic screen, of every
+// rectangle a scene may paste (#482 CROP: a case pastes those of its own page).
 fn public_scene(package: &RecognitionPack, name: &str) -> Vec<u8> {
     let built = scene_regions(
         package,
@@ -264,7 +265,7 @@ fn public_scene(package: &RecognitionPack, name: &str) -> Vec<u8> {
     .expect("the scene regions");
     let frame = decode_frame(png_of(&screen, CaptureBackendName::FixtureSimulation), name)
         .expect("the frame");
-    built.scene(&frame, SIZE).expect("the scene")
+    built.scene(&frame, &built.pasted, SIZE).expect("the scene")
 }
 
 // ---- Tests -----------------------------------------------------------------------------------
@@ -968,7 +969,8 @@ fn priv3_a_public_recording_without_a_reading_generates_what_a_local_one_does() 
     assert_eq!(public_cases, bench.case_files(&local));
     let (case, scene) = bench.case(&public, "step_01");
     assert!(case["expect"].get("observe").is_some(), "{case}");
-    assert!(scene == step_scene(&first(), &[BUTTON, NEXT]));
+    // #482 CROP: step 1's scene holds its own page's region, not step 2's.
+    assert!(scene == step_scene(&first(), &[BUTTON]));
 }
 
 // The brief's test 3 with amendment 1's first test: a public recording whose page requires a value
@@ -1007,9 +1009,10 @@ fn priv3_a_public_value_test_is_left_out_of_its_case_and_its_side_withheld() {
         json!({"recognize": [{"target": "ui/button", "passed": true}]}),
         "{case}"
     );
-    assert_eq!(construction(&case), [(8, 8, 12, 12), (8, 40, 12, 12)]);
+    // #482 CROP: the button's region alone, its own page's; step 2's template is not on it.
+    assert_eq!(construction(&case), [(8, 8, 12, 12)]);
     assert!(
-        scene == step_scene(&first(), &[BUTTON, NEXT]),
+        scene == step_scene(&first(), &[BUTTON]),
         "the quantity's pixels are in the scene"
     );
     let (last, _) = bench.case(&lab, "final");
@@ -1048,8 +1051,9 @@ fn priv3_a_local_recording_is_todays_with_the_one_provenance_mark() {
             {"target": "value/count", "passed": true}
         ])
     );
+    // #482 CROP: the regions its own page reads, the side's among them; not step 2's.
     assert!(
-        scene == step_scene(&first(), &[BUTTON, NEXT, LEFT]),
+        scene == step_scene(&first(), &[BUTTON, LEFT]),
         "the local scene is not today's"
     );
     let local_package = bench.package(&local);
@@ -1150,7 +1154,8 @@ fn priv3_another_destination_at_stop_generates_again_and_the_same_does_nothing()
     );
     assert_eq!(bench.recording()["destination"], "local");
     let (_, scene) = bench.case(&local, "step_01");
-    assert!(scene == step_scene(&first(), &[BUTTON, NEXT, LEFT]));
+    // #482 CROP: step 1's scene holds its own page's regions only.
+    assert!(scene == step_scene(&first(), &[BUTTON, LEFT]));
 
     let package = fs::read(&path).expect("package file");
     let recording = bench.recording_bytes();
@@ -1169,7 +1174,7 @@ fn priv3_another_destination_at_stop_generates_again_and_the_same_does_nothing()
     );
     assert!(bench.recording().get("destination").is_none());
     let (_, scene) = bench.case(&again, "step_01");
-    assert!(scene == step_scene(&first(), &[BUTTON, NEXT]));
+    assert!(scene == step_scene(&first(), &[BUTTON]));
 }
 
 // Fix round 1 (the coordinator's ruling: a template's stored picture holds no pixel of a reading),
@@ -1230,8 +1235,9 @@ fn priv3_fix1_a_template_kept_over_a_reading_refuses_whether_or_not_its_case_pas
         ]),
         "{case}"
     );
+    // #482 CROP: the regions step 1's own page reads, not step 2's.
     assert!(
-        scene == step_scene(&screen, &[BUTTON, CORNER, NEXT, LEFT]),
+        scene == step_scene(&screen, &[BUTTON, CORNER, LEFT]),
         "the local scene is not today's"
     );
 }

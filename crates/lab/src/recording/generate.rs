@@ -293,6 +293,17 @@ impl Plan {
             .is_some_and(|looped| looped.places.returning == index)
     }
 
+    /// #482 L1: whether `step` is the loop's first step, which opens each round: its select's empty
+    /// decision ends the loop, not the run, so it declares no `on_empty`
+    /// ([`super::select::ends_run_empty`]).
+    pub(crate) fn opens_loop(&self, step: &PlanStep) -> bool {
+        self.step_loop.as_ref().is_some_and(|looped| {
+            self.steps
+                .get(looped.places.first)
+                .is_some_and(|first| first.number == step.number)
+        })
+    }
+
     pub(crate) fn numbered(&self, number: u32) -> String {
         format!("{number:0width$}", width = self.width)
     }
@@ -679,12 +690,13 @@ fn optional_positions(steps: &[PlanStep], game: Option<&str>, lacks: &mut Lacks)
 /// not optional and its click declares no retry, gesture or follow; its `on_empty` key is neither
 /// the usual ending's nor another select step's, and its wanted value's name is its own. Each is
 /// `record_select_invalid` with its word. #463 S2-1: every rule a select step breaks is a failed
-/// pre-check, by step and in that order.
-fn select_rules(steps: &[PlanStep], task_id: &str, lacks: &mut Lacks) {
+/// pre-check, by step and in that order. #482 L1: the select of the step at `opening`, which opens
+/// each round of the loop, declares no `on_empty`, so its key keeps none of these rules.
+fn select_rules(steps: &[PlanStep], task_id: &str, opening: Option<usize>, lacks: &mut Lacks) {
     let done = done_key(task_id);
     let mut keys = BTreeMap::new();
     let mut wanted = BTreeMap::new();
-    for step in steps {
+    for (position, step) in steps.iter().enumerate() {
         let Some(select) = &step.step.select else {
             continue;
         };
@@ -727,7 +739,7 @@ fn select_rules(steps: &[PlanStep], task_id: &str, lacks: &mut Lacks) {
             }
         }
         // #463 S2-9b: a select that declares no `on_empty` has no key to keep these rules.
-        if let Some(key) = empty_end_key(task_id, &select.declaration) {
+        if let Some(key) = empty_end_key(task_id, &select.declaration, opening == Some(position)) {
             if key == done {
                 refuse(
                     ReadyMissing::SelectKeyReserved,
@@ -1487,7 +1499,12 @@ pub(crate) fn survey(recording: &LabRecording, settings: &StopSettings) -> LabRe
     unrefined_choices(&steps, &mut lacks);
     // #463 R1: the rules a select step keeps from its marking on, checked again where the package
     // is generated.
-    select_rules(&steps, &recording.task_id, &mut lacks);
+    select_rules(
+        &steps,
+        &recording.task_id,
+        looped.map(|places| places.first),
+        &mut lacks,
+    );
     // #463 S2-8': a press step whose swipes are folded into it and which declares no scrolling
     // select generates no package.
     unselected_scans(&steps, &mut lacks);
@@ -2176,11 +2193,12 @@ fn step_provenance(plan: &Plan, step: &PlanStep) -> LabResult<Value> {
         );
     }
     // #463 R1: only a select step records its select: the declaration, the name its demonstration
-    // pressed, its `on_empty` key (#463 S2-9b: `null` for a select that declares none) and the
-    // decisions of its mark-time self-test. #463 PRIV-SCAN fix round 1
-    // (`contracts/lab-recording.md`, "What a public recording records of a select"): a public
-    // recording records the self-test of named members only, each decision by its kind without the
-    // row it chose ([`public_self_test`]); a local one as before.
+    // pressed, its `on_empty` key (#463 S2-9b: `null` for a select that declares none, #482 L1: the
+    // one that opens each round of the loop among them) and the decisions of its mark-time
+    // self-test. #463 PRIV-SCAN fix round 1 (`contracts/lab-recording.md`, "What a public
+    // recording records of a select"): a public recording records the self-test of named members
+    // only, each decision by its kind without the row it chose ([`public_self_test`]); a local one
+    // as before.
     if let Some(select) = &step.step.select {
         let self_test = if plan.destination == RecordDestination::Public {
             public_self_test(&select.self_test)
@@ -2192,7 +2210,11 @@ fn step_provenance(plan: &Plan, step: &PlanStep) -> LabResult<Value> {
             json!({
                 "declaration": select.declaration,
                 "pressed": select.declaration.pressed_name(),
-                "on_empty_key": empty_end_key(&plan.task_id, &select.declaration),
+                "on_empty_key": empty_end_key(
+                    &plan.task_id,
+                    &select.declaration,
+                    plan.opens_loop(step)
+                ),
                 "marked_at_unix_ms": select.marked_at_unix_ms,
                 "self_test": self_test
             }),
@@ -2984,7 +3006,9 @@ fn package_policy_document(plan: &Plan, step: &PlanStep, select: &SelectSpec) ->
 
 /// #463 R1: the `select` of a select step's operation: its layout, its policy document, its
 /// `on_empty` key (#463 S2-9b: none for a scrolling select straight to the wanted item without an
-/// end mark, beside whose scan the kernel refuses it) and, when declared, its confirmation.
+/// end mark, beside whose scan the kernel refuses it; #482 L1: none for the select that opens each
+/// round of the loop, whose empty decision is the loop's exit, the kernel's `loop_select_on_empty`)
+/// and, when declared, its confirmation.
 fn select_json(plan: &Plan, step: &PlanStep, select: &SelectSpec) -> Value {
     let mut declaration = Map::new();
     declaration.insert("layout_id".into(), json!(plan.select_layout_id(step)));
@@ -2992,7 +3016,7 @@ fn select_json(plan: &Plan, step: &PlanStep, select: &SelectSpec) -> Value {
         "policy".into(),
         json!({"path": plan.select_policy_path(step)}),
     );
-    if let Some(key) = empty_end_key(&plan.task_id, select) {
+    if let Some(key) = empty_end_key(&plan.task_id, select, plan.opens_loop(step)) {
         declaration.insert("on_empty".into(), json!({"outcome_key": key}));
     }
     if let Some(confirm) = select.confirm {
@@ -3737,7 +3761,8 @@ pub(crate) fn render(
     // #463 R1: after the usual ending, one mapping per select step: its `on_empty` key on its
     // page, where an empty decision ends the run. #463 S2-9b: none for a select that declares no
     // `on_empty`: no run ends normally there, and its page mapped beside no `on_empty` would be a
-    // terminal page on the path, which the kernel's admission refuses.
+    // terminal page on the path, which the kernel's admission refuses. #482 L1: so for the select
+    // that opens each round of the loop, whose empty decision ends the loop, not the run.
     let mut mappings = vec![json!({
         "outcome_key": done_key(&plan.task_id),
         "effect": "no_designated_effect",
@@ -3746,7 +3771,8 @@ pub(crate) fn render(
     let mut layouts = Vec::new();
     let mut policies = Vec::new();
     for (step, select) in plan.select_steps() {
-        if let Some(key) = empty_end_key(&plan.task_id, &select.declaration) {
+        if let Some(key) = empty_end_key(&plan.task_id, &select.declaration, plan.opens_loop(step))
+        {
             mappings.push(json!({
                 "outcome_key": key,
                 "effect": "no_designated_effect",

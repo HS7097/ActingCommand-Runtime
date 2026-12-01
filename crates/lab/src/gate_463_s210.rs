@@ -23,9 +23,10 @@
 // - `s210_a_scene_holds_no_pixel_of_the_frame_outside_the_regions_the_targets_read` (3): every pixel
 //   no target reads is painted a marker colour; no scene holds it, every pixel outside the
 //   rectangles is the canvas colour, and the runner's scene rule warns nothing.
-// - `s210_a_page_told_apart_by_another_pages_forbidden_target_passes` (4): step 2's page also passes
-//   on step 1's screen but forbids step 3's blue mark, which only steps 1 and 3 show; step 1's case
-//   holds that mark's region and passes.
+// - `crop_a_page_told_apart_only_by_another_pages_forbidden_target_is_ambiguous` (4, as #482 CROP
+//   makes it): step 2's page also passes on step 1's screen but forbids step 3's blue mark, which
+//   only steps 1 and 3 show; step 1's case holds only its own page's regions, so step 2's page
+//   passes there too: written without `observe`, `record_case_page_ambiguous`.
 // - `s210_the_dry_run_writes_nothing_and_lists_five_and_a_regeneration_replaces_the_cases` (5; fix
 //   round 3: `would_write` names the cases' directory and each of the five cases).
 // - `s210_cases_whose_page_is_not_recognised_are_listed_and_refuse_record_stop` (6, adjusted to the
@@ -42,9 +43,10 @@
 //   `record stop` and `record ready` name it with the other page.
 // - `s210_an_expected_page_not_recognised_refuses_record_stop` (11): one such miss, its checks.
 // Fix round 3 (register §1.441, "Fix round 3"; the independent review of #1797):
-// - `s210_a_target_that_reads_the_whole_frame_makes_each_scene_the_whole_frame_and_names_it` (12):
-//   the final step's colour mark reads the whole frame: every scene is its whole frame, and each case
-//   is named `record_case_whole_frame` with that target.
+// - `crop_a_target_that_reads_the_whole_frame_makes_only_its_pages_scene_the_whole_frame` (12, as
+//   #482 CROP makes it): the final step's colour mark reads the whole frame: the final case's scene
+//   is its whole frame, named `record_case_whole_frame` with that target; the others hold their
+//   squares alone.
 // - `s210_an_ambiguous_case_pins_the_targets_its_page_forbids_failing` (13): step 1's page forbids
 //   step 3's mark; its case, written without `observe`, expects that mark not to pass.
 // - `s210_a_press_frame_no_longer_live_gives_the_case_of_the_steps_primary_frame` (14): step 2's
@@ -55,6 +57,16 @@
 // - `s210_an_ambiguous_case_that_fails_its_run_again_refuses_record_stop` (16): a scripted OCR model
 //   reads a case's scene only once; step 1's case, ambiguous on its first run, fails its run again
 //   without the page judgement: `record_case_failed` with that run's one failed check.
+// #482 CROP (contracts/lab-recording.md, "Regression cases written with the package"; the
+// coordinator's ruling: a case's scene holds only the regions its own page reads): tests 4 and 12
+// above as it makes them; tests 10, 13 and 16 give step 1's page a mark of its own where step 2's
+// mark reads, so that the ambiguity they are about stays on step 1's scene; test 1's rectangle names
+// its own page's target alone.
+// - `crop_a_cases_scene_holds_no_region_another_page_reads` (17): every screen shows every page's
+//   square; each case, the ending's among them, holds its own page's square alone.
+// - `crop_the_same_recording_generated_twice_gives_the_same_cases` (18): two recordings made alike
+//   give the same cases byte for byte; generated again after an ending is taken, each earlier case
+//   is written again byte for byte.
 
 use crate::recording::cases::CaseSet;
 use crate::recording::container::{container_kind, encode};
@@ -142,6 +154,11 @@ const UNREAD: RecordRect = rect(100, 40, 16, 16);
 const WHOLE: RecordRect = rect(0, 0, 160, 90);
 /// The OCR marks' region (tests 6, 7 and 11).
 const TEXT_AREA: RecordRect = rect(40, 40, 32, 16);
+/// #482 CROP (tests 17 and 18): a square for each page of the recording and for its ending, in
+/// that order, each read by its own page alone.
+const FOURTH: RecordRect = rect(96, 0, 16, 16);
+const FIFTH: RecordRect = rect(128, 0, 16, 16);
+const OWN: [RecordRect; 5] = [SQUARE, SECOND, THIRD, FOURTH, FIFTH];
 /// The point each tap presses, on no square.
 const POINT: RecordPoint = RecordPoint { x: 130, y: 70 };
 
@@ -792,12 +809,11 @@ fn s210_three_steps_and_an_ending_write_five_cases_that_pass_read_from_disk() {
             "{case}"
         );
         assert_eq!(rects_of(&case), [SQUARE], "{case}");
+        // #482 CROP: the rectangle names the target of the case's own page that reads it, not
+        // the other pages' targets that read the same square.
         assert_eq!(
             content_of(&case, 0),
-            ["square_1", "square_2", "square_3", "square_4", ALPHA_MARK]
-                .map(str::to_owned)
-                .into_iter()
-                .collect(),
+            BTreeSet::from([target.to_owned()]),
             "{case}"
         );
         let verdict = run_regression_case(&package, case_json, scene, &bench.ocr);
@@ -959,13 +975,16 @@ fn s210_a_scene_holds_no_pixel_of_the_frame_outside_the_regions_the_targets_read
     }
 }
 
-// The work order's test 4: step 2's page requires the red square, which step 1's screen shows too,
-// and forbids `blue_3`, step 3's blue mark, which step 1's screen shows and step 2's does not. Step
-// 1's page is told apart from step 2's on step 1's screen only by that forbidden target of another
-// page: its case's scene holds `blue_3`'s region (the whole package's regions, not only its own
-// page's), so step 2's page does not pass there and the case passes.
+// The work order's test 4, as #482 CROP makes it (the coordinator's ruling: another page that passes
+// on the narrowed scene takes the ambiguity rule, no new word): step 2's page requires the red
+// square, which step 1's screen shows too, and forbids `blue_3`, step 3's blue mark, which step 1's
+// screen shows and step 2's does not. Step 1's page reads its red square and its cyan one, not the
+// blue one: its case's scene holds no region of `blue_3`, so step 2's page passes there beside step
+// 1's. The case is written without `observe`, step 1's two targets expected to pass, and named
+// `record_case_page_ambiguous` with step 2's page, the answer's only warning; it passes read from
+// disk. Step 2's case holds `blue_3`'s region, which its page forbids, and keeps its `observe`.
 #[test]
-fn s210_a_page_told_apart_by_another_pages_forbidden_target_passes() {
+fn crop_a_page_told_apart_only_by_another_pages_forbidden_target_is_ambiguous() {
     let bench = Bench::recorded(&[
         screen(&[(SQUARE, RED), (SECOND, BLUE), (THIRD, CYAN)]),
         screen(&[(SQUARE, RED)]),
@@ -978,26 +997,43 @@ fn s210_a_page_told_apart_by_another_pages_forbidden_target_passes() {
     bench.marked(json!({"step": 4, "add": [color("square_4", SQUARE)]}));
     let lab = bench.stopped(false);
     assert_eq!(lab["lab_status"], "generated", "{lab}");
+    assert_eq!(
+        without_message(&lab["cases"]["warnings"]),
+        [json!({
+            "code": LabCode::RecordCasePageAmbiguous.as_str(),
+            "case": "step_01",
+            "page": "neutral/step_01",
+            "other_pages": ["neutral/step_02"],
+            "written": true
+        })],
+        "{lab}"
+    );
     let package = bench.package(&lab);
     let cases = written_cases(&cases_dir(&lab));
     let (case_json, scene) = &cases["step_01"];
     let case = case_of(case_json);
-    let rects = rects_of(&case);
-    let second = rects
-        .iter()
-        .position(|area| *area == SECOND)
-        .unwrap_or_else(|| panic!("the scene holds no region of blue_3: {case}"));
+    assert_eq!(rects_of(&case), [SQUARE, THIRD], "{case}");
     assert_eq!(
-        content_of(&case, second),
-        BTreeSet::from(["blue_3".to_owned()]),
-        "{case}"
-    );
-    assert_eq!(
-        case["expect"]["observe"]["page"], "neutral/step_01",
+        case["expect"],
+        json!({"recognize": [
+            {"target": "square_1", "passed": true},
+            {"target": "cyan_1", "passed": true}
+        ]}),
         "{case}"
     );
     let verdict = run_regression_case(&package, case_json, scene, &bench.ocr);
     assert_eq!(verdict.verdict, RegressionVerdict::Passed, "{verdict:?}");
+    let second = case_of(&cases["step_02"].0);
+    assert_eq!(rects_of(&second), [SQUARE, SECOND], "{second}");
+    assert_eq!(
+        content_of(&second, 1),
+        BTreeSet::from(["blue_3".to_owned()]),
+        "{second}"
+    );
+    assert_eq!(
+        second["expect"]["observe"]["page"], "neutral/step_02",
+        "{second}"
+    );
 }
 
 // The work order's test 5: after the stop wrote four cases and the ending was taken, the dry run
@@ -1334,9 +1370,11 @@ fn ambiguity_of(warnings: &Value) -> Vec<Value> {
 // The coordinator's ruling after the first round (R2's ruling 4 as precedent): step 2's page, a
 // green square beside step 1's red one, also passes on step 1's screen (today's cross-check warns
 // `arrival_unconfirmed` for it and refuses nothing). Step 1's case is no miss: it is written without
-// `expect.observe`, with step 1's page's target alone, passes when read from disk, and `record
+// `expect.observe`, with step 1's page's targets alone, passes when read from disk, and `record
 // stop` and `record ready` name it with `record_case_page_ambiguous`, the other page beside it.
-// Step 2's case, on whose screen step 1's page does not pass, keeps its `observe`.
+// Step 2's case, on whose screen step 1's page does not pass, keeps its `observe`. #482 CROP: a
+// case's scene holds only its own page's regions, so step 1's page marks the green square too
+// (`green_1`), where step 2's mark reads, to have it on step 1's scene.
 #[test]
 fn s210_a_later_page_matching_an_earlier_screen_writes_the_case_without_observe() {
     let bench = Bench::recorded(&[
@@ -1345,7 +1383,7 @@ fn s210_a_later_page_matching_an_earlier_screen_writes_the_case_without_observe(
         screen(&[(SQUARE, GREEN)]),
         screen(&[(SQUARE, YELLOW)]),
     ]);
-    bench.marked(json!({"step": 1, "add": [color("square_1", SQUARE)]}));
+    bench.marked(json!({"step": 1, "add": [color("square_1", SQUARE), color("green_1", SECOND)]}));
     bench.marked(json!({"step": 2, "add": [color("green_2", SECOND)]}));
     bench.marked(json!({"step": 3, "add": [color("square_3", SQUARE)]}));
     bench.marked(json!({"step": 4, "add": [color("square_4", SQUARE)]}));
@@ -1394,7 +1432,10 @@ fn s210_a_later_page_matching_an_earlier_screen_writes_the_case_without_observe(
     let case = case_of(case_json);
     assert_eq!(
         case["expect"],
-        json!({"recognize": [{"target": "square_1", "passed": true}]}),
+        json!({"recognize": [
+            {"target": "square_1", "passed": true},
+            {"target": "green_1", "passed": true}
+        ]}),
         "{case}"
     );
     let verdict = run_regression_case(&package, case_json, scene, &bench.ocr);
@@ -1449,14 +1490,15 @@ fn s210_an_expected_page_not_recognised_refuses_record_stop() {
     assert_eq!(recording["status"], "active", "{recording}");
 }
 
-// Fix round 3, the review's first point: step 4's colour mark reads the whole frame (a cyan screen
-// with a yellow square), so every case's scene is its whole frame: each holds every pixel of its
-// screen (no recorded screen shows the canvas colour), its rectangles are the squares' region and the
-// whole frame, and the runner passes it with no warning of its scene rule. The answer names each case
-// with `record_case_whole_frame` and the target that reads the whole frame, its only warnings, and
-// nothing is refused.
+// Fix round 3, the review's first point, as #482 CROP makes it: step 4's colour mark reads the whole
+// frame (a cyan screen with a yellow square). Only the final case, whose page reads it, has its
+// whole frame as its scene: its one rectangle is the whole frame and it holds every pixel of its
+// screen (no recorded screen shows the canvas colour); the answer names it alone with
+// `record_case_whole_frame` and the target that reads the whole frame, its only warning. Steps 1 to
+// 3, whose pages read their squares alone, hold their squares and the canvas colour everywhere
+// else. The runner passes each case with no warning of its scene rule, and nothing is refused.
 #[test]
-fn s210_a_target_that_reads_the_whole_frame_makes_each_scene_the_whole_frame_and_names_it() {
+fn crop_a_target_that_reads_the_whole_frame_makes_only_its_pages_scene_the_whole_frame() {
     let bench = Bench::recorded(&[
         screen(&[(SQUARE, RED)]),
         screen(&[(SQUARE, GREEN)]),
@@ -1470,36 +1512,43 @@ fn s210_a_target_that_reads_the_whole_frame_makes_each_scene_the_whole_frame_and
     let answer = &lab["cases"];
     let ids = ["step_01", "step_02", "step_03", "final"];
     assert_eq!(answer["ids"], json!(ids), "{answer}");
-    let named = ids
-        .into_iter()
-        .zip(1_u32..)
-        .map(|(case, step)| {
-            json!({
-                "code": LabCode::RecordCaseWholeFrame.as_str(),
-                "case": case,
-                "page": format!("neutral/step_{step:02}"),
-                "targets": ["whole_4"]
-            })
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(without_message(&answer["warnings"]), named, "{answer}");
+    assert_eq!(
+        without_message(&answer["warnings"]),
+        [json!({
+            "code": LabCode::RecordCaseWholeFrame.as_str(),
+            "case": "final",
+            "page": "neutral/step_04",
+            "targets": ["whole_4"]
+        })],
+        "{answer}"
+    );
     let package = bench.package(&lab);
     let cases = written_cases(&cases_dir(&lab));
     for id in ids {
         let (case_json, scene_png) = &cases[id];
         let case = case_of(case_json);
-        assert_eq!(rects_of(&case), [SQUARE, WHOLE], "{id}: {case}");
-        assert_eq!(
-            content_of(&case, 1),
-            BTreeSet::from(["whole_4".to_owned()]),
-            "{id}: {case}"
-        );
         let scene = Scene::from_png(scene_png).expect("the scene");
         let (pixels, _) = scene.rgb8_pixels().as_chunks::<3>();
-        assert!(
-            pixels.iter().all(|pixel| *pixel != BLACK),
-            "{id}: the scene is not its whole frame"
-        );
+        if id == "final" {
+            assert_eq!(rects_of(&case), [WHOLE], "{id}: {case}");
+            assert_eq!(
+                content_of(&case, 0),
+                BTreeSet::from(["whole_4".to_owned()]),
+                "{id}: {case}"
+            );
+            assert!(
+                pixels.iter().all(|pixel| *pixel != BLACK),
+                "{id}: the scene is not its whole frame"
+            );
+        } else {
+            assert_eq!(rects_of(&case), [SQUARE], "{id}: {case}");
+            for (index, pixel) in (0_u32..).zip(pixels) {
+                let (x, y) = (index % WIDTH, index / WIDTH);
+                if !covers(SQUARE, x, y) {
+                    assert_eq!(*pixel, BLACK, "{id}: ({x}, {y}) is not the canvas colour");
+                }
+            }
+        }
         let verdict = run_regression_case(&package, case_json, scene_png, &bench.ocr);
         assert_eq!(
             verdict.verdict,
@@ -1512,9 +1561,10 @@ fn s210_a_target_that_reads_the_whole_frame_makes_each_scene_the_whole_frame_and
 
 // Fix round 3, the review's (b), its first weak point (the coordinator's ruling): step 1's page
 // forbids step 3's square (green, which step 1's red square is not), and step 2's green mark holds on
-// step 1's screen too. Step 1's case, written without `observe`, expects its own square to pass and
+// step 1's screen too. Step 1's case, written without `observe`, expects its own squares to pass and
 // the forbidden square not to: it states that step 1's page holds on its screen, and passes when read
-// from disk; `record_case_page_ambiguous` names it, the answer's only warning.
+// from disk; `record_case_page_ambiguous` names it, the answer's only warning. #482 CROP: step 1's
+// page marks the green square too (`green_1`), where step 2's mark reads, to have it on its scene.
 #[test]
 fn s210_an_ambiguous_case_pins_the_targets_its_page_forbids_failing() {
     let bench = Bench::recorded(&[
@@ -1524,7 +1574,11 @@ fn s210_an_ambiguous_case_pins_the_targets_its_page_forbids_failing() {
         screen(&[(SQUARE, YELLOW)]),
     ]);
     bench.marked(json!({"step": 3, "add": [color("square_3", SQUARE)]}));
-    bench.marked(json!({"step": 1, "add": [color("square_1", SQUARE)], "forbid": ["square_3"]}));
+    bench.marked(json!({
+        "step": 1,
+        "add": [color("square_1", SQUARE), color("green_1", SECOND)],
+        "forbid": ["square_3"]
+    }));
     bench.marked(json!({"step": 2, "add": [color("green_2", SECOND)]}));
     bench.marked(json!({"step": 4, "add": [color("square_4", SQUARE)]}));
     let lab = bench.stopped(false);
@@ -1549,6 +1603,7 @@ fn s210_an_ambiguous_case_pins_the_targets_its_page_forbids_failing() {
         case["expect"],
         json!({"recognize": [
             {"target": "square_1", "passed": true},
+            {"target": "green_1", "passed": true},
             {"target": "square_3", "passed": false}
         ]}),
         "{case}"
@@ -1662,7 +1717,8 @@ fn s210_an_ambiguous_page_with_no_target_to_pin_is_not_written_with_its_own_word
 // miss); made again without `observe`, the case reads it again and finds nothing: `record stop`
 // refuses `record_case_failed` with that run's one failed check, the text target at
 // `/expect/recognize/1` (no page check: it is the run without the page judgement), and writes no
-// case.
+// case. #482 CROP: as in test 10, step 1's page marks the green square too (`green_1`, after the
+// text mark), where step 2's mark reads, to have it on step 1's scene.
 #[test]
 fn s210_an_ambiguous_case_that_fails_its_run_again_refuses_record_stop() {
     let bench = Bench::with_ocr(Some(LabOcr::with_provider(Arc::new(OnceOcr::default()))))
@@ -1674,7 +1730,11 @@ fn s210_an_ambiguous_case_that_fails_its_run_again_refuses_record_stop() {
         ]);
     bench.marked(json!({
         "step": 1,
-        "add": [color("square_1", SQUARE), ocr("text_1", TEXT_AREA)]
+        "add": [
+            color("square_1", SQUARE),
+            ocr("text_1", TEXT_AREA),
+            color("green_1", SECOND)
+        ]
     }));
     bench.marked(json!({"step": 2, "add": [color("green_2", SECOND)]}));
     bench.marked(json!({"step": 3, "add": [color("square_3", SQUARE)]}));
@@ -1707,5 +1767,151 @@ fn s210_an_ambiguous_case_that_fails_its_run_again_refuses_record_stop() {
     assert!(
         !bench.out().join(format!("{PACKAGE_ID}.cases")).exists(),
         "a case was written"
+    );
+}
+
+// #482 CROP, tests 17 and 18: the screen of the page whose square is `own`, in `paint`; every other
+// square of `OWN` is cyan, what another page reads, which no case of this page may carry.
+fn crop_screen(own: RecordRect, paint: [u8; 3]) -> Vec<u8> {
+    let squares = OWN
+        .iter()
+        .map(|area| (*area, if *area == own { paint } else { CYAN }))
+        .collect::<Vec<_>>();
+    screen(&squares)
+}
+
+// #482 CROP, tests 17 and 18: three taps over four such screens, red, green, blue and yellow on the
+// first four squares, each step marking its own square alone (`own_<step>`).
+fn crop_recording() -> Bench {
+    let screens = OWN
+        .iter()
+        .zip([RED, GREEN, BLUE, YELLOW])
+        .map(|(area, paint)| crop_screen(*area, paint))
+        .collect::<Vec<_>>();
+    let bench = Bench::recorded(&screens);
+    for (step, area) in (1_u32..).zip(OWN.iter().take(4)) {
+        bench.marked(json!({"step": step, "add": [color(&format!("own_{step}"), *area)]}));
+    }
+    bench
+}
+
+// #482 CROP, tests 17 and 18: the ending `ALPHA_KEY` taken after the stop from such a screen whose
+// fifth square is magenta, marked on that square alone, the session stopped first as the command
+// leaves it.
+fn take_crop_ending(bench: &Bench) {
+    bench.header("stopped");
+    let frame = bench.temp.path().join("alpha.png");
+    fs::write(&frame, crop_screen(FIFTH, MAGENTA)).expect("the ending's frame");
+    bench.marked(json!({"ending": {
+        "frame": frame.display().to_string(),
+        "outcome_key": ALPHA_KEY,
+        "add": [color(ALPHA_MARK, FIFTH)]
+    }}));
+}
+
+// #482 CROP (the coordinator's ruling: a case's scene holds the regions its own page reads and
+// nothing another page reads), the work order's test of it: every screen shows every page's square
+// (its own in its colour, the others cyan) and each page reads its own square alone. After the
+// stop, and after the ending is taken and the package generated again, each of the five cases (the
+// ending's among them) has one rectangle, its own page's square, named by that page's target alone;
+// no pixel of its scene is cyan, and every pixel outside its square is the canvas colour; it
+// expects its page, passes read from disk with no warning of the runner's scene rule, and the
+// answer warns of nothing.
+#[test]
+fn crop_a_cases_scene_holds_no_region_another_page_reads() {
+    let bench = crop_recording();
+    let generated = bench.stopped(false);
+    assert_eq!(generated["lab_status"], "generated", "{generated}");
+    assert_eq!(generated["cases"]["warnings"], json!([]), "{generated}");
+    take_crop_ending(&bench);
+    let lab = bench.stopped(false);
+    assert_eq!(lab["lab_status"], "regenerated", "{lab}");
+    assert_eq!(lab["cases"]["ids"], json!(FIVE), "{lab}");
+    assert_eq!(lab["cases"]["warnings"], json!([]), "{lab}");
+    let package = bench.package(&lab);
+    let cases = written_cases(&cases_dir(&lab));
+    let pages = [
+        "neutral/step_01",
+        "neutral/step_02",
+        "neutral/step_03",
+        "neutral/step_04",
+        "neutral/ending_01",
+    ];
+    let targets = ["own_1", "own_2", "own_3", "own_4", ALPHA_MARK];
+    for (((id, page), target), area) in FIVE.into_iter().zip(pages).zip(targets).zip(OWN) {
+        let (case_json, scene_png) = &cases[id];
+        let case = case_of(case_json);
+        assert_eq!(rects_of(&case), [area], "{id}: {case}");
+        assert_eq!(
+            content_of(&case, 0),
+            BTreeSet::from([target.to_owned()]),
+            "{id}: {case}"
+        );
+        assert_eq!(case["expect"]["observe"]["page"], page, "{id}: {case}");
+        let scene = Scene::from_png(scene_png).expect("the scene");
+        let (pixels, _) = scene.rgb8_pixels().as_chunks::<3>();
+        for (index, pixel) in (0_u32..).zip(pixels) {
+            let (x, y) = (index % WIDTH, index / WIDTH);
+            assert_ne!(
+                *pixel, CYAN,
+                "{id}: the scene holds another page's square at ({x}, {y})"
+            );
+            if !covers(area, x, y) {
+                assert_eq!(*pixel, BLACK, "{id}: ({x}, {y}) is not the canvas colour");
+            }
+        }
+        let verdict = run_regression_case(&package, case_json, scene_png, &bench.ocr);
+        assert_eq!(
+            verdict.verdict,
+            RegressionVerdict::Passed,
+            "{id}: {verdict:?}"
+        );
+        assert!(verdict.warnings.is_empty(), "{id}: {verdict:?}");
+    }
+}
+
+// #482 CROP, the work order's test that the same recording generated twice gives the same cases:
+// two recordings made alike (test 17's) are stopped, and every case's `case.json` and scene of the
+// one are the other's, byte for byte. The first is then generated again once the ending is taken:
+// each case the stop wrote is written again byte for byte (a case is made of its frame and its own
+// page's targets, and the ending's page reads its own square alone), beside the ending's, and the
+// set the stop wrote is kept as it was.
+#[test]
+fn crop_the_same_recording_generated_twice_gives_the_same_cases() {
+    let one = crop_recording();
+    let other = crop_recording();
+    let first = one.stopped(false);
+    assert_eq!(first["lab_status"], "generated", "{first}");
+    let second = other.stopped(false);
+    assert_eq!(second["lab_status"], "generated", "{second}");
+    let stopped = written_cases(&cases_dir(&first));
+    assert_eq!(
+        names(&stopped),
+        BTreeSet::from(["final", "step_01", "step_02", "step_03"])
+    );
+    assert!(
+        stopped == written_cases(&cases_dir(&second)),
+        "the same recording gave other cases"
+    );
+
+    take_crop_ending(&one);
+    let regenerated = one.stopped(false);
+    assert_eq!(regenerated["lab_status"], "regenerated", "{regenerated}");
+    let written = written_cases(&cases_dir(&regenerated));
+    assert_eq!(names(&written), FIVE.into_iter().collect());
+    for (id, files) in &stopped {
+        assert!(
+            written.get(id) == Some(files),
+            "{id} was written otherwise when generated again"
+        );
+    }
+    let kept = PathBuf::from(
+        regenerated["cases"]["kept"]
+            .as_str()
+            .unwrap_or_else(|| panic!("no kept directory in {regenerated}")),
+    );
+    assert!(
+        written_cases(&kept) == stopped,
+        "the set the stop wrote is not kept as it was"
     );
 }
