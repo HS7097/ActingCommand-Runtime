@@ -3566,7 +3566,11 @@ actingcommand_contract::outcome_codes! {
         /// there is one) and, for `close_app`, `application_id`. A `device_state_observed` record
         /// under the instance and the same report line. IDLE-2: under `auto` `idle_action` is the
         /// tier taken, never `auto`; `return_home` (with `run_idle_action`) is a rest at home,
-        /// which owes no wake.
+        /// which owes no wake. #503 IDLE-AWAKE (since 0.12.113): with `operation`
+        /// `check_idle_instances` and `idle_wake_cause` `emulator_running`, an instance asleep
+        /// after `stop_emulator` was found with its emulator, known stopped in that sleep, running
+        /// again and is awake, its wake (`at_unix_ms`, when one was planned) dropped and nothing
+        /// queued.
         Taken => "instance_idle_action": info / none,
         /// Warning (Fail Loud). The instance's idle action in effect cannot work, because the
         /// instance cannot be brought back after it: `member` names what its `instances[]` entry
@@ -4032,7 +4036,9 @@ actingcommand_contract::outcome_vocabulary! {
 actingcommand_contract::outcome_vocabulary! {
     /// Why an idle instance's wake was queued (vocabulary `idle_wake_cause`, since 0.12.75): the
     /// value of `instance_idle_action` with `operation` `queue_idle_wake`, the first that holds in
-    /// this order (`idle_action::IdlePlanner`'s wake).
+    /// this order (`idle_action::IdlePlanner`'s wake). #503 IDLE-AWAKE (since 0.12.113): and why an
+    /// instance asleep after `stop_emulator` is awake with no wake (`operation`
+    /// `check_idle_instances`).
     pub enum IdleWakeCause: "idle_wake_cause" {
         /// The scheduler's latest plan shows a task of the instance due that can be dispatched now
         /// (its `task_id` beside the word).
@@ -4045,6 +4051,11 @@ actingcommand_contract::outcome_vocabulary! {
         /// The planned wake time (the next due task's time less the action's wake lead) was
         /// reached.
         PlannedTimeReached => "planned_time_reached",
+        /// #503 IDLE-AWAKE (since 0.12.113): with `operation` `check_idle_instances`, no wake: the
+        /// instance slept after `stop_emulator`, its wake not owed to the start, and its emulator,
+        /// known stopped in that sleep, runs again as the Runtime's registry shows it (on, its
+        /// endpoint bound), so the check turned it awake, queuing nothing.
+        EmulatorRunning => "emulator_running",
     }
 }
 // ---- #484 IDLE-W2: end ----
