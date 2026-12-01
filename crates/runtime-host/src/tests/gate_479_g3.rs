@@ -204,6 +204,7 @@ fn member(
         adb_path: "neutral-adb".to_owned(),
         ..AdbConfig::default()
     };
+    let launcher: Arc<Phone> = Arc::clone(phone);
     let source = AcibCaptureSource::new(
         Some(std::env::current_exe().expect("an existing file as the program")),
         AcibKeySalt::new(SALT),
@@ -212,7 +213,7 @@ fn member(
         wait: Duration::from_millis(100),
         ..AcibBounds::runtime()
     })
-    .with_launcher(Arc::clone(phone));
+    .with_launcher(launcher);
     ExecutionBackendRegistration::new(
         alias,
         instance,
