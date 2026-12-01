@@ -547,7 +547,9 @@ impl ScheduleExplanationTable {
                     .get(alias)
                     .and_then(|tasks| tasks.get(&decision.task_id))
                     .copied(),
-                gates.update_hold.holds(decision),
+                // #479 PERSON fix round 1: a decision the person's wait held is left out as one
+                // position 4a holds: no wake runs a startup package for it.
+                gates.update_hold.holds(decision) || crate::person_required::holds(decision),
                 sleepers
                     .instances
                     .contains(alias)

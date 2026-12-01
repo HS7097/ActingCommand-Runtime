@@ -570,15 +570,22 @@ impl HostShared {
                     *pause_mode,
                 )
             }
-            RuntimeOperation::ResumeScheduling { scope, expected } => {
+            RuntimeOperation::ResumeScheduling {
+                scope,
+                expected,
+                person_dealt_with,
+            } => {
                 if let Some(instance_alias) = scope.instance_alias() {
                     self.require_physical_instance_alias(instance_alias)?;
                 }
+                // #479 PERSON fix round 1: with `person_dealt_with` the resume also ends the
+                // instance's wait for a person (`resume_scheduling`); without it no wait ends.
                 let resumed = self.resume_scheduling(
                     request,
                     validated,
                     scope,
                     expected.as_ref(),
+                    *person_dealt_with,
                     connection_id,
                 )?;
                 // Workflow #490 ENTRY-A: a pause set and lifted by a resume ends the entry block of

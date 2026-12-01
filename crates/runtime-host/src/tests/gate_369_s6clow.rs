@@ -78,6 +78,7 @@ fn resume(host: &RuntimeHost, connection: u64) -> RuntimeReceipt {
         RuntimeOperation::ResumeScheduling {
             scope: instance_scope(),
             expected: None,
+            person_dealt_with: false,
         },
         connection,
     )

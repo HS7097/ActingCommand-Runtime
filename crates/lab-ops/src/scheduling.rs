@@ -132,6 +132,18 @@ pub fn resume_expected_as(
     client.resume_scheduling_expected_as(scope, expected)
 }
 
+/// #479 PERSON fix round 1 (`runtime-client` 19; `contracts/scheduling-pause.md`, "Resume"): the
+/// Lab's `resume` row given `dealt_with`, a person's word that the page the instance waits on is
+/// dealt with: [`resume_as`], or with `expected` [`resume_expected_as`], whose request also ends the
+/// instance's wait for a person. No tool's own release of its hold sends it.
+pub fn resume_dealt_with_as(
+    client: &RuntimeClient,
+    scope: SchedulingPauseScope,
+    expected: Option<SchedulingPauseExpectation>,
+) -> Result<SchedulingResumeAnswer, RuntimeClientError> {
+    client.resume_scheduling_dealt_with_as(scope, expected)
+}
+
 /// MCP's answer of a resume: `{resumed}`.
 pub fn resumed_answer(resumed: &RuntimeResult) -> Value {
     json!({"resumed": resumed})

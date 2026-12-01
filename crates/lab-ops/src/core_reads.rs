@@ -149,7 +149,7 @@ pub static READ_HERE: [Reads; 35] = [
     reads("frames", &["instance", "count", "interval"]),
     reads("discover", &[]),
     reads("pause", &["instance", "reason", "drain"]),
-    reads("resume", &["instance", "expect"]),
+    reads("resume", &["instance", "expect", "dealt_with"]),
     reads("config", &[]),
     reads("config set", &["changes", "expected_version"]),
     reads("config clear", &["keys", "expected_version"]),

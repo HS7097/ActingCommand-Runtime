@@ -25,6 +25,11 @@ pub struct ReadonlyRecognitionInput {
     pub capture_config: Option<CaptureBackendConfig>,
     pub require_fresh: bool,
     pub fresh_delay: Duration,
+    /// #479 TPL-ALLOW: the template allowance the reading judges every template comparison
+    /// under, so that a saved frame of an instance answers what that instance's runs see
+    /// (`detect-page` and `layout probe` take it as `--template-allowance-milli`);
+    /// `TemplateAllowance::NONE` judges as before.
+    pub template_allowance: actingcommand_recognition_pack::TemplateAllowance,
 }
 
 pub struct RecognizeRequest {

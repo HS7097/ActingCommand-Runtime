@@ -828,6 +828,7 @@ fn resume(host: &RuntimeHost, alias: &str, connection: u64) -> SchedulingResumeS
                     instance_alias: alias.to_owned(),
                 },
                 expected: None,
+                person_dealt_with: false,
             },
         ),
         connection,

@@ -438,9 +438,9 @@ fn resume_asked(
         .requests
         .iter()
         .find_map(|request| match request.operation() {
-            RuntimeOperation::ResumeScheduling { scope, expected } => {
-                Some((scope.clone(), *expected))
-            }
+            RuntimeOperation::ResumeScheduling {
+                scope, expected, ..
+            } => Some((scope.clone(), *expected)),
             _ => None,
         })
         .expect("a ResumeScheduling")

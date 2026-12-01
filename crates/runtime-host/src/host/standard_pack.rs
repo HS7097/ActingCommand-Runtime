@@ -56,7 +56,7 @@
 use super::contained_task::{EntryRecoveryRuntime, PackageIdentity, RuntimeContainedTask};
 use super::navigation::{RunNavigation, run_navigation};
 use super::*;
-use crate::codes::ApplicationUpdateCode;
+use crate::codes::{ApplicationUpdateCode, PersonRequiredCode};
 use actingcommand_contract::outcome::{CauseRelation, IoOp, Outcome, StateProblem};
 use actingcommand_contract::{
     InterruptLimitCause, InterruptResult, MAX_INTERRUPT_HANDLINGS_PER_RUN, NavigationProblem,
@@ -1358,6 +1358,12 @@ impl RuntimeContainedTask<'_> {
             .host
             .package_material_deadline(self.control.deadline())
             .map_err(ContainedTaskRunError::Boundary)?;
+        // #479 TPL-ALLOW: a layer, handler or feature package judges the run's instance's frames
+        // under its template allowance, as the run's own package does.
+        let allowance = self
+            .host
+            .template_allowance(self.instance_alias)
+            .map_err(|error| ContainedTaskRunError::Boundary(RequestFailure::from(error)))?;
         let admitted = PreparedContainedTask::load_path(
             self.instance_alias,
             &pack.path,
@@ -1371,7 +1377,8 @@ impl RuntimeContainedTask<'_> {
                 NavigationProblem::AdmissionFailed,
                 Some(error.outcome()),
             )
-        })?;
+        })?
+        .with_template_allowance(allowance);
         self.bind_layer_tables(&admitted)?;
         Ok(admitted)
     }
@@ -1490,12 +1497,23 @@ impl RuntimeContainedTask<'_> {
         // starts from the dialog page itself), so a handler that fails short of fatal still ends
         // the run by that result, its failure linked. A fatal failure, and a stop of the run (a
         // cancellation, a pause, the deadline), keep their own path.
+        // #479 PERSON: so does a page only a person can deal with (`person_required`): the handler
+        // (a cancel, say) failing leaves the page to the person all the same.
         if let Err(error) = self.run_interrupt_layer(interrupts, &handler_pack.package_id) {
             if matches!(entry.then, RunThen::EndRun)
-                && entry.result == Some(InterruptResult::ApplicationUpdateRequired)
                 && let Some(handler_failure) = handler_failure_link(&error)
             {
-                return Err(self.end_by_application_update(&entry.page, Some(handler_failure)));
+                match entry.result {
+                    Some(InterruptResult::ApplicationUpdateRequired) => {
+                        return Err(
+                            self.end_by_application_update(&entry.page, Some(handler_failure))
+                        );
+                    }
+                    Some(InterruptResult::PersonRequired) => {
+                        return Err(self.end_by_person_required(&entry.page, Some(handler_failure)));
+                    }
+                    Some(InterruptResult::EnvironmentReset) | None => {}
+                }
             }
             return Err(error);
         }
@@ -1546,13 +1564,18 @@ impl RuntimeContainedTask<'_> {
     /// closed vocabulary the data carries: UPD-1 (design §2.2, §3.3) `application_update_required`
     /// ends it with its own code (warning, ladder class `planned_stop`), the instance's fact
     /// recorded first; INT-1 `environment_reset` with `contained_task_environment_reset` (error,
-    /// ladder class `budget_or_permission`, rerun only); no word with
+    /// ladder class `budget_or_permission`, rerun only); #479 PERSON `person_required` with
+    /// `contained_task_person_required` (warning, `planned_stop`), the instance's fact recorded
+    /// first ([`Self::end_by_person_required`]); no word with
     /// `contained_task_interrupt_escalated` (error, `pack_logic_mismatch`), as before. Each carries
     /// `page_id`.
     fn end_run_at(&self, entry: &RunInterrupt) -> ContainedTaskRunError<RequestFailure> {
         let code = match entry.result {
             Some(InterruptResult::ApplicationUpdateRequired) => {
                 return self.end_by_application_update(&entry.page, None);
+            }
+            Some(InterruptResult::PersonRequired) => {
+                return self.end_by_person_required(&entry.page, None);
             }
             Some(InterruptResult::EnvironmentReset) => HostCode::ContainedTaskEnvironmentReset,
             None => HostCode::ContainedTaskInterruptEscalated,
@@ -1592,6 +1615,45 @@ impl RuntimeContainedTask<'_> {
         interrupt_failure(
             RuntimeHostError::request(
                 ApplicationUpdateCode::RunEnded,
+                HostLocation::InterruptHandle,
+                RuntimeErrorCode::BackendOperationFailed,
+            )
+            .with_outcome_values(|outcome| {
+                let outcome = outcome.page_id(page);
+                match handler_failure {
+                    Some(failure) => outcome.joined(CauseRelation::Related, failure),
+                    None => outcome,
+                }
+            }),
+        )
+    }
+
+    /// #479 PERSON (beside UPD-1's [`Self::end_by_application_update`]): the failure that ends the
+    /// run a page only a person can deal with (`page`) ended, the instance's
+    /// `health.application.person_required` recorded as the page first, before the terminal:
+    /// `contained_task_person_required` with `page_id` (warning, ladder class `planned_stop`).
+    /// `handler_failure`, the page's handler's own failure short of fatal, rides along as a
+    /// `related` link. A refusal of the store fails the run with the refusal (Fail Loud); a fatal
+    /// failure poisons it.
+    fn end_by_person_required(
+        &self,
+        page: &str,
+        handler_failure: Option<Outcome>,
+    ) -> ContainedTaskRunError<RequestFailure> {
+        if let Err(error) = self.host.record_person_required(
+            self.instance_alias,
+            page,
+            super::person_required::person_required_run_snapshot(self.run_id.transport()),
+        ) {
+            return if error.is_fatal() {
+                ContainedTaskRunError::Boundary(RequestFailure::poison_without_terminal(error))
+            } else {
+                interrupt_failure(error)
+            };
+        }
+        interrupt_failure(
+            RuntimeHostError::request(
+                PersonRequiredCode::RunEnded,
                 HostLocation::InterruptHandle,
                 RuntimeErrorCode::BackendOperationFailed,
             )

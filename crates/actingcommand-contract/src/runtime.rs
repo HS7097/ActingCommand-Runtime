@@ -129,7 +129,10 @@ pub use emulator_host::*;
 // before, and `min` stays 12: declared [12, 18]. HOSTDESK-2 (the same release, before the
 // revision was first released) changes the member's shape in place: `placement` is where the
 // host program runs, each desktop's emulators, a service running twice and the Runtime's own
-// desktop, beside the setting `next_start`, `background_desktop` and `mismatch`.
+// desktop, beside the setting `next_start`, `background_desktop` and `mismatch`. Revision 19 (#479
+// PERSON fix round 1, since 0.12.116): the request member `ResumeScheduling.person_dealt_with`, a
+// person's word that ends an instance's wait for a person, which only a resume with the word
+// sends; a request without it is byte for byte that of 18, declared [12, 19].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";
@@ -4349,11 +4352,18 @@ pub enum RuntimeOperation {
     /// Lifts the matching scheduling pause; any client envelope may send it, as
     /// `PauseScheduling` (Workflow #434 LAB-6S1b deleted their origin gate). With
     /// `expected` (Workflow #338 R4) only the pause of that owner epoch and scope revision is
-    /// lifted; without it the resume is unconditional, as before.
+    /// lifted; without it the resume is unconditional, as before. #479 PERSON fix round 1
+    /// (`runtime-client` 19; `contracts/scheduling-pause.md`, "Resume"): `person_dealt_with`, a
+    /// person's word that the page the named instance waits on (`health.application.person_required`)
+    /// is dealt with: the resume also ends that wait. Absent when `false`, so a request without it
+    /// serializes, and is answered, as revision 18's; a Runtime of revision 18 or lower cannot
+    /// decode a request that carries it (the operation denies unknown members).
     ResumeScheduling {
         scope: SchedulingPauseScope,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         expected: Option<SchedulingPauseExpectation>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        person_dealt_with: bool,
     },
     /// Reconnects one physical instance and self-checks it now (Workflow #317 sc3): the
     /// host's controlled preparation phase, under a dedicated preparation lease, closes a
@@ -4917,7 +4927,9 @@ impl RuntimeOperation {
                 }
                 Ok(())
             }
-            Self::ResumeScheduling { scope, expected } => {
+            Self::ResumeScheduling {
+                scope, expected, ..
+            } => {
                 scope.validate()?;
                 if let Some(expected) = expected {
                     expected.validate()?;
@@ -7363,3 +7375,8 @@ mod gate_463_s38;
 // 17).
 #[cfg(test)]
 mod gate_482_t;
+
+// #479 PERSON fix round 1: the request member `ResumeScheduling.person_dealt_with`
+// (`runtime-client` 19).
+#[cfg(test)]
+mod gate_479_person;

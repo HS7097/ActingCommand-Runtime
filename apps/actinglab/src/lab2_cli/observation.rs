@@ -40,6 +40,8 @@ pub(super) fn detect(
             capture_config: None,
             require_fresh: false,
             fresh_delay: Duration::ZERO,
+            // #479 TPL-ALLOW: the offline observe takes no allowance.
+            template_allowance: actingcommand_recognition_pack::TemplateAllowance::NONE,
         },
     })?;
     let evaluations = response

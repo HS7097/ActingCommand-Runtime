@@ -20,8 +20,9 @@
 //!   (Workflow #455 RR1), by its presence the same way, and 32 (Workflow #455 RR4a, register
 //!   §1.546) when its document writes the member `names`, read from its bytes by the contract
 //!   crate's `goal_tables_package_revision`, as `pack-catalog.json`'s version is;
-//!   `interrupts.json`'s `limit_cause` and `result`, 6 (Workflow #411 B43, UPD-1a), and an entry
-//!   without handlers or with the `result` `environment_reset`, 19 (Workflow #463 INT-1);
+//!   `interrupts.json`'s `limit_cause` and `result`, 6 (Workflow #411 B43, UPD-1a), an entry
+//!   without handlers or with the `result` `environment_reset`, 19 (Workflow #463 INT-1), and an
+//!   entry with the `result` `person_required`, 41 (#479 PERSON);
 //!   `pack-catalog.json`, 16 (Workflow #477 PC-1 fix round 1), by its presence, and 24 when it is
 //!   of version 2 (Workflow #477 CV-1, register §1.507: the contract crate's
 //!   `catalog_package_revision`). The game root's tables need none (row 6: no member of a pack
@@ -245,6 +246,9 @@ const PASSED_OVER_END_REVISION: u64 = 39;
 /// the members it reads: a task file's `loop` with its `first`, and an operation's `id` (beside
 /// [`OPERATIONS`], [`SELECT`] and [`ON_EMPTY`]).
 const LOOP_ON_EMPTY_REVISION: u64 = 40;
+/// Revision 41: an `interrupts.json` entry whose `result` is `person_required` (#479 PERSON), a
+/// row of [`ROWS`].
+const PERSON_REQUIRED_REVISION: u64 = 41;
 const LOOP: &str = "loop";
 const LOOP_FIRST: &str = "first";
 const OPERATION_ID: &str = "id";
@@ -380,11 +384,12 @@ const fn when(
 /// (Workflow #455 TK-1) 26, (Workflow #503 LIST-A) 27, (Workflow #503 LIST-B) 29, (Workflow #503
 /// LIST-C) 30, (Workflow #503 LIST-D) 31, (Workflow #506 S1) 33, (Workflow #506 S2) 34 and
 /// (Workflow #506 S5) 35, and (Workflow #506 S4) 36, and (Workflow #500 SEEK) 37, and (Workflow
-/// #482 K1-S1) 38, and (Workflow #482 K1-L and 6b, and K1-S2) 39, and the register sections they
+/// #482 K1-S1) 38, and (Workflow #482 K1-L and 6b, and K1-S2) 39, and (#479 PERSON) 41, and the
+/// register sections they
 /// cite, and the B train's sections, put into a revision: each with its file, its place, what it
 /// holds, its condition and its revision (`contracts/resource-verify.md`, "The `package` revision",
 /// lists them with their sources).
-const ROWS: [Row; 70] = [
+const ROWS: [Row; 71] = [
     // 4, Workflow #411 B15 (register §1.110 B15-10, §1.111): a `scheduling_outcome` mapping's
     // `remedy`, `control.json`'s `provides`.
     row(TASK, "remedy", Place::Under("mappings"), 4),
@@ -809,6 +814,16 @@ const ROWS: [Row; 70] = [
         "uncertain",
         Place::Under(MAPPINGS),
         PASSED_OVER_END_REVISION,
+    ),
+    // 41, #479 PERSON (contracts/package-reference.md, "Standard package root"): the word
+    // `person_required` of an `interrupts.json` entry's `result`, which every Runtime before it
+    // refuses as `malformed`, so the whole game root is `standard_pack_root_invalid` there.
+    holding(
+        INTERRUPTS,
+        "result",
+        Place::Under("interrupts"),
+        Holds::Text("person_required"),
+        PERSON_REQUIRED_REVISION,
     ),
 ];
 

@@ -1632,6 +1632,8 @@ impl SceneEvaluation<'_> {
             })?;
         let region = target_region(&target.id, &target.region)?;
         let threshold = evaluator.pack.template_threshold(target);
+        // #479 TPL-ALLOW: every position is accepted at the bar the instance's allowance lowered.
+        let allowance = evaluator.template_allowance;
         let scene = self.scene;
         // Workflow #404 FS-1: the anchor's mask and factors, as every exact search reads them.
         let mask = crate::template_mask::scored_mask(&evaluator.pack.schema_version, target);
@@ -1643,7 +1645,7 @@ impl SceneEvaluation<'_> {
                 evaluator.default_match_metric(),
                 mask,
                 &factors,
-                threshold,
+                allowance.bar(threshold),
                 suppress_iou_milli,
                 |candidate| {
                     if !relative {
@@ -1678,6 +1680,7 @@ impl SceneEvaluation<'_> {
                         threshold,
                         scale_milli: target.scales.as_ref().map(|_| found.scale_milli),
                         luma: None,
+                        allowance: allowance.evidence(found.matched.score, threshold),
                     })
                     .collect(),
             ),
@@ -1858,7 +1861,9 @@ impl SceneEvaluation<'_> {
                     "template target '{target_id}' region evaluation returned no row"
                 ))
             })?;
-        let template_ok = row.normalized_score >= row.threshold;
+        // #479 TPL-ALLOW: the row was judged under the evaluator's allowance, and so is this.
+        let allowance = evaluator.template_allowance;
+        let template_ok = allowance.admits(row.normalized_score, row.threshold);
         let color_ok = row
             .color
             .is_none_or(|color| color.distance <= color.max_distance);
@@ -1876,6 +1881,7 @@ impl SceneEvaluation<'_> {
                 threshold: row.threshold,
                 scale_milli: None,
                 luma: None,
+                allowance: allowance.evidence(row.normalized_score, row.threshold),
             }),
             color: row.color,
             ocr: None,
@@ -2583,10 +2589,13 @@ fn pool_score(
         evaluator.target(target_id),
         Ok(RecognitionTarget::Template(template)) if template.color_check.is_some()
     );
-    let reached = evaluation
-        .template
-        .as_ref()
-        .is_some_and(|template| template.score >= template.threshold);
+    // #479 TPL-ALLOW: the colour is measured where the template reaches the bar the instance's
+    // allowance lowered, so a verdict is due there.
+    let reached = evaluation.template.as_ref().is_some_and(|template| {
+        evaluator
+            .template_allowance
+            .admits(template.score, template.threshold)
+    });
     Ok(CandidatePoolScore {
         score_milli,
         colour_held: (checked && reached).then(|| {

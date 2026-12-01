@@ -148,6 +148,7 @@ fn lab6s1b_a_lab_connections_pause_and_resume_are_taken_and_recorded_as_the_clis
                 RuntimeOperation::ResumeScheduling {
                     scope,
                     expected: None,
+                    person_dealt_with: false,
                 },
             );
             let receipt = client.send(&resume);

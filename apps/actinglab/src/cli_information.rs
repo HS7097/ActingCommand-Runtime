@@ -227,10 +227,13 @@ pub(super) fn help_data() -> Value {
     let scene = "--scene <png> (repeatable: 1 to 5 frames of one screen, oldest first, the last the current frame)";
     let package = "--package <directory | .zip | .json container> | --zip <published .zip package>";
     help["command_options"]["recognize"] = json!(["--target <id>", scene, package]);
+    // #479 TPL-ALLOW: the template allowance an offline reading judges under.
+    let allowance = "--template-allowance-milli <n> (the template allowance of the instance whose frame it is, in thousandths; default 0)";
     help["command_options"]["detect-page"] = json!([
         scene,
         package,
-        "--check-pages (checks the page set and evaluates nothing)"
+        "--check-pages (checks the page set and evaluates nothing)",
+        allowance
     ]);
     help["command_options"]["current-page"] = json!([scene, package]);
     help["command_options"]["is-visible"] = json!(["<target> | --target <id>", scene, package]);
@@ -239,7 +242,8 @@ pub(super) fn help_data() -> Value {
         "--scene <png> (one saved frame of the base's orientation, at least its height, of its ratio or wider)",
         package,
         "--page <id> (one page of the package; without it every page)",
-        "--tolerance-px <n> (how far a mark may lie from a place and still be at it; default 4)"
+        "--tolerance-px <n> (how far a mark may lie from a place and still be at it; default 4)",
+        allowance
     ]);
     help
 }

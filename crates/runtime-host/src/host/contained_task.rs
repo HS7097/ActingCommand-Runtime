@@ -7115,16 +7115,21 @@ impl ArtifactEventSink for RuntimeArtifactEventSink<'_> {
     }
 }
 
+/// #479 TPL-ALLOW: `allowance` is the template allowance of the instance `instance_alias`
+/// (`HostShared::template_allowance`), which the prepared task judges every template comparison
+/// under.
 pub(super) fn prepare_contained_task(
     instance_alias: &str,
     request: &ContainedTaskRequest,
     vision_provider: Option<Arc<dyn RecognitionVisionProvider>>,
     deadline: Instant,
+    allowance: actingcommand_recognition_pack::TemplateAllowance,
 ) -> Result<PreparedContainedTask, RequestFailure> {
     let path = contained_task_package_path(request)?;
     // Workflow #336 PKG-S1/PKG-S5 (option 丙): the path chooses the loader and admission is
     // structural only; the package is named by its path alone.
     PreparedContainedTask::load_path(instance_alias, path, vision_provider, deadline)
+        .map(|prepared| prepared.with_template_allowance(allowance))
         .map_err(contained_task_declaration_failure)
 }
 
@@ -7160,9 +7165,16 @@ pub(super) fn prepare_measured_contained_task(
     request: &ContainedTaskRequest,
     vision_provider: Option<Arc<dyn RecognitionVisionProvider>>,
     deadline: Instant,
+    allowance: actingcommand_recognition_pack::TemplateAllowance,
 ) -> Result<(PreparedContainedTask, PackageLoad), RequestFailure> {
-    prepare_measured_naming_refusal(instance_alias, request, vision_provider, deadline)
-        .map_err(|(failure, _)| failure)
+    prepare_measured_naming_refusal(
+        instance_alias,
+        request,
+        vision_provider,
+        deadline,
+        allowance,
+    )
+    .map_err(|(failure, _)| failure)
 }
 
 /// Workflow #386 SR-3: what a refused package admission names for the suspension rule: the
@@ -7186,6 +7198,7 @@ pub(super) fn prepare_measured_naming_refusal(
     request: &ContainedTaskRequest,
     vision_provider: Option<Arc<dyn RecognitionVisionProvider>>,
     deadline: Instant,
+    allowance: actingcommand_recognition_pack::TemplateAllowance,
 ) -> Result<MeasuredLoad, MeasuredRefusal> {
     let path = contained_task_package_path(request).map_err(|failure| (failure, None))?;
     // Workflow #336 PKG-S1/PKG-S5 (option 丙): the path chooses the loader and admission is
@@ -7207,7 +7220,8 @@ pub(super) fn prepare_measured_naming_refusal(
     })?;
     let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     Ok((
-        prepared,
+        // #479 TPL-ALLOW: the instance's template allowance.
+        prepared.with_template_allowance(allowance),
         PackageLoad {
             elapsed_ms,
             bytes,
@@ -8026,6 +8040,7 @@ impl HostShared {
             task_request,
             self.execution()?.vision_provider(),
             self.package_material_deadline(active_run.control.deadline())?,
+            self.template_allowance(instance_alias)?,
         )?;
         active_run.control.note_package_load(package_load);
         // Workflow #373 NAV-6: the run's shared interrupt pages, read in its preparation;
@@ -8609,6 +8624,7 @@ impl HostShared {
             task_request,
             self.execution()?.vision_provider(),
             material_deadline,
+            self.template_allowance(instance_alias)?,
         )
         .map_err(|failure| match pending.run {
             startup_package::HostPackageRun::StartupPackage => {
@@ -10652,6 +10668,8 @@ impl HostShared {
                 .vision_provider(),
             self.package_material_deadline(runtime.control.deadline())
                 .map_err(ContainedTaskRunError::Boundary)?,
+            self.template_allowance(instance_alias)
+                .map_err(|error| ContainedTaskRunError::Boundary(RequestFailure::from(error)))?,
         )
         .and_then(|recovery| {
             self.bind_run_tables(&recovery, &mut runtime.tables)?;
@@ -11045,6 +11063,7 @@ impl HostShared {
             request,
             self.execution()?.vision_provider(),
             deadline,
+            self.template_allowance(instance_alias)?,
         )
         .map(|prepared| {
             (

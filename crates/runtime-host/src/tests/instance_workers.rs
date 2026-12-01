@@ -1179,6 +1179,7 @@ fn resume_instance(host: &RuntimeHost, connection: u64) -> (RuntimeRequest, Runt
             instance_alias: STARTUP_ALIAS.to_owned(),
         },
         expected: None,
+        person_dealt_with: false,
     });
     let receipt = host
         .process_request_for_test(&request, ConnectionId::new(connection).expect("connection"))

@@ -665,6 +665,18 @@ impl EffectiveConfig {
         execution::instance_still_limit_ms(&|key: &str| self.value_or_shipped(key), instance_id)
     }
 
+    /// #479 TPL-ALLOW: the template score allowance in effect for the instance whose registry id
+    /// is `instance_id`, in thousandths: its own `instance.<instance_id>.execution.
+    /// template_allowance_milli` when the configuration carries one, otherwise 0 (none; there is
+    /// no section key and no shipped default). The host reads it when it prepares a package for
+    /// the instance.
+    pub fn template_allowance_milli(&self, instance_id: &str) -> Result<u32, ConfigFailure> {
+        execution::instance_template_allowance_milli(
+            &|key: &str| self.value(key).cloned(),
+            instance_id,
+        )
+    }
+
     /// Workflow #407 PF-1: `artifact_store.stream_admit_chunk_bytes` in effect, the bytes one
     /// capacity decision covers on a stream, which the host hands the store.
     pub fn stream_admit_chunk_bytes(&self) -> Result<u64, ConfigFailure> {

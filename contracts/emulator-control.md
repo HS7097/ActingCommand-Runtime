@@ -1073,6 +1073,31 @@ the page and the run stops on purpose), which no default trigger item names, so 
 trigger item opens a ladder for it, and a startup package that ends with it opens none either (a
 startup package never does).
 
+**A page for a person (#479 PERSON, since 0.12.116).** A rung's package run that ends with
+`contained_task_person_required` (a shared interrupt page whose entry declares `result:
+"person_required"`) stops the ladder there in the same way, by its code: the rung is recorded
+`failed` with `recovery_ladder_interrupted` caused by that code, and the ladder ends `exhausted` at
+Warning, climbing no further: no application or emulator restart runs for it, since the screen is
+the person's to deal with. The instance's `health.application.person_required` names the page,
+and the instance waits until a person's resume with the word that the page is dealt with
+(`person_dealt_with`, [scheduling-pause.md](scheduling-pause.md), "Resume") ends the wait
+([scheduling-blackout.md](scheduling-blackout.md), "Order of the deferrals"). An entry block's
+recovery that ended so is not climbed again in its stretch (`entry_recovery_end` `person_required`)
+until the person's word ends the stretch with the wait. The code's class is `planned_stop`, so no
+default trigger item opens a ladder for it. Fix round 1 (the coordinator's ruling 3): while the
+instance waits, or another member of its device does, the wait holds its ladders as a scheduling
+pause does (A6): whatever triggers one (a startup or connection preparation that failed, a
+stability burst, a direct run under `trigger`, a drill), its admission is refused
+(`recovery_ladder_suppressed` `admission_denied`), a climb under way is interrupted at its next
+holding check (`recovery_admission_denied`; a rung that took the application down hands its
+startup run off behind the routine gate, which the wait holds as well), a recovery the cool-down
+kept and one an unavailable instance's probe held are let go with their record at the lease
+sweep's tick, and an entry block's held recovery waits; so nothing restarts the application or the
+emulator of a waiting device. Its automatic emulator start is held too (`automatic_start_hold`,
+`skip_reason` `person_required`): the configured start at daemon start, the emulator watch's
+restart and recognition, and an idle wake after `stop_emulator`; relief may still stop its
+emulator ("Relief below the start gate"), which then stays stopped until the person's word.
+
 **Busy ends (#411 B37, slice A35-S1; coordinator decisions Q1 to Q3 of 2026-10-21).** A rung's
 package run that completes `success` on a `scheduling_outcome` mapping its package marks `busy`
 ([resource-declarations.md](resource-declarations.md), "Busy outcome mappings") ended on a page

@@ -164,6 +164,7 @@ pub(super) fn resume(
         RuntimeOperation::ResumeScheduling {
             scope,
             expected: None,
+            person_dealt_with: false,
         },
         connection,
     )

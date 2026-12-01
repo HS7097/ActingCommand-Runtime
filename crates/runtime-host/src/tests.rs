@@ -723,6 +723,10 @@ mod gate_store_fg2;
 // UPD-1 (0.12.30), register §1.215: `health.application.update_required`, its seed, its reserved
 // key and the scheduling gate it holds (position 4a).
 mod gate_upd1;
+// #479 PERSON (0.12.116): a shared interrupt page for a person ends its run with its own code, the
+// instance and the other members of its device wait, a restart keeps the wait, the ladder stops at
+// the page, and only a person's resume ends it.
+mod gate_479_person;
 // Workflow #403: an unconfirmed close of one instance's resources fences only that instance.
 mod gate_403;
 // #411 A38: a fence that waits for a person re-checks itself; an emulator control command that

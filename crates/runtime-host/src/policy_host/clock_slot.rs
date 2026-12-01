@@ -307,6 +307,13 @@ fn closure_gate(reason: &Outcome) -> Option<(Code, GateClass)> {
             GateClass::QueueWait,
         ));
     }
+    // #479 PERSON: so is an instance that waits for a person, with no wake of its own.
+    if reason.is(crate::codes::PersonRequiredCode::Pending) {
+        return Some((
+            crate::codes::PersonRequiredCode::Pending.code(),
+            GateClass::QueueWait,
+        ));
+    }
     let code = HostCode::ALL
         .iter()
         .copied()
