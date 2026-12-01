@@ -934,8 +934,13 @@ neither changes the phone. Both take `--bundle <id>` as `running` does, and take
     phone on 2026-12-01, before ACIB-FRONT2: with one application in front and another left in the
     background, both of the shape asked about, `front` answered `in_front` of each; the list still
     holds the process of an application the phone has suspended. Since ACIB-FRONT2 the one left
-    in the background answers `not_in_front` with `suspended` when its notification says so (not
-    yet run on a phone).
+    in the background answers `not_in_front` with `suspended` when its notification says so. Run
+    on a phone on 2026-12-01: of two applications, the one in front answered `in_front` and the
+    one behind `not_in_front` with `suspended`, each way round; one that was ended answered
+    `not_running`. **But for about a second after another application is brought forward, the
+    one just left still says `Running` and answers `in_front`**: asked at once after the switch
+    it answered `in_front`, and a second later `suspended`. So `in_front` does not rule out that
+    the application left the front within the last second.
   - `not_in_front` (status 0), with `mismatch`, the first read that disagrees: `not_installed` (the
     lookup does not hold the bundle; no tunnel is built, nothing listened to and no orientation
     read), `not_running` (the list locates processes and none of the application itself; nothing
