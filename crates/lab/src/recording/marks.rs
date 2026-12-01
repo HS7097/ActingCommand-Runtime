@@ -5,14 +5,18 @@
 
 use super::frames::{LoadedFrame, crop_png, rect_contains, rect_inside};
 use super::model::{
-    LAB_RECORDING_DEFAULT_SEARCH_MARGIN, MarkCrop, MarkFamily, MarkSpec, OcrSpec, RecordRect,
-    RecordSize, RecordedMark, RecordingDefaults, SelfTest, SelfTestMargin, SelfTestStatus,
-    ValueTestRight, ValueTestSide, ValueTestSpec, ValueTestValue, value_test_side_id,
+    LAB_RECORDING_DEFAULT_SEARCH_MARGIN, MarkCrop, MarkFamily, MarkSpec, OcrSpec, ReadingSpec,
+    RecordRect, RecordSize, RecordedMark, RecordingDefaults, SelfTest, SelfTestMargin,
+    SelfTestStatus, ValueTestRight, ValueTestSide, ValueTestSpec, ValueTestValue,
+    value_test_side_id,
 };
-use super::store::{blocked, hex_sha256, invalid};
+use super::store::{blocked, hex_sha256, invalid, with_details};
 use crate::LabOcr;
 use crate::codes::LabCode;
-use actingcommand_contract::{LabResult, OcrUnsignedIntegerFormat, ValueTestOp};
+use actingcommand_contract::{
+    LabResult, OcrFieldTrim, OcrUnsignedIntegerFormat, ResourceReadingDeclaration, ValueTestOp,
+};
+use actingcommand_execution_kernel::judge_resource_reading;
 use actingcommand_recognition::color_digest::{
     self, ColorDigest, ColorDigestGrid, ColorDigestThresholds,
 };
@@ -184,7 +188,7 @@ fn not_digest(spec: &MarkSpec) -> [(&'static str, bool); 5] {
     ]
 }
 
-fn not_ocr(spec: &MarkSpec) -> [(&'static str, bool); 9] {
+fn not_ocr(spec: &MarkSpec) -> [(&'static str, bool); 10] {
     [
         ("languages", spec.languages.is_some()),
         ("timeout_ms", spec.timeout_ms.is_some()),
@@ -196,6 +200,8 @@ fn not_ocr(spec: &MarkSpec) -> [(&'static str, bool); 9] {
         ("model_sha256", spec.model_sha256.is_some()),
         // #463 L2.
         ("locate", spec.locate.is_some()),
+        // #482 R1: only an OCR mark declares a reading.
+        ("reading", spec.reading.is_some()),
     ]
 }
 
@@ -250,6 +256,7 @@ fn empty_mark(spec: &MarkSpec, step: u32, transition_of: Option<u32>, now: u64) 
         mask: None,
         unique: None,
         value_test: None,
+        reading: None,
         self_test: SelfTest {
             status: SelfTestStatus::NotEvaluated,
             reason: None,
@@ -538,6 +545,18 @@ pub(crate) fn prepare_mark(
                 ],
             )?;
             mark.ocr = Some(ocr_spec(spec)?);
+            // #482 R1: a reading follows the contract crate's rules of one declaration; a
+            // located-text mark finds names and is no reading's target, and a page transition is
+            // only passed through.
+            if let Some(reading) = &spec.reading {
+                reading_shape(
+                    &spec.id,
+                    spec.locate.is_some(),
+                    transition_of.is_some(),
+                    reading,
+                )?;
+                mark.reading = Some(reading.clone());
+            }
             if spec.locate.is_some() {
                 mark.unique = spec.unique;
                 // #463 L2: the Runtime's declaration rules of a locate target, applied when the
@@ -586,6 +605,133 @@ pub(crate) fn declares_mark(spec: &MarkSpec, mark: &RecordedMark) -> bool {
         && mark.unique == spec.unique
         && mark.ocr == ocr_spec(spec).ok()
         && mark.value_test == value_test_spec(spec).ok()
+        && mark.reading == spec.reading
+}
+
+/// #482 R1: the reason of a mark whose reading does not read on a live frame of its step, inside
+/// `record_mark_rejected`, with the frame and the kernel's `reading_problem`.
+pub(crate) const READING_UNREAD: &str = "reading_unread";
+/// #482 R1: the reason of a mark whose reading the contract crate's rules of a task's readings
+/// refuse beside the recording's other readings (their count, a repeated id or fact key), inside
+/// `record_mark_rejected`, with that rule's code as `reading_code`.
+pub(crate) const READING_INVALID: &str = "reading_invalid";
+/// #482 R1: the reason of a reading declared on the step that takes the loop page, whose own marks
+/// are not generated, inside `record_mark_rejected`.
+pub(crate) const READING_ON_LOOP_PAGE: &str = "reading_on_loop_page";
+
+/// #482 R1: the page a reading is judged on before `record stop` numbers the pages. Every page it
+/// generates (`step_<nn>…`, `transition_<nn>`, `ending_<kk>…`) keeps the identifier rule and is
+/// never `any`, so the rules of a declaration judge a reading on this page as on its own.
+const MARK_TIME_PAGE: &str = "lab_record_page";
+
+/// #482 R1 (`contracts/resource-readings.md`, "Declaration"): the `resource_readings` entry of the
+/// reading `reading` of the OCR target `target_id` on the page `page_id`.
+pub(crate) fn reading_declaration(
+    target_id: &str,
+    page_id: &str,
+    reading: &ReadingSpec,
+) -> ResourceReadingDeclaration {
+    ResourceReadingDeclaration {
+        id: reading.id.clone(),
+        fact_key: reading.fact_key.clone(),
+        capacity_fact_key: None,
+        page_id: page_id.to_owned(),
+        target_id: target_id.to_owned(),
+        trim: OcrFieldTrim::WhitespaceV1,
+        value: reading.value.clone(),
+        minimum_confidence_milli: reading.minimum_confidence_milli,
+        valid_for_ms: reading.valid_for_ms,
+        agreement: None,
+        when_seen: None,
+    }
+}
+
+/// #482 R1: the reading of the mark `id` before `record stop` gives it its page.
+pub(crate) fn mark_time_declaration(id: &str, reading: &ReadingSpec) -> ResourceReadingDeclaration {
+    reading_declaration(id, MARK_TIME_PAGE, reading)
+}
+
+/// #482 R1: the rules of one reading, `validation_failed` (exit 2) as every rule of a mark's own
+/// declaration: on a located-text mark, whose target the kernel refuses as a reading's
+/// (`target_locates_text`); on a mark of a page transition, a page a run only passes through and
+/// reads no mark on (`on_transition`); and every rule of `ResourceReadingDeclaration::validate`,
+/// its code as `details.reading_code` (a fact key outside `resource.` and `inventory.`, an id or a
+/// target id outside the identifier rule, a range, a confidence floor or a validity out of its
+/// bounds).
+fn reading_shape(
+    id: &str,
+    locates: bool,
+    on_transition: bool,
+    reading: &ReadingSpec,
+) -> LabResult<()> {
+    if locates {
+        return Err(with_details(
+            invalid(
+                "validation_failed",
+                format!(
+                    "ocr '{id}' locates text: a located-text mark finds a name, and the kernel \
+                     refuses its target as a reading's (target_locates_text); declare the reading \
+                     on an OCR mark without locate"
+                ),
+            ),
+            json!({"mark": id, "reason": "target_locates_text"}),
+        ));
+    }
+    if on_transition {
+        return Err(with_details(
+            invalid(
+                "validation_failed",
+                format!(
+                    "ocr '{id}' is a mark of a page transition, which a run only passes through \
+                     and reads no mark on; declare the reading on a mark of a step's page"
+                ),
+            ),
+            json!({"mark": id, "reason": "on_transition"}),
+        ));
+    }
+    mark_time_declaration(id, reading)
+        .validate()
+        .map_err(|code| {
+            with_details(
+                invalid(
+                    "validation_failed",
+                    format!(
+                        "ocr '{id}' declares a reading the Runtime refuses: {}",
+                        code.as_str()
+                    ),
+                ),
+                json!({"mark": id, "reading_code": code.as_str()}),
+            )
+        })
+}
+
+/// #482 R1 (`contracts/lab-recording.md`, "Reading a number"): the reading of an OCR mark read on
+/// every frame as the kernel reads it after a run: the raw OCR observation of the mark's target
+/// (its evaluator, [`ocr_evaluator`]) judged by the kernel's `judge_resource_reading` (the contract
+/// crate's trim and parse with the declared value, then the confidence floor). The first frame on
+/// which it gives no reading is the failure, `{frame_id, reading_problem}`; neither the text nor a
+/// value is named.
+pub(crate) fn evaluate_reading(
+    mark: &RecordedMark,
+    reading: &ReadingSpec,
+    frames: &[EvalFrame<'_>],
+    provider: Arc<dyn VisionProvider>,
+) -> LabResult<Option<Value>> {
+    let Some(primary) = frames.first() else {
+        return Ok(None);
+    };
+    let evaluator = ocr_evaluator(mark, primary.frame.size(), provider)?;
+    let declaration = mark_time_declaration(&mark.id, reading);
+    for eval in frames {
+        let observed = evaluator.evaluate_ocr_observation(&eval.frame.scene, &mark.id);
+        if let Err(problem) = judge_resource_reading(&declaration, &observed) {
+            return Ok(Some(json!({
+                "frame_id": eval.id,
+                "reading_problem": problem.as_str()
+            })));
+        }
+    }
+    Ok(None)
 }
 
 /// #411 Lab B-9: the declaration rules of a value-test mark, as the Runtime's value test declares

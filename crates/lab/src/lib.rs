@@ -84,6 +84,9 @@ mod gate_482_l1;
 // #482 S1: a select's checks on each card and `--name-contains`.
 #[cfg(test)]
 mod gate_482_s1;
+// #482 R1: an OCR mark declares a reading, which `record stop` writes as `resource_readings`.
+#[cfg(test)]
+mod gate_482_r1;
 // #463 S1-1: a press is recorded by the command that makes it (`tap`, `swipe`, `long-tap
 // --record`), with the screen before it and the screen after it.
 #[cfg(test)]
