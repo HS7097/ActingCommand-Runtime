@@ -2083,9 +2083,12 @@ pub struct RuntimeControlPlaneStatus {
     agent_wake: Option<AgentWakeStatus>,
     /// Workflow #511 HOSTDESK-1 (since 0.12.114, `runtime-client` 18): where the emulator host
     /// program runs, one bounded read made for this answer; absent where the provider has no
-    /// emulator host to read and on a connection bound to `ui` (or `via` the UI).
+    /// emulator host to read and on a connection bound to `ui` (or `via` the UI). Boxed (HOSTDESK-2):
+    /// the member grew with the read's sides and the setting, and inline it would make this status,
+    /// and so the observed-state fact that carries it, far larger than that fact's other variants;
+    /// the wire is the same.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    emulator_host: Option<EmulatorHostStatus>,
+    emulator_host: Option<Box<EmulatorHostStatus>>,
     /// Workflow #429 R-7a (§2.6 O-7 2): `with_derived_control` was called, so a later change of a
     /// member derives `control` again. Not on the wire and not part of equality: a status read
     /// back equals the one written.
@@ -2151,12 +2154,12 @@ impl RuntimeControlPlaneStatus {
     /// Workflow #511 HOSTDESK-1: where the emulator host program runs, as one read found it.
     #[must_use]
     pub fn with_emulator_host(mut self, emulator_host: Option<EmulatorHostStatus>) -> Self {
-        self.emulator_host = emulator_host;
+        self.emulator_host = emulator_host.map(Box::new);
         self
     }
 
-    pub const fn emulator_host(&self) -> Option<&EmulatorHostStatus> {
-        self.emulator_host.as_ref()
+    pub fn emulator_host(&self) -> Option<&EmulatorHostStatus> {
+        self.emulator_host.as_deref()
     }
 
     /// Workflow #429 R-7a (§2.6 O-7 2): a status whose `control` was derived derives it again,
