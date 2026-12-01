@@ -43,14 +43,19 @@ pub const UNREAD_MEMBER: &str = "unresolved_readings_unread";
 pub const READ_BUDGET: Duration = Duration::from_secs(4);
 /// The largest stream read: the bound `report export` reads a stream within.
 pub const MAX_STREAM_BYTES: u64 = report::MAX_STREAM_BYTES;
-/// The warning a reading that gave no reading is written with (the execution kernel's code).
-const UNRESOLVED: &str = "contained_task_resource_reading_unresolved";
 /// The row kinds read: a step's start, and the row of an error.
 const STEP_STARTED: &str = "step_started";
 const ERROR: &str = "error";
 /// How a `step_started` row names its kind in a stream line: a line holding neither this nor
-/// [`UNRESOLVED`] is no row this reads, and is not decoded.
+/// [`unresolved_code`] is no row this reads, and is not decoded.
 const STEP_STARTED_TEXT: &str = "\"step_started\"";
+
+/// The warning a reading that gave no reading is written with: a code of the execution kernel,
+/// which this crate does not depend on, so this one function spells it (the outcome guard's
+/// standing entry of it).
+fn unresolved_code() -> &'static str {
+    "contained_task_resource_reading_unresolved"
+}
 
 /// What an ended run's stream says of its readings.
 #[derive(Debug, Clone, Default)]
@@ -173,7 +178,7 @@ pub fn from_stream(bytes: &[u8]) -> Readings {
     for line in text.lines().skip(1) {
         let trimmed = line.trim();
         let line = trimmed.strip_prefix(',').unwrap_or(trimmed);
-        if !line.contains(STEP_STARTED_TEXT) && !line.contains(UNRESOLVED) {
+        if !line.contains(STEP_STARTED_TEXT) && !line.contains(unresolved_code()) {
             continue;
         }
         let record = match serde_json::from_str::<Value>(line) {
@@ -194,7 +199,7 @@ pub fn from_stream(bytes: &[u8]) -> Readings {
             }
             Some(ERROR) => {
                 let outcome = &record["data"]["error"]["outcome"];
-                if outcome["code"].as_str() != Some(UNRESOLVED) {
+                if outcome["code"].as_str() != Some(unresolved_code()) {
                     continue;
                 }
                 let mut row = Map::new();
