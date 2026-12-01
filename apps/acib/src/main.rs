@@ -8,7 +8,8 @@
 //! `orientation`, `running`, `probe` and (ACIB-TOUCH) `hid-probe`, which only read; `launch` and
 //! `stop`, which start and end one application on the phone; (ACIB-TOUCH) `stream`, which starts
 //! and stops the screen's media stream, and `tap`, `long-tap`, `swipe` and `drag`, which touch the
-//! screen; see `args.rs` and `README.md`). Each run prints one JSON
+//! screen; (ACIB-FRONT) `release`, which lifts every contact and stops the stream, and `front` and
+//! `app-state-probe`, which only read; see `args.rs` and `README.md`). Each run prints one JSON
 //! line on standard output and ends with status 0 when the command was answered, 1 when it was
 //! refused or failed, the line then naming this program's `problem` word and, where the library
 //! gave one, its error text (of `probe`'s ways and, from the installation proxy's lookup on, of
@@ -25,10 +26,12 @@ mod answer;
 mod args;
 mod bridge;
 mod framing;
+mod front;
 mod gesture;
 mod hid;
 mod key;
 mod matching;
+mod notices;
 mod out_file;
 mod picture;
 mod redact;
@@ -209,16 +212,18 @@ mod tests {
     /// (ACIB-3d, fix round 2) Every source file of `acib`, by its path under `src/`, with its text.
     /// A file added under `src/` is added here (its path and `include_str!` of it), or
     /// [`the_source_names_none_of_the_calls_this_program_never_makes`] fails, naming it.
-    const SOURCES: [(&str, &str); 15] = [
+    const SOURCES: [(&str, &str); 17] = [
         ("answer.rs", include_str!("answer.rs")),
         ("args.rs", include_str!("args.rs")),
         ("bridge.rs", include_str!("bridge.rs")),
         ("framing.rs", include_str!("framing.rs")),
+        ("front.rs", include_str!("front.rs")),
         ("gesture.rs", include_str!("gesture.rs")),
         ("hid.rs", include_str!("hid.rs")),
         ("key.rs", include_str!("key.rs")),
         ("main.rs", include_str!("main.rs")),
         ("matching.rs", include_str!("matching.rs")),
+        ("notices.rs", include_str!("notices.rs")),
         ("out_file.rs", include_str!("out_file.rs")),
         ("picture.rs", include_str!("picture.rs")),
         ("redact.rs", include_str!("redact.rs")),

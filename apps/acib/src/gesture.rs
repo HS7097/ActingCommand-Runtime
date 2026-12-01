@@ -4,9 +4,9 @@
 //! pixel of a frame lands in the touchscreen's normalized space ([`normalize`]), what a command
 //! line of `tap`, `long-tap`, `swipe` and `drag` asks ([`touch_request`]), the schedule of a
 //! gesture's reports ([`Gesture::plan`]), and the runner that sends them through a [`Pad`]
-//! ([`perform`]), which lifts the contact however the gesture ends. Nothing here reaches the
-//! phone: `hid.rs` gives the runner the phone's HID service as its pad, the tests a pad of their
-//! own with a clock of their own.
+//! ([`perform`]), which lifts the contact however the gesture ends; (ACIB-FRONT) and `release`'s
+//! clearing alone ([`release_all`]). Nothing here reaches the phone: `hid.rs` gives the runner the
+//! phone's HID service as its pad, the tests a pad of their own with a clock of their own.
 
 use crate::answer::{CommandName, ErrorKind, Problem};
 use crate::args::number;
@@ -741,6 +741,43 @@ pub(crate) async fn perform<P: Pad>(
     performed
 }
 
+/// (ACIB-FRONT) What the clearing of `release` did: whether it was sent, and the kind of its error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Cleared {
+    pub cleared: bool,
+    pub error_kind: Option<ErrorKind>,
+}
+
+impl Cleared {
+    /// The problem it answers, with its error's kind: none when it was sent; `release_all_failed`
+    /// when the library failed it; `no_time_left` when its deadline came first.
+    pub fn problem(self) -> Option<(Problem, Option<ErrorKind>)> {
+        match (self.cleared, self.error_kind) {
+            (true, _) => None,
+            (false, Some(kind)) => Some((Problem::ReleaseAllFailed, Some(kind))),
+            (false, None) => Some((Problem::NoTimeLeft, None)),
+        }
+    }
+}
+
+/// (ACIB-FRONT) `release`'s one report through `pad`: the clearing ([`Report::LiftAll`], every
+/// identity of [`IDENTITIES`] lifted), by `by`, and nothing else: no press, no touch, no lift of a
+/// contact of its own. With nothing held on the phone it lifts nothing, as the clearing at the
+/// start of every gesture does.
+pub(crate) async fn release_all<P: Pad>(pad: &mut P, by: Duration) -> Cleared {
+    pad.enter(Phase::Clearing);
+    match pad.send(Report::LiftAll, by).await {
+        Ok(()) => Cleared {
+            cleared: true,
+            error_kind: None,
+        },
+        Err(unsent) => Cleared {
+            cleared: false,
+            error_kind: unsent.kind(),
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1106,5 +1143,104 @@ mod tests {
             Report::Lift(at(5, 6)).contacts(),
             [(IDENTITY, false, at(5, 6))]
         );
+    }
+
+    /// (ACIB-FRONT) `release` with nothing pressed and no stream left on by an earlier run: its
+    /// command line takes the device and a `--timeout-ms` longer than the reserve, and nothing
+    /// else; its runner sends the clearing alone, one report lifting every identity, and nothing
+    /// else (no press, no touch, no lift of a contact of its own); and its line, its own stream
+    /// started and every stream stopped, answers `cleared` true and `stopped` true and no problem
+    /// (status 0), whatever was held or on before it. A clearing the library fails answers
+    /// `release_all_failed`, one its deadline comes before `no_time_left`, nothing sent.
+    #[test]
+    fn release_with_nothing_pressed_and_no_stream_left_on_succeeds() {
+        use crate::answer::{Line, Part, ReleaseLine, StreamFacts};
+        fn request(line: &[&str]) -> Option<Request> {
+            let arguments: Vec<String> =
+                line.iter().map(|argument| (*argument).to_owned()).collect();
+            args::parse(&arguments).map(|invocation| invocation.request)
+        }
+        assert_eq!(
+            request(&["release", "--device", "4"]),
+            Some(Request::Release {
+                device: Target::Number(4)
+            })
+        );
+        let over_reserve = (RESERVE_MS + 1).to_string();
+        let reserve = RESERVE_MS.to_string();
+        assert!(
+            request(&[
+                "release",
+                "--device",
+                "4",
+                "--timeout-ms",
+                over_reserve.as_str()
+            ])
+            .is_some()
+        );
+        let refused: Vec<Vec<&str>> = vec![
+            vec!["release"],
+            vec!["release", "--device", "4", "--timeout-ms", reserve.as_str()],
+            vec!["release", "--device", "4", "--at", "1,1"],
+            vec!["release", "--device", "4", "--bundle", "com.example.app"],
+            vec!["release", "--device", "4", "--wait-ms", "10"],
+            vec!["release", "--device", "4", "--expect", "portrait"],
+        ];
+        for line in refused {
+            assert_eq!(request(&line), None, "{line:?}");
+        }
+
+        // Nothing held: the clearing alone, sent by its deadline.
+        let mut pad = TestPad::new(ms(3));
+        let cleared = on_a_runtime(release_all(&mut pad, ms(1_000)));
+        assert_eq!(pad.sent, [(ms(3), Report::LiftAll)]);
+        assert_eq!(pad.phases, [Phase::Clearing]);
+        assert_eq!(
+            cleared,
+            Cleared {
+                cleared: true,
+                error_kind: None
+            }
+        );
+        assert_eq!(cleared.problem(), None);
+        let line = Line::Release(ReleaseLine {
+            command: CommandName::Release,
+            device: 4,
+            cleared: cleared.cleared,
+            clear_error_kind: cleared.error_kind,
+            stream: StreamFacts {
+                start_sent: true,
+                audio_started: true,
+                video_started: true,
+                stopped: Some(true),
+                stop_error_kind: None,
+                audio_datagrams: 0,
+                video_datagrams: 0,
+            },
+            stopped_status: Some(Part::answered(&serde_json::json!({"running": false}))),
+            problem: None,
+            error_kind: None,
+            stage_ms: None,
+        });
+        assert_eq!(
+            serde_json::to_string(&line).expect("a line serializes"),
+            r#"{"command":"release","device":4,"cleared":true,"stream":{"start_sent":true,"audio_started":true,"video_started":true,"stopped":true,"audio_datagrams":0,"video_datagrams":0},"stopped_status":{"outcome":"answered","shape":{"kind":"dictionary","count":1,"members":[{"name":"running","kind":"boolean","value":false}]}}}"#
+        );
+        assert!(line.answered());
+
+        // The library fails the clearing: nothing sent, `release_all_failed`.
+        let mut pad = TestPad::new(ms(1));
+        pad.fails = Some(0);
+        let failed = on_a_runtime(release_all(&mut pad, ms(1_000)));
+        assert!(pad.sent.is_empty());
+        assert_eq!(
+            failed.problem(),
+            Some((Problem::ReleaseAllFailed, Some(ErrorKind::ConnectionFailed)))
+        );
+        // Its deadline comes before it is sent: nothing sent, `no_time_left`.
+        let mut pad = TestPad::new(ms(5));
+        let late = on_a_runtime(release_all(&mut pad, ms(4)));
+        assert!(pad.sent.is_empty());
+        assert_eq!(late.problem(), Some((Problem::NoTimeLeft, None)));
     }
 }
