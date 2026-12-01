@@ -293,7 +293,8 @@ struct Stretch {
     /// latest ended.
     climbs: u32,
     last_end_unix_ms: u64,
-    /// Fix round 3 (ruling 4): the game's update dialog ended one of its climbs: no climb again.
+    /// Fix round 3 (ruling 4): the game's update dialog (#479 PERSON: or a page only a person can
+    /// deal with) ended one of its climbs: no climb again.
     update_dialog: bool,
     /// Fix round 4 (ruling 4): a ladder of its blocks ran the rung that restarts the emulator: its
     /// later climbs skip that rung.
@@ -604,8 +605,13 @@ impl EntryBlocks {
             .as_ref()
             .and_then(|stretch| stretch.paced_until(config))
             .unwrap_or_else(|| ended_at_unix_ms.saturating_add(config.interval_ms(1)));
+        // #479 PERSON: a page only a person can deal with stops the stretch's climbs as the
+        // update dialog does.
         if let Some(stretch) = stretch
-            && matches!(end, EntryRecoveryEnd::UpdateDialog)
+            && matches!(
+                end,
+                EntryRecoveryEnd::UpdateDialog | EntryRecoveryEnd::PersonRequired
+            )
         {
             stretch.update_dialog = true;
         }
@@ -633,7 +639,9 @@ impl EntryBlocks {
                 });
                 (Some(paced), replaced)
             }
-            EntryRecoveryEnd::UpdateDialog => (None, block.held.take()),
+            EntryRecoveryEnd::UpdateDialog | EntryRecoveryEnd::PersonRequired => {
+                (None, block.held.take())
+            }
             // #503 ISO-A fix round 1: a worker whose payload ended with a contained error ends the
             // block's climbs as a panicked one does.
             EntryRecoveryEnd::WorkerPanicked | EntryRecoveryEnd::WorkerFailed => {

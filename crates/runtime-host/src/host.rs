@@ -249,6 +249,8 @@ mod goals;
 // Workflow #455 RR4b-1: `GoalPageView`, the goal page in pages.
 mod goal_page_view;
 mod performance;
+// #479 PERSON: the host's writes and reads of `health.application.person_required`.
+mod person_required;
 mod planning;
 mod policy_catalog;
 mod policy_dispatch;
@@ -6812,6 +6814,42 @@ impl RuntimeHost {
             } => Some((value, record.source_snapshot_id)),
             _ => None,
         }))
+    }
+
+    /// #479 PERSON, test only: records `page_id` as the instance `alias`'s
+    /// `health.application.person_required` (the empty text: no wait) from `source`, as the end of
+    /// a run that met such a page writes it. Each value is to come from a source of its own, as two
+    /// runs' writes do (the store refuses one source that names two values).
+    #[cfg(test)]
+    pub(crate) fn record_person_required_for_test(
+        &self,
+        alias: &str,
+        page_id: &str,
+        source: &str,
+    ) -> RuntimeHostResult<()> {
+        self.shared_ref(HostLocation::SeedPolicyInstanceFacts)?
+            .record_person_required(alias, page_id, source.to_owned())
+    }
+
+    /// #479 PERSON, test only: the instance `alias`'s wait for a person as the store holds it now
+    /// (`None` when its fact names no page), and the `source_snapshot_id` of its active record
+    /// (`None` without one).
+    #[cfg(test)]
+    pub(crate) fn person_required_for_test(
+        &self,
+        alias: &str,
+    ) -> RuntimeHostResult<(Option<crate::person_required::PersonWait>, Option<String>)> {
+        let shared = self.shared_ref(HostLocation::SeedPolicyInstanceFacts)?;
+        let wait = shared.person_required_wait(alias)?;
+        let source = shared
+            .active_fact_revision(
+                &FactScope::Instance {
+                    instance_id: alias.to_owned(),
+                },
+                crate::person_required::PERSON_REQUIRED_FACT_KEY,
+            )?
+            .map(|(record, _, _)| record.source_snapshot_id);
+        Ok((wait, source))
     }
 
     /// SCH-M ED-2, test only: a scheduled run's preparation admitted `package_id` at `path`, as

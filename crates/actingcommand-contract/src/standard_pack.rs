@@ -608,6 +608,12 @@ pub enum InterruptResult {
     /// back to a screen from which the next run's entry gate goes on: the run ends with
     /// `contained_task_environment_reset`, which is rerun only.
     EnvironmentReset,
+    /// #479 PERSON (since 0.12.116): the page is one only a person can deal with (a sign-in box, a
+    /// confirmation the system lays over the game): the run ends with
+    /// `contained_task_person_required`, and the Runtime records the instance fact
+    /// [`PERSON_REQUIRED_FACT_KEY`] with the page, which holds every task of the instance until a
+    /// person's resume of the instance lets it go.
+    PersonRequired,
 }
 
 /// UPD-1: the instance fact the Runtime records for [`InterruptResult::ApplicationUpdateRequired`]
@@ -615,6 +621,12 @@ pub enum InterruptResult {
 /// and no timeline event of a game root's `schedule.json` may invalidate it: the composer refuses
 /// such an event (fix round 5).
 pub const APPLICATION_UPDATE_REQUIRED_FACT_KEY: &str = "health.application.update_required";
+
+/// #479 PERSON: the instance fact the Runtime records for [`InterruptResult::PersonRequired`]
+/// (`contracts/instance-fact-store.md`, "Person required facts"): the page that waits for a person,
+/// or the empty text once a person let the instance go. Only the Runtime writes it, and no timeline
+/// event of a game root's `schedule.json` may invalidate it: the composer refuses such an event.
+pub const PERSON_REQUIRED_FACT_KEY: &str = "health.application.person_required";
 
 /// Workflow #411 B43: what an interrupt page met once more than its `max_per_run` says
 /// (`limit_cause`). The data names the cause; the Runtime names no page.
@@ -850,8 +862,8 @@ pub fn parse_standard_pack_pages(
 /// once, 1..=8 handlers, 1..=8 `then.run` packages, and `max_per_run` within 1..=8. Workflow
 /// #411 B43: an optional `limit_cause` that is not `"pack_logic"` or `"environment"` is
 /// `malformed`, as every member of another type is. UPD-1: an optional `result` that is not
-/// `"application_update_required"` (Workflow #463 INT-1: or `"environment_reset"`) is
-/// `malformed` too, and one on an entry whose `then` is not `end_run` is
+/// `"application_update_required"` (Workflow #463 INT-1: or `"environment_reset"`; #479 PERSON: or
+/// `"person_required"`) is `malformed` too, and one on an entry whose `then` is not `end_run` is
 /// `interrupt_result_invalid` at `/interrupts/<i>/result`. Workflow #463 INT-1 (since 0.12.73):
 /// an entry whose `then` is `end_run` may name no handler (0..=8); with another `then` an empty
 /// `handlers` stays `packages_count` at `/interrupts/<i>/handlers`; and `limit_cause` beside an

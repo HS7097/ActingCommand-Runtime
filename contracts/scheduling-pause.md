@@ -704,7 +704,7 @@ stage changes `draining` to `paused` to `released` do not.
 | Situation | Receipt | Host code |
 |---|---|---|
 | Pause while the same scope is already paused (either stage) | `Denied`, `InvalidRequest` | `scheduling_already_paused` |
-| Resume of a scope that is not paused | `Denied`, `InvalidRequest` | `scheduling_not_paused` |
+| Resume of a scope that is not paused (but an instance that is fenced, Workflow #403, or that waits for a person, #479 PERSON: its resume reconnects it and, for the wait, ends it) | `Denied`, `InvalidRequest` | `scheduling_not_paused` |
 | Resume of an instance whose tool's hold (`quiet_or_lift`) is still draining | `Denied`, `InvalidRequest` | `scheduling_pause_draining` |
 | Resume of an instance whose tool's hold (`quiet_or_lift`) is still handing its device back (`paused`) | `Denied`, `InvalidRequest` | `scheduling_pause_releasing` |
 | Conditional resume naming another owner epoch | `Denied`, `InvalidRequest` | `scheduling_pause_owner_epoch_mismatch` |

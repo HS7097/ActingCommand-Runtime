@@ -90,6 +90,7 @@ use crate::codes::ApplicationUpdateCode;
 use crate::codes::EntryRecoveryEnd;
 use crate::codes::HostCode;
 use crate::codes::HostLocation;
+use crate::codes::PersonRequiredCode;
 use crate::error::spelled;
 use crate::failure_identity::identifier_text;
 use actingcommand_contract::codes::SharedCode;
@@ -3100,10 +3101,19 @@ impl HostShared {
                     // `recovery_ladder_interrupted` caused by the run's code, and the ladder ends
                     // `exhausted` at Warning without climbing on (no emulator restart). Workflow
                     // #490 ENTRY-A fix round 3 (ruling 4): an entry block's recovery that ended so
-                    // is not climbed again in its stretch (`ClimbEnd::UpdateDialog`).
+                    // is not climbed again in its stretch (`ClimbEnd::UpdateDialog`). #479 PERSON:
+                    // so does a page only a person can deal with (`contained_task_person_required`):
+                    // no restart cures it, and the screen is left to the person as it is
+                    // (`ClimbEnd::PersonRequired`).
                     RungAttempt::Failed { run_id, reason }
-                        if reason == ApplicationUpdateCode::RunEnded.as_str() =>
+                        if reason == ApplicationUpdateCode::RunEnded.as_str()
+                            || reason == PersonRequiredCode::RunEnded.as_str() =>
                     {
+                        let climb = if reason == PersonRequiredCode::RunEnded.as_str() {
+                            ClimbEnd::PersonRequired
+                        } else {
+                            ClimbEnd::UpdateDialog
+                        };
                         self.append_recovery_rung_finished(
                             pending,
                             rung,
@@ -3116,7 +3126,7 @@ impl HostShared {
                             pending,
                             rung_reason_outcome(pending, key, reason),
                             tried.count(),
-                            ClimbEnd::UpdateDialog,
+                            climb,
                         );
                     }
                     RungAttempt::Failed { run_id, reason } => {
@@ -5068,6 +5078,9 @@ impl HostShared {
             Some(EntryEffect::UpdateDialog) => {
                 self.note_entry_recovery_failed(pending, EntryRecoveryEnd::UpdateDialog)
             }
+            Some(EntryEffect::PersonRequired) => {
+                self.note_entry_recovery_failed(pending, EntryRecoveryEnd::PersonRequired)
+            }
             // A blackout that covers the instance ends its block there and drops the recovery
             // (nothing is dispatched inside it, and SR-4a3 raises nothing after it); one that only
             // comes within the rung's time limit holds the recovery until its end, and the block
@@ -5122,6 +5135,9 @@ enum ClimbEnd {
     /// Fix round 3 (ruling 4): the game's update dialog ended a rung's run (UPD-1): no climb again
     /// in the stretch.
     UpdateDialog,
+    /// #479 PERSON: a page only a person can deal with ended a rung's run: no climb again in the
+    /// stretch, as after the update dialog.
+    PersonRequired,
 }
 
 /// Workflow #490 ENTRY-A fix round 1 (`entry_blocks.rs`): what one of a ladder's facts tells the
@@ -5138,6 +5154,9 @@ enum EntryEffect {
     /// `exhausted` at Warning: a person is told, and the block's ladder is not climbed again in its
     /// stretch.
     UpdateDialog,
+    /// #479 PERSON: a page only a person can deal with ended a rung's run, which ends the ladder
+    /// `exhausted` at Warning: the block's ladder is not climbed again in its stretch.
+    PersonRequired,
     /// A blackout dropped the ladder; `until_unix_ms` is the blackout's end.
     Blackout { until_unix_ms: u64 },
     /// A transient obstacle refused the ladder (its admission's refusal, another ladder that holds
@@ -5166,6 +5185,7 @@ fn entry_effect(phase: &RuntimeLifecyclePhase, climb: ClimbEnd) -> Option<EntryE
                     ClimbEnd::Ran => EntryEffect::Failed,
                     ClimbEnd::Interrupted => EntryEffect::Interrupted,
                     ClimbEnd::UpdateDialog => EntryEffect::UpdateDialog,
+                    ClimbEnd::PersonRequired => EntryEffect::PersonRequired,
                 }),
                 RecoveryLadderOutcome::Planned => None,
             }

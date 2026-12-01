@@ -24466,6 +24466,72 @@
       "common_causes": "A script that copies or restores an instance's facts, or tries to lift the gate by hand.",
       "handling": "Leave the key out. To lift the gate, run the instance's store update package directly (ac_run_pack): its success clears the fact."
     },
+    "contained_task_person_required": {
+      "category": "warning",
+      "ladder_class": "planned_stop",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "page_id": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.116",
+      "description": "#479 PERSON (contracts/package-reference.md, Shared interrupt pages): a shared interrupt page whose interrupts.json entry declares result person_required (page_id) ended the run (then end_run): after its handler where the entry names one (or after its handler failed short of fatal, the failure linked as related), at once with nothing pressed where it names none. Only a person can deal with the page (a sign-in box, a confirmation the system lays over the game). The run ends with no further input, and before its terminal the Runtime records the instance fact health.application.person_required naming the page, which holds every task of the instance (and of the other members of its device) until a person resumes the instance. A scheduled run ends by a condition under the default scheduling.rerun.condition_codes (no streak, counts given back, its rerun owed after the resume); it never accumulates toward a pause. Its ladder class is planned_stop: no default trigger item matches it, so no default trigger opens a recovery ladder, and a ladder rung's package run that ends with it stops the ladder there (recovery_ladder_interrupted), by its code, restarting nothing more.",
+      "common_causes": "The game shows a sign-in box, or the system lays a confirmation over the game, that the resource repository marks as a page for a person.",
+      "handling": "Deal with the page on the device by hand, then resume the instance (ac_resume or actingctl resume with the instance): its wait ends and its next run starts from its entry."
+    },
+    "person_required_pending": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "instance_id": "required",
+        "fact_key": "required",
+        "page_id": "required",
+        "observed_at_unix_ms": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.116",
+      "description": "#479 PERSON (contracts/scheduling-blackout.md, Order of the deferrals, the person's wait before position 4a): the candidate's instance (instance_id, the instance alias) waits for a person, its fact health.application.person_required (fact_key) naming the page its run met (page_id) since observed_at_unix_ms. Every task of the instance is deferred with no wake of its own, a store update package's task, owed reruns, immediate reruns, remedy requests and the fact refresh (fact_refresh_pending with this code as gate_code) included; the other members of its device wait with device_group_waiting (device_group_wait person_required). Other instances are not affected. Nothing lets it go by time or by count.",
+      "common_causes": "A run on the instance met a page that only a person can deal with, and no one has resumed the instance since.",
+      "handling": "Deal with the page on the device by hand, then resume the instance (ac_resume or actingctl resume with the instance)."
+    },
+    "person_required_key_reserved": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "fact_key": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.116",
+      "description": "#479 PERSON (contracts/instance-fact-store.md, Person required facts): a publication named health.application.person_required (fact_key), which only the Runtime writes (the page when a run ends with contained_task_person_required, the empty text when a person resumes the instance). A client's PublishFact or PublishFacts is refused before the fact write gate and nothing is appended. Not fatal.",
+      "common_causes": "A script that copies or restores an instance's facts, or tries to end the wait by hand.",
+      "handling": "Leave the key out. To end the wait, resume the instance (ac_resume or actingctl resume with the instance)."
+    },
     "player_hold_active": {
       "category": "error",
       "ladder_class": "none",

@@ -1296,7 +1296,8 @@ fn check_scheduling_pause_expectation(
 
 /// The refusals of an instance resume, read on `table`, the pause table its caller has locked:
 /// the expectation (Workflow #338 R4) holds and the instance's pause is `Released`, or (Workflow
-/// #403) the instance is `fenced` and not paused; otherwise `scheduling_not_paused`,
+/// #403) the instance is `fenced` and not paused (#479 PERSON: the flag is also set for an
+/// instance that waits for a person); otherwise `scheduling_not_paused`,
 /// `scheduling_pause_draining` or `scheduling_pause_releasing`. #480 PG-2c: a person's pause
 /// (`stand`) is resumable in every stage; a tool's hold (`quiet_or_lift`) keeps those refusals.
 fn check_resumable(
@@ -2229,8 +2230,16 @@ impl HostShared {
         let (device_groups, device_queue) = self.policy_device_groups(&queue_wait_starts)?;
         // Workflow #437 MAPP-1b: each member of a group of several that another member keeps
         // from its device (its hold, its fence, its holder), with the pauses and fences above.
-        let device_group_holds =
-            self.policy_device_group_holds(&scheduling_pause, &fenced_aliases, time.unix_ms)?;
+        // #479 PERSON: or its wait for a person, as this cycle's facts hold it.
+        let person_waiting = crate::person_required::pending_instances(&facts)
+            .into_keys()
+            .collect::<BTreeSet<_>>();
+        let device_group_holds = self.policy_device_group_holds(
+            &scheduling_pause,
+            &fenced_aliases,
+            &person_waiting,
+            time.unix_ms,
+        )?;
         // Workflow #437 MAPP-2b: each member whose switch cooldown still runs, with its end; none
         // while no switch has failed (never for an instance alone on its device).
         let switch_cooldowns = self.policy_switch_cooldowns(time.unix_ms)?;
@@ -5516,8 +5525,12 @@ impl HostShared {
         // Workflow #403: a fenced instance resumes even when it is not paused: the resume is a
         // person's re-proof of its close (the reconnect's preparation and self-check).
         let fenced = self.resource_fenced(instance_id)?;
+        // #479 PERSON: so does an instance that waits for a person: the resume is the person's
+        // word that the page is dealt with (its wait ends after the resume, `requests.rs`), with
+        // the reconnect's preparation and self-check as for a fenced instance.
+        let unpaused_resumable = fenced || self.person_required_wait(instance_alias)?.is_some();
         let unquiet = self
-            .resumable_instance_pauses(instance_alias, expected, fenced)?
+            .resumable_instance_pauses(instance_alias, expected, unpaused_resumable)?
             .instance_state(instance_alias)
             .is_some_and(|state| state.stage != InstancePauseStage::Released);
         // #480 PG-2c: a person's pause still draining or handing its device back is lifted at once,
@@ -5546,7 +5559,7 @@ impl HostShared {
                 instance_alias,
                 instance_id,
                 expected,
-                fenced,
+                unpaused_resumable,
             );
         }
         let token = self.await_preparation_claim(
@@ -5561,7 +5574,7 @@ impl HostShared {
                 HostLocation::PersistInstanceSchedulingResume,
             )?;
             let mut prospective =
-                self.resumable_instance_pauses(instance_alias, expected, fenced)?;
+                self.resumable_instance_pauses(instance_alias, expected, unpaused_resumable)?;
             // Workflow #453 S2 fix 1 (`contracts/scheduling-pause.md`, "Pauses held at a first
             // start"): the release of a pause while the instance's `start_paused` is not applied
             // yet holds it with `instance.added` instead, in this step; nothing without the member.

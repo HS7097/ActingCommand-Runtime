@@ -1101,6 +1101,7 @@ bound (`crates/runtime-host/src/fact_store.rs`), contract constants, not setting
 | instance performance baseline | `health.perf_baseline.<signal>.<backend>` | 2 (two signals × backends in use, usually one) | P-m |
 | run-duration samples | `health.run_duration` | 1 (one record of at most 256 package rows; "Run duration facts" below) | SCH-M ED-2 |
 | application update | `health.application.update_required` | 1 ("Application update facts" below; seeded at the start) | UPD-1 (0.12.30) |
+| person required | `health.application.person_required` | ≤ 1 ("Person required facts" below; not seeded) | #479 PERSON (0.12.116) |
 | instruction lines (reserved) | `session.instructions` | ≤ 1 | GOAL-1 |
 | display facts | `display.frame_extent`, `.rotation`, `.orientation`, `.aspect` | 4 for an instance bound to a device ("Display facts" above); 0 otherwise | DA-A (#392) |
 | selector identities (#308 SEL-L2) | — | 0: the business identity domain is package data, not a fact | — |
@@ -1518,6 +1519,35 @@ package's run has succeeded there since.
   instance except a store update package's task ([scheduling-blackout.md](scheduling-blackout.md),
   "Order of the deferrals"; [scheduling/README.md](scheduling/README.md), "Application update
   hold").
+
+## Person required facts (#479 PERSON, since 0.12.116)
+
+Whether the instance waits for a person: a run met a page that `interrupts.json` declares with
+`result: "person_required"` ([package-reference.md](package-reference.md)), and no person has
+resumed the instance since.
+
+| Key | Value | Scope |
+| --- | --- | --- |
+| `health.application.person_required` | `string`: the page, or the empty text | `instance` only |
+
+- **Writers.** Only the Runtime writes the key, as UPD-1's (purpose `PersonRequired`, origin and
+  actor `runtime`, `source_detector` `runtime.person-required`, confidence 1000, no expiry, no
+  `invalidate_on`; observed at max(now on the Runtime clock, the previous record's observation +
+  1), so a record's observation is when the wait began): the page, before the terminal of any run
+  that such a page ended (`person_required:run:<run_id>`); the empty text, when a person's resume of
+  that one instance (`ResumeScheduling`, Lab `resume`, `ac_resume`) completes
+  (`person_required:resume:<request_id>`), and nothing when it waits for no one. A resume of the
+  instance is taken although it is not paused, as a fenced instance's is. No seed, no run's success,
+  no time and no count write it. A write of the value the active record holds appends nothing, so
+  the same page met again keeps its first time. A refusal of the store fails the run or the resume
+  (Fail Loud).
+- **Reserved key.** A client's publication of the key is refused before the fact write gate,
+  `person_required_key_reserved` (`fact_key`), with nothing appended. A timeline event may not
+  invalidate it (the composer refuses such a `schedule.json`, as for UPD-1's key).
+- **Lifetime and projection.** As UPD-1's: never expires, a restart, a takeover and an emulator
+  stop leave it as it is; an ordinary evaluation fact, read by the person's wait
+  ([scheduling-blackout.md](scheduling-blackout.md), "Order of the deferrals"). `ac_facts` shows the
+  record (the page, its observation, its source) and `ac_schedule` the held candidates' `why`.
 
 ## Run parameters (`session.dispatch.`, never stored)
 

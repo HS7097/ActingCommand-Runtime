@@ -522,7 +522,7 @@
         {"name": "instance", "form": "positional", "type": "instance", "required": false, "note": "absent: every instance; on the command line also --instance <x>, in place of the positional"},
         {"name": "expect", "form": "option", "type": "json", "required": false, "required_in": ["mcp"], "note": "the pause the resume lifts, as read from status"}
       ],
-      "help": "Lifts the scheduling pause of one instance or of everywhere; answers the Runtime's result and, for a pause not yet quiet, that no reconnect ran.",
+      "help": "Lifts the scheduling pause of one instance or everywhere, and ends an instance's wait for a person; answers the result and whether a reconnect ran.",
       "output": "the pause state",
       "writes": true,
       "irreversible": false,
@@ -532,7 +532,7 @@
       "source": ["actingctl resume", "MCP ac_resume", "acui: conditional resume (crates/acui-source/src/lib.rs)"],
       "slice": "LAB-1b",
       "status": "planned",
-      "notes": "LAB-1b moved its code into lab-ops: `scheduling` (the scope, the request, MCP's resume of the pause it read and its answer); requests add Status, with which MCP resolves <inst>. #480 PG-2d (0.12.74): the row reads the receipt's outcome too (`scheduling::resume_as`, `scheduling::resume_expected_as`); when it carries a cause, one of two (scheduling_resume_without_reconnect: a person's pause lifted before it was quiet, no reconnect ran; #479 F-2, scheduling_resume_without_backend: an instance whose device system has no backend in this build, an iOS handset, resumed with no reconnect attempted), the answer's outcome runtime_scheduling_resumed carries that outcome as its cause, exit 0; the parameters are unchanged"
+      "notes": "LAB-1b moved its code into lab-ops: `scheduling` (the scope, the request, MCP's resume of the pause it read and its answer); requests add Status, with which MCP resolves <inst>. #480 PG-2d (0.12.74): the row reads the receipt's outcome too (`scheduling::resume_as`, `scheduling::resume_expected_as`); when it carries a cause, one of two (scheduling_resume_without_reconnect: a person's pause lifted before it was quiet, no reconnect ran; #479 F-2, scheduling_resume_without_backend: an instance whose device system has no backend in this build, an iOS handset, resumed with no reconnect attempted), the answer's outcome runtime_scheduling_resumed carries that outcome as its cause, exit 0; the parameters are unchanged. #479 PERSON (0.12.116): the resume of one instance is also how a person ends its wait for a person (health.application.person_required naming a page, the candidates' why person_required_pending): such an instance resumes even when it is not paused, as a fenced one does (the reconnect and its self-check run), and after the resume its fact is the empty text; a global resume ends no wait; the parameters and the answer are unchanged"
     },
     {
       "name": "config",

@@ -225,7 +225,9 @@ Only these failures can pause a task by repeating:
   either and never accumulates in any scope: it is an ordinary failure rerun only, its identity's
   `F` unique, so two in a row on similar frames leave the pair unpaused and the next evaluation
   reruns it at once (R22). An entry without handlers and without `result` still ends its run with
-  `contained_task_interrupt_escalated`, which accumulates as above.
+  `contained_task_interrupt_escalated`, which accumulates as above. #479 PERSON (0.12.116):
+  `contained_task_person_required` (a page only a person can deal with) is not under that prefix
+  either and never accumulates; it ends a scheduled run by a condition, as UPD-1's code does.
 
 Every other failure is rerun only: its `F` is unique, so it never repeats the previous identity
 and its count stays 1, and nothing of this section bounds its reruns; since 0.12.100 (#503 PACE)
@@ -1603,8 +1605,9 @@ code is listed in `scheduling.rerun.condition_codes`. The default list is
 `recognition_sample_budget_insufficient`, `candidate_sample_budget_insufficient`,
 `recognition_sample_deadline_exceeded`, `candidate_sample_deadline_exceeded`,
 `blackout_run_stopped` (`scheduling-blackout.md`), `perf_run_yielded` and `perf_hold_expired`
-(Workflow #385), `cost_commit_time_insufficient` (`cost-commit.md`), `contained_task_paused` and
-`contained_task_application_update_required`.
+(Workflow #385), `cost_commit_time_insufficient` (`cost-commit.md`), `contained_task_paused`,
+`contained_task_application_update_required` and (#479 PERSON, since 0.12.116)
+`contained_task_person_required`.
 A sampling timeout ends a run only after its observe-only retries ran out: an observation that
 times out is repeated without repeating any input, `scheduling.recognition.sample_timeout_retries`
 times (default 2; slice SR-1) plus the pacing curve's extra retries of the step's stage (Workflow
@@ -1622,7 +1625,11 @@ condition, adds to no streak, is not rerun at once (R22), has its counts given b
 rerun, which the application update hold ([scheduling-blackout.md](scheduling-blackout.md),
 position 4a) keeps until a store update package's run has cleared
 `health.application.update_required`; the owed rerun then goes first. A sensitive task's run that
-met the dialog stays an ordinary failure, as above.
+met the dialog stays an ordinary failure, as above. `contained_task_person_required` (#479 PERSON,
+a changed default as UPD-1's) is so too: a scheduled run that met a page only a person can deal
+with ends by a condition and owes its rerun, which the person's wait
+([scheduling-blackout.md](scheduling-blackout.md), "Order of the deferrals") keeps until a person's
+resume of the instance ends it; the owed rerun then goes first.
 
 **Decided once.** The live settlement decides it from the failure code, the configuration and
 the number of consecutive condition terminations of the pair in this occurrence, and writes the
@@ -1725,7 +1732,7 @@ None of these codes triggers the recovery ladder.
 | Key | Default | Meaning |
 |---|---|---|
 | `scheduling.recognition.sample_timeout_retries` | 2 | Base number of observe-only retries of a timed-out observation |
-| `scheduling.rerun.condition_codes` | the ten codes above (`contained_task_paused` since 0.12.28, decision 92; `contained_task_application_update_required` since 0.12.30, UPD-1) | Codes that end a run by a condition; read when a run is first settled (live settlement or reconciliation from its terminal). Every entry is a code the catalog lists and has not retired |
+| `scheduling.rerun.condition_codes` | the eleven codes above (`contained_task_paused` since 0.12.28, decision 92; `contained_task_application_update_required` since 0.12.30, UPD-1; `contained_task_person_required` since 0.12.116, #479 PERSON) | Codes that end a run by a condition; read when a run is first settled (live settlement or reconciliation from its terminal). Every entry is a code the catalog lists and has not retired |
 | `scheduling.rerun.max_per_occurrence` | 2 | Condition terminations per occurrence before an ordinary failure; read when a run is first settled (live settlement or reconciliation from its terminal) |
 | `scheduling.rerun.resume_stage` | S2 | Highest pacing stage at which an owed rerun runs |
 | `scheduling.rerun.resume_settle_ms` | 60,000 | How long the stage must stay at or below the resume stage |

@@ -5458,3 +5458,16 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_511_hostdesk2::hostdesk2_a_setting_the_host_program_does_not_meet_holds_and_refuses_nothing",
 ]
 incident = ["#511 HOSTDESK-2"]
+
+# #479 PERSON (0.12.116; contracts/package-reference.md, interrupts.json result; contracts/scheduling-blackout.md, the person's wait; contracts/instance-fact-store.md, Person required facts; contracts/device-group.md): a shared interrupt page whose entry declares result person_required ends its run with contained_task_person_required after its handler or with nothing pressed, the instance fact names the page, the instance's tasks wait while another instance's run, a device's other member waits too, a ladder rung meeting the page stops the ladder, a restart keeps the wait, and a person's resume of the instance ends it.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_479_person::person_a_run_meeting_the_page_ends_with_its_code_with_a_handler_or_without",
+    "actingcommand-runtime-host::lib::tests::gate_479_person::person_a_scheduled_run_waits_for_a_person_whose_resume_lets_its_rerun_go",
+    "actingcommand-runtime-host::lib::tests::gate_479_person::person_the_ladder_s_application_restart_meeting_the_page_stops_the_ladder",
+    "actingcommand-runtime-host::lib::tests::gate_479_person::person_the_waiting_instance_s_tasks_wait_and_another_instance_s_run",
+    "actingcommand-runtime-host::lib::tests::gate_479_person::person_a_restart_keeps_the_wait",
+    "actingcommand-runtime-host::lib::tests::gate_479_person::person_the_other_member_of_the_device_waits_for_the_member_that_waits_for_a_person",
+]
+incident = ["#479 PERSON"]

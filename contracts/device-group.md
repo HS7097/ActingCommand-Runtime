@@ -389,6 +389,12 @@ values:
   - `close_unconfirmed` (Workflow #437 G1, 0.12.67): the other member's fence met an unconfirmed
     close of its own resources and the device is held for it until the fence is lifted ("A failure
     stays where it belongs"); it comes before `fenced`.
+  - `person_required` (#479 PERSON, 0.12.116): the other member waits for a person (its
+    `health.application.person_required` names a page, [scheduling-blackout.md](scheduling-blackout.md),
+    "Order of the deferrals"); no run of this member is dispatched, so no switch takes that member's
+    application from the front, until a person's resume of that member ends its wait. Read from the
+    cycle's projected facts, and from the fact store at an admission; it comes after `fenced` and
+    before `held`.
 - `task_id` (optional): the other member's task, with `selected`, and with `held` while a policy
   run of the other member holds the device.
 - `holder_kind` (optional): with `held`, the claim kind (`vocab:claim_kind`).

@@ -10346,6 +10346,9 @@
         },
         "close_unconfirmed": {
           "description": "Since 0.12.67 (Workflow #437 G1): the other member is fenced for resources of its own whose state could not be confirmed (a close, an ADB check's clean-up or a contained failure left them so), and the device is held for it: no other member is given the device until its fence is lifted. It comes before fenced."
+        },
+        "person_required": {
+          "description": "Since 0.12.116 (#479 PERSON): the other member (alias) waits for a person, its health.application.person_required naming a page; no run of this member is dispatched, so no switch takes that member's application from the front, until a person resumes that member. It comes after fenced and before held."
         }
       }
     },
@@ -11583,6 +11586,9 @@
         },
         "worker_failed": {
           "description": "The result: the instance's own recovery ended because the work that climbed its ladder failed with an error its instance worker contained (no panic); the ladder ended there, and the instance is fenced or the error recorded, as that error's own record under the same links says (a runtime.failed of its code, or the fence's instance_resources_fenced caused by it, a fence that also ends the block). The operation, as after worker_panicked: the entry block stands and nothing climbs again in that block; the instance's next recovery is by its ladder, a person's self-check or resume, or a run that succeeds; read the error's own record first (#503 ISO-A fix round 1, since 0.12.102)."
+        },
+        "person_required": {
+          "description": "Since 0.12.116 (#479 PERSON): a rung's package run met a page only a person can deal with (an interrupts.json page with result person_required), which ended it with contained_task_person_required and the ladder exhausted at Warning; as after update_dialog, no climb again in the instance's stretch of blocks: the instance waits for a person, whose resume ends the block."
         }
       }
     },
@@ -13378,6 +13384,9 @@
       "artifact-store",
       "runtime-host",
       "runtime-state"
+    ],
+    "person_": [
+      "runtime-host"
     ],
     "phase_": [
       "actinglab"

@@ -327,18 +327,19 @@ impl HostShared {
     /// of another member (`contracts/device-group.md`, "One pick per device per round", "A
     /// failure stays where it belongs", "Pause and hold"), in this order: another member's player
     /// hold (`player_hold`), Workflow #437 G1: another member's fence that holds the device for its
-    /// unconfirmed close (`close_unconfirmed`), another member's fence (`fenced`), then another
-    /// member's holder of the device (`held`). `None` for an instance alone on its device, for a
-    /// member that holds the device itself (its own holder keeps its own code) and for a free
-    /// device. The other members are read in alias order; `player_held` and `fenced` answer by
-    /// alias, read by the caller at one moment with the member's own control gates, which come
-    /// before this.
+    /// unconfirmed close (`close_unconfirmed`), another member's fence (`fenced`), #479 PERSON:
+    /// another member that waits for a person (`person_required`), then another member's holder of
+    /// the device (`held`). `None` for an instance alone on its device, for a member that holds the
+    /// device itself (its own holder keeps its own code) and for a free device. The other members
+    /// are read in alias order; `player_held`, `fenced` and `person_waiting` answer by alias, read
+    /// by the caller at one moment with the member's own control gates, which come before this.
     pub(super) fn device_group_hold(
         &self,
         instance_id: InstanceId,
         now_unix_ms: u64,
         player_held: &dyn Fn(&str) -> bool,
         fenced: &dyn Fn(&str) -> bool,
+        person_waiting: &dyn Fn(&str) -> bool,
     ) -> RuntimeHostResult<Option<DeviceGroupHold>> {
         let members = self.device_members(instance_id);
         if members.len() < 2 {
@@ -380,6 +381,11 @@ impl HostShared {
         if let Some(alias) = others.iter().copied().find(|alias| fenced(alias)) {
             return Ok(Some(gate(DeviceGroupWait::Fenced, alias)));
         }
+        // #479 PERSON: another member that waits for a person keeps the device as it is: no run of
+        // this member is dispatched, so no switch takes that member's application from the front.
+        if let Some(alias) = others.iter().copied().find(|alias| person_waiting(alias)) {
+            return Ok(Some(gate(DeviceGroupWait::PersonRequired, alias)));
+        }
         let Some(holder) = device.holder else {
             return Ok(None);
         };
@@ -400,11 +406,13 @@ impl HostShared {
 
     /// Every registered member of a device group of several that another member keeps from its
     /// device as a policy cycle starts, by alias ([`Self::device_group_hold`]), with the player
-    /// holds and fences the cycle read at the same step.
+    /// holds and fences the cycle read at the same step and (#479 PERSON) the members that wait
+    /// for a person in the cycle's projected facts (`person_waiting`, by alias).
     pub(super) fn policy_device_group_holds(
         &self,
         scheduling_pause: &SchedulingPauseTable,
         fenced_aliases: &BTreeSet<String>,
+        person_waiting: &BTreeSet<String>,
         now_unix_ms: u64,
     ) -> RuntimeHostResult<BTreeMap<String, DeviceGroupHold>> {
         let instances = lock(
@@ -416,11 +424,16 @@ impl HostShared {
         .collect::<Vec<_>>();
         let player_held = |alias: &str| scheduling_pause.player_holds(alias);
         let fenced = |alias: &str| fenced_aliases.contains(alias);
+        let waits_for_person = |alias: &str| person_waiting.contains(alias);
         let mut holds = BTreeMap::new();
         for (instance_id, instance_alias) in instances {
-            if let Some(hold) =
-                self.device_group_hold(instance_id, now_unix_ms, &player_held, &fenced)?
-            {
+            if let Some(hold) = self.device_group_hold(
+                instance_id,
+                now_unix_ms,
+                &player_held,
+                &fenced,
+                &waits_for_person,
+            )? {
                 holds.insert(instance_alias, hold);
             }
         }
@@ -428,7 +441,8 @@ impl HostShared {
     }
 
     /// [`Self::device_group_hold`] as the policy admission reads it now: the other members'
-    /// player holds from the pause table and their fences, read here.
+    /// player holds from the pause table, their fences and (#479 PERSON) their waits for a person,
+    /// read here.
     pub(super) fn admission_device_group_hold(
         &self,
         instance_id: InstanceId,
@@ -451,9 +465,14 @@ impl HostShared {
                 .collect::<BTreeSet<_>>()
         };
         let mut fenced = BTreeSet::new();
+        // #479 PERSON: the members that wait for a person, as the fact store holds them now.
+        let mut waiting = BTreeSet::new();
         for (member, alias) in &aliases {
             if self.resource_fenced(*member)? {
                 fenced.insert(alias.clone());
+            }
+            if self.person_required_wait(alias)?.is_some() {
+                waiting.insert(alias.clone());
             }
         }
         self.device_group_hold(
@@ -461,6 +480,7 @@ impl HostShared {
             now_unix_ms,
             &|alias: &str| player_held.contains(alias),
             &|alias: &str| fenced.contains(alias),
+            &|alias: &str| waiting.contains(alias),
         )
     }
 

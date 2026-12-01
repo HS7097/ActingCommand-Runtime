@@ -279,6 +279,21 @@ its code is the decision's reason:
 4. a blackout is active (`blackout_active`; SR-4a2: judged once per instance as the cycle
    starts, wake at the blackout's end);
 
+**The person's wait** (#479 PERSON, since 0.12.116; before 4a): the instance waits for a person
+(`person_required_pending`, values `instance_id`, `fact_key`, `page_id` and `observed_at_unix_ms`,
+the page and since when): its `health.application.person_required` names a page in the
+evaluation's facts ([instance-fact-store.md](instance-fact-store.md), "Person required facts").
+Every candidate of the instance waits, a store update task, an owed rerun, an immediate rerun, a
+remedy request and a chain's successor included, with no wake of its own, whatever its rank (the
+evaluator's `InstanceHolds`, which replaces 4a's and 4b's hold of the instance); the fact
+refresh's deferral names the code as its `gate_code`. Other instances are not held; the other
+members of the instance's device wait with `device_group_waiting` (`device_group_wait`
+`person_required`, [device-group.md](device-group.md)). Nothing ends it by time or count: a
+person's resume of the instance does. Admission does not judge it again (an intent evaluated
+before the fact changed is `policy_facts_stale`). The idle plan counts such a decision due, as
+4b's: no idle action closes the screen a person is to deal with; the look ahead behind a hold
+does not read it. For the clock-slot records it is a waiting gate;
+
 **4a.** the instance waits for its game's client update (`application_update_pending`, values
 `instance_id` and `fact_key`; UPD-1, since 0.12.30, design `rd-1029/design-upd1.md` §4): its
 `health.application.update_required` is `true` (confidence above zero) in the evaluation's facts

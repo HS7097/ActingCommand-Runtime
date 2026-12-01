@@ -972,6 +972,21 @@ data files beside its package directories, one directory per game below the conf
     `pack_logic_mismatch`, `stability_burst` `stability_warning` and `environment_fault`), so no
     default trigger opens a recovery ladder. A file that names the word joins `package` revision
     19, as above.
+  - **`"person_required"`** (#479 PERSON, since 0.12.116): the word of `result` that says only a
+    person can deal with the page (a sign-in box, a confirmation the system lays over the game).
+    Only with `then: "end_run"` (else `interrupt_result_invalid`), with handlers or without: the
+    handler runs first where there is one (a handler that fails short of fatal still ends the run
+    so, its failure linked, as UPD-1's), and the run ends with `contained_task_person_required`
+    (warning, ladder class `planned_stop`, `page_id`), the instance fact
+    `health.application.person_required` naming the page recorded first
+    ([instance-fact-store.md](instance-fact-store.md), "Person required facts"). The instance then
+    waits for a person: every task of it, and of the other members of its device, waits
+    ([scheduling-blackout.md](scheduling-blackout.md), "Order of the deferrals"), and only a
+    person's resume of the instance ends the wait. The data gives the page no tap: whether to press
+    anything is the handler's. A scheduled run that ends so ends by a condition
+    ([policy-suspension.md](policy-suspension.md), "Which runs"). A file that names the word joins
+    `package` revision 41: a Runtime before 0.12.116 refuses the word (`malformed`), so the whole
+    game root is `standard_pack_root_invalid` there.
 - **`navigation.json`** (Workflow #373 NAV-5, M-373 §3.5). `{schema_version, game, edges,
   recovery_chain}`: at most 1024 edges `{from, to, package_id}`, each "run `package_id` on the
   page `from` to reach the page `to`"; `from` and `to` are different pages of `pages.json`
@@ -1258,7 +1273,10 @@ data files beside its package directories, one directory per game below the conf
   `"application_update_required"`, the instance's `health.application.update_required` recorded
   true first, and so too when that entry's handler fails short of fatal, its failure linked;
   Workflow #463 INT-1: with `contained_task_environment_reset` when its `result` is
-  `"environment_reset"`); an `interrupt_handled` record follows each handled page. A page whose
+  `"environment_reset"`; #479 PERSON: with `contained_task_person_required` when its `result` is
+  `"person_required"`, the instance's `health.application.person_required` recorded first, as
+  UPD-1's, and so too when that entry's handler fails short of fatal); an `interrupt_handled`
+  record follows each handled page. A page whose
   entry names no handler (INT-1) is not handled: nothing is pressed, no layer runs and no
   `interrupt_handled` follows; the run ends there with the code its `result` gives ("An entry
   without handlers" above).

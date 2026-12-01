@@ -1121,9 +1121,10 @@ fn sel2l_rows_the_generated_package_is_admitted_at_package_20_and_refused_below(
     // #500 SEEK to [3, 37], a scan that seeks its page, and Workflow #482 K1-S1 to [3, 38], a
     // select step that passes over a name out of its dictionary, Workflow #482 K1-L and K1-S2 to
     // [3, 39], a list reading that writes how many it passed over or must be read whole and a
-    // second key for a passed-over end, and Workflow #482 LOOP-EMPTY to [3, 40], a loop's select
-    // first that declares `on_empty`; [20, 20] stays within it.
-    assert_eq!(own, [3, 40]);
+    // second key for a passed-over end, Workflow #482 LOOP-EMPTY to [3, 40], a loop's select
+    // first that declares `on_empty`, and #479 PERSON to [3, 41], an interrupt page's result
+    // `person_required`; [20, 20] stays within it.
+    assert_eq!(own, [3, 41]);
     assert!(package_edge_holds(own, [20, 20]));
     assert!(!package_edge_holds([3, 19], [20, 20]));
 }

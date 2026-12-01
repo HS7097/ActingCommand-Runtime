@@ -1073,6 +1073,17 @@ the page and the run stops on purpose), which no default trigger item names, so 
 trigger item opens a ladder for it, and a startup package that ends with it opens none either (a
 startup package never does).
 
+**A page for a person (#479 PERSON, since 0.12.116).** A rung's package run that ends with
+`contained_task_person_required` (a shared interrupt page whose entry declares `result:
+"person_required"`) stops the ladder there in the same way, by its code: the rung is recorded
+`failed` with `recovery_ladder_interrupted` caused by that code, and the ladder ends `exhausted` at
+Warning, climbing no further: no application or emulator restart runs for it, since the screen is
+the person's to deal with. The instance's `health.application.person_required` names the page,
+and the instance waits until a person resumes it ([scheduling-blackout.md](scheduling-blackout.md),
+"Order of the deferrals"). An entry block's recovery that ended so is not climbed again in its
+stretch (`entry_recovery_end` `person_required`). The code's class is `planned_stop`, so no default
+trigger item opens a ladder for it.
+
 **Busy ends (#411 B37, slice A35-S1; coordinator decisions Q1 to Q3 of 2026-10-21).** A rung's
 package run that completes `success` on a `scheduling_outcome` mapping its package marks `busy`
 ([resource-declarations.md](resource-declarations.md), "Busy outcome mappings") ended on a page

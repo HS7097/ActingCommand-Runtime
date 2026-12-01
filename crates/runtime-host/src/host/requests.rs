@@ -585,6 +585,12 @@ impl HostShared {
                 // the instance it resumed (of every instance for the global scope).
                 self.end_entry_blocks_at_resume(scope)
                     .map_err(RequestFailure::poison_without_terminal)?;
+                // #479 PERSON: the resume of one instance is a person's word that the page it
+                // waits on is dealt with: its wait ends (a global resume ends none), and its next
+                // run starts from its entry, as any run does.
+                if let Some(instance_alias) = scope.instance_alias() {
+                    self.release_person_required(instance_alias, &request.request_id())?;
+                }
                 Ok(resumed)
             }
             // Workflow #317 sc3 (d): a manual reconnect and self-check of a physical instance.
