@@ -41,20 +41,21 @@ const PASSED_OVER: &str = ExecutionKernelCode::ContainedTaskResourceReadingPasse
 
 const WIDTH: u32 = 64;
 const HEIGHT: u32 = 60;
-const LIST_KEY: &str = "inventory.list.example_kind_a";
+// Workflow #482 K1-L: the fixture's parts `gate_482_k1l` reads too are `pub(super)`.
+pub(super) const LIST_KEY: &str = "inventory.list.example_kind_a";
 const VALID_FOR_MS: u64 = 86_400_000;
 const DONE_PAGE: &str = "neutral/done";
 // The names the provider reads, by index; the first three are the wanted keys' aliases.
-const NAMES: [&str; 6] = ["alpha", "bravo", "charlie", "zulu", "yankee", "alpzz"];
-const MEMBERS: [&str; 3] = ["member-a", "member-b", "member-c"];
-const ALPHA: usize = 0;
+pub(super) const NAMES: [&str; 6] = ["alpha", "bravo", "charlie", "zulu", "yankee", "alpzz"];
+pub(super) const MEMBERS: [&str; 3] = ["member-a", "member-b", "member-c"];
+pub(super) const ALPHA: usize = 0;
 const BRAVO: usize = 1;
 const CHARLIE: usize = 2;
-const ZULU: usize = 3;
-const YANKEE: usize = 4;
-const NEAR_ALPHA: usize = 5;
+pub(super) const ZULU: usize = 3;
+pub(super) const YANKEE: usize = 4;
+pub(super) const NEAR_ALPHA: usize = 5;
 // The confidences a card's name is read at, in hundredths: above the floor of 800 and below it.
-const SURE: u8 = 99;
+pub(super) const SURE: u8 = 99;
 const UNSURE: u8 = 50;
 // The red level of a name patch that reads as no name at all.
 const UNREADABLE: u8 = 250;
@@ -66,7 +67,7 @@ const GREEN: [u8; 3] = [0, 255, 0];
 const BLUE: [u8; 3] = [0, 0, 255];
 const BACKGROUND: [u8; 3] = [30, 31, 32];
 
-type RunResult = Result<ContainedTaskOutcome, ContainedTaskRunError<&'static str>>;
+pub(super) type RunResult = Result<ContainedTaskOutcome, ContainedTaskRunError<&'static str>>;
 
 // Deterministic pixel noise, the SEL-L6b gate's: a shifted copy of it correlates with it near
 // zero.
@@ -95,13 +96,13 @@ fn name_level(name: usize) -> u8 {
 // One card: its place in the list, the name its patch reads (none: no name at all) and the read's
 // confidence in hundredths.
 #[derive(Debug, Clone, Copy)]
-struct Card {
+pub(super) struct Card {
     slot: u32,
     name: Option<usize>,
     confidence: u8,
 }
 
-fn card(slot: u32, name: usize, confidence: u8) -> Card {
+pub(super) fn card(slot: u32, name: usize, confidence: u8) -> Card {
     Card {
         slot,
         name: Some(name),
@@ -112,7 +113,7 @@ fn card(slot: u32, name: usize, confidence: u8) -> Card {
 // One screen: its page's colour; on the list, whether its start and end marks show, the content
 // moved up by `offset` pixels, and its cards.
 #[derive(Debug, Clone)]
-struct Screen {
+pub(super) struct Screen {
     page: [u8; 3],
     start: bool,
     end: bool,
@@ -132,7 +133,7 @@ fn page(page: [u8; 3]) -> Screen {
 
 // The list at content offset `offset` showing `cards`: its start mark at offset 0, its end mark
 // where `end`.
-fn list_at(offset: u32, end: bool, cards: &[Card]) -> Screen {
+pub(super) fn list_at(offset: u32, end: bool, cards: &[Card]) -> Screen {
     Screen {
         page: LIST,
         start: offset == 0,
@@ -213,7 +214,7 @@ fn marker_png() -> Vec<u8> {
 // card's anchor, and the name patch lies 12 px to its right; a red level no name has reads as
 // nothing.
 #[derive(Debug)]
-struct CardNames;
+pub(super) struct CardNames;
 
 impl VisionProvider for CardNames {
     fn require_ocr_model(
@@ -361,7 +362,7 @@ fn close() -> Value {
 
 // The path: `open`, `read_members` (with `others` when it is given) and `close`, from home to
 // done.
-fn path_task(others: Option<Value>) -> Value {
+pub(super) fn path_task(others: Option<Value>) -> Value {
     json!({
         "schema_version": "0.9",
         "task_id": "task",
@@ -444,7 +445,7 @@ fn bytes(value: &Value) -> Vec<u8> {
 }
 
 // The package of `task`.
-fn package(task: &Value) -> Vec<u8> {
+pub(super) fn package(task: &Value) -> Vec<u8> {
     let entries = [
         ("control.json", bytes(&control())),
         (
@@ -493,7 +494,10 @@ fn reading_every_card() -> PreparedContainedTask {
 
 // A run of the path on a device that shows home, then the list's viewports, one after each of the
 // reading's moves, then done.
-fn run_path(task: &PreparedContainedTask, list: &[Screen]) -> (RunResult, ScriptedRuntime) {
+pub(super) fn run_path(
+    task: &PreparedContainedTask,
+    list: &[Screen],
+) -> (RunResult, ScriptedRuntime) {
     let mut screens = vec![vec![scripted(&page(HOME))]];
     screens.extend(list.iter().map(|screen| vec![scripted(screen)]));
     screens.push(vec![scripted(&page(DONE))]);
@@ -504,13 +508,13 @@ fn run_path(task: &PreparedContainedTask, list: &[Screen]) -> (RunResult, Script
 
 // One `ListReading` record of a run: its declaration and its list.
 #[derive(Debug, Clone)]
-struct ListTrace {
-    declaration: ListReadingDeclaration,
-    list: Result<ListReadingRows, ListReadingMiss>,
+pub(super) struct ListTrace {
+    pub(super) declaration: ListReadingDeclaration,
+    pub(super) list: Result<ListReadingRows, ListReadingMiss>,
 }
 
 // Every `ListReading` record of the run, in order.
-fn lists(device: &ScriptedRuntime) -> Vec<ListTrace> {
+pub(super) fn lists(device: &ScriptedRuntime) -> Vec<ListTrace> {
     device
         .traces()
         .iter()
@@ -536,18 +540,18 @@ fn settled(screens: &[Screen]) -> Vec<Frame> {
 }
 
 // The list of `screens` as the offline entry reads it for `task`.
-fn offline(task: &PreparedContainedTask, screens: &[Screen]) -> ListReadingDryRun {
+pub(super) fn offline(task: &PreparedContainedTask, screens: &[Screen]) -> ListReadingDryRun {
     dry_run_list_reading(task, "read_members", settled(screens))
         .unwrap_or_else(|error| panic!("the dry run answers: {error}"))
 }
 
 // The row of the business ID `member`.
-fn row(member: &str) -> BTreeMap<String, FactScalar> {
+pub(super) fn row(member: &str) -> BTreeMap<String, FactScalar> {
     BTreeMap::from([("id".to_owned(), FactScalar::String(member.to_owned()))])
 }
 
 // The miss `list_position_unread` of `count` positions.
-fn unread(count: u32) -> Result<ListReadingRows, ListReadingMiss> {
+pub(super) fn unread(count: u32) -> Result<ListReadingRows, ListReadingMiss> {
     Err(ListReadingMiss {
         problem: ResourceReadingProblem::ListPositionUnread,
         count,
@@ -556,7 +560,7 @@ fn unread(count: u32) -> Result<ListReadingRows, ListReadingMiss> {
 
 // One screen of the list, both its marks shown: `alpha`, `zulu`, `charlie` and `yankee`, each read
 // with confidence.
-fn mixed() -> Screen {
+pub(super) fn mixed() -> Screen {
     list_at(
         0,
         true,

@@ -1009,7 +1009,7 @@ pub fn dry_run_list_reading(
         .scan_list(&mut runtime, operation, prepared, &first, (0, timing), true)
         .map_err(replay_error)?;
     Ok(ListReadingDryRun {
-        declaration: prepared.declaration(operation_id, scanned.passed_over),
+        declaration: prepared.declaration(operation_id, scanned.passed_over, &scanned.positions),
         viewports: scanned.viewports,
         list: scanned.list,
         unknown: scanned.unknown,

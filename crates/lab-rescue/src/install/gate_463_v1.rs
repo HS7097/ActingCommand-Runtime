@@ -102,9 +102,10 @@ fn v1_the_build_declares_package_through_revision_14() {
     // Workflow #503 LIST-D (register §1.544, 0.12.99) to 31, Workflow #455 RR4a (register §1.546,
     // 0.12.100) to 32, Workflow #506 S1 (register §1.564, 0.12.106) to 33, Workflow #506 S2
     // (register §1.570, 0.12.108) to 34, Workflow #506 S5 (register §1.571, 0.12.108) to 35,
-    // Workflow #506 S4 (register §1.572, 0.12.108) to 36, Workflow #500 SEEK (0.12.110) to 37 and
-    // Workflow #482 K1-S1 (0.12.111) to 38; the revision this test is about, 14, stays read.
-    assert_eq!(speaks.get("package"), Some(&[3, 38]));
+    // Workflow #506 S4 (register §1.572, 0.12.108) to 36, Workflow #500 SEEK (0.12.110) to 37,
+    // Workflow #482 K1-S1 (0.12.111) to 38 and Workflow #482 K1-L (0.12.112) to 39; the revision
+    // this test is about, 14, stays read.
+    assert_eq!(speaks.get("package"), Some(&[3, 39]));
     assert!(
         speaks
             .get("package")

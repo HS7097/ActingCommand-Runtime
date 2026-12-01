@@ -970,6 +970,10 @@ mod gate_506_s5;
 // Workflow #482 T (0.12.110): a direct run reads a declared prerequisite layer at the path its
 // request gives; a scheduled run never does.
 mod gate_482_t;
+// Workflow #482 K1-L and 6b (0.12.112): a list reading publishes how many positions it passed
+// over beside its list read whole, and a list that must be read whole fails its run when it
+// cannot be written.
+mod gate_482_k1l;
 mod home_entry;
 mod input;
 mod input_failure;

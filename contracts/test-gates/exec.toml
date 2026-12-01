@@ -4943,3 +4943,16 @@ tests = [
     "actingcommand-actinglab::bin:actinglab::commands::session_record::lab2_tests::r2_the_loop_reads_flag_declares_the_loops_reads",
 ]
 incident = ["#482 R2"]
+
+# Workflow #482 K1-L and 6b (0.12.112; package 39; contracts/resource-readings.md, "How many were passed over" and "A list that must be read whole"; the coordinator's ruling: no ledger change, keyed_fact unchanged): a read_list step may declare passed_over_fact_key beside others pass_over, and on_unresolved fail. On LIST-A's synthetic neutral step plan (open, read_members, close; wanted member-a to member-c read from alpha to charlie, zulu and yankee far from every alias, alpzz near alpha): admission takes the count's key beside pass_over and a null as absent, and the declaration gate refuses it InvalidValue at /operations/1/read_list/passed_over_fact_key under inventory.list., beside no others and outside a mark's key rule, InvalidType as a number (1); on_unresolved takes fail and null beside others or not, another word InvalidValue and a number InvalidType at its pointer (2); a run over alpha, zulu, charlie, yankee records its list whole with the key (or none without it) and the two places passed over, viewport 0 positions 1 and 3, its note the count 2 and passed_over_positions naming them, no card's text, the dry run's declaration the same; without others no place and no note (3); with on_unresolved fail a screen with alpzz fails the run at the step contained_task_list_reading_unresolved (read_members, the list's key, list_position_unread, count 1, stage read_list) after the miss is recorded, open's tap the one input; the mixed screen read whole ends Success with close's tap; without the member the unread screen ends Success as before (4). The declaration gate's rule of the whole task: a count key a mark writes (fact_key or capacity_fact_key) or another list's count is written under is refused InvalidValue at that step's passed_over_fact_key, a key of its own declared. The Lab's revision table counts read_list.passed_over_fact_key and read_list.on_unresolved as 39 in a pack of either mode, whatever they hold, a read_list with others alone staying 27 and a select's member of that name counting nothing. Mechanical: ListReadingDeclaration gains passed_over_positions and passed_over_fact_key, so the declarations built in gate_428_s168_4, gate_428_s168_lk and gate_450_fl1 name them empty; LIST-A's fixture parts gate_482_k1l reads are pub(super).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-execution-kernel::lib::contained_task::gate_482_k1l::k1l_the_count_key_stands_beside_pass_over_outside_the_list_prefix",
+    "actingcommand-execution-kernel::lib::contained_task::gate_482_k1l::k1l_on_unresolved_takes_only_fail",
+    "actingcommand-execution-kernel::lib::contained_task::gate_482_k1l::k1l_the_run_records_the_count_key_and_where_each_passed_over_position_stands",
+    "actingcommand-execution-kernel::lib::contained_task::gate_482_k1l::k1l_6b_a_list_that_must_be_read_whole_fails_its_run_and_one_read_whole_does_not",
+    "actingcommand-pack-containment::lib::source::declarations::tests::k1l_the_gate_refuses_a_count_key_the_task_writes_twice",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_482_k1l::k1l_a_list_reading_that_writes_either_member_needs_revision_39_and_nothing_else_does",
+]
+incident = ["#482 K1-L"]
