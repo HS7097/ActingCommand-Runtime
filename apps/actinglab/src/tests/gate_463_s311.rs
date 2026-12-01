@@ -62,6 +62,10 @@
 //   frames of any trial's run) and records it, the plan and the record holding the mark and its
 //   basis, the record `irreversible_acknowledged` false and the plan no such member; the code
 //   `trial_irreversible_unacknowledged` retired in the outcome catalog.
+// Workflow #482 T:
+// - `t482_a_trial_carries_its_prerequisite_from_the_same_checkout`: the package declares a
+//   prerequisite package its checkout holds at `packs/<id>`; the run's request names that directory
+//   under its id, and the plan and the record's plan name it with the prefix of its content.
 // No device, no clock read, no sleep: temporary directories, a made-up package, made-up ledgers.
 
 use super::*;
@@ -1801,4 +1805,139 @@ fn trial_a_marked_package_is_sent_and_recorded_under_its_authorization_alone() {
     let retired = &catalog["codes"]["trial_irreversible_unacknowledged"];
     assert_eq!(retired["status"], "retired", "{retired}");
     assert_eq!(retired["retired_in"], "0.12.101", "{retired}");
+}
+
+/// Workflow #482 T: the prerequisite package the trial's package declares, kept by the same
+/// checkout at `packs/<id>`.
+const LEAD_PACKAGE: &str = "neutral.test.lead";
+
+// Workflow #482 T (contracts/standard-pack-trial.md, "The prerequisites"; contracts/runtime-
+// interface.md, "The prerequisite paths of a contained run"): the package tried declares
+// `neutral.test.lead`, which its checkout holds at `packs/neutral.test.lead`. The trial sends its
+// one run as any trial's run is sent (the frames of any trial's run, nothing more), its request
+// naming that directory, resolved as `run start` resolves a path, under that id in
+// `prerequisite_paths`; the plan and the record's plan name the id, the directory and the prefix of
+// its content, the prefix a trial of that directory itself names its content by.
+#[test]
+fn t482_a_trial_carries_its_prerequisite_from_the_same_checkout() {
+    let context = Context::new();
+    let lead = context.path("packs").join(LEAD_PACKAGE);
+    let control = json!({
+        "schema_version": "Lab-1y.control.v2",
+        "package_id": LEAD_PACKAGE,
+        "execution_mode": "linear_steps",
+        "game": "neutral",
+        "server": "test",
+        "resolution": {"width": 64, "height": 24},
+        "entry_task_id": "task",
+        "capture_interval_ms": 10,
+        "step_timeout_ms": 600,
+        "timeout_ms": 8000,
+        "max_steps": 1
+    });
+    let probe = |page: &str, expected: [u8; 3]| {
+        json!({
+            "id": format!("{page}_colour"),
+            "region": {"mode": "rect", "rect": {"x": 0, "y": 0, "width": 1, "height": 1}},
+            "expected": expected
+        })
+    };
+    let task = json!({
+        "schema_version": "0.9",
+        "task_id": "task",
+        "game": "neutral",
+        "server_scope": ["test"],
+        "locale": "en-US",
+        "goal": "#482 T fixture",
+        "coordinate_space": {"width": 64, "height": 24},
+        "defaults": {"template_threshold": 0.9, "color_max_distance": 0.0},
+        "color_probes": [probe("away", [255, 0, 0]), probe("home", [0, 0, 255])],
+        "page_rules": {
+            "away": {"required": ["away_colour"]},
+            "home": {"required": ["home_colour"]}
+        },
+        "entry_page": "away",
+        "target_page": "home",
+        "max_steps": 1,
+        "operations": [{
+            "id": "back", "from": "away", "to": "home",
+            "click": {"kind": "point", "x": 1, "y": 0},
+            "unguarded_trusted_coordinate": true, "retryable": false
+        }]
+    });
+    write_files(&lead, control, task);
+    // The package tried declares it.
+    let control_path = context.package().join("control.json");
+    let mut tried: Value = serde_json::from_slice(&fs::read(&control_path).unwrap()).unwrap();
+    tried["prerequisite_package_id"] = json!(LEAD_PACKAGE);
+    fs::write(&control_path, serde_json::to_vec_pretty(&tried).unwrap()).unwrap();
+    // The prefix a trial of the lead's own directory names its content by.
+    let lead_text = lead.display().to_string();
+    let state_text = context.state().display().to_string();
+    let lead_plan = run_cli(
+        [
+            "--json",
+            "standard-pack",
+            "trial",
+            "--instance",
+            ALIAS,
+            "--package",
+            lead_text.as_str(),
+            "--state-dir",
+            state_text.as_str(),
+            "--plan",
+        ]
+        .into_iter()
+        .map(str::to_owned),
+        true,
+    );
+    let lead_prefix =
+        lead_plan.envelope.data.clone().expect("the lead's plan")["plan"]["content_hash_prefix"]
+            .clone();
+    assert!(lead_prefix.is_string(), "{}", lead_plan.envelope_json());
+    let instance = IdentifierIssuer::new()
+        .expect("identifier issuer")
+        .mint_instance_id()
+        .expect("instance id");
+    let runtime = ScriptedRuntime::start(&context.runtime_root(), |owner_epoch| {
+        vec![sent_run(
+            owner_epoch,
+            instance,
+            End::Keyed(DONE_KEY, "neutral/done"),
+        )]
+    });
+    let answered = context.line(&["--authorization", AUTHORIZATION, "--expect", DONE_KEY]);
+    let record = runtime.finish();
+    assert_eq!(operations(&record.connections[0]), sent_frames());
+    assert!(record.unscripted.is_empty());
+    let sent = record.connections[0]
+        .requests
+        .iter()
+        .find_map(|sent| match sent.operation() {
+            RuntimeOperation::RunContainedTask { request, .. } => {
+                Some(request.prerequisite_paths().to_vec())
+            }
+            _ => None,
+        })
+        .expect("the run's request");
+    let resolved = fs::canonicalize(&lead).unwrap().display().to_string();
+    assert_eq!(
+        sent.iter()
+            .map(|path| (path.package_id(), path.package_path()))
+            .collect::<Vec<_>>(),
+        vec![(LEAD_PACKAGE, resolved.as_str())]
+    );
+
+    let shown = answered.envelope_json();
+    assert_eq!(answered.exit_code(), 0, "{shown}");
+    let data = answered.envelope.data.clone().expect("the answer");
+    let carried = json!([{
+        "package_id": LEAD_PACKAGE,
+        "content_hash_prefix": lead_prefix,
+        "package": std::path::absolute(&lead).unwrap().display().to_string(),
+    }]);
+    assert_eq!(data["plan"]["prerequisites"], carried, "{shown}");
+    let kept = record_at(&data["record"]);
+    assert_eq!(kept["plan"]["prerequisites"], carried, "{kept}");
+    assert_eq!(kept["end"]["outcome_key"], DONE_KEY, "{kept}");
 }

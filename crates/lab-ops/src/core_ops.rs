@@ -57,9 +57,9 @@ use crate::{
 use actingcommand_contract::codes::{ContractLocation, ReceiptCode};
 use actingcommand_contract::outcome::{Detail, Outcome};
 use actingcommand_contract::{
-    ContainedTaskRecoveryBinding, ContainedTaskRequest, MAX_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS,
-    MIN_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS, RequestId, RuntimeReceiptState, RuntimeResult,
-    SchedulingPauseExpectation, SchedulingPauseReason,
+    ContainedTaskPrerequisitePath, ContainedTaskRecoveryBinding, ContainedTaskRequest,
+    MAX_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS, MIN_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS, RequestId,
+    RuntimeReceiptState, RuntimeResult, SchedulingPauseExpectation, SchedulingPauseReason,
 };
 use actingcommand_runtime_client::{
     ContainedTaskResetOutcome, PreparedContainedTask, RuntimeClient, RuntimeClientError,
@@ -1343,23 +1343,80 @@ fn run_variables(params: Params<'_>) -> Result<std::collections::BTreeMap<String
     Ok(given.into_iter().collect())
 }
 
+/// Workflow #482 T (`contracts/runtime-interface.md`, "The prerequisite paths of a contained
+/// run"): the `(package_id, path)` words `run start`'s `--prerequisite <package_id>=<path>` gives,
+/// in the order given, read before anything is sent, each refusal `--prerequisite` with its word:
+/// a word without its value (blank, or the word `true` a flag without one leaves) is
+/// `value_missing`; one that is not `<package_id>=<path>` (no `=`, an empty id or an empty path)
+/// `not_recognised`; an id given twice `repeated`, never last-wins. Whether the run's chain
+/// declares each id is the Runtime's to judge.
+fn run_prerequisite_words(params: Params<'_>) -> Result<Vec<(String, String)>, Exit> {
+    let refused = |problem: ArgumentProblem, message: String| {
+        cli_line::failure(
+            &cli_line::usage_invalid(Some("--prerequisite"), problem),
+            Some(message.as_str()),
+        )
+    };
+    let mut given: Vec<(String, String)> = Vec::new();
+    for text in list_of(params, "prerequisite").unwrap_or_default() {
+        if text == "true" || text.trim().is_empty() {
+            return Err(refused(
+                ArgumentProblem::ValueMissing,
+                format!("{RUN_START} takes --prerequisite <package_id>=<path>"),
+            ));
+        }
+        let Some((package_id, path)) = text
+            .split_once('=')
+            .filter(|(package_id, path)| !package_id.is_empty() && !path.is_empty())
+        else {
+            return Err(refused(
+                ArgumentProblem::NotRecognised,
+                format!("--prerequisite {text} is not <package_id>=<path>"),
+            ));
+        };
+        if given.iter().any(|(given, _)| given == package_id) {
+            return Err(refused(
+                ArgumentProblem::Repeated,
+                format!(
+                    "{RUN_START} takes --prerequisite {package_id} once; a repeated prerequisite is \
+                     refused, never last-wins"
+                ),
+            ));
+        }
+        given.push((package_id.to_owned(), path.to_owned()));
+    }
+    Ok(given)
+}
+
 /// Workflow #434 LAB-5G3: the instance `run start` names, resolved by one status read on
 /// `client`, and the run's request: the package, and its recovery package, by their paths made
 /// absolute, and the deadline (absent: the longest a run may have). `run start` reads them so
 /// before it runs or prepares the run, as before. Workflow #463 S3-9: and the values its
 /// `--variable` gives (`ContainedTaskRequest.variables`, `runtime-client` 11), read first: a
-/// refused one reads nothing of the Runtime; without one the request is as before.
+/// refused one reads nothing of the Runtime; without one the request is as before. Workflow #482
+/// T: and the prerequisite paths its `--prerequisite` gives
+/// (`ContainedTaskRequest.prerequisite_paths`, `runtime-client` 17), their words read first, each
+/// path made absolute as the package's is; without one the request is as before.
 fn run_start_request(
     params: Params<'_>,
     client: &RuntimeClient,
 ) -> Result<(String, ContainedTaskRequest), Exit> {
     let variables = run_variables(params)?;
+    let prerequisite_words = run_prerequisite_words(params)?;
     let alias = alias_of(client, required_text(params, "instance")?)?;
     let package = canonical(required_text(params, "package")?)?;
     let recovery = match text(params, "recovery") {
         Some(path) => Some(canonical(path)?),
         None => None,
     };
+    let mut prerequisites = Vec::with_capacity(prerequisite_words.len());
+    for (package_id, path) in prerequisite_words {
+        let path = canonical(&path)?;
+        prerequisites.push(
+            ContainedTaskPrerequisitePath::new(package_id, path.display().to_string())
+                .map_err(|_| usage("--prerequisite", ArgumentProblem::Unusable))?,
+        );
+    }
     let deadline = match duration(params, "deadline")? {
         Some(deadline) => millis(deadline),
         None => ContainedTaskRequest::MAX_RESPONSE_DEADLINE_MS,
@@ -1373,6 +1430,13 @@ fn run_start_request(
         })
         .and_then(|request| request.with_response_deadline_ms(deadline))
         .map_err(|_| usage("<package>", ArgumentProblem::Unusable))?;
+    let request = if prerequisites.is_empty() {
+        request
+    } else {
+        request
+            .with_prerequisite_paths(prerequisites)
+            .map_err(|_| usage("--prerequisite", ArgumentProblem::Unusable))?
+    };
     if variables.is_empty() {
         return Ok((alias, request));
     }

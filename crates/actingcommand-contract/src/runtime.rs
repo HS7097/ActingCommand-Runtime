@@ -116,7 +116,9 @@ pub use goals::*;
 // sends or is answered; and Workflow #503 FACT-P, the request member `InstanceFactSnapshot.page`
 // (`InstanceFactPage`) and the answer member `page` (`InstanceFactPageAnswer`), which only a
 // request with the member gets. Every part and every request of 15 is answered byte for byte as
-// before, declared [12, 16].
+// before, declared [12, 16]. Revision 17 (Workflow #482 T, since 0.12.110): the request member
+// `ContainedTaskRequest.prerequisite_paths` (`ContainedTaskPrerequisitePath`), which only a direct
+// run given paths sends; a request without it is byte for byte that of 16, declared [12, 17].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";
@@ -3040,6 +3042,68 @@ pub struct ContainedTaskRequest {
     /// answered, as before.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     variables: std::collections::BTreeMap<String, serde_json::Value>,
+    /// Workflow #482 T (since 0.12.110; `runtime-client` 17; `contracts/runtime-interface.md`, "The
+    /// prerequisite paths of a contained run"): where a direct run reads a prerequisite package its
+    /// chain declares, by that package's id, in place of the standard-pack registry's entry; the
+    /// host's scheduled path never reads it. Absent when empty, so a request without paths
+    /// serializes, and is answered, as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    prerequisite_paths: Vec<ContainedTaskPrerequisitePath>,
+}
+
+/// Workflow #482 T (since 0.12.110; `runtime-client` 17): one prerequisite package of a direct run
+/// by its id and the path it is read at. The path is held to a contained task's package path
+/// (`invalid_contained_task_path`); whether a layer of the run's chain takes the id is the host's
+/// to judge.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContainedTaskPrerequisitePath {
+    package_id: String,
+    package_path: String,
+}
+
+impl ContainedTaskPrerequisitePath {
+    pub fn new(
+        package_id: impl Into<String>,
+        package_path: impl Into<String>,
+    ) -> RuntimeContractResult<Self> {
+        let path = Self {
+            package_id: package_id.into(),
+            package_path: package_path.into(),
+        };
+        path.validate()?;
+        Ok(path)
+    }
+
+    pub fn validate(&self) -> RuntimeContractResult<()> {
+        if self.package_path.trim().is_empty()
+            || self.package_path.len() > MAX_CONTAINED_TASK_PATH_BYTES
+            || self.package_path.contains('\0')
+        {
+            return Err(RuntimeContractError::new(
+                RuntimeContractCode::InvalidContainedTaskPath,
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn package_id(&self) -> &str {
+        &self.package_id
+    }
+
+    pub fn package_path(&self) -> &str {
+        &self.package_path
+    }
+}
+
+impl fmt::Debug for ContainedTaskPrerequisitePath {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ContainedTaskPrerequisitePath")
+            .field("package_id", &self.package_id)
+            .field("package_path", &"<redacted-path>")
+            .finish()
+    }
 }
 
 const fn default_contained_task_response_deadline_ms() -> u64 {
@@ -3056,6 +3120,7 @@ impl ContainedTaskRequest {
             recovery: None,
             response_deadline_ms: Self::DEFAULT_RESPONSE_DEADLINE_MS,
             variables: std::collections::BTreeMap::new(),
+            prerequisite_paths: Vec::new(),
         };
         request.validate()?;
         Ok(request)
@@ -3094,6 +3159,9 @@ impl ContainedTaskRequest {
             return Err(RuntimeContractError::new(
                 RuntimeContractCode::InvalidContainedTaskVariableName,
             ));
+        }
+        for path in &self.prerequisite_paths {
+            path.validate()?;
         }
         Ok(())
     }
@@ -3145,6 +3213,23 @@ impl ContainedTaskRequest {
         self.validate()?;
         Ok(self)
     }
+
+    /// Workflow #482 T: the prerequisite packages the run is to read at the paths given, by id;
+    /// empty for a run whose every layer is the registry's.
+    pub fn prerequisite_paths(&self) -> &[ContainedTaskPrerequisitePath] {
+        &self.prerequisite_paths
+    }
+
+    /// Workflow #482 T: this request with the prerequisite paths `paths`, each checked by
+    /// [`ContainedTaskPrerequisitePath::validate`].
+    pub fn with_prerequisite_paths(
+        mut self,
+        paths: Vec<ContainedTaskPrerequisitePath>,
+    ) -> RuntimeContractResult<Self> {
+        self.prerequisite_paths = paths;
+        self.validate()?;
+        Ok(self)
+    }
 }
 
 impl fmt::Debug for ContainedTaskRequest {
@@ -3155,6 +3240,7 @@ impl fmt::Debug for ContainedTaskRequest {
             .field("recovery", &self.recovery)
             .field("response_deadline_ms", &self.response_deadline_ms)
             .field("variables", &self.variables)
+            .field("prerequisite_paths", &self.prerequisite_paths)
             .finish()
     }
 }
@@ -7240,3 +7326,8 @@ mod gate_392_da5ab;
 // Workflow #463 S3-8: the request member `ContainedTaskRequest.variables` (`runtime-client` 11).
 #[cfg(test)]
 mod gate_463_s38;
+
+// Workflow #482 T: the request member `ContainedTaskRequest.prerequisite_paths` (`runtime-client`
+// 17).
+#[cfg(test)]
+mod gate_482_t;

@@ -1070,3 +1070,11 @@ tests = [
     "actingcommand-runtime-client::lib::tests::gate_503_factp::factp_c4_a_runtime_that_drops_the_member_still_answers_the_whole_read",
 ]
 incident = ["#503 FACT-P"]
+
+# Workflow #482 T (0.12.110; brief rd-1123/brief-onestep-t.md; contracts/runtime-interface.md, "The prerequisite paths of a contained run"; contracts/component-interfaces.md, the runtime-client row 17): ContainedTaskRequest's member prerequisite_paths ([{package_id, package_path}]). A request without paths, and the same request given none, encode byte for byte as revision 16's request with no prerequisite_paths member, alone and in the run's envelope; a request with two paths round-trips them in order, alone and in the run's envelope, and validates; a path that is blank, holds a NUL or is longer than a contained task's path is invalid_contained_task_path, through the constructor and a decoded request's validate alike; an entry with another member does not decode
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::runtime::gate_482_t::t_a_request_without_paths_is_todays_and_one_with_paths_round_trips",
+]
+incident = ["#482 T"]

@@ -1782,3 +1782,35 @@ test = "actingcommand-lab::lib::gate_463_s210::s210_a_target_that_reads_the_whol
 ruling = "#482 CROP (0.12.110; the coordinator's work order rd-1123/brief-onestep-crop.md: a regression case's scene pastes only the regions its own page reads)"
 reason = "Its requirement changed on purpose: it pinned that a mark over the whole frame on one page makes every case's scene the whole frame and names every case record_case_whole_frame; from CROP on only the case of the page that reads the whole frame is so, so the name said what no longer holds."
 covered_by = "actingcommand-lab::lib::gate_463_s210::crop_a_target_that_reads_the_whole_frame_makes_only_its_pages_scene_the_whole_frame, in the exec.toml row of #482 CROP: the same recording, the final case's scene its whole frame and named record_case_whole_frame with whole_4 alone, the other cases holding their squares alone, every case passing."
+
+# apps.toml, the row of Workflow #429 R-0b (the build's runtime-client range; Workflow #482 T).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_12_to_16"
+ruling = "Workflow #482 T (0.12.110; the coordinator's work order rd-1123/brief-onestep-t.md: a direct run's request member ContainedTaskRequest.prerequisite_paths takes runtime-client 17, declared [12, 17])"
+reason = "Renamed: the name gave the range [12, 16] the build declared at Workflow #455 RR4b-2 and Workflow #503 FACT-P, while the test asserts [12, 17] since Workflow #482 T (runtime-client max 17), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_12_to_17, in the apps.toml row of Workflow #429 R-0b: the build's own declaration speaks runtime-client [12, 17]."
+
+# apps.toml, the row of #480 PG-2e (the build's runtime-client range and the rows that state it; Workflow #482 T).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_12_to_16_and_its_rows_say_so"
+ruling = "Workflow #482 T (0.12.110; the coordinator's work order rd-1123/brief-onestep-t.md: a direct run's request member ContainedTaskRequest.prerequisite_paths takes runtime-client 17, declared [12, 17])"
+reason = "Renamed: the name gave the range [12, 16] and the row of revision 16, while the test asserts the declaration [12, 17] and the rows of revision 12 (its floor 12) and 17 (the range), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_12_to_17_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [12, 17], the row of revision 12 says min is 12 and the row of revision 17 declares [12, 17]."
+
+# host.toml, the row of Workflows #456 and #458, whose third test Workflow #456's 0.12.110 adapts and renames.
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_458_close_isolates::close456_a_keyless_observations_close_lease_refused_for_its_own_key_fences_only_its_instance"
+ruling = "Workflow #456 (Runtime 0.12.110; contracts/read-session-resource-close.md; the coordinator's work order rd-1123/brief-456-close-ahead.md: a capture failure of an instance without a lease of its own closes its session under the session close ahead; a queued claim the pause holds back and the takeover cooldown fence no longer, a lease that holds the device still does)"
+reason = "Its requirement changed on purpose: it pinned that a keyless observation's dedicated close lease, refused in the takeover cooldown (lease_cooldown) and by the instance's own claim its pause holds back (lease_busy), fences the instance. That observation now asks for no dedicated close lease: its session is closed under the session close ahead, which neither refuses, so the fence it pinned no longer exists; the name said the opposite of what the test now asserts."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_458_close_isolates::close456_a_keyless_capture_failure_without_a_lease_closes_its_session_ahead_and_fences_nothing, in the same host.toml row (the same two holds, a paired open that fails: nothing fenced, no refusal recorded, the session closed once, the held claim waiting, the next observation completing); what still fences, a lease of another member holding the device, in gate_mapp1d::close456_a_members_capture_failure_while_another_members_lease_holds_the_device_still_fences_it (the same row), and the lapsed lease the close reuses in gate_411_a52::a52_t2_a_close_under_a_lapsed_lease_fences_only_its_instance (host key 172)."
+
+# host.toml, the row of #411 A52 with key 171, whose test Workflow #456's 0.12.110 adapts and renames.
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_411_a52::a52_t1_a_close_lease_the_queue_refuses_fails_only_the_observe_and_the_next_holder_closes"
+ruling = "Workflow #456 (Runtime 0.12.110; contracts/read-session-resource-close.md; the coordinator's work order rd-1123/brief-456-close-ahead.md: a capture failure of an instance without a lease of its own closes its session under the session close ahead, which no waiting entry refuses)"
+reason = "Its requirement changed on purpose: it pinned that a claim waiting behind a failing keyless observe refuses the observe's dedicated close lease (lease_transfer_not_safe, recorded once) and that the claim's own lease end closes the session. The observe now asks for no dedicated close lease and closes the session ahead of the waiting claim, so the refusal and the hand-over of the close it pinned no longer exist; the name said what the test no longer asserts."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_411_a52::a52_t1_a_failing_observe_closes_its_session_ahead_of_the_claim_that_waits, in the same host.toml row (key 171): the same claim waiting behind the same failing observe; the observe fails capture_failed, not fatal, no refusal is recorded, nothing is fenced, the session is closed once under a fenced close before the claim is granted, and the next observe completes."
