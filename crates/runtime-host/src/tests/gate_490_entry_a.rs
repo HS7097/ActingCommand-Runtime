@@ -2967,6 +2967,20 @@ fn suppressions(host: &RuntimeHost) -> Vec<(RecoveryLadderSuppression, u64)> {
         .collect()
 }
 
+/// #71 FLK-22: waits until the host holds `count` `recovery_ladder_suppressed` records. The lease
+/// sweep lets a kept recovery go in two steps, taken out of what the instance keeps and then
+/// recorded, and the Runtime's own sweep thread (every 50 ms) may be the one that let it go: a test
+/// that has read the recovery as no longer kept may read the records between the two steps. The
+/// wait ends at the record; the caller then asserts the whole list, so one record too many still
+/// fails there.
+fn wait_for_suppressions(host: &RuntimeHost, count: usize) {
+    wait_until_or(
+        "the dropped recovery's record",
+        || suppressions(host).len() >= count,
+        || format!("suppressions: {:?}", suppressions(host)),
+    );
+}
+
 /// `ConfigureSettings` of one key while the Runtime runs, as a client sends it.
 fn configure(host: &RuntimeHost, key: &str, value: Value) {
     let ids = IdentifierIssuer::new().expect("identifier issuer");
@@ -5434,6 +5448,7 @@ fn ladder_hold_t3_a_pause_lets_the_kept_recovery_go() {
     assert_eq!(paused.state(), RuntimeReceiptState::Completed, "{paused:?}");
     replay.tick();
     assert_eq!(kept(&replay), None, "the sweep's tick lets it go");
+    wait_for_suppressions(&replay.host, 2);
     assert_eq!(
         suppressions(&replay.host),
         vec![
@@ -6386,6 +6401,7 @@ fn ladder_hold_t12_a_resume_lets_the_kept_recovery_go() {
         "{resumed:?}"
     );
     assert_eq!(kept(&replay), None, "let go by the resume at the latest");
+    wait_for_suppressions(&replay.host, 2);
     assert_eq!(
         suppressions(&replay.host),
         vec![
@@ -6444,6 +6460,7 @@ fn ladder_hold_t13_an_entry_block_set_on_the_instance_lets_the_kept_recovery_go(
     );
     replay.tick();
     assert_eq!(kept(&replay), None, "the block lets the kept recovery go");
+    wait_for_suppressions(&replay.host, 3);
     assert_eq!(
         suppressions(&replay.host),
         vec![
