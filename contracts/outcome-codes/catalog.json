@@ -318,6 +318,30 @@
       "type": "integer",
       "description": "The relief line in effect, in bytes: the lesser of emulator_control.relief_commit_bytes and emulator_control.start_commit_reserve_bytes, below which for the confirm time the Runtime stops one emulator that runs nothing (#503 MEM-R)."
     },
+    "desktop": {
+      "type": "name",
+      "description": "A desktop of the Runtime's window station, by its name: where a running emulator's window is (a record of emulators), or the desktop a read of where the emulator host program runs could not open (Workflow #511 HOSTDESK-2, since 0.12.114)."
+    },
+    "landing_desktop": {
+      "type": "name",
+      "description": "The desktop an emulator started now would land on: the emulator host program's, or the Runtime's own while the host program does not run (Workflow #511 HOSTDESK-2, since 0.12.114)."
+    },
+    "emulators": {
+      "type": "records",
+      "fields": {
+        "desktop": "required",
+        "instance_index": "optional"
+      },
+      "description": "The running emulators a read of where the emulator host program runs found, one record each: the desktop its window is on, and its vendor instance number when its command line gives one (Workflow #511 HOSTDESK-2, since 0.12.114)."
+    },
+    "service_duplicated": {
+      "type": "boolean",
+      "description": "Whether a service the emulators share ran twice when a decision to start an emulator read where the emulator host program runs (Workflow #511 HOSTDESK-2, since 0.12.114)."
+    },
+    "placement_unreadable": {
+      "type": "vocab:host_placement_unreadable",
+      "description": "Why a read of where the emulator host program runs could not tell, on emulator_host_unreadable (Workflow #511 HOSTDESK-2, since 0.12.114; contracts/emulator-control.md \"Where the emulator host runs\")."
+    },
     "carried_bytes": {
       "type": "integer",
       "description": "The size of the release an offline installer carries, in bytes."
@@ -7090,6 +7114,43 @@
         },
         "start": {
           "description": "The Start phase."
+        }
+      }
+    },
+    "host_placement_unreadable": {
+      "description": "Why a read of where the emulator host program runs could not tell, the value placement_unreadable of emulator_host_unreadable and the status member emulator_host.placement.host.cause (Workflow #511 HOSTDESK-2, since 0.12.114; contracts/emulator-control.md \"Where the emulator host runs\").",
+      "review": "pending",
+      "source": {
+        "file": "crates/actingcommand-contract/src/runtime/emulator_host.rs",
+        "enum": "EmulatorHostUnreadable"
+      },
+      "tokens": {
+        "window_station_unreadable": {
+          "description": "The Runtime's own window station could not be named."
+        },
+        "window_station_not_interactive": {
+          "description": "The Runtime's window station is not the interactive one, so its desktops are not the person's."
+        },
+        "processes_unlisted": {
+          "description": "The processes could not be listed."
+        },
+        "desktops_unlisted": {
+          "description": "The desktops of the window station could not be listed."
+        },
+        "desktop_unopenable": {
+          "description": "A desktop the window station lists could not be opened to read its windows."
+        },
+        "process_identity_changed": {
+          "description": "A process that owns a window the read counts is not the process of the listing any more: it ended, or its id now names another process."
+        },
+        "host_without_window": {
+          "description": "The host program runs but has no top-level window on any desktop yet."
+        },
+        "host_on_several_desktops": {
+          "description": "The host program's windows are on two desktops or more."
+        },
+        "read_bound_exceeded": {
+          "description": "The read did not end within its bound."
         }
       }
     },

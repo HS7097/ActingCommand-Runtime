@@ -566,6 +566,25 @@ impl HostShared {
         // emulator watch made there, so a used-up bound holds the instance no longer.
         self.forget_watch_restarts(resolved.instance_id())
             .map_err(RequestFailure::poison_without_terminal)?;
+        // Workflow #511 HOSTDESK-2 (the owner's ruling): a start or restart while where
+        // the emulator host program runs is a danger state is refused before its claim, nothing
+        // driven; a read that cannot tell, or a setting not met, refuses nothing. A stop never
+        // asks.
+        if matches!(
+            action,
+            EmulatorInstanceAction::Start | EmulatorInstanceAction::Restart
+        ) && let Some(hazard) = self
+            .start_hazard(resolved.instance_id(), instance_alias, false)
+            .map_err(RequestFailure::poison_without_terminal)?
+        {
+            return Err(self.refuse_control_for_hazard(
+                links,
+                action,
+                resolved.instance_id(),
+                instance_alias,
+                &hazard,
+            ));
+        }
         let mut key = self.await_emulator_control_claim(original, instance_alias, connection_id)?;
         // The binding is read again on the key: another control may have changed it meanwhile.
         let driven = match self.resolve_instance(instance_alias) {
@@ -2354,7 +2373,9 @@ impl HostShared {
 
     /// Appends `command.rejected` then the `runtime.failed` record (exit code, native detail,
     /// primary detail) through the required-failure path; the rejected event is the terminal.
-    fn emulator_control_failure(
+    /// Workflow #511 HOSTDESK-2: also a start refused for where the emulator host program runs
+    /// (`refuse_control_for_hazard`).
+    pub(super) fn emulator_control_failure(
         &self,
         links: EventLinksDraft,
         event_action: EventAction,

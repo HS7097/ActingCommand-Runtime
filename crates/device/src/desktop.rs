@@ -10,8 +10,17 @@
 //! the calls on Windows and answers [`DesktopSystemError::Unsupported`] on every other platform.
 //! Nothing here creates, switches or closes a desktop it did not open, and nothing starts, stops or
 //! ends a process; no call sends a window message, so none of them waits on another process.
+//!
+//! Workflow #511 HOSTDESK-2 (the same release): the read gives where the host program runs, each
+//! desktop's emulators (one desktop too), whether a service runs twice and the desktop the calling
+//! thread runs on ([`DesktopSystem::thread_desktop_name`], the Runtime's own). Two judgements of a
+//! read, both only from what it found: the danger states ([`placement_hazard`]) and why it differs
+//! from where the setting wants the host program ([`placement_mismatch`]).
 
-use actingcommand_contract::{EmulatorHostPlacement, EmulatorHostSide, EmulatorHostUnreadable};
+use actingcommand_contract::{
+    EmulatorHostMismatch, EmulatorHostPlace, EmulatorHostPlacement, EmulatorHostSide,
+    EmulatorHostTarget, EmulatorHostUnreadable,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
@@ -22,6 +31,11 @@ pub const HOST_PLACEMENT_READ_BOUND: Duration = Duration::from_secs(2);
 
 /// The interactive window station, the one whose desktops a person sees.
 pub const INTERACTIVE_WINDOW_STATION: &str = "WinSta0";
+
+/// Workflow #511 HOSTDESK-2: the interactive window station's default desktop, where a person
+/// works and where the vendor's host program runs unless something moved it: the desktop of the
+/// setting `foreground`.
+pub const DEFAULT_DESKTOP: &str = "Default";
 
 /// Why a call of [`DesktopSystem`] gave no answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,6 +64,9 @@ pub struct ProcessSnapshotEntry {
 pub trait DesktopSystem {
     /// The name of this process's window station (its self-check).
     fn window_station_name(&self) -> Result<String, DesktopSystemError>;
+    /// Workflow #511 HOSTDESK-2: the name of the desktop the calling thread runs on, the
+    /// Runtime's own (where a program the Runtime starts lands unless told otherwise).
+    fn thread_desktop_name(&self) -> Result<String, DesktopSystemError>;
     /// The desktops of this process's window station that this process may enumerate, in the
     /// order the window station lists them.
     fn desktop_names(&self) -> Result<Vec<String>, DesktopSystemError>;
@@ -92,33 +109,142 @@ pub struct HostProgramRoles {
 }
 
 /// One bounded read of where the host program of `roles` runs, through `system`, within
-/// `bound`. `None` when the platform has no window stations; otherwise the placement:
-/// - `split` when the emulators' windows are on two desktops or more, or a service runs twice;
-/// - else `not_running` when no process of the host program runs;
-/// - else `on_desktop` when every window of the host program is on one desktop;
-/// - else `unreadable`, with its cause, as when any step fails.
+/// `bound`. `None` when the platform has no window stations; otherwise the placement
+/// (Workflow #511 HOSTDESK-2):
+/// - `host`: `not_running` when no process of the host program runs; `on_desktop` when every
+///   window of the host program is on one desktop; else `unreadable` with its cause, as when any
+///   step of the read fails;
+/// - `emulators`: one side per desktop that holds an emulator's window, one desktop too, its
+///   instance numbers ascending and how many emulators give none; empty when the read failed;
+/// - `service_duplicated`: whether a service runs twice; `false` when the read failed;
+/// - `runtime_desktop`: the calling thread's desktop, the Runtime's own; absent when it could not
+///   be named.
 ///
 /// A window counts only while its process is the process of the snapshot: one whose id now
 /// names a process of another creation time, or none, makes the read `unreadable`
-/// (`process_identity_changed`) rather than be taken for the host program's.
+/// (`process_identity_changed`) rather than be taken for the host program's or an emulator's.
 pub fn read_host_placement(
     system: &dyn DesktopSystem,
     roles: &HostProgramRoles,
     bound: Duration,
 ) -> Option<EmulatorHostPlacement> {
-    match placement(system, roles, bound) {
-        Ok(placement) => Some(placement),
-        Err(Unread::Unsupported) => None,
+    let runtime_desktop = match system.thread_desktop_name() {
+        Ok(name) => Some(name),
+        Err(DesktopSystemError::Unsupported) => return None,
+        Err(DesktopSystemError::Os(_) | DesktopSystemError::PastDeadline) => None,
+    };
+    let found = match placement(system, roles, bound) {
+        Ok(found) => found,
+        Err(Unread::Unsupported) => return None,
         Err(Unread::Cause {
             cause,
             desktop,
             os_error,
-        }) => Some(EmulatorHostPlacement::Unreadable {
-            cause,
-            desktop,
-            os_error,
-        }),
+        }) => Found {
+            host: EmulatorHostPlace::Unreadable {
+                cause,
+                desktop,
+                os_error,
+            },
+            emulators: Vec::new(),
+            service_duplicated: false,
+        },
+    };
+    Some(EmulatorHostPlacement {
+        host: found.host,
+        emulators: found.emulators,
+        service_duplicated: found.service_duplicated,
+        runtime_desktop,
+    })
+}
+
+/// Workflow #511 HOSTDESK-2: the desktop an emulator started now would land on, as `placement`
+/// found it: the host program's while it runs on one desktop (it starts the emulators); the
+/// Runtime's own while it does not run (the vendor's command line, run by the Runtime, brings the
+/// host program up there). `None` when the read cannot tell.
+pub fn landing_desktop(placement: &EmulatorHostPlacement) -> Option<&str> {
+    match &placement.host {
+        EmulatorHostPlace::OnDesktop { desktop } => Some(desktop.as_str()),
+        EmulatorHostPlace::NotRunning => placement.runtime_desktop.as_deref(),
+        EmulatorHostPlace::Unreadable { .. } => None,
     }
+}
+
+/// Workflow #511 HOSTDESK-2: a danger state of one read, in which an emulator started now would
+/// not come up or would split the emulators over two desktops. Each is what the read found, never
+/// what it could not tell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlacementHazard {
+    /// The emulators' windows are on two desktops or more, or a service runs twice.
+    /// `service_alone`: only a service runs twice (every emulator's window on one desktop, or
+    /// none), which a service hand-over shows for a moment too, so a later read must confirm it.
+    Split { service_alone: bool },
+    /// Every running emulator's window is on the desktop `running`, while an emulator started now
+    /// would land on the desktop `landing` ([`landing_desktop`]).
+    Misplaced { running: String, landing: String },
+}
+
+/// Workflow #511 HOSTDESK-2: the danger state `placement` shows, if any. A read that cannot tell
+/// where a new emulator would land shows none but a split; a host program that only differs from
+/// the setting shows none.
+pub fn placement_hazard(placement: &EmulatorHostPlacement) -> Option<PlacementHazard> {
+    if placement.emulators.len() > 1 {
+        return Some(PlacementHazard::Split {
+            service_alone: false,
+        });
+    }
+    if placement.service_duplicated {
+        return Some(PlacementHazard::Split {
+            service_alone: true,
+        });
+    }
+    let [running] = placement.emulators.as_slice() else {
+        return None;
+    };
+    let landing = landing_desktop(placement)?;
+    (!running.desktop.eq_ignore_ascii_case(landing)).then(|| PlacementHazard::Misplaced {
+        running: running.desktop.clone(),
+        landing: landing.to_owned(),
+    })
+}
+
+/// Workflow #511 HOSTDESK-2: the desktop the setting `target` names, `background` being
+/// `background_desktop`.
+pub fn target_desktop(target: EmulatorHostTarget, background_desktop: &str) -> &str {
+    match target {
+        EmulatorHostTarget::Foreground => DEFAULT_DESKTOP,
+        EmulatorHostTarget::Background => background_desktop,
+    }
+}
+
+/// Workflow #511 HOSTDESK-2: why `placement` differs from the desktop `target_desktop` the
+/// setting names: the host program on another desktop first, else an emulator's window on another
+/// desktop while the host program does not run or runs on the setting's. `None` while it does
+/// not differ, and while the read cannot tell where the host program runs.
+pub fn placement_mismatch(
+    placement: &EmulatorHostPlacement,
+    target_desktop: &str,
+) -> Option<EmulatorHostMismatch> {
+    match &placement.host {
+        EmulatorHostPlace::Unreadable { .. } => None,
+        EmulatorHostPlace::OnDesktop { desktop }
+            if !desktop.eq_ignore_ascii_case(target_desktop) =>
+        {
+            Some(EmulatorHostMismatch::HostOnOtherDesktop)
+        }
+        EmulatorHostPlace::OnDesktop { .. } | EmulatorHostPlace::NotRunning => placement
+            .emulators
+            .iter()
+            .any(|side| !side.desktop.eq_ignore_ascii_case(target_desktop))
+            .then_some(EmulatorHostMismatch::EmulatorsOnOtherDesktop),
+    }
+}
+
+/// What [`placement`] found of the processes and their windows.
+struct Found {
+    host: EmulatorHostPlace,
+    emulators: Vec<EmulatorHostSide>,
+    service_duplicated: bool,
 }
 
 /// Why [`placement`] gave no placement of its own.
@@ -197,7 +323,7 @@ fn placement(
     system: &dyn DesktopSystem,
     roles: &HostProgramRoles,
     bound: Duration,
-) -> Result<EmulatorHostPlacement, Unread> {
+) -> Result<Found, Unread> {
     let started = system.now();
     // The self-check: only the interactive window station's desktops are the person's.
     let station = system.window_station_name().map_err(|error| {
@@ -234,8 +360,12 @@ fn placement(
             .count()
             > 1
     });
-    if hosts.is_empty() && emulators.is_empty() && !service_duplicated {
-        return Ok(EmulatorHostPlacement::NotRunning);
+    if hosts.is_empty() && emulators.is_empty() {
+        return Ok(Found {
+            host: EmulatorHostPlace::NotRunning,
+            emulators: Vec::new(),
+            service_duplicated,
+        });
     }
     time_left(system, started, bound)?;
     let desktops = system
@@ -277,38 +407,51 @@ fn placement(
             ));
         }
     }
+    // HOSTDESK-2: every desktop that holds an emulator's window is a side, one too; its command
+    // lines are read only then.
     let emulator_desktops = desktops_of(&emulators, &windows_on);
-    if emulator_desktops.len() > 1 || service_duplicated {
+    if !emulator_desktops.is_empty() {
         time_left(system, started, bound)?;
-        let sides = emulator_desktops
-            .iter()
-            .map(|&index| {
-                side(
-                    system,
-                    roles,
-                    &desktops[index],
-                    index,
-                    &emulators,
-                    &windows_on,
-                )
-            })
-            .collect();
-        return Ok(EmulatorHostPlacement::Split {
-            sides,
-            service_duplicated,
-        });
     }
-    if hosts.is_empty() {
-        return Ok(EmulatorHostPlacement::NotRunning);
-    }
-    let host_desktops = desktops_of(&hosts, &windows_on);
-    let mut on = host_desktops.iter();
-    match (on.next(), on.next()) {
-        (Some(&index), None) => Ok(EmulatorHostPlacement::OnDesktop {
-            desktop: desktops[index].clone(),
-        }),
-        (None, _) => Err(Unread::cause(EmulatorHostUnreadable::HostWithoutWindow)),
-        (Some(_), Some(_)) => Err(Unread::cause(EmulatorHostUnreadable::HostOnSeveralDesktops)),
+    let sides = emulator_desktops
+        .iter()
+        .map(|&index| {
+            side(
+                system,
+                roles,
+                &desktops[index],
+                index,
+                &emulators,
+                &windows_on,
+            )
+        })
+        .collect();
+    let host = if hosts.is_empty() {
+        EmulatorHostPlace::NotRunning
+    } else {
+        let host_desktops = desktops_of(&hosts, &windows_on);
+        let mut on = host_desktops.iter();
+        match (on.next(), on.next()) {
+            (Some(&index), None) => EmulatorHostPlace::OnDesktop {
+                desktop: desktops[index].clone(),
+            },
+            (None, _) => host_unreadable(EmulatorHostUnreadable::HostWithoutWindow),
+            (Some(_), Some(_)) => host_unreadable(EmulatorHostUnreadable::HostOnSeveralDesktops),
+        }
+    };
+    Ok(Found {
+        host,
+        emulators: sides,
+        service_duplicated,
+    })
+}
+
+/// The host program's place when the read could tell everything but where it runs.
+fn host_unreadable(cause: EmulatorHostUnreadable) -> EmulatorHostPlace {
+    EmulatorHostPlace::Unreadable {
+        cause,
+        desktop: None,
+        os_error: None,
     }
 }
 
@@ -366,6 +509,10 @@ impl DesktopSystem for SystemDesktop {
         os::window_station_name()
     }
 
+    fn thread_desktop_name(&self) -> Result<String, DesktopSystemError> {
+        os::thread_desktop_name()
+    }
+
     fn desktop_names(&self) -> Result<Vec<String>, DesktopSystemError> {
         os::desktop_names()
     }
@@ -401,6 +548,10 @@ impl DesktopSystem for SystemDesktop {
 #[cfg(not(windows))]
 impl DesktopSystem for SystemDesktop {
     fn window_station_name(&self) -> Result<String, DesktopSystemError> {
+        Err(DesktopSystemError::Unsupported)
+    }
+
+    fn thread_desktop_name(&self) -> Result<String, DesktopSystemError> {
         Err(DesktopSystemError::Unsupported)
     }
 
@@ -455,10 +606,11 @@ mod os {
     use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
     use windows_sys::Win32::System::StationsAndDesktops::{
         CloseDesktop, DESKTOP_ENUMERATE, DESKTOP_READOBJECTS, EnumDesktopWindows, EnumDesktopsW,
-        GetProcessWindowStation, GetUserObjectInformationW, OpenDesktopW, UOI_NAME,
+        GetProcessWindowStation, GetThreadDesktop, GetUserObjectInformationW, OpenDesktopW,
+        UOI_NAME,
     };
     use windows_sys::Win32::System::Threading::{
-        GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        GetCurrentThreadId, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
 
@@ -556,13 +708,30 @@ mod os {
         if station.is_null() {
             return Err(last_error());
         }
+        object_name(station)
+    }
+
+    /// Workflow #511 HOSTDESK-2: the name of the calling thread's desktop.
+    pub(super) fn thread_desktop_name() -> Result<String, DesktopSystemError> {
+        // SAFETY: takes nothing.
+        let thread = unsafe { GetCurrentThreadId() };
+        // SAFETY: the calling thread's own id; the handle the system answers needs no close.
+        let desktop = unsafe { GetThreadDesktop(thread) };
+        if desktop.is_null() {
+            return Err(last_error());
+        }
+        object_name(desktop)
+    }
+
+    /// The name of the window station or desktop `object`, a live handle this process holds.
+    fn object_name(object: HANDLE) -> Result<String, DesktopSystemError> {
         let mut name = [0u16; NAME_UNITS];
         let mut needed = 0u32;
-        // SAFETY: a live window station handle, a writable buffer of the byte length given and
-        // a writable length.
+        // SAFETY: a live window station or desktop handle, a writable buffer of the byte length
+        // given and a writable length.
         let read = unsafe {
             GetUserObjectInformationW(
-                station,
+                object,
                 UOI_NAME,
                 name.as_mut_ptr().cast::<c_void>(),
                 (NAME_UNITS * size_of::<u16>()) as u32,

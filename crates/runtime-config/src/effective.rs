@@ -38,9 +38,9 @@ use crate::table::{
 use crate::touch::TouchConfig;
 use crate::value::{canonical_json, parse_value, scalar_json};
 use crate::{
-    agent_wake, device_link, device_state, display_safe_area, emulator_control, execution, host,
-    host_claims, idle, instance, ledger_observer, performance, recovery_ladder, scheduling,
-    startup_discovery, store_foreground, touch,
+    agent_wake, device_link, device_state, display_safe_area, emulator_control, emulator_host,
+    execution, host, host_claims, idle, instance, ledger_observer, performance, recovery_ladder,
+    scheduling, startup_discovery, store_foreground, touch,
 };
 use actingcommand_contract::outcome::{BlackoutSource, Outcome};
 use actingcommand_contract::{
@@ -551,6 +551,12 @@ impl EffectiveConfig {
         &self,
     ) -> Result<emulator_control::EmulatorStartGateConfig, ConfigFailure> {
         emulator_control::EmulatorStartGateConfig::parse(&|key: &str| self.value_or_shipped(key))
+    }
+
+    /// Workflow #511 HOSTDESK-2: the `emulator_host` section in effect (`next_start`,
+    /// `background_desktop`, `duplicate_confirm_ms`), checked whole.
+    pub fn emulator_host(&self) -> Result<emulator_host::EmulatorHostConfig, ConfigFailure> {
+        emulator_host::EmulatorHostConfig::parse(&|key: &str| self.value_or_shipped(key))
     }
 
     /// Workflow #385 P-c: the `performance` section in effect, checked whole (PERF §4.1,
@@ -1128,6 +1134,9 @@ impl EffectiveConfig {
             self.restart_exit_wait_ms()?;
             self.emulator_watch()?;
             self.emulator_start_gate()?;
+        }
+        if sections.contains(emulator_host::SECTION) {
+            self.emulator_host()?;
         }
         if sections.contains(execution::SECTION) {
             self.capture_cadence()?;

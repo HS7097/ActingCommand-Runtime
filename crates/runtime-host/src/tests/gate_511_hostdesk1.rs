@@ -6,11 +6,13 @@
 // never on a connection bound to `ui`. Behind a provider without one (the fake's default, as every
 // provider but the registry with an emulator bound by discovery) every status is answered as before
 // this slice, on every channel; a provider with one is read once per answer on `lab` and `cli` and
-// never on `ui`, whose answer stays the one before this slice.
+// never on `ui`, whose answer stays the one before this slice. HOSTDESK-2 (the same release)
+// changed the member's shape in place: the read beside the setting and its mismatch.
 
 use super::*;
 use actingcommand_contract::{
-    EmulatorHostPlacement, EmulatorHostStatus, RuntimeChannel, RuntimeControlPlaneStatus,
+    EmulatorHostMismatch, EmulatorHostPlace, EmulatorHostPlacement, EmulatorHostStatus,
+    EmulatorHostTarget, RuntimeChannel, RuntimeControlPlaneStatus,
 };
 
 const ALIAS: &str = "node.a";
@@ -25,7 +27,7 @@ const MEMBERS_BEFORE: [&str; 5] = [
 ];
 
 // A connection bound to `channel` by its `BindChannel`.
-fn bound(host: &RuntimeHost, channel: RuntimeChannel) -> TestClient {
+pub(super) fn bound(host: &RuntimeHost, channel: RuntimeChannel) -> TestClient {
     let mut client = TestClient::connect(host);
     let bind = client.request(RuntimeOperation::BindChannel {
         channel,
@@ -38,7 +40,7 @@ fn bound(host: &RuntimeHost, channel: RuntimeChannel) -> TestClient {
 }
 
 // One `Status` on `client`'s connection, its envelope `(actor, source)`.
-fn status_of(
+pub(super) fn status_of(
     client: &mut TestClient,
     actor: EventActor,
     source: EventSource,
@@ -100,8 +102,13 @@ fn hostdesk1_a_backend_without_an_emulator_host_answers_status_as_before_on_ever
 #[test]
 fn hostdesk1_a_lab_connection_reads_where_the_host_runs_and_a_ui_one_gets_status_as_before() {
     let root = TempDir::new().expect("tempdir");
-    let placement = EmulatorHostPlacement::OnDesktop {
-        desktop: "background".to_owned(),
+    let placement = EmulatorHostPlacement {
+        host: EmulatorHostPlace::OnDesktop {
+            desktop: "background".to_owned(),
+        },
+        emulators: Vec::new(),
+        service_duplicated: false,
+        runtime_desktop: Some("Default".to_owned()),
     };
     let reads = Arc::new(AtomicUsize::new(0));
     let host = RuntimeHost::start(
@@ -127,17 +134,35 @@ fn hostdesk1_a_lab_connection_reads_where_the_host_runs_and_a_ui_one_gets_status
     let Some(EmulatorHostStatus {
         observed_at_unix_ms,
         placement: read,
+        next_start,
+        background_desktop,
+        mismatch,
     }) = status.emulator_host().cloned()
     else {
         panic!("the lab answer carries emulator_host: {status:?}");
     };
     assert_eq!(read, placement);
     assert!(observed_at_unix_ms > 0, "{observed_at_unix_ms}");
+    // HOSTDESK-2: the defaults file's setting, which the host program on another desktop does
+    // not meet.
+    assert_eq!(next_start, EmulatorHostTarget::Foreground);
+    assert!(!background_desktop.is_empty());
+    assert_eq!(mismatch, Some(EmulatorHostMismatch::HostOnOtherDesktop));
     assert_eq!(reads.load(Ordering::Acquire), 1, "one read for the answer");
     let encoded = serde_json::to_value(&status).expect("a status encodes");
     assert_eq!(
         encoded["emulator_host"]["placement"],
-        serde_json::json!({"kind": "on_desktop", "desktop": "background"}),
+        serde_json::json!({
+            "host": {"kind": "on_desktop", "desktop": "background"},
+            "emulators": [],
+            "service_duplicated": false,
+            "runtime_desktop": "Default",
+        }),
+        "{encoded}"
+    );
+    assert_eq!(
+        encoded["emulator_host"]["mismatch"],
+        serde_json::json!("host_on_other_desktop"),
         "{encoded}"
     );
 

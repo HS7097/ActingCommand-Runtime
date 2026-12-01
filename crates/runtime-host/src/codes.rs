@@ -233,6 +233,41 @@ actingcommand_contract::outcome_codes! {
         /// `caused_by` what held the Start). A `runtime.failed` record under the instance.
         RecoveryEmulatorStartHandOffRefused => "recovery_emulator_start_hand_off_refused": warning / none,
         // #503 MEM-3 end
+        // Workflow #511 HOSTDESK-2 begin: where the emulator host program runs, read at a start
+        // decision (`contracts/emulator-control.md`, "Where the emulator host runs").
+        /// Warning (Workflow #511 HOSTDESK-2). Automatic emulator starts are held: the emulators'
+        /// windows are on two desktops or more, or a service of the emulators runs twice (keys
+        /// `alias` of the start first in line, `emulators` one record per running emulator with
+        /// its `desktop` and its `instance_index`, `service_duplicated`). Once per episode and
+        /// danger state, host-wide; a `runtime.failed` record under the instance and its report
+        /// line. The cause of the recovery rung's skip when the rung asked.
+        EmulatorAutostartHostSplit => "emulator_autostart_host_split": warning / none,
+        /// Warning (Workflow #511 HOSTDESK-2). Automatic emulator starts are held: every running
+        /// emulator's window is on one desktop and an emulator started now would land on another
+        /// (`landing_desktop`; keys `alias`, `emulators`, `landing_desktop`). Once per episode and
+        /// danger state, host-wide; a `runtime.failed` record under the instance and its report
+        /// line. The cause of the recovery rung's skip when the rung asked.
+        EmulatorAutostartHostMisplaced => "emulator_autostart_host_misplaced": warning / none,
+        /// Info (Workflow #511 HOSTDESK-2). The danger state is gone and a held automatic start
+        /// goes on (keys `alias`, `elapsed_ms` since the episode began). A `runtime.failed` record
+        /// under the instance and its report line.
+        EmulatorAutostartHostClear => "emulator_autostart_host_clear": info / none,
+        /// Error (Workflow #511 HOSTDESK-2). A person's, an agent's or the Lab's emulator start or
+        /// restart is refused before anything is driven: the emulators' windows are on two
+        /// desktops or more, or a service of the emulators runs twice (keys `alias`, `emulators`,
+        /// `service_duplicated`).
+        EmulatorControlHostSplit => "emulator_control_host_split": error / none,
+        /// Error (Workflow #511 HOSTDESK-2). A person's, an agent's or the Lab's emulator start or
+        /// restart is refused before anything is driven: every running emulator's window is on
+        /// one desktop and the emulator would land on another (keys `alias`, `emulators`,
+        /// `landing_desktop`).
+        EmulatorControlHostMisplaced => "emulator_control_host_misplaced": error / none,
+        /// Warning (Workflow #511 HOSTDESK-2). A start decision's read could not tell where the
+        /// emulator host program runs; nothing is held for it (keys `alias`,
+        /// `placement_unreadable`, `desktop`, `os_error`). Once per change of what the reads find,
+        /// host-wide; a `runtime.failed` record under the instance.
+        EmulatorHostUnreadable => "emulator_host_unreadable": warning / none,
+        // Workflow #511 HOSTDESK-2 end
         /// Info. A configured start was performed and the connection preparation after it passed
         /// (Workflow #369 S6c; keys `alias`). A report line.
         EmulatorAutostartStarted => "emulator_autostart_started": info / none,
@@ -2469,6 +2504,9 @@ actingcommand_contract::outcome_locations! {
         ReadDueMonitors => "read_due_monitors",
         // Workflow #369 S6b.
         ReadEmulatorControlClaimTtl => "read_emulator_control_claim_ttl",
+        /// Workflow #511 HOSTDESK-2: the read of where the emulator host program runs that a start
+        /// decision makes, and what it holds or refuses.
+        ReadEmulatorHostPlacement => "read_emulator_host_placement",
         ReadExecutionCloseResult => "read_execution_close_result",
         ReadFactSnapshot => "read_fact_snapshot",
         ReadFactSource => "read_fact_source",

@@ -22,7 +22,9 @@
 //!   `startup_discovery` (Workflow #390 DISC-1); `touch` (Workflow #406 T12);
 //!   `emulator_control` (#411 A50; emu-watch adds the emulator watch's keys, #503 MEM the
 //!   automatic starts' commit reserve and spacing, #503 MEM-R the relief line under it and its
-//!   confirm time); `watchdog` (#411
+//!   confirm time); `emulator_host` (Workflow #511 HOSTDESK-2: the desktop the emulator host
+//!   program's next start belongs on, the background desktop's name, and how long a second read
+//!   takes to confirm a service running twice); `watchdog` (#411
 //!   A66, read by the watchdog and `actingctl` from the configuration file,
 //!   [`watchdog::start_window_ms`]); `execution` (PERF-B1, Workflow #407 B1: the kernel's
 //!   capture cadence); `artifact_store` (Workflow #407 PF-1: how many bytes of a stream one
@@ -76,6 +78,8 @@ pub mod device_state;
 pub mod display_safe_area;
 mod effective;
 pub mod emulator_control;
+// Workflow #511 HOSTDESK-2: `emulator_host.*`, where the emulator host program belongs.
+pub mod emulator_host;
 pub mod execution;
 mod existing;
 pub mod frame_retention;
@@ -128,6 +132,7 @@ pub use emulator_control::{
     RESTART_EXIT_WAIT_MAX_MS as EMULATOR_RESTART_EXIT_WAIT_MAX_MS,
     RESTART_EXIT_WAIT_MS as EMULATOR_RESTART_EXIT_WAIT_MS,
 };
+pub use emulator_host::{EmulatorHostConfig, EmulatorHostFile};
 pub use execution::{
     CaptureCadenceConfig, ExecutionCaptureFile, ExecutionFile, InstanceExecutionCaptureFile,
     InstanceExecutionFile, LoadingFile, LoadingModeConfig,

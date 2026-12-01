@@ -461,7 +461,9 @@ impl HostShared {
     /// Runtime's clock when it ended. A connection bound to `ui`, or one that came `via` the UI,
     /// is not read for: a console of `runtime-client` 17 or lower refuses a status that carries
     /// the member, so it gets every answer as before. `None` there and where the provider has no
-    /// emulator host to read.
+    /// emulator host to read. HOSTDESK-2: beside the read, the `emulator_host` section in effect
+    /// (`next_start`, `background_desktop`) and why the read differs from it (`mismatch`). The
+    /// answer records nothing and holds nothing: a start decision reads for itself.
     fn emulator_host_status(
         &self,
         channel: Option<actingcommand_contract::ChannelBinding>,
@@ -481,9 +483,19 @@ impl HostShared {
             .sample()
             .map_err(RequestFailure::poison_without_terminal)?
             .unix_ms;
+        let settings = self
+            .emulator_host_settings()
+            .map_err(RequestFailure::poison_without_terminal)?;
+        let mismatch = actingcommand_device::placement_mismatch(
+            &placement,
+            actingcommand_device::target_desktop(settings.next_start, &settings.background_desktop),
+        );
         Ok(Some(actingcommand_contract::EmulatorHostStatus {
             observed_at_unix_ms,
             placement,
+            next_start: settings.next_start,
+            background_desktop: settings.background_desktop,
+            mismatch,
         }))
     }
 

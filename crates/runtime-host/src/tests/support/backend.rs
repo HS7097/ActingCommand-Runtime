@@ -770,6 +770,11 @@ fn bind_fake_emulator(
     .expect("bind the fake emulator's discovered endpoint");
 }
 
+/// Workflow #511 HOSTDESK-2: the reads a fake provider answers of where the emulator host program
+/// runs, in order, the last one kept (`FakeProvider::with_emulator_host_script`).
+pub(super) type FakeEmulatorHostScript =
+    Arc<std::sync::Mutex<VecDeque<actingcommand_contract::EmulatorHostPlacement>>>;
+
 pub(super) struct FakeProvider {
     entries: BTreeMap<String, FakeEntry>,
     advertised_aliases: Option<Vec<String>>,
@@ -794,10 +799,9 @@ pub(super) struct FakeProvider {
     handsets: BTreeMap<String, Arc<FakeHandset>>,
     // Workflow #511 HOSTDESK-1: where the emulator host program runs and how many times it was
     // read (`with_emulator_host`); without it the provider has no emulator host, as the default.
-    emulator_host: Option<(
-        actingcommand_contract::EmulatorHostPlacement,
-        Arc<AtomicUsize>,
-    )>,
+    // HOSTDESK-2: the reads to answer in order, the last one every read after it
+    // (`with_emulator_host_script`).
+    emulator_host: Option<(FakeEmulatorHostScript, Arc<AtomicUsize>)>,
 }
 
 // Workflow #398 RD-5b: the device state of a fake handset, answered in the shapes RD-5a's
@@ -1091,11 +1095,25 @@ impl FakeProvider {
     /// Workflow #511 HOSTDESK-1: every read of the emulator host answers `placement` and counts
     /// itself in `reads`.
     fn with_emulator_host(
-        mut self,
+        self,
         placement: actingcommand_contract::EmulatorHostPlacement,
         reads: Arc<AtomicUsize>,
     ) -> Self {
-        self.emulator_host = Some((placement, reads));
+        self.with_emulator_host_script(
+            Arc::new(std::sync::Mutex::new(VecDeque::from([placement]))),
+            reads,
+        )
+    }
+
+    /// Workflow #511 HOSTDESK-2: the reads of the emulator host answer `script` in order, its
+    /// last entry every read after it (a test may replace the entries meanwhile), each read
+    /// counted in `reads`.
+    fn with_emulator_host_script(
+        mut self,
+        script: FakeEmulatorHostScript,
+        reads: Arc<AtomicUsize>,
+    ) -> Self {
+        self.emulator_host = Some((script, reads));
         self
     }
 
@@ -1786,10 +1804,16 @@ impl ExecutionBackendProvider for FakeProvider {
     }
 
     /// Workflow #511 HOSTDESK-1: the scripted placement, each read counted; `None` without one.
+    /// HOSTDESK-2: the script's next entry, its last one kept for every later read.
     fn read_emulator_host(&self) -> Option<actingcommand_contract::EmulatorHostPlacement> {
-        let (placement, reads) = self.emulator_host.as_ref()?;
+        let (script, reads) = self.emulator_host.as_ref()?;
         reads.fetch_add(1, Ordering::AcqRel);
-        Some(placement.clone())
+        let mut script = script.lock().expect("the emulator host script");
+        if script.len() > 1 {
+            script.pop_front()
+        } else {
+            script.front().cloned()
+        }
     }
 
     /// Workflow #369 review C-2: `Some(port)` binds the fake's discovered endpoint again,

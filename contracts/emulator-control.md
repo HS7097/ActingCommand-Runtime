@@ -2171,29 +2171,64 @@ link. A configuration the module cannot read is its usual `config_unreadable` or
 `actinglab serve --stdio`, and a tool of the Lab's MCP server, as every rescue row the module
 serves.
 
-## Where the emulator host runs (Workflow #511 HOSTDESK-1, since 0.12.114)
+## Where the emulator host runs (Workflow #511 HOSTDESK-1 and HOSTDESK-2, since 0.12.114)
 
-`Status` carries `emulator_host {observed_at_unix_ms, placement}` (`runtime-client` 18): where
-the emulator host program (the vendor's program that starts the emulators) runs, as one bounded
-read of the desktops of the Runtime's own window station found it. It is read for that answer
-alone (no thread, no periodic read, nothing kept), within 2 s, and only reads: it starts, stops
-and ends nothing and creates or switches no desktop. `placement` is, by `kind`:
+A read of where the emulator host program (the vendor's program that starts the emulators) runs:
+one bounded read of the desktops of the Runtime's own window station, within 2 s, made only for a
+`Status` answer and for a decision to start an emulator (no thread, no periodic read). It only
+reads: it starts, stops, ends and replaces nothing and creates, opens for writing or switches no
+desktop. A read (`placement`) gives:
 
-- `split {sides: [{desktop, instance_indices, unnumbered}], service_duplicated}`: the emulators'
-  windows are on two desktops or more, or a service of the emulators runs twice; one side per
-  desktop that holds an emulator's window, its emulators' vendor instance numbers and how many
-  give none. It is judged before the host program's own place, which it outranks.
-- `not_running`: no process of the host program runs.
-- `on_desktop {desktop}`: every top-level window of the host program is on that desktop.
-- `unreadable {cause, desktop?, os_error?}`: the read could not tell. `cause` is
-  `window_station_unreadable`, `window_station_not_interactive` (the Runtime's window station is
-  not `WinSta0`), `processes_unlisted`, `desktops_unlisted`, `desktop_unopenable` (with `desktop`),
+- `host`, by `kind`: `not_running` (no process of the host program runs), `on_desktop {desktop}`
+  (every top-level window of the host program is on that desktop) or `unreadable {cause,
+  desktop?, os_error?}` (the read could not tell). `cause` is `window_station_unreadable`,
+  `window_station_not_interactive` (the Runtime's window station is not `WinSta0`),
+  `processes_unlisted`, `desktops_unlisted`, `desktop_unopenable` (with `desktop`),
   `process_identity_changed` (a process whose window counts ended, or its id names another
   process by its creation time, since the snapshot), `host_without_window`,
   `host_on_several_desktops` or `read_bound_exceeded`; `os_error` the system's error number.
+- `emulators`: one side `{desktop, instance_indices, unnumbered}` per desktop that holds an
+  emulator's window, one desktop too, its emulators' vendor instance numbers and how many give
+  none; empty when the read failed before the windows (`host` then says why).
+- `service_duplicated`: a service the emulators share runs twice.
+- `runtime_desktop`: the desktop the Runtime itself runs on; absent when it cannot be named.
 
-The member is absent where the provider has no emulator host to read (no instance bound by the
-vendor's discovery, or not Windows), and on a connection bound to `ui` or one that came `via` the
-UI: a console of `runtime-client` 17 or lower refuses a status that carries it, so the console's
-`Status` stays as it was until it speaks 18. The Lab's `status` (the `emulator_host` block) and
-its MCP `ac_status` show it. Nothing schedules by it yet: it adds no setting, gate or outcome.
+**Status.** `Status` carries `emulator_host {observed_at_unix_ms, placement, next_start,
+background_desktop, mismatch?}` (`runtime-client` 18): the read made for the answer, the setting
+`emulator_host.next_start` and `emulator_host.background_desktop` in effect
+([runtime-config.md](runtime-config.md), "The `emulator_host` section"), and why the read differs
+from the setting's desktop (`foreground` is the default desktop `Default`): `host_on_other_desktop`
+(the host program runs on another desktop), else `emulators_on_other_desktop` (an emulator's window
+is on another desktop); absent while nothing differs and while `host` is `unreadable`. The answer
+records and holds nothing. The member is absent where the provider has no emulator host to read
+(no instance bound by the vendor's discovery, or not Windows), and on a connection bound to `ui` or
+one that came `via` the UI: a console of `runtime-client` 17 or lower refuses a status that
+carries it. The Lab's `status` (the `emulator_host` block) and its MCP `ac_status` show it.
+
+**Two danger states hold and refuse a start, nothing else does (HOSTDESK-2).** A new emulator
+lands on the host program's desktop while it runs, and on the Runtime's own while it does not
+(the vendor's command line brings the host program up there). Emulators on two desktops do not
+come up together. So a decision to start an emulator reads, and:
+
+- *split*: the emulators' windows are on two desktops or more, or a service runs twice. A service
+  running twice alone (a hand-over shows it for a moment) counts only when a second read,
+  `emulator_host.duplicate_confirm_ms` later on the Runtime clock, finds it again.
+- *misplaced*: every running emulator's window is on one desktop and the new one would land on
+  another.
+
+An automatic start (the daemon start's configured start, the emulator watch's restart, an idle
+wake, the recovery ladder's emulator-restart rung) is held just before the start gate while a
+danger state lasts, reading again every 5 s, and goes on by itself once it is gone:
+`emulator_autostart_host_split` or `emulator_autostart_host_misplaced` once per episode and change
+of state, `emulator_autostart_host_clear` when it ends (the rung's skip or sleep names the state as
+its cause). A person's, an agent's or the Lab's start or restart is refused before its claim and
+before anything is driven, `emulator_control_host_split` or `emulator_control_host_misplaced`
+naming each running emulator's desktop and number (`emulators`) and the desktop it would land on.
+A stop never reads and is never held. **A read that cannot tell holds and refuses nothing**: it is
+told once per change, `emulator_host_unreadable`. **A setting not met holds and refuses nothing**:
+it is a preference, which only the status shows. Nothing in this release starts, moves or replaces
+the host program by the setting.
+
+**Not supported.** Whether the emulators on a desktop other than the default one keep running and
+showing frames is not guaranteed after the session is locked and unlocked, after the display has
+slept, or after a remote desktop took the session over.
