@@ -25,6 +25,9 @@ mod tests {
     // Workflow #511 HOSTDESK-1 (0.12.114): where a host program runs, read through a fake
     // desktop system.
     mod gate_511_hostdesk1;
+    // Workflow #511 HOSTDESK-2 (0.12.114): each desktop's emulators and the Runtime's own desktop
+    // in the read, the two danger states and the mismatch with the setting.
+    mod gate_511_hostdesk2;
 }
 
 pub mod adb;
@@ -62,8 +65,10 @@ pub use codes::{
     IosCaptureProblem, NemuResolutionReason, StreamCaptureCode,
 };
 pub use desktop::{
-    DesktopSystem, DesktopSystemError, HOST_PLACEMENT_READ_BOUND, HostProgramRoles,
-    INTERACTIVE_WINDOW_STATION, ProcessSnapshotEntry, SystemDesktop, read_host_placement,
+    DEFAULT_DESKTOP, DesktopSystem, DesktopSystemError, HOST_PLACEMENT_READ_BOUND,
+    HostProgramRoles, INTERACTIVE_WINDOW_STATION, PlacementHazard, ProcessSnapshotEntry,
+    SystemDesktop, landing_desktop, placement_hazard, placement_mismatch, read_host_placement,
+    target_desktop,
 };
 pub use device_serial::{DeviceSerial, handset_label};
 pub use device_state::*;

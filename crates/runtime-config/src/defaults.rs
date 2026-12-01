@@ -12,13 +12,15 @@
 //! `execution`; IDLE-1 adds `idle`; ROUT-L RL-1b adds `standard_packs`, the scheduler
 //! workbench's two keys; Workflow #392 DA-4b-D adds `display_safe_area`; #422 LN-7c Q adds
 //! `frame_retention_evidence_max_age_days`; Workflow #421 INST-1 adds `install`; RB-2 adds
-//! `host`; STORE-FG-2 adds `store_foreground`; Workflow #407 PF-1 adds `artifact_store`).
+//! `host`; STORE-FG-2 adds `store_foreground`; Workflow #407 PF-1 adds `artifact_store`;
+//! Workflow #511 HOSTDESK-2 adds `emulator_host`).
 
 use crate::artifact_store::ArtifactStoreFile;
 use crate::device_link::DeviceLinkFile;
 use crate::device_state::DeviceStateFile;
 use crate::display_safe_area::DisplaySafeAreaFile;
 use crate::emulator_control::EmulatorControlFile;
+use crate::emulator_host::EmulatorHostFile;
 use crate::execution::ExecutionFile;
 use crate::host::HostFile;
 use crate::host_claims::HostClaimsFile;
@@ -78,6 +80,9 @@ pub struct DefaultsFile {
     /// #411 A50.
     #[serde(default)]
     pub emulator_control: Option<EmulatorControlFile>,
+    /// Workflow #511 HOSTDESK-2: `foreground`, the background desktop's name and 5 s.
+    #[serde(default)]
+    pub emulator_host: Option<EmulatorHostFile>,
     /// #411 A66.
     #[serde(default)]
     pub watchdog: Option<WatchdogFile>,

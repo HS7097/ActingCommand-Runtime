@@ -888,6 +888,25 @@ impl HostShared {
             })
     }
 
+    /// Workflow #511 HOSTDESK-2: the `emulator_host` section in effect (`next_start`,
+    /// `background_desktop`, `duplicate_confirm_ms`), read at every `Status` answer that carries
+    /// `emulator_host` and at every start decision whose read finds only a service running twice,
+    /// so an instruction applies from the next one.
+    pub(super) fn emulator_host_settings(
+        &self,
+    ) -> RuntimeHostResult<actingcommand_runtime_config::EmulatorHostConfig> {
+        lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?
+            .emulator_host()
+            .map_err(|failure| {
+                RuntimeHostError::fatal(
+                    failure.failure_code(),
+                    ConfigHostLocation::ReadRuntimeConfig,
+                    RuntimeErrorCode::RuntimeHalted,
+                )
+                .with_outcome_values(|outcome| failure.with_values(outcome))
+            })
+    }
+
     /// #503 MEM (register §1.556): the automatic starts' gate keys of the `emulator_control`
     /// section in effect (`start_commit_reserve_bytes`, `start_spacing_ms`), read at every tick of
     /// the claim that holds the start turn, so an instruction applies from the next tick.

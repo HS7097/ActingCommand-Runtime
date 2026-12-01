@@ -126,7 +126,10 @@ pub use emulator_host::*;
 // Revision 18 (Workflow #511 HOSTDESK-1, since 0.12.114): the status member `emulator_host`
 // (`emulator_host.rs`), which a reader of 17 or lower refuses; the Runtime answers it on no
 // connection bound to `ui` (nor one that came `via` the UI), so the console gets every answer as
-// before, and `min` stays 12: declared [12, 18].
+// before, and `min` stays 12: declared [12, 18]. HOSTDESK-2 (the same release, before the
+// revision was first released) changes the member's shape in place: `placement` is where the
+// host program runs, each desktop's emulators, a service running twice and the Runtime's own
+// desktop, beside the setting `next_start`, `background_desktop` and `mismatch`.
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";
