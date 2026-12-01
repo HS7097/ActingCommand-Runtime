@@ -101,7 +101,8 @@ fn last_display_map<'a>(
 /// effect intent's device frame (`frame_extent`), `asked` goes through the product's conversion
 /// on the map of that base and frame, the effect intent's sampling regions its boxes, for a
 /// backend that takes display coordinates (the host's one exit): an input the product refuses
-/// (a scale it does not send under, a point outside its device box) pairs with nothing. Without
+/// (a map it does not send under, a point outside its box) pairs with nothing, and a point the
+/// product moves into its device box (Workflow #392 DA-NEAREST) pairs where it was moved. Without
 /// a map, or without the frame's size, `sent` must be `asked` byte for byte.
 pub(crate) fn sent_as_asked(
     sent: &InputAction,
@@ -271,9 +272,11 @@ mod tests {
 
     /// A truly mismatched input under a scale is still reported: at s = 2 the tap (5, 3) sent
     /// as it was asked, in base pixels, or one device pixel off, at (11, 6), or as another kind
-    /// pairs with nothing; at s = 5/4 (16x12 on 20x15), a scale the input side does not send
-    /// under, the tap (1, 0) pairs with nothing even at (1, 0), where `round_half_up(1.25)` would
-    /// put it.
+    /// pairs with nothing. Workflow #392 DA-NEAREST (it replaces DA-3 fix 1's assertion that at
+    /// s = 5/4, a scale the input side did not send under, the tap (1, 0) paired with nothing even
+    /// at (1, 0)): at s = 5/4 (16x12 on 20x15) the tap (1, 1) drawn in (1, 1, 2, 2), which spans
+    /// 1.25 .. 3.75 on each axis, inward 2 .. 3, pairs with (2, 2), where the input side moves it
+    /// into its device box, and with nothing at (1, 1), where `round_half_up(1.25)` puts it.
     #[test]
     fn da3_fix1_a_mismatched_input_under_a_scale_is_still_reported() {
         let double = scale_record((16, 9), 2, 1);
@@ -293,12 +296,21 @@ mod tests {
                 "{sent:?}"
             );
         }
-        assert!(!sent_as_asked(
-            &tap(1, 0),
-            &tap(1, 0),
-            None,
+        let quarters = scale_record((16, 12), 5, 4);
+        let drawn = sampling(&[(1, 1, 2, 2)]);
+        assert!(sent_as_asked(
+            &tap(2, 2),
+            &tap(1, 1),
+            Some(&drawn),
             Some(extent(20, 15)),
-            Some(&scale_record((16, 12), 5, 4))
+            Some(&quarters)
+        ));
+        assert!(!sent_as_asked(
+            &tap(1, 1),
+            &tap(1, 1),
+            Some(&drawn),
+            Some(extent(20, 15)),
+            Some(&quarters)
         ));
     }
 

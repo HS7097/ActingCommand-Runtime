@@ -820,9 +820,9 @@ fn sel2l_a_layout_without_the_member_projects_as_before_and_package_20_is_in_ran
     // a root's `goal-tables.json` that writes the names a person reads, Workflow #506 S1
     // (register §1.564) to 33, a linear task's loop, Workflow #506 S2 (register §1.570) to 34,
     // the readings of a loop's round, Workflow #506 S5 (register §1.571) to 35, what stands for
-    // a reading's number, and Workflow #506 S4 (register §1.572) to 36, a press of a dialog's
-    // maximum; 20 stays within it.
-    assert_eq!(own, [3, SHARED_READ_REVISION + 16]);
+    // a reading's number, Workflow #506 S4 (register §1.572) to 36, a press of a dialog's
+    // maximum, and Workflow #500 SEEK to 37, a scan that seeks its page; 20 stays within it.
+    assert_eq!(own, [3, SHARED_READ_REVISION + 17]);
     assert!(package_edge_holds(own, needs));
     assert!(!package_edge_holds([3, SHARED_READ_REVISION - 1], needs));
     assert!(package_edge_holds(own, [3, SHARED_READ_REVISION - 1]));

@@ -157,8 +157,8 @@ observation's frame itself, or of that frame's ratio, no larger and with no side
 pure scale of the display adapter brings that frame to. It knows the two sizes and not the
 package, so it cannot know the package's base: any base of the frame's ratio no larger than the
 frame passes (640×360 on a 1280×720 frame, as a package of that base would project it), and so
-does a scale whose presses the adapter does not send (5/4: the observation stands, a press is
-refused at its input). That the projection is the package's base, and its RGB8 hash, a verifier
+does a scale whose double is not whole (5/4: the observation stands; a press, refused at its input
+until Workflow #392 DA-NEAREST, is sent from 0.12.111). That the projection is the package's base, and its RGB8 hash, a verifier
 establishes from the device frame and the package as above. *A recording.* `observe --capture
 --record` is refused on such a display. The train of DA-5ab and DA-5cd (its rule R4;
 [lab-recording.md](lab-recording.md), "A recording's size"): before anything is captured, the
