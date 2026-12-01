@@ -3916,7 +3916,6 @@ tests = [
     "actingcommand-lab::lib::gate_463_s210::s210_three_steps_and_an_ending_write_five_cases_that_pass_read_from_disk",
     "actingcommand-lab::lib::gate_463_s210::s210_the_package_is_byte_for_byte_what_it_is_without_the_cases",
     "actingcommand-lab::lib::gate_463_s210::s210_a_scene_holds_no_pixel_of_the_frame_outside_the_regions_the_targets_read",
-    "actingcommand-lab::lib::gate_463_s210::s210_a_page_told_apart_by_another_pages_forbidden_target_passes",
     "actingcommand-lab::lib::gate_463_s210::s210_the_dry_run_writes_nothing_and_lists_five_and_a_regeneration_replaces_the_cases",
     "actingcommand-lab::lib::gate_463_s210::s210_cases_whose_page_is_not_recognised_are_listed_and_refuse_record_stop",
     "actingcommand-lab::lib::gate_463_s210::s210_a_page_that_needs_text_recognition_is_written_and_named_not_proven",
@@ -3924,7 +3923,6 @@ tests = [
     "actingcommand-lab::lib::gate_463_s210::s210_a_dropped_middle_step_has_no_case_and_a_source_names_no_path",
     "actingcommand-lab::lib::gate_463_s210::s210_a_later_page_matching_an_earlier_screen_writes_the_case_without_observe",
     "actingcommand-lab::lib::gate_463_s210::s210_an_expected_page_not_recognised_refuses_record_stop",
-    "actingcommand-lab::lib::gate_463_s210::s210_a_target_that_reads_the_whole_frame_makes_each_scene_the_whole_frame_and_names_it",
     "actingcommand-lab::lib::gate_463_s210::s210_an_ambiguous_case_pins_the_targets_its_page_forbids_failing",
     "actingcommand-lab::lib::gate_463_s210::s210_a_press_frame_no_longer_live_gives_the_case_of_the_steps_primary_frame",
     "actingcommand-lab::lib::gate_463_s210::s210_an_ambiguous_page_with_no_target_to_pin_is_not_written_with_its_own_word",
@@ -4801,3 +4799,35 @@ tests = [
     "actingcommand-resource-tooling::lib::gate_464_p3::p_482_a_pack_only_another_names_as_its_prerequisite_stands_supporting",
 ]
 incident = ["#482 P"]
+
+# Workflow #482 L1 (0.12.110; contracts/lab-recording.md, "Declaring a loop after stop"; contracts/linear-steps.md, "A bounded loop"): a select step of a stopped Lab recording opens each round of the loop it declares, without --continue; record stop generates its select without on_empty and without its scheduling_outcome mapping (on_empty_key null in lab.selects and the provenance), which the kernel's admission takes; a select that does not open the loop is generated as the package without a loop generated it; a select that scrolls straight to the wanted item without an end mark is refused record_loop_invalid loop_scan_end_absent, with or without continue, nothing written; giving the loop up gives back the package generated before.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab::lib::gate_482_l1::l1_a_select_step_opens_each_round_without_continue_and_the_kernel_admits_the_package",
+    "actingcommand-lab::lib::gate_482_l1::l1_a_select_that_does_not_open_the_loop_is_generated_as_without_a_loop",
+    "actingcommand-lab::lib::gate_482_l1::l1_a_scan_straight_to_the_wanted_item_without_an_end_cannot_open_a_loop",
+    "actingcommand-lab::lib::gate_482_l1::l1_giving_up_the_loop_gives_back_the_package_generated_before",
+]
+incident = ["#482 L1"]
+
+# #482 CROP (0.12.110; brief rd-1123/brief-onestep-crop.md, the coordinator's rulings; contracts/lab-recording.md, "Regression cases written with the package"; contracts/resource-regression-case.md): the regression case record stop writes, and writes again at a regeneration, pastes into its scene only the regions the targets of its own page read (every target the page requires, holds in an any_of group or forbids, every target the case expects, a check's members and a value test's sides among them), nothing another page reads; reading regions are withheld as before; another page that passes on the narrowed scene takes the ambiguity rule (record_case_page_ambiguous), no new word. On S2-10's 160x90 recordings: every screen shows every page's square (its own in its colour, the others cyan), each page reading its own: each of the five cases, the ending's taken after the stop among them, has its own square alone as its one rectangle, named by its page's target alone, no cyan pixel, the canvas colour everywhere else, its page expected, passing from disk with no warning (1); two such recordings made alike give the same cases byte for byte, and the first generated again after the ending is taken writes each earlier case again byte for byte and keeps the earlier set (2); S2-10's test 4, renamed: step 2's page, told apart from step 1's on step 1's screen only by a mark it forbids that step 1's page does not read, passes on step 1's narrowed scene: step 1's case is written without expect.observe (its two targets passing), named record_case_page_ambiguous with neutral/step_02, the answer's only warning, its rectangles its own two squares, passing from disk; step 2's case holds the forbidden mark's region and keeps its observe (3); S2-10's test 12, renamed: a mark over the whole frame on step 4: only the final case's scene is the whole frame (one rectangle), named record_case_whole_frame with whole_4, the answer's only warning; steps 1 to 3 hold their squares and the canvas colour elsewhere; every case passes with no scene-rule warning (4). Adapted in their own rows as the requirement changes what they pin: gate_463_s210's test 1 (a rectangle's content is the case's own page's target alone) and tests 10, 13 and 16 (step 1's page marks the green square too, where step 2's mark reads, so that their ambiguity stays on step 1's scene; tests 10 and 13 expect green_1 too); gate_463_sc1's sc1_a_pair_without_a_select_side_is_the_cases_warning_as_before and sc1_a_recording_without_a_select_generates_with_the_cases_warning_as_before (the final page marks the other page's area too); gate_463_t70's t70_status_review_ready_and_the_cases_answer_a_key_a_folded_select_and_a_press (the select step's case holds its page square and not the select's start mark); gate_463_priv3's tests 2, 3, 4, 8 and 10 (step 1's scene holds step 1's own regions, not step 2's template) and its helper public_scene (SceneRegions::scene takes the rectangles to paste).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab::lib::gate_463_s210::crop_a_cases_scene_holds_no_region_another_page_reads",
+    "actingcommand-lab::lib::gate_463_s210::crop_the_same_recording_generated_twice_gives_the_same_cases",
+    "actingcommand-lab::lib::gate_463_s210::crop_a_page_told_apart_only_by_another_pages_forbidden_target_is_ambiguous",
+    "actingcommand-lab::lib::gate_463_s210::crop_a_target_that_reads_the_whole_frame_makes_only_its_pages_scene_the_whole_frame",
+]
+incident = ["#482 CROP"]
+
+# Workflow #482 T (0.12.110; brief rd-1123/brief-onestep-t.md; contracts/runtime-interface.md, "The prerequisite paths of a contained run"; contracts/standard-pack-trial.md, "The prerequisites", "The run"): run start takes --prerequisite <package_id>=<path>, repeatable, and sends each in the run's request (ContainedTaskRequest.prerequisite_paths, runtime-client 17), its path resolved as the package's; standard-pack trial carries the prerequisite package its package declares from packs/<id> of the same checkout. With the runtime client's scripted Runtime, every frame of every connection in order: run start with two prerequisites sends the handshake, status and the run, whose request names both in the order given, each with its path resolved as the package's, and without --prerequisite a request with no prerequisite_paths member (1); an id given twice is repeated, a word without an id or without a path not_recognised, each actingctl_usage_invalid naming --prerequisite after the handshake with no status read and no run (2); a trial of a package that declares neutral.test.lead, which its checkout holds at packs/neutral.test.lead, sends its one run as any trial's run with that directory, resolved, under that id in the request's prerequisite_paths, succeeds, and its plan and its record's plan list {package_id, content_hash_prefix, package}, the prefix the one a plan of that directory itself names its content by (3)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actinglab::bin:actinglab::tests::gate_482_t::t_run_start_sends_each_prerequisite_by_its_resolved_path",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_482_t::t_a_repeated_id_and_a_word_without_an_id_or_a_path_are_refused_before_any_read",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_463_s311::t482_a_trial_carries_its_prerequisite_from_the_same_checkout",
+]
+incident = ["#482 T"]

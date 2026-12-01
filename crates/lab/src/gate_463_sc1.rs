@@ -705,7 +705,9 @@ fn sc1_another_page_on_the_select_steps_own_frame_refuses_as_before() {
 // a pair of pages neither of which is a select step's: step 3's screen shows step 2's mark too, so
 // step 2's page passes on it beside step 3's. `record ready` is ready; `record stop` generates, and
 // its cases name the final case with `record_case_page_ambiguous` as before, whose text says what
-// is so: a select step's confirmation does ask.
+// is so: a select step's confirmation does ask. #482 CROP: a case's scene holds only its own page's
+// regions, so step 3's page marks the area of step 2's mark too (`ui/other_seen`), to have it on
+// the final case's scene.
 #[test]
 fn sc1_a_pair_without_a_select_side_is_the_cases_warning_as_before() {
     let recording = Recording::new();
@@ -719,7 +721,7 @@ fn sc1_a_pair_without_a_select_side_is_the_cases_warning_as_before() {
     recording.marked(recording.on(
         "final",
         &other_screen(&[OTHER_AREA, FINAL_AREA]),
-        json!({"add": [color(FINAL, FINAL_AREA)]}),
+        json!({"add": [color(FINAL, FINAL_AREA), color("ui/other_seen", OTHER_AREA)]}),
     ));
 
     let ready = recording.ready();
@@ -884,7 +886,9 @@ fn sc1_an_ending_the_usual_page_passes_on_stays_a_warning_beside_a_select() {
 // The work order's test 5: a recording without a select step, the observed screens with a plain
 // press on the list, generates as before: the list's page passes on step 2's frame beside step 2's
 // page, which only the cases name, with `record_case_page_ambiguous` on the final case; fix round
-// 1: no warning `record_select_page_passes_after_press`, there being no select step.
+// 1: no warning `record_select_page_passes_after_press`, there being no select step. #482 CROP: a
+// case's scene holds only its own page's regions, so step 2's page marks the list's page area too
+// (`state/page_seen`), to have it on the final case's scene.
 #[test]
 fn sc1_a_recording_without_a_select_generates_with_the_cases_warning_as_before() {
     let recording = Recording::new();
@@ -897,7 +901,7 @@ fn sc1_a_recording_without_a_select_generates_with_the_cases_warning_as_before()
     recording.marked(recording.on(
         "busy",
         &busy_list(),
-        json!({"add": [color(BUSY, BUSY_AREA)]}),
+        json!({"add": [color(BUSY, BUSY_AREA), color("state/page_seen", PAGE_AREA)]}),
     ));
 
     let ready = recording.ready();

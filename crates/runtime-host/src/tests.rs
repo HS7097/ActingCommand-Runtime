@@ -961,6 +961,9 @@ mod gate_506_loop;
 // #506 S5 fix round 1 (0.12.108; register §1.571): a run writes a reading mark's check as a
 // target row of the post-admission phase and publishes the number the check stands for.
 mod gate_506_s5;
+// Workflow #482 T (0.12.110): a direct run reads a declared prerequisite layer at the path its
+// request gives; a scheduled run never does.
+mod gate_482_t;
 mod home_entry;
 mod input;
 mod input_failure;

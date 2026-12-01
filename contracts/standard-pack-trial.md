@@ -144,6 +144,26 @@ instance now, as the variable table a dispatch reads says it; a value it does no
 refusal (`run_variable_undeclared`, `run_variable_not_applying`, `run_variable_value_refused`),
 answered as every refusal of the run is ("The run"), and nothing runs.
 
+## The prerequisites
+
+Workflow #482 T (0.12.110). A package tried at `packs/<id>` of a checkout (the directory tried
+lies in a directory named `packs`) carries, by path, the prerequisite package its control declares
+(`prerequisite_package_id`) when the checkout holds it at `packs/<that id>` beside it, then that
+package's own, and so on, at most three layers, the chain's own bound. The walk ends at the first
+id the checkout holds no directory of, or that names no directory, and after a directory whose
+package declares another id than the one asked for (the Runtime refuses that layer,
+`contained_task_prerequisite_mismatch`); a placed pack, and a package that declares none, carry
+none. Each directory carried is read as the package tried is (one bounded snapshot by the
+containment crate, admitted by the kernel offline; a refusal is `package_invalid` naming it), after
+the package's own reading. The plan lists them as `prerequisites`, outermost first, each
+`{package_id, content_hash_prefix, package}`: the id the layer above declares, the 12 hex digits of
+its content as "The package" measures one, and the directory, absolute. The run sends each in its
+request's `prerequisite_paths` ([runtime-interface.md](runtime-interface.md), "The prerequisite
+paths of a contained run"; a Runtime of `runtime-client` revision 17), where the Runtime reads that
+layer there instead of the registry's entry and every layer not carried from the registry, as
+before. A trial's run of a package whose prerequisite is not registered yet therefore no longer
+needs the prerequisite registered first, nor the declaration taken out.
+
 ## The irreversible mark
 
 With `--root`, the package is judged by the contract crate's own `IrreversiblePackages` over that
@@ -183,6 +203,7 @@ The answer of `--plan`:
 | `plan.authorization` | The reference, as given; `null` when none was given. |
 | `plan.ends` | Each `scheduling_outcome` mapping of the entry task, in mapping order: `outcome_key`, `end` and `pages`, its terminal pages as the task writes them. `end` names each kind by the declaration that makes it one, as the package's own contracts name them, told apart in this order: `target` (its terminal pages hold a target page of the task, the kernel's own target set), `on_empty` (a select step's `on_empty` key, [selection-graph.md](selection-graph.md)), `on_max_runs` and `on_guard_refused` (the key of an operation's keyed `on_max_runs` or keyed `on_guard_refused`, [resource-declarations.md](resource-declarations.md), "Per-run operation caps and keyed guard refusals"), `on_timeout` (a wait step's `on_timeout`, "Wait steps and wait pages"), `end_page` (a page a stage lists in its `end_pages`, [README.md](README.md), "Stage end pages and entry pages"), and for every other mapping `ending` in a `linear_steps` task (an ending page, [linear-steps.md](linear-steps.md), "Endings") or `other` in a page graph. |
 | `plan.variables` | "The variables": each `{name, value, source}`. |
+| `plan.prerequisites` | "The prerequisites" (#482 T): each `{package_id, content_hash_prefix, package}`, outermost first; absent when the trial carries none. |
 | `plan.irreversible`, `plan.irreversible_basis` | "The irreversible mark"; the basis is absent when the mark was not judged. Since #503 TRIAL the plan has no `irreversible_acknowledged`. |
 | `plan.expect` | `--expect`, when given; a key the package does not declare is `validation_failed` naming `--expect` with `not_recognised`, the word an undeclared `--variable` name gets, the details carrying the key given as `expected` and the declared keys as `declared_outcome_keys`. |
 | `run_requires` | What the run will require that this plan was not given: `authorization` when `--authorization` was not given; empty otherwise. |
@@ -215,7 +236,7 @@ installed root.
 |---|---|
 | `schema_version` | `actingcommand.pack-trial.v1`. |
 | `at_unix_ms` | When the trial ended (the ledger's time of the run's terminal); it names the file. |
-| `plan` | The plan the trial ran by, as `--plan` answers it, but its `authorization` is the reference the run was sent under, never `null` (fix round 3): the record's plan is a type of its own whose `authorization` is a text, made from a plan only by a conversion that refuses a plan without one (`validation_failed`, as the writer refuses another malformed record) and, S3-11, one outside the bounds of "The authorization", by calling that same check (`validation_failed` naming `--authorization`: `value_missing`, `out_of_range`, `not_recognised`), and the reader decodes into it, so a stored record whose `authorization` is absent or `null` is `trial_record_unreadable` `undecodable`. #503 TRIAL: the record's plan keeps the member `irreversible_acknowledged`, required, beside `irreversible` and `irreversible_basis`, and this build writes it `false` (no acknowledgement exists since 0.12.101), so that the record keeps the shape of `v1`: a record of an earlier build, which holds `true` where its `--irreversible` was given, is read as written, and a record of this build is read by an earlier build's reader. |
+| `plan` | The plan the trial ran by, as `--plan` answers it, but its `authorization` is the reference the run was sent under, never `null` (fix round 3): the record's plan is a type of its own whose `authorization` is a text, made from a plan only by a conversion that refuses a plan without one (`validation_failed`, as the writer refuses another malformed record) and, S3-11, one outside the bounds of "The authorization", by calling that same check (`validation_failed` naming `--authorization`: `value_missing`, `out_of_range`, `not_recognised`), and the reader decodes into it, so a stored record whose `authorization` is absent or `null` is `trial_record_unreadable` `undecodable`. #503 TRIAL: the record's plan keeps the member `irreversible_acknowledged`, required, beside `irreversible` and `irreversible_basis`, and this build writes it `false` (no acknowledgement exists since 0.12.101), so that the record keeps the shape of `v1`: a record of an earlier build, which holds `true` where its `--irreversible` was given, is read as written, and a record of this build is read by an earlier build's reader. #482 T: the record's plan keeps `prerequisites` as the plan shows them, absent when the run carried none, so such a record keeps the shape it had; a record that holds them is not read by the reader of a build before 0.12.110 (its plan denies unknown members). |
 | `request_id`, `run_id` | The run's request id, and its run id when it has one. |
 | `end` | How the run ended, as its terminal says it: `outcome` (`success`, `failure`, `cancelled`), `outcome_key` (the business end), `final_page`, `failure_code`, `failure_values`, each when it has one. |
 | `matched` | Whether `end.outcome_key` is `plan.expect`; absent without `--expect`. |
@@ -370,7 +391,11 @@ the request's `variables`; without `--variable` the request carries none and is 
 before. A run with values needs a Runtime of `runtime-client` revision 11: one below it cannot
 decode the request and ends the connection, nothing runs, and that is the client's failure,
 answered as a connection that ended before any of the run's receipt came back (below; fix round
-1: `next` `{unconfirmed: no_receipt}`). It is named by its `request_id` before it is sent, and
+1: `next` `{unconfirmed: no_receipt}`). #482 T (0.12.110): the prerequisite packages the plan
+carries ("The prerequisites") are handed to `run start`'s own `prerequisite` parameter, each
+`<package_id>=<directory>`, so that its parser reads them into the request's `prerequisite_paths`,
+each directory made canonical as the package's; without one the request carries none. It is named
+by its `request_id` before it is sent, and
 submitted once. It is waited for as `run start`
 waits: without `--wait` to its receipt, the run's deadline and the client's margin bounding the
 wait (the longest wait `run start` allows, `run start` without `--wait`); with `--wait` up to that

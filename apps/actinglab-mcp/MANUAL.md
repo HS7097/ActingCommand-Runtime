@@ -514,11 +514,11 @@ naming this file.
   `ac_record_stop` writes the package's regression cases beside it,
   `lab/out/<package_id>.cases/<case id>/` (`case.json` and `scene.png`, the case contract's form):
   one per step with a press and a page, on the frame its press was sent on, one for the final
-  screen and one per ending, each a black canvas with exactly the regions the package's
-  recognition targets read pasted where they are; where a target reads the whole frame (its region
-  or a template's search area is the whole frame), the scene is the whole frame, and the answer
-  names each such case with the warning `record_case_whole_frame` and those targets (nothing is
-  refused for it). A case's `source` names the recording's id and the step (or `final`, or the
+  screen and one per ending, each a black canvas with exactly the regions the recognition targets
+  of the case's own page read pasted where they are (#482 CROP, 0.12.110: nothing another page
+  reads); where a target of its page reads the whole frame (its region or a template's search
+  area is the whole frame), that case's scene is the whole frame, and the answer names each such
+  case with the warning `record_case_whole_frame` and those targets (nothing is refused for it). A case's `source` names the recording's id and the step (or `final`, or the
   ending) and nothing else; a recording id the Lab made by default holds the time the recording
   began and a process number, never a path, an instance, an account or a device. Its last
   self-check, `cases`, runs each on the package first: a real miss (the page not recognised on its

@@ -11,6 +11,7 @@
 //! `ending_problem`.
 
 use super::generate::done_key;
+use super::looped::loop_page_taken;
 use super::model::{LabRecording, MarkRequest, RecordingEnding};
 use super::select::{empty_end_key, on_empty_key_valid};
 use super::steps::Session;
@@ -174,8 +175,9 @@ pub(crate) fn validate_ending_request(request: &MarkRequest) -> LabResult<()> {
 
 /// Why `key` cannot be the outcome key of an ending of `recording` (the ending at `own` itself
 /// excepted): the usual ending's `<task_id>_done` (`key_reserved`), the `on_empty` key of a select
-/// step (`key_of_select`), or another ending's (`key_exists`); `None` when it can. #463 S2-1: with
-/// the word `record ready` lists the cause with.
+/// step (`key_of_select`; #482 L1: never of the one that opens each round of the loop, which
+/// declares none), or another ending's (`key_exists`); `None` when it can. #463 S2-1: with the word
+/// `record ready` lists the cause with.
 pub(crate) fn ending_key_problem(
     recording: &LabRecording,
     key: &str,
@@ -188,6 +190,9 @@ pub(crate) fn ending_key_problem(
             format!("the outcome key '{key}' is the key of the run's usual end"),
         ));
     }
+    // #482 L1: the step that opens each round of the recording's loop, whose select declares no
+    // `on_empty`.
+    let opening = loop_page_taken(recording).map(|(_, first)| first);
     if let Some(step) = recording
         .steps
         .iter()
@@ -195,7 +200,13 @@ pub(crate) fn ending_key_problem(
         .find(|step| {
             // #463 S2-9b: a select that declares no `on_empty` has no key.
             step.select.as_ref().is_some_and(|select| {
-                empty_end_key(&recording.task_id, &select.declaration).as_deref() == Some(key)
+                empty_end_key(
+                    &recording.task_id,
+                    &select.declaration,
+                    opening == Some(step.index),
+                )
+                .as_deref()
+                    == Some(key)
             })
         })
     {

@@ -5340,3 +5340,15 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_503_mem3::mem3_13_a_start_the_gate_held_that_goes_on_because_the_hand_off_is_refused_is_told",
 ]
 incident = ["#503 MEM-3"]
+
+# Workflow #482 T (0.12.110; brief rd-1123/brief-onestep-t.md; contracts/runtime-interface.md, "The prerequisite paths of a contained run"; runtime-client 17): a direct run's request may give, by package id, the path a declared layer of its prerequisite chain is read at (ContainedTaskRequest.prerequisite_paths); that layer is read there in place of the standard-pack registry's entry, every other layer is the registry's, and a scheduled run never reads the member. On the shared EXEC-I6 fixture (linear_steps packages of neutral, one click from a red home to a blue list; the screen red until the first input, so the run's own entry matches and its prerequisite layers are admitted in its preparation and none runs), the packages given by path in a checkout's packs/<id> outside the registry: root declares first, first declares second, the registry lists second alone: given first's path the run completes, given the path of another first that declares third, which the registry does not list, it is Denied contained_task_prerequisite_unbound with registry_problem not_listed, nothing pressed (1); the registry's directory of lead holds a package that declares another id: given the path of lead the run completes, given a path whose package declares another id it is Denied contained_task_prerequisite_mismatch, nothing pressed (2); without a standard-pack root, three declared layers each given by path complete, four each given by path are Denied contained_task_prerequisite_depth_exceeded (3); a path of an id the chain does not declare, the declared id given twice, and a path given to a package that declares no prerequisite are each Denied contained_task_prerequisite_path_unused with that package_id, nothing pressed (4); a scheduled run (the instance-workers ladder fixture's, its package a page graph declaring lead, no standard-pack root) whose request gives lead's path is refused in its preparation contained_task_prerequisite_unbound with registry_problem root_unset, not fatal, nothing pressed: the registry was read, not the path (5)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_482_t::t_the_layer_given_by_path_is_read_there_and_the_next_one_from_the_registry",
+    "actingcommand-runtime-host::lib::tests::gate_482_t::t_a_given_path_stands_in_for_the_registry_entry_and_must_hold_that_package",
+    "actingcommand-runtime-host::lib::tests::gate_482_t::t_three_layers_given_by_path_run_and_a_fourth_is_still_refused",
+    "actingcommand-runtime-host::lib::tests::gate_482_t::t_a_path_no_declared_layer_takes_is_refused",
+    "actingcommand-runtime-host::lib::tests::gate_482_t::t_a_scheduled_run_never_takes_the_requests_prerequisite_paths",
+]
+incident = ["#482 T"]

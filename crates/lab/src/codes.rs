@@ -490,9 +490,10 @@ actingcommand_contract::outcome_vocabulary! {
         LoopMember => "loop_member",
         /// `first`, `last` or the step after `last` is optional.
         LoopOptional => "loop_optional",
-        /// `first` is a select step that declares `on_empty`, whose empty decision would end the
-        /// run in place of the loop.
-        LoopSelectOnEmpty => "loop_select_on_empty",
+        /// #482 L1: `first` is a select step that scrolls straight to the wanted item and declares
+        /// no end mark: its scan never reads the list to its end, so it cannot decide the empty
+        /// decision that ends the loop (the kernel's `loop scan_end=absent`).
+        LoopScanEndAbsent => "loop_scan_end_absent",
         /// `first`'s click declares a retry.
         LoopFirstRetry => "loop_first_retry",
         /// `continue` names no mark the package would declare (none, or an own mark of the step
