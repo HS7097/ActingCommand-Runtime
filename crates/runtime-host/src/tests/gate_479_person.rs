@@ -830,6 +830,14 @@ impl Pair {
             .expect("A waits for a person");
     }
 
+    /// The clock a millisecond on. A record of the person's wait is observed after the one before
+    /// it and never after now (`record_person_required`), so the next write of the fact needs a
+    /// later reading than the last one's: a person's resume never comes in the millisecond the
+    /// page was met, and this clock moves only when a test moves it.
+    fn a_millisecond_on(&self) {
+        self.clock.advance(1);
+    }
+
     fn close(self) {
         assert!(self.host.fatal_error().expect("runtime health").is_none());
         self.host.close().expect("close the host");
@@ -1192,6 +1200,7 @@ fn person_a_resume_with_the_word_ends_the_wait_and_a_pause_with_it() {
         4_788,
     );
     assert_completed(&paused, "a person's pause of A");
+    pair.a_millisecond_on();
     let resumed = send(
         &pair.host,
         resume_operation(instance_scope(A), None, true),
@@ -1220,6 +1229,7 @@ fn person_a_resume_with_the_word_ends_the_wait_and_a_pause_with_it() {
     );
     assert_denied(&refused, PERSON_NOT_WAITING, "A waits no more");
 
+    pair.a_millisecond_on();
     pair.host
         .record_person_required_for_test(A, "notice", "person_required:test:again")
         .expect("A waits again");
@@ -1227,6 +1237,7 @@ fn person_a_resume_with_the_word_ends_the_wait_and_a_pause_with_it() {
         owner_epoch: owner_epoch(&pair.host),
         revision: 99,
     };
+    pair.a_millisecond_on();
     let resumed = send(
         &pair.host,
         resume_operation(instance_scope(A), Some(expected), true),
@@ -1279,6 +1290,7 @@ fn person_a_release_ends_the_entry_stretch_so_a_later_block_climbs() {
             .is_some(),
         "the page stopped the stretch's climbs"
     );
+    pair.a_millisecond_on();
     let resumed = send(
         &pair.host,
         resume_operation(instance_scope(A), None, true),
@@ -1486,6 +1498,7 @@ fn person_a_resume_of_the_waiting_member_lets_the_other_member_go() {
         PERSON_NOT_WAITING,
         "B waits for A, not for a person",
     );
+    pair.a_millisecond_on();
     let resumed = send(
         &pair.host,
         resume_operation(instance_scope(A), None, true),
