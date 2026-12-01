@@ -704,6 +704,7 @@ fn pace_p3_b_the_gate_holds_its_pair_alone_and_names_itself_to_a_fact_refresh() 
         until_unix_ms: now + MINUTE_MS,
         window_end_unix_ms: window_end,
         set_aside: None,
+        ladder_until_unix_ms: 0,
     };
     let gates = |gate: FailurePacingGate| {
         FailurePacingGates::new(BTreeMap::from([(

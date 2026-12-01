@@ -22,7 +22,8 @@
 use super::*;
 use crate::codes::{HostCode, HostLocation};
 use crate::failure_pacing::{
-    FailurePacingGate, FailurePacingGates, FailurePair, PacedRecord, PacedSettlement, PacingRule,
+    FailurePacingGate, FailurePacingGates, FailurePair, LadderInstanceGate, PacedRecord,
+    PacedSettlement, PacingRule,
 };
 use actingcommand_contract::outcome::Outcome;
 
@@ -35,24 +36,41 @@ impl HostShared {
     /// #503 PACE: what the execution record `data`, recorded now by the live settlement of a
     /// scheduled run, tells its pair (`context` the run when the settlement had it, `rule` what
     /// the policy knows of its dispatch and task). A failure that sets a wait writes its record;
-    /// one that sets the pair aside tells a person instead.
+    /// one that sets the pair aside tells a person instead. #503 LADDER-HOLD: `laddered`, the end
+    /// of the cool-down window the run's failure started a ladder in or was suppressed by, as its
+    /// lease end noted it: a failure the pair counts keeps the pair off the instance until then,
+    /// or until the instance's window in force now ends when that is later (a ladder that got the
+    /// key since opened it), and its record names that end.
     pub(super) fn settle_failure_pacing(
         &self,
         data: &PolicyExecutionEventData,
         context: Option<&PolicyRunContext>,
         rule: PacingRule,
+        laddered: Option<u64>,
     ) -> RuntimeHostResult<()> {
         let Some(instance_id) = self.settled_instance(data, context)? else {
             return Ok(());
         };
         let config = self.unavailable_probe_config()?;
-        let record = lock(&self.failure_pairs, HostLocation::InstanceTaskFailurePacing)?.settle(
-            instance_id,
-            &data.task_id,
-            PacedSettlement::of(data),
-            rule,
-            config,
-        );
+        let settlement = PacedSettlement::of(data);
+        let held = match laddered {
+            Some(until_unix_ms)
+                if !rule.store_task && matches!(settlement, PacedSettlement::Failed { .. }) =>
+            {
+                Some(until_unix_ms.max(self.cooldown_window_until(instance_id)?))
+            }
+            Some(_) | None => None,
+        };
+        let record = {
+            let mut pairs = lock(&self.failure_pairs, HostLocation::InstanceTaskFailurePacing)?;
+            let record = pairs.settle(instance_id, &data.task_id, settlement, rule, config);
+            match held {
+                Some(until_unix_ms) => {
+                    pairs.hold_for_ladder(instance_id, &data.task_id, until_unix_ms, record)
+                }
+                None => record,
+            }
+        };
         let outcome = match record {
             Some(PacedRecord::Waits(pair)) => {
                 pair_outcome(HostCode::InstanceTaskFailureWaiting, data, &pair)
@@ -71,15 +89,41 @@ impl HostShared {
     }
 
     /// #503 PACE: the pairs whose scheduled runs keep failing, by alias, as the evaluation reads
-    /// them (read under the policy outcome gate a settlement counts them under).
+    /// them (read under the policy outcome gate a settlement counts them under). #503 LADDER-HOLD
+    /// fix round 1: with each instance a pair of which waits for the ladder, its cool-down window in
+    /// force and the recovery the cool-down suppressed that it keeps, read again at each evaluation
+    /// where the lease sweep reads them (`take_up_cooled_recoveries`), one leaf lock after another.
+    /// Fix round 2: and whether a ladder holds or waits for it (the scheduler's, as the sweep and
+    /// an admission read it); and each pair whose wait for the ladder nothing holds any more at the
+    /// host clock's time ends that wait for good here, so a later window of another task's ladder
+    /// does not hold it ([`crate::failure_pacing::FailurePairs::end_ladder_waits`]).
     pub(super) fn failure_pacing_gates(&self) -> RuntimeHostResult<FailurePacingGates> {
-        let pairs = lock(&self.failure_pairs, HostLocation::InstanceTaskFailurePacing)?
+        let laddered = lock(&self.failure_pairs, HostLocation::InstanceTaskFailurePacing)?
             .pairs()
             .iter()
-            .map(|((instance_id, task_id), pair)| {
-                (*instance_id, task_id.clone(), FailurePacingGate::of(pair))
-            })
-            .collect::<Vec<_>>();
+            .filter(|(_, pair)| pair.ladder_until_unix_ms > 0)
+            .map(|((instance_id, _), _)| *instance_id)
+            .collect::<BTreeSet<_>>();
+        let mut ladder_instances = BTreeMap::new();
+        for instance_id in laddered {
+            ladder_instances.insert(instance_id, self.ladder_instance_gate(instance_id)?);
+        }
+        let now_unix_ms = if ladder_instances.is_empty() {
+            0
+        } else {
+            self.runtime_clock_sample()?.unix_ms
+        };
+        let pairs = {
+            let mut pairs = lock(&self.failure_pairs, HostLocation::InstanceTaskFailurePacing)?;
+            pairs.end_ladder_waits(&ladder_instances, now_unix_ms);
+            pairs
+                .pairs()
+                .iter()
+                .map(|((instance_id, task_id), pair)| {
+                    (*instance_id, task_id.clone(), FailurePacingGate::of(pair))
+                })
+                .collect::<Vec<_>>()
+        };
         if pairs.is_empty() {
             return Ok(FailurePacingGates::default());
         }
@@ -87,15 +131,41 @@ impl HostShared {
             &self.registered_instances,
             HostLocation::InstanceTaskFailurePacing,
         )?;
+        let alias = |instance_id: &InstanceId| {
+            instances
+                .get(instance_id)
+                .map(|instance| instance.instance_alias.clone())
+        };
         let pairs = pairs
             .into_iter()
             .filter_map(|(instance_id, task_id, gate)| {
-                instances
-                    .get(&instance_id)
-                    .map(|instance| ((instance.instance_alias.clone(), task_id), gate))
+                alias(&instance_id).map(|alias| ((alias, task_id), gate))
             })
             .collect::<BTreeMap<_, _>>();
-        Ok(FailurePacingGates::new(pairs))
+        let ladder_instances = ladder_instances
+            .into_iter()
+            .filter_map(|(instance_id, gate)| alias(&instance_id).map(|alias| (alias, gate)))
+            .collect::<BTreeMap<_, _>>();
+        Ok(FailurePacingGates::new(pairs).with_ladder_instances(ladder_instances))
+    }
+
+    /// #503 LADDER-HOLD: what `instance_id` holds a pair of it that waits for the ladder with, read
+    /// now. Fix round 2: read in the order each begins as a kept recovery is taken up (the kept
+    /// recovery, read as kept while the lease sweep admits it; then its ladder's claim, which holds
+    /// or waits for the instance; then the window that ladder opens when it gets the key), so a
+    /// read that finds none of them was not made while one handed over to the next.
+    fn ladder_instance_gate(
+        &self,
+        instance_id: InstanceId,
+    ) -> RuntimeHostResult<LadderInstanceGate> {
+        let kept_recovery_unix_ms = self.kept_cooled_recovery(instance_id)?;
+        let ladder_active = lock(&self.scheduler, HostLocation::InstanceTaskFailurePacing)?
+            .ladder_active(instance_id);
+        Ok(LadderInstanceGate {
+            cooldown_until_unix_ms: self.cooldown_window_until(instance_id)?,
+            kept_recovery_unix_ms,
+            ladder_active,
+        })
     }
 
     /// #503 PACE: a catalogue became active (an activation or a rollback), or the scheduler
@@ -198,9 +268,25 @@ impl HostShared {
                 against: u32::from(set_aside),
                 threshold: if set_aside { 1 } else { u16::MAX },
                 set_aside,
+                ladder_until_unix_ms: 0,
             },
         );
         Ok(())
+    }
+
+    /// #503 LADDER-HOLD, test only: the end of the cool-down window the latest failure of the pair
+    /// of `task_id` on `instance_id` met the ladder in (`0`: none), if it has a pair.
+    #[cfg(test)]
+    pub(super) fn failure_pair_ladder_hold_for_test(
+        &self,
+        instance_id: InstanceId,
+        task_id: &str,
+    ) -> RuntimeHostResult<Option<u64>> {
+        Ok(
+            lock(&self.failure_pairs, HostLocation::InstanceTaskFailurePacing)?
+                .pair(instance_id, task_id)
+                .map(|pair| pair.ladder_until_unix_ms),
+        )
     }
 }
 

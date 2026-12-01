@@ -75,6 +75,19 @@
 //!   one minute, its refusal recorded when it first occurs in the block and when its cause changes.
 //!   One of the block's own recoveries that ends without recovering tells a person once per block
 //!   (`instance_entry_blocked_recovery_failed`).
+//! - **A recovery the cool-down suppressed on an instance no block holds** (#503 LADDER-HOLD;
+//!   `contracts/emulator-control.md`, "Cool-down"). Before this slice such a recovery of a scheduled
+//!   run's failure was kept for the run's settlement and let go there unless the settlement blocked
+//!   the instance, so an available instance whose main package failed in the window had no
+//!   recovery until a later failure came after it. It is now kept with the instance
+//!   (`EntryBlocks::cooled_down`, one per instance, a later one replacing the earlier with its
+//!   record) and taken up by the lease sweep once the instance's cool-down window in force has
+//!   ended (`take_up_cooled_recoveries`, after the blocks'), as AVAIL-1 and the blocks take theirs
+//!   up; a run on the instance that succeeds, anything that ends a block (a recovery, a resume, a
+//!   blackout, a fence), a pause, a fence, an idle stop, a blackout and a block set on the instance
+//!   let it go, recorded as AVAIL-1 records every recovery it drops. The lease end also notes, for
+//!   the run's settlement, the end of the window its failure's ladder opened or was suppressed by
+//!   (`EntryBlocks::laddered`), which the run's pair waits for (`failure_pairs.rs`).
 //! - **The attention.** Once a stretch lasted `scheduling.unavailable_probe.attention_after_ms`,
 //!   while the instance is blocked and no pause, fence or idle stop owns it (as AVAIL-1's
 //!   attention), a person is told once per stretch (`instance_entry_blocked_awaiting_person`). Each
@@ -207,6 +220,9 @@ struct HeldEntryRecovery {
     /// ended interrupted while the instance had no stretch, when that climb ended: the block the
     /// settlement sets counts it.
     climbed: Option<u64>,
+    /// #503 LADDER-HOLD: the instance's cool-down window suppressed it, so a settlement that does
+    /// not block the instance keeps it with the instance instead of letting it go.
+    cooled: bool,
 }
 
 impl HeldEntryRecovery {
@@ -217,6 +233,7 @@ impl HeldEntryRecovery {
             retry: false,
             refused: None,
             climbed: None,
+            cooled: false,
         }
     }
 }
@@ -338,6 +355,18 @@ pub(super) struct EntryBlocks {
     /// The scheduled runs whose own recovery ended without recovering before their settlement,
     /// and how: the block that settlement sets acts on it at once.
     unrecovered: BTreeMap<RunId, FailedEntryRecovery>,
+    /// #503 LADDER-HOLD: per instance, the recovery the cool-down window suppressed of a scheduled
+    /// run's failure that blocked nothing, taken up at the window's end
+    /// (`take_up_cooled_recoveries`).
+    cooled_down: BTreeMap<InstanceId, HeldEntryRecovery>,
+    /// #503 LADDER-HOLD fix round 2: per instance, when the recovery the lease sweep took out of
+    /// `cooled_down` to admit was due, until its admission has had its result (its claim queued, or
+    /// its refusal recorded): the evaluation reads it as still kept (`kept_cooled_recovery`).
+    admitting: BTreeMap<InstanceId, u64>,
+    /// #503 LADDER-HOLD: the scheduled runs whose failure started a ladder at their lease end, or
+    /// had it suppressed by the cool-down window, with the end of that window (at least), until
+    /// their settlement hands it to their pair.
+    laddered: BTreeMap<RunId, u64>,
     /// Test only: what the next settlement is armed to be.
     #[cfg(test)]
     settle_for_test: Option<SettleForTest>,
@@ -399,14 +428,21 @@ impl EntryBlocks {
     /// turns ahead of a healthy pair for hours; fix round 7 left the setters at their own
     /// interval, so a setter with a short one came due with the first turn and could run first
     /// again.
+    ///
+    /// #503 LADDER-HOLD: whatever ends a block (a run that succeeded, a recovery, a resume, a
+    /// blackout, a fence) also lets go the recovery the cool-down suppressed that the instance
+    /// keeps, returned second.
     fn end(
         &mut self,
         instance_id: InstanceId,
         now_unix_ms: u64,
         first_interval_ms: u64,
-    ) -> Option<HeldEntryRecovery> {
+    ) -> [Option<HeldEntryRecovery>; 2] {
         bump(&mut self.ended, instance_id);
-        let block = self.blocked.remove(&instance_id)?;
+        let cooled = self.cooled_down.remove(&instance_id);
+        let Some(block) = self.blocked.remove(&instance_id) else {
+            return [None, cooled];
+        };
         self.ended_let_in
             .insert(instance_id, count(&self.let_in, instance_id));
         let (mut others, mut setters) = (Vec::new(), Vec::new());
@@ -438,7 +474,7 @@ impl EntryBlocks {
             let wait_ms = first_interval_ms.saturating_mul(place).max(own_ms);
             pair.until_unix_ms = pair.until_unix_ms.max(now_unix_ms.saturating_add(wait_ms));
         }
-        block.held
+        [block.held, cooled]
     }
 
     /// A run was let in on `instance_id` (`scheduled`: a scheduled run, which is evidence against a
@@ -720,14 +756,19 @@ impl HostShared {
     /// ([`EntryBlocks::pair_failed`]; a person is told when it sets the pair aside) and blocks the
     /// instance; any other settlement of the pair's run starts the pair from nothing (a configured
     /// condition of `scheduling.rerun` blocks nothing). Fix round 4 (ruling 6): a recovery held for
-    /// a run whose settlement does not block the instance is let go with its record.
+    /// a run whose settlement does not block the instance is let go with its record. #503
+    /// LADDER-HOLD: but for one the cool-down suppressed of a run that did not succeed, which the
+    /// instance keeps (a later one replacing the earlier, recorded as dropped) until the lease
+    /// sweep takes it up at the window's end. Returns the end of the cool-down window the run's
+    /// failure started a ladder in or was suppressed by, which its lease end noted
+    /// ([`Self::note_laddered_run`]), for the run's pair.
     pub(super) fn settle_entry(
         &self,
         data: &PolicyExecutionEventData,
         entry: Option<EntrySettlement>,
         context: Option<&PolicyRunContext>,
         rule: EntryRule,
-    ) -> RuntimeHostResult<()> {
+    ) -> RuntimeHostResult<Option<u64>> {
         let failure = match &data.outcome {
             PolicyExecutionOutcome::Failed { failure } => Some(failure),
             PolicyExecutionOutcome::Succeeded { .. } | PolicyExecutionOutcome::Stopped { .. } => {
@@ -749,17 +790,26 @@ impl HostShared {
         let run = context.map(|context| (context.run_id(), context.correlation_id()));
         let instance = self.settled_instance(data, context)?;
         let config = self.unavailable_probe_config()?;
-        let (set_aside, dropped) = {
+        let (set_aside, dropped, laddered) = {
             let mut guard = lock(&self.entry_blocks, HostLocation::InstanceEntryBlock)?;
             let blocks = &mut *guard;
             let mut dropped = None;
+            let mut laddered = None;
             if let Some((run_id, _)) = run {
                 blocks.settling.remove(&run_id);
+                laddered = blocks.laddered.remove(&run_id);
                 // A recovery held for this run, or its own that ended without recovering, is the
                 // block's only when this settlement blocks the instance (`block_instance_entry`);
                 // any other lets it go, the held one recorded as dropped (fix round 4, ruling 6).
+                // #503 LADDER-HOLD: one the cool-down suppressed of a run that did not succeed is
+                // kept with the instance instead; the one it replaces is recorded as dropped.
                 if blocked_by.is_none() {
-                    dropped = blocks.cooled.remove(&run_id);
+                    dropped = match blocks.cooled.remove(&run_id) {
+                        Some(held) if held.cooled && !succeeded => {
+                            blocks.cooled_down.insert(held.ladder.instance_id(), held)
+                        }
+                        other => other,
+                    };
                     blocks.unrecovered.remove(&run_id);
                     blocks.emulator_runs.remove(&run_id);
                 }
@@ -804,21 +854,22 @@ impl HostShared {
                 }
                 None => None,
             };
-            (set_aside, dropped)
+            (set_aside, dropped, laddered)
         };
         self.record_dropped_entry_recoveries([dropped])?;
         if let (Some(instance_id), Some(pair)) = (instance, set_aside) {
             self.record_entry_set_aside(instance_id, &data.task_id, &pair)?;
         }
         let Some(((marks, _), failure)) = blocked_by else {
-            return Ok(());
+            return Ok(laddered);
         };
         self.block_instance_entry(
             data,
             actingcommand_contract::scheduled_failure_code_str(&failure.outcome),
             run,
             marks,
-        )
+        )?;
+        Ok(laddered)
     }
 
     /// The instance a settled execution record `data` ran on: its run's lease's when the
@@ -971,7 +1022,8 @@ impl HostShared {
 
     /// Ends the entry block of `instance_id`, if it has one, and drops its held recovery with
     /// its record: a resume lifted a pause of it, or a blackout covers it or a fence took it.
-    /// Counted for a settlement still to come.
+    /// Counted for a settlement still to come. #503 LADDER-HOLD: the recovery the cool-down
+    /// suppressed that the instance keeps is dropped with its record too.
     pub(super) fn end_entry_block(&self, instance_id: InstanceId) -> RuntimeHostResult<()> {
         let now_unix_ms = self.runtime_clock_sample()?.unix_ms;
         let first_interval_ms = self.unavailable_probe_config()?.interval_ms(1);
@@ -980,7 +1032,7 @@ impl HostShared {
             now_unix_ms,
             first_interval_ms,
         );
-        self.record_dropped_entry_recoveries([dropped])
+        self.record_dropped_entry_recoveries(dropped)
     }
 
     /// Fix round 4 (the coordinator's addition to rulings 2 and 3): a catalogue became active (an
@@ -1001,6 +1053,8 @@ impl HostShared {
     /// Lab's run, a startup package, a rung's run): it ends the instance's entry block; fix round 3
     /// (rulings 3 and 5): with `let_in`, a run that is not the Runtime's own, it lets a run in on
     /// the instance, which ends the instance's stretch, so its next block climbs as configured.
+    /// #503 LADDER-HOLD: it lets go the recovery the cool-down suppressed that the instance keeps,
+    /// with its record (the instance runs again).
     pub(super) fn note_entry_success(
         &self,
         instance_id: InstanceId,
@@ -1016,7 +1070,7 @@ impl HostShared {
             }
             dropped
         };
-        self.record_dropped_entry_recoveries([dropped])
+        self.record_dropped_entry_recoveries(dropped)
     }
 
     /// Recovered recoveries the blocks let go or replaced (fix round 2, ruling 9; fix round 3,
@@ -1051,7 +1105,7 @@ impl HostShared {
             }
             blocks.end(instance_id, ended_at_unix_ms, first_interval_ms)
         };
-        self.record_dropped_entry_recoveries([dropped])
+        self.record_dropped_entry_recoveries(dropped)
     }
 
     /// Fix round 4 (ruling 4): a recovery `ladder` is about to run the rung that restarts the
@@ -1092,7 +1146,9 @@ impl HostShared {
     }
 
     /// A resume of `scope` was answered: it ends the entry block of the instance it resumed, or of
-    /// every instance for the global scope.
+    /// every instance for the global scope. #503 LADDER-HOLD: and drops, with its record, the
+    /// recovery the cool-down suppressed that the instance keeps, or every instance's for the
+    /// global scope.
     pub(super) fn end_entry_blocks_at_resume(
         &self,
         scope: &actingcommand_contract::SchedulingPauseScope,
@@ -1111,6 +1167,12 @@ impl HostShared {
         };
         for instance_id in instances {
             self.end_entry_block(instance_id)?;
+        }
+        if scope.instance_alias().is_none() {
+            let dropped = std::mem::take(
+                &mut lock(&self.entry_blocks, HostLocation::InstanceEntryBlock)?.cooled_down,
+            );
+            self.record_dropped_entry_recoveries(dropped.into_values().map(Some))?;
         }
         Ok(())
     }
@@ -1208,6 +1270,60 @@ impl HostShared {
             }
         };
         self.record_dropped_entry_recoveries([replaced])
+    }
+
+    /// #503 LADDER-HOLD (`contracts/emulator-control.md`, "Cool-down"): a recovery `ladder` of
+    /// `instance_id` that its cool-down window suppressed until `until_unix_ms`, while no probe of
+    /// an unavailable instance holds it (Workflow #489 AVAIL-1). It is held as
+    /// [`Self::hold_entry_recovery`] holds it (a blocked instance's block, or kept for the
+    /// settlement of the scheduled run its trigger names), marked as one the cool-down suppressed,
+    /// so a settlement that blocks nothing keeps it with the instance instead of letting it go; one
+    /// of a scheduled run whose settlement came already is kept with the instance at once. An
+    /// instance keeps one, a later one replacing the earlier, whose drop is recorded. Any other (a
+    /// preparation's, a direct run's) is dropped, as before.
+    pub(super) fn hold_cooled_entry_recovery(
+        &self,
+        instance_id: InstanceId,
+        ladder: PendingRecoveryLadder,
+        until_unix_ms: u64,
+    ) -> RuntimeHostResult<()> {
+        let run_id = ladder.task_run();
+        let held = HeldEntryRecovery {
+            cooled: true,
+            ..HeldEntryRecovery::new(ladder, until_unix_ms)
+        };
+        let replaced = {
+            let mut blocks = lock(&self.entry_blocks, HostLocation::InstanceEntryBlock)?;
+            if let Some(block) = blocks.blocked.get_mut(&instance_id) {
+                block.hold(held)
+            } else if let Some(run_id) = run_id {
+                if blocks.settling.contains_key(&run_id) {
+                    blocks.cooled.insert(run_id, held)
+                } else {
+                    blocks.cooled_down.insert(instance_id, held)
+                }
+            } else {
+                None
+            }
+        };
+        self.record_dropped_entry_recoveries([replaced])
+    }
+
+    /// #503 LADDER-HOLD (`contracts/policy-suspension.md`, "A pair whose runs keep failing"): the
+    /// failure of the scheduled run `run_id` started a ladder at its lease end, or the instance's
+    /// cool-down window suppressed that ladder, a window that ends at `until_unix_ms` at the
+    /// earliest. Kept for the run's settlement, which hands it to the run's pair
+    /// ([`Self::settle_entry`]); nothing is kept for a run whose settlement is not due.
+    pub(super) fn note_laddered_run(
+        &self,
+        run_id: RunId,
+        until_unix_ms: u64,
+    ) -> RuntimeHostResult<()> {
+        let mut blocks = lock(&self.entry_blocks, HostLocation::InstanceEntryBlock)?;
+        if blocks.settling.contains_key(&run_id) {
+            blocks.laddered.insert(run_id, until_unix_ms);
+        }
+        Ok(())
     }
 
     /// A recovery `ladder` a transient obstacle refused (its admission's capacity refusal,
@@ -1362,6 +1478,9 @@ impl HostShared {
     ///   waits for the instance, or business capacity refuses new work, a due recovery stays held,
     ///   nothing recorded, and is tried again at the next tick.
     ///
+    /// #503 LADDER-HOLD: then the recoveries the cool-down suppressed that instances no block holds
+    /// keep ([`Self::take_up_cooled_recoveries`]).
+    ///
     /// Only a failure the Runtime does not survive is returned.
     pub(super) fn take_up_entry_recoveries(&self) -> RuntimeHostResult<()> {
         if self.fatal.is_shutdown_requested() {
@@ -1373,7 +1492,7 @@ impl HostShared {
             .copied()
             .collect::<Vec<_>>();
         if blocked.is_empty() {
-            return Ok(());
+            return self.take_up_cooled_recoveries();
         }
         let now_unix_ms = self.runtime_clock_sample()?.unix_ms;
         let config = self.unavailable_probe_config()?;
@@ -1499,7 +1618,132 @@ impl HostShared {
             };
             self.admit_held_recovery(ladder)?;
         }
+        self.take_up_cooled_recoveries()
+    }
+
+    /// #503 LADDER-HOLD (`contracts/emulator-control.md`, "Cool-down"): the lease sweep's step after
+    /// the blocked instances', for each instance that keeps a recovery the cool-down suppressed
+    /// ([`Self::hold_cooled_entry_recovery`], [`Self::settle_entry`]):
+    ///
+    /// - a pause of the instance or the global one, a fence, an idle stop or a blackout that covers
+    ///   the instance lets it go, with the record AVAIL-1 writes for every recovery it drops;
+    /// - so does a block of the instance: the block's own recovery is the instance's;
+    /// - otherwise it is due once the instance's cool-down window in force now has ended (read
+    ///   again here, as AVAIL-1's release reads it, so a window a later ladder opened holds it on to
+    ///   that window's end), and then admitted as it would have been without the cool-down
+    ///   ([`Self::admit_held_recovery`]: every other admission rule as for every ladder, a refusal
+    ///   recorded as for every ladder). While another ladder holds or waits for the instance, or
+    ///   business capacity refuses new work, a due one stays kept, nothing recorded, and is tried
+    ///   again at the next tick. Fix round 2: the one taken up is read as kept
+    ///   ([`Self::kept_cooled_recovery`]) until its admission has had its result, by when its
+    ///   ladder's claim holds or waits for the instance (or it was refused).
+    ///
+    /// No count bounds it: one window, one ladder, as the cool-down says. Only a failure the
+    /// Runtime does not survive is returned.
+    fn take_up_cooled_recoveries(&self) -> RuntimeHostResult<()> {
+        let kept = lock(&self.entry_blocks, HostLocation::TakeUpEntryRecoveries)?
+            .cooled_down
+            .keys()
+            .copied()
+            .collect::<Vec<_>>();
+        if kept.is_empty() {
+            return Ok(());
+        }
+        let now_unix_ms = self.runtime_clock_sample()?.unix_ms;
+        for instance_id in kept {
+            let alias = lock(
+                &self.registered_instances,
+                HostLocation::TakeUpEntryRecoveries,
+            )?
+            .get(&instance_id)
+            .map(|instance| instance.instance_alias.clone());
+            let Some(alias) = alias else {
+                continue;
+            };
+            let free = self.probe_hold(instance_id, &alias)? == ProbeHold::Free;
+            let window_until_unix_ms = self.cooldown_window_until(instance_id)?;
+            let due = {
+                let mut guard = lock(&self.entry_blocks, HostLocation::TakeUpEntryRecoveries)?;
+                let blocks = &mut *guard;
+                let blocked = blocks.blocked.contains_key(&instance_id);
+                match blocks.cooled_down.get_mut(&instance_id) {
+                    None => continue,
+                    Some(_) if !free || blocked => None,
+                    Some(held) => {
+                        held.until_unix_ms = held.until_unix_ms.max(window_until_unix_ms);
+                        Some(held.until_unix_ms)
+                    }
+                }
+            };
+            let Some(due) = due else {
+                let dropped = lock(&self.entry_blocks, HostLocation::TakeUpEntryRecoveries)?
+                    .cooled_down
+                    .remove(&instance_id);
+                self.record_dropped_entry_recoveries([dropped])?;
+                continue;
+            };
+            if due > now_unix_ms {
+                continue;
+            }
+            let ladder_active = lock(&self.scheduler, HostLocation::TakeUpEntryRecoveries)?
+                .ladder_active(instance_id);
+            let capacity = match self.admit_capacity() {
+                Ok(_) => true,
+                Err(error) if error.is_fatal() => return Err(error),
+                Err(_) => false,
+            };
+            if ladder_active || !capacity {
+                continue;
+            }
+            // A later suppression may have replaced it since: only one already due is taken. Fix
+            // round 2: taken out under the lock that leaves its due time in `admitting` in its
+            // place, so no evaluation finds the instance with neither the kept recovery nor its
+            // ladder's claim; that goes once the admission has had its result.
+            let taken = {
+                let mut guard = lock(&self.entry_blocks, HostLocation::TakeUpEntryRecoveries)?;
+                let blocks = &mut *guard;
+                let still_due = blocks
+                    .cooled_down
+                    .get(&instance_id)
+                    .is_some_and(|held| held.until_unix_ms <= now_unix_ms);
+                let taken = if still_due {
+                    blocks.cooled_down.remove(&instance_id)
+                } else {
+                    None
+                };
+                if let Some(held) = &taken {
+                    blocks.admitting.insert(instance_id, held.until_unix_ms);
+                }
+                taken
+            };
+            if let Some(held) = taken {
+                let admitted = self.admit_held_recovery(held.ladder);
+                let settled = lock(&self.entry_blocks, HostLocation::TakeUpEntryRecoveries).map(
+                    |mut blocks| {
+                        blocks.admitting.remove(&instance_id);
+                    },
+                );
+                admitted?;
+                settled?;
+            }
+        }
         Ok(())
+    }
+
+    /// #503 LADDER-HOLD: when the recovery the cool-down suppressed that `instance_id` keeps is due
+    /// at the earliest, if it keeps one: fix round 1, the evaluation holds the instance's pairs
+    /// that wait for the ladder while it is kept (`failure_pairs.rs`). Fix round 2: one the lease
+    /// sweep has taken out to admit is still kept until its admission has had its result.
+    pub(super) fn kept_cooled_recovery(
+        &self,
+        instance_id: InstanceId,
+    ) -> RuntimeHostResult<Option<u64>> {
+        let blocks = lock(&self.entry_blocks, HostLocation::InstanceEntryBlock)?;
+        Ok(blocks
+            .cooled_down
+            .get(&instance_id)
+            .map(|held| held.until_unix_ms)
+            .or_else(|| blocks.admitting.get(&instance_id).copied()))
     }
 
     /// The blocked instances and (fix round 4, rulings 2 and 3) the pairs whose latest scheduled

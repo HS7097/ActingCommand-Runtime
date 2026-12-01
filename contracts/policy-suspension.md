@@ -576,7 +576,10 @@ ruling 9): its trigger's `recovery_ladder_suppressed` `cooldown` once more, unde
 `until_unix_ms` the time it was held to; so is (fix round 3, ruling 7) a held recovery a newer one
 replaces, at each place a recovery is held with a block or for a settlement still to come, and (fix
 round 4, ruling 6) a recovery held for a run whose settlement does not block the instance, or whose
-settlement finds that something ended a block since the run's start. The recovery's own runs and a
+settlement finds that something ended a block since the run's start; but (#503 LADDER-HOLD, since
+0.12.112) one the cool-down suppressed of a run that did not succeed and does not block the
+instance is kept with the instance until the window's end instead
+([emulator-control.md](emulator-control.md), "Cool-down"). The recovery's own runs and a
 client's or the Lab's run are not scheduled candidates: the block never holds them.
 
 **Where a block's recovery starts and when** (fix round 2, ruling 2; fix round 3, rulings 3, 5 and
@@ -836,6 +839,43 @@ immediate as before (R22): only a pair that has just failed again waits.
   again after its counts were cleared. The first failure writes none: its execution record already
   says its rerun and its time. No evaluation writes either: a wait writes nothing at each
   evaluation. A replay reads them as it reads ENTRY-A's report: they rebuild nothing.
+- *A failure that met the recovery ladder* (#503 LADDER-HOLD, since 0.12.112). A failure this
+  section counts whose lease end started a recovery ladder, or had it suppressed by the instance's
+  cool-down window ([emulator-control.md](emulator-control.md), "Cool-down"), keeps the pair off
+  that instance until the window ends, the first failure in a row too: the immediate rerun of the
+  package that has just left the screen where no package knows it would otherwise run again seconds
+  after the ladder recovered the screen, break it again inside the window, and leave the instance
+  with no ladder until the window's end. The window's end is the suppression's `until_unix_ms`, or
+  for a ladder started then its opening time and the instance's cool-down at the earliest, and the
+  instance's window in force at the settlement when that is later. That end is the wait's lower
+  bound only (fix round 1): a fixed end alone let the pair run again in the window the kept
+  recovery opened when the lease sweep let it in at that same end, break the screen again, have
+  its ladder suppressed once more, and so on window after window. So each evaluation reads the
+  instance again, where the lease sweep reads it: while a cool-down window is in force there the
+  pair waits on to that window's end, and while the instance keeps a recovery the cool-down
+  suppressed ([emulator-control.md](emulator-control.md), "Cool-down") it waits for that recovery to
+  be taken up or let go, the recovery first and the pair after it; (fix round 2) one the lease
+  sweep is admitting still counts as kept, and while a ladder holds or waits for the instance (read
+  from the scheduler) the pair waits too. The pair waits as above
+  (`instance_task_failure_waiting`, `next_eligible_unix_ms` the latest of the pacing's end, that
+  lower bound, the window's in force and the kept recovery's due time, `count` its failures in a
+  row); the evaluation wakes at that time, and while a recovery kept past its due time or a ladder
+  that holds or waits for the instance keeps it waiting it wakes at none of its own (that ladder's
+  lease end wakes the driver). The activity window's end does not cut that part, and the failure writes
+  the wait's record at its settlement, the first in a row included; the wait the evaluation reads
+  longer writes nothing more, and nothing else changes (no code, no key, no count). *Which failure
+  and until when* (fix round 2): the wait follows the pair's latest failure alone. Each failure this
+  section counts sets it afresh: to its own window's end when its lease end met the ladder, to none
+  when it did not, an earlier failure's never carried on (also across activity windows). It ends
+  for good at the first moment its fixed end has passed and the instance has no cool-down window in
+  force, keeps no such recovery and has no ladder holding or waiting for it: the first evaluation
+  that finds the instance so ends it, and from then on a window a later ladder opens there
+  (another task's, a preparation's) holds the pair no more. Only that pair
+  waits: the instance's other tasks are dispatched as before, and a client's or the Lab's run of
+  the task is never held by it (nor does its failure hold the pair). A failure no ladder trigger
+  takes, a ladder refused for another reason and a failure at the entry (ENTRY-A paces its own)
+  hold nothing, and a counted one of them ends the pair's earlier wait for the ladder. The pair's
+  ends below end it too.
 - *Its end.* The pair starts from nothing when a scheduled run of it succeeds; when a settlement
   pauses it; when the window its failures were in has ended (its next failure is a first); when a
   catalogue becomes active and when the scheduler workbench's check finds a package of a game in
@@ -860,7 +900,7 @@ window:
 
 | Failure in a row | What the Runtime does | Counts against the pair | Record after its execution record |
 |---|---|---|---|
-| 1st | reruns it as before: at once once its backoff has passed (`retry_limit` 1 or more), else as a candidate at the next evaluation by its trigger | no | none |
+| 1st | reruns it as before: at once once its backoff has passed (`retry_limit` 1 or more), else as a candidate at the next evaluation by its trigger; but not before the cool-down window's end when its failure started a ladder or had it suppressed (#503 LADDER-HOLD) | no | none; `instance_task_failure_waiting` when it waits for the window |
 | 2nd | not before 1 minute after its settlement, then tries again | no | `instance_task_failure_waiting` |
 | 3rd | not before 2 minutes after | no | `instance_task_failure_waiting` |
 | 4th | not before 4 minutes after | no | `instance_task_failure_waiting` |
@@ -870,7 +910,8 @@ window:
 | the one whose count against the pair reaches `escalation_threshold` (window known; the 8th at the earliest with a threshold of 2) | not again on that instance before the window's end | yes | `instance_task_failure_set_aside_reported`, in place of the wait's |
 | any one settled at or after its window's end | nothing more (the window has ended) | no | none |
 
-No wait outlasts the window; a success of the pair clears the count. **The worst cases** (shipped
+No wait of this table outlasts the window (a cool-down window's hold may, #503 LADDER-HOLD); a
+success of the pair clears the count. **The worst cases** (shipped
 values, runs short, a failure that does not accumulate each time):
 
 - *A broken pair alone on its instance.* Nothing else succeeds, so nothing counts against it and it

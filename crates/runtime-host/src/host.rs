@@ -5433,6 +5433,22 @@ impl RuntimeHost {
         shared.open_cooldown_window_for_test(instance_id, until_unix_ms)
     }
 
+    /// #503 LADDER-HOLD fix round 2: the end of `instance_alias`'s recovery cool-down window in
+    /// force (`0` while none was opened), as an admission reads it.
+    #[cfg(test)]
+    pub(crate) fn recovery_cooldown_until_for_test(
+        &self,
+        instance_alias: &str,
+    ) -> RuntimeHostResult<u64> {
+        let shared = self
+            .shared_ref(crate::codes::test_spellings::TestLocation::OpenRecoveryCooldownForTest)?;
+        let instance_id = shared
+            .resolve_instance(instance_alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        shared.cooldown_window_until(instance_id)
+    }
+
     /// Workflow #490 ENTRY-A: the next settlement of a scheduled run settles it as a run that failed
     /// at its entry (its input's failure identity must not accumulate), as the live settlement does
     /// for such a run.
@@ -5657,6 +5673,47 @@ impl RuntimeHost {
             .map_err(|failure| *failure.error)?
             .instance_id();
         shared.entry_block_for_test(instance_id)
+    }
+
+    /// #503 LADDER-HOLD: when the recovery the cool-down suppressed that `instance_alias` keeps is
+    /// due at the earliest, if it keeps one.
+    #[cfg(test)]
+    pub(crate) fn cooled_recovery_for_test(
+        &self,
+        instance_alias: &str,
+    ) -> RuntimeHostResult<Option<u64>> {
+        let shared =
+            self.shared_ref(crate::codes::test_spellings::TestLocation::EntryBlockForTest)?;
+        let instance_id = shared
+            .resolve_instance(instance_alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        shared.kept_cooled_recovery(instance_id)
+    }
+
+    /// #503 LADDER-HOLD fix round 1, test only: every pair whose scheduled runs keep failing starts
+    /// from nothing, as a catalogue's activation starts them.
+    #[cfg(test)]
+    pub(crate) fn clear_failure_pairs_for_test(&self) -> RuntimeHostResult<()> {
+        self.shared_ref(crate::codes::test_spellings::TestLocation::FailurePairForTest)?
+            .clear_failure_pairs()
+    }
+
+    /// #503 LADDER-HOLD: the end of the cool-down window the latest failure of `task_id`'s pair on
+    /// `instance_alias` met the ladder in (`0`: none), if the pair is kept.
+    #[cfg(test)]
+    pub(crate) fn failure_pair_ladder_hold_for_test(
+        &self,
+        instance_alias: &str,
+        task_id: &str,
+    ) -> RuntimeHostResult<Option<u64>> {
+        let shared =
+            self.shared_ref(crate::codes::test_spellings::TestLocation::FailurePairForTest)?;
+        let instance_id = shared
+            .resolve_instance(instance_alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        shared.failure_pair_ladder_hold_for_test(instance_id, task_id)
     }
 
     /// Workflow #490 ENTRY-A: one tick of the entry-blocked instances' held recoveries at the host

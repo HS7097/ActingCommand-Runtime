@@ -1877,7 +1877,11 @@ impl HostShared {
     /// previous block ended (fix round 2, ruling 2, kept by fix round 3's ruling 5), and (fix round
     /// 3, ruling 3) is held, never admitted here, when it would be a later climb of the
     /// instance's stretch: the lease sweep takes it up once the stretch's interval from the
-    /// previous climb's end and the cool-down window allow.
+    /// previous climb's end and the cool-down window allow. #503 LADDER-HOLD: a scheduled run's
+    /// failure whose ladder is admitted here, or suppressed by the cool-down window, notes for the
+    /// run's settlement the end of that window (for an admitted ladder, the window it opens at the
+    /// earliest: now and the instance's cool-down), which the run's pair waits for
+    /// (`note_laddered_run`).
     pub(super) fn ladder_at_lease_end(
         &self,
         request: &ValidatedRuntimeRequest<'_>,
@@ -1885,6 +1889,11 @@ impl HostShared {
         trigger: LadderTrigger,
     ) -> RuntimeHostResult<Option<PendingRecoveryLadder>> {
         let config = self.ladder_config()?;
+        let scheduled_run = if trigger.direct {
+            None
+        } else {
+            Some(*trigger.terminal.run_id.transport())
+        };
         let climb = self.lease_end_entry_climb(resolved.instance_id(), &trigger)?;
         let Some(matched) = self.task_trigger_item(
             &config,
@@ -1932,7 +1941,19 @@ impl HostShared {
             self.hold_entry_recovery(resolved.instance_id(), pending, until_unix_ms)?;
             return Ok(None);
         }
-        self.admit_recovery_ladder(pending)
+        let cooldown_ms = pending.cooldown_ms;
+        let admitted = self.admit_or_suppress_ladder(pending)?;
+        if let Some(run_id) = scheduled_run {
+            let window_end = match &admitted {
+                Ok(_) => Some(self.clock.sample()?.unix_ms.saturating_add(cooldown_ms)),
+                Err((RecoveryLadderSuppression::Cooldown, until_unix_ms)) => Some(*until_unix_ms),
+                Err(_) => None,
+            };
+            if let Some(until_unix_ms) = window_end {
+                self.note_laddered_run(run_id, until_unix_ms)?;
+            }
+        }
+        Ok(admitted.ok())
     }
 
     /// Workflow #490 ENTRY-A fix rounds 2 and 3 (rulings 3, 5 and 6; `contracts/policy-suspension.md`,
