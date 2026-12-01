@@ -1553,9 +1553,10 @@ fn lab_declared_state_invalid() -> RequestFailure {
 /// observation built it (`lab_display_map`: no game declaration, no producer geometry), through
 /// the run's own exit (`DisplayMap::send_input`): admitted, checked against the frame it was
 /// decided on, and converted to device pixels, each point inside the device box of its box in
-/// `boxes` (base pixels). A map the input side does not send under is refused with the run's
-/// code for it (`display_map_unresolved` at `display_input_map`: a pure scale whose double is
-/// not a whole number `input_scale_unsupported`), and nothing is sent; only that operation fails.
+/// `boxes` (base pixels; Workflow #392 DA-NEAREST: a point that rounds outside its device box goes
+/// to the box's nearest pixel). A map the input side does not send under, or a box with no whole
+/// device pixel, is refused with the run's code for it (`display_map_unresolved` at
+/// `display_input_map`), and nothing is sent; only that operation fails.
 fn lab_sent_action(
     base: (u32, u32),
     frame: &LabOperationFrame,

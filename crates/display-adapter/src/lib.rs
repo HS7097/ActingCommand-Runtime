@@ -41,6 +41,11 @@
 //! for 1280x720) is the base's display scaled, each axis by its own factor: the width's
 //! ([`DisplayMap::scale`]) across and the height's ([`DisplayMap::height_scale`]) down. Every other
 //! map has one factor, the same on both axes, as before.
+//!
+//! Workflow #392 DA-NEAREST (`contracts/display-adapter.md` section 10, "Points"): the input side
+//! sends under every pure scale. A point inside its bound (the box it was drawn in, else the
+//! frame) whose nearest device pixel falls outside the bound's device box goes to that box's
+//! nearest pixel, along each axis on its own: at most one device pixel, since no factor is below 1.
 
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
@@ -66,6 +71,10 @@ mod gate_392_da5ab;
 // Workflow #479 F-3b: a display within a pixel of the base's shape is the base's display scaled.
 #[cfg(test)]
 mod gate_479_f3b;
+// Workflow #392 DA-NEAREST: a point that rounds outside its device box goes to the box's nearest
+// pixel, under every pure scale.
+#[cfg(test)]
+mod gate_392_nearest;
 
 /// A point in one of the adapter's spaces, in pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -386,13 +395,6 @@ impl Scale {
         self.num == self.den
     }
 
-    /// Workflow #392 DA-3 fix 1: whether `2 · s` is a whole number. `s` is reduced, so that is a
-    /// denominator of 1 or 2: exactly the scales under which every base point of every base box
-    /// maps inside that box's inward device box ([`DisplayMap::admit_input`]).
-    pub const fn doubled_is_whole(self) -> bool {
-        self.den <= 2
-    }
-
     fn reduced(num: u32, den: u32) -> Self {
         let divisor = greatest_common_divisor(num, den).max(1);
         Self {
@@ -503,9 +505,29 @@ pub enum InputMapError {
     /// frame coordinates (`orientation_mismatch`).
     Unresolved(DisplayMapUnresolved),
     /// A mapped point outside the device frame, or outside the device box its input box maps to
-    /// (model 392 v1.2 §6.2, §9.3: the kernel's `contained_task_input_out_of_bounds`). A point is
-    /// never clamped.
+    /// (model 392 v1.2 §6.2, §9.3: the kernel's `contained_task_input_out_of_bounds`). Workflow
+    /// #392 DA-NEAREST: only a point outside its own bound in the scale frame (its box, else the
+    /// scale frame) is refused so; a point inside it is never refused for its rounding, and is
+    /// never moved further than its bound's nearest device pixel.
     OutOfBounds,
+}
+
+/// Workflow #392 DA-NEAREST (`contracts/display-adapter.md` section 10, "Points"): where a point an
+/// input sends must lie, in the scale frame and on the device. A point drawn in a box: that box cut
+/// to the scale frame, and its inward device box. Any other point (a tap or a long press drawn in
+/// no box, a brake's end): the scale frame and the device frame, upright.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct InputBound {
+    scale: Rect,
+    device: Rect,
+}
+
+/// Workflow #392 DA-NEAREST: a point of an input in the scale frame, and the device pixel it is
+/// sent at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PlacedPoint {
+    scale: Point,
+    device: Point,
 }
 
 /// Workflow #392 DA-3 (model 392 v1.2 §6.6): the map in effect when an input is sent was built
@@ -863,8 +885,22 @@ impl DisplayMap {
         region: Rect,
         anchor: Option<Anchor>,
     ) -> Result<Rect, DisplayMapUnresolved> {
-        let mapped = self.region_in_frame(region, anchor, true, DisplayLocation::InputMap)?;
-        self.device_input_box(mapped)
+        self.input_bound(region, anchor).map(|bound| bound.device)
+    }
+
+    /// Workflow #392 DA-NEAREST: a base input box as a point's bound: in the scale frame (mapped as
+    /// a positional region and cut to the frame) and on the device (rounded inward), refused as
+    /// [`Self::map_input_box`] refuses it.
+    fn input_bound(
+        &self,
+        region: Rect,
+        anchor: Option<Anchor>,
+    ) -> Result<InputBound, DisplayMapUnresolved> {
+        let scale = self.region_in_frame(region, anchor, true, DisplayLocation::InputMap)?;
+        Ok(InputBound {
+            scale,
+            device: self.device_input_box(scale)?,
+        })
     }
 
     /// A base point in the scale frame, by the anchor of its own zone or by `anchor`; refused
@@ -976,24 +1012,20 @@ impl DisplayMap {
     /// an input under this map. The input side sends under the maps the capture side admits
     /// (section 8), the identity and a pure scale; under any other map it refuses with the token
     /// the frame gate gives that map: a turned frame `orientation_mismatch`, a translation or a
-    /// cropped frame `translation_unsupported` (until DA-2b admits them). Workflow #392 DA-3 fix
-    /// 1: of the pure scales it sends under those whose double is a whole number
-    /// ([`Scale::doubled_is_whole`]), the scales under which every base point of every base box
-    /// lands inside that box's inward device box; any other pure scale refuses every input
-    /// `input_scale_unsupported`, whatever its point, so the refusal never depends on a draw.
-    /// Every refusal is at stage `display_input_map`, with the frame's and the base's sizes.
-    /// Workflow #392 DA-3b: the answer is the same for every kind of input. A vertical-brake drag
-    /// under an admitted scale other than 1 is no longer refused for its brake: it leaves as a
-    /// drag with a pause and a brake ([`Self::device_input`]). Workflow #479 F-3b: the test holds
-    /// for each axis's factor; a display within a pixel of the base's shape whose factors' doubles
-    /// are not whole (1334x750: 667/640 and 25/24) refuses every input `input_scale_unsupported`.
+    /// cropped frame `translation_unsupported` (until DA-2b admits them). Every refusal is at stage
+    /// `display_input_map`, with the frame's and the base's sizes. Workflow #392 DA-3b: the answer
+    /// is the same for every kind of input. A vertical-brake drag under an admitted scale other
+    /// than 1 is no longer refused for its brake: it leaves as a drag with a pause and a brake
+    /// ([`Self::device_input`]). Workflow #392 DA-NEAREST: every pure scale is admitted, each
+    /// axis's factor whatever it is (1334x750: 667/640 and 25/24; 5/4), where DA-3 fix 1 admitted
+    /// only the factors whose double is whole and refused every other `input_scale_unsupported`: a
+    /// point that rounds outside its device box now goes to the box's nearest pixel
+    /// ([`Self::device_input`]), so no point is refused for which point was drawn.
     pub fn admit_input(&self, _action: &InputAction) -> Result<(), DisplayMapUnresolved> {
         let problem = if self.turn.is_some() {
             Some(DisplayProblem::OrientationMismatch)
         } else if self.kind == DisplayMapKind::Translate || self.crop.is_some() {
             Some(DisplayProblem::TranslationUnsupported)
-        } else if !self.scale.doubled_is_whole() || !self.height_scale.doubled_is_whole() {
-            Some(DisplayProblem::InputScaleUnsupported)
         } else {
             None
         };
@@ -1049,21 +1081,25 @@ impl DisplayMap {
     /// - Each point goes into the scale frame by the anchor of its own zone (outside it:
     ///   `outside_frame`), then to the device frame to the nearest, `round_half_up(v · s)`.
     /// - A mapped point must lie inside the device frame and, when it was drawn in a box, inside
-    ///   the device box that box maps to (inward); otherwise [`InputMapError::OutOfBounds`]: a
-    ///   point is never clamped. `boxes` are the input boxes the step drew its points in, in
-    ///   order (a tap's or a long press's one, a drag's press and end); none for a point.
+    ///   the device box that box maps to (inward). `boxes` are the input boxes the step drew its
+    ///   points in, in order (a tap's or a long press's one, a drag's press and end); none for a
+    ///   point. Workflow #392 DA-NEAREST: a point inside its box in the scale frame (a point
+    ///   drawn in no box, and a brake's end: inside the scale frame) whose nearest pixel falls
+    ///   outside the device box (the device frame) goes to the device box's nearest pixel, along
+    ///   each axis on its own, at most one device pixel; a point outside it is
+    ///   [`InputMapError::OutOfBounds`] and is not moved.
     /// - A length (a vertical drag's brake, the cross of a drag's brake) is
-    ///   `round_half_up(|v| · s)` with its sign; a path drag's own box maps inward and holds all
-    ///   its points.
+    ///   `round_half_up(|v| · s)` with its sign, from the point it starts at as that point is
+    ///   sent; a path drag's own box maps inward and holds all its points.
     /// - Durations, holds, slopes and the number of points never change.
     /// - The points then take the backend's `coordinates`: a cropped frame's gain the crop's
     ///   offset (display coordinates), a turned frame's have the turn undone (frame coordinates).
     /// - Workflow #392 DA-3b: every input keeps its kind but one. Under a scale other than 1 a
     ///   vertical-brake drag leaves as a drag with a pause and a brake: its press and corner
     ///   mapped as above, its brake's end `round_half_up(brake · s)` straight above the corner
-    ///   (outside the device frame: [`InputMapError::OutOfBounds`], never clamped), its
-    ///   horizontal duration, corner hold and brake duration as the drag's, pause and brake
-    ///   durations. Under a scale of 1 it leaves as a vertical-brake drag.
+    ///   (above the scale frame: [`InputMapError::OutOfBounds`]), its horizontal duration, corner
+    ///   hold and brake duration as the drag's, pause and brake durations. Under a scale of 1 it
+    ///   leaves as a vertical-brake drag.
     ///
     /// Keys, text and the reset carry no coordinate and leave as they are.
     pub fn device_input(
@@ -1075,12 +1111,12 @@ impl DisplayMap {
         Ok(match action {
             InputAction::Tap { x, y } => {
                 let press = self.device_input_point(*x, *y, self.drawn_box(boxes, 0)?)?;
-                let (x, y) = self.sent_point(press, coordinates)?;
+                let (x, y) = self.sent_point(press.device, coordinates)?;
                 InputAction::Tap { x, y }
             }
             InputAction::LongTap { x, y, duration_ms } => {
                 let press = self.device_input_point(*x, *y, self.drawn_box(boxes, 0)?)?;
-                let (x, y) = self.sent_point(press, coordinates)?;
+                let (x, y) = self.sent_point(press.device, coordinates)?;
                 InputAction::LongTap {
                     x,
                     y,
@@ -1096,8 +1132,8 @@ impl DisplayMap {
             } => {
                 let start = self.device_input_point(*x1, *y1, self.drawn_box(boxes, 0)?)?;
                 let end = self.device_input_point(*x2, *y2, self.drawn_box(boxes, 1)?)?;
-                let (x1, y1) = self.sent_point(start, coordinates)?;
-                let (x2, y2) = self.sent_point(end, coordinates)?;
+                let (x1, y1) = self.sent_point(start.device, coordinates)?;
+                let (x2, y2) = self.sent_point(end.device, coordinates)?;
                 InputAction::Swipe {
                     x1,
                     y1,
@@ -1132,12 +1168,18 @@ impl DisplayMap {
                 // The brake runs along the frame's height: the height's factor (Workflow #479
                 // F-3b; `s` itself on every map but a display within a pixel of the base's shape).
                 let brake = self.height_scale.up_nearest(i64::from(*brake_distance_px));
-                let end = Point::new(corner.x, corner.y - brake);
-                if !self.in_device_frame(end) {
-                    return Err(InputMapError::OutOfBounds);
-                }
-                let (x1, y1) = self.sent_point(start, coordinates)?;
-                let (x2, y2) = self.sent_point(corner, coordinates)?;
+                // Workflow #392 DA-NEAREST: the end is bound by the frame, in the scale frame
+                // the brake above the corner.
+                let end = self.kept_within(
+                    Point::new(
+                        corner.scale.x,
+                        corner.scale.y - i64::from(*brake_distance_px),
+                    ),
+                    Point::new(corner.device.x, corner.device.y - brake),
+                    self.frame_bound(),
+                )?;
+                let (x1, y1) = self.sent_point(start.device, coordinates)?;
+                let (x2, y2) = self.sent_point(corner.device, coordinates)?;
                 let (x3, y3) = self.sent_point(end, coordinates)?;
                 if self.scale.is_one() && self.height_scale.is_one() {
                     InputAction::SingleTouchDragWithVerticalBrakeV1 {
@@ -1179,15 +1221,22 @@ impl DisplayMap {
             } => {
                 let start = self.device_input_point(*x1, *y1, self.drawn_box(boxes, 0)?)?;
                 let end = self.device_input_point(*x2, *y2, self.drawn_box(boxes, 1)?)?;
-                let brake = Point::new(
-                    end.x + signed_length(self.scale, i64::from(*x3) - i64::from(*x2)),
-                    end.y + signed_length(self.height_scale, i64::from(*y3) - i64::from(*y2)),
+                let (cross, down) = (
+                    i64::from(*x3) - i64::from(*x2),
+                    i64::from(*y3) - i64::from(*y2),
                 );
-                if !self.in_device_frame(brake) {
-                    return Err(InputMapError::OutOfBounds);
-                }
-                let (x1, y1) = self.sent_point(start, coordinates)?;
-                let (x2, y2) = self.sent_point(end, coordinates)?;
+                // Workflow #392 DA-NEAREST: the brake's end is bound by the frame, in the scale
+                // frame the brake's cross from the end.
+                let brake = self.kept_within(
+                    Point::new(end.scale.x + cross, end.scale.y + down),
+                    Point::new(
+                        end.device.x + signed_length(self.scale, cross),
+                        end.device.y + signed_length(self.height_scale, down),
+                    ),
+                    self.frame_bound(),
+                )?;
+                let (x1, y1) = self.sent_point(start.device, coordinates)?;
+                let (x2, y2) = self.sent_point(end.device, coordinates)?;
                 let (x3, y3) = self.sent_point(brake, coordinates)?;
                 InputAction::SingleTouchDragWithPauseAndBrakeV1 {
                     x1,
@@ -1210,8 +1259,8 @@ impl DisplayMap {
                 segment_duration_ms,
                 corner_hold_ms,
             } => {
-                let device_box = self
-                    .map_input_box(
+                let bound = self
+                    .input_bound(
                         Rect::new(
                             i64::from(*box_x),
                             i64::from(*box_y),
@@ -1221,11 +1270,12 @@ impl DisplayMap {
                         None,
                     )
                     .map_err(InputMapError::Unresolved)?;
+                let device_box = bound.device;
                 let points = points
                     .iter()
                     .map(|point| {
-                        let device = self.device_input_point(point.x, point.y, Some(device_box))?;
-                        let (x, y) = self.sent_point(device, coordinates)?;
+                        let placed = self.device_input_point(point.x, point.y, Some(bound))?;
+                        let (x, y) = self.sent_point(placed.device, coordinates)?;
                         Ok(InputPathPoint { x, y })
                     })
                     .collect::<Result<Vec<_>, InputMapError>>()?;
@@ -1267,32 +1317,74 @@ impl DisplayMap {
             && (0..i64::from(frame.height())).contains(&point.y)
     }
 
-    /// The device box the base input box `boxes[index]` maps to (inward), when the step drew its
-    /// point in one.
-    fn drawn_box(&self, boxes: &[Rect], index: usize) -> Result<Option<Rect>, InputMapError> {
+    /// Workflow #392 DA-NEAREST: the bound of a point drawn in no box and of a brake's end: the
+    /// scale frame, and the device frame upright.
+    fn frame_bound(&self) -> InputBound {
+        let frame = self.upright_frame();
+        InputBound {
+            scale: self.full_frame(),
+            device: Rect::new(0, 0, i64::from(frame.width()), i64::from(frame.height())),
+        }
+    }
+
+    /// The bound of the base input box `boxes[index]` (Workflow #392 DA-NEAREST: in the scale frame
+    /// and on the device, inward), when the step drew its point in one.
+    fn drawn_box(&self, boxes: &[Rect], index: usize) -> Result<Option<InputBound>, InputMapError> {
         boxes
             .get(index)
             .map(|rect| {
-                self.map_input_box(*rect, None)
+                self.input_bound(*rect, None)
                     .map_err(InputMapError::Unresolved)
             })
             .transpose()
     }
 
-    /// A base point of an input in device-frame pixels, inside the device frame and inside
-    /// `within`, the device box it was drawn in, when it has one.
+    /// A base point of an input in the scale frame and in device-frame pixels, inside the device
+    /// frame and inside `within`, the box it was drawn in, when it has one (else the frame:
+    /// [`Self::kept_within`]).
     fn device_input_point(
         &self,
         x: i32,
         y: i32,
-        within: Option<Rect>,
-    ) -> Result<Point, InputMapError> {
-        let scale_point = self
+        within: Option<InputBound>,
+    ) -> Result<PlacedPoint, InputMapError> {
+        let scale = self
             .map_point(Point::new(i64::from(x), i64::from(y)), None)
             .map_err(InputMapError::Unresolved)?;
-        let device = self.device_point(scale_point);
-        if self.in_device_frame(device) && within.is_none_or(|rect| rect_contains(rect, device)) {
-            Ok(device)
+        let device = self.kept_within(
+            scale,
+            self.device_point(scale),
+            within.unwrap_or_else(|| self.frame_bound()),
+        )?;
+        Ok(PlacedPoint { scale, device })
+    }
+
+    /// Workflow #392 DA-NEAREST (`contracts/display-adapter.md` section 10, "Points"): the device
+    /// pixel a point is sent at, `scale` the point in the scale frame and `device` the pixel its
+    /// mapping gave. A pixel inside the device frame and inside `bound`'s device box is sent as it
+    /// is, as before. A pixel outside them, of a point inside `bound` in the scale frame, goes to
+    /// the device box's nearest pixel, along each axis on its own: the contract's proof bounds that
+    /// move by one device pixel along each axis, every factor being at least 1 and the device box
+    /// having a pixel (else `collapsed` before). Any other point is out of bounds and is not
+    /// moved.
+    fn kept_within(
+        &self,
+        scale: Point,
+        device: Point,
+        bound: InputBound,
+    ) -> Result<Point, InputMapError> {
+        if self.in_device_frame(device) && rect_contains(bound.device, device) {
+            return Ok(device);
+        }
+        if !rect_contains(bound.scale, scale) {
+            return Err(InputMapError::OutOfBounds);
+        }
+        let kept = Point::new(
+            nearest_in(device.x, bound.device.x, bound.device.right()),
+            nearest_in(device.y, bound.device.y, bound.device.bottom()),
+        );
+        if self.in_device_frame(kept) && rect_contains(bound.device, kept) {
+            Ok(kept)
         } else {
             Err(InputMapError::OutOfBounds)
         }
@@ -1429,6 +1521,12 @@ fn crop_shows(crop: CaptureFrameCrop, frame: CaptureExtent, display: CaptureExte
 /// Whether `point` lies in `rect`, its right and bottom edges open.
 fn rect_contains(rect: Rect, point: Point) -> bool {
     (rect.x..rect.right()).contains(&point.x) && (rect.y..rect.bottom()).contains(&point.y)
+}
+
+/// Workflow #392 DA-NEAREST: the pixel of `start .. end` (its end open) nearest to `value`; `start`
+/// when the range holds no pixel, which its caller then finds outside it.
+fn nearest_in(value: i64, start: i64, end: i64) -> i64 {
+    value.min(end - 1).max(start)
 }
 
 /// A signed length in base pixels in device-frame pixels by the factor of its axis, `scale`: its
