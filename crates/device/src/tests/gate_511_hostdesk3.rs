@@ -5,13 +5,15 @@
 //! placement ends and starts them, on a clock that moves only while the placement waits. Neutral
 //! names as in HOSTDESK-1 (one host program, emulators, two services) and a busy process, a helper
 //! and an updater; the window station lists `Default` and `background`, the calling thread runs on
-//! `Default`. Nothing of this machine is read, started or ended.
+//! `Default`. Nothing of this machine is read, started or ended. Workflow #511 HOSTDESK-4: the
+//! fake is also the vendor's command line the placement asks (it answers by default) and serves
+//! HOSTDESK-4's tests.
 
 use super::gate_511_hostdesk1::{BACKGROUND, DEFAULT, EMULATOR, HOST, SERVICE_A, SERVICE_B};
 use crate::desktop::{
-    DesktopControl, DesktopSystem, DesktopSystemError, HostPlacementReport, HostPlacementRequest,
-    HostProgram, HostProgramProcesses, HostProgramRoles, ProcessEnd, ProcessSnapshotEntry,
-    ProcessStart, StartError, StartedProcess, place_host_program,
+    DesktopControl, DesktopSystem, DesktopSystemError, HostCommandCheck, HostPlacementReport,
+    HostPlacementRequest, HostProgram, HostProgramProcesses, HostProgramRoles, ProcessEnd,
+    ProcessSnapshotEntry, ProcessStart, StartError, StartedProcess, place_host_program,
 };
 use actingcommand_contract::{EmulatorHostPlacementFailure, EmulatorHostUnreadable};
 use std::cell::RefCell;
@@ -19,14 +21,14 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const BUSY: &str = "vendor-tool.exe";
-const HELPER: &str = "helper.exe";
+pub(super) const HELPER: &str = "helper.exe";
 const UPDATER: &str = "updater.exe";
 /// The executable, relative: no path of a machine.
 const EXECUTABLE: &str = "vendor/host/host-program.exe";
 /// The placement's bound.
-const WAIT: Duration = Duration::from_secs(10);
+pub(super) const WAIT: Duration = Duration::from_secs(10);
 /// The first process id and creation time the fake gives a process it starts.
-const FIRST_STARTED: u32 = 1_000;
+pub(super) const FIRST_STARTED: u32 = 1_000;
 
 fn no_index(_command_line: &str) -> Option<u16> {
     None
@@ -47,37 +49,77 @@ const PROCESSES: HostProgramProcesses = HostProgramProcesses {
 
 /// One process the fake runs: its snapshot entry, the desktop of its window and from when on the
 /// clock it shows there, and its command line.
-struct Running {
+pub(super) struct Running {
     entry: ProcessSnapshotEntry,
     window: Option<(String, Duration)>,
     command_line: Option<String>,
 }
 
 /// One start the placement asked for: desktop, executable, arguments and directory.
-type Start = (String, PathBuf, String, PathBuf);
+pub(super) type Start = (String, PathBuf, String, PathBuf);
+
+/// A change the fake makes to its world when the placement asks the vendor's command line.
+pub(super) type OnAsk = Box<dyn FnOnce(&mut World)>;
 
 /// The system as the placement changes it, and what it was asked to do.
-struct World {
+pub(super) struct World {
     now: Duration,
     processes: Vec<Running>,
     next_started: u32,
     /// How long after its start a started process's window shows on its desktop; `None`: never.
-    window_after: Option<Duration>,
+    pub(super) window_after: Option<Duration>,
     executable_present: bool,
     breakaway_allowed: bool,
     /// The id whose process the end finds of another creation time (its id reused meanwhile).
-    reused_at_end: Option<u32>,
+    pub(super) reused_at_end: Option<u32>,
     opened: Vec<String>,
     started: Vec<Start>,
     ended: Vec<u32>,
+    /// HOSTDESK-4: whether the vendor's command line answers through the host program.
+    pub(super) answers: bool,
+    /// HOSTDESK-4: what the world does when the vendor's command line is asked, once.
+    pub(super) on_ask: Option<OnAsk>,
+    /// HOSTDESK-4: the bound of each ask of the vendor's command line.
+    asked: Vec<Duration>,
 }
 
-struct Fake(RefCell<World>);
+impl World {
+    /// The process `process_id` of `image_name`, child of `parent`, created at `created`, its
+    /// window on `window` from now on.
+    pub(super) fn add(
+        &mut self,
+        process_id: u32,
+        image_name: &str,
+        parent: u32,
+        created: u64,
+        window: Option<&str>,
+    ) {
+        let now = self.now;
+        self.processes.push(Running {
+            entry: ProcessSnapshotEntry {
+                process_id,
+                parent_process_id: parent,
+                image_name: image_name.to_owned(),
+                created: Some(created),
+            },
+            window: window.map(|desktop| (desktop.to_owned(), now)),
+            command_line: None,
+        });
+    }
+
+    /// HOSTDESK-4: the process `process_id` exits by itself.
+    pub(super) fn exit(&mut self, process_id: u32) {
+        self.processes
+            .retain(|process| process.entry.process_id != process_id);
+    }
+}
+
+pub(super) struct Fake(RefCell<World>);
 
 impl Fake {
-    /// Nothing running, an executable in place, a job that lets a child leave it, and a started
-    /// process's window showing after 2 s.
-    fn new() -> Self {
+    /// Nothing running, an executable in place, a job that lets a child leave it, a started
+    /// process's window showing after 2 s, and a vendor's command line that answers.
+    pub(super) fn new() -> Self {
         Self(RefCell::new(World {
             now: Duration::ZERO,
             processes: Vec::new(),
@@ -89,12 +131,15 @@ impl Fake {
             opened: Vec::new(),
             started: Vec::new(),
             ended: Vec::new(),
+            answers: true,
+            on_ask: None,
+            asked: Vec::new(),
         }))
     }
 
     /// The process `process_id` of `image_name`, child of `parent`, created at `created`, its
     /// window on `window` from the start.
-    fn running(
+    pub(super) fn running(
         self,
         process_id: u32,
         image_name: &str,
@@ -102,59 +147,82 @@ impl Fake {
         created: u64,
         window: Option<&str>,
     ) -> Self {
-        self.0.borrow_mut().processes.push(Running {
-            entry: ProcessSnapshotEntry {
-                process_id,
-                parent_process_id: parent,
-                image_name: image_name.to_owned(),
-                created: Some(created),
-            },
-            window: window.map(|desktop| (desktop.to_owned(), Duration::ZERO)),
-            command_line: None,
-        });
+        self.0
+            .borrow_mut()
+            .add(process_id, image_name, parent, created, window);
         self
     }
 
     /// The host program, process 10 created at 100, its window on `desktop` (none: no window).
-    fn host_on(self, desktop: Option<&str>) -> Self {
-        self.running(10, HOST, 4, 100, desktop).change(|world| {
+    pub(super) fn host_on(self, desktop: Option<&str>) -> Self {
+        self.running(10, HOST, 4, 100, desktop)
+            .command_line(10, &format!("\"{EXECUTABLE}\" --quiet --tray"))
+    }
+
+    /// HOSTDESK-4: the command line of the process `process_id` is `line`.
+    pub(super) fn command_line(self, process_id: u32, line: &str) -> Self {
+        self.change(|world| {
             for process in &mut world.processes {
-                if process.entry.process_id == 10 {
-                    process.command_line = Some(format!("\"{EXECUTABLE}\" --quiet --tray"));
+                if process.entry.process_id == process_id {
+                    process.command_line = Some(line.to_owned());
                 }
             }
         })
     }
 
-    fn change(self, change: impl FnOnce(&mut World)) -> Self {
+    pub(super) fn change(self, change: impl FnOnce(&mut World)) -> Self {
         change(&mut self.0.borrow_mut());
         self
     }
 
-    fn place(&self, target: &str, may_attempt: bool) -> Option<HostPlacementReport> {
+    pub(super) fn place(&self, target: &str, may_attempt: bool) -> Option<HostPlacementReport> {
+        self.place_from(Path::new(EXECUTABLE), target, may_attempt)
+    }
+
+    /// HOSTDESK-4: a placement of the host program whose executable is `executable`.
+    pub(super) fn place_from(
+        &self,
+        executable: &Path,
+        target: &str,
+        may_attempt: bool,
+    ) -> Option<HostPlacementReport> {
         let program = HostProgram {
             roles: &ROLES,
             processes: &PROCESSES,
-            executable: Path::new(EXECUTABLE),
+            executable,
         };
         let request = HostPlacementRequest {
             target_desktop: target.to_owned(),
             wait: WAIT,
             may_attempt,
         };
-        place_host_program(self, self, &program, &request)
+        place_host_program(self, self, &program, self, &request)
     }
 
-    fn ended(&self) -> Vec<u32> {
+    pub(super) fn ended(&self) -> Vec<u32> {
         self.0.borrow().ended.clone()
     }
 
-    fn started(&self) -> Vec<Start> {
+    pub(super) fn started(&self) -> Vec<Start> {
         self.0.borrow().started.clone()
     }
 
     fn opened(&self) -> Vec<String> {
         self.0.borrow().opened.clone()
+    }
+
+    /// HOSTDESK-4: the bound of each ask of the vendor's command line.
+    pub(super) fn asked(&self) -> Vec<Duration> {
+        self.0.borrow().asked.clone()
+    }
+
+    /// HOSTDESK-4: the ids of the running processes of `image_names`, in the order they started.
+    pub(super) fn running_ids(&self, image_names: &[&str]) -> Vec<u32> {
+        self.processes_named(image_names)
+            .expect("the fake lists")
+            .iter()
+            .map(|entry| entry.process_id)
+            .collect()
     }
 
     /// Where the fake's clock stands.
@@ -163,8 +231,20 @@ impl Fake {
     }
 
     /// Nothing was opened, started or ended.
-    fn untouched(&self) -> bool {
+    pub(super) fn untouched(&self) -> bool {
         self.opened().is_empty() && self.started().is_empty() && self.ended().is_empty()
+    }
+}
+
+/// HOSTDESK-4: the fake answers as `answers` says, after its world made the change `on_ask` holds.
+impl HostCommandCheck for Fake {
+    fn takes_commands(&self, bound: Duration) -> bool {
+        let mut world = self.0.borrow_mut();
+        world.asked.push(bound);
+        if let Some(change) = world.on_ask.take() {
+            change(&mut *world);
+        }
+        world.answers
     }
 }
 
@@ -255,15 +335,13 @@ impl DesktopControl for Fake {
         Ok(self.0.borrow().breakaway_allowed)
     }
 
+    /// A start is always the host program's (HOSTDESK-4: whatever the executable's file name, as
+    /// the provider's executable is a vendor's name).
     fn start_process(&self, start: &ProcessStart<'_>) -> Result<StartedProcess, StartError> {
         let mut world = self.0.borrow_mut();
         let process_id = world.next_started;
         world.next_started += 1;
-        let image_name = start
-            .executable
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
+        let image_name = HOST.to_owned();
         let window = world
             .window_after
             .map(|after| (start.desktop.to_owned(), world.now + after));

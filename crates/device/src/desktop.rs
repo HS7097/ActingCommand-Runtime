@@ -28,13 +28,27 @@
 //! to back, ending nothing but the host program the read found and that program's own helpers.
 //! Everything else it leaves untouched. Like the read, every call goes through the replaceable
 //! system interfaces.
+//!
+//! Workflow #511 HOSTDESK-4 (since 0.12.116): on 12-02 the first replacement left a host program
+//! the vendor's command line could not drive; it had been started by a verbatim path (`\\?\`),
+//! the vendor's own start by a plain one. So a host program's executable is named by its plain
+//! path (`plain_path`, applied where the provider derives it from the installation), from which
+//! its command line (`start_command_line`) and working directory follow; a replaced one's own
+//! arguments are found after its program in either writing (`arguments_of`). And once the host
+//! program the placement started is seen on the target desktop, the vendor's command line is asked
+//! once, read-only, within what is left of the bound, whether it takes commands
+//! ([`HostCommandCheck`]); when it does not, that host program (by its id and creation time) and
+//! its own helpers are ended and the placement reports `not_taking_commands`, so no host program
+//! the Runtime started is left that takes no commands. A host program someone else started is
+//! never ended for it.
 
 use actingcommand_contract::{
     EmulatorHostMismatch, EmulatorHostPlace, EmulatorHostPlacement, EmulatorHostPlacementFailure,
     EmulatorHostSide, EmulatorHostTarget, EmulatorHostUnreadable,
 };
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::ffi::OsString;
+use std::path::{Component, Path, PathBuf, Prefix};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -507,6 +521,9 @@ fn side(
 
 /// Workflow #511 HOSTDESK-3: how long a helper process of a replaced host program is waited for
 /// once it was ended, at most (its end is certain once asked; the wait only lets it go first).
+/// HOSTDESK-4: and how long a host program the placement started and withdraws is waited for,
+/// at most, whatever is left of the bound, so that it is gone before the vendor's command line
+/// brings up its own.
 const HELPER_EXIT_WAIT: Duration = Duration::from_secs(1);
 /// Workflow #511 HOSTDESK-3: how often a placement reads again while it waits for the host program
 /// it started to show on the target desktop.
@@ -522,6 +539,63 @@ pub struct ProcessStart<'a> {
     pub arguments: &'a str,
     /// Its working directory.
     pub directory: &'a Path,
+}
+
+/// Workflow #511 HOSTDESK-4: the command line `start` is started with: its executable in double
+/// quotes, as the start names it, then its arguments after one blank when it has any.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn start_command_line(start: &ProcessStart<'_>) -> OsString {
+    let mut line = OsString::from("\"");
+    line.push(start.executable.as_os_str());
+    line.push("\"");
+    if !start.arguments.is_empty() {
+        line.push(" ");
+        line.push(start.arguments);
+    }
+    line
+}
+
+/// Workflow #511 HOSTDESK-4: `path` in its plain form, as a person and the vendor's own tools write
+/// it: a verbatim drive path (`\\?\C:\…`) as `C:\…`, a verbatim share (`\\?\UNC\server\share\…`)
+/// as `\\server\share\…`, and a path that is not verbatim as it is. `None` for a verbatim path of
+/// another kind (a volume or a device named by the object manager), or one without its root after
+/// the prefix, which have no plain form. A canonical path is verbatim on Windows; a host program
+/// started by a verbatim path did not take its vendor's commands (12-02), so none is started by
+/// one.
+pub(crate) fn plain_path(path: &Path) -> Option<PathBuf> {
+    let mut components = path.components();
+    let Some(Component::Prefix(prefix)) = components.next() else {
+        return Some(path.to_path_buf());
+    };
+    let mut plain = match prefix.kind() {
+        Prefix::VerbatimDisk(disk) => PathBuf::from(format!("{}:", char::from(disk))),
+        Prefix::VerbatimUNC(server, share) => {
+            let mut root = OsString::from(r"\\");
+            root.push(server);
+            root.push(r"\");
+            root.push(share);
+            PathBuf::from(root)
+        }
+        Prefix::Verbatim(_) | Prefix::DeviceNS(_) => return None,
+        Prefix::UNC(..) | Prefix::Disk(_) => return Some(path.to_path_buf()),
+    };
+    if components.next() != Some(Component::RootDir) {
+        return None;
+    }
+    plain.push(Component::RootDir.as_os_str());
+    for component in components {
+        plain.push(component.as_os_str());
+    }
+    Some(plain)
+}
+
+/// Workflow #511 HOSTDESK-4: the vendor's command line of the host program being placed; the
+/// program's is the provider's, and a test passes its own.
+pub trait HostCommandCheck {
+    /// One read-only query of the vendor's command line, bounded by `bound` (and by the vendor
+    /// tool's own bound for one command): `true` when it answered, so the host program takes
+    /// its commands.
+    fn takes_commands(&self, bound: Duration) -> bool;
 }
 
 /// Workflow #511 HOSTDESK-3: a process [`DesktopControl::start_process`] started: its id and its
@@ -664,6 +738,19 @@ pub enum HostPlacementReport {
         process_id: Option<u32>,
         replaced: Option<u32>,
     },
+    /// Workflow #511 HOSTDESK-4 (`not_taking_commands`): the host program `process_id` the
+    /// placement started (in place of `replaced`, when it replaced one) was seen alone on the
+    /// target desktop, but the vendor's command line did not answer through it within what was
+    /// left of the bound; so it was ended, only while its creation time was the start's, and then
+    /// its own helpers. `left`: how many processes the placement was to end could not be (the
+    /// replaced one's helpers, the started one, its helpers; a listing of its helpers that failed
+    /// counts one); `os_error`: the system's error when the started one could not be ended.
+    NotTakingCommands {
+        process_id: u32,
+        replaced: Option<u32>,
+        left: u32,
+        os_error: Option<u32>,
+    },
 }
 
 /// Workflow #511 HOSTDESK-3: one placement of `program` on the desktop `request` names, through
@@ -684,10 +771,16 @@ pub enum HostPlacementReport {
 /// job, so those failures end or start nothing; a fresh listing just before the end or the start
 /// makes a placement that finds an emulator or a busy process `untouched`. The started host
 /// program must then be seen alone with its windows on the target desktop within `request.wait`.
+///
+/// HOSTDESK-4: then `commands`, the vendor's command line, is asked once, within what is left of
+/// `request.wait`, whether the started host program takes its commands; when it does not (or
+/// nothing is left of the bound to ask), the started host program and its own helpers are ended
+/// (`not_taking_commands`). A started host program that takes them reports as before.
 pub fn place_host_program(
     system: &dyn DesktopSystem,
     control: &dyn DesktopControl,
     program: &HostProgram<'_>,
+    commands: &dyn HostCommandCheck,
     request: &HostPlacementRequest,
 ) -> Option<HostPlacementReport> {
     let started = system.now();
@@ -728,6 +821,7 @@ pub fn place_host_program(
         system,
         control,
         program,
+        commands,
         target,
         started,
         deadline: started.saturating_add(request.wait),
@@ -849,16 +943,66 @@ fn placement_plan<'a>(
 }
 
 /// The arguments of `command_line`, everything after its program: a program in double quotes
-/// ends at the closing quote, any other at the first blank.
-fn arguments_of(command_line: &str) -> String {
+/// ends at the closing quote, whatever path it holds. HOSTDESK-4: a program without quotes is
+/// `executable` when the line begins with it in its plain or its verbatim writing (`\\?\`,
+/// `\\?\UNC\`), compared without regard to ASCII case and followed by a blank or the end (a plain
+/// path may hold blanks); any other program ends at the first blank.
+fn arguments_of(command_line: &str, executable: &Path) -> String {
     let line = command_line.trim_start();
     let rest = match line.strip_prefix('"') {
         Some(quoted) => quoted.find('"').map_or("", |end| &quoted[end + 1..]),
-        None => line
-            .find(char::is_whitespace)
-            .map_or("", |end| &line[end..]),
+        None => executable_writings(executable)
+            .iter()
+            .find_map(|program| after_program(line, program))
+            .unwrap_or_else(|| {
+                line.find(char::is_whitespace)
+                    .map_or("", |end| &line[end..])
+            }),
     };
     rest.trim_start().to_owned()
+}
+
+/// Workflow #511 HOSTDESK-4: the writings of `executable` a command line may begin with: its plain
+/// path and, when that is absolute, its verbatim form; none when it has no plain form or is not
+/// UTF-8.
+fn executable_writings(executable: &Path) -> Vec<String> {
+    let Some(plain) = plain_path(executable).and_then(|path| path.to_str().map(str::to_owned))
+    else {
+        return Vec::new();
+    };
+    let verbatim = match plain.strip_prefix(r"\\") {
+        Some(share) => Some(format!(r"\\?\UNC\{share}")),
+        None if Path::new(&plain).is_absolute() => Some(format!(r"\\?\{plain}")),
+        None => None,
+    };
+    let mut writings = vec![plain];
+    writings.extend(verbatim);
+    writings
+}
+
+/// What follows `program` in `line` when `line` begins with it (without regard to ASCII case) and
+/// a blank or the end follows it.
+fn after_program<'a>(line: &'a str, program: &str) -> Option<&'a str> {
+    let rest = line.get(program.len()..)?;
+    (line[..program.len()].eq_ignore_ascii_case(program)
+        && rest.chars().next().is_none_or(char::is_whitespace))
+    .then_some(rest)
+}
+
+/// Workflow #511 HOSTDESK-4: the processes of `listed` that are children of `process_id` by their
+/// parent, created at `created` or after it (when it is known).
+fn own_helpers(
+    listed: &[ProcessSnapshotEntry],
+    process_id: u32,
+    created: Option<u64>,
+) -> Vec<&ProcessSnapshotEntry> {
+    listed
+        .iter()
+        .filter(|entry| {
+            entry.parent_process_id == process_id
+                && created.is_none_or(|created| entry.created.is_some_and(|at| at >= created))
+        })
+        .collect()
 }
 
 /// What a placement's read after its start found of the host program it started.
@@ -881,6 +1025,8 @@ struct Placing<'a> {
     system: &'a dyn DesktopSystem,
     control: &'a dyn DesktopControl,
     program: &'a HostProgram<'a>,
+    /// HOSTDESK-4: the vendor's command line, asked whether a started host program takes commands.
+    commands: &'a dyn HostCommandCheck,
     target: &'a str,
     started: Duration,
     deadline: Duration,
@@ -993,7 +1139,8 @@ impl Placing<'_> {
     }
 
     /// The host program does not run: started on the target desktop without arguments, as the
-    /// vendor's own shortcut starts it, and seen there.
+    /// vendor's own shortcut starts it, and seen there; HOSTDESK-4: then confirmed to take the
+    /// vendor's commands.
     fn start_anew(&self) -> Result<HostPlacementReport, HostPlacementReport> {
         let directory = self.prepare()?;
         if let Some(report) = self.changed_meanwhile(true) {
@@ -1001,15 +1148,18 @@ impl Placing<'_> {
         }
         let started = self.start(directory, "", None)?;
         self.verify(started, None)?;
+        let elapsed = self.elapsed();
+        self.confirm(started, None, 0)?;
         Ok(HostPlacementReport::Started {
             process_id: started.process_id,
-            elapsed: self.elapsed(),
+            elapsed,
         })
     }
 
     /// The host program `old` (created at `created`) runs on another desktop: replaced back to
     /// back by one on the target desktop with its own arguments; then its own helpers in
-    /// `listed` are ended.
+    /// `listed` are ended; HOSTDESK-4: then the new one is confirmed to take the vendor's
+    /// commands.
     fn replace(
         &self,
         listed: &[ProcessSnapshotEntry],
@@ -1027,7 +1177,7 @@ impl Placing<'_> {
                     None,
                 )
             })?;
-        let arguments = arguments_of(&command_line);
+        let arguments = arguments_of(&command_line, self.program.executable);
         // Its own helpers only: children of this host program by their parent, created after it.
         let helpers = listed
             .iter()
@@ -1075,13 +1225,94 @@ impl Placing<'_> {
         let started = self.start(directory, &arguments, replaced)?;
         let (helpers_ended, helpers_left) = self.end_helpers(&helpers);
         self.verify(started, replaced)?;
+        let elapsed = self.elapsed();
+        self.confirm(started, replaced, helpers_left)?;
         Ok(HostPlacementReport::Replaced {
             process_id: started.process_id,
             replaced: old.process_id,
             helpers_ended,
             helpers_left,
-            elapsed: self.elapsed(),
+            elapsed,
         })
+    }
+
+    /// Workflow #511 HOSTDESK-4: the host program `started`, seen on the target desktop, confirmed
+    /// to take the vendor's commands: the vendor's command line asked once, within what is left of
+    /// the bound. When it does not answer, or nothing is left to ask in, the host program is
+    /// withdrawn (`withdraw`; `replaced` and `left_before` for its report).
+    fn confirm(
+        &self,
+        started: StartedProcess,
+        replaced: Option<u32>,
+        left_before: u32,
+    ) -> Result<(), HostPlacementReport> {
+        let bound = self.left();
+        if !bound.is_zero() && self.commands.takes_commands(bound) {
+            return Ok(());
+        }
+        Err(self.withdraw(started, replaced, left_before))
+    }
+
+    /// Workflow #511 HOSTDESK-4: the host program `started` takes no commands: it is ended only
+    /// while it is the process started (its creation time), waited for at most
+    /// [`HELPER_EXIT_WAIT`], and once it was so ended, the helpers that are its own children (by
+    /// their parent, created after it, listed before it was ended) are ended; nothing else. When
+    /// its id names no process of that creation time any more (it ended, or the id names another
+    /// process), nothing under its id is ended. A host program whose creation time could not be
+    /// read, or that could not be ended, counts as left with those helpers. `left_before`: what the
+    /// placement could not end before.
+    fn withdraw(
+        &self,
+        started: StartedProcess,
+        replaced: Option<u32>,
+        left_before: u32,
+    ) -> HostPlacementReport {
+        let process_id = started.process_id;
+        let listed = self.system.processes_named(self.program.processes.helpers);
+        let mut left = left_before;
+        let Some(created) = started.created else {
+            let helpers = listed
+                .as_deref()
+                .map_or(1, |listed| own_helpers(listed, process_id, None).len());
+            left = left
+                .saturating_add(1)
+                .saturating_add(u32::try_from(helpers).unwrap_or(u32::MAX));
+            return HostPlacementReport::NotTakingCommands {
+                process_id,
+                replaced,
+                left,
+                os_error: None,
+            };
+        };
+        let helpers = match listed.as_deref() {
+            Ok(listed) => own_helpers(listed, process_id, Some(created)),
+            Err(_) => {
+                left = left.saturating_add(1);
+                Vec::new()
+            }
+        };
+        let os_error = match self
+            .control
+            .end_process(process_id, created, HELPER_EXIT_WAIT)
+        {
+            Ok(ProcessEnd::Exited | ProcessEnd::StillRunning) => {
+                let (_, helpers_left) = self.end_helpers(&helpers);
+                left = left.saturating_add(helpers_left);
+                None
+            }
+            Ok(ProcessEnd::IdentityChanged) => None,
+            Err(error) => {
+                let helpers = u32::try_from(helpers.len()).unwrap_or(u32::MAX);
+                left = left.saturating_add(1).saturating_add(helpers);
+                os_error_of(error)
+            }
+        };
+        HostPlacementReport::NotTakingCommands {
+            process_id,
+            replaced,
+            left,
+            os_error,
+        }
     }
 
     /// Ends each of `helpers` while it is the process the listing found: how many were ended,
@@ -1338,7 +1569,7 @@ impl DesktopControl for SystemDesktop {
 mod os {
     use super::{
         DEFAULT_DESKTOP, DesktopSystemError, INTERACTIVE_WINDOW_STATION, ProcessEnd,
-        ProcessSnapshotEntry, ProcessStart, StartError, StartedProcess,
+        ProcessSnapshotEntry, ProcessStart, StartError, StartedProcess, start_command_line,
     };
     use std::collections::BTreeMap;
     use std::ffi::c_void;
@@ -1839,14 +2070,8 @@ mod os {
 
     pub(super) fn start_process(start: &ProcessStart<'_>) -> Result<StartedProcess, StartError> {
         let application = wide_os(start.executable.as_os_str());
-        let mut command_line = vec![u16::from(b'"')];
-        command_line.extend(start.executable.as_os_str().encode_wide());
-        command_line.push(u16::from(b'"'));
-        if !start.arguments.is_empty() {
-            command_line.push(u16::from(b' '));
-            command_line.extend(start.arguments.encode_utf16());
-        }
-        command_line.push(0);
+        // Workflow #511 HOSTDESK-4: the one command line a start builds (`start_command_line`).
+        let mut command_line = wide_os(&start_command_line(start));
         let directory = wide_os(start.directory.as_os_str());
         let mut desktop = wide(&format!("{INTERACTIVE_WINDOW_STATION}\\{}", start.desktop));
         let environment = user_environment().map_err(StartError::Os)?;

@@ -31,6 +31,9 @@ mod tests {
     // Workflow #511 HOSTDESK-3 (0.12.115): the placement of a host program on its desktop through
     // a fake desktop system that changes as the placement acts.
     mod gate_511_hostdesk3;
+    // Workflow #511 HOSTDESK-4 (0.12.116): a host program started by plain paths, confirmed to
+    // take the vendor's commands, and withdrawn when it does not.
+    mod gate_511_hostdesk4;
 }
 
 pub mod adb;
@@ -71,10 +74,10 @@ pub use codes::{
 };
 pub use desktop::{
     DEFAULT_DESKTOP, DesktopControl, DesktopSystem, DesktopSystemError, HOST_PLACEMENT_READ_BOUND,
-    HostPlacementReport, HostPlacementRequest, HostProgram, HostProgramProcesses, HostProgramRoles,
-    INTERACTIVE_WINDOW_STATION, PlacementHazard, ProcessEnd, ProcessSnapshotEntry, ProcessStart,
-    StartError, StartedProcess, SystemDesktop, landing_desktop, place_host_program,
-    placement_hazard, placement_mismatch, read_host_placement, target_desktop,
+    HostCommandCheck, HostPlacementReport, HostPlacementRequest, HostProgram, HostProgramProcesses,
+    HostProgramRoles, INTERACTIVE_WINDOW_STATION, PlacementHazard, ProcessEnd,
+    ProcessSnapshotEntry, ProcessStart, StartError, StartedProcess, SystemDesktop, landing_desktop,
+    place_host_program, placement_hazard, placement_mismatch, read_host_placement, target_desktop,
 };
 pub use device_serial::{DeviceSerial, handset_label};
 pub use device_state::*;

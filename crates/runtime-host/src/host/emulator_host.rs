@@ -50,11 +50,21 @@
 //! once per change). Two attempts are at least `emulator_host.placement_spacing_ms` apart on the
 //! Runtime clock, host-wide, and never counted; placements run one at a time
 //! (`HostShared::emulator_host_placement`). No thread and no timer: only a start decision places.
+//!
+//! Workflow #511 HOSTDESK-4 (since 0.12.116): the provider starts the host program by plain paths
+//! and asks the vendor's command line once whether a host program it started takes commands; one
+//! that does not is ended with its own helpers, and the placement is
+//! `emulator_host_placement_failed` with `placement_failure` `not_taking_commands` (the ended host
+//! program `pid`, the replaced one `replaced_pid`, what could not be ended `remaining_count`, the
+//! system's error `os_error`). It is an attempt like any other, so the next is
+//! `placement_spacing_ms` later; the start goes on.
 
 use super::*;
 use crate::codes::{HostCode, HostLocation};
 use actingcommand_contract::outcome::{Outcome, Record};
-use actingcommand_contract::{EmulatorHostPlace, EmulatorHostPlacement, EmulatorHostUnreadable};
+use actingcommand_contract::{
+    EmulatorHostPlace, EmulatorHostPlacement, EmulatorHostPlacementFailure, EmulatorHostUnreadable,
+};
 use actingcommand_device::{
     HostPlacementReport, HostPlacementRequest, PlacementHazard, placement_hazard, target_desktop,
 };
@@ -201,7 +211,8 @@ fn placement_attempted(report: &HostPlacementReport) -> bool {
         HostPlacementReport::Started { .. }
         | HostPlacementReport::Replaced { .. }
         | HostPlacementReport::BreakawayRefused { .. }
-        | HostPlacementReport::Failed { .. } => true,
+        | HostPlacementReport::Failed { .. }
+        | HostPlacementReport::NotTakingCommands { .. } => true,
     }
 }
 
@@ -284,6 +295,28 @@ fn placement_outcome(
                 *process_id,
                 *replaced,
             );
+            (
+                EventSeverity::Warning,
+                match os_error {
+                    Some(os_error) => failed.os_error(*os_error),
+                    None => failed,
+                },
+            )
+        }
+        // Workflow #511 HOSTDESK-4: the host program it started took no commands and was ended.
+        HostPlacementReport::NotTakingCommands {
+            process_id,
+            replaced,
+            left,
+            os_error,
+        } => {
+            let failed = optional(
+                outcome(HostCode::EmulatorHostPlacementFailed)
+                    .placement_failure(EmulatorHostPlacementFailure::NotTakingCommands),
+                Some(*process_id),
+                *replaced,
+            )
+            .remaining_count(*left);
             (
                 EventSeverity::Warning,
                 match os_error {

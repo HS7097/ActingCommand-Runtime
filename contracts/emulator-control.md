@@ -2171,7 +2171,7 @@ link. A configuration the module cannot read is its usual `config_unreadable` or
 `actinglab serve --stdio`, and a tool of the Lab's MCP server, as every rescue row the module
 serves.
 
-## Where the emulator host runs (Workflow #511 HOSTDESK-1 and HOSTDESK-2, since 0.12.114; HOSTDESK-3, since 0.12.115)
+## Where the emulator host runs (Workflow #511 HOSTDESK-1 and HOSTDESK-2, since 0.12.114; HOSTDESK-3, since 0.12.115; HOSTDESK-4, since 0.12.116)
 
 A read of where the emulator host program (the vendor's program that starts the emulators) runs:
 one bounded read of the desktops of the Runtime's own window station, within 2 s, made only for a
@@ -2249,14 +2249,43 @@ service twice, and a read that could tell.
   or it does not run and the Runtime's own desktop is the setting's (the vendor's command line
   brings it up there).
 
+**Plain paths, and a check before the start goes on (Workflow #511 HOSTDESK-4, since 0.12.116).**
+On 12-02 the first replacement left a host program that the vendor's command line could not drive
+(every `control ... launch` exited `-502` until it was ended); the Runtime had started it by a
+verbatim path (`\\?\`), the vendor's command line starts it by a plain one. Discovery finds the
+vendor's command line by a canonical path, which is verbatim on Windows, and runs it by that path as
+before; the host program's executable is taken from that installation by its plain path (`\\?\X:\`
+as `X:\`, `\\?\UNC\server\share\` as `\\server\share\`), so its executable, its command line and
+its working directory carry no verbatim prefix. An installation whose root has no plain form (a
+volume named by its GUID) is not placed. A replaced host program's own arguments are found after
+its program in either writing, in quotes or not, a plain path with blanks too.
+
+Once the host program the Runtime started (or started in place of another) is seen alone on the
+setting's desktop, the vendor's command line is asked once, read-only (`info -v all`), within what
+is left of `emulator_host.placement_wait_ms` and at most its own 10 s bound for one command,
+whether it answers through that host program: exit 0 and a JSON object without a failing
+`{"errcode","errmsg"}` envelope. When it answers, the placement is told as before. When it does
+not, or nothing is left of the bound to ask in, that host program is ended (only while its process
+id still names the process the Runtime started, by its creation time; waited for at most 1 s) and
+then the helper processes that are its own children (by their parent, created after it), and
+nothing else; when its id names no such process any more, nothing under that id is ended:
+`emulator_host_placement_failed` with `placement_failure` `not_taking_commands`,
+`pid` the ended host program, `replaced_pid` the one it replaced, `remaining_count` what could not
+be ended. No host program the Runtime started is left that takes no commands; one that someone
+else started (or whose id names another process by then) is never ended for it. The start goes on,
+and the vendor's command line brings the host program up its own way; the withdrawal is an attempt,
+so the next placement is `emulator_host.placement_spacing_ms` later at the earliest, never counted.
+
 **It never holds the start**: whatever it did, the start goes on as before. What it did is one
 record under the instance (an automatic start's also its report line): `emulator_host_started`,
 `emulator_host_replaced`, `emulator_host_placement_failed` (the step in `placement_failure`),
 `emulator_host_breakaway_refused` (the Runtime's job lets no child leave it: nothing is started
 inside it), `emulator_host_updater_running` or `emulator_host_placement_spaced`. Two attempts are at
 least `emulator_host.placement_spacing_ms` apart on the Runtime clock, by time and never by count;
-one placement, the exit of the replaced host program and the new one showing included, is bounded by
-`emulator_host.placement_wait_ms`. Placements run one at a time; no thread or timer places.
+one placement, the exit of the replaced host program, the new one showing and (HOSTDESK-4) the check
+that it takes commands included, is bounded by `emulator_host.placement_wait_ms`, and a withdrawal
+waits at most a second more for each process it ends. Placements run one at a time; no thread or
+timer places.
 
 **Not supported.** Whether the emulators on a desktop other than the default one keep running and
 showing frames is not guaranteed after the session is locked and unlocked, after the display has
