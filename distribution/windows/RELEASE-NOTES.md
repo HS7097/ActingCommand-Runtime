@@ -9,6 +9,36 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.114
+
+本版是 v0.12.113 之后的 2 张 PR：#511 HOSTDESK-1 #2003、#511 HOSTDESK-2 #2005。
+**写这段说明时（12-01 20:18 JST）生产上跑的是 v0.12.113（12-01 19:13 起）。这一版不带账本升级，照常自动装。**
+接口：`runtime-client` 从 [12, 17] 到 [12, 18]（状态多一个成员 `emulator_host`；对绑定到 `ui` 的连接不回这个成员，所以声明 [12, 17] 的界面照常读得了状态）；`actingd-config` 从 [5, 37] 到 [5, 38]（新配置节 `emulator_host`，不写这一节的配置文件照旧）。`package` [3, 40]、`ledger` [3, 11] 没动。新结果码六个：`emulator_autostart_host_split`、`emulator_autostart_host_misplaced`、`emulator_autostart_host_clear`、`emulator_control_host_split`、`emulator_control_host_misplaced`、`emulator_host_unreadable`。
+**使用中的安装会碰到的**：
+- **平常什么都不变。** 模拟器宿主程序（厂商那个负责起模拟器的主程序）和它的模拟器都在同一张 Windows 桌面上时，调度、起停和以前一样。
+- **状态里多一块 `emulator_host`**（Lab 的 `status`、MCP 的 `ac_status` 看得到，可以只取这一块）：宿主程序现在在哪张桌面上；每张有模拟器窗口的桌面上各是哪些实例编号；同名的虚拟机服务有没有两份；Runtime 自己在哪张桌面；设定 `next_start`、后台桌面的名字，以及现状和设定不一致时的原因词。只读：不起、不停、不结束任何进程，不建也不切桌面。
+- **两种危险状态下不起模拟器**（#511 HOSTDESK-2）：模拟器的窗口分在两张桌面上，或者同名的虚拟机服务有两份（`split`）；正在跑的模拟器全在一张桌面上，而新起的会落到另一张（`misplaced`）。自动起（开机配置的启动、看守重启、空闲唤醒、恢复阶梯的重启）先不起，每 5 秒再看一次，状态消失自己放开，第一次被拦和放开各记一条；人、代理、Lab 手动的 Start 和 Restart 直接拒绝，答复里带每台模拟器所在的桌面和编号。Stop 不受影响。
+- **读不准不拦，设定没满足也不拦。** 读不出宿主程序在哪时只在原因变化时记一条 `emulator_host_unreadable`；现状和 `next_start` 不一致只在状态里显示。
+- 别的都要用新的请求或命令才看得到。
+
+- **为什么**（看板 #511）：
+  - 新起的模拟器窗口会把键盘焦点抢走十来秒。把厂商的整套程序放到一张后台桌面上以后不再抢，Runtime 不用改就能照常调度。
+  - 实测里看到两个坑：模拟器分在两张桌面上时，后起的那一台起不来，虚拟机服务每分钟多出一份；宿主程序被换到另一张桌面以后，再起的模拟器会落到和正在跑的那些不同的桌面。Runtime 以前看不见这两种状态，会照常往里起模拟器。
+
+- **改了什么**：
+  - **读得出宿主程序在哪**（#511 HOSTDESK-1）：一次有时限（2 秒）的只读读取，列出本窗口站的桌面、每张桌面上顶层窗口属于哪些进程、进程表和创建时刻。只在有人问状态和要起模拟器的时候读，不另开线程。
+  - **危险状态下不起**（#511 HOSTDESK-2）：见上。「服务有两份」单独出现时，隔 `emulator_host.duplicate_confirm_ms`（默认 5 秒）再读一次，第二次还在才算，因为服务交接的一瞬间会有两份。
+  - **设定**：新配置节 `emulator_host`。`next_start`（`foreground` 或 `background`，默认 `foreground`，可用 `config set` 改）、`background_desktop`（默认 `ActingCommandHost`，只能在配置文件里改、下次启动生效）、`duplicate_confirm_ms`（1000 到 60000，默认 5000，可改）。**这一版里没有任何东西照 `next_start` 去动宿主程序**：它只被记下来、在状态里显示。
+
+- **部署和退路**：
+  - 没有要配的。账本修订没动，可以退回 v0.12.103 到 v0.12.113 的任何一版。
+  - 退回以前：`config set` 过 `emulator_host` 下的键的先清掉，配置文件里写了 `emulator_host` 一节的先去掉，旧版不认这一节。
+
+- **已知的、留下的**：
+  - 把宿主程序放到 `next_start` 指的桌面上、换桌面的命令、界面上的显示和按钮，都还没做。
+  - 不支持的环境：锁屏再解锁、显示器休眠、远程桌面接管以后，后台桌面上的模拟器出不出帧不作保证。
+  - 只在一家厂商的模拟器上实测过；位置读取在别的平台上答「没有」。
+
 ## v0.12.113
 
 本版是 v0.12.112 之后的 3 张 PR：#482 K1-V #2000、#500 SEEK-REC #2001、#503 IDLE-AWAKE #2002。
