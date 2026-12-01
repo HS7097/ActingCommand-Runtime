@@ -242,7 +242,10 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   K1-S2 (0.12.112) joins the same revision: a select step's `on_empty.passed_over_key` and a
 ///   mapping's `uncertain`, refused there too (`UnknownField` at
 ///   `…/select/on_empty/passed_over_key` and at `/scheduling_outcome/mappings/<j>/uncertain`); a
-///   pack without any of them keeps its revision, so [3, 39].
+///   pack without any of them keeps its revision, so [3, 39]. Workflow #482 LOOP-EMPTY (0.12.112)
+///   raises it to 40: a loop's select `first` that declares `on_empty`, which every Runtime before
+///   it refuses at admission (`contained_task_linear_invalid`, `reason=loop_select_on_empty`); a
+///   pack without one keeps its revision, so [3, 40].
 /// - `runtime-client` [2, 2]: request v4, receipt v2; requests v1 to v3 are refused. Workflow
 ///   #429 R-0 (0.12.30, register §1.213) raises `max` to 3: the workbench's request kinds and
 ///   members; every revision-2 request is still answered as before, so [2, 3]. Workflow #429
@@ -303,7 +306,7 @@ const V0120: &[(&str, [u64; 2])] = &[
     ("install-control", [0, 0]),
     ("install-selection", [1, 1]),
     ("ledger", [3, 11]),
-    ("package", [3, 39]),
+    ("package", [3, 40]),
     ("runtime-client", [12, 17]),
     ("runtime-outcomes", [1, 1]),
 ];

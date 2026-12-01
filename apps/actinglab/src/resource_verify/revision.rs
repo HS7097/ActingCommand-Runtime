@@ -105,6 +105,10 @@
 //!   `passed_over_key` of a select step's `on_empty` and the member `uncertain` of a
 //!   `scheduling_outcome` mapping, whatever they hold, in a pack of either mode, two rows of
 //!   [`ROWS`].
+//! - **A loop's select `first` that declares `on_empty`**, 40 (Workflow #482 LOOP-EMPTY): the
+//!   `on_empty` of the `select` of the operation a task file's `loop` names as its `first`, in a
+//!   `linear_steps` pack, members of an existing select step that no row of [`ROWS`] can tell
+//!   apart, so read on its own ([`loop_opens_with_on_empty`]).
 //!
 //! Any other file needs nothing here, and so does a JSON file that does not read (the format step
 //! refuses it). A feature that adds a `package` revision adds its row here, in its own slice.
@@ -231,6 +235,13 @@ const LIST_PASSED_OVER_REVISION: u64 = 39;
 /// `passed_over_key` of its `on_empty` and the member `uncertain` of a mapping (two rows of
 /// [`ROWS`]).
 const PASSED_OVER_END_REVISION: u64 = 39;
+/// Revision 40: a loop's select `first` that declares `on_empty` (Workflow #482 LOOP-EMPTY), and
+/// the members it reads: a task file's `loop` with its `first`, and an operation's `id` (beside
+/// [`OPERATIONS`], [`SELECT`] and [`ON_EMPTY`]).
+const LOOP_ON_EMPTY_REVISION: u64 = 40;
+const LOOP: &str = "loop";
+const LOOP_FIRST: &str = "first";
+const OPERATION_ID: &str = "id";
 const VARIABLES: &str = "variables";
 const PROVIDES: &str = "provides";
 const IRREVERSIBLE: &str = "irreversible";
@@ -845,7 +856,8 @@ impl Row {
 
 /// The `package` revision the zip's `entries` (its `interfaces.json` aside) need: the highest any
 /// entry needs (a task file with a scan without an end, 18, [`scan_without_end`]; with a
-/// `repeated_anchor` layout's shared read, 20, [`anchored_shared_read`]),
+/// `repeated_anchor` layout's shared read, 20, [`anchored_shared_read`]; of a `linear_steps` pack,
+/// with a loop whose select `first` declares `on_empty`, 40, [`loop_opens_with_on_empty`]),
 /// [`LINEAR_ENDINGS_REVISION`] when a pack declares an ending page ([`declares_linear_ending`]),
 /// [`PACKAGE_REVISION`] when nothing needs a later one.
 pub(crate) fn content_revision(entries: &BTreeMap<String, Vec<u8>>) -> u64 {
@@ -1020,6 +1032,9 @@ fn document_revision(
     if file == File::Task && anchored_shared_read(&document) {
         revision = revision.max(ANCHORED_SHARED_READ_REVISION);
     }
+    if file == File::Task && linear && loop_opens_with_on_empty(&document) {
+        revision = revision.max(LOOP_ON_EMPTY_REVISION);
+    }
     if file == File::Control && variables_beside_irreversible(&document) {
         revision = revision.max(IRREVERSIBLE_VARIABLES_REVISION);
     }
@@ -1073,6 +1088,33 @@ fn scan_without_end(task: &Value) -> bool {
         .filter_map(|select| select.get(SCAN))
         .filter_map(Value::as_object)
         .any(|scan| scan.get(END).is_none_or(Value::is_null))
+}
+
+/// Revision 40 (Workflow #482 LOOP-EMPTY; contracts/component-interfaces.md, the `package` row 40;
+/// contracts/linear-steps.md, "A bounded loop", "A round"): the task file `task` declares a `loop`
+/// whose `first` names an element of its `operations` whose `select` holds an `on_empty` (absent or
+/// `null`, none, as the kernel's `Option` reads it): the select step that opens each round, whose
+/// empty decision then ends the run with that key. Every Runtime before 40 refuses such a package
+/// at admission (`contained_task_linear_invalid`, `reason=loop_select_on_empty`); its members are
+/// those of any select step, so no row of [`ROWS`] can tell it apart. The caller counts it in a
+/// `linear_steps` pack only, as row 33 counts `loop`; an `on_empty` of any other step keeps its
+/// revision.
+fn loop_opens_with_on_empty(task: &Value) -> bool {
+    let Some(first) = task
+        .get(LOOP)
+        .and_then(|declared| declared.get(LOOP_FIRST))
+        .and_then(Value::as_str)
+    else {
+        return false;
+    };
+    task.get(OPERATIONS)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|operation| operation.get(OPERATION_ID).and_then(Value::as_str) == Some(first))
+        .filter_map(|operation| operation.get(SELECT))
+        .filter_map(|select| select.get(ON_EMPTY))
+        .any(|on_empty| !on_empty.is_null())
 }
 
 /// Raises `revision` to what `value`, held by the member `holder`, and everything below it need.
