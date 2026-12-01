@@ -1088,17 +1088,23 @@ Where the emulator host program belongs, and how a start decision reads where it
 ([emulator-control.md](emulator-control.md), "Where the emulator host runs"). Host-wide, no
 per-instance form; console tier `hidden`. `actingd-config` revision 38
 ([component-interfaces.md](component-interfaces.md)) adds the section; a file that does not name
-it keeps its revision.
+it keeps its revision. Revision 39 (Workflow #511 HOSTDESK-3, since 0.12.115) adds the keys
+`placement_spacing_ms` and `placement_wait_ms`; a file that names neither keeps its revision.
 
 | Key | Type | Default (`actingd.defaults.json`) | Settable |
 |---|---|---|---|
 | `emulator_host.next_start` | `foreground` (the default desktop, the vendor's own way) or `background` (`background_desktop`): the desktop the host program's next start belongs on | `foreground` | yes |
 | `emulator_host.background_desktop` | the desktop `background` names: 1 to 64 ASCII letters, digits, `-`, `_` or `.`, never `Default` in any case | `ActingCommandHost` | no (the configuration file changes it at the next start) |
 | `emulator_host.duplicate_confirm_ms` | milliseconds `1000..=60000`: how long after a read that finds only a service running twice a second read confirms it, on the Runtime clock | `5000` | yes |
+| `emulator_host.placement_spacing_ms` | milliseconds `60000..=86400000`: how long after one placement attempt of the host program the next may be made, on the Runtime clock (Workflow #511 HOSTDESK-3) | `600000` | yes |
+| `emulator_host.placement_wait_ms` | milliseconds `1000..=20000`: the bound of one placement, the replaced host program's exit and the new one showing on the desktop included; its top keeps a placement inside the margin an automatic start's key is renewed by (Workflow #511 HOSTDESK-3) | `15000` | yes |
 
-`next_start` changes nothing by itself: no host program is moved or started by it in this release,
-and a host program on another desktop holds no start; the status shows the setting and why the
-host program's place differs from it. The Lab and MCP change it with `config set` /
+`next_start` moves nothing by itself, and a host program on another desktop holds no start; the
+status shows the setting and why the host program's place differs from it. Since Workflow #511
+HOSTDESK-3 a start decision that nothing holds places the host program on the setting's desktop
+when it may ([emulator-control.md](emulator-control.md), "Where the emulator host runs", "The
+placement"), so a changed setting takes effect at the next such decision, and never by switching a
+running host program while an emulator runs. The Lab and MCP change it with `config set` /
 `ac_config_set`. A value outside its range is `config_value_invalid` (`out_of_range`; `wrong_type`
 for a value of another type) at start, in `check-config` and in `ConfigureSettings`.
 

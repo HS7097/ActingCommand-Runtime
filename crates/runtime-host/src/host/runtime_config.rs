@@ -891,7 +891,8 @@ impl HostShared {
     /// Workflow #511 HOSTDESK-2: the `emulator_host` section in effect (`next_start`,
     /// `background_desktop`, `duplicate_confirm_ms`), read at every `Status` answer that carries
     /// `emulator_host` and at every start decision whose read finds only a service running twice,
-    /// so an instruction applies from the next one.
+    /// so an instruction applies from the next one. HOSTDESK-3: also at every placement of the
+    /// host program (`placement_spacing_ms`, `placement_wait_ms`).
     pub(super) fn emulator_host_settings(
         &self,
     ) -> RuntimeHostResult<actingcommand_runtime_config::EmulatorHostConfig> {

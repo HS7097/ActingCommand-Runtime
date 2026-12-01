@@ -80,7 +80,8 @@ pub struct DefaultsFile {
     /// #411 A50.
     #[serde(default)]
     pub emulator_control: Option<EmulatorControlFile>,
-    /// Workflow #511 HOSTDESK-2: `foreground`, the background desktop's name and 5 s.
+    /// Workflow #511 HOSTDESK-2: `foreground`, the background desktop's name and 5 s; HOSTDESK-3:
+    /// 10 minutes between placement attempts and 15 s for one.
     #[serde(default)]
     pub emulator_host: Option<EmulatorHostFile>,
     /// #411 A66.
