@@ -62,6 +62,9 @@
 //   frames of any trial's run) and records it, the plan and the record holding the mark and its
 //   basis, the record `irreversible_acknowledged` false and the plan no such member; the code
 //   `trial_irreversible_unacknowledged` retired in the outcome catalog.
+// Adapted by Workflow #482 6a: a run whose end is read and whose terminal's record is found is
+// searched once more, by its request, for its diagnostic stream among its verified artifacts
+// (`sent_frames`, `collected_frames`); a made-up ledger holds none, so every answer is as before.
 // Workflow #482 T:
 // - `t482_a_trial_carries_its_prerequisite_from_the_same_checkout`: the package declares a
 //   prerequisite package its checkout holds at `packs/<id>`; the run's request names that directory
@@ -731,15 +734,16 @@ fn run_answered(
 }
 
 /// The script of a trial's connection whose run ends `end`: the status read, the run, then the
-/// five event reads the product sends after it: the receipt's projection (by its correlation),
-/// the run's facts (by its request), the two restart reads (a start and a takeover) and the read
-/// of its terminal's record.
+/// six event reads the product sends after it: the receipt's projection (by its correlation),
+/// the run's facts (by its request), the two restart reads (a start and a takeover), the read
+/// of its terminal's record and (Workflow #482 6a) the search of its diagnostic stream among its
+/// verified artifacts, which a made-up ledger holds none of.
 fn sent_run(owner_epoch: OwnerEpoch, instance: IssuedInstanceId, end: End) -> ScriptedConnection {
     let ledger = Arc::new(Mutex::new(Vec::new()));
     let mut connection = ScriptedConnection::new()
         .request(status(owner_epoch, *instance.transport()))
         .request(run_answered(Arc::clone(&ledger), instance, end));
-    for _ in 0..5 {
+    for _ in 0..6 {
         connection = connection.request(page_from(Arc::clone(&ledger)));
     }
     connection
@@ -750,6 +754,21 @@ fn sent_frames() -> Vec<String> {
     frames(&[
         "status",
         "run_contained_task",
+        "query_events",
+        "query_events",
+        "query_events",
+        "query_events",
+        "query_events",
+        "query_events",
+    ])
+}
+
+/// The frames of a `--collect` whose run's end is read and recorded: the status read, the three
+/// reads of the run (its facts and the two restart reads), the read of its terminal's record and
+/// (Workflow #482 6a) the search of its diagnostic stream.
+fn collected_frames() -> Vec<String> {
+    frames(&[
+        "status",
         "query_events",
         "query_events",
         "query_events",
@@ -1220,13 +1239,7 @@ fn s311_a_wait_that_runs_out_writes_no_record_and_collect_records_it_once() {
     let first = collect();
     let second = collect();
     let record = runtime.finish();
-    let reads = frames(&[
-        "status",
-        "query_events",
-        "query_events",
-        "query_events",
-        "query_events",
-    ]);
+    let reads = collected_frames();
     assert_eq!(operations(&record.connections[0]), reads);
     assert_eq!(operations(&record.connections[1]), reads);
     assert!(record.unscripted.is_empty());
@@ -1416,13 +1429,7 @@ fn s311_a_second_collect_after_the_content_changed_is_trial_record_exists() {
     fs::write(&task, serde_json::to_vec_pretty(&changed).unwrap()).unwrap();
     let second = collect();
     let record = runtime.finish();
-    let reads = frames(&[
-        "status",
-        "query_events",
-        "query_events",
-        "query_events",
-        "query_events",
-    ]);
+    let reads = collected_frames();
     assert_eq!(operations(&record.connections[0]), reads);
     assert_eq!(operations(&record.connections[1]), reads);
     assert!(record.unscripted.is_empty());
@@ -1473,16 +1480,7 @@ fn s311_a_failed_run_whose_terminal_names_no_code_is_no_success() {
         request_id.as_str(),
     ]);
     let record = runtime.finish();
-    assert_eq!(
-        operations(&record.connections[0]),
-        frames(&[
-            "status",
-            "query_events",
-            "query_events",
-            "query_events",
-            "query_events"
-        ])
-    );
+    assert_eq!(operations(&record.connections[0]), collected_frames());
     assert!(record.unscripted.is_empty());
 
     let details = refused(&answered, "trial_end_uncoded", 4);
@@ -1635,16 +1633,7 @@ fn s311_a_refused_write_names_the_line_that_records_the_run_later() {
         request_id.as_str(),
     ]);
     let record = runtime.finish();
-    assert_eq!(
-        operations(&record.connections[0]),
-        frames(&[
-            "status",
-            "query_events",
-            "query_events",
-            "query_events",
-            "query_events"
-        ])
-    );
+    assert_eq!(operations(&record.connections[0]), collected_frames());
     assert!(record.unscripted.is_empty());
 
     let details = refused(&answered, "trial_record_exists", 2);

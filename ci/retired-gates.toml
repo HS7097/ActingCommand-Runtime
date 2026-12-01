@@ -1815,6 +1815,48 @@ ruling = "Workflow #456 (Runtime 0.12.110; contracts/read-session-resource-close
 reason = "Its requirement changed on purpose: it pinned that a claim waiting behind a failing keyless observe refuses the observe's dedicated close lease (lease_transfer_not_safe, recorded once) and that the claim's own lease end closes the session. The observe now asks for no dedicated close lease and closes the session ahead of the waiting claim, so the refusal and the hand-over of the close it pinned no longer exist; the name said what the test no longer asserts."
 covered_by = "actingcommand-runtime-host::lib::tests::gate_411_a52::a52_t1_a_failing_observe_closes_its_session_ahead_of_the_claim_that_waits, in the same host.toml row (key 171): the same claim waiting behind the same failing observe; the observe fails capture_failed, not fatal, no refusal is recorded, nothing is fenced, the session is closed once under a fenced close before the claim is granted, and the next observe completes."
 
+# Workflow #392 DA-NEAREST (0.12.111): the input side sends under every pure scale, a point that
+# rounds outside its device box going to the box's nearest pixel, so the tests that pinned the
+# refusal of the pure scales whose double is not whole (input_scale_unsupported) are renamed.
+
+# exec.toml, the row of Workflow #392 DA-3 fix 1 (the scales the input side sends under).
+[[retired]]
+fragment = "exec"
+test = "actingcommand-display-adapter::lib::gate_392_da3::da3_fix1_the_input_side_sends_under_a_scale_only_when_its_double_is_whole"
+ruling = "Workflow #392 DA-NEAREST (Runtime 0.12.111; contracts/display-adapter.md section 10, \"Points\"; the coordinator's work order rd-1123/brief-392-da-nearest.md: a point that rounds outside its device box moves into it, only within its own box and at most one device pixel, and admit_input no longer asks that the double of a factor be whole)"
+reason = "Its requirement changed on purpose: it pinned that the input side sends only under a scale whose double is whole, that at 4/3, 5/4, 8/5 and 9/4 some point is refused outside its device box, and that at 5/4 every point is refused input_scale_unsupported up front. Every pure scale is now admitted and such a point moves into its device box, so the refusals it pinned no longer exist; the name said the opposite of what is now asserted."
+covered_by = "actingcommand-display-adapter::lib::gate_392_nearest::nearest_under_a_scale_whose_double_is_whole_every_point_is_sent_as_before (its first half, by hand over the same 8x4 base and the same seven scales, extended to points drawn in no box and to both brake drags) and nearest_under_any_other_scale_a_point_moves_at_most_one_pixel_into_its_device_box (the same four other scales: every point sent within one device pixel of its rounding, inside its device box), in the same exec.toml row."
+
+# host.toml, the row of Workflow #392 DA-3 fix 1 (a run at 5/4).
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_392_da3::da3_fix1_a_scale_whose_double_is_not_whole_refuses_the_first_input_up_front"
+ruling = "Workflow #392 DA-NEAREST (Runtime 0.12.111; contracts/display-adapter.md section 10; the coordinator's work order rd-1123/brief-392-da-nearest.md: admit_input no longer asks that the double of a factor be whole)"
+reason = "Its requirement changed on purpose: it pinned that a run of a 16x12 package on a 20x15 device (s = 5/4) ends display_map_unresolved (input_scale_unsupported) at its first input with nothing sent. The input side now sends under that scale, so the refusal it pinned no longer exists; the name said the opposite of what is now asserted."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_392_da3::nearest_a_run_at_a_scale_whose_double_is_not_whole_sends_its_input, in the same host.toml row: the same package on the same device recognises its page, its tap (1, 0) is sent at (1, 0), the run completes, the effect intent keeps the base tap and the geometry record names 5/4."
+
+# host.toml, the row of Workflow #392 DA-5ab's test "presses" at 5/4.
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_392_da5ab::da5ab_a_lab_press_on_a_device_five_quarters_the_base_sends_nothing"
+ruling = "Workflow #392 DA-NEAREST (Runtime 0.12.111; contracts/display-adapter.md sections 10 and 11; the coordinator's work order rd-1123/brief-392-da-nearest.md)"
+reason = "Its requirement changed on purpose: it pinned that a Lab operation's press on a 1600x900 device for a 1280x720 package fails at its input display_map_unresolved (input_scale_unsupported) with nothing sent. The input side now sends under 5/4, so the refusal it pinned no longer exists; the name said the opposite of what is now asserted."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_392_da5ab::nearest_a_lab_press_on_a_device_five_quarters_the_base_leaves_at_its_device_point, in the same host.toml row: on the same device the presses (640, 360) and (1279, 719) are sent at (800, 450) and (1599, 899), the records keeping the base inputs."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-display-adapter::lib::gate_392_da5ab::da5ab_an_input_at_five_quarters_is_refused_before_anything_is_converted"
+ruling = "Workflow #392 DA-NEAREST (Runtime 0.12.111; contracts/display-adapter.md sections 10 and 11; the coordinator's work order rd-1123/brief-392-da-nearest.md)"
+reason = "Its requirement changed on purpose: it pinned that at the adapter's one exit every input at 5/4 is refused input_scale_unsupported before anything is converted. The exit now sends under 5/4, so the refusal it pinned no longer exists; the name said the opposite of what is now asserted."
+covered_by = "actingcommand-display-adapter::lib::gate_392_da5ab::nearest_an_input_at_five_quarters_leaves_inside_its_device_box, in the same host.toml row: the same three inputs are sent at their device points, and every point of the box (1, 1, 2, 2) at (2, 2), moved into its device box."
+
+# host.toml, the row of Workflow #392 DA-5ab fix round 1 (a declared operation at 5/4).
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_392_da5ab::da5ab_fix1_a_declared_operation_on_a_device_five_quarters_the_base_sends_nothing"
+ruling = "Workflow #392 DA-NEAREST (Runtime 0.12.111; contracts/display-adapter.md sections 10 and 11; the coordinator's work order rd-1123/brief-392-da-nearest.md)"
+reason = "Its requirement changed on purpose: it pinned that a declared operation of a 1280x720 package on a 1600x900 device fails at its input display_map_unresolved (input_scale_unsupported), end failed, nothing sent. The input side now sends under 5/4, so the refusal it pinned no longer exists; the name said the opposite of what is now asserted."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_392_da5ab::nearest_a_declared_operation_on_a_device_five_quarters_the_base_is_sent_into_its_device_box, in the same host.toml row: on the same device a declared operation whose click is the box (1, 1, 2, 2) draws its point from a seed, is confirmed, and the device receives (2, 2), the drawn point moved into its device box."
 # host.toml, the row of Workflow #479 F-2, whose two tests Workflow #479 IOS-APP's 0.12.111 adapts and renames.
 [[retired]]
 fragment = "host"

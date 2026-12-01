@@ -579,7 +579,7 @@ samples, not superseded frames). The result is `passed`, `failed` or `not_evalua
 | template | `region` (crop), `search?` (must contain it and lie in the frame; Workflow #390 LAB-2: by default the crop grown by 48 px on each side and clamped to the frame, never the crop alone where the frame leaves room, so a control that moved a little still matches; `--template <id>=x,y,w,h@x,y,w,h` or the request's `search` replaces it), `threshold?`; Workflow #396 REC-4: `scales?` (`{"factors_milli"}`, REC-5; `--scales f,…` gives every `--template` of the command these factors), `mask?` (`{"type": "range", "lower", "upper"}`, REC-7), `unique?` (`{"margin_milli"}`, REC-2), as the task's `verify_templates[]` declares them, never added on their own | the crop from the primary frame is matched in `search` with the recording metric; every frame needs score ≥ threshold; `min_score`, `margin` = min score − threshold, `matched_rect`, `location_ambiguous` (a match elsewhere than the crop still passes). A mark with `scales`, `mask` or `unique` is evaluated on every frame as the Runtime evaluates the target the package declares for it (a recognition pack `0.7` template target; a declaration its rules refuse is `validation_failed`): with `scales`, `matched_scales_milli` lists the factors it passed at, and an own mark must pass at every factor on at least one frame of its step (put a sample of each zoom in the step); with `unique`, a second place within the margin fails the frame and the failure gives it as `uniqueness{score_milli, second_score_milli, margin_milli, second_rect}`, so the author can set the margin |
 | color | `region`, `max_distance?` | `expected` is the mean color of `region` on the primary frame; every frame's mean color must be within the distance; `margin` = limit − largest distance |
 | color_digest | `region`, `columns`, `rows`, `max_mean_milli`, `max_cell?`, `exclude_cells?` (no defaults) | `cells` from the primary frame (`color_digest.v1`); every frame must pass; `margin` = `{mean_milli, max_cell}` limits minus the worst values |
-| ocr | `region`, `languages`, `timeout_ms`, `match_mode` (`exact`/`contains`), `expected`, `case_sensitive`, `minimum_confidence`, `model_ref`, `model_sha256`, all required; #463 L2: `locate?` (`normalize`, `blocks`, `line_merge`, `cells?`, as the task's `ocr_targets[].locate` declares them) and, with it, `unique?` (`{"margin_milli"}`), never added on their own | the OCR target the package declares for the mark is evaluated on every frame with the Lab's OCR provider (see "OCR in the Lab"); every frame must pass; a provider or evaluation error is `failed` with `self_test_error`. Without an OCR model it is `not_evaluated` (`lab_ocr_unavailable`), and not evaluated is never reported as passed. #463 L2: a located-text mark passes a frame when one of its names is found there (in a cell when `cells` is declared, alone within the margin when `unique` is declared); a frame on which it does not is `self_test_failed` with the evaluation's typed reason as `failure` (`text_locate_not_found`, `text_locate_outside_cells`, `target_match_not_unique` with the second place as `uniqueness`), and an evaluation error (`text_read_blocks_truncated` among them) is `self_test_error` with its outcome as `failure`; a declaration the Runtime refuses is `validation_failed` (see "Following a located text") |
+| ocr | `region`, `languages`, `timeout_ms`, `match_mode` (`exact`/`contains`), `expected`, `case_sensitive`, `minimum_confidence`, `model_ref`, `model_sha256`, all required; #463 L2: `locate?` (`normalize`, `blocks`, `line_merge`, `cells?`, as the task's `ocr_targets[].locate` declares them) and, with it, `unique?` (`{"margin_milli"}`), never added on their own; #482 R1: `reading?`, without `locate` ("Reading a number") | the OCR target the package declares for the mark is evaluated on every frame with the Lab's OCR provider (see "OCR in the Lab"); every frame must pass; a provider or evaluation error is `failed` with `self_test_error`. Without an OCR model it is `not_evaluated` (`lab_ocr_unavailable`), and not evaluated is never reported as passed. #463 L2: a located-text mark passes a frame when one of its names is found there (in a cell when `cells` is declared, alone within the margin when `unique` is declared); a frame on which it does not is `self_test_failed` with the evaluation's typed reason as `failure` (`text_locate_not_found`, `text_locate_outside_cells`, `target_match_not_unique` with the second place as `uniqueness`), and an evaluation error (`text_read_blocks_truncated` among them) is `self_test_error` with its outcome as `failure`; a declaration the Runtime refuses is `validation_failed` (see "Following a located text") |
 | check | `all_of` or `any_of`: 2..8 distinct marks of the step, no checks | derived: all_of fails on any failed member and passes when all pass; any_of passes on any passed member and fails when all fail; otherwise not evaluated |
 | `value_test` | `left`, `op`, `right?` (each side an OCR read: `region`, `languages`, `timeout_ms`, `minimum_confidence`, `model_ref`, `model_sha256`, `trim`, `value`, `part?`; the right side may be `{const}` or a side with `mul` and `add`) | the value test the package declares for the mark is evaluated on every frame with the Lab's OCR provider; every frame must hold; `value_test_unresolved` / `value_test_not_met` are the failure's details; without an OCR model it is `not_evaluated` (`lab_ocr_unavailable`) |
 
@@ -627,6 +627,46 @@ Anything else is `validation_failed` (exit 2); a side region outside the frame i
   recording already takes is refused with `record_mark_id_conflict`.
 - **Use.** To act only when a value holds, mark the value test on an optional step's page
   ("Optional steps").
+
+### Reading a number
+
+#482 R1 (since 0.12.111). An OCR mark (request form only) may declare `reading: {id, fact_key,
+value, minimum_confidence_milli, valid_for_ms}`, the number its region shows as an instance fact.
+`record stop` writes one entry of the entry task's `resource_readings` per such mark
+([resource-readings.md](resource-readings.md)): its `id`, `fact_key`, `value`, floor and validity,
+`page_id` the page the mark recognizes (its step's, a press step's being the page it presses on, or
+its ending's), `target_id` the mark's OCR target, `trim` `whitespace_v1`. A recording without one
+generates the bytes it generated before.
+
+- **Rules.** `ResourceReadingDeclaration::validate` judges the reading as the declaration gate
+  does (a key outside `resource.` and `inventory.`, an id or a mark id outside the identifier rule,
+  a range, a floor or a validity out of bounds): `validation_failed` (2), `details{mark,
+  reading_code}`. A located-text mark (`reason: target_locates_text`) and a mark of a page
+  transition, which a run only passes through and reads no mark on (`reason: on_transition`),
+  declare none, `validation_failed` (2) too; a step whose mark declares one is not converted into a
+  transition (`record_to_transition_invalid`, `mark_declares_reading`). `validate_resource_readings`
+  judges it beside the recording's other readings (at most 16, ids and fact keys unique):
+  `record_mark_rejected` (3), reason `reading_invalid` with its `reading_code`.
+- **Read at the mark.** On every live frame of its step the mark's target is read and judged by the
+  kernel's `judge_resource_reading` (the parse with the declared value, then the floor); a frame
+  that gives no reading refuses the batch, `record_mark_rejected`, reason `reading_unread` with
+  `frame_id` and the kernel's `reading_problem`; no text or value is named, and nothing is written.
+  Without an OCR model the reading is not evaluated, as its mark is not.
+- **The mark stays a mark of its page** (fix round 1). Its page requires it, by its own
+  `match_mode` and `expected`, whatever number the screen shows, so its `expected` must pass on any
+  number: `contains` with the ten digits `"0"` to `"9"`, or `contains` with a fixed text the region
+  always shows beside the number (the `/` of `17/20`, a word). An `expected` that is the number shown
+  when recording passes every frame then and no other number after: where, on a live frame, the
+  `expected` entry the mark's verdict took is (trimmed, lowercased unless `case_sensitive`) the whole
+  text read there, the batch is refused, `record_mark_rejected`, reason
+  `reading_expected_is_read_text` with `frame_id`; no text or value is named, and nothing is
+  written. A one-digit number read whole by an `expected` that holds all ten digits under `contains`
+  is no copy, and a fixed text beside the number is not the whole text.
+- **Loops.** The step that takes a loop's page generates none of its own marks ("Declaring a loop
+  after stop"): a reading declared there is `record_mark_rejected`, reason `reading_on_loop_page`,
+  and a loop whose step after its last holds one is `record_mark_in_use`.
+- A public recording's cases withhold the mark's region as every reading's ("Regression cases
+  written with the package").
 
 ### Following a template
 
@@ -1772,7 +1812,7 @@ scan"; [linear-steps.md](linear-steps.md), "Select steps"). This is the first ki
 | Number | Label | From | The constant or the formula |
 |---|---|---|---|
 | `advance_min_content_step_px` | default | `generator` | 1 |
-| `advance_max_content_step_px` | derived | `list_and_row` | `b − e` |
+| `advance_max_content_step_px` | derived | `overlap_window` | #482 SC: the kernel's window of the step over the numbers the select takes, `b − e − ⌈m / c⌉ × P − t` (`P` the spacing's gap along the axis, `c` its columns, `m` the overlapping rows, `t` the tolerance); before the screens are read, `b − e` |
 | `advance_duration_ms` | measured | `first_forward_swipe` | that swipe's duration |
 | `reposition_max_content_step_px` | derived | `list_and_row` | `b − e` |
 | `settle_interval_ms` | measured | `first_forward_swipe` | that swipe's after loop's interval |
@@ -1802,6 +1842,14 @@ scan"; [linear-steps.md](linear-steps.md), "Select steps"). This is the first ki
   cures: the self-test refuses it before any probe, `record_select_invalid` with
   `scan_swipe_too_long` (`details.swipe`, `displacement_px`, `most_px`, `hint`): record the scroll
   again with shorter swipes, so that neighbouring screens share at least one row (fix round 1).
+  **#482 SC (since 0.12.111): one window bounds the step.** Once the screens are read, the first
+  swipe's finger move plus one, the largest step written and every content step of the
+  demonstration are held to the window of the step ([selection-graph.md](selection-graph.md), "The
+  window of a step"), whatever `advance_max_content_step_px` is given as: a longer first swipe is
+  `scan_swipe_too_long` with its `most_px`, a longer content step `scan_step_outside_window` with
+  `hint`. A demonstration whose list moved between `b − e` and that window, which earlier marks
+  took, is refused now: drag a little less each time. A select marked before keeps its numbers, and
+  `record stop` generates it as before.
 - **The self-test at mark time**, on probe packages the kernel admits (`kernel_refused` with
   `details.loader_code` otherwise), refusals of `record_mark_rejected` (`{id: "select", reason,
   frame_id, …}`): every screen of the demonstration is read by the kernel's dry run of the step,
@@ -4440,7 +4488,8 @@ on a recording without one. a and b are steps recorded on the path, and the step
 screen again and presses on to leave it: `record stop` generates the entry task's `loop` from a's
 operation to b's, `continue` present on the mark's target, and that step takes a's page (its name
 and the marks it requires and forbids; `record status` shows `loop_page_of: a` on it); its own marks
-are not generated, so one that anything else names is `record_mark_in_use`. The default task timeout
+are not generated, so one that anything else names, or (#482 R1) that declares a reading, is
+`record_mark_in_use`. The default task timeout
 grows by (`rounds_at_most` − 1) × `round_ms`. At the declaration a's page is self-tested on that
 step's live frames (`record_mark_rejected`, reason `loop_page_mismatch`, otherwise), and the
 kernel's loop rules the recording decides are refused by their words, `record_loop_invalid` (exit 3,
@@ -4460,8 +4509,8 @@ stop` generates a's select without `on_empty` and without its `scheduling_outcom
 an empty first decision at step 1 is `{status: "would_end_loop", operation_label, frame|frames}`,
 and `record review`'s `when_absent.run` of such a scan `ends_loop`. A recording without a loop, or
 whose loop does not open at a select, generates the bytes it generated before. `reads` is not
-declared here: a recording has no reading marks, so a loop with `reads` is still written by hand
-into the generated package.
+declared here: a recording's reading marks (#482 R1, "Reading a number") are read on their pages,
+and a loop with `reads` is still written by hand into the generated package.
 
 ## Recording lock
 

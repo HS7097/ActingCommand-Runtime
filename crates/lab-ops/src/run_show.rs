@@ -4,9 +4,11 @@
 //! one contained run, manual or scheduled, by the request that submitted it or by its run, as
 //! runtime-client's `actingcommand.run-status.v1` projection in full, read from its ledger events
 //! (`QueryEvents`) and passed on unchanged. Waiting while the run may still change, and the jobs
-//! of the MCP process, stay with MCP.
+//! of the MCP process, stay with MCP. Workflow #482 6a: the operation answers [`answer_with`], the
+//! projection with the readings an ended run left unresolved beside it.
 
 use crate::run_evidence::{parse_request_id, parse_run_id};
+use crate::unresolved_readings::{self, Readings};
 use actingcommand_runtime_client::{
     ContainedRunState, ContainedRunStatus, RunKey, RunStatusMode, RuntimeClient, RuntimeClientError,
 };
@@ -38,4 +40,15 @@ pub fn may_change(status: &ContainedRunStatus) -> bool {
 /// The answer: the projection itself.
 pub fn answer(status: &ContainedRunStatus) -> Value {
     json!(status)
+}
+
+/// Workflow #482 6a: the answer of the operation `run show`, [`answer`] with the readings the run
+/// left unresolved (`unresolved_readings`, read by [`unresolved_readings::read`]) as its members;
+/// without one, and with its stream read whole, [`answer`] byte for byte.
+pub fn answer_with(status: &ContainedRunStatus, readings: &Readings) -> Value {
+    let mut answered = answer(status);
+    if let Value::Object(members) = &mut answered {
+        unresolved_readings::insert(members, readings);
+    }
+    answered
 }

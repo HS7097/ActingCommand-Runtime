@@ -188,6 +188,14 @@ actingcommand_contract::outcome_codes! {
         /// `pack_operation_id`, `box_x`, `box_y`, `box_width`, `box_height`).
         PackageCheckClickBoxSinglePoint => "package_check_click_box_single_point": warning / none,
         // ---- end of B34
+        // ---- Workflow #482 SC (pending): `package check` warns on a scan's step beyond its window.
+        /// Warning. `package check` admitted the package, and an operation's scan (a select step's
+        /// or a list reading's) declares an advance whose largest step exceeds the window of its
+        /// step, the kernel's `overlap_window` of the scan's declaration: past it two neighbouring
+        /// viewports share the rows an alignment needs or not by where the rows lie. The package
+        /// still passes (keys `pack_operation_id`, `gap_px`: by how many pixels).
+        PackageCheckScanStepBeyondOverlap => "package_check_scan_step_beyond_overlap": warning / none,
+        // ---- end of #482 SC
         // ---- Workflow #433 LABDO-1 (pending): a Lab operation the Runtime answered.
         /// Error. Online `do --capture` sent its request and the Runtime answered it, then a
         /// check of the runtime client after the receipt failed (its event queries or its

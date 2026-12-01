@@ -803,6 +803,16 @@ extent on the axis:
 - `start.check`, `end.check` (when the scan declares `end`) and every page check of a page flip are
   targets of the pack.
 
+**The window of a step** (Workflow #482 SC, since 0.12.111; no admission check). An alignment
+pairs the cards that lie whole inside `track.area` on both viewports, so a move of the list keeps
+the pairs it needs at every phase of the list only up to *a* − *e* − ⌈`min_overlap_instances` /
+`spacing.columns`⌉ × *P* (*a* the area's extent on the axis, *P* `spacing.max_axis_gap_px`), and
+the alignment takes a move up to the largest step plus `position_tolerance_px`. The kernel's
+`overlap_window` computes it from the declaration alone; a largest step (a drag's, or a page
+flip's paged by overlap) above that window less the tolerance is admitted as before, its runs
+align or not by where the rows lie, and `package check` warns
+`package_check_scan_step_beyond_overlap` ([package-reference.md](package-reference.md)).
+
 For a step that declares `scan` or `on_empty`, every field the policy reads has a domain the
 layout gives it: a `passed` feature boolean, a `measure_milli` or (Workflow #404 FS-2)
 `anchor_milli` feature 0..=1000, an `ocr_integer` feature its declared range, and the step's
