@@ -31,6 +31,10 @@
 //!   again.
 //! - A close whose stop was sent and failed owes the wake; one not performed is left as it is,
 //!   with no wake.
+//!
+//! #503 IDLE-AWAKE (0.12.113; adapted): an instance asleep after `stop_emulator` shows its
+//! emulator stopped, as the stop leaves it; one found running again would be awake
+//! (`gate_503_idle_awake`).
 
 use crate::idle_action::{
     IdleEnd, IdlePlan, IdlePlanner, IdleRequirement, IdleStep, IdleView, WakeWork,
@@ -64,6 +68,16 @@ fn free() -> IdleView {
         app_wakeable: true,
         emulator_wakeable: true,
         ..IdleView::default()
+    }
+}
+
+/// The instance free once `action` is done: its emulator stopped after `stop_emulator` (the stop
+/// leaves its endpoint pending), running after `close_app`. #503 IDLE-AWAKE (adapted): a check that
+/// finds the stopped emulator running again turns the instance awake.
+fn asleep(action: IdleAction) -> IdleView {
+    IdleView {
+        emulator_on: action != IdleAction::StopEmulator,
+        ..free()
     }
 }
 
@@ -195,7 +209,7 @@ fn idle1_a_the_action_runs_once_at_the_minimum_gap_and_never_below_it() {
                 planner.check(
                     NODE_A,
                     &config(action),
-                    free(),
+                    asleep(action),
                     plan(now, Some(next_due)),
                     now
                 ),
@@ -366,7 +380,7 @@ fn idle1_c_each_action_brings_the_instance_back_at_next_due_minus_its_lead() {
             planner.check(
                 NODE_A,
                 &config(action),
-                free(),
+                asleep(action),
                 plan(before, Some(next_due)),
                 before
             ),
@@ -378,7 +392,7 @@ fn idle1_c_each_action_brings_the_instance_back_at_next_due_minus_its_lead() {
             planner.check(
                 NODE_A,
                 &config(action),
-                free(),
+                asleep(action),
                 plan(at, Some(next_due)),
                 at
             ),
@@ -424,13 +438,25 @@ fn idle1_d_a_due_task_earlier_than_planned_wakes_the_instance_at_once() {
     let earlier = Some(T0 + 40 * MINUTE);
     let now = T0 + 20 * MINUTE;
     assert_eq!(
-        planner.check(NODE_A, &config(action), free(), plan(now, earlier), now),
+        planner.check(
+            NODE_A,
+            &config(action),
+            asleep(action),
+            plan(now, earlier),
+            now
+        ),
         None
     );
     assert_eq!(planner.planned_wake(NODE_A), Some(T0 + 35 * MINUTE));
     let now = T0 + 35 * MINUTE;
     assert_eq!(
-        planner.check(NODE_A, &config(action), free(), plan(now, earlier), now),
+        planner.check(
+            NODE_A,
+            &config(action),
+            asleep(action),
+            plan(now, earlier),
+            now
+        ),
         Some(IdleStep::Wake {
             action,
             work: STOP_EMULATOR_WAKE,
@@ -445,7 +471,7 @@ fn idle1_d_a_due_task_earlier_than_planned_wakes_the_instance_at_once() {
         planner.check(
             NODE_A,
             &config(IdleAction::None),
-            free(),
+            asleep(action),
             plan(now, Some(next_due)),
             now
         ),
@@ -485,7 +511,7 @@ fn idle1_e_a_failed_stop_fails_only_that_instance() {
         planner.check(
             NODE_B,
             &config(action),
-            free(),
+            asleep(action),
             plan(at, Some(next_due)),
             at
         ),

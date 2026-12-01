@@ -1722,6 +1722,20 @@ held wake once the pause no longer holds it. Before, the task's wake was the eva
 the driver evaluated again at once whenever the plan did not wake the instance. Nothing the idle
 plan decides changes, and no key is added.
 
+An instance asleep after `stop_emulator` whose emulator runs is awake (#503 IDLE-AWAKE, since
+0.12.113; production 0.12.111 on 12-01: a person started such an emulator through the Runtime, and
+the planned wake hours later ran the startup package against the open game as a cold start, which
+failed). When the idle check finds such an instance, its wake not owed to the start, with its
+emulator on and its endpoint bound in the Runtime's own registry, and the Runtime knows that
+emulator stopped in this sleep (the idle action's own stop, which leaves the endpoint pending, or an
+earlier check that read it not running), it turns it awake instead of judging its wake: no wake and
+no startup package are queued, under a pause too, one `instance_idle_action` says so (`operation`
+`check_idle_instances`, `idle_action` `stop_emulator`, `idle_wake_cause` `emulator_running`,
+`at_unix_ms` the wake dropped), its row leaves `host.idle_state`, and its next action waits for a
+plan made after that check and comes with a wake of its own. A wake the start owes, an emulator
+started outside the Runtime (its endpoint stays pending, or a start restores the sleep with it
+already running and no check reads it stopped) and a closed application are as before.
+
 At a start (#486 ASLEEP-3, ruling 3), the wake of a restored instance obeys the same judgement as
 a wake from sleep. A wake the start owes (an instance restored woken whose startup package had not
 run, or one restored closed because the start could not use a record) no longer comes at the

@@ -2994,7 +2994,7 @@
     },
     "idle_wake_cause": {
       "type": "vocab:idle_wake_cause",
-      "description": "Why an idle instance's wake was queued, on instance_idle_action with operation queue_idle_wake: a task of the instance due that can be dispatched now (with task_id), the idle action in effect changed, a wake the start owed, or the planned wake time reached (#484 IDLE-W2, contracts/runtime-config.md \"What wakes an idle instance\", since 0.12.75)."
+      "description": "Why an idle instance's wake was queued, on instance_idle_action with operation queue_idle_wake: a task of the instance due that can be dispatched now (with task_id), the idle action in effect changed, a wake the start owed, or the planned wake time reached (#484 IDLE-W2, contracts/runtime-config.md \"What wakes an idle instance\", since 0.12.75); with operation check_idle_instances, an instance asleep after stop_emulator found with its emulator running and turned awake with no wake (#503 IDLE-AWAKE, since 0.12.113)."
     },
     "entry_recovery_end": {
       "type": "vocab:entry_recovery_end",
@@ -11458,7 +11458,7 @@
       }
     },
     "idle_wake_cause": {
-      "description": "Why an idle instance's wake was queued, the value idle_wake_cause of instance_idle_action with operation queue_idle_wake, the first that holds in the vocabulary's order (#484 IDLE-W2, contracts/runtime-config.md \"What wakes an idle instance\", since 0.12.75).",
+      "description": "Why an idle instance's wake was queued, the value idle_wake_cause of instance_idle_action with operation queue_idle_wake, the first that holds in the vocabulary's order (#484 IDLE-W2, contracts/runtime-config.md \"What wakes an idle instance\", since 0.12.75); since 0.12.113 (#503 IDLE-AWAKE) also why an instance asleep after stop_emulator is awake with no wake, with operation check_idle_instances (emulator_running).",
       "review": "pending",
       "source": {
         "file": "crates/runtime-host/src/codes.rs",
@@ -11476,6 +11476,9 @@
         },
         "planned_time_reached": {
           "description": "The planned wake time, the next due task's time less the action's wake lead, was reached (also while a pause, an install hold or a claim held the instance, whose claims then wait behind the holder)."
+        },
+        "emulator_running": {
+          "description": "#503 IDLE-AWAKE (since 0.12.113), with operation check_idle_instances and no wake queued: the instance slept after stop_emulator, its wake not owed to the start, and its emulator, which the Runtime knew stopped in that sleep (its own stop, or a check that read it not running), runs again as the Runtime's registry shows it (on, its endpoint bound), so the check turned it awake; at_unix_ms is the wake it no longer owes."
         }
       }
     },

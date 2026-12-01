@@ -372,6 +372,10 @@ mod gate_455_sl2;
 // change lets through are held.
 mod gate_503_wake;
 
+// #503 IDLE-AWAKE (0.12.113): an instance asleep after `stop_emulator` whose stopped emulator runs
+// again (a person's start through the Runtime) is awake: its wake queues no startup package.
+mod gate_503_idle_awake;
+
 // #455 RR4b-1 (0.12.104; register §1.557): the goal page's records with their positions, a table's
 // options and a ladder's positions, read in pages from the walk the needs take.
 mod gate_455_rr4b1;
