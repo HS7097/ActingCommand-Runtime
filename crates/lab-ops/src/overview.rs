@@ -69,6 +69,10 @@
 //! answer; absent where its provider has no emulator host to read, and MCP never cuts it.
 //! HOSTDESK-2: `{observed_at_unix_ms, placement, next_start, background_desktop, mismatch?}`,
 //! passed through as the Runtime answers it.
+//!
+//! #479 TPL-ALLOW (0.12.116): an instance row carries `template_allowance_milli`, the instance's
+//! template allowance in thousandths, from the configuration's facts (`config.parameters.instance`),
+//! where its configuration sets one; a row without it is an instance without one.
 
 use crate::budget::Budget;
 use crate::cli_line;
@@ -996,6 +1000,13 @@ fn instance_rows(
         {
             row["device"] = device;
         }
+        // #479 TPL-ALLOW: the instance's template allowance in effect, where its configuration
+        // sets one; every other row is as before (no allowance).
+        if let Some(milli) =
+            facts.and_then(|facts| template_allowance_milli(facts, instance.instance_id()))
+        {
+            row["template_allowance_milli"] = json!(milli);
+        }
         run_block(
             client, instance, window, deadline, &mut row, warnings, incomplete,
         );
@@ -1228,6 +1239,43 @@ pub(crate) fn handset_device(
         device.insert("bound".to_owned(), json!(bound));
     }
     Some(Value::Object(device))
+}
+
+/// #479 TPL-ALLOW (`contracts/runtime-config.md`, "Template allowance"): the template allowance in
+/// effect for `instance_id`, in thousandths: the value of its key
+/// `instance.<instance id>.execution.template_allowance_milli` in the configuration's facts
+/// (`config.parameters.instance`), which the Runtime records again at each instruction; `None`
+/// where the configuration holds no row of it (the instance has none).
+fn template_allowance_milli(facts: &RuntimeFactSnapshot, instance_id: InstanceId) -> Option<i64> {
+    let id = match json!(instance_id) {
+        Value::String(text) => text,
+        other => other.to_string(),
+    };
+    let key = actingcommand_runtime_config::instance_key(
+        &id,
+        actingcommand_runtime_config::execution::TEMPLATE_ALLOWANCE_MILLI,
+    );
+    let section = actingcommand_contract::config_parameters_fact_key(
+        actingcommand_runtime_config::INSTANCE_SECTION,
+    );
+    facts
+        .records
+        .iter()
+        .filter(|record| record.key == section)
+        .find_map(|record| match &record.value {
+            FactValue::RecordList(rows) => {
+                rows.iter()
+                    .find_map(|row| match (row.get("key"), row.get("value")) {
+                        (Some(FactScalar::String(name)), Some(FactScalar::Integer(milli)))
+                            if *name == key =>
+                        {
+                            Some(*milli)
+                        }
+                        _ => None,
+                    })
+            }
+            _ => None,
+        })
 }
 
 /// The self-check fact keys the Runtime writes for each recorded backend open (Workflow #317

@@ -2327,6 +2327,52 @@ is held again.
 - **Older Runtimes** refuse a file that names it (the entry denies unknown members): remove the
   member before going back below 0.12.60.
 
+## Template allowance (#479 TPL-ALLOW, since 0.12.116)
+
+`instance.<instance id>.execution.template_allowance_milli`, in the file the `instances[]` entry's
+member `execution.template_allowance_milli` (`actingd-config` revision 40,
+[component-interfaces.md](component-interfaces.md)): the instance's template score allowance, in
+thousandths of a normalized score. A package's templates and thresholds are recorded on frames of
+its base; a device whose frames are brought to the base by a pure scale scores the same element a
+few thousandths lower, so a threshold set tight to the base fails there. The allowance is that
+device's measure, which a person or the resource side sets; the Runtime never derives one from a
+frame's size, and no package changes.
+
+- **The key** is a row of the key table (`execution::INSTANCE_TEMPLATE_ALLOWANCE_ROW`): integer,
+  range `0..=80`, the schema's only bound; no default row (an instance whose entry names none and
+  no instruction sets has none, 0), settable (an instruction sets it over no base, and clearing it
+  leaves none), no section key, console tier `hidden`. A value outside the range is
+  `config_value_invalid` (`out_of_range`, `range_min` 0 and `range_max` 80) for the key, another
+  type `wrong_type`, at a start, in check-config and in an instruction. A configuration without it
+  renders the rows, and `config.parameters` records the facts, it rendered and recorded before; the
+  instance's row in `config` (`ac_config`) shows the allowance in effect, and an instance without a
+  row has none.
+- **What it changes.** The host reads it whenever it prepares a package or an observation for the
+  instance (a run's package, its prerequisite and recovery layers, a standard pack's feature,
+  handler and navigation packages, a recovery ladder's packages, a Lab operation and a live
+  observation), so an instruction takes effect at the instance's next run. Every template
+  comparison of the instance's frames then takes one bar, the declared threshold less the
+  allowance, never below 0 (`TemplateAllowance::bar`): a page's `required`, `any_of`, `optional`
+  and `forbidden` targets, a check's members, an operation's guard (`verify_template`, a check, a
+  located text's anchor), an `expect_after`'s targets, the waits and the scans: a candidate
+  layout's anchor, its features read at an offset and its pool's colour verdicts, and the anchor of
+  a relative OCR region. A forbidden mark that reaches only the lowered bar counts as present, as
+  the same element on such a frame scores low either way. Colour, OCR, NN, colour digest and frame
+  change are no template comparisons and keep their own limits, as do an identity mapping's own
+  `minimum_score_milli` and margins over a pool's scores.
+- **Evidence.** A template evaluation under an allowance above 0 carries `allowance`
+  `{allowance_milli, reached}`, `reached` `threshold` (the declared threshold reached), `allowance`
+  (only the lowered bar: a required mark seen, a forbidden mark counted present, by the allowance
+  alone) or `neither`; its `threshold` stays the declared one. The task diagnostics' template row
+  and an OCR anchor's evidence carry it ([task-diagnostic-stream.md](task-diagnostic-stream.md);
+  `ledger` revision 12); without an allowance no record changes.
+- **Offline.** `actinglab detect-page` and `layout probe` (MCP `ac_detect_page`,
+  `ac_layout_probe`) take `--template-allowance-milli <n>`, the same allowance, so a saved frame of
+  the instance answers what its runs see; their answers mark a comparison made under it the same
+  way (`template.allowance`, a probed mark's `allowance`).
+- **Older Runtimes** refuse a file that names it (the entry's `execution` member denies unknown
+  members): remove the member before going back below 0.12.116.
+
 ## Facts
 
 | Fact (scope `runtime`) | Rows | Recorded |

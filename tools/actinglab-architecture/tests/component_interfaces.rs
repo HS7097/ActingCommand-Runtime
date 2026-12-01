@@ -109,7 +109,8 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   `duplicate_confirm_ms`); revisions 5 to 37 are still read, so [5, 38]. Workflow #511
 ///   HOSTDESK-3 (0.12.115) raises it to 39: the members `placement_spacing_ms` and
 ///   `placement_wait_ms` of the `emulator_host` section; revisions 5 to 38 are still read, so
-///   [5, 39].
+///   [5, 39]. #479 TPL-ALLOW (0.12.116) raises it to 40: an instance entry's
+///   `execution.template_allowance_milli`; revisions 5 to 39 are still read, so [5, 40].
 /// - `install-control` was [0, 1] (model-378 §16 A-7). Workflow #434 LAB-6S4a (0.12.63, register
 ///   §1.287, "Slice LAB-6S4a") lowers it to [0, 0]: the request kind `InstallTransition` and
 ///   actingd's `--install-held` start, which revision 1 named, are gone; an installer that speaks
@@ -142,7 +143,9 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   raises `max` to 12: a run's geometry record of an iOS handset's frame, which names the capture
 ///   backend `acib_screen_capture` (F-3a's refusal of it gone), the source `acib_screenshot` and the
 ///   rotation source `picture_shape`, and a backend open record of the input `acib_touch` with its
-///   check passed; revision-3 to revision-11 ledgers are still read, so [3, 12], one way.
+///   check passed; #479 TPL-ALLOW (the same release) shares the revision: the optional member
+///   `allowance` of a template row and of an OCR anchor's evidence, written only under a template
+///   allowance above 0; revision-3 to revision-11 ledgers are still read, so [3, 12], one way.
 /// - `package` 3: the one `package` bump of v0.12.0 (register §6); only bundle index v4 is read.
 ///   Workflow #411 B15 R1 (register §1.111) raises `max` to 4 in v0.12.3: a pack's `remedy` and
 ///   `provides`; a revision-3 pack is still read. Workflow #406 T3 (register §1.137) raises it to
@@ -319,7 +322,7 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   was first released) changes the member's shape in place and keeps the range.
 /// - `runtime-outcomes` [1, 1]: the new interface of model-378 §10.
 const V0120: &[(&str, [u64; 2])] = &[
-    ("actingd-config", [5, 39]),
+    ("actingd-config", [5, 40]),
     ("install-control", [0, 0]),
     ("install-selection", [1, 1]),
     ("ledger", [3, 12]),

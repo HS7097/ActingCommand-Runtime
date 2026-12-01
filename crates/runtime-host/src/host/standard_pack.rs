@@ -1358,6 +1358,12 @@ impl RuntimeContainedTask<'_> {
             .host
             .package_material_deadline(self.control.deadline())
             .map_err(ContainedTaskRunError::Boundary)?;
+        // #479 TPL-ALLOW: a layer, handler or feature package judges the run's instance's frames
+        // under its template allowance, as the run's own package does.
+        let allowance = self
+            .host
+            .template_allowance(self.instance_alias)
+            .map_err(|error| ContainedTaskRunError::Boundary(RequestFailure::from(error)))?;
         let admitted = PreparedContainedTask::load_path(
             self.instance_alias,
             &pack.path,
@@ -1371,7 +1377,8 @@ impl RuntimeContainedTask<'_> {
                 NavigationProblem::AdmissionFailed,
                 Some(error.outcome()),
             )
-        })?;
+        })?
+        .with_template_allowance(allowance);
         self.bind_layer_tables(&admitted)?;
         Ok(admitted)
     }

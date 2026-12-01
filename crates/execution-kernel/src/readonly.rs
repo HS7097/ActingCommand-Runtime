@@ -443,6 +443,7 @@ pub fn target_evaluation_response(evaluation: &TargetEvaluation) -> TargetEvalua
                 score: template.score,
                 raw_score: template.raw_score,
                 threshold: template.threshold,
+                allowance: template.allowance,
             }),
         color: evaluation.color.map(|color| ColorEvaluationResponse {
             distance: color.distance,
@@ -765,6 +766,12 @@ pub struct TemplateEvaluationResponse {
     pub score: f32,
     pub raw_score: f32,
     pub threshold: f32,
+    /// #479 TPL-ALLOW: the comparison under a template allowance above 0 (the offline readers'
+    /// `--template-allowance-milli`): the allowance and whether the score reached `threshold`, only
+    /// the lowered bar (`allowance`: a required mark seen, a forbidden mark counted present, by
+    /// the allowance alone) or neither; absent without one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allowance: Option<actingcommand_contract::TemplateAllowanceEvidence>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]

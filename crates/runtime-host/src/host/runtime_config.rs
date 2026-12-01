@@ -1643,6 +1643,36 @@ impl HostShared {
         .with_still_limit_ms(still_limit_ms))
     }
 
+    /// #479 TPL-ALLOW (`contracts/runtime-config.md`, "Template allowance"): the template score
+    /// allowance in effect for the instance `instance_alias` (`EffectiveConfig::
+    /// template_allowance_milli` by its registry id; an alias the registry does not hold reads its
+    /// own key, which no configuration carries, so none), read each time the host prepares a
+    /// package or an observation for the instance.
+    pub(super) fn template_allowance(
+        &self,
+        instance_alias: &str,
+    ) -> RuntimeHostResult<actingcommand_recognition_pack::TemplateAllowance> {
+        let instance_id = lock(
+            &self.registered_instances,
+            ConfigHostLocation::ReadRuntimeConfig,
+        )?
+        .values()
+        .find(|instance| instance.instance_alias == instance_alias)
+        .map(|instance| crate::failure_identity::identifier_text(&instance.instance_id));
+        let config = lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?;
+        config
+            .template_allowance_milli(instance_id.as_deref().unwrap_or(instance_alias))
+            .map(actingcommand_recognition_pack::TemplateAllowance::from_milli)
+            .map_err(|failure| {
+                RuntimeHostError::fatal(
+                    failure.failure_code(),
+                    ConfigHostLocation::ReadRuntimeConfig,
+                    RuntimeErrorCode::RuntimeHalted,
+                )
+                .with_outcome_values(|outcome| failure.with_values(outcome))
+            })
+    }
+
     /// LOAD-3 (Workflow #407, register §1.260): `execution.loading.mode` in effect for the instance
     /// `instance_alias` (`EffectiveConfig::loading_mode` by its registry id; an alias the registry
     /// does not hold takes the section's), read at each step of a contained run and handed to the

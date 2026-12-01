@@ -133,6 +133,9 @@ fn target_payload(
             // Ledger revision 4 (register §1.153 LR-2, Workflow #411 B13): present only for a
             // target that declares `luma_floor`.
             luma: value.luma,
+            // Ledger revision 12 (#479 TPL-ALLOW): present only on the frame of an instance whose
+            // template allowance is above 0.
+            allowance: value.allowance,
         }),
         color: target.color.map(|value| TaskDiagnosticColorData {
             distance: value.distance,
@@ -1631,6 +1634,7 @@ mod tests {
                 threshold: 0.9,
                 scale_milli: None,
                 luma: None,
+                allowance: None,
             }),
             color: None,
             ocr: None,
@@ -1682,6 +1686,96 @@ mod tests {
             Some(&serde_json::json!("template"))
         );
         assert_eq!(failure.value("margin_milli"), Some(&serde_json::json!(50)));
+    }
+
+    // #479 TPL-ALLOW (ledger revision 12): a template row records the declared threshold, the
+    // score and, under an allowance, the allowance and how the score stood, so a required mark
+    // seen and a forbidden mark counted present by the allowance alone (`reached` `allowance`)
+    // tell themselves from one that reached its threshold; both round-trip. Without an allowance
+    // the row carries no `allowance` member, its bytes those of a row made before it.
+    #[test]
+    fn tpl_allow_a_template_row_tells_a_pass_by_the_allowance_and_round_trips() {
+        let template = |allowance| TemplateEvaluation {
+            x: 40,
+            y: 30,
+            width: 24,
+            height: 18,
+            raw_score: 0.946,
+            score: 0.946,
+            threshold: 0.97,
+            scale_milli: None,
+            luma: None,
+            allowance,
+        };
+        let target = |template: TemplateEvaluation, passed: bool| TargetEvaluation {
+            id: "icon/mark".to_owned(),
+            kind: TargetKind::Template,
+            passed,
+            template: Some(template),
+            color: None,
+            ocr: None,
+            nn: None,
+            color_digest: None,
+            composite: None,
+            failure: None,
+            value_test: None,
+            uniqueness: None,
+            message: "template passed".to_owned(),
+            sampling: None,
+            sample_evaluations: Vec::new(),
+        };
+        let page = |role: &str| TaskDiagnosticTargetSource::Page {
+            role: role.to_owned(),
+            group_index: None,
+            target_index: 0,
+            target_id: "icon/mark".to_owned(),
+            passed: true,
+        };
+        let allowance = actingcommand_recognition_pack::TemplateAllowance::from_milli(30);
+        let by_allowance = template(allowance.evidence(0.946, 0.97));
+        for role in ["required", "forbidden"] {
+            let row = record(
+                1,
+                None,
+                Payload::Target(Box::new(target_payload(
+                    &target(by_allowance, true),
+                    page(role),
+                ))),
+            );
+            let read = round_trip(&row);
+            assert_eq!(read, row, "{role}");
+            let Payload::Target(data) = &read.payload else {
+                panic!("a target row");
+            };
+            let written = data.template.as_ref().expect("the template row");
+            assert_eq!(written.threshold, 0.97, "{role}");
+            assert_eq!(written.score, 0.946, "{role}");
+            assert_eq!(
+                written.allowance,
+                Some(actingcommand_contract::TemplateAllowanceEvidence {
+                    allowance_milli: 30,
+                    reached: actingcommand_contract::TemplateReach::Allowance,
+                }),
+                "{role}"
+            );
+            let bytes = serde_json::to_string(&row).expect("serialize the row");
+            assert!(
+                bytes.contains(r#""allowance":{"allowance_milli":30,"reached":"allowance"}"#),
+                "{bytes}"
+            );
+        }
+
+        let plain = record(
+            1,
+            None,
+            Payload::Target(Box::new(target_payload(
+                &target(template(None), false),
+                page("required"),
+            ))),
+        );
+        assert_eq!(round_trip(&plain), plain);
+        let bytes = serde_json::to_string(&plain).expect("serialize the row");
+        assert!(!bytes.contains("allowance"), "{bytes}");
     }
 
     // Workflow #396 REC-6: a value test's guard row carries its sides, comparison and result, a

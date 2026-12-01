@@ -2770,6 +2770,7 @@ impl HostShared {
                 startup,
                 self.execution()?.vision_provider(),
                 Instant::now() + Duration::from_millis(startup.response_deadline_ms()),
+                self.template_allowance(&pending.instance_alias)?,
             ) {
                 Ok(prepared) => {
                     if let Some(binding) = startup.recovery() {
@@ -3973,6 +3974,7 @@ impl HostShared {
             &request,
             self.execution()?.vision_provider(),
             Instant::now() + Duration::from_millis(request.response_deadline_ms()),
+            self.template_allowance(&pending.instance_alias)?,
         ) {
             Ok(prepared) => prepared,
             Err(failure) => return not_compared(failure),
@@ -4218,6 +4220,7 @@ impl HostShared {
             request,
             self.execution()?.vision_provider(),
             material_deadline,
+            self.template_allowance(&pending.instance_alias)?,
         ) {
             Ok(prepared) => prepared,
             Err(failure) if failure.poison_runtime || failure.error.is_fatal() => {

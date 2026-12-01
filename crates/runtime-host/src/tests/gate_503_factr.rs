@@ -1262,7 +1262,8 @@ fn factr_j_a_fact_that_lists_runtime_failed_is_dropped_by_the_warning_and_counte
 // Test 11: the interfaces document's `ledger` row of revision 11 states [3, 11]. Workflow #479
 // IOS-RUN (adapted and renamed, the requirement moving the declared range, its retirement in
 // ci/retired-gates.toml): the Runtime's declaration says `ledger` [3, 12], which the row of
-// revision 12 states, revision 11's reading still within it.
+// revision 12 states, revision 11's reading still within it. #479 TPL-ALLOW (the same release)
+// shares revision 12 and its row.
 #[test]
 fn factr_k_the_ledger_row_11_says_3_to_11_and_the_declaration_reads_it_within_3_to_12() {
     let declaration: serde_json::Value = serde_json::from_str(include_str!(

@@ -4,6 +4,9 @@ use actingcommand_contract::outcome::{Code, Outcome};
 use actingcommand_contract::{
     OcrAnchorMatch, OcrRegionEvidence, OcrRegionOffset, OcrRegionRect, OcrRegionUnresolvedReason,
 };
+// #479 TPL-ALLOW: an instance's template score allowance, the one rule of every template
+// comparison of its frames, and its evidence.
+pub use actingcommand_contract::{TemplateAllowance, TemplateAllowanceEvidence, TemplateReach};
 use actingcommand_recognition as recognition;
 use recognition::color_digest::{
     self, ColorDigest, ColorDigestAlgorithm, ColorDigestError, ColorDigestGrid,
@@ -662,6 +665,10 @@ pub struct RecognitionEvaluator {
     unsupported_targets: Vec<UnsupportedRecognitionTarget>,
     /// Workflow #396 REC-2: the clock the 5 s limit of a unique template search is read on.
     search_clock: recognition::SearchClock,
+    /// #479 TPL-ALLOW: the template allowance of the instance whose frames this evaluator judges
+    /// ([`Self::with_template_allowance`]); none by default. Every template comparison of the
+    /// evaluator takes its bar from it ([`TemplateAllowance::bar`]).
+    template_allowance: TemplateAllowance,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1113,6 +1120,11 @@ pub struct TemplateEvaluation {
     /// absent otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub luma: Option<actingcommand_contract::TaskDiagnosticLumaData>,
+    /// #479 TPL-ALLOW (ledger revision 12): the comparison under the evaluator's template
+    /// allowance, when it is above 0 ([`TemplateAllowance::evidence`]); absent otherwise.
+    /// `threshold` stays the declared one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allowance: Option<TemplateAllowanceEvidence>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -1532,6 +1544,8 @@ impl SceneEvaluation<'_> {
                 score: matched.score,
                 threshold: matched.threshold,
                 passed: evaluated.passed,
+                // #479 TPL-ALLOW: the anchor's own comparison, as its evaluation recorded it.
+                allowance: matched.allowance,
             }),
             offset: Some(*offset),
             width: *width,
@@ -1773,6 +1787,7 @@ impl RecognitionEvaluator {
             target_indexes,
             unsupported_targets,
             search_clock: recognition::SearchClock::system(),
+            template_allowance: TemplateAllowance::NONE,
         })
     }
 
@@ -1781,6 +1796,20 @@ impl RecognitionEvaluator {
     pub fn with_search_clock(mut self, clock: recognition::SearchClock) -> Self {
         self.search_clock = clock;
         self
+    }
+
+    /// #479 TPL-ALLOW: the same evaluator judging every template comparison under `allowance`,
+    /// the template allowance of the instance whose frames it evaluates: a page's targets, a
+    /// check's members, a guard's, a candidate layout's anchor, features and pool, a relative OCR
+    /// region's anchor. With [`TemplateAllowance::NONE`] it judges as before, bit for bit.
+    pub fn with_template_allowance(mut self, allowance: TemplateAllowance) -> Self {
+        self.template_allowance = allowance;
+        self
+    }
+
+    /// #479 TPL-ALLOW: the template allowance this evaluator judges under.
+    pub fn template_allowance(&self) -> TemplateAllowance {
+        self.template_allowance
     }
 
     pub fn pack(&self) -> &RecognitionPack {
@@ -1982,7 +2011,8 @@ impl RecognitionEvaluator {
                 raw_score: matched.raw_score,
                 normalized_score: matched.score,
                 threshold,
-                passed: matched.score >= threshold,
+                // #479 TPL-ALLOW: the instance's allowance lowers the bar.
+                passed: self.template_allowance.admits(matched.score, threshold),
                 selected: false,
                 color: None,
             });
@@ -2328,8 +2358,12 @@ impl RecognitionEvaluator {
             threshold,
             scale_milli: None,
             luma: None,
+            allowance: self.template_allowance.evidence(matched.score, threshold),
         };
-        let template_ok = template.score >= template.threshold;
+        // #479 TPL-ALLOW: the instance's allowance lowers the bar.
+        let template_ok = self
+            .template_allowance
+            .admits(template.score, template.threshold);
 
         let color = match &target.color_check {
             Some(check) => Some(self.evaluate_color_check(scene, &target.id, check)?),
@@ -2501,6 +2535,9 @@ impl RecognitionEvaluator {
             _ => None,
         };
         let threshold = self.pack.template_threshold(target);
+        // #479 TPL-ALLOW: the search accepts a candidate at the bar the instance's allowance
+        // lowered; the evidence keeps the declared threshold.
+        let bar = self.template_allowance.bar(threshold);
         let mut best_color_score: Option<f32> = None;
         let mut best_color = None;
         let mut best_color_unresolved = None;
@@ -2533,7 +2570,7 @@ impl RecognitionEvaluator {
                         template_png,
                         region,
                         self.default_match_metric(),
-                        threshold,
+                        bar,
                         |candidate| accept(candidate, recognition::resample::SCALE_IDENTITY_MILLI),
                     )
                     .map_err(|err| primitive_error(&target.id, err))?;
@@ -2543,7 +2580,7 @@ impl RecognitionEvaluator {
                 }
             }
             JointSearch::Map { maps, stage } => maps
-                .select(threshold, |found| accept(found.matched, found.scale_milli))
+                .select(bar, |found| accept(found.matched, found.scale_milli))
                 .map_err(|err| target_unique::search_error(&target.id, stage, err))?,
         };
         let chosen = selection.accepted.unwrap_or(selection.best);
@@ -2582,6 +2619,7 @@ impl RecognitionEvaluator {
                     threshold,
                     scale_milli: target.scales.as_ref().map(|_| chosen.scale_milli),
                     luma: luma_evidence,
+                    allowance: self.template_allowance.evidence(matched.score, threshold),
                 }),
                 color,
                 ocr: None,
@@ -2595,7 +2633,11 @@ impl RecognitionEvaluator {
                     Some(reason) => format!(
                         "no joint template/color match; best template color region unresolved: {reason:?}"
                     ),
-                    None => joint_message(matched.score >= threshold, color_ok, luma_ok),
+                    None => joint_message(
+                        self.template_allowance.admits(matched.score, threshold),
+                        color_ok,
+                        luma_ok,
+                    ),
                 },
             },
             selection.accepted,
