@@ -192,26 +192,135 @@ fn insth_c1_check_config_reads_the_named_binding_file_in_place_of_the_private_fi
     );
 }
 
+/// One side of a change the Lab makes: the configuration's instances and the private file's rows.
+struct Side {
+    instances: Vec<Value>,
+    rows: Vec<Value>,
+}
+
+/// Fix round 1: the state an operation that stops between its two swaps leaves, from the two
+/// sides of its change: with the binding file swapped first (a binding taken away), the old
+/// configuration and the new file; otherwise (a binding added), the new configuration and the old
+/// file.
+fn stopped_between(before: Side, after: Side, bindings_first: bool) -> Side {
+    if bindings_first {
+        Side {
+            instances: before.instances,
+            rows: after.rows,
+        }
+    } else {
+        Side {
+            instances: after.instances,
+            rows: before.rows,
+        }
+    }
+}
+
+/// `entry` with the device group `group`.
+fn grouped(mut entry: Value, group: &str) -> Value {
+    entry["device_group"] = json!(group);
+    entry
+}
+
+/// The assembly a start makes of `side`, the private file written below a new state root.
+fn assembled(side: Side) -> Result<RuntimeAssembly, Code> {
+    let root = TempDir::new().expect("tempdir");
+    write_private_file_for_test(root.path(), &bindings_file(side.rows));
+    let file: ActingdConfigFile =
+        serde_json::from_value(config(root.path(), side.instances)).expect("typed config");
+    file.assemble()
+}
+
 #[test]
 fn insth_c2_a_swap_stopped_between_the_two_files_leaves_a_handset_that_starts_unbound() {
-    // Added, or made a handset: the configuration swapped in, the private file not yet (it binds
-    // only the other handset). Made an emulator again: the private file swapped in (the handset's
-    // row gone), the configuration not yet (it still names the handset). Both are one state: a
-    // handset of the configuration the private file does not bind.
-    for case in [
-        "added, configuration first",
-        "made an emulator, bindings first",
-    ] {
-        let root = TempDir::new().expect("tempdir");
-        write_private_file_for_test(root.path(), &bindings_file(vec![ios_row(KEPT, 1)]));
-        let file: ActingdConfigFile =
-            serde_json::from_value(config(root.path(), vec![ios_entry(KEPT), ios_entry(ADDED)]))
-                .expect("typed config");
-        let assembly = file
-            .assemble()
+    // Added (the configuration swapped first): the new configuration gains the handset, the old
+    // file binds only the other one. Made an emulator again (the file swapped first): the old
+    // configuration still names the handset (first, here), the new file has its row taken out.
+    // Fix round 1: each state built from its own two sides by its own order.
+    let kept = ios_entry(KEPT);
+    let added = ios_entry(ADDED);
+    let cases = [
+        (
+            "added, configuration first",
+            stopped_between(
+                Side {
+                    instances: vec![kept.clone()],
+                    rows: vec![ios_row(KEPT, 1)],
+                },
+                Side {
+                    instances: vec![kept.clone(), added.clone()],
+                    rows: vec![ios_row(KEPT, 1), ios_row(ADDED, 0)],
+                },
+                false,
+            ),
+        ),
+        (
+            "made an emulator, bindings first",
+            stopped_between(
+                Side {
+                    instances: vec![added.clone(), kept.clone()],
+                    rows: vec![ios_row(ADDED, 0), ios_row(KEPT, 1)],
+                },
+                Side {
+                    instances: Vec::new(),
+                    rows: vec![ios_row(KEPT, 1)],
+                },
+                true,
+            ),
+        ),
+    ];
+    for (case, state) in cases {
+        let assembly = assembled(state)
             .unwrap_or_else(|code| panic!("{case}: a start assembles it: {code:?}"));
         assert_eq!(assembly.unbound_handsets, vec![ADDED.to_owned()], "{case}");
         assert!(assembly.unused_device_bindings.is_empty(), "{case}");
         assert!(assembly.mismatched_handsets.is_empty(), "{case}");
+    }
+
+    // Fix round 1: in a device group of several on one phone the other member is bound, so either
+    // direction's state is `device_group_config_invalid` at a start (contracts/device-binding.md,
+    // "The private binding file"): the operation is unfinished then, and no start runs before it
+    // is resumed or undone (the Lab's gate `insth_l12`).
+    let kept = grouped(ios_entry(KEPT), "neutral.phone-group");
+    let added = grouped(ios_entry(ADDED), "neutral.phone-group");
+    let cases = [
+        (
+            "joined, configuration first",
+            stopped_between(
+                Side {
+                    instances: vec![kept.clone()],
+                    rows: vec![ios_row(KEPT, 0)],
+                },
+                Side {
+                    instances: vec![kept.clone(), added.clone()],
+                    rows: vec![ios_row(KEPT, 0), ios_row(ADDED, 0)],
+                },
+                false,
+            ),
+        ),
+        (
+            "left, bindings first",
+            stopped_between(
+                Side {
+                    instances: vec![kept.clone(), added.clone()],
+                    rows: vec![ios_row(KEPT, 0), ios_row(ADDED, 0)],
+                },
+                Side {
+                    instances: Vec::new(),
+                    rows: vec![ios_row(KEPT, 0)],
+                },
+                true,
+            ),
+        ),
+    ];
+    for (case, state) in cases {
+        match assembled(state) {
+            Ok(_) => panic!("{case}: a start refuses it"),
+            Err(code) => assert_eq!(
+                code,
+                crate::codes::ActingdCode::DeviceGroupConfigInvalid.code(),
+                "{case}"
+            ),
+        }
     }
 }

@@ -39,6 +39,29 @@
 //   naming it.
 // - `insth_l10_an_emulators_answer_is_the_one_of_before`: an emulator's `added`, its check-config
 //   step and its journal input have the members of 0.12.116, with a Runtime and without one.
+// Fix round 1 (the coordinator's ruling on the review of the first head):
+// - `l4` also: the binding file's part a refused check-config leaves is in the private folder and
+//   `leftovers` lists it; a refusal before it was staged leaves none.
+// - `l5` now: `changed` names the members taken out and written; a person resumes the instance,
+//   and back by `--restore` the file is byte for byte the old one and the instance is paused again
+//   (`pause_changed` `set`, `from_hold`).
+// - `l9` also: the binding file another hand wrote is `bindings_changed`; with the configuration's
+//   copy gone `swap_not_reversed` carries `files` (the copy `missing`, the configuration holding the
+//   operation's version); made an emulator again, the binding file swapped first is put back when
+//   the configuration's swap fails.
+// - `insth_l11_the_explicit_form_writes_its_members_and_restore_needs_its_record`: `--restore`
+//   beside a device parameter is `conflicting`, without a recorded change `device_change_unrecorded`;
+//   to a handset `start_emulator` and a `stop_emulator` idle go; the explicit emulator form writes
+//   its own members alone; with the kept copy moved away `--restore` is
+//   `device_change_backup_unusable` naming it and the operation; nothing written by any refusal.
+// - `insth_l12_a_group_stopped_between_the_two_swaps_waits_for_resume`: a second member of a group
+//   on one phone stopped after the configuration's swap: the watchdog's tick and the Lab's start
+//   refuse (`watchdog_installer_unfinished`); `op resume` binds both and nothing refuses for it then.
+// - `insth_l13_the_same_phone_again_is_no_change`: `unchanged`, nothing staged, paused or started,
+//   no operation.
+// - `insth_l14_a_key_listed_under_the_labs_own_variable`: an unset `--key-salt-env` is `unusable`
+//   before anything is asked; a set one is `acib`'s key salt, the secret its binding salt, the
+//   variable removed from its environment.
 // The machine is the fake host of `fixture.rs`: no device, no emulator, no sleep; every root is a
 // temporary folder with neutral files, and every key is made up.
 
@@ -683,7 +706,38 @@ fn insth_l4_a_refused_binding_or_check_leaves_the_live_files() {
             before,
             "{name}: no journal, no current operation"
         );
+        // Fix round 1: a part the refused command staged in the private folder is kept and listed
+        // by `leftovers`; a refusal before the binding file was staged leaves none there.
+        let parts = private_names(&root, ".part");
+        let (listed, exit) = rescue_line(&host, &root, "leftovers", json!({}));
+        assert_eq!(exit, 0, "{name}: {listed}");
+        let rows = listed["leftovers"].as_array().cloned().unwrap_or_default();
+        if refuse_check {
+            assert_eq!(parts.len(), 1, "{name}: {parts:?}");
+            assert!(
+                rows.iter().any(|row| row["path"]
+                    .as_str()
+                    .is_some_and(|path| path.ends_with(&parts[0]))),
+                "{name}: {listed}"
+            );
+        } else {
+            assert!(parts.is_empty(), "{name}: {parts:?}");
+        }
     }
+}
+
+/// Fix round 1: the names in the private folder of `root`'s state root that end with `suffix`.
+fn private_names(root: &Path, suffix: &str) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(state_of(root).join("private")) else {
+        return Vec::new();
+    };
+    let mut names = entries
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.ends_with(suffix))
+        .collect::<Vec<_>>();
+    names.sort();
+    names
 }
 
 #[test]
@@ -734,18 +788,32 @@ fn insth_l5_a_device_there_and_back_gives_the_files_bytes_again() {
         json!(true)
     );
     assert_eq!(line["changed"]["to"], "handset", "{line}");
+    // Fix round 1: the members taken out and written, by name only.
+    assert_eq!(
+        line["changed"]["removed"],
+        json!(["instance_index", "touch_backend", "capture_backend"]),
+        "{line}"
+    );
+    assert_eq!(
+        line["changed"]["written"],
+        json!(["application_id", "device"]),
+        "{line}"
+    );
+    let (there, _) = newest_journal(&root).expect("the journal of the change");
 
-    // Back to an emulator: the file's bytes of before; its row taken out.
+    // Fix round 1: a person resumes it; back to an emulator by `--restore`: the file's bytes of
+    // before, its row taken out, and the instance paused again by the change, its hold's pause
+    // handed over.
+    for instance in host.runtime.instances.borrow_mut().iter_mut() {
+        if instance.alias == "neutral.b" {
+            instance.pause = None;
+        }
+    }
     let (line, exit) = rescue_line(
         &host,
         &root,
         "instance device",
-        json!({
-            "alias": "neutral.b",
-            "mumu_index": 1,
-            "touch_backend": "neutral-touch",
-            "capture_backend": "neutral-capture",
-        }),
+        json!({"alias": "neutral.b", "restore": true}),
     );
     assert_eq!(exit, 0, "{line}");
     assert_eq!(
@@ -754,9 +822,26 @@ fn insth_l5_a_device_there_and_back_gives_the_files_bytes_again() {
     );
     assert!(binding_rows(&root).is_empty());
     assert_eq!(line["changed"]["to"], "emulator", "{line}");
+    assert_eq!(line["changed"]["restored_from"], json!(there), "{line}");
+    assert_eq!(line["changed"]["removed"], json!(["device"]), "{line}");
+    assert_eq!(
+        line["changed"]["written"],
+        json!([
+            "application_id",
+            "instance_index",
+            "touch_backend",
+            "capture_backend"
+        ]),
+        "{line}"
+    );
     assert_eq!(
         host.runtime.pause_of("neutral.b").as_deref(),
         Some("instance.device_changed")
+    );
+    assert_eq!(step_result(&line, "pause_changed")["set"], json!(true));
+    assert_eq!(
+        step_result(&line, "pause_changed")["from_hold"],
+        json!(true)
     );
 }
 
@@ -924,11 +1009,36 @@ fn insth_l9_a_failed_second_swap_puts_the_first_back() {
             "{name}: {stopped}"
         );
         let (_, journal) = newest_journal(&root).expect("the journal");
+        // Fix round 1: the binding file another hand wrote is `bindings_changed`, never replaced.
+        assert!(
+            refusal_in(&stopped["outcome"], "bindings_changed").is_some(),
+            "{name}: {stopped}"
+        );
         if keep_gone {
             let refused = refusal_in(&stopped["outcome"], "swap_not_reversed")
                 .unwrap_or_else(|| panic!("{name}: swap_not_reversed: {stopped}"));
-            let kept = refused["values"]["path"].as_str().expect("the copy kept");
-            assert!(kept.contains(".prev-"), "{name}: {kept}");
+            // Fix round 1: each file now against its version of before, and each copy.
+            let files = refused["values"]["files"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            let state_of_path = |matches: &dyn Fn(&str) -> bool| {
+                files
+                    .iter()
+                    .find(|record| record["path"].as_str().is_some_and(matches))
+                    .map(|record| record["state"].clone())
+            };
+            // The configuration's copy is gone; the configuration holds the operation's version.
+            assert_eq!(
+                state_of_path(&|path: &str| path.contains(".prev-")),
+                Some(json!("missing")),
+                "{refused}"
+            );
+            assert_eq!(
+                state_of_path(&|path: &str| path.ends_with(CONFIG)),
+                Some(json!("sha256_mismatch")),
+                "{refused}"
+            );
             // Nothing was moved: the configuration the first swap put in place is still there.
             assert!(
                 member_of(&config_of(&root), "/instances", "alias", PHONE).is_some(),
@@ -956,6 +1066,77 @@ fn insth_l9_a_failed_second_swap_puts_the_first_back() {
             "{name}: unfinished"
         );
     }
+
+    // Fix round 1, the other direction: made an emulator again (the Runtime running), the binding
+    // file is swapped first (the fifth step, after the pause, the close and the two stages); a file
+    // another hand left where the configuration's swap keeps its copy fails the sixth, and the
+    // binding file is put back with its row.
+    let host = FakeHost::new(&temp.path().join("unbind-work"));
+    let root = running(temp.path(), "unbind", &host);
+    let (line, exit) = rescue_line(&host, &root, "instance device", to_handset(json!({})));
+    assert_eq!(exit, 0, "{line}");
+    let handset_config = fs::read(root.join(CONFIG)).expect("the configuration");
+    let rows = binding_rows(&root);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let watched = root.clone();
+    *host.on_step.borrow_mut() = Some(Box::new(move |n| {
+        if n != 5 {
+            return;
+        }
+        let (_, journal) = newest_journal(&watched).expect("the journal");
+        let config_swap = journal["steps"]
+            .as_array()
+            .and_then(|steps| {
+                steps
+                    .iter()
+                    .find(|step| step["kind"] == "swap_file" && step["target"] == CONFIG)
+            })
+            .cloned()
+            .expect("the configuration's swap");
+        let kept = watched.join(config_swap["intent"]["old"].as_str().expect("its copy"));
+        fs::write(kept, b"another hand's file").expect("write where the copy goes");
+    }));
+    let (stopped, exit) = rescue_line(
+        &host,
+        &root,
+        "instance device",
+        json!({
+            "alias": "neutral.b",
+            "mumu_index": 1,
+            "touch_backend": "neutral-touch",
+            "capture_backend": "neutral-capture",
+        }),
+    );
+    host.on_step.replace(None);
+    assert_ne!(exit, 0, "{stopped}");
+    assert_eq!(
+        top_code(&stopped),
+        "install_operation_interrupted",
+        "{stopped}"
+    );
+    assert!(
+        refusal_in(&stopped["outcome"], "swap_not_reversed").is_none(),
+        "{stopped}"
+    );
+    assert_eq!(
+        fs::read(root.join(CONFIG)).expect("the configuration"),
+        handset_config,
+        "the configuration was never swapped"
+    );
+    assert_eq!(binding_rows(&root), rows, "the binding file is put back");
+    let (_, journal) = newest_journal(&root).expect("the journal");
+    let binding_swap = journal["steps"]
+        .as_array()
+        .and_then(|steps| {
+            steps
+                .iter()
+                .find(|step| step["kind"] == "swap_file" && step["target"] != CONFIG)
+        })
+        .cloned()
+        .expect("the binding file's swap");
+    assert_eq!(binding_swap["n"], json!(5), "{journal}");
+    assert_eq!(binding_swap["state"], "started", "{journal}");
+    assert_eq!(binding_swap["evidence"]["put_back"], json!(true));
 }
 
 #[test]
@@ -1029,4 +1210,387 @@ fn insth_l10_an_emulators_answer_is_the_one_of_before() {
         assert!(binding_rows(&root).is_empty(), "{name}");
         assert!(host.acib_calls.borrow().is_empty(), "{name}");
     }
+}
+
+#[test]
+fn insth_l11_the_explicit_form_writes_its_members_and_restore_needs_its_record() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let root = installed(temp.path(), "explicit", &host);
+    // `neutral.b` is an emulator the Runtime starts and stops when idle: both an emulator's alone.
+    let mut config = config_of(&root);
+    if let Some(Value::Array(items)) = config.pointer_mut("/instances") {
+        items[1]["start_emulator"] = json!(true);
+        items[1]["idle"] = json!({"action": "stop_emulator"});
+    }
+    fs::write(root.join(CONFIG), encoded(&config)).expect("the configuration");
+    host.runtime.boot(&["neutral.a", "neutral.b"]);
+
+    // `--restore` beside a device parameter is `conflicting`; with no operation that made it a
+    // handset, `device_change_unrecorded`; nothing written either way.
+    let before = (tree(&root), live_files(&state_of(&root)));
+    let (refused, exit) = rescue_line(
+        &host,
+        &root,
+        "instance device",
+        json!({"alias": "neutral.b", "restore": true, "mumu_index": 1}),
+    );
+    assert_eq!(exit, 1, "{refused}");
+    assert_eq!(top_value(&refused, "argument"), "--mumu-index", "{refused}");
+    assert_eq!(
+        top_value(&refused, "argument_problem"),
+        "conflicting",
+        "{refused}"
+    );
+    let (refused, exit) = rescue_line(
+        &host,
+        &root,
+        "instance device",
+        json!({"alias": "neutral.b", "restore": true}),
+    );
+    assert_eq!(exit, 1, "{refused}");
+    assert_eq!(
+        top_value(&refused, "install_refusal"),
+        "device_change_unrecorded",
+        "{refused}"
+    );
+    assert_eq!(top_value(&refused, "alias"), "neutral.b", "{refused}");
+    assert_eq!((tree(&root), live_files(&state_of(&root))), before);
+    assert!(calls(&host).is_empty(), "{:?}", calls(&host));
+
+    // To a handset: `start_emulator` and the `stop_emulator` idle go with the emulator's members.
+    let (line, exit) = rescue_line(&host, &root, "instance device", to_handset(json!({})));
+    assert_eq!(exit, 0, "{line}");
+    let entry = member_of(&config_of(&root), "/instances", "alias", "neutral.b")
+        .expect("the entry")
+        .clone();
+    assert_eq!(
+        names_of(&entry),
+        ["alias", "instance_id", "application_id", "device"],
+        "{entry}"
+    );
+    assert_eq!(
+        line["changed"]["removed"],
+        json!([
+            "instance_index",
+            "touch_backend",
+            "capture_backend",
+            "start_emulator",
+            "idle"
+        ]),
+        "{line}"
+    );
+    let (there, journal) = newest_journal(&root).expect("the journal of the change");
+    let kept = journal["steps"]
+        .as_array()
+        .and_then(|steps| {
+            steps
+                .iter()
+                .find(|step| step["kind"] == "swap_file" && step["target"] == CONFIG)
+        })
+        .and_then(|step| step["intent"]["old"].as_str())
+        .map(|old| root.join(old))
+        .expect("the copy the change kept");
+
+    // The explicit emulator form writes the index, the two backends and the application id alone.
+    let (line, exit) = rescue_line(
+        &host,
+        &root,
+        "instance device",
+        json!({
+            "alias": "neutral.b",
+            "mumu_index": 1,
+            "touch_backend": "neutral-touch",
+            "capture_backend": "neutral-capture",
+        }),
+    );
+    assert_eq!(exit, 0, "{line}");
+    let entry = member_of(&config_of(&root), "/instances", "alias", "neutral.b")
+        .expect("the entry")
+        .clone();
+    assert_eq!(
+        names_of(&entry),
+        [
+            "alias",
+            "instance_id",
+            "application_id",
+            "instance_index",
+            "touch_backend",
+            "capture_backend"
+        ],
+        "{entry}"
+    );
+
+    // The copy the change to a handset kept moved away: `device_change_backup_unusable` naming it
+    // and the operation; nothing written.
+    let moved = kept.with_extension("elsewhere");
+    fs::rename(&kept, &moved).expect("move the kept copy");
+    let before = (tree(&root), live_files(&state_of(&root)));
+    let (refused, exit) = rescue_line(
+        &host,
+        &root,
+        "instance device",
+        json!({"alias": "neutral.b", "restore": true}),
+    );
+    assert_eq!(exit, 1, "{refused}");
+    assert_eq!(
+        top_value(&refused, "install_refusal"),
+        "device_change_backup_unusable",
+        "{refused}"
+    );
+    assert_eq!(
+        top_value(&refused, "install_operation_id"),
+        &json!(there),
+        "{refused}"
+    );
+    assert!(
+        top_value(&refused, "path")
+            .as_str()
+            .is_some_and(|path| path.contains(".prev-")),
+        "{refused}"
+    );
+    assert_eq!((tree(&root), live_files(&state_of(&root))), before);
+}
+
+/// Fix round 1: a machine for the watchdog's tick (as `gate_inst1_update`'s), booted a day before
+/// it: nothing runs under the root, and nothing may be started.
+struct TickMachine;
+
+/// The tick's clock.
+const TICK_T0: u64 = 1_800_000_000_000;
+const HOUR_MS: u64 = 3_600_000;
+
+impl crate::watchdog::start::TickSeams for TickMachine {
+    fn now_unix_ms(&self) -> u64 {
+        TICK_T0
+    }
+
+    fn monotonic(&self) -> std::time::Duration {
+        std::time::Duration::ZERO
+    }
+
+    fn pause(&self, _interval: std::time::Duration) {}
+
+    fn host_probe(
+        &self,
+        _root_plain: &Path,
+    ) -> Result<crate::watchdog::observe::HostProbe, actingcommand_contract::outcome::Outcome> {
+        Ok(crate::watchdog::observe::HostProbe {
+            processes: Vec::new(),
+            boot_unix_ms: Some(TICK_T0 - 24 * HOUR_MS),
+        })
+    }
+
+    fn spawn(
+        &self,
+        _target: &crate::watchdog::start::Target<'_>,
+        _entry: &Path,
+        _log_file: fs::File,
+        _log: &Path,
+        _from_task: bool,
+    ) -> Result<
+        (
+            &'static str,
+            Box<dyn crate::watchdog::start::StartedProcess>,
+        ),
+        crate::watchdog::start::Attempt,
+    > {
+        panic!("no Runtime may be started while the operation is unfinished")
+    }
+
+    fn answering_owner(&self, _state_root: &Path) -> Option<crate::watchdog::decide::LiveOwner> {
+        None
+    }
+}
+
+/// The owner journal of a Runtime that ended without a close an hour before the tick, which the
+/// watchdog would start.
+fn crashed_owner(state_root: &Path) {
+    fs::create_dir_all(state_root).expect("the state root");
+    let record = json!({
+        "schema_version": "actingcommand.runtime-owner.v2",
+        "revision": 1,
+        "owner_epoch": "epoch_neutral",
+        "pid": 100,
+        "started_at_unix_ms": TICK_T0 - HOUR_MS,
+        "active": true,
+        "active_instances": [],
+        "closed_at_unix_ms": null,
+        "resource_disposition": "in_use",
+    });
+    fs::write(state_root.join("owner.lock"), format!("{record}\n")).expect("the owner journal");
+}
+
+#[test]
+fn insth_l12_a_group_stopped_between_the_two_swaps_waits_for_resume() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let root = installed(temp.path(), "group", &host);
+    // The group's first member, added while the Runtime is stopped and bound to the phone.
+    let (line, exit) = rescue_line(
+        &host,
+        &root,
+        "instance add",
+        handset_add("neutral.c", json!({"device_group": GROUP})),
+    );
+    assert_eq!(exit, 0, "{line}");
+    assert_eq!(binding_rows(&root).len(), 1);
+
+    // Its second member on the same phone, stopped after the configuration's swap (the third
+    // step): both entries name the group, the file binds the first alone.
+    host.crash_after.set(Some(3));
+    let (stopped, exit) = rescue_line(
+        &host,
+        &root,
+        "instance add",
+        handset_add(PHONE, json!({"device_group": GROUP})),
+    );
+    assert_ne!(exit, 0, "{stopped}");
+    assert_eq!(
+        top_code(&stopped),
+        "install_operation_interrupted",
+        "{stopped}"
+    );
+    let config = config_of(&root);
+    for alias in ["neutral.c", PHONE] {
+        assert_eq!(
+            member_of(&config, "/instances", "alias", alias)
+                .map(|entry| entry["device_group"].clone()),
+            Some(json!(GROUP)),
+            "{alias}"
+        );
+    }
+    let rows = binding_rows(&root);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0]["alias"], "neutral.c");
+
+    // The operation unfinished, the watchdog's tick and the Lab's start refuse to start the
+    // Runtime (a start would meet `device_group_config_invalid`: actingd's `insth_c2`).
+    crashed_owner(&state_of(&root));
+    let tick = crate::watchdog::tick_for_test(&TickMachine, &root);
+    assert_eq!(
+        tick.code().as_str(),
+        "watchdog_installer_unfinished",
+        "{tick}"
+    );
+    let start = crate::runtime_start::start_refusal_for_test(&root, &root.join(CONFIG))
+        .expect("the start refuses");
+    assert_eq!(start.code().as_str(), "start_runtime_refused", "{start}");
+    assert_eq!(
+        start.causes()[0].outcome().code().as_str(),
+        "watchdog_installer_unfinished",
+        "{start}"
+    );
+
+    // `op resume` swaps the binding file in: both members bound to the phone, the operation
+    // finished, and nothing of it refuses a start any more.
+    let (id, _) = newest_journal(&root).expect("the journal");
+    let (resumed, exit) = rescue_line(&host, &root, "op resume", json!({"op": id}));
+    assert_eq!(exit, 0, "{resumed}");
+    let rows = binding_rows(&root);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(rows[0]["device_key"], rows[1]["device_key"]);
+    assert!(crate::install::unfinished_operation(&root).is_none());
+    let start = crate::runtime_start::start_refusal_for_test(&root, &root.join(CONFIG));
+    assert!(
+        start
+            .as_ref()
+            .is_none_or(|start| !start.to_string().contains("watchdog_installer_unfinished")),
+        "{start:?}"
+    );
+}
+
+#[test]
+fn insth_l13_the_same_phone_again_is_no_change() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let root = running(temp.path(), "again", &host);
+    let (line, exit) = rescue_line(&host, &root, "instance device", to_handset(json!({})));
+    assert_eq!(exit, 0, "{line}");
+    let config = fs::read(root.join(CONFIG)).expect("the configuration");
+    let private = live_files(&state_of(&root));
+    let (operation, _) = newest_journal(&root).expect("the journal");
+    let asked = calls(&host).len();
+
+    // The same phone again: the row is compared without its time, so nothing is staged, paused,
+    // closed or started, and no operation opens.
+    let (line, exit) = rescue_line(&host, &root, "instance device", to_handset(json!({})));
+    assert_eq!(exit, 0, "{line}");
+    assert_eq!(line["unchanged"], json!(true), "{line}");
+    assert_eq!(step_names(&line), ["check_config"], "{line}");
+    assert!(
+        step_result(&line, "check_config")
+            .get("device_bindings")
+            .is_none(),
+        "{line}"
+    );
+    assert_eq!(
+        fs::read(root.join(CONFIG)).expect("the configuration"),
+        config
+    );
+    assert_eq!(live_files(&state_of(&root)), private);
+    assert!(private_names(&root, ".part").is_empty());
+    assert_eq!(
+        newest_journal(&root).map(|(id, _)| id),
+        Some(operation),
+        "no operation opened"
+    );
+    assert_eq!(calls(&host).len(), asked, "{:?}", calls(&host));
+}
+
+#[test]
+fn insth_l14_a_key_listed_under_the_labs_own_variable() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let root = installed(temp.path(), "salted", &host);
+
+    // A variable no process sets: `--key-salt-env` `unusable` before anything is asked or written.
+    let before = (live_files(&root), live_files(&state_of(&root)));
+    let (refused, exit) = rescue_line(
+        &host,
+        &root,
+        "instance add",
+        handset_add(
+            PHONE,
+            json!({"key_salt_env": "ACTINGCOMMAND_NEUTRAL_UNSET_SALT_479"}),
+        ),
+    );
+    assert_eq!(exit, 1, "{refused}");
+    assert_eq!(top_code(&refused), "actingctl_usage_invalid", "{refused}");
+    assert_eq!(top_value(&refused, "argument"), "--key-salt-env");
+    assert_eq!(top_value(&refused, "argument_problem"), "unusable");
+    assert_eq!((live_files(&root), live_files(&state_of(&root))), before);
+    assert!(host.acib_calls.borrow().is_empty());
+
+    // The test process's own `CARGO_PKG_NAME` (cargo sets it for its tests), a salt of its
+    // length: `acib` lists the keys under it and the binding keys under the installation's secret,
+    // without the variable in its environment; the row holds the key under the secret.
+    let salt = std::env::var("CARGO_PKG_NAME").expect("cargo sets CARGO_PKG_NAME for its tests");
+    let (line, exit) = rescue_line(
+        &host,
+        &root,
+        "instance add",
+        handset_add(PHONE, json!({"key_salt_env": "CARGO_PKG_NAME"})),
+    );
+    assert_eq!(exit, 0, "{line}");
+    let environments = host.acib_environments.borrow();
+    let (environment, removed) = environments.last().expect("acib ran");
+    let value_of = |name: &str| {
+        environment
+            .iter()
+            .find(|(named, _)| named == name)
+            .map(|(_, value)| value.clone())
+    };
+    assert_eq!(
+        value_of(actingcommand_lab_ops::devices::ACIB_KEY_SALT_VARIABLE),
+        Some(salt)
+    );
+    assert_eq!(
+        value_of(actingcommand_lab_ops::devices::ACIB_BINDING_SALT_VARIABLE),
+        Some("0123456789abcdef".to_owned())
+    );
+    assert_eq!(removed, &vec!["CARGO_PKG_NAME".to_owned()]);
+    let rows = binding_rows(&root);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0]["device_key"], binding_key());
 }

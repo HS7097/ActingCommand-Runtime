@@ -1893,11 +1893,40 @@ fn checked_bytes(path: &Path, bindings: Vec<DeviceBinding>) -> Result<Vec<u8>, O
 /// the private binding file a Lab command puts in place with its candidate configuration, written
 /// beside the live file as `<file>.new-<ms>.part` and never swapped in here: `live`, the file of
 /// the candidate's state root (there or not), and `part`. The Lab checks both with check-config
-/// (`--device-bindings <part>`) and swaps them in by its own journalled operation.
+/// (`--device-bindings <part>`) and swaps them in by its own journalled operation. Workflow #479
+/// INST-H fix round 1: `read_sha256`, the SHA-256 (lowercase hex) of the live file as it was read
+/// before its rows were (none: it was not there), which the Lab's swap holds the live file to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StagedBindings {
     pub live: PathBuf,
     pub part: PathBuf,
+    pub read_sha256: Option<String>,
+}
+
+/// Workflow #479 INST-H fix round 1: the folder of the private binding file of `state_root`, where
+/// the Lab's `instance add --handset` and `instance device` keep the file's parts and the copies
+/// their swaps and undos keep, which the Lab's `leftovers` lists.
+pub fn private_folder(state_root: &Path) -> PathBuf {
+    let live = device_bindings_path(state_root);
+    live.parent()
+        .map_or_else(|| state_root.to_path_buf(), Path::to_path_buf)
+}
+
+/// Workflow #479 INST-H fix round 1: the SHA-256 (lowercase hex) of the private binding file of
+/// `state_root`, none when it is not there; `device_bindings_write_failed` naming it when it is
+/// there and cannot be read.
+fn live_sha256(state_root: &Path) -> Result<Option<String>, Outcome> {
+    let live = device_bindings_path(state_root);
+    match fs::read(&live) {
+        Ok(bytes) => Ok(Some(format!(
+            "{:x}",
+            <sha2::Sha256 as sha2::Digest>::digest(&bytes)
+        ))),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(Outcome::new(ActingctlCode::DeviceBindingsWriteFailed)
+            .path(&live)
+            .caused_by(Outcome::from_io_error(&error, IoOp::Read).path(&live))),
+    }
 }
 
 /// Workflow #479 INST-H: one iOS handset the Lab binds with its candidate configuration: the
@@ -1918,8 +1947,14 @@ pub struct IosBinding<'a> {
 /// Workflow #479 INST-H: the private file of the candidate's state root with the iOS handset
 /// `asked.alias` bound as `devices bind <alias> --device-key <key> --config <candidate>` binds it
 /// (its rules and refusals; `bound_via` `cli`; the alias's own row replaced), staged as a part
-/// ([`stage`]); the live file is not touched, so a refusal leaves it as it was.
-pub fn stage_ios_binding(asked: &IosBinding<'_>, ms: u64) -> Result<StagedBindings, Outcome> {
+/// ([`stage`]); the live file is not touched, so a refusal leaves it as it was. Workflow #479
+/// INST-H fix round 1: `None` when the live file binds the alias to that phone already (its row
+/// compared by its alias, its system and its key, never its time or channel): nothing is staged and
+/// nothing is to be put in place.
+pub fn stage_ios_binding(
+    asked: &IosBinding<'_>,
+    ms: u64,
+) -> Result<Option<StagedBindings>, Outcome> {
     let candidate = read_candidate(asked.config)?;
     let tools = tools_of(asked.install_root);
     let devices = Devices {
@@ -1946,6 +1981,8 @@ pub fn stage_ios_binding(asked: &IosBinding<'_>, ms: u64) -> Result<StagedBindin
         via: DeviceBoundVia::Cli,
     };
     let secret = || -> Result<Option<Vec<u8>>, Outcome> { Ok(candidate.secret.clone()) };
+    // Fix round 1: the file as read before its rows, which the swap holds it to.
+    let read_sha256 = live_sha256(&candidate.state_root)?;
     let (rows, _) = ios_binding_rows(
         &candidate.state_root,
         &devices,
@@ -1953,7 +1990,15 @@ pub fn stage_ios_binding(asked: &IosBinding<'_>, ms: u64) -> Result<StagedBindin
         &request,
         &secret,
     )?;
-    stage(&candidate.state_root, rows, ms)
+    // Fix round 1: the alias bound to that phone already is no change (the new row is the last).
+    let live = bindings(&candidate.state_root)?;
+    let bound_already = rows.last().is_some_and(|row| {
+        live.get(asked.alias).and_then(DeviceBinding::device_key) == row.device_key()
+    });
+    if bound_already {
+        return Ok(None);
+    }
+    stage(&candidate.state_root, rows, ms, read_sha256).map(Some)
 }
 
 /// Workflow #479 INST-H: the private file of the candidate `config`'s state root without the row
@@ -1965,6 +2010,8 @@ pub fn stage_unbinding(
     ms: u64,
 ) -> Result<Option<StagedBindings>, Outcome> {
     let candidate = read_candidate(config)?;
+    // Fix round 1: the file as read before its rows, which the swap holds it to.
+    let read_sha256 = live_sha256(&candidate.state_root)?;
     let bindings = bindings(&candidate.state_root)?;
     if bindings.get(alias).is_none() {
         return Ok(None);
@@ -1974,17 +2021,19 @@ pub fn stage_unbinding(
         .filter(|binding| binding.alias != alias)
         .cloned()
         .collect();
-    stage(&candidate.state_root, kept, ms).map(Some)
+    stage(&candidate.state_root, kept, ms, read_sha256).map(Some)
 }
 
 /// Workflow #479 INST-H: `bindings` checked by the file's rules ([`checked_bytes`]) and written as
 /// `<private file>.new-<ms>.part` beside the private file of `state_root` (its folder created when
 /// missing, as a bind creates it), `<ms>` the first free one from `ms`, created new and flushed;
-/// `device_bindings_write_failed` naming the private file when that fails.
+/// `device_bindings_write_failed` naming the private file when that fails. Fix round 1: with
+/// `read_sha256`, the live file's SHA-256 as read before its rows.
 fn stage(
     state_root: &Path,
     bindings: Vec<DeviceBinding>,
     ms: u64,
+    read_sha256: Option<String>,
 ) -> Result<StagedBindings, Outcome> {
     let live = device_bindings_path(state_root);
     let write_failed = |error: &std::io::Error, op: IoOp, at: &Path| {
@@ -2012,6 +2061,7 @@ fn stage(
                 return Ok(StagedBindings {
                     live: live.clone(),
                     part,
+                    read_sha256,
                 });
             }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => ms += 1,

@@ -1502,9 +1502,12 @@ impl Adding {
 
     /// Workflow #479 INST-H: what `instance device` composed, staged as `part`.
     fn changed(part: String, changed: &instance_device::Changed) -> Self {
-        let binding = match &changed.asked.device {
-            instance_add::DeviceAsked::Handset(handset) => BindingChange::Bind(handset.clone()),
-            instance_add::DeviceAsked::Emulator(_) => BindingChange::Unbind,
+        let binding = match &changed.asked.change {
+            instance_device::Change::To(instance_add::DeviceAsked::Handset(handset)) => {
+                BindingChange::Bind(handset.clone())
+            }
+            instance_device::Change::To(instance_add::DeviceAsked::Emulator(_))
+            | instance_device::Change::Restore => BindingChange::Unbind,
         };
         Self {
             part,
@@ -1549,6 +1552,7 @@ fn stage_binding(
         None => Ok(None),
         Some(BindingChange::Bind(handset)) => {
             let salt = handset.salt()?;
+            // Fix round 1: none when the file binds the alias to that phone already.
             let staged = devices::stage_ios_binding(
                 &devices::IosBinding {
                     config: file,
@@ -1561,19 +1565,21 @@ fn stage_binding(
                 },
                 ms,
             )?;
-            Ok(Some(config_swap::BindingsSwap {
-                live: staged.live,
-                part: staged.part,
-                first: false,
-            }))
+            Ok(staged.map(|staged| bindings_swap(staged, false)))
         }
-        Some(BindingChange::Unbind) => Ok(devices::stage_unbinding(file, &adding.alias, ms)?.map(
-            |staged| config_swap::BindingsSwap {
-                live: staged.live,
-                part: staged.part,
-                first: true,
-            },
-        )),
+        Some(BindingChange::Unbind) => Ok(devices::stage_unbinding(file, &adding.alias, ms)?
+            .map(|staged| bindings_swap(staged, true))),
+    }
+}
+
+/// Workflow #479 INST-H: the swap of the binding file `staged`, before the configuration's when
+/// `first`; fix round 1: held to the file as it was read when it was staged (`read_sha256`).
+fn bindings_swap(staged: devices::StagedBindings, first: bool) -> config_swap::BindingsSwap {
+    config_swap::BindingsSwap {
+        live: staged.live,
+        part: staged.part,
+        read_sha256: staged.read_sha256,
+        first,
     }
 }
 
@@ -1695,6 +1701,11 @@ fn commit(
     } else {
         None
     };
+    // Workflow #479 INST-H fix round 1: the live binding file must still be the version its part
+    // was staged against; another hand's change refuses before the operation opens.
+    if let Some(swap) = &bindings {
+        config_swap::bindings_as_staged(swap, command)?;
+    }
     let staged = commit.adding.map(|adding| config_swap::Staged {
         part: adding.part.clone(),
         input: adding.input,
@@ -1843,7 +1854,8 @@ fn instance_add(context: &Context<'_>, params: Params<'_>) -> Exit {
 
 /// `instance device <alias> (--handset ios --device-key <key> [--device-group <name>]
 /// [--key-salt-env <NAME>] | --mumu-index <n> --touch-backend <b> --capture-backend <b>)
-/// [--application-id <id>]` (Workflow #479 INST-H; `crate::install::instance_device`): what device
+/// [--application-id <id>]`, or (fix round 1) `instance device <alias> --restore` (Workflow #479
+/// INST-H; `crate::install::instance_device`): what device
 /// drives an instance of the root's configuration, changed while the Runtime runs. No Runtime
 /// answering is `runtime_not_running` before anything is written: the run-time instructions it
 /// holds cannot be read, and one the new entry cannot carry would refuse its next start. Then the
@@ -1871,7 +1883,8 @@ fn instance_device(context: &Context<'_>, params: Params<'_>) -> Exit {
                     .joined(CauseRelation::CausedBy, cause)
             })?
             .instructions;
-        let composed = instance_device::compose(&paths, &loaded, &asked, &instructions)?;
+        let composed =
+            instance_device::compose(context.host, &paths, &loaded, &asked, &instructions)?;
         let part = instance_add::stage(context.host, &paths, &composed.bytes)?;
         let file = paths.root.join(&part);
         let adding = Adding::changed(part, &composed.changed);

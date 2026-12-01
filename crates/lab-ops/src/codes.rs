@@ -700,6 +700,15 @@ actingcommand_contract::outcome_vocabulary! {
         // `install_operation_interrupted`.
         InstanceInstructionConflict => "instance_instruction_conflict",
         SwapNotReversed => "swap_not_reversed",
+        // Workflow #479 INST-H fix round 1 (since 0.12.117): the private binding file is no longer
+        // the version the command's part was staged against (`path` the file), before the
+        // operation opens or at its swap; `instance device --restore` finds no journal of the root
+        // that made the instance a handset from an emulator (`alias`), or the copy of the
+        // configuration that operation kept cannot be read or holds no emulator entry of it
+        // (`path` the copy, `install_operation_id` the operation).
+        BindingsChanged => "bindings_changed",
+        DeviceChangeUnrecorded => "device_change_unrecorded",
+        DeviceChangeBackupUnusable => "device_change_backup_unusable",
     }
 }
 

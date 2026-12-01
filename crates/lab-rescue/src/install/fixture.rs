@@ -338,7 +338,13 @@ pub(super) struct FakeHost {
     /// arguments of each run, in order.
     pub(super) acib_line: RefCell<Option<Value>>,
     pub(super) acib_calls: RefCell<Vec<Vec<String>>>,
+    /// Workflow #479 INST-H fix round 1: the variables each `acib` run was given, by name and value,
+    /// and those it was given without, in order.
+    pub(super) acib_environments: RefCell<AcibEnvironments>,
 }
+
+/// Workflow #479 INST-H fix round 1: per `acib` run, its variables and the variables removed.
+pub(super) type AcibEnvironments = Vec<(Vec<(String, String)>, Vec<String>)>;
 
 /// How the fake programs answer.
 pub(super) struct Programs {
@@ -447,6 +453,7 @@ impl FakeHost {
             log: RefCell::new(Vec::new()),
             acib_line: RefCell::new(None),
             acib_calls: RefCell::new(Vec::new()),
+            acib_environments: RefCell::new(Vec::new()),
         }
     }
 }
@@ -932,6 +939,13 @@ impl Host for FakeHost {
     /// Workflow #479 INST-H: `acib` answers the line the test set, or does not start.
     fn run_acib(&self, _program: &Path, call: &AcibCall) -> AcibRun {
         self.acib_calls.borrow_mut().push(call.arguments.clone());
+        self.acib_environments.borrow_mut().push((
+            call.environment
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), value.clone()))
+                .collect(),
+            call.removed.clone(),
+        ));
         match self.acib_line.borrow().as_ref() {
             Some(line) => AcibRun::Answered(serde_json::to_vec(line).expect("JSON")),
             None => AcibRun::NotStarted(std::io::Error::from(std::io::ErrorKind::NotFound)),

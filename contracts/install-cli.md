@@ -1033,7 +1033,25 @@ actinglab new <new_root> --build <kept build dir or verified release dir> [--new
     installation's secret's. The answer's `check_config` step names the part as
     `device_bindings`; `added` has `device` (and `device_group`, `like`) in place of the
     emulator's three members. An emulator's candidate, journal input and answer are those of
-    before.
+    before. Fix round 1: **the binding file's version**: the part records the live file's
+    SHA-256 as read before its rows; the live file must still hold it (be absent when it was)
+    when the operation opens, else `bindings_changed` naming it, nothing written, and again at its
+    swap, else `bindings_changed` as the cause of `install_operation_interrupted` with nothing of
+    it replaced and the configuration's swap put back; another hand's change (`devices bind`, a
+    person) is never overwritten. **No change**: a handset the live file binds to that phone
+    already (its row by alias, system and key; the time and the channel are not compared) stages
+    no part, and with the configuration unchanged too the answer is `unchanged: true` with nothing
+    paused, closed or started. **A put-back never empties a path**: the earlier swap is put back
+    by a copy of the operation's version kept as its part, then the kept file renamed over it in
+    one replacing rename; a half of the failed swap that cannot be put back does not keep the
+    earlier one from being put back; `swap_not_reversed` carries `files`, each file of the two
+    swaps against its version from before the operation and each copy kept. **Leftovers**: the
+    binding file's parts, its `.prev-<ms>` copies and the copies an undo sets aside lie in the
+    private folder of the configuration's state root, which `leftovers` (and the count `status`
+    gives) lists beside the root's. **A Lab newer than the live build**: the live build's
+    check-config is asked with `--device-bindings`, and one before 0.12.117 refuses its arguments
+    (`check_config_usage_invalid`); the command then ends `config_refused_by_target`, that code as
+    its cause, nothing written: deploy the build first.
   - **What device drives an instance** (Workflow #479 INST-H, since 0.12.117). `instance device
     <alias> (--handset ios --device-key <key> [--device-group <name>] [--key-salt-env <NAME>] |
     --mumu-index <n> --touch-backend <b> --capture-backend <b>) [--application-id <id>]` changes
@@ -1042,8 +1060,26 @@ actinglab new <new_root> --build <kept build dir or verified release dir> [--new
     `device_group` and `idle: {action: "none"}`) put at the place of the first; back to an
     emulator `device`, `device_group` and a group's `idle` are taken out and the index and the
     backends put at the place of the first; the `application_id`, the one given or the one its
-    game declares for its server on the new system, in its place. A change there and back gives
-    the file's bytes again. It needs a running Runtime: with none, `runtime_not_running` before
+    game declares for its server on the new system, in its place. Fix round 1: to a handset, the
+    entry's own `idle` whose action is `stop_emulator` (an emulator's alone) is taken out too, and
+    `changed` names the members taken out (`removed`) and those written (`written`), by name only.
+    The explicit emulator form writes only the index and the two backends (and the application
+    id): what else the emulator's entry had (`start_emulator`, adb members, another discovery key,
+    its own `idle`) is not written back. **`instance device <alias> --restore`** (alone; beside a
+    device parameter or `--application-id` `conflicting`) puts the emulator's entry back as it
+    was: the newest operation of the root's journals that made the instance a handset from an
+    emulator (a `config_replace` with the input `instance_device` of `to` `handset`, its
+    configuration swapped, not undone, whose kept copy `.prev-<ms>` holds an emulator's entry of
+    the alias) gives that entry; its members only an emulator has, `device`, `device_group`,
+    `idle` and `application_id` come back from it at their places, every other member of it as the
+    entry holds it now, then the members the entry gained since but `device`, `device_group` and a
+    group's `idle`; the binding row is taken out, and `changed` names `restored_from`, the
+    operation. No such operation is `device_change_unrecorded` (`alias`); a copy that cannot be read
+    or holds no entry of the alias `device_change_backup_unusable` (`alias`,
+    `install_operation_id`, the copy's `path`); each refused before anything is written. When the
+    entry was not changed between the two commands and the file was written by the module (its
+    encoding), a change there and back by this form gives the file's bytes again. It needs a
+    running Runtime: with none, `runtime_not_running` before
     anything is written (the run-time instructions it holds cannot be read). A run-time
     instruction of the instance the new entry cannot carry (a handset: its `touch_backend`,
     `capture_backend` or `start_emulator`; with a group also an `idle.action` other than `none`)
@@ -2653,8 +2689,11 @@ the fragment registers, names the command.
   instances stay paused), `instance_invalid`. Nothing changed, but what the reason says.
 - **Workflow #479 INST-H** (since 0.12.117; "A handset", "What device drives an instance"): the
   location `install_instance_device`; `install_refusal` `instance_instruction_conflict`
-  (`alias`, `config_key`; nothing written) and `swap_not_reversed` (`path` the copy kept; the
-  cause of `install_operation_interrupted`); no key is new.
+  (`alias`, `config_key`; nothing written) and `swap_not_reversed` (fix round 1: `files`, each
+  file of the two swaps and each copy kept; the cause of `install_operation_interrupted`); fix
+  round 1: `bindings_changed` (`path` the binding file), `device_change_unrecorded` (`alias`) and
+  `device_change_backup_unusable` (`alias`, `install_operation_id`, `path` the copy); no key is
+  new.
 - **`install_caveat`**: `release_unconfirmed`, `mcp_clients_on_previous_build`,
   `pack_declaration_unknown`, `post_check_mismatch`, `restart_required`,
   `config_overridden_by_instruction`, `pack_restart_needed`, `pack_full_check_skipped`,

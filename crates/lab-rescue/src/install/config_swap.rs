@@ -26,10 +26,10 @@ use super::journal::{Opening, Operation, PlannedStep, Previous, StepKind, StepSt
 use super::manifest::Half;
 use super::plan::Loaded;
 use super::programs::{self, Deadline};
-use super::state::{OperationKind, Paths};
+use super::state::{KindLocation, OperationKind, Paths};
 use super::update::SwapIntent;
 use crate::codes::{InstallLocation, InstallRefusal};
-use actingcommand_contract::outcome::{CauseRelation, IoOp, Outcome};
+use actingcommand_contract::outcome::{CauseRelation, FileState, IoOp, Outcome, Record};
 use actingcommand_lab_ops::initiator::Initiator;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -129,11 +129,66 @@ pub(crate) struct Staged {
 /// is swapped in before the configuration (a binding taken away: `instance device` back to an
 /// emulator) or after it (a binding added: a handset added or made one), so that an operation that
 /// stops between the two swaps leaves a handset the file does not bind, never a row of an alias the
-/// configuration has no handset of.
+/// configuration has no handset of. Fix round 1: `read_sha256`, the live file's SHA-256 as it was
+/// read when the part was staged (none: it was not there), the version the swap replaces and the
+/// only one it replaces ([`bindings_as_staged`], [`bindings_changed`]).
 pub(crate) struct BindingsSwap {
     pub(crate) live: PathBuf,
     pub(crate) part: PathBuf,
+    pub(crate) read_sha256: Option<String>,
     pub(crate) first: bool,
+}
+
+/// Workflow #479 INST-H fix round 1 (`contracts/install-cli.md`, "A handset"): before the operation
+/// opens, the live binding file of `swap` must still be the one its part was staged against (absent
+/// when it was); otherwise another hand changed it since (a `devices bind`, a person), and the
+/// command is refused `bindings_changed` of `command` naming it, before anything is written.
+pub(crate) fn bindings_as_staged(
+    swap: &BindingsSwap,
+    command: InstallLocation,
+) -> Result<(), Outcome> {
+    if file_is(&swap.live, swap.read_sha256.as_deref()) {
+        Ok(())
+    } else {
+        Err(super::refusal(command, InstallRefusal::BindingsChanged).path(&swap.live))
+    }
+}
+
+/// Whether the file at `path` holds `sha256` (lowercase hex), or is not there when that is none.
+fn file_is(path: &Path, sha256: Option<&str>) -> bool {
+    match sha256 {
+        Some(sha256) => files::sha256_file(path).is_ok_and(|(actual, _)| actual == sha256),
+        None => !path.exists(),
+    }
+}
+
+/// Workflow #479 INST-H fix round 1: the swap step `intent` of `operation` about to replace the
+/// private binding file (the one swap of a `config_replace` whose file is named absolute, outside the
+/// root), whose file is no longer the version the part was staged against: before its first rename
+/// the file must hold `old_sha256`, or be absent when that is none. `bindings_changed` of `command`
+/// naming it; `None` for every other swap, and for one stopped between its two renames (its kept file
+/// is there).
+pub(crate) fn bindings_changed(
+    operation: &Operation<'_>,
+    intent: &SwapIntent,
+    command: InstallLocation,
+) -> Option<Outcome> {
+    if operation.journal().kind != OperationKind::ConfigReplace
+        || !Path::new(&intent.dst).is_absolute()
+    {
+        return None;
+    }
+    let paths = operation.paths();
+    if intent
+        .old
+        .as_deref()
+        .is_some_and(|old| paths.step(old).exists())
+    {
+        return None;
+    }
+    let dst = paths.step(&intent.dst);
+    (!file_is(&dst, intent.old_sha256.as_deref()))
+        .then(|| super::refusal(command, InstallRefusal::BindingsChanged).path(&dst))
 }
 
 /// The input of a `config_replace` journal that records the instance `instance add` added.
@@ -154,22 +209,18 @@ struct BindingsPlan {
 }
 
 impl BindingsPlan {
-    /// The plan of `swap`; a part or a file there that cannot be read is the OS's failure.
+    /// The plan of `swap`; a part that cannot be read is the OS's failure. Fix round 1: the file it
+    /// replaces is the version read when the part was staged (`read_sha256`), which
+    /// [`bindings_as_staged`] held the live file to before the operation opened.
     fn of(swap: &BindingsSwap) -> Result<Self, Outcome> {
-        let sha = |path: &Path| {
-            files::sha256_file(path)
-                .map(|(sha256, _)| sha256)
-                .map_err(|error| files::os_failure(path, &error, IoOp::Read))
-        };
+        let sha256 = files::sha256_file(&swap.part)
+            .map(|(sha256, _)| sha256)
+            .map_err(|error| files::os_failure(&swap.part, &error, IoOp::Read))?;
         Ok(Self {
             live: files::plain(&swap.live),
             part: files::plain(&swap.part),
-            sha256: sha(&swap.part)?,
-            live_sha256: if swap.live.exists() {
-                Some(sha(&swap.live)?)
-            } else {
-                None
-            },
+            sha256,
+            live_sha256: swap.read_sha256.clone(),
             first: swap.first,
         })
     }
@@ -412,17 +463,20 @@ pub(crate) fn open<'h>(
 }
 
 /// Workflow #479 INST-H (`contracts/install-cli.md`, "A handset"): the swap step `n` of
-/// `operation` failed with `cause` (not a crash: a rename the system refused, or a file that does
-/// not hold its SHA-256 after it). Of a `config_replace` whose earlier swap is done (the
-/// configuration and the private binding file swapped one after the other), that swap is put back
-/// as it was before the operation ([`unswap`]: its file renamed its part again, the file it
-/// replaced renamed back in its place, both checked by their SHA-256) and recorded started again
-/// (`resume` swaps it again, `undo` sets its part aside); a half the failed swap did (its file
-/// renamed aside, its part not in) is put back first. The answer is `install_operation_interrupted`
-/// caused by `cause`; when a file cannot be put back, by `swap_not_reversed` with the `path` of the
-/// copy kept (the replaced file as `.prev-<ms>`, or the file the swap added where there was none),
-/// caused by `cause` and by what kept it. Any other operation, or one with no earlier swap done, is
-/// interrupted as before.
+/// `operation` failed with `cause` (not a crash: a rename the system refused, a file that does not
+/// hold its SHA-256 after it, or, fix round 1, a binding file another hand changed,
+/// `bindings_changed`). Of a `config_replace` whose earlier swap is done (the configuration and the
+/// private binding file swapped one after the other), a half the failed swap did (its file renamed
+/// aside, its part not in) is put back, then the earlier swap ([`unswap`]: a copy of its file kept as
+/// its part again, the file it replaced renamed back over it in one replacing rename, so that its
+/// path never goes without a file; both checked by their SHA-256), which is recorded started again
+/// (`resume` swaps it again, `undo` sets its part aside). Fix round 1: a half that cannot be put
+/// back does not keep the earlier swap from being put back. The answer is
+/// `install_operation_interrupted` caused by `cause`; when a file cannot be put back, by
+/// `swap_not_reversed` with `files` ([`file_records`]: each file of the two swaps as it is now
+/// against its version from before the operation, and each copy kept), caused by `cause` and by
+/// what kept each one. Any other operation, or one with no earlier swap done, is interrupted as
+/// before.
 pub(crate) fn swap_failed(operation: &mut Operation<'_>, n: usize, cause: Outcome) -> Outcome {
     let earlier = operation.journal().steps[..n.saturating_sub(1)]
         .iter()
@@ -434,12 +488,8 @@ pub(crate) fn swap_failed(operation: &mut Operation<'_>, n: usize, cause: Outcom
     }
     let paths = operation.paths().clone();
     let command = operation.journal().kind.location();
-    let not_reversed = |kept: &Path, cause: Outcome, failure: Outcome| {
-        super::refusal(command, InstallRefusal::SwapNotReversed)
-            .path(kept)
-            .joined(CauseRelation::CausedBy, cause)
-            .joined(CauseRelation::CausedBy, failure)
-    };
+    let mut failures = Vec::new();
+    let mut reported = Vec::new();
     // The failed swap's own first half: its file renamed aside, its part not renamed in.
     if let Ok(intent) = operation.intent::<SwapIntent>(n) {
         let dst = paths.step(&intent.dst);
@@ -448,8 +498,9 @@ pub(crate) fn swap_failed(operation: &mut Operation<'_>, n: usize, cause: Outcom
             && !dst.exists()
             && let Err(failure) = files::rename(&old, &dst)
         {
-            return operation.interrupted(not_reversed(&old, cause, failure));
+            failures.push(failure);
         }
+        reported.push(intent);
     }
     for step in earlier.into_iter().rev() {
         let intent = match operation.intent::<SwapIntent>(step) {
@@ -458,65 +509,123 @@ pub(crate) fn swap_failed(operation: &mut Operation<'_>, n: usize, cause: Outcom
                 return operation.interrupted(cause.joined(CauseRelation::Related, failure));
             }
         };
-        let dst = paths.step(&intent.dst);
-        let old = intent.old.as_deref().map(|old| paths.step(old));
-        if let Err(failure) = unswap(
-            command,
-            &dst,
-            &paths.step(&intent.part),
-            old.as_deref(),
-            &intent,
-        ) {
-            let kept = old.unwrap_or(dst);
-            return operation.interrupted(not_reversed(&kept, cause, failure));
+        match unswap(command, &paths, &intent) {
+            Ok(()) => {
+                if let Err(failure) = operation.started_again(step, json!({"put_back": true})) {
+                    return operation.interrupted(cause.joined(CauseRelation::Related, failure));
+                }
+            }
+            Err(failure) => failures.push(failure),
         }
-        if let Err(failure) = operation.started_again(step, json!({"put_back": true})) {
-            return operation.interrupted(cause.joined(CauseRelation::Related, failure));
-        }
+        reported.push(intent);
     }
-    operation.interrupted(cause)
+    if failures.is_empty() {
+        return operation.interrupted(cause);
+    }
+    let records = reported
+        .iter()
+        .flat_map(|intent| file_records(&paths, intent))
+        .collect::<Vec<_>>();
+    let mut refusal = super::refusal(command, InstallRefusal::SwapNotReversed)
+        .files(records)
+        .joined(CauseRelation::CausedBy, cause);
+    for failure in failures {
+        refusal = refusal.joined(CauseRelation::CausedBy, failure);
+    }
+    operation.interrupted(refusal)
 }
 
-/// Workflow #479 INST-H: a done swap put back: when the file it replaced is still kept (`old`), the
-/// file at `dst` renamed `part` again (unless the part is there) and the kept file renamed back to
-/// `dst`; then `part` must hold the swap's SHA-256 and `dst` the replaced file's (no file there when
-/// the swap replaced none), `build_invalid` of `command` naming the file that does not. A kept file
-/// that is gone refuses before anything is moved, naming it.
-fn unswap(
-    command: InstallLocation,
-    dst: &Path,
-    part: &Path,
-    old: Option<&Path>,
-    intent: &SwapIntent,
-) -> Result<(), Outcome> {
-    let holds = |path: &Path, sha256: &str| {
-        files::sha256_file(path).is_ok_and(|(actual, _)| actual == sha256)
+/// Workflow #479 INST-H fix round 1: the files of the swap `intent` as `swap_not_reversed` reports
+/// them (`files` records): the file itself against its version from before the operation
+/// (`expected_sha256`; `state` `ok` when it holds it, `sha256_mismatch` when it holds another,
+/// `actual_sha256` naming which, `missing` when it is not there, without `expected_sha256` where
+/// there was none before), then the copy of that version (`.prev-<ms>`), when the swap kept one, and
+/// the part that holds the operation's version, each against the version it should hold.
+fn file_records(paths: &Paths, intent: &SwapIntent) -> Vec<Record> {
+    let mut records = vec![file_record(
+        &paths.step(&intent.dst),
+        intent.old_sha256.as_deref(),
+    )];
+    if let (Some(old), Some(old_sha256)) = (&intent.old, &intent.old_sha256) {
+        records.push(file_record(&paths.step(old), Some(old_sha256.as_str())));
+    }
+    records.push(file_record(
+        &paths.step(&intent.part),
+        Some(intent.sha256.as_str()),
+    ));
+    records
+}
+
+/// One file against the version `expected` (lowercase hex; none: no file is expected there).
+fn file_record(path: &Path, expected: Option<&str>) -> Record {
+    let actual = files::sha256_file(path).ok().map(|(sha256, _)| sha256);
+    let state = match (&actual, expected) {
+        (None, _) if !path.exists() => FileState::Missing,
+        (None, _) => FileState::Unreadable,
+        (Some(actual), Some(expected)) if actual == expected => FileState::Ok,
+        (Some(_), _) => FileState::Sha256Mismatch,
     };
+    let record = Record::new().path(path).state(state);
+    let record = match expected {
+        Some(expected) => record.expected_sha256(format!("sha256:{expected}")),
+        None => record,
+    };
+    match actual {
+        Some(actual) => record.actual_sha256(format!("sha256:{actual}")),
+        None => record,
+    }
+}
+
+/// Workflow #479 INST-H: the done swap `intent` put back as it was before the operation. Fix round
+/// 1: its path never goes without a file: the file there (the operation's version) is copied to its
+/// part again when the part is gone, then the kept file (`old`, the version from before) is renamed
+/// over it in one replacing rename. A swap that added a file where there was none has its file
+/// renamed over its part (the same bytes), leaving no file there, as before the operation. Then the
+/// part must hold the swap's SHA-256 and the path the replaced file's (no file there when the swap
+/// replaced none), `build_invalid` of `command` naming the file that does not; a kept file that is
+/// neither there nor put back already refuses before anything is moved, naming it.
+fn unswap(command: InstallLocation, paths: &Paths, intent: &SwapIntent) -> Result<(), Outcome> {
+    let dst = paths.step(&intent.dst);
+    let part = paths.step(&intent.part);
+    let old = intent.old.as_deref().map(|old| paths.step(old));
     let refused = |path: &Path| super::refusal(command, InstallRefusal::BuildInvalid).path(path);
-    if let (Some(old), Some(old_sha256)) = (old, &intent.old_sha256)
-        && !old.exists()
-        && !holds(dst, old_sha256)
-    {
-        return Err(refused(old));
+    match (&old, intent.old_sha256.as_deref()) {
+        (Some(old), Some(old_sha256)) => {
+            // Put back already (an earlier run of this) when the path holds the version from before;
+            // its part is checked below.
+            if !file_is(&dst, Some(old_sha256)) {
+                if !old.exists() {
+                    return Err(refused(old));
+                }
+                if dst.exists() {
+                    // Only the operation's own version is replaced, once its part holds a copy.
+                    if !file_is(&dst, Some(intent.sha256.as_str())) {
+                        return Err(refused(&dst));
+                    }
+                    if !part.exists() {
+                        files::copy_file(&dst, &part)?;
+                    }
+                    if !file_is(&part, Some(intent.sha256.as_str())) {
+                        return Err(refused(&part));
+                    }
+                }
+                files::rename(old, &dst)?;
+            }
+            if !file_is(&dst, Some(old_sha256)) {
+                return Err(refused(&dst));
+            }
+        }
+        _ => {
+            if file_is(&dst, Some(intent.sha256.as_str())) {
+                files::rename(&dst, &part)?;
+            }
+            if dst.exists() {
+                return Err(refused(&dst));
+            }
+        }
     }
-    if holds(dst, &intent.sha256) && !part.exists() {
-        files::rename(dst, part)?;
-    }
-    if let Some(old) = old
-        && old.exists()
-        && !dst.exists()
-    {
-        files::rename(old, dst)?;
-    }
-    if !holds(part, &intent.sha256) {
-        return Err(refused(part));
-    }
-    let put_back = match (&intent.old_sha256, old) {
-        (Some(sha256), Some(_)) => holds(dst, sha256),
-        _ => !dst.exists(),
-    };
-    if !put_back {
-        return Err(refused(dst));
+    if !file_is(&part, Some(intent.sha256.as_str())) {
+        return Err(refused(&part));
     }
     Ok(())
 }

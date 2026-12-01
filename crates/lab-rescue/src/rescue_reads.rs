@@ -74,6 +74,8 @@ pub static READ_HERE: [Reads; 23] = [
             "mumu_index",
             "touch_backend",
             "capture_backend",
+            // Fix round 1: the emulator's entry put back as it was, alone.
+            "restore",
         ],
     ),
     // Workflow #463 S3-2: and the authorization a placement names, with the packages it enables.

@@ -921,6 +921,13 @@ pub(crate) fn run(mut operation: Operation<'_>, loaded: &Loaded) -> Result<Answe
                     operation
                         .start(n)
                         .map_err(|cause| operation.interrupted(cause))?;
+                    // Workflow #479 INST-H fix round 1: the private binding file is replaced only
+                    // while it is the version its part was staged against.
+                    if let Some(cause) =
+                        super::config_swap::bindings_changed(&operation, &intent, command)
+                    {
+                        return Err(super::config_swap::swap_failed(&mut operation, n, cause));
+                    }
                     let host = operation.host();
                     let operation_id = operation.id().to_owned();
                     let swapped = swap(

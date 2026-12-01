@@ -8,7 +8,9 @@
 //! - **What is asked** ([`Asked`]): the alias, and the handset's form (`--handset ios
 //!   --device-key <key> [--device-group <name>] [--key-salt-env <NAME>]`) or the emulator's
 //!   (`--mumu-index <n> --touch-backend <b> --capture-backend <b>`), never both (`conflicting`);
-//!   the application id, optional, of the form the configuration's assembly takes.
+//!   the application id, optional, of the form the configuration's assembly takes. Fix round 1:
+//!   or `--restore`, alone (beside any of those `conflicting`): the emulator's entry put back as it
+//!   was ([`Change::Restore`]).
 //! - **What is refused before anything is written**, each `instance_invalid` of
 //!   `install_instance_device`: an alias no entry of `instances` has (`alias`); an entry without its
 //!   row of `policy.facts.instances`, which gives its game and server (`alias`, `config_key`); an
@@ -19,26 +21,46 @@
 //!   instruction per refusal ([`conflicting_instruction`]): the person clears it first.
 //! - **The candidate** ([`compose`]): the live file's document with the instance's entry changed
 //!   and nothing else: to a handset, its discovery keys, backends, `start_emulator`, endpoint and
-//!   members only a device reached through adb has taken out and `device` (and, with a group,
+//!   members only a device reached through adb has taken out (fix round 1: and its own `idle` when
+//!   its action is `stop_emulator`, an emulator's alone) and `device` (and, with a group,
 //!   `device_group` and `idle: {action: "none"}`) put at the place of the first; back to an
-//!   emulator, `device`, `device_group` and the `idle` a group's member is written with taken out
-//!   and the index and the two backends put at the place of the first ([`changed_entry`]); the
-//!   `application_id` written in its place. `alias`, `instance_id` and every other member stay as
-//!   they are, in their order, so a change there and back gives the file's bytes again.
+//!   emulator by the explicit form, `device`, `device_group` and the `idle` a group's member is
+//!   written with taken out and the index and the two backends put at the place of the first
+//!   ([`changed_entry`]), and nothing else of the emulator's written back; the `application_id`
+//!   written in its place. `alias`, `instance_id` and every other member stay as they are, in their
+//!   order. Fix round 1: the answer's `changed` names the members taken out (`removed`) and those
+//!   written (`written`), by name only ([`member_changes`]).
+//! - **Put back as it was** (fix round 1, [`Change::Restore`]): the newest operation of the root's
+//!   journals that made the instance a handset from an emulator (a `config_replace` with the input
+//!   `instance_device` of `to` `handset`, its configuration swapped, not undone, whose kept copy of the
+//!   configuration holds an emulator's entry of the alias) gives that entry; the members only an
+//!   emulator has, its `device`, `device_group`, `idle` and `application_id` come back from it, at
+//!   their places, every other member as it is now, and `device`, `device_group` and a group's `idle`
+//!   the handset was written with go ([`restored_entry`]). With no such operation
+//!   `device_change_unrecorded`; a copy that cannot be read or holds no entry of the alias
+//!   `device_change_backup_unusable`. When the entry was not changed in between, a change there and
+//!   back by this form gives the file's bytes again.
 
 use super::files;
+use super::host::Host;
 use super::instance_add::{
     self, ApplicationIdFrom, DeviceAsked, INSTANCES_KEY, POLICY_INSTANCES_KEY,
 };
+use super::journal::{self, Operation, StepKind, StepState};
 use super::plan::Loaded;
-use super::state::Paths;
-use crate::codes::{InstallLocation, InstallRefusal};
+use super::state::{CONFIG_FILE, OperationKind, Paths};
+use super::update::SwapIntent;
+use crate::cli_line;
+use crate::codes::{ArgumentProblem, InstallLocation, InstallRefusal};
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{SchedulingPauseReason, validate_instance_alias};
 use actingcommand_lab_ops::core_reads::Params;
-use actingcommand_runtime_config::{CAPTURE_BACKEND, DEVICE_GROUP, START_EMULATOR, TOUCH_BACKEND};
+use actingcommand_runtime_config::{
+    CAPTURE_BACKEND, DEVICE_GROUP, IdleAction, START_EMULATOR, TOUCH_BACKEND,
+};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
+use std::path::Path;
 
 /// The command of every outcome here.
 pub(crate) const DEVICE: InstallLocation = InstallLocation::InstanceDevice;
@@ -79,46 +101,95 @@ const IDLE_MEMBER: &str = "idle";
 const APPLICATION_MEMBER: &str = "application_id";
 /// The id member, after which an application id an entry lacks is written.
 const INSTANCE_ID_MEMBER: &str = "instance_id";
+/// The `device.kind` of a handset.
+const HANDSET_KIND: &str = "handset";
+/// Workflow #479 INST-H fix round 1: the switch of the form that puts the emulator's entry back.
+const RESTORE: &str = "restore";
+/// Workflow #479 INST-H fix round 1: the parameters `--restore` is never given beside, by name and
+/// as the command line writes them.
+const NOT_WITH_RESTORE: [(&str, &str); 8] = [
+    ("handset", "--handset"),
+    ("device_group", "--device-group"),
+    ("device_key", "--device-key"),
+    ("key_salt_env", "--key-salt-env"),
+    ("mumu_index", "--mumu-index"),
+    ("touch_backend", "--touch-backend"),
+    ("capture_backend", "--capture-backend"),
+    ("application_id", "--application-id"),
+];
+
+/// What the instance is to be driven by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Change {
+    /// The device asked by the handset's form or the emulator's.
+    To(DeviceAsked),
+    /// Workflow #479 INST-H fix round 1: the emulator it was driven by before an earlier
+    /// `instance device` made it a handset, its entry put back as that operation's copy holds it.
+    Restore,
+}
 
 /// What the caller asked for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Asked {
     pub(crate) alias: String,
-    pub(crate) device: DeviceAsked,
+    pub(crate) change: Change,
     pub(crate) application_id: Option<String>,
 }
 
 impl Asked {
-    /// The row's parameters: the alias required (`unusable` when it is no alias); the device's
-    /// form ([`DeviceAsked::of`]); the application id as `instance add` reads it.
+    /// The row's parameters: the alias required (`unusable` when it is no alias); `--restore`
+    /// alone (beside any device parameter or `--application-id`, `conflicting`), else the device's
+    /// form ([`DeviceAsked::of`]) and the application id as `instance add` reads it.
     pub(crate) fn of(params: Params<'_>) -> Result<Self, Outcome> {
         let alias = instance_add::required_text(params, "alias", "<alias>")?;
         if validate_instance_alias(&alias).is_err() {
             return Err(super::unusable("<alias>"));
         }
+        if params.get(RESTORE).and_then(Value::as_bool) == Some(true) {
+            for (name, shown) in NOT_WITH_RESTORE {
+                if params.get(name).is_some() {
+                    return Err(cli_line::usage_invalid(
+                        Some(shown),
+                        ArgumentProblem::Conflicting,
+                    ));
+                }
+            }
+            return Ok(Self {
+                alias,
+                change: Change::Restore,
+                application_id: None,
+            });
+        }
         Ok(Self {
             alias,
-            device: DeviceAsked::of(params, &[])?,
+            change: Change::To(DeviceAsked::of(params, &[])?),
             application_id: instance_add::application_id_of(params)?,
         })
     }
 }
 
-/// What the command changed: the instance, its game and server by its row, the device asked, the
-/// application id written and where it came from, and the reason it is paused with after the start.
+/// What the command changed: the instance, its game and server by its row, the entry the candidate
+/// writes, the members it took out and those it wrote, where the application id came from (none
+/// for the restore form), the operation whose copy the restore form read, and the reason the
+/// instance is paused with after the start.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Changed {
     pub(crate) asked: Asked,
     pub(crate) instance_id: String,
     pub(crate) game: String,
     pub(crate) server: String,
-    pub(crate) application_id: String,
-    pub(crate) application_id_from: ApplicationIdFrom,
+    pub(crate) entry: Map<String, Value>,
+    pub(crate) removed: Vec<String>,
+    pub(crate) written: Vec<String>,
+    pub(crate) application_id_from: Option<ApplicationIdFrom>,
+    pub(crate) restored_from: Option<String>,
     pub(crate) pause_reason: SchedulingPauseReason,
 }
 
 /// [`Changed`] as a record: the device it is driven by now (`to`, `handset` or `emulator`), with a
-/// handset's `device` and `device_group`, or an emulator's index and backends.
+/// handset's `device` and `device_group`, or an emulator's index and backends, as the entry writes
+/// them; fix round 1: the names of the members taken out and written, and the operation the restore
+/// form read (`restored_from`).
 #[derive(Serialize)]
 struct ChangedRecord<'a> {
     alias: &'a str,
@@ -127,40 +198,49 @@ struct ChangedRecord<'a> {
     server: &'a str,
     to: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    instance_index: Option<u16>,
+    instance_index: Option<&'a Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    touch_backend: Option<&'a str>,
+    touch_backend: Option<&'a Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    capture_backend: Option<&'a str>,
+    capture_backend: Option<&'a Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    device: Option<Value>,
+    device: Option<&'a Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    device_group: Option<&'a str>,
+    device_group: Option<&'a Value>,
+    removed: &'a [String],
+    written: &'a [String],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    restored_from: Option<&'a str>,
     pause_reason: &'a SchedulingPauseReason,
-    application_id: &'a str,
-    application_id_from: ApplicationIdFrom,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    application_id: Option<&'a Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    application_id_from: Option<ApplicationIdFrom>,
 }
 
 impl Changed {
     /// As the journal (`inputs.instance_device`) and the answer (`changed`) record it.
     pub(crate) fn value(&self) -> Value {
-        let (to, emulator, handset) = match &self.asked.device {
-            DeviceAsked::Emulator(emulator) => ("emulator", Some(emulator), None),
-            DeviceAsked::Handset(handset) => ("handset", None, Some(handset)),
-        };
+        let handset = is_handset(&self.entry);
+        let member = |name: &str| self.entry.get(name);
+        let emulator_member = |name: &str| if handset { None } else { member(name) };
+        let handset_member = |name: &str| if handset { member(name) } else { None };
         super::hold::record_value(ChangedRecord {
             alias: &self.asked.alias,
             instance_id: &self.instance_id,
             game: &self.game,
             server: &self.server,
-            to,
-            instance_index: emulator.map(|emulator| emulator.mumu_index),
-            touch_backend: emulator.map(|emulator| emulator.touch_backend.as_str()),
-            capture_backend: emulator.map(|emulator| emulator.capture_backend.as_str()),
-            device: handset.map(|_| instance_add::ios_device()),
-            device_group: handset.and_then(|handset| handset.device_group.as_deref()),
+            to: if handset { "handset" } else { "emulator" },
+            instance_index: emulator_member("instance_index"),
+            touch_backend: emulator_member(TOUCH_BACKEND),
+            capture_backend: emulator_member(CAPTURE_BACKEND),
+            device: handset_member(DEVICE_MEMBER),
+            device_group: handset_member(DEVICE_GROUP),
+            removed: &self.removed,
+            written: &self.written,
+            restored_from: self.restored_from.as_deref(),
             pause_reason: &self.pause_reason,
-            application_id: &self.application_id,
+            application_id: member(APPLICATION_MEMBER),
             application_id_from: self.application_id_from,
         })
     }
@@ -181,6 +261,25 @@ fn invalid() -> Outcome {
 pub(crate) fn pause_reason() -> Result<SchedulingPauseReason, Outcome> {
     SchedulingPauseReason::new(DEVICE_CHANGED_PAUSE_REASON)
         .map_err(|error| Outcome::new(error.code()))
+}
+
+/// Whether `entry` is a handset's (`device.kind` `handset`).
+fn is_handset(entry: &Map<String, Value>) -> bool {
+    entry
+        .get(DEVICE_MEMBER)
+        .and_then(|device| device.get("kind"))
+        .and_then(Value::as_str)
+        == Some(HANDSET_KIND)
+}
+
+/// Workflow #479 INST-H fix round 1: whether the entry's own `idle` turns on the idle action only
+/// an emulator has (`stop_emulator`, which stops the emulator the Runtime starts).
+fn emulator_idle(entry: &Map<String, Value>) -> bool {
+    entry
+        .get(IDLE_MEMBER)
+        .and_then(|idle| idle.get("action"))
+        .and_then(Value::as_str)
+        == Some(IdleAction::StopEmulator.as_str())
 }
 
 /// The run-time instruction of `instructions` (`(config_key, value_json)`, the running Runtime's)
@@ -221,7 +320,8 @@ pub(crate) fn conflicting_instruction(
 /// The entry `entry` driven by `device`, its application id `application_id` (see the module's
 /// description): the members `device` cannot carry taken out, the new device's put at the place of
 /// the first of them (at the end when the entry has none), the application id in its place, every
-/// other member as it was, in its order.
+/// other member as it was, in its order. Fix round 1: to a handset without a group, the entry's own
+/// `idle` whose action is `stop_emulator` is taken out with the emulator's members.
 pub(crate) fn changed_entry(
     entry: &Map<String, Value>,
     device: &DeviceAsked,
@@ -233,6 +333,8 @@ pub(crate) fn changed_entry(
             removed.push(DEVICE_MEMBER);
             if handset.device_group.is_some() {
                 removed.extend([DEVICE_GROUP, IDLE_MEMBER]);
+            } else if emulator_idle(entry) {
+                removed.push(IDLE_MEMBER);
             }
             (removed, instance_add::handset_members(handset))
         }
@@ -280,9 +382,141 @@ pub(crate) fn changed_entry(
     changed
 }
 
+/// Workflow #479 INST-H fix round 1: the entry `current` put back as the emulator's entry `before`
+/// was (the copy an earlier `instance device` to a handset kept): in `before`'s order, its members
+/// only an emulator has, `device`, `device_group`, `idle` and `application_id` from `before`, every
+/// other member of `before` as `current` holds it now (one `current` no longer has stays out); then
+/// every member `current` has that `before` had not, but `device`, `device_group` and the `idle` a
+/// group's member is written with. With `current` unchanged since that operation, `before` itself.
+pub(crate) fn restored_entry(
+    current: &Map<String, Value>,
+    before: &Map<String, Value>,
+) -> Map<String, Value> {
+    let from_before = |name: &str| {
+        NOT_A_HANDSETS.contains(&name)
+            || [DEVICE_MEMBER, DEVICE_GROUP, IDLE_MEMBER, APPLICATION_MEMBER].contains(&name)
+    };
+    let mut restored = Map::new();
+    for (name, value) in before {
+        if from_before(name) {
+            restored.insert(name.clone(), value.clone());
+        } else if let Some(now) = current.get(name) {
+            restored.insert(name.clone(), now.clone());
+        }
+    }
+    for (name, value) in current {
+        let written_for_the_handset = name == DEVICE_MEMBER
+            || name == DEVICE_GROUP
+            || (name == IDLE_MEMBER && *value == instance_add::idle_none());
+        if before.contains_key(name) || written_for_the_handset {
+            continue;
+        }
+        restored.insert(name.clone(), value.clone());
+    }
+    restored
+}
+
+/// Workflow #479 INST-H fix round 1: the members of the entry `before` that `after` has not
+/// (`removed`), and those `after` has with another value or that `before` had not (`written`), by
+/// name, each in its entry's order.
+pub(crate) fn member_changes(
+    before: &Map<String, Value>,
+    after: &Map<String, Value>,
+) -> (Vec<String>, Vec<String>) {
+    let removed = before
+        .keys()
+        .filter(|name| !after.contains_key(*name))
+        .cloned()
+        .collect();
+    let written = after
+        .iter()
+        .filter(|(name, value)| before.get(*name) != Some(*value))
+        .map(|(name, _)| name.clone())
+        .collect();
+    (removed, written)
+}
+
+/// Workflow #479 INST-H fix round 1: the operation that made `alias` a handset from an emulator,
+/// the newest of the root's journals (a `config_replace` with the input `instance_device` of `to`
+/// `handset` for the alias, its configuration's swap done, not undone), and the emulator's entry of
+/// the alias in the copy of the configuration it kept. A journal that cannot be read counts for
+/// nothing, as for every reader of the journals; an operation whose copy holds a handset's entry
+/// of the alias (a change from one handset to another) gives way to an older one. With none,
+/// `device_change_unrecorded` (`alias`); a copy that cannot be read or holds no entry of the alias,
+/// `device_change_backup_unusable` (`alias`, `install_operation_id`, the copy's `path`, the read's
+/// failure as the cause); an operations folder that cannot be listed `state_invalid`.
+fn recorded_emulator(
+    host: &dyn Host,
+    paths: &Paths,
+    alias: &str,
+) -> Result<(String, Map<String, Value>), Outcome> {
+    let ids = journal::operation_ids(paths).map_err(|cause| {
+        super::refusal(DEVICE, InstallRefusal::StateInvalid)
+            .path(paths.operations())
+            .caused_by(cause)
+    })?;
+    for id in ids.iter().rev() {
+        let Ok(operation) = Operation::load(host, paths, id, DEVICE) else {
+            continue;
+        };
+        let journal = operation.journal();
+        let made_handset = journal.kind == OperationKind::ConfigReplace
+            && journal.undo.is_none()
+            && journal
+                .inputs
+                .get(super::config_swap::DEVICE_INPUT)
+                .is_some_and(|changed| {
+                    changed.get("alias").and_then(Value::as_str) == Some(alias)
+                        && changed.get("to").and_then(Value::as_str) == Some(HANDSET_KIND)
+                });
+        if !made_handset {
+            continue;
+        }
+        let Some(step) = journal.steps.iter().find(|step| {
+            step.kind == StepKind::SwapFile
+                && step.target == CONFIG_FILE
+                && step.state == StepState::Done
+        }) else {
+            continue;
+        };
+        let Ok(intent) = operation.intent::<SwapIntent>(step.n) else {
+            continue;
+        };
+        let Some(old) = intent.old.as_deref() else {
+            continue;
+        };
+        let kept = paths.step(old);
+        let unusable = |path: &Path| {
+            super::refusal(DEVICE, InstallRefusal::DeviceChangeBackupUnusable)
+                .alias(alias.to_owned())
+                .install_operation_id(id.clone())
+                .path(path)
+        };
+        let copy =
+            files::read_json::<Value>(&kept).map_err(|cause| unusable(&kept).caused_by(cause))?;
+        let entry = copy
+            .pointer("/instances")
+            .and_then(Value::as_array)
+            .and_then(|entries| {
+                entries
+                    .iter()
+                    .find(|entry| entry.get("alias").and_then(Value::as_str) == Some(alias))
+            })
+            .and_then(Value::as_object)
+            .ok_or_else(|| unusable(&kept))?;
+        if is_handset(entry) {
+            continue;
+        }
+        return Ok((id.clone(), entry.clone()));
+    }
+    Err(super::refusal(DEVICE, InstallRefusal::DeviceChangeUnrecorded).alias(alias.to_owned()))
+}
+
 /// Composes the candidate from the live configuration `loaded.config` for `asked`, refusing what
-/// the module's description lists; `instructions` are the running Runtime's.
+/// the module's description lists; `instructions` are the running Runtime's. Fix round 1: the
+/// restore form reads the root's journals through `host`.
 pub(crate) fn compose(
+    host: &dyn Host,
     paths: &Paths,
     loaded: &Loaded,
     asked: &Asked,
@@ -323,43 +557,66 @@ pub(crate) fn compose(
     };
     let (game, server) = (text("game_id")?, text("server_id")?);
     // An emulator's index: no other entry may bind it.
-    if let DeviceAsked::Emulator(emulator) = &asked.device {
-        let holders =
-            instance_add::index_holders(instances, emulator.mumu_index, Some(asked.alias.as_str()));
-        if !holders.is_empty() {
-            return Err(unknown()
-                .instance_index(emulator.mumu_index)
-                .aliases(holders));
+    let refuse_index = |index: u16| -> Result<(), Outcome> {
+        let holders = instance_add::index_holders(instances, index, Some(asked.alias.as_str()));
+        if holders.is_empty() {
+            Ok(())
+        } else {
+            Err(unknown().instance_index(index).aliases(holders))
         }
-    }
-    // An instruction the new entry cannot carry: the person clears it first.
-    if let Some(key) = conflicting_instruction(&instance_id, &asked.device, instructions) {
-        return Err(
-            super::refusal(DEVICE, InstallRefusal::InstanceInstructionConflict)
-                .alias(asked.alias.clone())
-                .config_key(key),
-        );
-    }
-    let game_root = instance_add::bound(paths, config, &game, &server, DEVICE)?;
-    let (application_id, application_id_from) = match &asked.application_id {
-        Some(given) => (given.clone(), ApplicationIdFrom::Given),
-        None => (
-            instance_add::declared_application_id(
-                &game_root,
-                &game,
-                &server,
-                asked.device.system(),
-                DEVICE,
-            )?,
-            ApplicationIdFrom::Declared,
-        ),
     };
+    let (members, application_id_from, restored_from) = match &asked.change {
+        Change::To(device) => {
+            if let DeviceAsked::Emulator(emulator) = device {
+                refuse_index(emulator.mumu_index)?;
+            }
+            // An instruction the new entry cannot carry: the person clears it first.
+            if let Some(key) = conflicting_instruction(&instance_id, device, instructions) {
+                return Err(
+                    super::refusal(DEVICE, InstallRefusal::InstanceInstructionConflict)
+                        .alias(asked.alias.clone())
+                        .config_key(key),
+                );
+            }
+            let game_root = instance_add::bound(paths, config, &game, &server, DEVICE)?;
+            let (application_id, application_id_from) = match &asked.application_id {
+                Some(given) => (given.clone(), ApplicationIdFrom::Given),
+                None => (
+                    instance_add::declared_application_id(
+                        &game_root,
+                        &game,
+                        &server,
+                        device.system(),
+                        DEVICE,
+                    )?,
+                    ApplicationIdFrom::Declared,
+                ),
+            };
+            (
+                changed_entry(entry, device, &application_id),
+                Some(application_id_from),
+                None,
+            )
+        }
+        Change::Restore => {
+            let (operation_id, before) = recorded_emulator(host, paths, &asked.alias)?;
+            let restored = restored_entry(entry, &before);
+            if let Some(index) = restored
+                .get("instance_index")
+                .and_then(Value::as_u64)
+                .and_then(|index| u16::try_from(index).ok())
+            {
+                refuse_index(index)?;
+            }
+            (restored, None, Some(operation_id))
+        }
+    };
+    let (removed, written) = member_changes(entry, &members);
     let mut document = config.clone();
-    let changed_members = changed_entry(entry, &asked.device, &application_id);
     if let Some(Value::Array(items)) = document.pointer_mut("/instances")
         && let Some(item) = items.get_mut(at)
     {
-        *item = Value::Object(changed_members);
+        *item = Value::Object(members.clone());
     }
     let live = files::read_all(&paths.config()).map_err(|cause| {
         super::refusal(DEVICE, InstallRefusal::ConfigUnreadable)
@@ -372,8 +629,11 @@ pub(crate) fn compose(
             instance_id,
             game,
             server,
-            application_id,
+            entry: members,
+            removed,
+            written,
             application_id_from,
+            restored_from,
             pause_reason: pause_reason()?,
         },
         bytes: instance_add::encoded(&document, live.windows(2).any(|pair| pair == b"\r\n"))?,

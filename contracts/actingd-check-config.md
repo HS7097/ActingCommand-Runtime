@@ -31,7 +31,10 @@ actingd check-config --config <path> [--install-root <root>] [--device-bindings 
 is `device_binding_file_invalid` `unreadable`, and every refusal of the file names `<file>`.
 Nothing else is judged differently, and without the option the check is what it was. The Lab
 passes the candidate binding file it staged beside its candidate configuration
-([install-cli.md](install-cli.md), "A handset"); a start has no such option.
+([install-cli.md](install-cli.md), "A handset"); a start has no such option. A build before
+0.12.117 refuses the option (`check_config_usage_invalid`, more than two option pairs), so a Lab
+newer than the live build ends such a command `config_refused_by_target` with that code as its
+cause.
 
 `--config <path>` is required. `--install-root <root>` (Workflow #421 INST-1,
 [install-cli.md](install-cli.md)) judges the install root as `<root>` instead of
