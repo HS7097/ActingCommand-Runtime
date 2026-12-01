@@ -161,6 +161,20 @@
 //! come, the instance gets the ordinary check's action with no startup package first
 //! ([`IdlePlanner::check_with_due_task`]), its readings left out of that judgement and of the
 //! check on the action's key (fix round 2, ruling 4; [`IdlePlanner::readings_apart`]).
+//!
+//! #503 IDLE-AWAKE (0.12.113; production 0.12.111 on 12-01: an instance asleep after
+//! `stop_emulator` had its emulator started by a person through the Runtime, its sleep was not
+//! ended, and at its planned wake the startup package ran against the open game as a cold start
+//! and failed). An instance asleep after `stop_emulator` whose wake the start does not owe, whose
+//! emulator the Runtime knows stopped in this sleep (its own stop done, which returns the endpoint
+//! to pending, or a check that found it not running) and which a later check finds running as the
+//! Runtime's own registry shows it (on, its endpoint bound: [`IdleView::emulator_on`]), is awake:
+//! the check turns it active again ([`IdleStep::Awake`]), queues no wake and no startup package,
+//! and counts it in use at that check, so the next action waits for a plan made after it and comes
+//! with a wake of its own. Also under a pause: only the planner's state and the record change. A
+//! wake the start owes keeps its own branch (ASLEEP-3 above); so does an instance a start restored
+//! whose emulator no check has found stopped since (one started outside the Runtime while it was
+//! down shows running to the start), and an instance asleep after `close_app` is as before.
 
 use crate::codes::IdleWakeCause;
 use actingcommand_runtime_config::{AutoGaps, IdleAction, IdleConfig};
@@ -513,6 +527,15 @@ pub(crate) enum IdleStep {
         next_due_unix_ms: Option<u64>,
         within_ms: u64,
     },
+    /// #503 IDLE-AWAKE: the instance slept after `action` (`stop_emulator`), its wake not owed to
+    /// the start, and its emulator, known stopped in that sleep, runs again as the Runtime's
+    /// registry shows it: it is active again and owes no wake; nothing is queued.
+    /// `wake_at_unix_ms`, the wake it no longer owes (none: none was planned). The host records it
+    /// once (`instance_idle_action`, `idle_wake_cause` `emulator_running`).
+    Awake {
+        action: IdleAction,
+        wake_at_unix_ms: Option<u64>,
+    },
 }
 
 /// How the action the planner asked for ended, as the host reports it
@@ -584,6 +607,11 @@ struct InstanceIdle {
     /// instance the start restored closed, judged with its readings left out
     /// ([`IdlePlanner::readings_apart`]); until its end is reported.
     readings_apart: bool,
+    /// #503 IDLE-AWAKE: in its present sleep after `stop_emulator`, the Runtime knows the
+    /// instance's emulator was stopped: its own stop ended done ([`IdlePlanner::finished`]), or a
+    /// check found the emulator not running. Each way into a sleep sets it anew; a start that
+    /// restores the instance does not know it.
+    stopped_seen: bool,
 }
 
 impl InstanceIdle {
@@ -596,6 +624,7 @@ impl InstanceIdle {
             owed_at_start,
             unanswered: None,
             readings_apart: false,
+            stopped_seen: false,
         }
     }
 }
@@ -782,7 +811,10 @@ impl IdlePlanner {
     /// waits for the start's first plan, which wakes the instance as it wakes a sleeping one (a
     /// reading alone wakes neither, fix round 1); an instance so restored after `stop_emulator` whose
     /// emulator in fact runs, and for which no wake comes, gets the action of an active instance's
-    /// check instead, with no startup package first (`act_on_restored`).
+    /// check instead, with no startup package first (`act_on_restored`). #503 IDLE-AWAKE: an
+    /// instance asleep after `stop_emulator` whose wake the start does not owe, its emulator known
+    /// stopped in this sleep and running again (`view.emulator_on`), is turned awake before its
+    /// wake is judged (`turn_awake`).
     pub(crate) fn check_with_due_task(
         &mut self,
         alias: &str,
@@ -836,6 +868,16 @@ impl IdlePlanner {
                 if view.in_use() {
                     // After the wake, an action waits for a plan made after this work.
                     entry.in_use_at_unix_ms = Some(now_unix_ms);
+                }
+                // #503 IDLE-AWAKE: asleep after `stop_emulator`, its emulator known stopped in
+                // this sleep and running again, its wake not the start's: awake, with no wake and
+                // no startup package.
+                if action == IdleAction::StopEmulator {
+                    if !view.emulator_on {
+                        entry.stopped_seen = true;
+                    } else if entry.stopped_seen && !entry.owed_at_start {
+                        return Some(turn_awake(entry, action, wake_at_unix_ms, now_unix_ms));
+                    }
                 }
                 // #486 ASLEEP-3 (register §1.512, ruling 3): a wake the start owes waits for the
                 // start's first plan; nothing else judges whether a task wakes the instance.
@@ -940,6 +982,8 @@ impl IdlePlanner {
                     },
                     IdleEnd::NotPerformed => Phase::Failed,
                 };
+                // #503 IDLE-AWAKE: a stop done left the emulator stopped, its endpoint pending.
+                entry.stopped_seen = action == IdleAction::StopEmulator && end == IdleEnd::Done;
             }
             // IDLE-2: a rest, whatever its end, is the stretch's one rest; it owes no wake and is
             // not tried again before work holds the instance.
@@ -981,6 +1025,8 @@ impl IdlePlanner {
         entry.owed_at_start = cause == IdleWakeCause::OwedAtStart;
         // #486 ASLEEP-1 (ruling 6): the wake started nothing, so it leaves nothing to answer.
         entry.unanswered = None;
+        // #503 IDLE-AWAKE: a sleep again, its emulator not yet seen stopped in it.
+        entry.stopped_seen = false;
         true
     }
 
@@ -1004,6 +1050,8 @@ impl IdlePlanner {
                     wake_at_unix_ms,
                 };
                 entry.owed_at_start = true;
+                // #503 IDLE-AWAKE: nothing was stopped.
+                entry.stopped_seen = false;
             }
             Phase::Acting { .. } | Phase::Resting => entry.phase = Phase::Active,
             _ => {}
@@ -1620,6 +1668,27 @@ fn act_on_restored(
     }
     entry.phase = closed;
     step.filter(|step| matches!(step, IdleStep::Unsupported { .. }))
+}
+
+/// #503 IDLE-AWAKE (0.12.113): an instance asleep after `action` (`stop_emulator`), owing the wake
+/// `wake_at_unix_ms`, which its check at `now_unix_ms` finds awake (its emulator, known stopped in
+/// this sleep, runs again as the Runtime's registry shows it, its wake not owed to the start): it
+/// is active again, owes no wake (so it is no longer kept, nor held stopped), and counts as in use
+/// at this check, so an action waits for a plan made after it and is decided as on any active
+/// instance, its wake from that plan. Nothing is queued; whatever started the emulator is not
+/// undone.
+fn turn_awake(
+    entry: &mut InstanceIdle,
+    action: IdleAction,
+    wake_at_unix_ms: Option<u64>,
+    now_unix_ms: u64,
+) -> IdleStep {
+    entry.phase = Phase::Active;
+    entry.in_use_at_unix_ms = Some(now_unix_ms);
+    IdleStep::Awake {
+        action,
+        wake_at_unix_ms,
+    }
 }
 
 /// #486 ASLEEP-1 (ruling 6) and ASLEEP-2 (ruling 3): whether a wake after `action` that queues

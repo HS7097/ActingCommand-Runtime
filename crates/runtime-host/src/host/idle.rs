@@ -83,6 +83,19 @@
 //!   whose action in effect cannot bring it back (no startup package, or for `stop_emulator` no
 //!   configured emulator start) never acts and gets one `instance_idle_action_unsupported`
 //!   warning (`member` naming what it lacks) per action in effect, not a silent skip.
+//! - **Awake again** (#503 IDLE-AWAKE, 0.12.113; production 0.12.111 on 12-01: a person started
+//!   the emulator of an instance asleep after `stop_emulator` through the Runtime, and its planned
+//!   wake later ran the startup package against the open game, which failed as a cold start). An
+//!   instance asleep after `stop_emulator`, its wake not owed to the start, whose emulator the
+//!   planner knows stopped in this sleep (the action's own stop, or a check that read it not
+//!   running) and the registry now shows on with its endpoint bound (what the check reads as
+//!   `emulator_on`) is turned awake by the check: one `instance_idle_action` (`operation`
+//!   `check_idle_instances`, `idle_action` `stop_emulator`, `idle_wake_cause` `emulator_running`,
+//!   `at_unix_ms` the wake it no longer owes), nothing queued, a pause or not, and its row leaves
+//!   `host.idle_state`, so a restart does not bring the sleep back. The next check takes its action
+//!   by the plan as on any active instance. An instance a start restored asleep whose emulator no
+//!   check has read stopped since (one started outside the Runtime while it was down reads running
+//!   at the start) is as before.
 //! - **Blackouts** (Workflow #386 SR-4a3, `scheduling-blackout.md`, "Complete silence"): a
 //!   blackout that covers the instance holds its action as a scheduling pause does, so the
 //!   Runtime closes or stops nothing inside it. A wake due inside it queues its claims as usual;
@@ -368,6 +381,21 @@ fn wake_outcome(
         Some(task_id) => outcome.task_id(task_id),
         None => outcome,
     }
+}
+
+/// #503 IDLE-AWAKE (0.12.113): the `instance_idle_action` (`check_idle_instances`) of `alias`,
+/// asleep after `action` (`stop_emulator`), which the check found awake (`idle_wake_cause`
+/// `emulator_running`: its emulator runs as the Runtime's registry shows it): `at_unix_ms`, the
+/// wake it no longer owes, when one was planned. Nothing is queued with it.
+fn awake_outcome(alias: &str, action: IdleAction, wake_at_unix_ms: Option<u64>) -> Outcome {
+    idle_outcome(
+        alias,
+        action.as_str(),
+        IdleLocation::Check,
+        None,
+        wake_at_unix_ms,
+    )
+    .idle_wake_cause(IdleWakeCause::EmulatorRunning)
 }
 
 /// #486 ASLEEP-1 (register §1.497, ruling 6): `instance_idle_stop_withheld` for `alias`, the
@@ -658,6 +686,15 @@ impl HostShared {
                 IdleStep::Unsupported { action, missing } => {
                     self.record_idle_unsupported(instance_id, &alias, action, missing)
                 }
+                // #503 IDLE-AWAKE: awake again with its emulator running; only its record. The
+                // keep below no longer holds it closed.
+                IdleStep::Awake {
+                    action,
+                    wake_at_unix_ms,
+                } => self.record_idle(
+                    self.idle_links(instance_id)?,
+                    awake_outcome(&alias, action, wake_at_unix_ms),
+                ),
             };
             if let Err(error) = taken {
                 if matches!(step, IdleStep::Act { .. } | IdleStep::Rest { .. }) {
