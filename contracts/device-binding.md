@@ -733,7 +733,9 @@ which replace what the earlier items say of inertness, of the input and of a run
   --key-salt-env ACTINGCOMMAND_ACIB_KEY_SALT --wait-ms 4000 --timeout-ms 10000` (the Runtime waits
   12 s): it passes when the display service and the HID service answer and the HID service lists
   the main touchscreen; its open report names `acib_touch` with its input check passed. Its
-  capture's first frame is the capture check. Nothing touches the screen.
+  capture's first frame is the capture check and, as its open reached nothing, its connection's
+  too: a first frame that passes its check passes the capture open report's `connection`, so the
+  capture entry of the self-check passes as an Android handset's does. Nothing touches the screen.
 - **The foreground gate.** Before every coordinate input (a tap, a long tap, a swipe, a drag) the
   gate runs one read-only `acib front --device-key <key> --key-salt-env ACTINGCOMMAND_ACIB_KEY_SALT
   --bundle <bundle> --expect <shape> --timeout-ms 8000` (the Runtime waits 10 s), `<shape>` the

@@ -75,6 +75,14 @@ pub trait CaptureBackend {
         None
     }
 
+    /// Workflow #479 IOS-RUN: whether this backend reaches its device anew for each frame, its
+    /// open having reached nothing (`acib screenshot`, one child per frame), so the first frame
+    /// its open's own command takes checks its connection as well as its picture. This getter
+    /// performs no I/O.
+    fn connects_per_frame(&self) -> bool {
+        false
+    }
+
     fn capture(&mut self) -> DeviceResult<Frame>;
 
     /// Time this actual acquisition. Wrappers that return a retained frame must

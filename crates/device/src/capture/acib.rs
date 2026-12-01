@@ -341,7 +341,8 @@ impl fmt::Debug for AcibCaptureSource {
 
 /// The capture backend of an iOS handset bound by `device_key`, opened from `source`: it holds
 /// nothing between two captures, so its open acquires nothing and takes no frame (the first
-/// capture's frame checks it, `execute_capture`).
+/// capture's frame checks it, `execute_capture`; Workflow #479 IOS-RUN: its connection too,
+/// `connects_per_frame`).
 pub fn open_acib_screen_capture(
     source: &AcibCaptureSource,
     device_key: &str,
@@ -393,6 +394,14 @@ pub fn acib_screen_geometry(extent: CaptureExtent, sampled_at: SystemTime) -> Ca
 }
 
 impl CaptureBackend for AcibScreenCaptureBackend {
+    /// Workflow #479 IOS-RUN: each `acib screenshot` child reaches the phone itself (the device,
+    /// its pairing, the tunnel and the screen capture service), and the open reached nothing, so
+    /// the open's first frame checks its connection too, as an Android capture's primed frame
+    /// does.
+    fn connects_per_frame(&self) -> bool {
+        true
+    }
+
     fn capture(&mut self) -> DeviceResult<Frame> {
         let png = take_picture(&self.source, &self.device_key)?;
         let mut frame = frame_of(&png)?;

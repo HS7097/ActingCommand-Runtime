@@ -1983,6 +1983,9 @@ fn execute_capture(
                 ));
             }
         };
+        // Workflow #479 IOS-RUN: a backend that reaches its device anew for each frame (its open
+        // reached nothing) has its connection checked by this frame as well.
+        let connects_per_frame = backend.connects_per_frame();
         // #398 R1 §5.2 (RD-3i): a snapshot backend meets any floor (`capture_fresh` is its
         // `capture_timed`); a stream backend delivers only a frame newer than the floor.
         let captured = backend.capture_fresh(floor);
@@ -2006,6 +2009,14 @@ fn execute_capture(
                     }
                     _ => BackendObservationStatus::Failed,
                 };
+                // A frame that passed its check reached the device; one that did not says
+                // nothing of the connection, whose status stays as the open reported it.
+                if connects_per_frame
+                    && report.capture_check == BackendObservationStatus::Passed
+                    && report.connection == BackendObservationStatus::Unknown
+                {
+                    report.connection = BackendObservationStatus::Passed;
+                }
             }
         }
         captured
