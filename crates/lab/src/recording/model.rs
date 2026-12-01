@@ -307,7 +307,10 @@ pub struct InsertBeforeSpec {
 /// (`round_ms`, 1 to 1800000) and, optionally, the mark whose presence on a round's frame lets the
 /// round go on (`continue`). `record stop` generates it as the entry task's `loop`
 /// (`contracts/linear-steps.md`, "A bounded loop"), and the step after `last` takes the loop page,
-/// `first`'s.
+/// `first`'s. #482 R2: and, optionally, the ids of the recording's readings a round reads for
+/// itself (`reads`, `contracts/linear-steps.md`, "What a round reads"), generated as the loop's
+/// `reads`; absent on a loop without them (`reads: null` is none), so that it is byte for byte what
+/// it was.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RecordingLoop {
@@ -317,10 +320,16 @@ pub struct RecordingLoop {
     pub round_ms: u64,
     #[serde(default, rename = "continue", skip_serializing_if = "Option::is_none")]
     pub continue_mark: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reads: Option<Vec<String>>,
 }
 
 /// #506 T3: the most rounds a loop may declare (`contracts/linear-steps.md`, "A bounded loop").
 pub const LAB_RECORDING_MAX_LOOP_ROUNDS: u32 = 1_000;
+
+/// #482 R2: the most readings a loop's `reads` may name, the declaration gate's
+/// (`contracts/linear-steps.md`, "A bounded loop").
+pub const LAB_RECORDING_MAX_LOOP_READS: usize = 16;
 
 /// #506 T3: the longest round a loop may declare, the largest task timeout.
 pub const LAB_RECORDING_MAX_ROUND_MS: u64 = 1_800_000;

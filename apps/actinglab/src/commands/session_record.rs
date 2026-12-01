@@ -3276,6 +3276,8 @@ pub(crate) const RECORD_MARK_SHORTCUT_FLAGS: &[&str] = &[
     "--round-ms",
     "--continue",
     "--remove-loop",
+    // #482 R2: the readings a round of the loop reads for itself.
+    "--loop-reads",
     // #463 S2-5: a box drawn on the step's primary frame by two opposite corners.
     "--box",
     // #463 S2-8': the swipes before a press folded into its scrolling search, and unfolded.
@@ -3998,8 +4000,8 @@ fn record_mark_request_from_flags(flags: &FlagArgs) -> CliOutcome<MarkRequest> {
         ));
     }
     // #506 T3: `--loop-first <a> --loop-last <b> --rounds-at-most <n> --round-ms <ms>`, with
-    // `--continue <mark>`, is the request form's `loop`: the four go together, and `--continue`
-    // only with them. Every other flag stays the request's own, which the Lab refuses beside it
+    // `--continue <mark>` (#482 R2: and `--loop-reads <id,…>`), is the request form's `loop`: the
+    // four go together, and `--continue` (`--loop-reads`) only with them. Every other flag stays the request's own, which the Lab refuses beside it
     // (`record_loop_invalid`, `with_other_change`): nothing is dropped. The Lab checks the ranges.
     let whole = |name: &str| -> CliOutcome<Option<u32>> {
         record_flag_value(flags, name)?
@@ -4011,6 +4013,24 @@ fn record_mark_request_from_flags(flags: &FlagArgs) -> CliOutcome<MarkRequest> {
             .transpose()
     };
     let continue_mark = record_flag_value(flags, "--continue")?;
+    // #482 R2: `--loop-reads <id,…>`, the loop's `reads`: the ids of readings in their order, none
+    // empty; the Lab judges them.
+    let reads = record_flag_value(flags, "--loop-reads")?
+        .map(|value| {
+            value
+                .split(',')
+                .map(|id| {
+                    if id.is_empty() {
+                        Err(CliError::usage(format!(
+                            "--loop-reads '{value}' holds an empty reading id"
+                        )))
+                    } else {
+                        Ok(id.to_string())
+                    }
+                })
+                .collect::<CliOutcome<Vec<_>>>()
+        })
+        .transpose()?;
     match (
         number("--loop-first")?,
         number("--loop-last")?,
@@ -4024,12 +4044,19 @@ fn record_mark_request_from_flags(flags: &FlagArgs) -> CliOutcome<MarkRequest> {
                 rounds_at_most,
                 round_ms,
                 continue_mark,
+                reads,
             });
         }
         (None, None, None, None) => {
             if continue_mark.is_some() {
                 return Err(CliError::usage(
                     "--continue needs --loop-first, --loop-last, --rounds-at-most and --round-ms",
+                ));
+            }
+            if reads.is_some() {
+                return Err(CliError::usage(
+                    "--loop-reads needs --loop-first, --loop-last, --rounds-at-most and \
+                     --round-ms",
                 ));
             }
         }
@@ -4699,6 +4726,44 @@ mod lab2_tests {
                 "20000",
             ][..],
         ] {
+            let error = record_mark_request_from_flags(&flags(given)).expect_err("refused");
+            assert_eq!(
+                error.code, "validation_failed",
+                "{given:?}: {}",
+                error.message
+            );
+        }
+    }
+
+    // #482 R2 (contracts/lab-recording.md, "Declaring a loop after stop"): `--loop-reads
+    // balance,level` beside the four loop flags is the request form's loop with `reads` ["balance",
+    // "level"] in that order, so the command line and the MCP tool give the Lab the same request;
+    // `--loop-reads` without the loop flags and a list with an empty id are refused.
+    #[test]
+    fn r2_the_loop_reads_flag_declares_the_loops_reads() {
+        let mut line = vec![
+            "--loop-first",
+            "2",
+            "--loop-last",
+            "3",
+            "--rounds-at-most",
+            "5",
+            "--round-ms",
+            "20000",
+        ];
+        line.extend_from_slice(&["--loop-reads", "balance,level"]);
+        let shortcut = record_mark_request_from_flags(&flags(&line)).expect("request");
+        let request: MarkRequest = serde_json::from_value(json!({
+            "schema_version": LAB_RECORD_MARK_SCHEMA,
+            "loop": {"first": 2, "last": 3, "rounds_at_most": 5, "round_ms": 20000,
+                     "reads": ["balance", "level"]}
+        }))
+        .expect("the request form");
+        assert_eq!(shortcut, request);
+
+        let mut empty_id = line[..8].to_vec();
+        empty_id.extend_from_slice(&["--loop-reads", "balance,"]);
+        for given in [&["--loop-reads", "balance"][..], &empty_id[..]] {
             let error = record_mark_request_from_flags(&flags(given)).expect_err("refused");
             assert_eq!(
                 error.code, "validation_failed",
