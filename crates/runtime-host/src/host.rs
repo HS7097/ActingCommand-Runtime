@@ -5672,7 +5672,15 @@ impl RuntimeHost {
             .resolve_instance(instance_alias)
             .map_err(|failure| *failure.error)?
             .instance_id();
-        shared.cooled_recovery_for_test(instance_id)
+        shared.kept_cooled_recovery(instance_id)
+    }
+
+    /// #503 LADDER-HOLD fix round 1, test only: every pair whose scheduled runs keep failing starts
+    /// from nothing, as a catalogue's activation starts them.
+    #[cfg(test)]
+    pub(crate) fn clear_failure_pairs_for_test(&self) -> RuntimeHostResult<()> {
+        self.shared_ref(crate::codes::test_spellings::TestLocation::FailurePairForTest)?
+            .clear_failure_pairs()
     }
 
     /// #503 LADDER-HOLD: the end of the cool-down window the latest failure of `task_id`'s pair on

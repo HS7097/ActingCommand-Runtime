@@ -847,14 +847,24 @@ immediate as before (R22): only a pair that has just failed again waits.
   after the ladder recovered the screen, break it again inside the window, and leave the instance
   with no ladder until the window's end. The window's end is the suppression's `until_unix_ms`, or
   for a ladder started then its opening time and the instance's cool-down at the earliest, and the
-  instance's window in force at the settlement when that is later. The pair waits as above
-  (`instance_task_failure_waiting`, `next_eligible_unix_ms` the later of that end and the pacing's,
-  `count` its failures in a row), the activity window's end does not cut that part, and the failure
-  writes the wait's record at its settlement, the first in a row included; nothing else changes
-  (no code, no key, no count). Only that pair waits: the instance's other tasks are dispatched as
-  before, and a client's or the Lab's run of the task is never held by it (nor does its failure
-  hold the pair). A failure no ladder trigger takes, a ladder refused for another reason and a
-  failure at the entry (ENTRY-A paces its own) hold nothing. The pair's ends below end it too.
+  instance's window in force at the settlement when that is later. That end is the wait's lower
+  bound only (fix round 1): a fixed end alone let the pair run again in the window the kept
+  recovery opened when the lease sweep let it in at that same end, break the screen again, have
+  its ladder suppressed once more, and so on window after window. So each evaluation reads the
+  instance again, where the lease sweep reads it: while a cool-down window is in force there the
+  pair waits on to that window's end, and while the instance keeps a recovery the cool-down
+  suppressed ([emulator-control.md](emulator-control.md), "Cool-down") it waits for that recovery to
+  be taken up or let go, the recovery first and the pair after it. The pair waits as above
+  (`instance_task_failure_waiting`, `next_eligible_unix_ms` the latest of the pacing's end, that
+  lower bound, the window's in force and the kept recovery's due time, `count` its failures in a
+  row); the evaluation wakes at that time, and while a recovery kept past its due time waits for
+  its key at none of its own (its ladder's lease end wakes the driver). The activity window's end does not cut that part, and the failure writes
+  the wait's record at its settlement, the first in a row included; the wait the evaluation reads
+  longer writes nothing more, and nothing else changes (no code, no key, no count). Only that pair
+  waits: the instance's other tasks are dispatched as before, and a client's or the Lab's run of
+  the task is never held by it (nor does its failure hold the pair). A failure no ladder trigger
+  takes, a ladder refused for another reason and a failure at the entry (ENTRY-A paces its own)
+  hold nothing. The pair's ends below end it too.
 - *Its end.* The pair starts from nothing when a scheduled run of it succeeds; when a settlement
   pauses it; when the window its failures were in has ended (its next failure is a first); when a
   catalogue becomes active and when the scheduler workbench's check finds a package of a game in

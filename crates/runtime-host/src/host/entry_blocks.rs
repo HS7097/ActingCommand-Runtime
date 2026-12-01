@@ -1709,6 +1709,19 @@ impl HostShared {
         Ok(())
     }
 
+    /// #503 LADDER-HOLD: when the recovery the cool-down suppressed that `instance_id` keeps is due
+    /// at the earliest, if it keeps one: fix round 1, the evaluation holds the instance's pairs
+    /// that wait for the ladder while it is kept (`failure_pairs.rs`).
+    pub(super) fn kept_cooled_recovery(
+        &self,
+        instance_id: InstanceId,
+    ) -> RuntimeHostResult<Option<u64>> {
+        Ok(lock(&self.entry_blocks, HostLocation::InstanceEntryBlock)?
+            .cooled_down
+            .get(&instance_id)
+            .map(|held| held.until_unix_ms))
+    }
+
     /// The blocked instances and (fix round 4, rulings 2 and 3) the pairs whose latest scheduled
     /// runs failed at their entry, by alias, as the evaluation reads them.
     pub(super) fn entry_block_gates(&self) -> RuntimeHostResult<EntryBlockGates> {
@@ -2045,19 +2058,6 @@ impl HostShared {
                 block.held.as_ref().map(|held| held.until_unix_ms),
             )
         }))
-    }
-
-    /// #503 LADDER-HOLD, test only: when the recovery the cool-down suppressed that `instance_id`
-    /// keeps is due at the earliest, if it keeps one.
-    #[cfg(test)]
-    pub(super) fn cooled_recovery_for_test(
-        &self,
-        instance_id: InstanceId,
-    ) -> RuntimeHostResult<Option<u64>> {
-        Ok(lock(&self.entry_blocks, HostLocation::InstanceEntryBlock)?
-            .cooled_down
-            .get(&instance_id)
-            .map(|held| held.until_unix_ms))
     }
 
     /// Test only: whether the entry block of `instance_id`, if it has one, climbs from the

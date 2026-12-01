@@ -5444,10 +5444,14 @@ fn ladder_hold_t3_a_pause_lets_the_kept_recovery_go() {
 
 /// T4 (manual clock): the first run's suppressed recovery is kept until the task's next occurrence;
 /// a later ladder's window (opened as one that got the key opens it) then holds the instance ten
-/// minutes past it. At the occurrence the pair's wait has ended, so the task runs again; its main
-/// package fails the same way and its ladder is suppressed by the later window: the instance keeps
-/// the later recovery alone (the earlier one's drop recorded, three `cooldown` suppressions in
-/// all), and at the later window's end one ladder starts, of the second run's trigger.
+/// minutes past it. Fix round 1: at the occurrence the pair still waits, read again from the
+/// instance (`instance_task_failure_waiting`, `next_eligible_unix_ms` the later window's end), so a
+/// later suppression comes only from a pair that holds nothing: here the task's own once every pair
+/// started from nothing, as a catalogue's activation starts them, the kept recovery staying. The
+/// task runs; its main package fails the same way and its ladder is suppressed by the later window:
+/// the instance keeps the later recovery alone (the earlier one's drop recorded, three `cooldown`
+/// suppressions in all), and at the later window's end one ladder starts, of the second run's
+/// trigger.
 #[test]
 fn ladder_hold_t4_a_later_suppression_replaces_the_kept_recovery() {
     let (replay, shown) = ladder_hold_replay(&quick_startup());
@@ -5458,12 +5462,28 @@ fn ladder_hold_t4_a_later_suppression_replaces_the_kept_recovery() {
 
     let until_unix_ms = NEXT_DISPATCH_UNIX_MS + COOLDOWN_LEFT_MS;
     open_window(&replay, until_unix_ms);
+    advance_manual_clock_to(replay.manual_clock(), NEXT_DISPATCH_UNIX_MS);
+    let held = evaluate(&replay.host, NEXT_DISPATCH_UNIX_MS, 503);
+    assert!(!dispatched(&held, TASK), "{held:#?}");
+    let waiting = reason_of(&held, TASK, HostCode::InstanceTaskFailureWaiting)
+        .unwrap_or_else(|| panic!("the pair still waits at the occurrence: {held:#?}"));
+    assert_eq!(
+        waiting.value("next_eligible_unix_ms"),
+        Some(&json!(until_unix_ms)),
+        "the later window's end"
+    );
+
+    replay
+        .host
+        .clear_failure_pairs_for_test()
+        .expect("every pair from nothing");
+    assert!(kept(&replay).is_some(), "the recovery stays");
     let second = admit_scheduled_at(
         &replay.host,
         replay.manual_clock(),
         &replay.request,
-        NEXT_DISPATCH_UNIX_MS,
-        503,
+        NEXT_DISPATCH_UNIX_MS + MINUTE_MS,
+        504,
     );
     fail_past_entry(&replay, &shown, &second);
     assert_eq!(
@@ -5606,12 +5626,15 @@ fn ladder_hold_t6_outside_a_window_the_ladder_starts_at_once_and_the_pair_waits_
 /// ladder sets no wait of its own, and the hold makes it one, said as a wait (`count` 1, its end
 /// the window's). The pair waits `instance_task_failure_waiting` up to that end, past its activity
 /// window's end too, and not at it; the instance's other task and the same task on another instance
-/// are not held.
+/// are not held. Fix round 1, the instance as the evaluation reads it again: a cool-down window in
+/// force past that end holds the pair to the window's end (its wake); a recovery the cool-down
+/// suppressed that the instance keeps holds it while kept, its due time the wake and, once that has
+/// come, no wake of its own; a pair whose failure met no ladder is held by neither.
 #[test]
 fn ladder_hold_t7_the_hold_keeps_its_pair_alone_and_outlasts_the_activity_window() {
     use crate::failure_pacing::{
-        FailurePacingGate, FailurePacingGates, FailurePairs, PacedRecord, PacedSettlement,
-        PacingRule,
+        FailurePacingGate, FailurePacingGates, FailurePairs, LadderInstanceGate, PacedRecord,
+        PacedSettlement, PacingRule,
     };
     let instance = instance_id();
     let failed_at = POLICY_NOW_UNIX_MS + MINUTE_MS;
@@ -5688,4 +5711,190 @@ fn ladder_hold_t7_the_hold_keeps_its_pair_alone_and_outlasts_the_activity_window
         None,
         "nor the task on another instance"
     );
+
+    let unladdered = pairs.settle(
+        instance,
+        OTHER,
+        PacedSettlement::Failed {
+            decision_id: "decision-other".to_owned(),
+            failure_code: actingcommand_contract::scheduled_failure_code_str(&Outcome::new(
+                SharedCode::ContainedTaskPageUnknown,
+            )),
+            observed_at_unix_ms: failed_at,
+            exempt: false,
+        },
+        PacingRule {
+            window_end,
+            threshold: 2,
+            store_task: false,
+        },
+        config,
+    );
+    assert_eq!(unladdered, None, "a first failure that met no ladder");
+    let unheld = pairs.pair(instance, OTHER).expect("the other pair");
+    let later_end = until_unix_ms + HOUR_MS;
+    let read_again = |instance_gate: LadderInstanceGate| {
+        FailurePacingGates::new(BTreeMap::from([
+            (
+                (POLICY_INSTANCE_ALIAS.to_owned(), TASK.to_owned()),
+                FailurePacingGate::of(pair),
+            ),
+            (
+                (POLICY_INSTANCE_ALIAS.to_owned(), OTHER.to_owned()),
+                FailurePacingGate::of(unheld),
+            ),
+        ]))
+        .with_ladder_instances(BTreeMap::from([(
+            POLICY_INSTANCE_ALIAS.to_owned(),
+            instance_gate,
+        )]))
+    };
+    let waits = |gates: &FailurePacingGates, at: u64| match gates.deferral(
+        POLICY_INSTANCE_ALIAS,
+        TASK,
+        at,
+        false,
+    ) {
+        Some(actingcommand_policy::CandidateEligibility::Deferred {
+            reason,
+            next_wake_unix_ms,
+        }) => {
+            assert!(
+                reason.outcome.is(HostCode::InstanceTaskFailureWaiting),
+                "{at}: {reason:?}"
+            );
+            (
+                reason.outcome.value("next_eligible_unix_ms").cloned(),
+                next_wake_unix_ms,
+            )
+        }
+        other => panic!("held at {at}: {other:?}"),
+    };
+    let windowed = read_again(LadderInstanceGate {
+        cooldown_until_unix_ms: later_end,
+        kept_recovery_unix_ms: None,
+    });
+    assert_eq!(
+        waits(&windowed, until_unix_ms),
+        (Some(json!(later_end)), Some(later_end)),
+        "a window in force past the hold's end"
+    );
+    assert_eq!(
+        windowed.deferral(POLICY_INSTANCE_ALIAS, TASK, later_end, false),
+        None,
+        "free at that window's end"
+    );
+    let keeping = read_again(LadderInstanceGate {
+        cooldown_until_unix_ms: until_unix_ms,
+        kept_recovery_unix_ms: Some(until_unix_ms),
+    });
+    assert_eq!(
+        waits(&keeping, until_unix_ms - 1),
+        (Some(json!(until_unix_ms)), Some(until_unix_ms)),
+        "a kept recovery not yet due"
+    );
+    assert_eq!(
+        waits(&keeping, later_end),
+        (Some(json!(until_unix_ms)), None),
+        "a kept recovery past its due time: no wake of its own"
+    );
+    for gates in [&windowed, &keeping] {
+        assert_eq!(
+            gates.deferral(POLICY_INSTANCE_ALIAS, OTHER, failed_at + 1, false),
+            None,
+            "a pair whose failure met no ladder"
+        );
+    }
+}
+
+/// T8 (manual clock), fix round 1, the loop a fixed end left: the instance's window ends at the
+/// task's next occurrence when the scheduled run's main package fails; its ladder is suppressed and
+/// kept, and the pair's hold is that window's end. At that end the lease sweep lets the kept
+/// recovery in (the device back on the page its return-home rung leads from): one ladder of the
+/// run's trigger, which opens a later window. A minute on, the pair still waits, for that later
+/// window's end, read again from the instance (`instance_task_failure_waiting`, `count` 1). At that
+/// end the task is dispatched; its main package fails again, and its ladder starts at once from its
+/// lease end as configured: nothing more suppressed or kept, and the pair waits for the window that
+/// ladder opens.
+#[test]
+fn ladder_hold_t8_the_pair_waits_out_the_window_its_kept_recovery_opens() {
+    let (replay, shown) = ladder_hold_replay(&quick_startup());
+    replay.manual_clock().advance(1);
+    let first_end = NEXT_DISPATCH_UNIX_MS;
+    open_window(&replay, first_end);
+    fail_past_entry(&replay, &shown, &replay.context);
+    assert_eq!(kept(&replay), Some(first_end), "the instance keeps it");
+    assert_eq!(
+        replay
+            .host
+            .failure_pair_ladder_hold_for_test(POLICY_INSTANCE_ALIAS, TASK)
+            .expect("the pair's hold"),
+        Some(first_end)
+    );
+
+    show(&replay, &shown, vec![AWAY, MENU]);
+    replay.tick_at(first_end);
+    wait_until("the kept recovery's ladder", || {
+        !replay.ladders().is_empty()
+    });
+    assert_eq!(kept(&replay), None, "taken up");
+    wait_for_ladders_finished(&replay.host, 1);
+    assert_eq!(
+        replay.ladders().len(),
+        1,
+        "one ladder, of the run's trigger"
+    );
+
+    let in_later = first_end + MINUTE_MS;
+    advance_manual_clock_to(replay.manual_clock(), in_later);
+    let held = evaluate(&replay.host, in_later, 801);
+    assert!(
+        !dispatched(&held, TASK),
+        "not in the window the kept recovery opened: {held:#?}"
+    );
+    let waiting = reason_of(&held, TASK, HostCode::InstanceTaskFailureWaiting)
+        .unwrap_or_else(|| panic!("the pair waits for the later window's end: {held:#?}"));
+    assert_eq!(waiting.value("count"), Some(&json!(1)));
+    let later_end = waiting
+        .value("next_eligible_unix_ms")
+        .and_then(Value::as_u64)
+        .expect("the later window's end");
+    assert!(later_end > in_later, "{later_end}");
+
+    let second = admit_scheduled_at(
+        &replay.host,
+        replay.manual_clock(),
+        &replay.request,
+        later_end,
+        802,
+    );
+    fail_past_entry(&replay, &shown, &second);
+    wait_until("the second run's own ladder", || {
+        started_plans(&replay.host).len() == 2
+    });
+    let plans = started_plans(&replay.host);
+    let (trigger, plan) = &plans[1];
+    assert_eq!(trigger.run_id, Some(second.run_id()));
+    assert_eq!(
+        plan.first(),
+        Some(&planned(RecoveryRung::ReturnHome, None)),
+        "as configured, at once from its lease end"
+    );
+    assert_eq!(
+        suppressions(&replay.host).len(),
+        1,
+        "nothing suppressed since the first run's"
+    );
+    assert_eq!(kept(&replay), None, "nothing kept");
+    let hold = replay
+        .host
+        .failure_pair_ladder_hold_for_test(POLICY_INSTANCE_ALIAS, TASK)
+        .expect("the pair's hold")
+        .expect("the pair is kept");
+    assert!(
+        hold > later_end,
+        "the pair waits for the window its ladder opened: {hold}"
+    );
+    wait_for_ladders_finished(&replay.host, 2);
+    replay.close();
 }

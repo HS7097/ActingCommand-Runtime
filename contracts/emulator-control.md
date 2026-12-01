@@ -1269,7 +1269,9 @@ on it drop it, with the same `recovery_ladder_suppressed` `cooldown` once more. 
 only, as the window does: a Runtime restart drops it with the window, unrecorded. A trigger so
 ends in `recovery_ladder_started`, a suppression of another reason, or a second `cooldown`
 suppression; no code is added. The pair (instance, task) whose failure started a ladder or had it
-so suppressed waits for that window's end before it is dispatched again on the instance
+so suppressed is not dispatched again on the instance before that window's end, nor (fix round 1)
+while a cool-down window is in force there or the instance keeps such a recovery, each read again at
+every evaluation, so the kept recovery and the window its ladder opens come first
 ([policy-suspension.md](policy-suspension.md), "A pair whose runs keep failing").
 
 The rules that stay in code (M387 §2.2b, Alice 10-10): only a physical instance starts a ladder;

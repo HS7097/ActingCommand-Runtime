@@ -22,7 +22,8 @@
 use super::*;
 use crate::codes::{HostCode, HostLocation};
 use crate::failure_pacing::{
-    FailurePacingGate, FailurePacingGates, FailurePair, PacedRecord, PacedSettlement, PacingRule,
+    FailurePacingGate, FailurePacingGates, FailurePair, LadderInstanceGate, PacedRecord,
+    PacedSettlement, PacingRule,
 };
 use actingcommand_contract::outcome::Outcome;
 
@@ -88,7 +89,10 @@ impl HostShared {
     }
 
     /// #503 PACE: the pairs whose scheduled runs keep failing, by alias, as the evaluation reads
-    /// them (read under the policy outcome gate a settlement counts them under).
+    /// them (read under the policy outcome gate a settlement counts them under). #503 LADDER-HOLD
+    /// fix round 1: with each instance a pair of which waits for the ladder, its cool-down window in
+    /// force and the recovery the cool-down suppressed that it keeps, read again at each evaluation
+    /// where the lease sweep reads them (`take_up_cooled_recoveries`), one leaf lock after another.
     pub(super) fn failure_pacing_gates(&self) -> RuntimeHostResult<FailurePacingGates> {
         let pairs = lock(&self.failure_pairs, HostLocation::InstanceTaskFailurePacing)?
             .pairs()
@@ -100,19 +104,39 @@ impl HostShared {
         if pairs.is_empty() {
             return Ok(FailurePacingGates::default());
         }
+        let laddered = pairs
+            .iter()
+            .filter(|(_, _, gate)| gate.ladder_until_unix_ms > 0)
+            .map(|(instance_id, _, _)| *instance_id)
+            .collect::<BTreeSet<_>>();
+        let mut ladder_instances = Vec::with_capacity(laddered.len());
+        for instance_id in laddered {
+            let gate = LadderInstanceGate {
+                cooldown_until_unix_ms: self.cooldown_window_until(instance_id)?,
+                kept_recovery_unix_ms: self.kept_cooled_recovery(instance_id)?,
+            };
+            ladder_instances.push((instance_id, gate));
+        }
         let instances = lock(
             &self.registered_instances,
             HostLocation::InstanceTaskFailurePacing,
         )?;
+        let alias = |instance_id: &InstanceId| {
+            instances
+                .get(instance_id)
+                .map(|instance| instance.instance_alias.clone())
+        };
         let pairs = pairs
             .into_iter()
             .filter_map(|(instance_id, task_id, gate)| {
-                instances
-                    .get(&instance_id)
-                    .map(|instance| ((instance.instance_alias.clone(), task_id), gate))
+                alias(&instance_id).map(|alias| ((alias, task_id), gate))
             })
             .collect::<BTreeMap<_, _>>();
-        Ok(FailurePacingGates::new(pairs))
+        let ladder_instances = ladder_instances
+            .into_iter()
+            .filter_map(|(instance_id, gate)| alias(&instance_id).map(|alias| (alias, gate)))
+            .collect::<BTreeMap<_, _>>();
+        Ok(FailurePacingGates::new(pairs).with_ladder_instances(ladder_instances))
     }
 
     /// #503 PACE: a catalogue became active (an activation or a rollback), or the scheduler
