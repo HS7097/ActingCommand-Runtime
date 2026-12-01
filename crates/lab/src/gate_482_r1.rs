@@ -83,10 +83,14 @@ const LEAVE: RecordRect = rect(30, 50, 8, 8);
 const READS_25000: u8 = 101;
 const READS_31000: u8 = 102;
 const READS_2A5: u8 = 104;
-const READS: [(u8, &str); 3] = [
+const READS_3_OF_5: u8 = 105;
+const READS_7: u8 = 106;
+const READS: [(u8, &str); 5] = [
     (READS_25000, "25000"),
     (READS_31000, "31000"),
     (READS_2A5, "2a5"),
+    (READS_3_OF_5, "3/5"),
+    (READS_7, "7"),
 ];
 
 // Reads the text the top-left pixel of the requested region selects (`READS`), at confidence
@@ -861,6 +865,64 @@ fn r1_a_reading_that_does_not_parse_on_a_live_frame_is_refused() {
         assert_eq!(refused["frame_id"], frame_id, "{refused}");
         assert_eq!(refused["reading_problem"], problem, "{refused}");
         assert_eq!(recording.recording_bytes(), before, "nothing is written");
+    }
+}
+
+// Fix round 1: a mark that declares a reading stays a mark its page requires, so an `expected`
+// that is the number it read (exact, or contained, "25000" on "25000") is refused with
+// reading_expected_is_read_text on the frame, naming neither text nor value, nothing written; a
+// fixed text beside the number ("/" of "3/5") and the ten digits on a one-digit number ("7") are
+// taken.
+#[test]
+fn r1_a_reading_whose_page_requires_the_number_it_read_is_refused() {
+    let recording = Recording::new(RecordDestination::Local);
+    let before = recording.recording_bytes();
+    for match_mode in ["exact", "contains"] {
+        let mut mark = count_mark(COUNT_MARK, Some(reading(READING_ID, FACT_KEY)));
+        mark["match_mode"] = json!(match_mode);
+        mark["expected"] = json!(["25000"]);
+        let error = recording
+            .mark(json!({
+                "frame": recording.frame("first", &first(READS_25000)),
+                "add": [template("ui/button", BUTTON), mark],
+                "click": {"region": TAP}
+            }))
+            .expect_err("an expected that is the number read");
+        let marks = rejected_marks(error);
+        assert_eq!(marks.as_array().map(Vec::len), Some(1), "{marks}");
+        let refused = entry(&marks, COUNT_MARK);
+        assert_eq!(
+            refused["reason"], "reading_expected_is_read_text",
+            "{match_mode}: {refused}"
+        );
+        assert_eq!(refused["frame_id"], "f0001", "{refused}");
+        assert!(!refused.to_string().contains("25000"), "{refused}");
+        assert_eq!(recording.recording_bytes(), before, "nothing is written");
+    }
+
+    let mut fraction = reading(READING_ID, FACT_KEY);
+    fraction["value"] =
+        json!({"type": "unsigned_integer", "min": 0, "max": 99, "format": "current_capacity"});
+    let mut beside = count_mark(COUNT_MARK, Some(fraction));
+    beside["expected"] = json!(["/"]);
+    for (read, mark) in [
+        (READS_3_OF_5, beside),
+        (
+            READS_7,
+            count_mark(COUNT_MARK, Some(reading(READING_ID, FACT_KEY))),
+        ),
+    ] {
+        let taken = Recording::new(RecordDestination::Local);
+        let marked = taken.marked(json!({
+            "frame": taken.frame("first", &first(read)),
+            "add": [template("ui/button", BUTTON), mark],
+            "click": {"region": TAP}
+        }));
+        assert_eq!(
+            entry(&marked["marks"], COUNT_MARK)["self_test"]["status"],
+            "passed",
+            "{marked}"
+        );
     }
 }
 

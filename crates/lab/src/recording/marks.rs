@@ -22,7 +22,7 @@ use actingcommand_recognition::color_digest::{
 };
 use actingcommand_recognition::{MatchMetric, Rect};
 use actingcommand_recognition_pack::{
-    AssetResolver, FsAssetResolver, RecognitionEvaluator, RecognitionPackError,
+    AssetResolver, FsAssetResolver, OcrEvaluation, RecognitionEvaluator, RecognitionPackError,
     RecognitionPackResult, TargetEvaluation, VisionProvider, load_pack_from_json_str,
 };
 use serde_json::{Map, Value, json};
@@ -618,6 +618,10 @@ pub(crate) const READING_INVALID: &str = "reading_invalid";
 /// #482 R1: the reason of a reading declared on the step that takes the loop page, whose own marks
 /// are not generated, inside `record_mark_rejected`.
 pub(crate) const READING_ON_LOOP_PAGE: &str = "reading_on_loop_page";
+/// #482 R1 fix round 1: the reason of a mark that declares a reading and whose page requires the
+/// number it showed when recorded (the `expected` entry its verdict took is the whole text read),
+/// inside `record_mark_rejected`, with the frame.
+pub(crate) const READING_EXPECTED_IS_READ_TEXT: &str = "reading_expected_is_read_text";
 
 /// #482 R1: the page a reading is judged on before `record stop` numbers the pages. Every page it
 /// generates (`step_<nn>…`, `transition_<nn>`, `ending_<kk>…`) keeps the identifier rule and is
@@ -709,14 +713,17 @@ fn reading_shape(
 /// every frame as the kernel reads it after a run: the raw OCR observation of the mark's target
 /// (its evaluator, [`ocr_evaluator`]) judged by the kernel's `judge_resource_reading` (the contract
 /// crate's trim and parse with the declared value, then the confidence floor). The first frame on
-/// which it gives no reading is the failure, `{frame_id, reading_problem}`; neither the text nor a
-/// value is named.
+/// which it gives no reading is the failure, [`READING_UNREAD`] with `{frame_id, reading_problem}`.
+/// Fix round 1: once it reads on every frame, the mark is still a mark its page requires, so the
+/// first frame on which the `expected` entry its own verdict took is the whole text read there
+/// ([`expected_is_read_text`]) is the failure [`READING_EXPECTED_IS_READ_TEXT`] with `{frame_id}`:
+/// the page would pass on that number alone. Neither the text nor a value is named.
 pub(crate) fn evaluate_reading(
     mark: &RecordedMark,
     reading: &ReadingSpec,
     frames: &[EvalFrame<'_>],
     provider: Arc<dyn VisionProvider>,
-) -> LabResult<Option<Value>> {
+) -> LabResult<Option<(&'static str, Value)>> {
     let Some(primary) = frames.first() else {
         return Ok(None);
     };
@@ -725,13 +732,60 @@ pub(crate) fn evaluate_reading(
     for eval in frames {
         let observed = evaluator.evaluate_ocr_observation(&eval.frame.scene, &mark.id);
         if let Err(problem) = judge_resource_reading(&declaration, &observed) {
-            return Ok(Some(json!({
-                "frame_id": eval.id,
-                "reading_problem": problem.as_str()
-            })));
+            return Ok(Some((
+                READING_UNREAD,
+                json!({"frame_id": eval.id, "reading_problem": problem.as_str()}),
+            )));
+        }
+    }
+    let spec = mark.ocr.as_ref().ok_or_else(|| {
+        invalid(
+            "validation_failed",
+            format!("ocr '{}' has no OCR fields", mark.id),
+        )
+    })?;
+    for eval in frames {
+        // A frame whose evaluation fails failed the mark's own self-test before its reading.
+        let copied = evaluator
+            .evaluate_target(&eval.frame.scene, &mark.id)
+            .ok()
+            .and_then(|evaluation| evaluation.ocr)
+            .is_some_and(|read| expected_is_read_text(spec, &read));
+        if copied {
+            return Ok(Some((
+                READING_EXPECTED_IS_READ_TEXT,
+                json!({"frame_id": eval.id}),
+            )));
         }
     }
     Ok(None)
+}
+
+/// #482 R1 fix round 1: whether the `expected` entry an OCR target's verdict took on `read`
+/// (`matched_expected`) is, compared by the target's own rule (lowercased unless
+/// `case_sensitive`) and trimmed, the whole text it read: the number shown when the mark was
+/// recorded written as what its page requires, which no other number passes. Under `contains` an
+/// `expected` that holds every ASCII digit passes on any text that shows one, so a one-digit
+/// number read whole by it copies nothing.
+fn expected_is_read_text(spec: &OcrSpec, read: &OcrEvaluation) -> bool {
+    let Some(matched) = read.matched_expected.as_deref() else {
+        return false;
+    };
+    let folded = |text: &str| {
+        if spec.case_sensitive {
+            text.trim().to_owned()
+        } else {
+            text.trim().to_lowercase()
+        }
+    };
+    if folded(matched) != folded(&read.text) {
+        return false;
+    }
+    let every_digit = spec.match_mode == "contains"
+        && VALUE_TEST_SIDE_EXPECTED
+            .iter()
+            .all(|digit| spec.expected.iter().any(|expected| expected == digit));
+    !every_digit
 }
 
 /// #411 Lab B-9: the declaration rules of a value-test mark, as the Runtime's value test declares

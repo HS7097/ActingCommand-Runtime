@@ -26,8 +26,8 @@ use super::inserted::{
 use super::key::{apply_key, check_key_step, key_effect_exists, key_on_dropped, key_on_entry};
 use super::looped::{LOOP_PAGE_MISMATCH, loop_holds, loop_page_taken, loop_recording_active};
 use super::marks::{
-    EvalFrame, MarkRejection, READING_INVALID, READING_ON_LOOP_PAGE, READING_UNREAD, derive_check,
-    evaluate_mark, evaluate_reading, mark_time_declaration, prepare_mark, validate_mark_id,
+    EvalFrame, MarkRejection, READING_INVALID, READING_ON_LOOP_PAGE, derive_check, evaluate_mark,
+    evaluate_reading, mark_time_declaration, prepare_mark, validate_mark_id,
 };
 use super::model::{
     ApplicationAttempt, BoxBecause, BoxFrameTaken, BoxView, ClickExecution, ClickFollow,
@@ -1060,14 +1060,15 @@ fn evaluate_batch(
             failure = Some(detail);
         }
         // #482 R1: an own OCR mark's reading reads on every frame its self-test passed on, as the
-        // kernel reads it; without an OCR model it is not evaluated, as its mark is not.
+        // kernel reads it, and (fix round 1) its page does not require the number it read; without
+        // an OCR model it is not evaluated, as its mark is not.
         if failure.is_none()
             && let Some(reading) = &mark.reading
             && let Some(provider) = ocr.ocr_provider()
-            && let Some(detail) = evaluate_reading(mark, reading, &frames, provider)?
+            && let Some((reason, detail)) = evaluate_reading(mark, reading, &frames, provider)?
         {
             test.status = SelfTestStatus::Failed;
-            test.reason = Some(READING_UNREAD.to_string());
+            test.reason = Some(reason.to_string());
             failure = Some(detail);
         }
         if let Some(detail) = failure {

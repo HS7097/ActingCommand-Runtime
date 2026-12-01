@@ -652,6 +652,16 @@ generates the bytes it generated before.
   that gives no reading refuses the batch, `record_mark_rejected`, reason `reading_unread` with
   `frame_id` and the kernel's `reading_problem`; no text or value is named, and nothing is written.
   Without an OCR model the reading is not evaluated, as its mark is not.
+- **The mark stays a mark of its page** (fix round 1). Its page requires it, by its own
+  `match_mode` and `expected`, whatever number the screen shows, so its `expected` must pass on any
+  number: `contains` with the ten digits `"0"` to `"9"`, or `contains` with a fixed text the region
+  always shows beside the number (the `/` of `17/20`, a word). An `expected` that is the number shown
+  when recording passes every frame then and no other number after: where, on a live frame, the
+  `expected` entry the mark's verdict took is (trimmed, lowercased unless `case_sensitive`) the whole
+  text read there, the batch is refused, `record_mark_rejected`, reason
+  `reading_expected_is_read_text` with `frame_id`; no text or value is named, and nothing is
+  written. A one-digit number read whole by an `expected` that holds all ten digits under `contains`
+  is no copy, and a fixed text beside the number is not the whole text.
 - **Loops.** The step that takes a loop's page generates none of its own marks ("Declaring a loop
   after stop"): a reading declared there is `record_mark_rejected`, reason `reading_on_loop_page`,
   and a loop whose step after its last holds one is `record_mark_in_use`.
