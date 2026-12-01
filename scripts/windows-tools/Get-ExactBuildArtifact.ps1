@@ -587,7 +587,7 @@ try {
                 $expectedFiles += $mcpProgram
             }
         }
-        # Workflow #479: a v3 artifact built since 0.12.110 also carries the iOS device bridge
+        # Workflow #479: a v3 artifact built since 0.12.111 also carries the iOS device bridge
         # acib.exe and beside it its third-party notices acib-third-party-notices.md; earlier v3
         # artifacts declare neither. A manifest that declares either requires both.
         $acibFiles = @('acib.exe', 'acib-third-party-notices.md')

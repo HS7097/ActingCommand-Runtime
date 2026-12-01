@@ -9,5 +9,7 @@ The table below is written by the Windows build from `Cargo.lock` with `cargo tr
 // Ported from pymobiledevice3
 ```
 
+`idevice` is published under the MIT license. pymobiledevice3 (https://github.com/doronz88/pymobiledevice3) is published under the GNU General Public License v3.0. Both are as each project's repository states its license, read on 2026-12-01.
+
 | Package | Version | License |
 |---|---|---|
