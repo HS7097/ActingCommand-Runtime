@@ -5623,6 +5623,18 @@
         "loop_first_retry": {
           "description": "first's click declares a retry."
         },
+        "loop_reads_first": {
+          "description": "#482 R2: reads beside a first that is no select step, whose decision alone reads a round's readings (the kernel's loop_reads_first)."
+        },
+        "loop_reads_duplicate": {
+          "description": "#482 R2: an entry of reads names a reading an earlier entry names (the kernel's loop_reads_duplicate)."
+        },
+        "loop_reads_mark": {
+          "description": "#482 R2: an entry of reads names no reading the package declares: no mark of the recording declares it, or its mark is not generated (the kernel's loop_reads_mark)."
+        },
+        "loop_reads_page": {
+          "description": "#482 R2: an entry of reads names a reading whose mark recognizes another page than the loop page, first's (the kernel's loop_reads_mark, for a mark of another page)."
+        },
         "loop_continue": {
           "description": "continue names no mark the package would declare (none, or an own mark of the step after last, which takes the loop page)."
         }

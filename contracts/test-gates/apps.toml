@@ -3238,3 +3238,13 @@ tests = [
     "actingcommand-ios-bridge::bin:acib::gesture::tests::a_failed_send_and_a_passed_deadline_still_lift_the_contact",
 ]
 incident = ["#479 ACIB-TOUCH"]
+
+# Workflow #479 ACIB-FRONT (0.12.112; apps/acib, its README, "Is it in front" and "Touching the screen"; brief rd-1123/brief-479-acib-front.md): acib's front, release and app-state-probe, on made-up reads, a pad of the tests and made-up notifications, no phone and no clock read. front's three answers, each its own word: in_front (status 0) when the application's own process is listed and the orientation the phone reports is of the shape asked about (landscape_right and landscape_left landscape, portrait_upside_down portrait); not_in_front (status 0) with mismatch not_installed (no orientation read), not_running, or orientation_differs (a list that could not be read does not stop it deciding); unknown (status 1) with its cause and nothing disagreeing (orientation_unknown, the reader's orientation_failed, running's process_list_failed or process_paths_unreadable); --expect portrait or landscape required, front's alone (1). release with nothing pressed and no stream left on: the device and a --timeout-ms over the 3000 ms reserve and nothing else; its runner sends the clearing alone (every identity lifted, no press), and its line, its own stream started and every stream stopped, answers cleared and stopped true, status 0; a clearing the library fails release_all_failed, one its deadline comes before no_time_left, nothing sent (2). app-state-probe keeps the bundle's own application's notifications alone: of another application's (by path and by a bare name), the bundle's extension's and two of the application (by the look's pid; by its executable's path and its application's name), the line names the two, each with its time, pid, state text, notification word and how it was told, and of the rest counts only (received, processes, unreadable), no other name, path, state or pid; three processes within the first second several_processes, none nothing, one one_process (3). The test of the calls acib never makes, in this row's version, reads front.rs and notices.rs too, and the README's table of problem words holds orientation_unknown, notifications_enable_failed and notifications_read_failed.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ios-bridge::bin:acib::front::tests::front_answers_in_front_not_in_front_or_unknown",
+    "actingcommand-ios-bridge::bin:acib::gesture::tests::release_with_nothing_pressed_and_no_stream_left_on_succeeds",
+    "actingcommand-ios-bridge::bin:acib::notices::tests::app_state_probe_keeps_the_bundles_own_notifications_alone",
+]
+incident = ["#479 ACIB-FRONT"]

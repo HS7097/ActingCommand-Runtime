@@ -21,7 +21,15 @@
 //! acib swipe       <device> <frame> --from <x,y> --to <x,y> [--duration-ms <ms>] [--timeout-ms <ms>]
 //! acib drag        <device> <frame> --points <x,y;x,y;…> --segment-ms <ms,…> [--pauses-ms <ms,…>]
 //!                  [--timeout-ms <ms>]
+//! acib release     <device>                                [--timeout-ms <ms>]
+//! acib front       <device> --bundle <id> --expect <shape> [--timeout-ms <ms>]
+//! acib app-state-probe <device> --bundle <id> [--wait-ms <ms>] [--timeout-ms <ms>]
 //! ```
+//!
+//! (ACIB-FRONT) `<shape>` is `portrait` or `landscape` ([`Expected`]); `--expect` is `front`'s
+//! alone. `release` takes no option but the device and a `--timeout-ms` longer than the reserve
+//! the touch commands keep ([`gesture::RESERVE_MS`]). `app-state-probe` takes `--wait-ms` as
+//! `probe` does.
 //!
 //! (ACIB-TOUCH) `<frame>` is `--frame <width>x<height> --orientation <o>`, the frame the pixels
 //! are of and how it is read (`portrait`, `landscape_right` or `landscape_left`); what the touch
@@ -53,7 +61,7 @@
 //! variable name that cannot be one, a bundle identifier that cannot be one, an option the
 //! command does not take.
 
-use crate::answer::{CommandName, Reader, StopWay, Way};
+use crate::answer::{CommandName, Expected, Reader, StopWay, Way};
 use crate::gesture::{self, TouchOptions, TouchRequest};
 use crate::key;
 use crate::redact;
@@ -187,6 +195,24 @@ pub enum Request {
         device: Target,
         touch: TouchRequest,
     },
+    /// (ACIB-FRONT) `release`: every contact lifted and the stream stopped, no gesture.
+    Release {
+        device: Target,
+    },
+    /// (ACIB-FRONT) `front`: whether the bundle's application runs and the interface orientation
+    /// is of the shape `expect`.
+    Front {
+        device: Target,
+        bundle: String,
+        expect: Expected,
+    },
+    /// (ACIB-FRONT) `app-state-probe`: the application state notifications listened to for
+    /// `wait_ms`, the bundle's alone kept.
+    AppStateProbe {
+        device: Target,
+        bundle: String,
+        wait_ms: u64,
+    },
 }
 
 impl Request {
@@ -208,6 +234,9 @@ impl Request {
             Self::HidProbe { .. } => CommandName::HidProbe,
             Self::Stream { .. } => CommandName::Stream,
             Self::Touch { touch, .. } => touch.command,
+            Self::Release { .. } => CommandName::Release,
+            Self::Front { .. } => CommandName::Front,
+            Self::AppStateProbe { .. } => CommandName::AppStateProbe,
         }
     }
 
@@ -237,7 +266,10 @@ impl Request {
             | Self::Probe { device, .. }
             | Self::HidProbe { device, .. }
             | Self::Stream { device, .. }
-            | Self::Touch { device, .. } => Some(device),
+            | Self::Touch { device, .. }
+            | Self::Release { device }
+            | Self::Front { device, .. }
+            | Self::AppStateProbe { device, .. } => Some(device),
         }
     }
 
@@ -258,7 +290,10 @@ impl Request {
             | Self::Probe { .. }
             | Self::HidProbe { .. }
             | Self::Stream { .. }
-            | Self::Touch { .. } => None,
+            | Self::Touch { .. }
+            | Self::Release { .. }
+            | Self::Front { .. }
+            | Self::AppStateProbe { .. } => None,
         }
     }
 
@@ -279,7 +314,10 @@ impl Request {
             | Self::Probe { .. }
             | Self::HidProbe { .. }
             | Self::Stream { .. }
-            | Self::Touch { .. } => None,
+            | Self::Touch { .. }
+            | Self::Release { .. }
+            | Self::Front { .. }
+            | Self::AppStateProbe { .. } => None,
         }
     }
 }
@@ -308,11 +346,13 @@ struct Options {
     relaunch: bool,
     service: Option<String>,
     wait_ms: Option<u64>,
+    /// (ACIB-FRONT) `front`'s `--expect`, as given.
+    expect: Option<String>,
     /// (ACIB-TOUCH) The options only the touch commands take.
     touch: TouchOptions,
 }
 
-/// The command line after the program's name; `None` when it is not one of the seventeen commands
+/// The command line after the program's name; `None` when it is not one of the twenty commands
 /// with their options (an option given twice, an unknown option, a number that is not one, a
 /// text too short, a bound of 0 or above [`MAX_MATCHING_LIMIT`], an empty `--out`, a way or a
 /// reader that is not one of its command's words, a key that is not written as a key, a
@@ -323,7 +363,10 @@ struct Options {
 /// `services` or not written as a service's name, `--wait-ms` on another command than `probe`
 /// and (ACIB-3d) `stop` or outside 1 to [`MAX_WAIT_MS`]; ACIB-TOUCH: or `hid-probe`; the six touch
 /// commands and their options, the options on another command, and what `gesture.rs` refuses of
-/// them). Every option but `--relaunch` takes the argument after it as its value, whatever it is.
+/// them; ACIB-FRONT: `release` with any option but the device or a `--timeout-ms` not longer than
+/// [`gesture::RESERVE_MS`], `front` without `--bundle` or without `--expect` of a word of
+/// [`Expected`], `--expect` on another command, `app-state-probe` without `--bundle`). Every
+/// option but `--relaunch` takes the argument after it as its value, whatever it is.
 pub fn parse(arguments: &[String]) -> Option<Invocation> {
     let (command, given) = arguments.split_first()?;
     let mut options = Options::default();
@@ -370,6 +413,7 @@ pub fn parse(arguments: &[String]) -> Option<Invocation> {
                 options.wait_ms =
                     Some(number::<u64>(value).filter(|ms| (1..=MAX_WAIT_MS).contains(ms))?);
             }
+            "--expect" if options.expect.is_none() => options.expect = Some(value.clone()),
             option => touch_option(&mut options.touch, option, value)?,
         }
     }
@@ -401,6 +445,7 @@ fn devices(options: Options) -> Option<Request> {
         relaunch: false,
         service: None,
         wait_ms: None,
+        expect: None,
         touch,
     } = options
     else {
@@ -433,6 +478,7 @@ fn on_a_device(command: &str, options: Options, timeout_ms: u64) -> Option<Reque
         relaunch,
         service,
         wait_ms,
+        expect,
         touch,
     } = options
     else {
@@ -448,6 +494,12 @@ fn on_a_device(command: &str, options: Options, timeout_ms: u64) -> Option<Reque
     if !touching && !touch.is_empty() {
         return None;
     }
+    // (ACIB-FRONT) `--expect`, which `front` alone takes, and requires.
+    let expected = match (command, expect) {
+        ("front", Some(word)) => Some(Expected::from_word(&word)?),
+        (_, None) => None,
+        (_, Some(_)) => return None,
+    };
     // The options only `services` (`--service`) and `probe` and (ACIB-3d) `stop` (`--wait-ms`)
     // take, and the others.
     let own = (service, wait_ms);
@@ -543,6 +595,23 @@ fn on_a_device(command: &str, options: Options, timeout_ms: u64) -> Option<Reque
             device: target,
             touch: gesture::touch_request(command, &touch, timeout_ms)?,
         },
+        ("release", None, None, None, None, None, false, (None, None))
+            if timeout_ms > gesture::RESERVE_MS =>
+        {
+            Request::Release { device: target }
+        }
+        ("front", None, None, None, None, Some(bundle), false, (None, None)) => Request::Front {
+            device: target,
+            bundle,
+            expect: expected?,
+        },
+        ("app-state-probe", None, None, None, None, Some(bundle), false, (None, wait_ms)) => {
+            Request::AppStateProbe {
+                device: target,
+                bundle,
+                wait_ms: wait_ms.unwrap_or(DEFAULT_WAIT_MS),
+            }
+        }
         _ => return None,
     };
     Some(request)

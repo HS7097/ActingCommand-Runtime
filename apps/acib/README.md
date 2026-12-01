@@ -4,7 +4,7 @@
 program of its own: the Runtime will speak to it as a separate process, as it speaks to adb.
 Nothing of the workspace depends on it.
 
-## This version (ACIB-0, ACIB-1 in 0.12.73; ACIB-2, ACIB-3 in 0.12.74; ACIB-3b, ACIB-3c in 0.12.75; ACIB-3d in 0.12.76; ACIB-TOUCH in 0.12.111)
+## This version (ACIB-0, ACIB-1 in 0.12.73; ACIB-2, ACIB-3 in 0.12.74; ACIB-3b, ACIB-3c in 0.12.75; ACIB-3d in 0.12.76; ACIB-TOUCH in 0.12.111; ACIB-FRONT in 0.12.112)
 
 Each run is one command; it prints **one JSON line** on standard output and ends with status 0
 when the command was answered, or 1 when it was refused or failed. A refused or failed line
@@ -18,8 +18,9 @@ it. With `--out -` it writes no file: the picture's bytes follow the line on the
 
 **Two commands change what the phone runs and shows: `launch` and `stop`;** (ACIB-TOUCH) and
 five more: `stream`, which starts the screen's media stream and stops it again, and `tap`,
-`long-tap`, `swipe` and `drag`, which touch the screen ("Touching the screen", below). Every other
-command only reads. (ACIB-3d, fix round 2) The library's calls that would restart, shut down or
+`long-tap`, `swipe` and `drag`, which touch the screen ("Touching the screen", below); (ACIB-FRONT)
+and `release`, which starts and stops the stream and lifts every contact. Every other command only
+reads, `front` and `app-state-probe` among them ("Is it in front", below). (ACIB-3d, fix round 2) The library's calls that would restart, shut down or
 otherwise change the phone, or install, remove or change an application, are named in "Calls this
 program never makes", below. `launch` starts one application, through the instruments server's process
 control (whether it then comes to the front the library does not say: to be observed on the
@@ -70,7 +71,10 @@ dictionary, which can name other applications). (ACIB-TOUCH) The screen's media 
 are taken off their sockets, their bytes dropped unread. Of the display service's answers only
 their shape is shown (kinds, counts, booleans, member names cut as a service's name is), of a HID
 surface its number and usages and never its product's name, and of every error of these services
-only its kind.
+only its kind. (ACIB-FRONT) The application state notifications `app-state-probe` listens to name
+an application, its executable, its pid and its state, of every application on the phone: they
+stay in memory for the command, and of every application but the one bundle asked for only counts
+are printed.
 
 **No log subscriber, ever, without redaction.** `acib` installs no log subscriber and no
 logger. The library itself traces, at warning level, the whole error dictionary a phone answers
@@ -78,7 +82,9 @@ a CoreDevice request with (idevice 0.1.68, `services/core_device/mod.rs`: "XPC r
 have an output"), which can name other applications, their paths and their processes, and other
 texts of the phone's answers beside it; and (ACIB-3c) its instruments client traces, at debug
 level, every message it sends and reads (`services/dvt/remote_server.rs` 727 and 865), the
-phone's list of running processes among them; with no subscriber those events go nowhere. A
+phone's list of running processes among them; (ACIB-FRONT) its reader of a notification traces, at
+warning level, a member it does not know with its value (`services/dvt/notifications.rs` 118);
+with no subscriber those events go nowhere. A
 subscriber or a logger may be added only with a redaction that holds all of the above. A test
 fails on any new dependency of `acib` (a tripwire against adding one unnoticed, not a proof that
 none of its dependencies could install one), and a comment where `main` would install one says
@@ -885,6 +891,100 @@ either: no identifier of the phone or of any application. A refusal of a step be
 between it and the instruments server (`not_paired`, `session_refused`, `tunnel_failed`,
 `service_not_listed` and the like) is answered as before, with no `stage_ms`.
 
+### Is it in front: `front` and `app-state-probe` (ACIB-FRONT)
+
+No request of the library asks which application is in front: its lists of applications and of
+processes carry no mark of it. These two commands read what can be read, each in one run, and
+neither changes the phone. Both take `--bundle <id>` as `running` does, and take its steps first
+(the lookup, the tunnel, the instruments server's list: above).
+
+- `acib front --device <n> --bundle <id> --expect <shape>`, read-only. `<shape>` is the shape of
+  the frame the question is about, `portrait` or `landscape` (`--expect` is required, and taken by
+  `front` alone). After the steps of `running`, the interface orientation as the reader
+  `springboard` of `orientation` reads it (a lockdown service, no tunnel), within the command's
+  deadline (one the deadline cuts is that reader's `deadline_passed`, the look kept). The line names
+  `expect`; `process`, what `running` names of the bundle (`installed`, `running`, `pids`,
+  `extension_pids`, `located`, `application_located`, or its `problem` with `error_kind`);
+  `interface`, as a reader of `orientation` answers (`{"via":"springboard","orientation":<word>}`,
+  or `{"via":"springboard","problem":<word>,"error":<text>}`; none when the bundle is not
+  installed); and `front`, one of:
+  - `in_front` (status 0): the application's own process is listed and the orientation is of the
+    shape (`portrait` and `portrait_upside_down` are `portrait`; `landscape_right` and
+    `landscape_left` are `landscape`). **Not a proof**: it is what agrees with the application in
+    front. Another view of the same shape over a running application (a system sheet or alert,
+    another application) reads the same, and the frame the question is about was taken before
+    the reads. Seen on a phone on 2026-12-01: with one application in front and another left in
+    the background, both of the shape asked about, `front` answered `in_front` of each; the
+    list still holds the process of an application the phone has suspended.
+  - `not_in_front` (status 0), with `mismatch`, the first read that disagrees: `not_installed` (the
+    lookup does not hold the bundle; no tunnel is built and no orientation read), `not_running`
+    (the list locates processes and none of the application itself), `orientation_differs` (the
+    phone reports an orientation of the other shape; a list that could not be read does not stop
+    this deciding).
+  - `unknown` (status 1), with `problem`, when nothing read disagrees and something was not read:
+    the look's word (`application_lookup_failed`, `bundle_path_unreadable`,
+    `service_handshake_failed`, `process_list_failed`, `process_paths_unreadable`), or, the
+    application running, the orientation's read's word (`orientation_failed`, `service_refused`,
+    `deadline_passed` and the words of the lockdown session), or `orientation_unknown` (the phone
+    reported the orientation unknown).
+
+  A refusal of the whole command (`not_paired`, a word of the tunnel, a `deadline_passed` before
+  the orientation's read) names no `front`: it tells nothing either. For example
+  `{"command":"front","device":3,"bundle":"com.example.app","expect":"landscape","process":
+  {"installed":true,"running":true,"pids":[412],"extension_pids":[],"located":180,
+  "application_located":"directly_inside"},"interface":{"via":"springboard",
+  "orientation":"landscape_right"},"front":"in_front","stage_ms":{…}}`. `front` goes through
+  `usbmuxd`, `application_lookup`, `proxy_tunnel`, `discovery_handshake`, `service_connection`,
+  `server_first_message`, `process_list`, `interface_orientation`.
+- `acib app-state-probe --device <n> --bundle <id> [--wait-ms <ms>]`, read-only: what the
+  instruments server's application state notifications say, to tell whether they could answer
+  which application is in front. After the steps of `running` (a bundle the lookup does not hold
+  answers `not_installed`, status 1, and a look that told nothing its word, nothing listened to),
+  on the same connection to the instruments server, its channel of application notifications
+  (`com.apple.instruments.server.services.mobilenotifications`, as the library's
+  `NotificationsClient::new` opens it: idevice 0.1.68, `services/dvt/notifications.rs` 40-48;
+  `channel_refused` with `error_kind` when it is not opened) and on it the request
+  `setApplicationStateNotificationsEnabled:` with the archived `true`, no answer asked for, as the
+  library's `start_notifications` sends it (51-59; the memory notifications it turns on beside are
+  not asked for; `notifications_enable_failed` with `error_kind` when it cannot be written). Then,
+  for `--wait-ms` (1 to 120000, default 4000) and no later than the command's deadline less
+  500 ms, each notification is read as it comes, by the library's own reader (`get_notification`,
+  72-143); a message it reads whole but not as a notification is counted (`unreadable`) and the
+  reading goes on; a read that fails ends the wait (`notifications_read_failed` with `error_kind`,
+  status 1, what came before kept). Then the same request with `false` turns them off
+  (`turned_off`, and `off_error_kind` of its error). The line names `installed`, `running` and
+  `pids` (the look's, before the notifications) and `notifications`: `waited_ms`; `received`,
+  `processes` (distinct pids) and `unreadable`, counts alone; `first_ms`, when the first came;
+  `window_ms` (the first 1000 ms, or the whole wait when shorter), `in_window`, how many came in
+  it, and `on_open`, of how many processes: `nothing`, `one_process` or `several_processes`;
+  `target_count` and `target`, the bundle's own application's notifications (the first 64), each
+  with `ms` (from the request that turned them on), `pid`, `state` (the phone's description of
+  the state, as it gave it), `notification` (the notification's own word), each text cut as a
+  service's name is (`withheld` when it could carry an identifier), and `by`, how it was told to
+  be the application's: `pid` (one of the look's `pids`), `path` (its `execName`, read as a place,
+  is the application itself by `running`'s rule; an extension's is not) and `name` (its `appName`
+  is the bundle identifier, without regard to case). Of every other application, nothing but the
+  counts. `app-state-probe` goes through `usbmuxd`, `application_lookup`, `proxy_tunnel`,
+  `discovery_handshake`, `service_connection`, `server_first_message`, `process_list`,
+  `notifications_on`, `notifications_wait`, `notifications_off`.
+
+  **Reading it on a phone**: with nothing launched or switched while it listens,
+  `on_open` `several_processes`, the application among `target` within `window_ms`, means turning
+  the notifications on brings an account of the present, so one run can tell what is in front;
+  `nothing` means they tell only what changes after they are turned on (a mode that stays up would
+  then be needed, which this version does not have). Bringing another application to the front and
+  back while it listens shows which `state` words mark the application coming to the front and
+  leaving it, and which of `by` the phone's notifications allow.
+
+  **Read on a phone** (2026-12-01): turning the notifications on brought one notification of
+  every process within the first milliseconds (`on_open` `several_processes`, the application
+  among `target`, told `by` `pid` and `path`). The `state` of the application in front was
+  `Running`, and of one left in the background `Suspended`. While the command listened, the
+  application brought forward gave `Running`, and another brought forward in its place gave
+  `Suspended` of it within a second. So one run can tell an application that is not in front
+  (`Suspended`); whether `Running` is ever said of an application behind another was not seen.
+  `front` does not read these notifications in this version.
+
 ### Touching the screen: `hid-probe`, `stream`, `tap`, `long-tap`, `swipe`, `drag` (ACIB-TOUCH)
 
 Through the library's feature `display_stream` (idevice 0.1.68, `services/core_device/display_stream/`
@@ -941,6 +1041,32 @@ this section.
   its corner hold as the pause at every inner point and 0 at the last; its drag with a pause and a
   brake is three points, the drag's and the brake's durations as the two segments and the pause at
   the second point (without a brake, two points and the pause at the second).
+- `acib release --device <n>` (ACIB-FRONT): no gesture, only what a gesture sends before its press
+  and after its lift. An `acib` killed in a gesture leaves its stream and its press on the phone
+  (seen on a phone on 2026-12-01: the stream still had its sessions and the pressed tab stayed
+  lit), so whoever killed it sends this to stop the stream. **It does not end the press.** Seen on
+  the same phone: after `release`, sent twice, the tab stayed pressed, as it did after ten seconds
+  left alone, after `launch` of the application already in front and after `stream`. What ended
+  it was the next whole tap of a new run (at the pressed tab or at another) and, as well, another
+  application brought forward; either way the press was cancelled and not completed (a pressed
+  tab that was not the selected one did not become selected). So whoever killed a gesture also
+  ends the press by one of those two, and until then the application holds a finger down. As a
+  gesture takes them: the stream started (the phone drops a synthetic touch
+  while no stream is on, so the clearing reaches it whether or not a stream was left on), held
+  300 ms, the HID service connected and its list read (it must hold 257); then **the clearing
+  alone**, one report lifting every identity, 0 to 4, at the centre of the screen, and nothing
+  else; then the stop of every stream (the library's `stop_media_stream` asks the display service
+  to stop all of them, `stopAll`: its own and one left; sent whenever the display service is
+  connected, whether or not its own start was sent) and the server's status read again
+  (`stopped_status`, a part as above). The line names `cleared` (whether the clearing was sent;
+  `clear_error_kind`), `stream` (as above; `stopped`, whether the stop was answered) and
+  `stopped_status`; status 0 when the clearing was sent and the stop answered. Nothing pressed and
+  no stream left on is the same run, answered alike. Its words are those of a gesture before its
+  press, `release_all_failed`, `no_time_left` (the clearing not sent by the lift's deadline, below)
+  and the stop's. `--timeout-ms` must be longer than the 3000 ms the touch commands keep, else
+  `command_line_invalid`. It goes through `usbmuxd`, `proxy_tunnel`, `discovery_handshake`,
+  `display_connection`, `stream_start`, `stream_settle`, `hid_connection`, `hid_surfaces`,
+  `release_all`, `stream_stop`, `stopped_status`.
 
 **The frame and the turn.** `--frame <W>x<H>` (each 1 to 16384) is the frame the pixels are of,
 and `--orientation` how it is read: `portrait`, `landscape_right` or `landscape_left` (the words
@@ -1027,11 +1153,17 @@ phone's state changes):
    a `screenshot`: passes when the second picture differs from the first below the status bar and
    the third does not, `acib running` names the same pid throughout, and `released` is true.
 4. T4: `acib long-tap … --hold-ms 5000`, and the process killed during the hold; then a tap as in
-   T3: passes when the screen answers it as in T3 (the clearing lifted what was left). A gesture
+   T3: passes when the screen answers it as in T3 (the tap's own press ends what was left; the
+   clearing alone does not, `release` above). A gesture
    whose hold does not fit what is left of the deadline is refused before any press
    (`no_time_left`, the stream stopped); a deadline that comes during a gesture whose sends are
    slower than planned (`gesture_deadline_reached`, the lift sent after it) is held by the tests,
-   not made on the phone.
+   not made on the phone. (ACIB-FRONT) Then a long tap killed the same way and, in place of the
+   tap, `acib release --device <n>`: passes when `cleared` and `stopped` are true and
+   `stopped_status` shows no session where the killed run's stream had its sessions (the tab
+   stays pressed until a whole tap or another application in front: made on a phone on
+   2026-12-01, `release` above); and `release` once more with nothing held and no stream on:
+   passes when it answers the same, status 0.
 5. T5: `acib swipe … --from <x>,<y> --to <x>,<y>` on the clock's list of world clocks, and
    `acib long-tap …` on a tab: passes when the list scrolled and nothing else was hit.
 6. T6: once a landscape frame's size is known, a tap on a harmless place of a landscape
@@ -1345,7 +1477,8 @@ The problem words: `command_line_invalid`, `async_runtime_failed`, `deadline_pas
 `launch_failed`, `still_running`, `not_installed`, `stream_start_failed`,
 `stream_start_unanswered`, `no_time_left`, `hid_surfaces_failed`, `touchscreen_not_listed`,
 `release_all_failed`, `touch_send_failed`, `gesture_deadline_reached`, `release_failed`,
-`stream_stop_failed`, `stream_stop_unanswered`. The error kinds:
+`stream_stop_failed`, `stream_stop_unanswered`, `orientation_unknown`,
+`notifications_enable_failed`, `notifications_read_failed`. The error kinds:
 `device_refused`, `answer_unreadable`, `connection_failed`, `xpc_failed`, `other` (each named,
 with its cause, where `probe`'s ways and `running`, `launch` and `stop` are described above; of
 the touch commands, `device_refused` is the display service's or the HID service's own refusal,
@@ -1364,12 +1497,13 @@ starts a service and asks nothing of the lock. Apple's public developer document
 this names no such query either. So `probe` does not tell a locked phone from an unlocked one:
 running it once with the phone locked and once unlocked is what tells whether the lock matters.
 
-Not in this version: which application is in front (the library offers no way to ask it: its
-lists of applications and processes carry no mark of the application in front, and its
-application state notifications tell only what changes after they are turned on, so there is no
-command for it), keys and text (ACIB-TOUCH: touches are in it), pairing, mounting an image, the
-pictures of the screen's media stream (`stream` and the gestures start it and never read it), and
-a mode that stays up between requests.
+Not in this version: a sure answer to which application is in front (the library offers no
+request that asks it: its lists of applications and processes carry no mark of the application in
+front; ACIB-FRONT: `front` reads what agrees with it, and `app-state-probe` what the application
+state notifications give, whose source does not show whether turning them on brings an account
+of the present: "Is it in front", above), keys and text (ACIB-TOUCH: touches are in it), pairing,
+mounting an image, the pictures of the screen's media stream (`stream` and the gestures start it
+and never read it), and a mode that stays up between requests.
 
 ## Clean room
 
@@ -1388,4 +1522,8 @@ the stream and the probe of the display and HID services were derived from the l
 source (0.1.68, `services/core_device/hid.rs` and `services/core_device/display_stream/`), its own
 MIT-licensed examples (`tools/src/hid.rs`, `tools/src/coredevice_stream.rs`, at its tag `v0.1.68`),
 the UDP sockets of `jktcp` 0.1.8 (`handle.rs`) and nothing else; no copyleft project's code was
-read.
+read. (ACIB-FRONT) `front`, `release` and `app-state-probe` were derived from the library's own
+source (0.1.68: `services/dvt/notifications.rs`, `services/dvt/remote_server.rs`,
+`services/core_device/display_stream/client.rs`), its own MIT-licensed example
+(`tools/src/notifications.rs`, at its tag `v0.1.68`) and this program's own commands, and nothing
+else.
