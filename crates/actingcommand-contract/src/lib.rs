@@ -9,6 +9,9 @@
 #![allow(clippy::result_large_err)]
 
 pub mod agent;
+// Workflow #479 APP-SYS (since 0.12.116): a game root's applications table, a server's application
+// per device system.
+pub mod applications;
 pub mod backend_open;
 pub mod candidate_projection;
 pub mod capture_geometry;
@@ -74,6 +77,7 @@ pub mod taskflow;
 pub mod types;
 
 pub use agent::*;
+pub use applications::*;
 pub use backend_open::*;
 pub use candidate_projection::*;
 pub use capture_geometry::*;

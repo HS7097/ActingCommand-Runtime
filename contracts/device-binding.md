@@ -689,6 +689,13 @@ else runs on it.
   as a capture's does. The capability table's three application rows are
   `acib_application_lifecycle`, not verified. Its input still has no backend, so the handset stays
   inert and unscheduled (availability withdrawn under `device_system:ios`).
+- **Its application in the game's table** (Workflow #479 APP-SYS, since 0.12.116). The bundle an
+  iOS handset's commands name is its configuration's `application_id`, as every instance's. A game
+  root's `applications.json` may declare a server's iOS identifier apart from its Android one
+  (`system_application_ids`, [resource-declarations.md](resource-declarations.md), "The
+  applications table"); where the Runtime compares an instance's application with the one its
+  game declares (the idle action's `close_app`), it takes the row of the instance's device system,
+  `ios` for an iOS handset, and the server's `application_id` when no such row is written.
 
 ## Later slices
 

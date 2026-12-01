@@ -893,6 +893,12 @@ impl DeclarationReader {
                     ),
                 ));
             }
+            // Workflow #479 APP-SYS: the server's application per device system, held to the
+            // contract crate's one check of the member, its place named.
+            if let Some(rows) = &entry.system_application_ids {
+                actingcommand_contract::check_system_application_ids(server, rows)
+                    .map_err(|issue| invalid(path, &issue.to_string()))?;
+            }
             if let Some(previous) = owners.insert(entry.application_id.as_str(), server) {
                 return Err(invalid(
                     path,
@@ -1474,10 +1480,19 @@ struct ApplicationEntry {
     /// Absent stays `None`; a present value must be a string (explicit `null` fails).
     #[serde(default, deserialize_with = "present_string")]
     default_package_id: Option<String>,
+    /// Workflow #479 APP-SYS: the server's application per device system, rows `{system,
+    /// application_id}`. Absent stays `None`; a present value (`null` too) is held to the contract
+    /// crate's `check_system_application_ids`.
+    #[serde(default, deserialize_with = "present_value")]
+    system_application_ids: Option<Value>,
 }
 
 fn present_string<'de, D: serde::Deserializer<'de>>(value: D) -> Result<Option<String>, D::Error> {
     <String as serde::Deserialize>::deserialize(value).map(Some)
+}
+
+fn present_value<'de, D: serde::Deserializer<'de>>(value: D) -> Result<Option<Value>, D::Error> {
+    <Value as serde::Deserialize>::deserialize(value).map(Some)
 }
 
 /// Only the table directly under the repository root belongs to the applications family.

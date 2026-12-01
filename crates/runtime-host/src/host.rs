@@ -206,6 +206,9 @@ mod evidence_export;
 mod facts;
 // IDLE-1 (Alice's ruling 41): the idle action of an instance with no task soon, and its wake.
 mod idle;
+// #479 APP-SYS: the one read of the application a game's table declares for an instance's system.
+#[cfg(test)]
+pub(crate) use idle::{DeclaredApplicationMiss, declared_application_id};
 // ISO-M (#419): the failure scope core, the closed Global list and `contain_failure`.
 pub(crate) mod failure_scope;
 mod failure_settlement;

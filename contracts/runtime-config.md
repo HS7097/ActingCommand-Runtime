@@ -1399,8 +1399,11 @@ than the gap the step is taken from (`close_app`'s `idle.min_gap_ms`; under `aut
 `stop_emulator`'s `idle.stop_emulator_min_gap_ms` and a rest's `idle.return_home_min_gap_ms`) leaves
 the instance alone: nothing is sent and nothing is recorded, and a later check decides again.
 `close_app` stops the application `<standard_packs.root>/<game>/applications.json`
-declares for the instance's server (`servers.<server>.application_id`), which must be the
-instance's assigned application, through the application lifecycle path; `stop_emulator` is the
+declares for the instance's server (`servers.<server>.application_id`; since 0.12.116, Workflow
+#479 APP-SYS, the row of the instance's device system in the server's `system_application_ids`
+when it writes one, [resource-declarations.md](resource-declarations.md), "The applications
+table"), which must be the instance's assigned application, through the application lifecycle
+path; `stop_emulator` is the
 emulator-control Stop on the claim's key (the fence on the key, the retained session's close, the
 provider's Stop, never MuMuManager `api`). The wake comes at the next due time minus the action's
 wake lead, or at once when a later evaluation shows a due task: after `close_app` the startup

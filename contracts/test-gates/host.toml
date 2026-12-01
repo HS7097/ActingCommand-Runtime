@@ -5458,3 +5458,12 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_511_hostdesk2::hostdesk2_a_setting_the_host_program_does_not_meet_holds_and_refuses_nothing",
 ]
 incident = ["#511 HOSTDESK-2"]
+
+# Workflow #479 APP-SYS (0.12.116; contracts/resource-declarations.md, "The applications table"; contracts/runtime-config.md, the idle action; no new code): the Runtime's one read of the application a game's table declares, close_app's, takes the row of the instance's device system. The reader (host::idle::declared_application_id) on a game root of its own: a table without system_application_ids gives application_id on Android and iOS; an ios row is iOS's while Android keeps application_id; an android row Android's while iOS keeps it; a table that declares none, and a root without the file, keep their refusal's text of before; a word of no system refuses both systems with its place in the detail (h1). Through the host, an emulator instance (its configured application neutral.application) under close_app with a plan whose next task is four hours away: a table whose server writes only an ios row closes it as before, one whose android row is its own beside another application_id closes it, and one whose android row is another application refuses it invalid_application_identity naming that application, nothing stopped, the Runtime going on (h2)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_479_app_sys::app_sys_h1_the_reader_takes_the_id_the_table_declares_for_the_instances_system",
+    "actingcommand-runtime-host::lib::tests::gate_479_app_sys::app_sys_h2_close_app_takes_the_android_row_of_an_emulator_instance_and_refuses_another",
+]
+incident = ["#479 APP-SYS"]

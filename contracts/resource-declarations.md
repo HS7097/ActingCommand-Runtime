@@ -75,7 +75,8 @@ Each `servers.<server>` entry of the applications table carries `application_id`
 non-empty string of at most 128 bytes matching `^[a-z0-9]+(\.[a-z0-9_]+)+$`; when
 absent the server declares no default package. The validator does not check it against
 sealed packs; the resource repository's bundle generator does and fails when the named
-package is not sealed.
+package is not sealed. Since 0.12.116 an entry may also carry `system_application_ids`, the
+server's application per device system ([The applications table](#the-applications-table)).
 
 The source maintenance array uses exactly `package_id`, `server` and `uses`, with the
 shared bundle field types and identifier bounds. An empty array is valid. The contract
@@ -1802,3 +1803,56 @@ transition frame of a stretch; `page_id` the page it suppresses), `left` (the fi
 `page_id` the page on it, `loading_exit_gap_ms` the time since the stretch's last transition frame)
 or `limit_reached` (once per allowance), with `loading_page_id` (the stretch's first loading page),
 `loading_ms`, `loading_limit_ms` and `pack_operation_id` (none for a page wait).
+
+### The applications table
+
+Workflow #479 APP-SYS (since 0.12.116; `package` revision 41,
+[component-interfaces.md](component-interfaces.md)). One server's application may be known by
+another identifier on another device system: an Android package name, an iOS bundle identifier. A
+`servers.<server>` entry of `applications.json` may therefore write, beside its
+`application_id`, the member `system_application_ids`, a list of rows:
+
+```json
+"servers": {"test": {
+  "application_id": "com.example.neutral", "label": "Test",
+  "system_application_ids": [{"system": "ios", "application_id": "com.example.Neutral-Phone"}]
+}}
+```
+
+- **Its rules.** A list of 1 to 2 rows; each row an object of exactly `system` and
+  `application_id`; `system` a word of the closed pair of device systems, `android` or `ios`
+  (the words of an instance's `device.system`, [device-binding.md](device-binding.md)), each
+  system once at most; `application_id` a dotted identifier of at most 255 bytes of its system's
+  form: Android's as the entry's own `application_id` (each segment a letter followed by letters,
+  digits or `_`), iOS's each segment one or more letters, digits or `-`. `null` is no list.
+- **What it means.** The application of a server on a device system is the `application_id` of
+  that system's row, and the entry's `application_id` for a system without a row; a table without
+  the member is read as before, byte for byte, by every reader. One function says it, the contract
+  crate's `server_application_id`, and every reader takes it: the Runtime's idle action
+  `close_app`, which takes the application of the instance's device system (its registration's:
+  a handset's own system, an emulator's Android) and checks, as before, that it is the instance's
+  configured `application_id` (`invalid_application_identity` otherwise, naming the declared one;
+  [runtime-config.md](runtime-config.md), the idle action), and the Lab's `instance add`, which
+  writes the one on Android for the emulator it adds ([install-cli.md](install-cli.md)). Every
+  other place where the Runtime needs an instance's application (its application commands, the
+  foreground gate, a handset's start gate, a device group's switch) takes the instance's own
+  configured `application_id`, as before: that identifier is already its own device's.
+- **Who checks it.** One check, the contract crate's `check_system_application_ids`, in each tool,
+  each refusal the tool's existing one with its place: `resource validate`
+  (`resource_declaration_invalid`, its message naming
+  `servers.<server>.system_application_ids[<row>].<member>`), `package bundle`
+  (`package_bundle_applications_invalid`, the same place) and `standard-pack check` of a root
+  that holds the table (`standard_pack_root_invalid`, `standard_pack_problem` `malformed`,
+  `json_pointer` `/servers/<server>/system_application_ids/<row>/<member>`; a table that does not
+  read as JSON there is refused at the document's pointer). A word that is neither `android` nor
+  `ios` is refused at the row's `system`, and a system written twice at the second row's `system`.
+  The Runtime's reader runs the same check: a member that breaks its rules refuses `close_app`
+  (`invalid_application_identity`, its place in the detail), whatever system was asked for.
+- **An earlier build.** A Runtime of 0.12.115 or before reads the table as if the member were not
+  there: its `close_app` compares the instance's application with `application_id` alone, so an
+  instance whose system's row differs from it has its close refused (that instance's action alone;
+  its application is left running), and an iOS handset is never acted on by its idle action (it
+  is inert there). Its Lab refuses the table in `resource validate` (an unknown member), lays it
+  byte for byte in `package bundle`, and writes `application_id` in `instance add`. A bundle whose
+  table writes the member declares `package` [41, 41], which the installer's `place` of an earlier
+  build refuses at its `package` edge.

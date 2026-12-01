@@ -1078,3 +1078,14 @@ tests = [
     "actingcommand-contract::lib::runtime::gate_482_t::t_a_request_without_paths_is_todays_and_one_with_paths_round_trips",
 ]
 incident = ["#482 T"]
+
+# Workflow #479 APP-SYS (0.12.116; package 41; contracts/resource-declarations.md, "The applications table"; no new code): a server's entry of a game root's applications.json may write system_application_ids, rows {system, application_id}, system android or ios. The one rule server_application_id: a table without the member gives application_id on both systems, and no entry, no application_id, a blank or a number Undeclared on both, as the readers answered before (1); an ios row is iOS's while Android keeps application_id, an android row Android's while iOS keeps it, both rows each its own, a row answering where the entry has no application_id (2); the one check check_system_application_ids refuses, whatever system is asked for, a word of no system ("windows", "IOS") at its row's system and a system written twice at the second row's system (SystemTwice, first 0), each with its place servers.<server>.system_application_ids[<row>].<member> and its JSON pointer, and so a member that is no list, null, empty or of three rows, a row that is no object, an unknown member, a missing system or application_id, an Android id of the iOS form, an iOS id with _ and an undotted id; 255 bytes taken, 256 refused (3); applications_write_system_ids: a table that writes the member in a server's entry, whatever it holds (null too, after a byte order mark too), needs package 41, a table without it, the name at the top level and a file that is no JSON none (4)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::applications::gate_479_app_sys::app_sys_c1_without_the_member_both_systems_take_application_id",
+    "actingcommand-contract::lib::applications::gate_479_app_sys::app_sys_c2_each_system_takes_its_own_row_and_a_system_without_one_application_id",
+    "actingcommand-contract::lib::applications::gate_479_app_sys::app_sys_c3_a_wrong_word_or_a_system_written_twice_is_refused_at_its_place",
+    "actingcommand-contract::lib::applications::gate_479_app_sys::app_sys_c4_a_table_writing_the_member_needs_package_41_and_one_without_it_none",
+]
+incident = ["#479 APP-SYS"]

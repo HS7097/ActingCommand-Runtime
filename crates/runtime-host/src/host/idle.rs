@@ -441,6 +441,58 @@ fn idle_error(
     error
 }
 
+/// #479 APP-SYS: why [`declared_application_id`] gives no application; its text is the detail of
+/// the idle action's `invalid_application_identity`, the text of before for a table without
+/// `system_application_ids`.
+#[derive(Debug)]
+pub(crate) enum DeclaredApplicationMiss {
+    /// `applications.json` does not read.
+    Unreadable(std::io::Error),
+    /// It is no JSON.
+    NotJson(serde_json::Error),
+    /// It declares no application of the server for the system, or the server's
+    /// `system_application_ids` breaks its rules (with its place).
+    Table(actingcommand_contract::DeclaredApplicationIssue),
+}
+
+impl std::fmt::Display for DeclaredApplicationMiss {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unreadable(error) => {
+                write!(formatter, "{APPLICATIONS_FILE} does not read: {error}")
+            }
+            Self::NotJson(error) => write!(formatter, "{APPLICATIONS_FILE} is no JSON: {error}"),
+            Self::Table(actingcommand_contract::DeclaredApplicationIssue::Undeclared) => write!(
+                formatter,
+                "{APPLICATIONS_FILE} declares no servers.<server>.application_id for the instance's server"
+            ),
+            Self::Table(actingcommand_contract::DeclaredApplicationIssue::Rows(issue)) => {
+                write!(formatter, "{APPLICATIONS_FILE}: {issue}")
+            }
+        }
+    }
+}
+
+/// #479 APP-SYS (`contracts/resource-declarations.md`, "The applications table"): the application
+/// the game root `game_root`'s `applications.json` (a leading byte order mark skipped) declares for
+/// the server `server` on the device system `system`, by the contract crate's one rule
+/// (`server_application_id`: the system's row of `system_application_ids`, else
+/// `application_id`); otherwise why not.
+pub(crate) fn declared_application_id(
+    game_root: &Path,
+    server: &str,
+    system: actingcommand_contract::DeviceSystem,
+) -> Result<String, DeclaredApplicationMiss> {
+    let bytes =
+        fs::read(game_root.join(APPLICATIONS_FILE)).map_err(DeclaredApplicationMiss::Unreadable)?;
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
+    let value = serde_json::from_slice::<serde_json::Value>(bytes)
+        .map_err(DeclaredApplicationMiss::NotJson)?;
+    actingcommand_contract::server_application_id(&value, server, system)
+        .map(str::to_owned)
+        .map_err(DeclaredApplicationMiss::Table)
+}
+
 /// #503 MEM-R (register §1.561): the wake of the idle plan's stop relief takes, from the plan's
 /// next due time `next_due_unix_ms` less the wake lead of `stop_emulator` in effect under `config`
 /// (at once when that is now or has passed; none when no task wakes). #503 MEM-3 (register
@@ -2353,9 +2405,11 @@ impl HostShared {
     }
 
     /// The application id `<standard_packs.root>/<game>/applications.json` declares for the
-    /// instance's server (`servers.<server>.application_id`); `invalid_application_identity`
-    /// (with what is missing) when there is no root, no file, no such member, or the file does
-    /// not read.
+    /// instance's server (`servers.<server>.application_id`); #479 APP-SYS: on the instance's
+    /// device system, its registration's (a handset's own system, an emulator's Android), by the
+    /// one rule [`declared_application_id`] reads it with. `invalid_application_identity` (with
+    /// what is missing) when there is no root, no file, no such member, the file does not read,
+    /// or its `system_application_ids` breaks its rules.
     fn declared_application(&self, pending: &PendingIdleAction) -> RuntimeHostResult<String> {
         let missing = |detail: String| {
             idle_error(
@@ -2379,24 +2433,13 @@ impl HostShared {
             .standard_packs
             .root()
             .ok_or_else(|| missing("no standard_packs.root is configured".to_owned()))?;
-        let path = root.join(game).join(APPLICATIONS_FILE);
-        let bytes = fs::read(&path)
-            .map_err(|error| missing(format!("{APPLICATIONS_FILE} does not read: {error}")))?;
-        let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
-        let value = serde_json::from_slice::<serde_json::Value>(bytes)
-            .map_err(|error| missing(format!("{APPLICATIONS_FILE} is no JSON: {error}")))?;
-        value
-            .get("servers")
-            .and_then(|servers| servers.get(server))
-            .and_then(|server| server.get("application_id"))
-            .and_then(serde_json::Value::as_str)
-            .filter(|application_id| !application_id.trim().is_empty())
-            .map(str::to_owned)
-            .ok_or_else(|| {
-                missing(format!(
-                    "{APPLICATIONS_FILE} declares no servers.<server>.application_id for the instance's server"
-                ))
-            })
+        // #479 APP-SYS: the instance's device system, as its registration holds it.
+        let system = lock(&self.registered_instances, IdleLocation::Action)?
+            .get(&pending.instance_id)
+            .and_then(RegisteredInstance::handset_system)
+            .unwrap_or(actingcommand_contract::DeviceSystem::Android);
+        declared_application_id(&root.join(game), server, system)
+            .map_err(|miss| missing(miss.to_string()))
     }
 
     /// One instance's idle failure through the one decision point (#419): a failure of the
