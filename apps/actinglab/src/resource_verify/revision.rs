@@ -101,6 +101,10 @@
 //! - **A list reading that writes how many it passed over, or must be read whole**, 39 (Workflow
 //!   #482 K1-L and 6b): the members `passed_over_fact_key` and `on_unresolved` of an operation's
 //!   `read_list`, whatever they hold, in a pack of either mode, two rows of [`ROWS`].
+//! - **A second key for a passed-over end**, 39 (Workflow #482 K1-S2): the member
+//!   `passed_over_key` of a select step's `on_empty` and the member `uncertain` of a
+//!   `scheduling_outcome` mapping, whatever they hold, in a pack of either mode, two rows of
+//!   [`ROWS`].
 //!
 //! Any other file needs nothing here, and so does a JSON file that does not read (the format step
 //! refuses it). A feature that adds a `package` revision adds its row here, in its own slice.
@@ -223,6 +227,10 @@ const SELECT_OTHERS_REVISION: u64 = 38;
 /// be read whole (Workflow #482 K1-L and 6b), the members `passed_over_fact_key` and
 /// `on_unresolved` of an operation's `read_list` (two rows of [`ROWS`]).
 const LIST_PASSED_OVER_REVISION: u64 = 39;
+/// Revision 39: a select step's second key for a passed-over end (Workflow #482 K1-S2), the member
+/// `passed_over_key` of its `on_empty` and the member `uncertain` of a mapping (two rows of
+/// [`ROWS`]).
+const PASSED_OVER_END_REVISION: u64 = 39;
 const VARIABLES: &str = "variables";
 const PROVIDES: &str = "provides";
 const IRREVERSIBLE: &str = "irreversible";
@@ -355,11 +363,11 @@ const fn when(
 /// (Workflow #455 TK-1) 26, (Workflow #503 LIST-A) 27, (Workflow #503 LIST-B) 29, (Workflow #503
 /// LIST-C) 30, (Workflow #503 LIST-D) 31, (Workflow #506 S1) 33, (Workflow #506 S2) 34 and
 /// (Workflow #506 S5) 35, and (Workflow #506 S4) 36, and (Workflow #500 SEEK) 37, and (Workflow
-/// #482 K1-S1) 38, and (Workflow #482 K1-L and 6b) 39, and the register sections they cite, and
-/// the B train's sections, put into a revision: each with its file, its place, what it holds, its
-/// condition and its revision (`contracts/resource-verify.md`, "The `package` revision", lists
-/// them with their sources).
-const ROWS: [Row; 68] = [
+/// #482 K1-S1) 38, and (Workflow #482 K1-L and 6b, and K1-S2) 39, and the register sections they
+/// cite, and the B train's sections, put into a revision: each with its file, its place, what it
+/// holds, its condition and its revision (`contracts/resource-verify.md`, "The `package` revision",
+/// lists them with their sources).
+const ROWS: [Row; 70] = [
     // 4, Workflow #411 B15 (register §1.110 B15-10, §1.111): a `scheduling_outcome` mapping's
     // `remedy`, `control.json`'s `provides`.
     row(TASK, "remedy", Place::Under("mappings"), 4),
@@ -766,6 +774,24 @@ const ROWS: [Row; 68] = [
         "on_unresolved",
         Place::Under("read_list"),
         LIST_PASSED_OVER_REVISION,
+    ),
+    // 39, Workflow #482 K1-S2 (contracts/selection-graph.md, "A second key for a passed-over
+    // end"): a select step's `on_empty.passed_over_key` and a mapping's `uncertain`, whatever they
+    // hold and in a pack of either mode: every Runtime before it refuses each name at its
+    // declaration gate, whose `on_empty` and mapping objects deny unknown members (`UnknownField`
+    // at `/operations/<i>/select/on_empty/passed_over_key` and at
+    // `/scheduling_outcome/mappings/<j>/uncertain`).
+    row(
+        TASK,
+        "passed_over_key",
+        Place::Under(ON_EMPTY),
+        PASSED_OVER_END_REVISION,
+    ),
+    row(
+        TASK,
+        "uncertain",
+        Place::Under(MAPPINGS),
+        PASSED_OVER_END_REVISION,
     ),
 ];
 

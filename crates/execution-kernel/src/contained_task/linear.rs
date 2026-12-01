@@ -1472,16 +1472,19 @@ impl TaskProgram {
                 return Err(invalid("designated_operation", None));
             }
             // Workflow #463 K1: the page of each select step that declares `on_empty`, on which
-            // its empty decision ends the run.
+            // its empty decision ends the run. Workflow #482 K1-S2: with its `passed_over_key`,
+            // when it declares one, which ends it there too, an uncertain end.
             let empty_ends = plan
                 .steps
                 .iter()
                 .zip(&self.operations)
                 .filter_map(
                     |(step, operation)| match (&step.from, operation.on_empty_key()) {
-                        (LinearFrom::Page(page), Some(key)) => {
-                            Some((page.as_str(), key, operation))
-                        }
+                        (LinearFrom::Page(page), Some(key)) => Some((
+                            page.as_str(),
+                            (key, operation.on_empty_passed_over_key()),
+                            operation,
+                        )),
                         _ => None,
                     },
                 )
@@ -1493,7 +1496,9 @@ impl TaskProgram {
             // (`ending_page`). The host keys a run by the one mapping that lists the page it
             // finished on: one detector page that two mappings list, in two spellings the
             // declaration's own check (`mapping_overlap`, which compares them as written) does
-            // not see, is `terminal_page_duplicate`.
+            // not see, is `terminal_page_duplicate`. Workflow #482 K1-S2: the host keys an
+            // uncertain end among the `uncertain` mappings and every other end among the others,
+            // so only two mappings of one kind that list one page are.
             let on_path = |page: &str| {
                 plan.steps.iter().any(|step| {
                     step.to == page
@@ -1521,7 +1526,7 @@ impl TaskProgram {
                 for page in mapping.terminal_pages() {
                     let page = resolve(page.as_str())?;
                     if listed
-                        .insert(page.clone(), index)
+                        .insert((page.clone(), mapping.uncertain()), index)
                         .is_some_and(|other| other != index)
                     {
                         return Err(invalid("terminal_page_duplicate", None));
@@ -1550,20 +1555,27 @@ impl TaskProgram {
             // the page-graph coverage check that gives an `on_empty` page its key is not run
             // here: by the one keyed-terminal rule, exactly one mapping lists the step's page,
             // and its key is the step's `on_empty` key. The task has no designated effect.
-            for (page, key, operation) in empty_ends {
+            // Workflow #482 K1-S2: and for its `passed_over_key`, exactly one `uncertain` mapping
+            // lists the page, and its key is that key (the same refusal).
+            for (page, (key, passed_over_key), operation) in empty_ends {
                 // K1 fix round 1: nor is that page the target page. Its one mapping would be the
                 // `on_empty` key's, and the host, which keys a run by the page it finished on,
                 // would record a run that reached the target as one that found nothing.
                 if page == plan.target {
                     return Err(invalid("select_on_empty_target", Some(operation)));
                 }
-                if !keyed_terminal_holds(
-                    declaration,
-                    SchedulingEffectCondition::NoDesignatedEffect,
-                    key,
-                    &|mapped: &str| crate::page_anchor_matches(&control.game, page, mapped),
-                ) {
-                    return Err(invalid("select_on_empty_terminal", Some(operation)));
+                let ends = std::iter::once((key, false))
+                    .chain(passed_over_key.map(|passed_over_key| (passed_over_key, true)));
+                for (key, uncertain) in ends {
+                    if !keyed_terminal_holds(
+                        declaration,
+                        SchedulingEffectCondition::NoDesignatedEffect,
+                        key,
+                        uncertain,
+                        &|mapped: &str| crate::page_anchor_matches(&control.game, page, mapped),
+                    ) {
+                        return Err(invalid("select_on_empty_terminal", Some(operation)));
+                    }
                 }
             }
             plan.endings = endings;

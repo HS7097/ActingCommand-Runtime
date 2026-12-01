@@ -656,6 +656,12 @@ listed is present (section Ending empty), and lets the `expect_after` of any ope
   `"others": "pass_over"` (section Ending empty, "Passing over a name out of the dictionary"). The
   source gate takes the word `pass_over` alone (`InvalidValue` for another word, `InvalidType` for
   no string, at `/operations/<i>/select/others`); `null` is absent.
+- Workflow #482 K1-S2 (since 0.12.112, `package` revision 39): a step that declares `others` may
+  also declare `on_empty: {"outcome_key": "<key>", "passed_over_key": "<key>"}` (section Ending
+  empty, "A second key for a passed-over end"). The source gate takes `passed_over_key` as a
+  string (`InvalidType` otherwise) only beside `others` and only when it differs from
+  `outcome_key` (`InvalidValue` for either, at `/operations/<i>/select/on_empty/passed_over_key`);
+  `null` is absent.
 - A single-frame select may also declare `confirm` (Workflow #411 B4, register §1.166):
   `"candidate_set"`, the default, compares the candidate sets of the two frames (section
   Execution); `"decision"` compares their decisions (section Confirming by the decision). A
@@ -745,7 +751,7 @@ task. Each refusal names its file and the JSON pointer of the offending field:
 | `scan` holds `identity_feature`, `axis`, `advance`, `reposition`, `settle`, `track`, `start`, `end` and `bounds` (`MissingField`), and optionally `early_stop`; any other member is `UnknownField`. Admission reads their values. Workflow #463 K-c (since 0.12.70, `package` revision 18): `end` may be left out when the scan declares `early_stop`; a scan with neither is refused as a missing `end` always was (`MissingField`), because it could only fail; a `null` member is an absent one. | `…/select/scan/<member>` | `task.json` |
 | Workflow #463 K-c: a step whose `scan` declares no `end` declares no `on_empty` (`InvalidValue`): such a scan never covers its list, so rule 1 of section Select over a scan, which needs complete coverage, could never end the step empty. | `…/select/on_empty` | `task.json` |
 | Workflow #503 LIST-C (since 0.12.97, `package` revision 30): a scan's `end`, of a select step or of a list reading ([resource-readings.md](resource-readings.md), "List readings"), that writes `require_stationary` writes it `true`, as a layout pool's entry writes `other` (section Rules): `false` is `InvalidValue`, any other value (`null` included) `InvalidType`. The rest of `end` is admission's, as before: its reader takes `check` and this member and refuses any other (`contained_task_program_invalid` for a select step, `contained_task_resource_reading_invalid` `<operation id>:read_list` for a list reading), which is also how a Runtime before revision 30 refuses `require_stationary` itself. A scan whose pages are placed by page-order evidence takes the member as any other scan. | `…/scan/end/require_stationary` | `task.json` |
-| `on_empty` is `{outcome_key}`, a string. | `…/select/on_empty/outcome_key` | `task.json` |
+| `on_empty` is `{outcome_key}`, a string. Workflow #482 K1-S2 (since 0.12.112, `package` revision 39): it may also hold `passed_over_key`, a string, beside the step's `others` only and another than `outcome_key` (`InvalidValue` otherwise). | `…/select/on_empty/outcome_key`, `…/select/on_empty/passed_over_key` | `task.json` |
 | `expect_after.expect_identity` holds `choice_of` and optionally `target_id`, both strings, and optionally `templates`, an array of `{id, target_id}`, both strings (SEL-L4b-T); any other member is `UnknownField`. Admission requires exactly one of `target_id` and `templates`. | `/operations/<i>/expect_after/expect_identity/<member>`, `…/expect_identity/templates/<j>/<member>` | `task.json` |
 | `layout_id` matches `^[a-z0-9][a-z0-9_./-]{0,63}$`. | `/operations/<i>/select/layout_id` | `task.json` |
 | `policy` is `{path}`: a safe task-local `policies/<name>.json` path (an optional `sha256` is ignored). | `…/select/policy/path` | `task.json` |
@@ -1355,7 +1361,8 @@ finishes it with `executed_steps` including the step, `final_page` that page and
 `selected_scheduling_outcome` the `on_empty` key. The host derives the scheduling disposition
 from that last `StepFinished` as for any end: the mapping of the run's effect condition that
 lists the page, whose key it checks against the kernel's. Of a select step's results this is the
-only normal end in the middle of a stage; a judge step ends the run there with every result
+only normal end in the middle of a stage (with, since Workflow #482 K1-S2, its second key below,
+"A second key for a passed-over end"); a judge step ends the run there with every result
 (below), and so do the other keyed ends ([resource-declarations.md](resource-declarations.md),
 "Per-run operation caps and keyed guard refusals", "Wait steps and wait pages"). An `empty`
 decision without `on_empty` still fails. The admission of
@@ -1367,8 +1374,8 @@ after its record and with no input, for every result it reaches: a decision with
 candidates judged worth, a decision with unknown instances, and an `unknown` evaluation. Its end
 key is the step's `outcome_key` only for a known decision whose unknown check does not block and
 in which no candidate is `unknown_dropped`, and its `unknown_outcome_key` otherwise (section Judge
-step, "Which key"); a mapping tells the two apart by its `judge_result` (section Judge step,
-"Mapping the two keys").
+step, "Which key"); the `unknown_outcome_key` is mapped by a mapping that declares `uncertain`,
+as a select step's `passed_over_key` is (section Judge step, "Mapping the two keys").
 
 #### Passing over a name out of the dictionary
 
@@ -1376,8 +1383,9 @@ Workflow #482 K1-S1 (since 0.12.111). With `"others": "pass_over"`, an actionabl
 name the identity mapping reads, at or above its floor, further than `max_distance +
 minimum_margin` from every alias (`CandidateLayout::name_mark`, as a list reading passes over; over
 a scan, on every viewport that read it) is passed over. It stays an unknown instance, so an `empty`
-decision beside it is blocked as before and never ends on the `on_empty` key; only when the step
-selects does its upper bound leave out the chosen key. A single-frame select with `others` applies
+decision beside it is blocked as before and never ends on the `on_empty` key (since 0.12.112 a
+step may give such an end a second key, the next section); only when the step selects does its
+upper bound leave out the chosen key. A single-frame select with `others` applies
 these rules as one with `on_empty` does. After the record, one diagnostic row
 `selection_passed_over` (info) names the cells (`passed_over_slots` or `passed_over_positions`) and
 those the decision did not stand by (`selection_blocking`), never their text. Admission refuses it
@@ -1385,6 +1393,67 @@ those the decision did not stand by (`selection_blocking`), never their text. Ad
 (`others seek=declared`), a layout not `reject` (`others layout=not_reject`), no identity feature
 (`others identity=absent`) or one not read as text (`others identity=not_text`), and on a
 single-frame layout not `fixed_slots` (`others layout=not_fixed_slots`).
+
+#### A second key for a passed-over end
+
+Workflow #482 K1-S2 (since 0.12.112, `package` revision 39). A step that declares `others` may
+give its `on_empty` a second key, `passed_over_key`, and a mapping of `scheduling_outcome` may
+declare `"uncertain": true`. The names are neutral examples:
+
+```json
+"select": {"layout_id": "layout/tabs", "policy": {"path": "policies/tabs.json"},
+           "others": "pass_over",
+           "on_empty": {"outcome_key": "tab_absent", "passed_over_key": "tab_absent_unsure"}}
+"mappings": [
+  {"outcome_key": "bought", "effect": "designated_effect_completed", "terminal_pages": ["result"]},
+  {"outcome_key": "tab_absent", "effect": "no_designated_effect", "terminal_pages": ["shop"]},
+  {"outcome_key": "tab_absent_unsure", "effect": "no_designated_effect", "terminal_pages": ["shop"],
+   "uncertain": true}]
+```
+
+- **Which end.** An `empty` decision whose unknown instances are all cells the step passed over
+  (each read at or above its floor and, over a scan, marked out of the dictionary on every
+  viewport that read it) ends the run normally on the step's page with `passed_over_key`, as an
+  `on_empty` end does: no input, the step's `StepFinished` on its page, `selected_scheduling_outcome`
+  the key. The record is the one a blocked decision writes (`empty`, `unknown_check.blocking`
+  `unknown_instances` and their count, `not_attempted`), and the row `selection_passed_over` names
+  the cells as before. One unknown instance that was not passed over (a name read near a key or
+  below its floor, a scan's card marked so on one viewport only) keeps the decision blocked,
+  `selection_result_blocked`. An `empty` decision with nothing unknown ends with `outcome_key` as
+  before, and a step that selects is not changed.
+- **Mappings.** A mapping that declares `uncertain` maps only such an end; every other end of the
+  task (a target page, an end page, `outcome_key` and every other keyed end) is mapped among the
+  mappings without it, by the rules as before. Two mappings overlap
+  (`invalid_scheduling_outcome_declaration`, field `mapping_overlap`) only when they have the same
+  effect condition, list a page both list, and both or neither declare `uncertain`. An `uncertain`
+  mapping declares neither `busy` nor `remedy` (`invalid_scheduling_outcome_declaration`, field
+  `uncertain`; a remedy would spend for an end not known to want it). Any effect condition is
+  taken.
+- **The state rule.** For the step's state (its `from` page and the effect condition the route
+  reaches it under), exactly one `uncertain` mapping with that condition lists the page, and its key
+  is `passed_over_key`, as exactly one mapping without the member lists it with `outcome_key`
+  (`contained_task_outcome_declaration_incomplete` in a page graph, `task_phases_outcome_incomplete`
+  in a phased route, `contained_task_linear_invalid` `reason=select_on_empty_terminal` in a
+  `linear_steps` task; a `linear_steps` task's `terminal_page_duplicate` counts two mappings of one
+  kind only).
+- **No orphan.** Admission refuses (`contained_task_outcome_declaration_invalid`) an `uncertain`
+  mapping whose key is no select step's `passed_over_key` (detail `uncertain_mapping
+  outcome_key=<key> passed_over_key=absent`) or that lists a page that is not the `from` page of
+  a step whose `passed_over_key` it is (`uncertain_mapping outcome_key=<key> page=<page>
+  passed_over_step=absent`).
+- **The host** derives the disposition from the run's last `StepFinished` as for any end, and
+  matches the mapping on the run's effect condition, the page and, when the kernel's key is an
+  `uncertain` mapping's, among the `uncertain` mappings, every other run among the others; it
+  checks the mapping's key against the kernel's. Nothing is added between the kernel and the host.
+- **For whoever writes the rule.** A run that ends uncertain is a success, so when the rule runs
+  again is its `trigger`'s and its `cooldown_ms`'s: a daily clock's occurrence is served by any
+  dispatch admitted at or after it ([scheduling/README.md](scheduling/README.md)), so a rule
+  triggered by a daily clock alone does not come back that day after an uncertain end; a rule over
+  such a package gives a trigger that can come true again the same day (an interval clock, say),
+  with its `cooldown_ms`. `standard-pack adopt` never derives a `feedback_stop` on an uncertain key
+  ([standard-pack-authoring.md](standard-pack-authoring.md), "What is derived").
+- **Persistence.** No persisted record carries either member; a declaration without them
+  serializes byte for byte as before.
 
 ### Expected identity
 
@@ -1569,7 +1638,7 @@ The names are neutral examples:
 | `layout_id` names a `fixed_slots` layout the task declares on the `from` page, whose `unknown_identity` is `reject`: one frame shows every candidate it can hold. A list that scrolls is read by a list reading, never judged on one frame, and a judge declares no `scan` | `judge layout=not_fixed_slots`, `judge scan=declared` |
 | The document passes every check of a select step's (the 512 KiB limit, decode, canonical form, `validate`, `applies_to.candidate_layout_id`, `fields`), with `selection.mode` `none_allowed` and `required_count` at least the layout's slot count (so at most 64 are chosen). Its `required_count` above 1 does not make the step a multi select | `contained_task_select_policy_missing`, `_invalid`, `_mismatch`; `judge mode=not_none_allowed`, `judge required_count=below_slots` |
 | The admission rules of a step that declares `on_empty` apply to a judge step, each as written today in section Select step, "Declaration": the task's post-admission OCR is no comparison (a run would otherwise have two sources for its key; the paragraph "A step that declares `on_empty` is admitted only when…", today `TaskProgram::validate_on_empty_post_admission`); when the task declares `post_admission_fields`, their `page_ids` include the step's `from` page (the same paragraph and function); and every field the policy reads has a domain the layout gives it (the paragraph "For a step that declares `scan` or `on_empty`…", today `bound_inputs` in `prepare_select_steps`), which the upper bound of step 4 of section "Execution of a judge step" is computed with | `judge post_admission_ocr=comparison`, `judge post_admission_fields=from_page_absent`, `upper_bound <detail>` (the details of the `on_empty` rules, with `judge` in place of `on_empty`) |
-| The task declares `scheduling_outcome`, and the step's state is mapped for both keys: exactly one mapping with that state's effect condition and `judge_result` `judged` lists the `from` page, with key `outcome_key`, and exactly one with `judge_result` `unknown` lists it, with key `unknown_outcome_key` (section "Mapping the two keys"; [README.md](README.md), phases; the outcome coverage check of a task without phases) | `contained_task_outcome_declaration_incomplete`, `task_phases_outcome_incomplete` |
+| The task declares `scheduling_outcome`, and the step's state is mapped for both keys: exactly one mapping with that state's effect condition and without `uncertain` lists the `from` page, with key `outcome_key`, and exactly one with `uncertain` lists it, with key `unknown_outcome_key` (section "Mapping the two keys"; [README.md](README.md), phases; the outcome coverage check of a task without phases) | `contained_task_outcome_declaration_incomplete`, `task_phases_outcome_incomplete` |
 | No member an input uses, and every other member of the operation as the table "Members of a judge step" below says | as that table says; mostly `judge <member>=declared` |
 | The step is a terminal: the static walk ends there (paragraph "The static walks" below). It is neither the designated operation nor a member of a designated effect set, since it has no effect | `judge designated=declared` |
 | A package with a judge step is no prerequisite or return-home layer, as a package with an `on_empty` step is not: an early end on the step's page would leave the dependent package short of its entry page | `contained_task_prerequisite_incompatible`, `reason=judge_end` |
@@ -1630,10 +1699,13 @@ S168-5b changes them:
   withdrawn, so the page's next candidate is followed too, as after every such candidate.
 - `validate_scheduling_outcome_coverage` does the same in a page graph
   (`contained_task_outcome_declaration_incomplete`).
-- Every other terminal is mapped among the mappings without `judge_result` ("Which ends"), so
-  each mapping count of one (`keyed_terminal_holds`, `end_page_terminal` and the last stage's
-  target check in `validate_phased_route_from`; the coverage check's terminal count and
-  `keyed_end_coverage`) counts only the mappings without `judge_result`.
+- The judge's `outcome_key` and every other terminal are mapped among the mappings without
+  `uncertain`, its `unknown_outcome_key` among those with it ("Which ends"). Each mapping count of
+  one (`keyed_terminal_holds`, `end_page_terminal` and the last stage's target check in
+  `validate_phased_route_from`; the coverage check's terminal count and `keyed_end_coverage`)
+  already counts by `uncertain` since Workflow #482 K1-S2 (section Ending empty, "A second key for
+  a passed-over end"): the judge's `unknown_outcome_key` is one more uncertain keyed end there, as
+  a select step's `passed_over_key` is.
 
 ### Execution of a judge step
 
@@ -1732,56 +1804,56 @@ The keyed-terminal rule ([README.md](README.md), phases;
 refusals") maps one page under one effect condition to exactly one mapping, and the host derives
 a run's key from the mapping of the run's effect condition that lists its final page (section
 Ending empty). That is how an `on_empty` key is mapped. A judge's two keys end on the same page
-under the same effect condition, so that means cannot tell them apart. A mapping of
-`scheduling_outcome` therefore may declare `judge_result`, a closed vocabulary of exactly two
-words. The names are neutral examples:
+under the same effect condition, so that means alone cannot tell them apart. A judge step uses the
+member a select step's second key uses (Workflow #482 K1-S2, since 0.12.112; section Ending empty,
+"A second key for a passed-over end"): its `unknown_outcome_key` is mapped by a mapping that
+declares `"uncertain": true`, its `outcome_key` by one without it. The names are neutral examples:
 
 ```json
 "mappings": [
   {"outcome_key": "choices_judged", "effect": "no_designated_effect",
-   "terminal_pages": ["choice_page"], "judge_result": "judged"},
+   "terminal_pages": ["choice_page"]},
   {"outcome_key": "choices_unknown", "effect": "no_designated_effect",
-   "terminal_pages": ["choice_page"], "judge_result": "unknown"}
+   "terminal_pages": ["choice_page"], "uncertain": true}
 ]
 ```
 
-| Word | The end it maps |
+| Mapping | The end it maps |
 | --- | --- |
-| `judged` | a judge step's end with its `outcome_key`: a known evaluation, an unknown check that does not block, and no candidate `unknown_dropped` |
-| `unknown` | a judge step's end with its `unknown_outcome_key`: an `unknown` evaluation, unknown instances, or a candidate `unknown_dropped` (section "Execution of a judge step", "Which key") |
+| without `uncertain` | a judge step's end with its `outcome_key`: a known evaluation, an unknown check that does not block, and no candidate `unknown_dropped` |
+| `uncertain` | a judge step's end with its `unknown_outcome_key`: an `unknown` evaluation, unknown instances, or a candidate `unknown_dropped` (section "Execution of a judge step", "Which key") |
 
-- **Which ends.** A mapping with `judge_result` maps only a judge step's end with that result, on
-  the pages it lists. A mapping without it never maps a judge step's end; every other end of the
-  task is mapped among the mappings without it, by the rules as before, and such a mapping may
-  list a judge step's page too.
-- **Overlap.** Today's declaration check, `SchedulingOutcomeDeclaration::validate`
-  (`crates/actingcommand-contract/src/event/payload.rs`), refuses two mappings with the same
-  effect condition that list the same page (`invalid_scheduling_outcome_declaration`, field
-  `mapping_overlap`). S168-5b changes that check: two mappings overlap only when they have the
-  same effect condition, list the same page, and have the same `judge_result` or both have none.
-  A mapping with `judge_result` and a mapping without it, on the same condition and page, do not
-  overlap: the first maps the judge's ends, the second maps every other end at that page. Nor do
-  two mappings whose `judge_result` differs, so the two mappings of the example above, which
-  differ only in `judge_result`, are admitted.
+- **Which ends.** A mapping with `uncertain` maps only an uncertain end, a judge step's
+  `unknown_outcome_key` or a select step's `passed_over_key`, on the pages it lists. The judge's
+  `outcome_key` and every other end of the task are mapped among the mappings without it, by the
+  rules as before; so the one mapping without it that lists a judge step's page under a condition
+  maps the judge's `outcome_key` there.
+- **Overlap.** `SchedulingOutcomeDeclaration::validate`
+  (`crates/actingcommand-contract/src/event/payload.rs`) refuses two mappings that have the same
+  effect condition, list a page both list, and both or neither declare `uncertain`
+  (`invalid_scheduling_outcome_declaration`, field `mapping_overlap`), since Workflow #482 K1-S2.
+  The two mappings of the example above, one of each kind, are admitted.
 - **The state rule.** For a judge step's state (its `from` page and the effect condition the walk
-  reaches it under), exactly one mapping with that condition and `judged` lists the page, and its
-  key is the step's `outcome_key`; exactly one mapping with that condition and `unknown` lists it,
-  and its key is the step's `unknown_outcome_key`. A judge state reachable under both effect
-  conditions would need two mappings with one key, which unique keys forbid, so it is refused.
+  reaches it under), exactly one mapping with that condition and without `uncertain` lists the
+  page, and its key is the step's `outcome_key`; exactly one mapping with that condition and
+  `uncertain` lists it, and its key is the step's `unknown_outcome_key`. A judge state reachable
+  under both effect conditions would need two mappings with one key, which unique keys forbid, so
+  it is refused.
 - **The host** derives the disposition from the run's last `StepFinished` as for any end, and
-  matches the mapping on the run's effect condition, the page and, when that step is a judge
-  step, the result the kernel's key names (`judged` for the step's `outcome_key`, `unknown` for
-  its `unknown_outcome_key`); it checks the mapping's key against the kernel's.
+  matches the mapping on the run's effect condition, the page and, when the kernel's key is an
+  `uncertain` mapping's (the judge's `unknown_outcome_key`), among the `uncertain` mappings, every
+  other run among the others; it checks the mapping's key against the kernel's. This is the host
+  of Workflow #482 K1-S2, unchanged by the judge step.
 - **Persistence.** No persisted record carries the member. A mapping without it serializes byte
-  for byte as before. It joins `package` revision 9 with the judge step
-  ([component-interfaces.md](component-interfaces.md), "Planned: Workflow #428 168").
+  for byte as before. The member is `package` revision 39's (Workflow #482 K1-S2); the judge step
+  joins its own revision ([component-interfaces.md](component-interfaces.md), "Planned: Workflow
+  #428 168").
 
 | Rule | Refusal |
 | --- | --- |
-| `judge_result` is the string `judged` or `unknown` | `invalid_scheduling_outcome_declaration`, field `judge_result` (the source parser: `resource_declaration_invalid`, `InvalidType` at `…/judge_result` for no string, `InvalidValue` there for another string) |
-| task schema `0.9` only | an older schema: `UnconsumedField` at `…/judge_result` |
-| only in a task with a judge step; every page the mapping lists is a judge step's `from` page; never together with `busy` | `invalid_scheduling_outcome_declaration`, field `judge_result` (the source parser: `resource_declaration_invalid`, `InvalidValue` at the declaration); Runtime admission: `contained_task_outcome_declaration_invalid` |
-| no two mappings overlap: the same effect condition, a page both list, and the same `judge_result` or none on both (bullet "Overlap" above) | `invalid_scheduling_outcome_declaration`, field `mapping_overlap`, the refusal and field of today's check, which S168-5b changes in `SchedulingOutcomeDeclaration::validate` |
+| `uncertain` is a boolean, never beside `busy` or `remedy` (Workflow #482 K1-S2) | the source parser: `resource_declaration_invalid`, `InvalidType` at `…/uncertain`; `invalid_scheduling_outcome_declaration`, field `uncertain` (the source parser: `InvalidValue` at the declaration) |
+| every `uncertain` mapping's key is a judge step's `unknown_outcome_key` or a select step's `passed_over_key`, and every page it lists is the `from` page of such a step of that key | Runtime admission: `contained_task_outcome_declaration_invalid` (Workflow #482 K1-S2 checks a select step's key, detail `uncertain_mapping …`; S168-5b adds the judge step's) |
+| no two mappings overlap: the same effect condition, a page both list, and both or neither `uncertain` (bullet "Overlap" above) | `invalid_scheduling_outcome_declaration`, field `mapping_overlap` |
 | the state rule above | `contained_task_outcome_declaration_incomplete` in a page graph, `task_phases_outcome_incomplete` in a phased route |
 
 ### No input, and how that is enforced

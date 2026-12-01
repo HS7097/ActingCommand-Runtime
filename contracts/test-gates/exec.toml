@@ -4956,3 +4956,17 @@ tests = [
     "actingcommand-actinglab::bin:actinglab::tests::gate_482_k1l::k1l_a_list_reading_that_writes_either_member_needs_revision_39_and_nothing_else_does",
 ]
 incident = ["#482 K1-L"]
+
+# Workflow #482 K1-S2 (0.12.112; package 39; contracts/selection-graph.md, "A second key for a passed-over end"; the coordinator's rulings of 12-01: a mapping's uncertain and on_empty's passed_over_key, only an empty decision whose every unknown instance was passed over takes it, adopt never derives a feedback_stop on it, no ledger change, no new code): a mapping that declares uncertain reads and serializes back, overlaps only a mapping of its own kind under one condition (mapping_overlap), is refused beside busy or remedy (field uncertain), and a mapping without it or with it false serializes byte for byte as before (1). Over K1-S1's synthetic neutral step plans with the second key card_unsure mapped uncertain to the list: on fixed slots every name known ends on card_absent, a name out of the dictionary beside a known one ends on card_unsure with no input and the blocked record (empty, unknown_instances, 1), one more name not read keeps it blocked (selection_result_blocked, count 2), a name near a key or below its floor is blocked as before, and a wanted key beside a passed-over name is still selected and tapped (2); a scanned list does the same, a card marked out of the dictionary on one viewport only keeps the decision blocked and one marked so on both ends on card_unsure, the row naming viewport 0 and position 2 (3); admission takes the second key over fixed slots and a scan and revision 38's step without it, and refuses the second key without others or equal to outcome_key (InvalidValue at /operations/0/select/on_empty/passed_over_key), uncertain beside busy or remedy and two uncertain mappings of one page (InvalidValue at /scheduling_outcome), an uncertain mapping no step's second key names or listing a page no such step runs from (contained_task_outcome_declaration_invalid), and a second key no uncertain mapping maps (contained_task_linear_invalid, select_on_empty_terminal) (4). The host matches a run whose kernel key is an uncertain mapping's among the uncertain mappings and every other run among the others (5); adopt's derived feedback_stop leaves the uncertain key out (6); the Lab's revision table counts on_empty.passed_over_key and a mapping's uncertain as 39 in a pack of either mode, the same pack without them staying 38 (7).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::event::gate_482_k1s2::k1s2_an_uncertain_mapping_overlaps_its_own_kind_only_and_never_beside_busy_or_remedy",
+    "actingcommand-execution-kernel::lib::contained_task::gate_482_k1s::k1s2_fixed_slots_an_empty_end_beside_passed_over_names_only_takes_the_second_key",
+    "actingcommand-execution-kernel::lib::contained_task::gate_482_k1s::k1s2_a_scanned_list_ends_on_the_second_key_only_when_every_unknown_card_was_passed_over",
+    "actingcommand-execution-kernel::lib::contained_task::gate_482_k1s::k1s2_admission_takes_the_second_key_where_its_rules_hold_and_refuses_each_rule",
+    "actingcommand-runtime-host::lib::host::contained_task::k1s2_the_host_matches_an_uncertain_end_among_the_uncertain_mappings",
+    "actingcommand-resource-tooling::lib::adopt::gate_482_k1s2::k1s2_adopt_derives_a_feedback_stop_without_the_uncertain_key",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_482_k1s::k1s2_a_second_key_or_an_uncertain_mapping_needs_revision_39_and_nothing_else_does",
+]
+incident = ["#482 K1-S2"]

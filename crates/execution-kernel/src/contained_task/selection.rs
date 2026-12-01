@@ -39,7 +39,7 @@ use super::linear_loop::RoundReadings;
 use super::scan::{
     Bound, CellPlace, PassedOverCell, RuntimeScanSource, ScanDeclaration, ScanSelectEnd,
     ScanSelection, ScanSession, SelectionKind, bound_inputs, cell_blocking, decision_blocking,
-    passed_over_row, record_bound, result_blocked,
+    ends_passed_over, passed_over_row, record_bound, result_blocked,
 };
 use super::{
     ClickRect, ContainedTaskError, ContainedTaskGuardOutcome, ContainedTaskRunError,
@@ -205,11 +205,15 @@ actingcommand_contract::outcome_vocabulary! {
     }
 }
 
-/// A select step's `on_empty` (Workflow #308 SEL-L4b, S0 §1.4): `{outcome_key}`.
+/// A select step's `on_empty` (Workflow #308 SEL-L4b, S0 §1.4): `{outcome_key}`. Workflow #482
+/// K1-S2 (`package` revision 39): and `passed_over_key`, the key of an empty decision whose every
+/// unknown instance the step passed over (`others: pass_over`), an uncertain end.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct TaskSelectOnEmpty {
     outcome_key: String,
+    #[serde(default)]
+    passed_over_key: Option<String>,
 }
 
 /// The task-local policy document a select step names. Workflow #336 PKG-S2 (option 丙, D5):
@@ -228,6 +232,13 @@ impl TaskSelect {
         self.on_empty
             .as_ref()
             .map(|on_empty| on_empty.outcome_key.as_str())
+    }
+
+    /// Workflow #482 K1-S2: the `passed_over_key` of the step's `on_empty`, when it declares one.
+    pub(super) fn passed_over_key(&self) -> Option<&str> {
+        self.on_empty
+            .as_ref()
+            .and_then(|on_empty| on_empty.passed_over_key.as_deref())
     }
 
     /// The step's `scan`, when it declares one (Workflow #308 SEL-L4b).
@@ -282,6 +293,9 @@ pub(super) struct PreparedSelect {
     exits_loop: bool,
     /// Workflow #482 K1-S1: the step declares `others: pass_over`.
     pass_over: bool,
+    /// Workflow #482 K1-S2: the admitted `passed_over_key` of the step's `on_empty`, beside
+    /// `others: pass_over` only.
+    passed_over_key: Option<String>,
 }
 
 impl PreparedSelect {
@@ -335,6 +349,7 @@ impl PreparedSelect {
             track_px: None,
             exits_loop: false,
             pass_over: false,
+            passed_over_key: None,
         }
     }
 
@@ -627,10 +642,63 @@ pub(super) fn prepare_select_steps(
             track_px: select.track_px,
             exits_loop,
             pass_over: select.others == Some(SelectOthers::PassOver),
+            passed_over_key: select.passed_over_key().map(str::to_owned),
         };
         operation.prepared_select = Some(Box::new(prepared));
     }
+    // Workflow #482 K1-S2: no `uncertain` mapping maps an end no select step can reach.
+    if let Some(detail) = uncertain_mapping_refusal(program, control) {
+        return Err(ContainedTaskError::with_detail(
+            ExecutionKernelCode::ContainedTaskOutcomeDeclarationInvalid.code(),
+            detail,
+        ));
+    }
     validate_expect_identities(program, control, evaluator)
+}
+
+/// Workflow #482 K1-S2 (`contracts/selection-graph.md`, "A second key for a passed-over end"): why
+/// admission refuses the program's `uncertain` mappings, if it does, the first that holds: a
+/// mapping whose key is no select step's `passed_over_key`
+/// (`uncertain_mapping outcome_key=<key> passed_over_key=absent`), or one that lists a page that is
+/// not the `from` page of a step whose `passed_over_key` it is (`uncertain_mapping
+/// outcome_key=<key> page=<page> passed_over_step=absent`). Pages compare by their canonical
+/// anchors. A program without `scheduling_outcome` has none.
+fn uncertain_mapping_refusal(program: &TaskProgram, control: &TaskControl) -> Option<String> {
+    let declaration = program.scheduling_outcome.as_ref()?;
+    for mapping in declaration
+        .mappings()
+        .iter()
+        .filter(|mapping| mapping.uncertain())
+    {
+        let key = mapping.outcome_key();
+        let steps = program
+            .operations
+            .iter()
+            .filter(|operation| {
+                operation
+                    .select
+                    .as_ref()
+                    .and_then(TaskSelect::passed_over_key)
+                    == Some(key)
+            })
+            .collect::<Vec<_>>();
+        if steps.is_empty() {
+            return Some(format!(
+                "uncertain_mapping outcome_key={key} passed_over_key=absent"
+            ));
+        }
+        if let Some(page) = mapping.terminal_pages().iter().find(|page| {
+            !steps.iter().any(|step| {
+                crate::canonical_page_anchor(&control.game, &step.from)
+                    == crate::canonical_page_anchor(&control.game, page)
+            })
+        }) {
+            return Some(format!(
+                "uncertain_mapping outcome_key={key} page={page} passed_over_step=absent"
+            ));
+        }
+    }
+    None
 }
 
 /// Workflow #308 SEL-L4b (S0 §1.4 (a)): why admission refuses the policy of a select step that
@@ -1837,9 +1905,26 @@ impl PreparedContainedTask {
         };
         let unknown_check = checked.as_ref().map(|(check, _)| *check);
         record.unknown_check = unknown_check;
+        // Workflow #482 K1-S2 (`contracts/selection-graph.md`, "A second key for a passed-over
+        // end"): an empty decision whose every unknown instance the step passed over ends on its
+        // `passed_over_key`, the record as a blocked one's; any other unknown instance keeps it
+        // blocked.
+        let passed_over_end = prepared.passed_over_key.clone().filter(|_| {
+            checked
+                .as_ref()
+                .is_some_and(|(check, cells)| ends_passed_over(&decision, check, cells.len()))
+        });
         let not_attempted = TaskSelectionConfirmation::NotAttempted;
         let (confirmation, result): Attempted<R::Error> = match (chosen(&decision)?, unknown_check)
         {
+            (None, Some(_)) if passed_over_end.is_some() => (
+                not_attempted,
+                Ok(SelectAttempt::Empty {
+                    outcome_key: passed_over_end.unwrap_or_default(),
+                    page_label: observation.page_label.clone(),
+                    last_frame: None,
+                }),
+            ),
             (_, Some(check)) if check.blocking != TaskSelectionBlocking::None => (
                 not_attempted,
                 Err(result_blocked(&decision, check.blocking, check.unknown_instances).into()),
@@ -2444,6 +2529,11 @@ impl PreparedContainedTask {
         if prepared.pass_over {
             session.passing_over();
         }
+        // Workflow #482 K1-S2: and one that declares `passed_over_key` ends there when every unknown
+        // position is one it passed over.
+        if prepared.passed_over_key.is_some() {
+            session.ending_passed_over();
+        }
         let draw = step_point_draw(runtime, step_index, &operation.id)?;
         let mut source = RuntimeScanSource::new(
             self,
@@ -2470,6 +2560,7 @@ impl PreparedContainedTask {
             confirmation,
             end,
             passed_over,
+            passed_over_end,
         } = selection?;
         let end = match end {
             ScanSelectEnd::Failed(ContainedTaskRunError::Boundary(error))
@@ -2506,8 +2597,14 @@ impl PreparedContainedTask {
                 )
                 .into()),
             },
+            // Workflow #482 K1-S2: an uncertain end takes the step's `passed_over_key`.
             ScanSelectEnd::Empty => Ok(SelectAttempt::Empty {
-                outcome_key: prepared.on_empty_key.clone().unwrap_or_default(),
+                outcome_key: if passed_over_end {
+                    prepared.passed_over_key.clone()
+                } else {
+                    prepared.on_empty_key.clone()
+                }
+                .unwrap_or_default(),
                 page_label: latest.as_ref().map_or_else(
                     || first.page_label.clone(),
                     |frame| frame.page_label.clone(),
@@ -3261,6 +3358,7 @@ mod tests {
             track_px: None,
             exits_loop: false,
             pass_over: false,
+            passed_over_key: None,
         }));
         let mut pack: actingcommand_recognition_pack::RecognitionPack =
             serde_json::from_value(serde_json::json!({

@@ -999,3 +999,8 @@ mod tests;
 #[cfg(test)]
 #[path = "event/gate_411_b37.rs"]
 mod gate_411_b37;
+
+// Workflow #482 K1-S2: a scheduling outcome mapping's `uncertain` member and its rules.
+#[cfg(test)]
+#[path = "event/gate_482_k1s2.rs"]
+mod gate_482_k1s2;

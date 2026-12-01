@@ -90,3 +90,81 @@ fn k1s_a_select_step_that_writes_others_needs_revision_38_and_nothing_else_does(
         "a list reading's member"
     );
 }
+
+/// Workflow #482 K1-S2: [`PACK`]'s task file, one select step passing over whose `on_empty` holds
+/// `on_empty`, beside the scheduling outcome `scheduling`.
+fn second_key_task(on_empty: Value, scheduling: Value) -> Entry {
+    let mut declared = select(Some(json!("pass_over")));
+    declared["select"]["on_empty"] = on_empty;
+    declared["id"] = json!("pick");
+    declared["from"] = json!("list");
+    declared["to"] = json!("detail");
+    entry(
+        format!("packs/{PACK}/resources/operations/task/task.json"),
+        &json!({"operations": [declared], "scheduling_outcome": scheduling}),
+    )
+}
+
+// Workflow #482 K1-S2 (0.12.112; contracts/component-interfaces.md, the `package` row 39;
+// contracts/resource-verify.md, "The `package` revision"; contracts/selection-graph.md, "A second
+// key for a passed-over end"): `passed_over_key` under a select step's `on_empty` and `uncertain`
+// under a mapping each need 39 in a pack of either mode, whatever they hold (`null` and `false`
+// too: every Runtime before it refuses the names at its declaration gate); the same step and
+// mappings without them keep revision 38's count (the step's `others`), so a pack of revision 38
+// is counted as before.
+#[test]
+fn k1s2_a_second_key_or_an_uncertain_mapping_needs_revision_39_and_nothing_else_does() {
+    let mappings = |uncertain: Option<Value>| {
+        let mut unsure = json!({"outcome_key": "card_unsure", "effect": "no_designated_effect",
+                                "terminal_pages": ["list"]});
+        if let Some(held) = uncertain {
+            unsure["uncertain"] = held;
+        }
+        json!({"mappings": [
+            {"outcome_key": "card_absent", "effect": "no_designated_effect",
+             "terminal_pages": ["detail"]},
+            unsure
+        ]})
+    };
+    let plain = json!({"outcome_key": "card_absent"});
+    let second = |held: Value| json!({"outcome_key": "card_absent", "passed_over_key": held});
+    for mode in ["linear_steps", "navigable_route"] {
+        for (case, on_empty, scheduling) in [
+            (
+                "both",
+                second(json!("card_unsure")),
+                mappings(Some(json!(true))),
+            ),
+            (
+                "the second key",
+                second(json!("card_unsure")),
+                mappings(None),
+            ),
+            ("a null second key", second(Value::Null), mappings(None)),
+            (
+                "an uncertain mapping",
+                plain.clone(),
+                mappings(Some(json!(true))),
+            ),
+            (
+                "uncertain false",
+                plain.clone(),
+                mappings(Some(json!(false))),
+            ),
+        ] {
+            assert_eq!(
+                revision_of(&[control(mode), second_key_task(on_empty, scheduling)]),
+                39,
+                "{mode}: {case}"
+            );
+        }
+        assert_eq!(
+            revision_of(&[
+                control(mode),
+                second_key_task(plain.clone(), mappings(None))
+            ]),
+            38,
+            "{mode}: revision 38's step and mappings"
+        );
+    }
+}

@@ -2579,24 +2579,9 @@ impl Package {
         keys
     }
 
-    /// The declared keys of a normal end: every mapping's but a busy one's (an activity still in
-    /// progress, `"busy": true`) and one with a `remedy` (the business result was not the expected
-    /// one), each once, in declaration order.
+    /// The declared keys of a normal end ([`normal_end_keys`] of the entry task's mappings).
     fn normal_outcome_keys(&self) -> Vec<String> {
-        let mut seen = BTreeSet::new();
-        let mut keys = Vec::new();
-        for mapping in self.mappings() {
-            let busy = mapping.get("busy").and_then(Value::as_bool) == Some(true);
-            let remedy = mapping.get("remedy").is_some();
-            if let Some(key) = mapping.get("outcome_key").and_then(Value::as_str)
-                && !busy
-                && !remedy
-                && seen.insert(key)
-            {
-                keys.push(key.to_owned());
-            }
-        }
-        keys
+        normal_end_keys(&self.mappings())
     }
 
     /// A lower bound of one run, in milliseconds: the sum over its operations of the wait after
@@ -2616,6 +2601,36 @@ impl Package {
         })
     }
 }
+
+/// The declared keys of a normal end among `mappings`, an entry task's `scheduling_outcome`
+/// mappings: every mapping's but a busy one's (an activity still in progress, `"busy": true`), one
+/// with a `remedy` (the business result was not the expected one) and, Workflow #482 K1-S2, an
+/// uncertain one's (`"uncertain": true`: a select step passed over names out of its dictionary and
+/// found none it wants, so whether a wanted one was there is not known), each once, in declaration
+/// order. A `feedback_stop` derived from them never stops a rule on an uncertain end.
+fn normal_end_keys(mappings: &[&Value]) -> Vec<String> {
+    let mut seen = BTreeSet::new();
+    let mut keys = Vec::new();
+    for mapping in mappings {
+        let busy = mapping.get("busy").and_then(Value::as_bool) == Some(true);
+        let remedy = mapping.get("remedy").is_some();
+        let uncertain = mapping.get("uncertain").and_then(Value::as_bool) == Some(true);
+        if let Some(key) = mapping.get("outcome_key").and_then(Value::as_str)
+            && !busy
+            && !remedy
+            && !uncertain
+            && seen.insert(key)
+        {
+            keys.push(key.to_owned());
+        }
+    }
+    keys
+}
+
+// Workflow #482 K1-S2: the derivation of `feedback_stop` leaves an uncertain end's key out.
+#[cfg(test)]
+#[path = "gate_482_k1s2_adopt.rs"]
+mod gate_482_k1s2;
 
 /// What adopt reads of a stopped recording (`--record-id`).
 struct Recorded {
