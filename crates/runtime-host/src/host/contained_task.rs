@@ -430,6 +430,42 @@ fn list_reading_fact_record(
     })
 }
 
+/// Workflow #482 K1-L (`contracts/resource-readings.md`, "List readings", "How many were passed
+/// over"): the instance fact of how many positions the list of `declaration` passed over, under
+/// the key `key` its reading declares, beside the list's own record `list`: the list's scope,
+/// observation, expiry, lifetime, detector, package and invalidations; the count as an inline
+/// integer at the confidence 1000 (the scan's count of what it passed over, which no feature's
+/// confidence lowers); the list's snapshot with `/passed_over` after it. `None` when the
+/// declaration counts nothing, which admission never lets a reading that declares the key do.
+fn list_passed_over_fact_record(
+    list: &FactRecord,
+    declaration: &ListReadingDeclaration,
+    key: &str,
+    run_text: &str,
+    frame_text: &str,
+) -> Option<FactRecord> {
+    Some(FactRecord {
+        scope: list.scope.clone(),
+        key: key.to_owned(),
+        content: FactContent::Inline {
+            value: ContractFactValue::Integer(i64::from(declaration.passed_over?)),
+        },
+        observed_at_unix_ms: list.observed_at_unix_ms,
+        expires_at_unix_ms: list.expires_at_unix_ms,
+        ttl_policy: list.ttl_policy.clone(),
+        confidence_milli: 1000,
+        source_detector: list.source_detector.clone(),
+        source_snapshot_id: actingcommand_contract::list_reading_passed_over_snapshot_id(
+            run_text,
+            frame_text,
+            &declaration.operation_id,
+        ),
+        schema_version: list.schema_version.clone(),
+        resource_bundle_hash: list.resource_bundle_hash.clone(),
+        invalidate_on: list.invalidate_on.clone(),
+    })
+}
+
 /// Workflow #428 S168-LB1a: what names the writer of a list's record: the run's instance alias,
 /// its entry task and its package's `resource_bundle_hash`, as the run's end publishes it.
 #[derive(Clone, Copy)]
@@ -1954,6 +1990,10 @@ pub(super) struct RuntimeContainedTask<'a> {
     list_end_frame: Option<(SystemTime, IssuedFrameId)>,
     /// Workflow #428 S168-4: the lists the run's steps read whole, accepted before `Finalizing`.
     taken_list_readings: Vec<JoinedListReading>,
+    /// Workflow #482 6b: the miss found here of the list the step recorded last whole and not
+    /// kept (`list_bytes_exceeded`), until the kernel asks for it
+    /// (`ContainedTaskRuntime::list_reading_unkept`); each `ListReading` record sets it anew.
+    unkept_list: Option<ListReadingMiss>,
     /// Workflow #428 S168-LB1a: the admitted package's `resource_bundle_hash`, which a list's
     /// record names; a list is measured on that record when its step ends.
     list_bundle_hash: String,
@@ -4953,6 +4993,13 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
         self.diagnostic_select_passed_over(outcome)
     }
 
+    /// Workflow #482 6b: the list the step recorded last whole and this host did not keep, its
+    /// record being over the observation's bytes (`list_bytes_exceeded`, whose warning row is
+    /// already written).
+    fn list_reading_unkept(&mut self) -> Option<ListReadingMiss> {
+        self.unkept_list.take()
+    }
+
     /// Workflow #463 U1, fix round 2 (rule 6): the Runtime-clock time left before the earlier of
     /// the run's host deadline and the end of its admitted runtime budget (a scheduled run's,
     /// `ContainedRunControl::runtime_budget_end`); none for a run with neither. A failed clock
@@ -6874,6 +6921,8 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
                     ));
                 }
                 let end_frame = self.list_end_frame.take();
+                // Workflow #482 6b: what is found of this list alone is answered for it.
+                self.unkept_list = None;
                 match list {
                     Ok(list) => {
                         let Some((end_captured_at, frame_id)) = end_frame else {
@@ -6908,6 +6957,9 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
                                 problem: ResourceReadingProblem::ListBytesExceeded,
                                 count: u32::try_from(joined.list.rows.len()).unwrap_or(u32::MAX),
                             };
+                            // Workflow #482 6b: a reading that must be read whole fails its run
+                            // on this miss too, once the kernel asks.
+                            self.unkept_list = Some(miss);
                             let recorded = self
                                 .diagnostic_list_miss(frame_id, miss.outcome(&joined.declaration));
                             self.diagnostic_frame = None;
@@ -9366,6 +9418,7 @@ impl HostShared {
             taken_resource_readings: Vec::new(),
             list_end_frame: None,
             taken_list_readings: Vec::new(),
+            unkept_list: None,
             list_bundle_hash: resource_reading_bundle_hash(prepared.package_label()),
             entry_task_label: prepared.task_label().to_owned(),
             last_step_finished: None,
@@ -12836,7 +12889,42 @@ impl HostShared {
                     HostCode::FactObservationInvalid.as_str(),
                 )));
             };
-            list_records.push(Some((operation_id, observed_at_unix_ms, record)));
+            // Workflow #482 K1-L (`contracts/resource-readings.md`, "How many were passed over"):
+            // a list whose reading declares `passed_over_fact_key` carries the count of positions
+            // it passed over beside it, a record that must fit as the list's does.
+            let count = joined
+                .declaration
+                .passed_over_fact_key
+                .as_deref()
+                .map(|key| {
+                    list_passed_over_fact_record(
+                        &record,
+                        &joined.declaration,
+                        key,
+                        &run_text,
+                        &frame_text,
+                    )
+                    .filter(|count| {
+                        actingcommand_contract::FactObservation {
+                            records: vec![count.clone()],
+                        }
+                        .validate()
+                        .is_ok()
+                    })
+                });
+            // `None`: no count is declared; `Some(None)`: one the fact record cannot hold.
+            let count = match count {
+                None => None,
+                Some(Some(count)) => Some(count),
+                Some(None) => {
+                    return Ok(Some(refuse_resource_reading(
+                        draft,
+                        operation_id,
+                        HostCode::FactObservationInvalid.as_str(),
+                    )));
+                }
+            };
+            list_records.push(Some((operation_id, observed_at_unix_ms, record, count)));
         }
         // The publication order: the planned records in their order, each list after every
         // record observed no later than the frame its end check passed on (so after the readings
@@ -12857,12 +12945,12 @@ impl HostShared {
         lists.sort_by_key(|list| {
             list_records[*list]
                 .as_ref()
-                .map_or(0, |(_, observed_at_unix_ms, _)| *observed_at_unix_ms)
+                .map_or(0, |(_, observed_at_unix_ms, _, _)| *observed_at_unix_ms)
         });
         let list_time = |list: usize| {
             list_records[list]
                 .as_ref()
-                .map_or(0, |(_, observed_at_unix_ms, _)| *observed_at_unix_ms)
+                .map_or(0, |(_, observed_at_unix_ms, _, _)| *observed_at_unix_ms)
         };
         let mut order = Vec::with_capacity(publications.len() + lists.len());
         let mut pending_lists = lists.into_iter().peekable();
@@ -12913,11 +13001,36 @@ impl HostShared {
             let position = match step {
                 PublicationStep::Planned(position) => position,
                 PublicationStep::List(list) => {
-                    let Some((operation_id, _, record)) = list_records[list].take() else {
+                    let Some((operation_id, _, record, count)) = list_records[list].take() else {
                         return Err(resource_reading_poison(
                             HostCode::ContainedTaskResourceReadingFrameMissing,
                         ));
                     };
+                    // Workflow #482 K1-L (`contracts/resource-readings.md`, "How many were passed
+                    // over"): the count goes just before its list, its own observation of the
+                    // Runtime's ordinary kind, so a refused count publishes no list; a refusal
+                    // fails the run as the list's own would.
+                    if let Some(count) = count {
+                        match self.publish_facts(
+                            actingcommand_contract::FactObservation {
+                                records: vec![count],
+                            },
+                            None,
+                            FactPublicationPurpose::Ordinary,
+                        ) {
+                            Ok(_) => {}
+                            Err(error) if error.is_fatal() => {
+                                return Err(RequestFailure::poison_without_terminal(error));
+                            }
+                            Err(error) => {
+                                return Ok(Some(refuse_stored_resource_reading(
+                                    draft,
+                                    operation_id,
+                                    &error,
+                                )));
+                            }
+                        }
+                    }
                     // #455 RR3e ruling 2 (register §1.560): a scheduled run notes its task as the
                     // list's reader for this record before it is published; fix round 1 (ruling
                     // 5): a refused publication puts back the note the list had.
