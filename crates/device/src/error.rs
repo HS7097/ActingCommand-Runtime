@@ -643,6 +643,31 @@ struct StoredDeviceEvidence {
     /// Workflow #479 F-3a: the backend refused the picture it took as no frame, and stays open,
     /// holding nothing: the capture closes no session.
     frame_refused: Option<FrameRefusal>,
+    /// Workflow #479 IOS-APP: why an iOS handset's application command through `acib` failed.
+    ios_application: Option<IosApplicationFailure>,
+}
+
+/// Workflow #479 IOS-APP (`contracts/device-binding.md`, "An iOS handset", "The application
+/// commands"): why an iOS handset's application command through `acib` failed: the one cause
+/// (`ios_application_problem`), and `acib`'s own word of the device, the tunnel or the instruments
+/// server and its stage where it answered them. Never `acib`'s error text, its standard error or a
+/// session number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IosApplicationFailure {
+    pub problem: crate::IosApplicationProblem,
+    pub acib_problem: Option<crate::AcibProblem>,
+    pub acib_stage: Option<crate::AcibApplicationStage>,
+}
+
+impl IosApplicationFailure {
+    /// The cause `problem` alone, with no word of `acib`'s.
+    pub const fn of(problem: crate::IosApplicationProblem) -> Self {
+        Self {
+            problem,
+            acib_problem: None,
+            acib_stage: None,
+        }
+    }
 }
 
 /// Workflow #479 F-3a (`contracts/device-binding.md`, "An iOS handset"): why an iOS handset's
@@ -691,6 +716,23 @@ impl DeviceError {
         self.evidence
             .as_deref()
             .and_then(|evidence| evidence.ios_capture)
+    }
+
+    /// Workflow #479 IOS-APP: this error as an iOS handset's application command through `acib`
+    /// that failed, for `failure`.
+    pub fn with_ios_application_failure(mut self, failure: IosApplicationFailure) -> Self {
+        self.evidence
+            .get_or_insert_with(Default::default)
+            .ios_application = Some(failure);
+        self
+    }
+
+    /// Workflow #479 IOS-APP: why the iOS handset's application command this error ended failed,
+    /// when it was one ([`Self::with_ios_application_failure`]).
+    pub fn ios_application_failure(&self) -> Option<IosApplicationFailure> {
+        self.evidence
+            .as_deref()
+            .and_then(|evidence| evidence.ios_application)
     }
 
     /// Workflow #479 F-3a: this error as a picture its backend refused as no frame (`refusal`),

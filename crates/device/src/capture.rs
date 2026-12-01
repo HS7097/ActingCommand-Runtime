@@ -41,10 +41,11 @@ mod nemu_input;
 // #402 RD-3: the scrcpy continuous-stream backend for real devices.
 mod scrcpy;
 pub use acib::{
-    ACIB_ANSWER_LINE_LIMIT_BYTES, ACIB_KEY_SALT_VARIABLE, ACIB_PICTURE_LIMIT_BYTES,
-    ACIB_SCREENSHOT_DEADLINE_MS, ACIB_SCREENSHOT_WAIT_MS, AcibBounds, AcibCaptureSource,
-    AcibCommand, AcibKeySalt, AcibLauncher, AcibProcess, AcibScreenCaptureBackend,
-    SystemAcibLauncher, open_acib_screen_capture,
+    ACIB_ANSWER_LINE_LIMIT_BYTES, ACIB_APPLICATION_DEADLINE_MS, ACIB_APPLICATION_WAIT_MS,
+    ACIB_KEY_SALT_VARIABLE, ACIB_PICTURE_LIMIT_BYTES, ACIB_SCREENSHOT_DEADLINE_MS,
+    ACIB_SCREENSHOT_WAIT_MS, ACIB_STOP_WAY, AcibBounds, AcibCaptureSource, AcibCommand,
+    AcibKeySalt, AcibLauncher, AcibProcess, AcibScreenCaptureBackend, SystemAcibLauncher,
+    control_acib_application, open_acib_screen_capture,
 };
 pub use nemu_input::{
     InputCheckPhase, InputCheckStop, InputExecutionContext, InputOperationCheck, NemuAppIndex,

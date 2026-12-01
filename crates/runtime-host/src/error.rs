@@ -918,6 +918,13 @@ impl RuntimeHostError {
             }
             None => runtime_error,
         };
+        // Workflow #479 IOS-APP (`contracts/device-binding.md`, "An iOS handset", "The application
+        // commands"): an iOS handset's application command through `acib` that failed names its
+        // one cause, with `acib`'s own word and stage where it answered them.
+        let runtime_error = match error.failure_context().ios_application_failure() {
+            Some(failure) => runtime_error.with_caused_by(ios_application_cause(failure)),
+            None => runtime_error,
+        };
         if error.resource_quiescence() == Some(ResourceQuiescence::Unconfirmed) {
             runtime_error.into_fatal()
         } else {
@@ -1253,6 +1260,22 @@ fn ios_capture_cause(failure: actingcommand_device::IosCaptureFailure) -> Outcom
     };
     match failure.acib_stage {
         Some(stage) => cause.acib_stage(stage),
+        None => cause,
+    }
+}
+
+/// Workflow #479 IOS-APP: the cause of an iOS handset's application command through `acib` that
+/// failed: `application_ios_failed` with its one cause, `acib`'s word and its stage where it
+/// answered them.
+fn ios_application_cause(failure: actingcommand_device::IosApplicationFailure) -> Outcome {
+    let cause =
+        Outcome::new(HostCode::ApplicationIosFailed).ios_application_problem(failure.problem);
+    let cause = match failure.acib_problem {
+        Some(word) => cause.acib_problem(word),
+        None => cause,
+    };
+    match failure.acib_stage {
+        Some(stage) => cause.acib_application_stage(stage),
         None => cause,
     }
 }

@@ -32,6 +32,10 @@
 //
 // Fix round 4 (rd-1119/brief-479-f2-fix4.md, item 5): a person's pause and resume of an iOS handset
 // that is not bound answer as a bound one's do.
+//
+// Workflow #479 IOS-APP: an iOS handset's application commands run through `acib`
+// (`gate_479_ios_app`), so the two tests that asked one here no longer do, and the status's
+// capability table holds its three application rows.
 
 use super::gate_369_s6c::{instance_scope, instance_status, pause, resume, send};
 use super::gate_398_rd1b::{last_availability, resolved_handset};
@@ -39,7 +43,7 @@ use super::gate_398_rd2::{fact, instance_facts};
 use super::instance_workers::{all_events, phases};
 use super::*;
 use crate::codes::{HostCode, HostLocation, IdleCode};
-use actingcommand_contract::codes::{DeviceSelfCheckFailure, SharedCode};
+use actingcommand_contract::codes::DeviceSelfCheckFailure;
 use actingcommand_contract::{
     DeviceBoundVia, EmulatorCapability, EmulatorCapabilityAvailability,
     EmulatorCapabilityImplementation, FactPayload, FencedWrite, FencedWritePurpose,
@@ -94,9 +98,10 @@ fn ios_registration(
     .with_handset(handset)
 }
 
-/// A business step of a lease on `instance_id`, as the host admits an input with.
+/// A business step of a lease on `instance_id`, as the host admits an input with (Workflow #479
+/// IOS-APP: and an application command, in `gate_479_ios_app`).
 #[cfg(test)]
-fn business_step(instance_id: InstanceId) -> Arc<FencedWrite> {
+pub(super) fn business_step(instance_id: InstanceId) -> Arc<FencedWrite> {
     let ids = IdentifierIssuer::new().expect("identifier issuer");
     Arc::new(issue_fenced_write(
         LeaseToken::new(
@@ -267,60 +272,41 @@ fn f2_an_ios_handset_is_never_available_and_its_facts_say_its_system_and_binding
     );
 }
 
-/// Ruling 6: on an iOS handset, bound or not, an input and an application request are each refused
-/// by the device registry before anything is opened (the registry's adb is a name that never runs,
-/// and no backend is opened), with the one cause `device_system_backend_missing` beside the
-/// operation's own code. Workflow #479 F-3a (adapted, the requirement changing what it pins): an
-/// iOS handset's capture has its backend, `acib` (`gate_479_f3a`), so the capture left this test.
+/// Ruling 6: on an iOS handset, bound or not, an input is refused by the device registry before
+/// anything is opened (the registry's adb is a name that never runs, and no backend is opened),
+/// with the one cause `device_system_backend_missing` beside the operation's own code. Workflow
+/// #479 F-3a (adapted, the requirement changing what it pins): an iOS handset's capture has its
+/// backend, `acib` (`gate_479_f3a`), so the capture left this test. Workflow #479 IOS-APP (adapted
+/// and renamed, the requirement changing what it pins): so have its application commands
+/// (`gate_479_ios_app`), so the application request left it too.
 #[test]
-fn f2_a_capture_an_input_and_an_application_request_are_refused_before_anything_opens() {
+fn f2_an_input_is_refused_before_anything_opens() {
     const ALIAS: &str = "neutral.iphone";
     for handset in [bound_ios(), HandsetEndpoint::Ios(None)] {
         let instance_id = instance_id();
-        // A kernel of its own for each operation, on the registry's own registration.
-        let kernel = || {
-            let registry = ExecutionBackendRegistry::new([ios_registration(
-                ALIAS,
-                instance_id,
-                handset.clone(),
-            )])
-            .expect("the registry");
-            ExecutionKernel::new(Arc::new(registry))
-        };
-        let on_input = kernel();
-        let input = on_input
+        let registry =
+            ExecutionBackendRegistry::new([ios_registration(ALIAS, instance_id, handset.clone())])
+                .expect("the registry");
+        let kernel = ExecutionKernel::new(Arc::new(registry));
+        let input = kernel
             .input(ALIAS, InputAction::Reset, business_step(instance_id))
             .expect_err("no input opens on an iOS handset");
-        let on_application = kernel();
-        let application = on_application
-            .control_application(
-                ALIAS,
-                ApplicationLifecycleAction::Launch,
-                business_step(instance_id),
-            )
-            .expect_err("no application control runs on an iOS handset");
-        for (location, refused) in [
-            (HostLocation::ExecuteInputBackend, &input),
-            (HostLocation::ControlApplication, &application),
-        ] {
-            assert!(
-                refused.failure_context().device_system_unsupported(),
-                "{location:?}: the registry's refusal, before anything ran"
-            );
-            let outcome = RuntimeHostError::execution(location, refused).outcome();
-            assert!(
-                outcome.causes().iter().any(|link| {
-                    link.relation().as_str() == "caused_by"
-                        && link.outcome().is(HostCode::DeviceSystemBackendMissing)
-                }),
-                "{location:?}: {outcome:?}"
-            );
-        }
-        for kernel in [on_input, on_application] {
-            kernel
-                .close()
-                .expect("nothing was opened, so nothing is left");
-        }
+        assert!(
+            input.failure_context().device_system_unsupported(),
+            "the registry's refusal, before anything ran"
+        );
+        let outcome =
+            RuntimeHostError::execution(HostLocation::ExecuteInputBackend, &input).outcome();
+        assert!(
+            outcome.causes().iter().any(|link| {
+                link.relation().as_str() == "caused_by"
+                    && link.outcome().is(HostCode::DeviceSystemBackendMissing)
+            }),
+            "{outcome:?}"
+        );
+        kernel
+            .close()
+            .expect("nothing was opened, so nothing is left");
     }
 }
 
@@ -357,9 +343,11 @@ fn asked(state: &FakeState) -> [usize; 5] {
 /// reaches the stand-in: the foreground gate never asks (the fake's one foreground failure, which
 /// would have refused the tap as `application_foreground_unknown` and dropped the ADB baseline, is
 /// still there), the key table never refuses (`input_key_unsupported`), and nothing is opened,
-/// sent, captured or commanded on the fake behind it.
+/// sent, captured or commanded on the fake behind it. Workflow #479 IOS-APP (adapted and renamed,
+/// the requirement changing what it pins): an iOS handset's application launch has its backend,
+/// `acib`, and is no longer refused here (`gate_479_ios_app`), so it left this test.
 #[test]
-fn f2_fix1_a_tap_a_key_a_swipe_a_capture_and_a_launch_are_refused_at_the_hosts_front() {
+fn f2_fix1_a_tap_a_key_and_a_swipe_are_refused_at_the_hosts_front() {
     const ALIAS: &str = "neutral.iphone";
     let root = TempDir::new().expect("tempdir");
     let instance_id = instance_id();
@@ -431,19 +419,7 @@ fn f2_fix1_a_tap_a_key_a_swipe_a_capture_and_a_launch_are_refused_at_the_hosts_f
 
     // Workflow #479 F-3a (adapted, the requirement changing what it pins): a read-only capture of
     // an iOS handset has its backend, `acib`, and is no longer refused here (`gate_479_f3a`).
-
-    // An application launch, on the request's own claim.
-    let launched = process(RuntimeOperation::application_lifecycle(
-        ALIAS,
-        ids.mint_holder_id().expect("holder"),
-        ApplicationLifecycleAction::Launch,
-    ));
-    refused_by_device_system(
-        &launched,
-        SharedCode::ApplicationBackendOperationFailed
-            .code()
-            .as_str(),
-    );
+    // Workflow #479 IOS-APP: nor is its application launch (`gate_479_ios_app`).
 
     assert_eq!(asked(&state), [0; 5], "nothing reached the stand-in");
     assert!(
@@ -511,7 +487,10 @@ fn prepared_at_start(events: &[PersistedEvent], instance: InstanceId) -> bool {
 
 /// Every `session.instance.available` publication of `instance_alias` in `events`, in ledger
 /// order: its value (`None` when not a boolean) and its source snapshot.
-fn availabilities(events: &[PersistedEvent], instance_alias: &str) -> Vec<(Option<bool>, String)> {
+pub(super) fn availabilities(
+    events: &[PersistedEvent],
+    instance_alias: &str,
+) -> Vec<(Option<bool>, String)> {
     events
         .iter()
         .filter_map(|event| match event.payload() {
@@ -565,7 +544,9 @@ fn active_availability(host: &RuntimeHost, instance_alias: &str, server_id: &str
 /// Fix round 2, item 2: `status` says what the ledger's statement says, at its read: every row of
 /// the handset's capability table is unsupported and unavailable, from `device_system:ios`.
 /// Workflow #479 F-3a (adapted, the requirement changing what it pins): but its frame row, which
-/// `acib_screen_capture` implements, not verified.
+/// `acib_screen_capture` implements, not verified. Workflow #479 IOS-APP (adapted, the
+/// requirement changing what it pins): and its three application rows, which
+/// `acib_application_lifecycle` implements, not verified.
 fn status_says_no_backend(status: &actingcommand_contract::RuntimeInstanceStatus) {
     let alias = status.instance_alias();
     let table = status
@@ -576,6 +557,17 @@ fn status_says_no_backend(status: &actingcommand_contract::RuntimeInstanceStatus
         let expected = if capability == EmulatorCapability::CaptureFrame {
             (
                 "acib_screen_capture",
+                EmulatorCapabilityAvailability::Unverified,
+                Some(EmulatorCapabilityImplementation::Supported),
+            )
+        } else if matches!(
+            capability,
+            EmulatorCapability::ApplicationLaunch
+                | EmulatorCapability::ApplicationStop
+                | EmulatorCapability::ApplicationRestart
+        ) {
+            (
+                "acib_application_lifecycle",
                 EmulatorCapabilityAvailability::Unverified,
                 Some(EmulatorCapabilityImplementation::Supported),
             )

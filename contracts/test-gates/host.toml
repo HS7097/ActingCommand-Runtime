@@ -4477,8 +4477,8 @@ coverage = "Y"
 tests = [
     "actingcommand-runtime-host::lib::tests::gate_479_f2::f2_a_bound_ios_handsets_binding_records_its_stored_key_as_its_fingerprint",
     "actingcommand-runtime-host::lib::tests::gate_479_f2::f2_an_ios_handset_is_never_available_and_its_facts_say_its_system_and_binding",
-    "actingcommand-runtime-host::lib::tests::gate_479_f2::f2_a_capture_an_input_and_an_application_request_are_refused_before_anything_opens",
-    "actingcommand-runtime-host::lib::tests::gate_479_f2::f2_fix1_a_tap_a_key_a_swipe_a_capture_and_a_launch_are_refused_at_the_hosts_front",
+    "actingcommand-runtime-host::lib::tests::gate_479_f2::f2_an_input_is_refused_before_anything_opens",
+    "actingcommand-runtime-host::lib::tests::gate_479_f2::f2_fix1_a_tap_a_key_and_a_swipe_are_refused_at_the_hosts_front",
     "actingcommand-runtime-host::lib::tests::gate_479_f2::f2_fix1_a_start_attempts_no_ios_handset_and_the_emulator_beside_them_starts_as_alone",
     "actingcommand-runtime-host::lib::tests::gate_479_f2::f2_fix2_a_self_check_and_a_drill_are_refused_at_their_entry",
     "actingcommand-runtime-host::lib::tests::gate_479_f2::f2_fix2_a_stand_pause_of_an_ios_handset_is_quiet_at_once_and_its_resume_reconnects_nothing",
@@ -4523,7 +4523,7 @@ incident = ["#480", "PG-2e"]
 coverage = "Y"
 tests = [
     "actingcommand-runtime-host::lib::tests::gate_479_f3a::f3a_h1_the_observations_of_a_bound_ios_handset_open_on_acib",
-    "actingcommand-runtime-host::lib::tests::gate_479_f3a::f3a_h2_inputs_applications_a_self_check_and_a_drill_stay_refused",
+    "actingcommand-runtime-host::lib::tests::gate_479_f3a::f3a_h2_an_input_a_self_check_and_a_drill_stay_refused",
     "actingcommand-runtime-host::lib::tests::gate_479_f3a::f3a_h3_a_black_picture_answers_its_cause_and_the_next_capture_succeeds",
     "actingcommand-runtime-host::lib::tests::gate_479_f3a::f3a_h4_a_child_that_cannot_be_ended_fences_its_instance_alone",
     "actingcommand-runtime-host::lib::tests::gate_479_f3a::f3a_h5_a_refusal_of_acib_answers_its_cause_and_its_errors_reach_nothing",
@@ -5352,3 +5352,15 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_482_t::t_a_scheduled_run_never_takes_the_requests_prerequisite_paths",
 ]
 incident = ["#482 T"]
+
+# Workflow #479 IOS-APP (0.12.111; brief rd-1123/brief-479-ios-app.md; design rd-1123/design-ios-line-1201.md section 1 and 1b; contracts/device-binding.md, "An iOS handset", "The application commands"): a bound iOS handset on the registry's own registration, its application commands through gate_479_f3a's scripted acib behind the registration's launcher, no clock read. A launch, a stop and a restart each Completed with ApplicationLifecycleCompleted of its action, the children launch, stop, stop, launch, each naming the handset's key and the configured bundle, every stop and only a stop naming --via archived, none the salt, three application.completed and no application.failed (1); a stop acib answers still_running and a restart whose stop does (no launch sent), a launch whose child does not answer in time, and a launch on a bound iOS handset whose registration knows no acib each fail application_backend_operation_failed caused by application_ios_failed with ios_application_problem ios_application_still_running, ios_application_still_running, acib_no_answer_in_time and acib_missing, nothing fenced, the next launch Completed; neither receipts nor records hold the child's errors' marker or the salt (2); beside another iOS handset, a stop whose child hangs and cannot be ended names application_ios_failed in its outcome and fences its handset alone, the other's launch Completed, the Runtime healthy (3); on the host's fake provider two bound iOS handsets are the configuration's policy instances: after a person's launch, stop and restart of the first (each Completed, three commands reaching its fake), its tap is denied input_backend_open_failed caused by device_system_backend_missing with no input reaching the fake, its availability is still the one session.instance.available false under device_system:ios, and no instance_preparation_finished or recovery_ladder_started names it (4); on one registry beside a bound iOS handset, an Android handset bound to no device whose registration also carries an acib source answers launch, stop and restart with the unbound refusal (diagnostic stage device_endpoint_unbound), no ios application cause, not device_system_unsupported and no application_ios_failed in RuntimeHostError::execution's outcome, no acib child started for it, while the iOS handset's launch is one acib launch (5). Changed, not added (the rows "#479 F-2" and "#479 F-3a"): f2_an_input_is_refused_before_anything_opens (was f2_a_capture_an_input_and_an_application_request_are_refused_before_anything_opens) and f2_fix1_a_tap_a_key_and_a_swipe_are_refused_at_the_hosts_front (was f2_fix1_a_tap_a_key_a_swipe_a_capture_and_a_launch_are_refused_at_the_hosts_front) no longer ask an application command, f3a_h2_an_input_a_self_check_and_a_drill_stay_refused (was f3a_h2_inputs_applications_a_self_check_and_a_drill_stay_refused) no longer asks a launch, and the status of f2_fix1_a_start_attempts_no_ios_handset_and_the_emulator_beside_them_starts_as_alone and of f3a_h1_the_observations_of_a_bound_ios_handset_open_on_acib holds the three application rows of acib_application_lifecycle, unverified and supported
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_479_ios_app::ios_app_h1_a_bound_ios_handsets_launch_stop_and_restart_complete_through_acib",
+    "actingcommand-runtime-host::lib::tests::gate_479_ios_app::ios_app_h2_a_failed_command_answers_its_cause_and_fences_nothing",
+    "actingcommand-runtime-host::lib::tests::gate_479_ios_app::ios_app_h3_a_child_that_cannot_be_ended_fences_its_handset_alone",
+    "actingcommand-runtime-host::lib::tests::gate_479_ios_app::ios_app_h4_an_ios_handset_stays_unscheduled_after_its_application_commands",
+    "actingcommand-runtime-host::lib::tests::gate_479_ios_app::ios_app_h5_an_android_handsets_application_command_takes_the_adb_path_as_before",
+]
+incident = ["#479 IOS-APP"]

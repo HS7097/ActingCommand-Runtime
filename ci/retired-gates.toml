@@ -1814,3 +1814,26 @@ test = "actingcommand-runtime-host::lib::tests::gate_411_a52::a52_t1_a_close_lea
 ruling = "Workflow #456 (Runtime 0.12.110; contracts/read-session-resource-close.md; the coordinator's work order rd-1123/brief-456-close-ahead.md: a capture failure of an instance without a lease of its own closes its session under the session close ahead, which no waiting entry refuses)"
 reason = "Its requirement changed on purpose: it pinned that a claim waiting behind a failing keyless observe refuses the observe's dedicated close lease (lease_transfer_not_safe, recorded once) and that the claim's own lease end closes the session. The observe now asks for no dedicated close lease and closes the session ahead of the waiting claim, so the refusal and the hand-over of the close it pinned no longer exist; the name said what the test no longer asserts."
 covered_by = "actingcommand-runtime-host::lib::tests::gate_411_a52::a52_t1_a_failing_observe_closes_its_session_ahead_of_the_claim_that_waits, in the same host.toml row (key 171): the same claim waiting behind the same failing observe; the observe fails capture_failed, not fatal, no refusal is recorded, nothing is fenced, the session is closed once under a fenced close before the claim is granted, and the next observe completes."
+
+# host.toml, the row of Workflow #479 F-2, whose two tests Workflow #479 IOS-APP's 0.12.111 adapts and renames.
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_479_f2::f2_a_capture_an_input_and_an_application_request_are_refused_before_anything_opens"
+ruling = "Workflow #479 IOS-APP (Runtime 0.12.111; contracts/device-binding.md, An iOS handset, The application commands; the coordinator's work order rd-1123/brief-479-ios-app.md: an iOS handset's application commands run through acib, its input stays refused)"
+reason = "Its requirement changed on purpose: it pinned that the registry refuses an iOS handset's application launch before anything opens (device_system_backend_missing). The registry now runs it through acib, so the application part leaves the test, which keeps the input's refusal under a name that says so (its capture had left it in F-3a)."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_479_f2::f2_an_input_is_refused_before_anything_opens, in the same host.toml row (#479 F-2): the input of a bound and an unbound iOS handset refused by the registry with device_system_backend_missing; the application commands through the registry in gate_479_ios_app::ios_app_h1_a_bound_ios_handsets_launch_stop_and_restart_complete_through_acib and gate_479_ios_app::ios_app_h5_an_android_handsets_application_command_takes_the_adb_path_as_before (host.toml, row #479 IOS-APP)."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_479_f2::f2_fix1_a_tap_a_key_a_swipe_a_capture_and_a_launch_are_refused_at_the_hosts_front"
+ruling = "Workflow #479 IOS-APP (Runtime 0.12.111; contracts/device-binding.md, An iOS handset, The application commands; the coordinator's work order rd-1123/brief-479-ios-app.md: an iOS handset's application commands run through acib, its input stays refused)"
+reason = "Its requirement changed on purpose: it pinned that the host's front denies a bound iOS handset's application launch (application_backend_operation_failed caused by device_system_backend_missing). The front now admits it and the registry runs it through acib, so the launch leaves the test, which keeps the tap, the keys and the swipe under a name that says so (its capture had left it in F-3a)."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_479_f2::f2_fix1_a_tap_a_key_and_a_swipe_are_refused_at_the_hosts_front, in the same host.toml row (#479 F-2): the same inputs denied at the front, nothing reaching the stand-in; the launch through the front in gate_479_ios_app::ios_app_h4_an_ios_handset_stays_unscheduled_after_its_application_commands (host.toml, row #479 IOS-APP), with the input still denied."
+
+# host.toml, the row of Workflow #479 F-3a, whose second test Workflow #479 IOS-APP's 0.12.111 adapts and renames.
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_479_f3a::f3a_h2_inputs_applications_a_self_check_and_a_drill_stay_refused"
+ruling = "Workflow #479 IOS-APP (Runtime 0.12.111; contracts/device-binding.md, An iOS handset, The application commands; the coordinator's work order rd-1123/brief-479-ios-app.md: an iOS handset's application commands run through acib, its input stays refused)"
+reason = "Its requirement changed on purpose: it pinned that a bound iOS handset's application launch is denied with device_system_backend_missing and starts no acib child. The launch now runs through acib, so it leaves the test, which keeps the tap, the self-check and the drill under a name that says so."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_479_f3a::f3a_h2_an_input_a_self_check_and_a_drill_stay_refused, in the same host.toml row (#479 F-3a): the tap, the self-check and the drill still denied with no child started; the launch through acib in gate_479_ios_app::ios_app_h1_a_bound_ios_handsets_launch_stop_and_restart_complete_through_acib (host.toml, row #479 IOS-APP)."
