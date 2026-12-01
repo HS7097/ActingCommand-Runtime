@@ -15,6 +15,10 @@
 //!   without a stream: both answers are the ones they were, byte for byte.
 //! - `u6a_a_line_naming_a_miss_that_does_not_read_is_named`: a miss whose line is no JSON record:
 //!   the misses read are listed and the answer names `foreign_data_error` beside them.
+//!
+//! Workflow #482 K1-V: the list's info note of these streams passes over nothing (`count` 0),
+//! since one that passes over something is listed as `passed_over` (`gate_482_k1v`, which shares
+//! these fixtures).
 
 use crate::run_show;
 use crate::unresolved_readings::{self, MEMBER, Readings, UNREAD_MEMBER};
@@ -22,11 +26,11 @@ use actingcommand_contract::ContainedRunEvidence;
 use actingcommand_runtime_client::{ContainedRunState, ContainedRunStatus, RunDispatch, RunOrigin};
 use serde_json::{Map, Value, json};
 
-const UNRESOLVED: &str = "contained_task_resource_reading_unresolved";
+pub(crate) const UNRESOLVED: &str = "contained_task_resource_reading_unresolved";
 
 /// A stream of `records`, framed as the Runtime writes one: the header's line, one record a line
 /// (each after the first led by a comma), the footer.
-fn framed(records: &[Value]) -> Vec<u8> {
+pub(crate) fn framed(records: &[Value]) -> Vec<u8> {
     let mut text = String::from(
         "{\"schema_version\":\"actingcommand.runtime.task-diagnostic.v2\",\"records\":[\n",
     );
@@ -42,7 +46,7 @@ fn framed(records: &[Value]) -> Vec<u8> {
 }
 
 /// The record at `index` of the kind `kind` with `data`, written in the step of `action`.
-fn record(index: u64, action: Option<&str>, kind: &str, data: Value) -> Value {
+pub(crate) fn record(index: u64, action: Option<&str>, kind: &str, data: Value) -> Value {
     json!({
         "index": index,
         "frame_id": null,
@@ -54,7 +58,7 @@ fn record(index: u64, action: Option<&str>, kind: &str, data: Value) -> Value {
     })
 }
 
-fn step_started(index: u64, action: &str, step: u64) -> Value {
+pub(crate) fn step_started(index: u64, action: &str, step: u64) -> Value {
     record(
         index,
         Some(action),
@@ -64,7 +68,7 @@ fn step_started(index: u64, action: &str, step: u64) -> Value {
 }
 
 /// A post-admission recognition error row whose outcome is `code` with `values`.
-fn error_row(
+pub(crate) fn error_row(
     index: u64,
     action: Option<&str>,
     target: Option<&str>,
@@ -86,7 +90,7 @@ fn error_row(
 
 /// The rows every stream of these tests holds that are no miss: a target row of the first step,
 /// and the terminal.
-fn target_row(index: u64, action: &str) -> Value {
+pub(crate) fn target_row(index: u64, action: &str) -> Value {
     record(
         index,
         Some(action),
@@ -96,7 +100,7 @@ fn target_row(index: u64, action: &str) -> Value {
     )
 }
 
-fn terminal_row(index: u64) -> Value {
+pub(crate) fn terminal_row(index: u64) -> Value {
     record(
         index,
         None,
@@ -107,7 +111,7 @@ fn terminal_row(index: u64) -> Value {
 
 /// A run that ended normally as `run show` reads it (its terminal left out: the answer does not
 /// read it; the stream is given to the answer as its readings).
-fn ended_run() -> ContainedRunStatus {
+pub(crate) fn ended_run() -> ContainedRunStatus {
     ContainedRunStatus {
         schema_version: "actingcommand.run-status.v1",
         request_id: None,
@@ -133,7 +137,7 @@ fn ended_run() -> ContainedRunStatus {
 
 /// The members a trial's answer holds before its readings: what it sent, its plan, the run and
 /// its end.
-fn trial_members() -> Map<String, Value> {
+pub(crate) fn trial_members() -> Map<String, Value> {
     let Value::Object(members) = json!({
         "sent": true,
         "plan": {"package_id": "neutral.test.trial", "authorization": "board item 482"},
@@ -146,7 +150,7 @@ fn trial_members() -> Map<String, Value> {
 }
 
 /// A trial's members with `readings` inserted, as the trial inserts them after its end.
-fn trial_with(readings: &Readings) -> Map<String, Value> {
+pub(crate) fn trial_with(readings: &Readings) -> Map<String, Value> {
     let mut members = trial_members();
     unresolved_readings::insert(&mut members, readings);
     members
@@ -167,14 +171,14 @@ fn u6a_a_runs_misses_are_listed_in_run_show_and_the_trial() {
                    "reading_problem": "no_agreement"}),
         ),
         step_started(4, "action_second", 1),
-        // A list that passes over a row: an info note, no miss.
+        // A list that passes over: an info note, no miss (K1-V: of nothing, so none is listed).
         error_row(
             5,
             Some("action_second"),
             None,
             "contained_task_resource_reading_passed_over",
             "info",
-            json!({"reading_id": "roster", "fact_key": "neutral.roster", "count": 1}),
+            json!({"reading_id": "roster", "fact_key": "neutral.roster", "count": 0}),
         ),
         error_row(
             6,
@@ -231,8 +235,8 @@ fn u6a_a_run_read_whole_answers_as_before() {
     let before = serde_json::to_vec(&run_show::answer(&status)).expect("the answer encodes");
     let trial_before = serde_json::to_vec(&trial_members()).expect("the members encode");
 
-    // A stream read whole that holds steps, a target row, a list's info note and the terminal,
-    // and no miss.
+    // A stream read whole that holds steps, a target row, a list's info note (K1-V: of nothing
+    // passed over) and the terminal, and no miss.
     let whole = unresolved_readings::from_stream(&framed(&[
         step_started(1, "action_first", 0),
         target_row(2, "action_first"),
@@ -242,7 +246,7 @@ fn u6a_a_run_read_whole_answers_as_before() {
             None,
             "contained_task_resource_reading_passed_over",
             "info",
-            json!({"reading_id": "roster", "fact_key": "neutral.roster", "count": 1}),
+            json!({"reading_id": "roster", "fact_key": "neutral.roster", "count": 0}),
         ),
         terminal_row(4),
     ]));
