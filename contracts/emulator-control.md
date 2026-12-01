@@ -2271,8 +2271,10 @@ then the helper processes that are its own children (by their parent, created af
 nothing else; when its id names no such process any more, nothing under that id is ended:
 `emulator_host_placement_failed` with `placement_failure` `not_taking_commands`,
 `pid` the ended host program, `replaced_pid` the one it replaced, `remaining_count` what could not
-be ended. No host program the Runtime started is left that takes no commands; one that someone
-else started (or whose id names another process by then) is never ended for it. The start goes on,
+be ended, `os_error` the system's error when the host program itself could not be. No host program
+the Runtime started is left that takes no commands but one the system refused to end, which those
+values tell; one that someone else started (or whose id names another process by then) is never
+ended for it. The start goes on,
 and the vendor's command line brings the host program up its own way; the withdrawal is an attempt,
 so the next placement is `emulator_host.placement_spacing_ms` later at the earliest, never counted.
 
