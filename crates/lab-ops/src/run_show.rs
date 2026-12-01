@@ -43,8 +43,9 @@ pub fn answer(status: &ContainedRunStatus) -> Value {
 }
 
 /// Workflow #482 6a: the answer of the operation `run show`, [`answer`] with the readings the run
-/// left unresolved (`unresolved_readings`, read by [`unresolved_readings::read`]) as its members;
-/// without one, and with its stream read whole, [`answer`] byte for byte.
+/// left unresolved (`unresolved_readings`, read by [`unresolved_readings::read`]) as its members,
+/// and (K1-V) what its steps passed over (`passed_over`); without either, and with its stream read
+/// whole, [`answer`] byte for byte.
 pub fn answer_with(status: &ContainedRunStatus, readings: &Readings) -> Value {
     let mut answered = answer(status);
     if let Value::Object(members) = &mut answered {

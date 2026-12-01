@@ -438,6 +438,7 @@ recorded, which names the record. The answer:
 | `request_id`, `run_id` | The run's request id, and its run id when the read names one. |
 | `end` | `{state, outcome_key?, final_page?, failure_code?, failure_values?}`: `state` the run's state as `run show` names it, the rest its terminal's, each when it has one; `outcome_key` exactly when `run show` has one. |
 | `unresolved_readings`, `unresolved_readings_unread` | (Workflow #482 6a, 0.12.111) The readings the run left unresolved, read from its task diagnostic stream once its terminal's record is found, as `run show` answers them ([resource-readings.md](resource-readings.md), "What the Lab shows of a miss"); absent when it left none. A run that passed with a reading unresolved still passed, and the record does not hold them. |
+| `passed_over`, `passed_over_unread` | (Workflow #482 K1-V, 0.12.113) What the run's `read_list` and select steps passed over, from the same read, as `run show` answers it ([resource-readings.md](resource-readings.md), "What the Lab shows of a pass-over"); absent when no step passed over anything. It changes neither the end nor the record. |
 | `expected`, `matched` | With `--expect`: the key given, and whether the end's key is that key (`false` when the run failed, was cancelled, or ended with another key or none). |
 | `record` | The record's file, written once ("The record"), and `part_left` when the writer left its `.part`. |
 | `warnings` | `trial_end_unexpected` when the run ended normally on another end than the one expected, and the writer's `trial_record_part_left`. |
