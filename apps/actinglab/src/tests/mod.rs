@@ -396,6 +396,10 @@ mod gate_482_k1s;
 // `on_unresolved` as `package` 39, in a pack of either mode, and nothing else so.
 #[path = "gate_482_k1l.rs"]
 mod gate_482_k1l;
+// Workflow #482 LOOP-EMPTY: the revision table counts a loop whose select `first` declares
+// `on_empty` as `package` 40, in a `linear_steps` pack, and nothing else so.
+#[path = "gate_482_loop_empty.rs"]
+mod gate_482_loop_empty;
 use actingcommand_contract::{IdentifierIssuer, InstanceId};
 use actingcommand_device::{CaptureBackend, DeviceError, DeviceResult, InputBackend};
 use actingcommand_runtime_host::{

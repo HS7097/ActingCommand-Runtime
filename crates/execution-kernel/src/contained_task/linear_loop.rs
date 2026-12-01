@@ -75,6 +75,12 @@
 //! ([`PreparedContainedTask::refuse_maximum_press`]): the host asks before anything of its run
 //! touches the device (an entry gate's first capture included), the kernel again after
 //! `RunStarted`, before its own first capture.
+//!
+//! Workflow #482 LOOP-EMPTY (`contracts/linear-steps.md`, "A bounded loop", "A round"): a select
+//! `first` may declare `on_empty`. Its `empty` decision with nothing unknown, in any round, then
+//! ends the run on the loop page with that key, as any select step's empty end does, and no step
+//! after the loop runs; without `on_empty` it is the loop's exit, as before. The rounds reached,
+//! the time short and a `continue` that does not hold still end the loop and go on after it.
 
 use super::designated_effects::CapUnknownReason;
 use super::linear::{
@@ -404,16 +410,16 @@ impl TaskLoop {
     /// `first` or a guard on `first`), `loop_member` (no application step, no list reading and no
     /// press step whose count reads a fact in the body), `loop_optional` (`first`, `last` and the
     /// operation after `last` required, a run of optional operations wholly inside or wholly outside
-    /// the body), `loop_select_on_empty` (a select `first` declares no `on_empty`: its empty
-    /// decision is the loop's exit) and (fix round 1, ruling 3) `loop_first_retry` (`first`
-    /// declares no retry: the round's condition is judged on its first attempt, so a second would
-    /// press on a new frame without it). Then (Workflow #506 S2, ruling 5) its `reads`, among the
-    /// task's reading marks `marks` of the game `game`: `loop_reads_first` (`reads` beside a `first`
-    /// that is no select, which nothing of a round would read), and for each entry in its order
-    /// `loop_reads_duplicate` (named before), `loop_reads_mark` (no reading mark of the task of that
-    /// id lies on the loop page) and `loop_reads_agreement` (its mark declares an agreement, whose
-    /// frames one frame of a round cannot give), each (fix round 1, ruling 4) naming the entry
-    /// ([`reads_refusal`]).
+    /// the body) and (fix round 1, ruling 3) `loop_first_retry` (`first` declares no retry: the
+    /// round's condition is judged on its first attempt, so a second would press on a new frame
+    /// without it); (Workflow #482 LOOP-EMPTY) a select `first` may declare `on_empty`, whose page
+    /// the rules of any `on_empty` step hold, so `loop_select_on_empty` is no rule any more. Then
+    /// (Workflow #506 S2, ruling 5) its `reads`, among the task's reading marks `marks` of the game
+    /// `game`: `loop_reads_first` (`reads` beside a `first` that is no select, which nothing of a
+    /// round would read), and for each entry in its order `loop_reads_duplicate` (named before),
+    /// `loop_reads_mark` (no reading mark of the task of that id lies on the loop page) and
+    /// `loop_reads_agreement` (its mark declares an agreement, whose frames one frame of a round
+    /// cannot give), each (fix round 1, ruling 4) naming the entry ([`reads_refusal`]).
     pub(super) fn admit(
         &self,
         operations: &[TaskOperation],
@@ -487,9 +493,11 @@ impl TaskLoop {
                 run.members.first().map(|member| &operations[*member]),
             ));
         }
-        if select_first && opening.on_empty_key().is_some() {
-            return Err(invalid("loop_select_on_empty", Some(opening)));
-        }
+        // Workflow #482 LOOP-EMPTY: a select `first` may declare `on_empty` (the rule
+        // `loop_select_on_empty` is gone): its empty decision then ends the run on the loop page
+        // with that key, and its page is held to the rules of any `on_empty` step
+        // (`select_on_empty_target`, `select_on_empty_terminal`), where the step plan's admission
+        // checks the scheduling outcome.
         // Fix round 1 (ruling 3): a select or a key step declares no retry already
         // (`select_retry`, `key_retry`); a click or a press step as `first` declares none either.
         if opening.retryable.is_some()
