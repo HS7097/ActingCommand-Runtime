@@ -18,12 +18,17 @@
 //! names refuses the loop (`record_mark_in_use`), and `first`'s page must hold on its live frames
 //! (`steps.rs`, `apply_loop`; `record_mark_rejected` otherwise). Every loop that cannot hold is
 //! `record_loop_invalid` with its `loop_problem`.
+//!
+//! #482 R2 (`contracts/linear-steps.md`, "What a round reads"): a loop may name the recording's
+//! readings each round reads for itself (`reads`, `--loop-reads <id,…>`), which `record stop`
+//! generates as the loop's `reads`; the kernel's rules of them are judged with the others
+//! ([`loop_reads_hold`]).
 
 use super::generate::effective_steps;
 use super::marks::validate_mark_id;
 use super::model::{
-    LAB_RECORDING_MAX_LOOP_ROUNDS, LAB_RECORDING_MAX_ROUND_MS, LabRecording, MarkRequest,
-    RecordingLoop, RecordingStep, StepTransition,
+    LAB_RECORDING_MAX_LOOP_READS, LAB_RECORDING_MAX_LOOP_ROUNDS, LAB_RECORDING_MAX_ROUND_MS,
+    LabRecording, MarkRequest, RecordedMark, RecordingLoop, RecordingStep, StepTransition,
 };
 use super::steps::inserted_on_stop;
 use super::store::{blocked, invalid, with_details};
@@ -134,8 +139,8 @@ fn members_beside_loop(request: &MarkRequest) -> Vec<&'static str> {
 
 /// The rules of a request that declares a loop or gives one up, before any recording is read: it
 /// stands alone (`with_other_change`); its rounds lie in 1..=1000, its round's time in
-/// 1..=1800000 and its `continue` keeps a mark id's grammar (`validation_failed`, exit 2, as a
-/// malformed member).
+/// 1..=1800000, its `continue` keeps a mark id's grammar and (#482 R2) its `reads` names 1 to 16
+/// readings (`validation_failed`, exit 2, as a malformed member).
 pub(crate) fn validate_loop_request(request: &MarkRequest) -> LabResult<()> {
     let step = request.step_loop.as_ref().map(|declared| declared.first);
     let members = members_beside_loop(request);
@@ -177,6 +182,19 @@ pub(crate) fn validate_loop_request(request: &MarkRequest) -> LabResult<()> {
     if let Some(mark) = &declared.continue_mark {
         validate_mark_id(mark)?;
     }
+    // #482 R2: the declaration gate's form of `reads`, 1 to 16 entries (`reads: null` is none).
+    if let Some(reads) = &declared.reads
+        && !(1..=LAB_RECORDING_MAX_LOOP_READS).contains(&reads.len())
+    {
+        return Err(invalid(
+            "validation_failed",
+            format!(
+                "loop.reads (--loop-reads) names 1 to {LAB_RECORDING_MAX_LOOP_READS} readings, got \
+                 {}",
+                reads.len()
+            ),
+        ));
+    }
     Ok(())
 }
 
@@ -198,14 +216,18 @@ pub(crate) fn take_loop(recording: &mut LabRecording, stopped: bool) -> LabResul
 
 /// The loop `declared` on the path of `recording` as it stands (`effective`, its effective steps
 /// in path order): where it lies, once it keeps every rule of the kernel's loop admission the
-/// recording decides ([`loop_places`]) and no mark of the step that takes the loop page is named
-/// by anything else ([`returning_marks_in_use`]).
+/// recording decides ([`loop_places`]; #482 R2: and those of its `reads`, [`loop_reads_hold`],
+/// which tell nothing of where the loop lies) and no mark of the step that takes the loop page is
+/// named by anything else ([`returning_marks_in_use`]).
 pub(crate) fn loop_holds(
     recording: &LabRecording,
     effective: &[&RecordingStep],
     declared: &RecordingLoop,
 ) -> LabResult<LoopPlaces> {
     let places = loop_places(recording, effective, declared)?;
+    if let Some(reads) = &declared.reads {
+        loop_reads_hold(recording, effective, declared, reads, places)?;
+    }
     returning_marks_in_use(recording, effective, places.returning)?;
     Ok(places)
 }
@@ -437,6 +459,139 @@ pub(crate) fn loop_places(
         last,
         returning,
     })
+}
+
+/// #482 R2: where a reading the package declares lies: on an own mark of the effective step at its
+/// position, or on a mark of an ending.
+enum ReadingPlace {
+    Step(usize),
+    Ending,
+}
+
+/// #482 R2: whether `mark` declares the reading `id`.
+fn declares_reading(mark: &RecordedMark, id: &str) -> bool {
+    mark.reading
+        .as_ref()
+        .is_some_and(|reading| reading.id == id)
+}
+
+/// #482 R2: the place of the reading `id` among the marks with a reading the package generates
+/// (`generate.rs`, `resource_readings`): an own mark of an effective step (`effective`) but the
+/// step at `returning`, which takes the loop page and whose own marks are not generated, or a mark
+/// of an ending; `None` where none declares it (the id of no mark's reading, one of a dropped
+/// step's mark or of the step that takes the loop page; a mark of a page transition declares none).
+fn reading_place(
+    recording: &LabRecording,
+    effective: &[&RecordingStep],
+    returning: usize,
+    id: &str,
+) -> Option<ReadingPlace> {
+    if let Some(position) = (0..effective.len()).find(|position| {
+        *position != returning
+            && effective[*position]
+                .marks
+                .iter()
+                .any(|mark| declares_reading(mark, id))
+    }) {
+        return Some(ReadingPlace::Step(position));
+    }
+    recording
+        .endings
+        .iter()
+        .any(|ending| ending.marks.iter().any(|mark| declares_reading(mark, id)))
+        .then_some(ReadingPlace::Ending)
+}
+
+/// #482 R2: whether the own marks of the effective step at `position` recognize the loop page, as
+/// `record stop` gives a step's marks their page: the page of the step itself or, for a press step
+/// inserted before a step, of the next step that is none; the loop page is the page of `first` and
+/// of the step that takes it (`returning`, after the press steps between `last` and it).
+fn on_loop_page(effective: &[&RecordingStep], position: usize, places: LoopPlaces) -> bool {
+    (position..effective.len())
+        .find(|page| effective[*page].inserted_before.is_none())
+        .is_some_and(|page| page == places.first || page == places.returning)
+}
+
+/// #482 R2 (`contracts/linear-steps.md`, "What a round reads"): the kernel's rules of a loop's
+/// `reads` the recording decides, in the kernel's order, each refused by its word:
+/// `loop_reads_first` (`reads` stands only where a select step is `first`, whose decision judges
+/// it in every round); then for each entry in its order, naming it (`reading_id`),
+/// `loop_reads_duplicate` (named once), `loop_reads_mark` (a reading the package declares, of a
+/// mark it generates) and `loop_reads_page` (its mark recognizes the loop page, `first`'s: an own
+/// mark of `first` or of a press step whose page that is), the last two the kernel's
+/// `loop_reads_mark` by its two causes. The kernel's `loop_reads_agreement` holds of every reading
+/// a recording declares, which asks no frames to agree, and its `loop_select_fact` and
+/// `loop_reads_substitute` of every select step it generates, whose policy reads no fact but the
+/// dispatch's own values.
+fn loop_reads_hold(
+    recording: &LabRecording,
+    effective: &[&RecordingStep],
+    declared: &RecordingLoop,
+    reads: &[String],
+    places: LoopPlaces,
+) -> LabResult<()> {
+    if effective[places.first].select.is_none() {
+        return Err(loop_invalid(
+            LoopProblem::LoopReadsFirst,
+            Some(declared.first),
+            format!(
+                "--loop-reads is given, but step {} is no select step: a round's readings serve \
+                 the decision of the select step that opens it; nothing was written",
+                declared.first
+            ),
+            json!({"loop": declared}),
+        ));
+    }
+    let returning_index = effective[places.returning].index;
+    for (index, id) in reads.iter().enumerate() {
+        let refused = |problem: LoopProblem, step: Option<u32>, message: String| {
+            loop_invalid(
+                problem,
+                step,
+                message,
+                json!({"loop": declared, "reading_id": id}),
+            )
+        };
+        if reads[..index].contains(id) {
+            return Err(refused(
+                LoopProblem::LoopReadsDuplicate,
+                Some(declared.first),
+                format!("--loop-reads names the reading '{id}' twice; nothing was written"),
+            ));
+        }
+        let step = match reading_place(recording, effective, places.returning, id) {
+            None => {
+                return Err(refused(
+                    LoopProblem::LoopReadsMark,
+                    Some(declared.first),
+                    format!(
+                        "--loop-reads names '{id}', which is no reading the package declares: \
+                         the id of no mark's reading (a mark's reading{{id}} names it, not the \
+                         mark's id), or of a reading of a dropped step's mark or of a mark of step \
+                         {returning_index}, which takes the loop page and whose own marks are not \
+                         generated; nothing was written"
+                    ),
+                ));
+            }
+            Some(ReadingPlace::Step(position)) if on_loop_page(effective, position, places) => {
+                continue;
+            }
+            Some(ReadingPlace::Step(position)) => Some(effective[position].index),
+            Some(ReadingPlace::Ending) => None,
+        };
+        return Err(refused(
+            LoopProblem::LoopReadsPage,
+            step,
+            format!(
+                "--loop-reads names '{id}', a reading of a mark of {} and not of the loop page, \
+                 step {}'s: a round reads its readings on the frame its select step decides on; \
+                 nothing was written",
+                step.map_or_else(|| "an ending".to_string(), |step| format!("step {step}")),
+                declared.first
+            ),
+        ));
+    }
+    Ok(())
 }
 
 /// The own marks of the step at `returning`, which takes the loop page and whose own marks are not

@@ -3568,7 +3568,9 @@ fn click_json(plan: &Plan, click: &StepClick) -> LabResult<Value> {
 
 /// #506 T3 (`contracts/linear-steps.md`, "A bounded loop"): the entry task's `loop` of the
 /// recording's loop: the operations of its first and last steps, its rounds at most, the time of a
-/// round and, where it declares one, `continue` present on the target of its mark.
+/// round and, where it declares one, `continue` present on the target of its mark. #482 R2: and,
+/// where it declares them, its `reads`, the ids of the readings as the recording names them, which
+/// are the ids of the task's `resource_readings` entries ([`resource_readings`]).
 fn loop_json(plan: &Plan, looped: &PlanLoop) -> Value {
     let mut member = Map::new();
     member.insert(
@@ -3586,6 +3588,9 @@ fn loop_json(plan: &Plan, looped: &PlanLoop) -> Value {
     member.insert("round_ms".into(), json!(looped.declared.round_ms));
     if let Some(mark) = &looped.declared.continue_mark {
         member.insert("continue".into(), json!({"present": plan.target_id(mark)}));
+    }
+    if let Some(reads) = &looped.declared.reads {
+        member.insert("reads".into(), json!(reads));
     }
     Value::Object(member)
 }

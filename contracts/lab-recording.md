@@ -664,7 +664,8 @@ generates the bytes it generated before.
   is no copy, and a fixed text beside the number is not the whole text.
 - **Loops.** The step that takes a loop's page generates none of its own marks ("Declaring a loop
   after stop"): a reading declared there is `record_mark_rejected`, reason `reading_on_loop_page`,
-  and a loop whose step after its last holds one is `record_mark_in_use`.
+  and a loop whose step after its last holds one is `record_mark_in_use`. A reading of the loop's
+  first page is named in the loop's `reads` by its `id` (#482 R2, `--loop-reads`).
 - A public recording's cases withhold the mark's region as every reading's ("Regression cases
   written with the package").
 
@@ -4508,9 +4509,23 @@ stop` generates a's select without `on_empty` and without its `scheduling_outcom
 `on_empty_key` in `lab.selects[]` and the provenance is `null`, and no rule of the key holds for it);
 an empty first decision at step 1 is `{status: "would_end_loop", operation_label, frame|frames}`,
 and `record review`'s `when_absent.run` of such a scan `ends_loop`. A recording without a loop, or
-whose loop does not open at a select, generates the bytes it generated before. `reads` is not
-declared here: a recording's reading marks (#482 R1, "Reading a number") are read on their pages,
-and a loop with `reads` is still written by hand into the generated package.
+whose loop does not open at a select, generates the bytes it generated before.
+
+#482 R2 (since 0.12.112): the loop may name the readings each round reads for itself
+([linear-steps.md](linear-steps.md), "What a round reads"): `--loop-reads <id,…>` beside the four
+loop flags, the request form's `loop.reads` (1 to 16 ids, otherwise `validation_failed`, 2;
+`reads: null` is none). Each id is a reading's `id` (#482 R1, "Reading a number"), not its mark's.
+`record stop` generates them in their order as the entry task's `loop.reads`, the form a package
+writes by hand. The kernel's rules of `reads` are refused at the declaration and again at `record
+stop`, `record_loop_invalid`, `details.reading_id` naming the entry: `loop_reads_first` (a is no
+select step); `loop_reads_duplicate` (an id named twice); `loop_reads_mark` (no reading the package
+declares: no mark's reading has the id, or its mark is not generated, a mark of a dropped step or
+of the step after b); `loop_reads_page` (the reading's mark recognizes another page than a's: an
+own mark of a, or of a press step whose page is a's, recognizes it; `details.step` the mark's step).
+The last two are the kernel's `loop_reads_mark`. The kernel's `loop_reads_agreement`,
+`loop_select_fact` and `loop_reads_substitute` cannot fail on a recording: its readings ask no frames
+to agree and its selects' policies read only the dispatch's values. A loop without `reads`
+generates the bytes it generated before.
 
 ## Recording lock
 
