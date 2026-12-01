@@ -156,9 +156,20 @@ No record, key, code or word is added; the switch's refusal no longer names `dis
 ```
 
 - One binding per handset instance, by alias. An alias is bound once and a serial is bound once
-  (one device drives one instance). A serial is 1 to 64 bytes of printable ASCII without white
-  space; an alias is an instance alias of at most 248 bytes. `bound_via` is `cli`, `mcp`, `ui` or
-  `manual`. The file is at most 1 MiB.
+  (one device drives one instance), but for the members of one device group (Workflow #479 G1,
+  0.12.115, below). A serial is 1 to 64 bytes of printable ASCII without white space; an alias
+  is an instance alias of at most 248 bytes. `bound_via` is `cli`, `mcp`, `ui` or `manual`. The
+  file is at most 1 MiB.
+- Workflow #479 G1 (0.12.115): one device (one serial, or one iOS device key) may be bound to
+  several aliases when they are the members of one device group
+  ([device-group.md](device-group.md), "The configuration form"). The file's shape is unchanged
+  and so is its schema; a build before 0.12.115 refuses such a file as `duplicate_serial`. The
+  file's reader no longer refuses a device bound twice: only the two readers that know the
+  configuration can tell a group, and each holds the file to it. actingd's assembly refuses a
+  device bound to an alias no handset of the configuration has (`device_binding_file_invalid`
+  `duplicate_serial`, as before) and compares the handsets of one device by the group rules
+  (`undeclared_shared_device` outside one group, `device_mismatch` within one); the Lab's `devices
+  bind` checks the group in the configuration it binds against ("Choosing a device").
 - Writers: `actingctl devices bind|unbind` (RD-1c; the UI calls the same command) and a person.
   The Runtime never writes it.
 - Readers: actingd's configuration assembly, once per start and per check-config, and only when
@@ -178,7 +189,8 @@ No record, key, code or word is added; the switch's refusal no longer names `dis
   A `v1` file with an iOS row, and a row of any other shape, is `malformed` (fix round 1: each
   kind of row is read by its own members, so a `v1` file is read exactly as before this slice: an
   Android row with a `system` member, `null` included, is `malformed`); two iOS rows of one key are
-  `duplicate_serial` (one device bound twice). A row of another device system than its handset's
+  one device bound twice (Workflow #479 G1: held to a device group as two Android rows of one
+  serial are, above). A row of another device system than its handset's
   configuration names (`system_mismatch`) binds nothing (fix round 1): a start registers that
   handset unbound, writes one warning daemon line `device_binding_ignored` `{alias,
   device_binding_problem}` (no identifier) and starts every other instance; check-config refuses
@@ -186,7 +198,7 @@ No record, key, code or word is added; the switch's refusal no longer names `dis
 
 | Condition | Code | check-config | Start |
 |---|---|---|---|
-| The file cannot be read, is not JSON of its shape and schema, is too large, names an alias twice or a serial twice, or holds a serial of the wrong form | `device_binding_file_invalid` (`path`, `device_binding_problem`: `unreadable`, `malformed`, `duplicate_alias`, `duplicate_serial`, `serial_invalid`) | fails at `assemble`, `error.detail` `{path, device_binding_problem}` | refused |
+| The file cannot be read, is not JSON of its shape and schema, is too large, names an alias twice, binds a device to an alias no handset of the configuration has beside another alias (Workflow #479 G1; before it, any serial twice), or holds a serial of the wrong form | `device_binding_file_invalid` (`path`, `device_binding_problem`: `unreadable`, `malformed`, `duplicate_alias`, `duplicate_serial`, `serial_invalid`) | fails at `assemble`, `error.detail` `{path, device_binding_problem}` | refused |
 | A handset has no binding | `device_binding_missing` (`alias`) | fails at `assemble`, `error.detail` `{alias}` | goes on; the handset is registered unbound (below) |
 | The file binds an alias no handset of the configuration has | `device_binding_unused` (`alias`, info) | one warning `device_binding_unused:<alias>`, status stays `ok` | nothing |
 | Workflow #479 F-2 fix round 1: a handset's row is of another device system than its configuration names | `device_binding_file_invalid` (`path`, `system_mismatch`) at check-config; `device_binding_ignored` (`alias`, `device_binding_problem`, warning) at a start | fails at `assemble` | goes on; that handset alone is registered unbound, one warning daemon line |
@@ -211,9 +223,12 @@ availability"); the other instances run. Binding it and restarting makes it a bo
   one value; until the slice "order within one device" a group of several is refused at load. Two
   entries outside one group that name the same device are refused at assembly, and after the
   start's discovery when two keys resolve to one emulator (`device_group_config_invalid`,
-  `undeclared_shared_device`). Before MAPP-1 nothing refused them, and both drove the device. A
-  handset cannot be a member in the first slice: the private binding file binds one serial to one
-  alias (`duplicate_serial`, below).
+  `undeclared_shared_device`). Before MAPP-1 nothing refused them, and both drove the device.
+  Workflow #479 G1 (0.12.115): a handset is a member like any entry; its device is the one the
+  private binding file binds it to ("The private binding file", above), so the members of one
+  group are bound to one device, and two handsets outside one group bound to one device are
+  `undeclared_shared_device`. Until the slice "order within one device" such a group is refused at
+  load like any group of several (`several_members_unsupported`).
 - **Label** (`device_label`): what people, logs and records see. An emulator's is `HOST:PORT`, a
   handset's `handset:<alias>`. The device layer's `DeviceSerial` shows only the label in `Debug`
   and `Display`, has no `Serialize`, and hands the raw serial out for the adb command line only;
@@ -256,7 +271,7 @@ configuration tools of #387 D1b):
 
 | CLI | MCP | Answer |
 |---|---|---|
-| `actingctl devices list [--state-root <dir> \| --config <file>] [--root <install root>] [--key-salt <text> \| --key-salt-env <NAME>]` | `ac_devices` | `{devices: [{handle?, device_key?, transport, state, model?, bound_alias?, endpoint?}], bindings_unread?: {why, cause?}, device_keys_unmade?: {why, cause}}` |
+| `actingctl devices list [--state-root <dir> \| --config <file>] [--root <install root>] [--key-salt <text> \| --key-salt-env <NAME>]` | `ac_devices` | `{devices: [{handle?, device_key?, transport, state, model?, bound_aliases?, endpoint?}], bindings_unread?: {why, cause?}, device_keys_unmade?: {why, cause}}` |
 | `actingctl devices bind <alias> (<handle> \| --device-key <key> [--key-salt <text> \| --key-salt-env <NAME>]) (--state-root <dir> \| --config <file>) [--root <install root>]` | `ac_device_bind {alias, handle}` | `{alias, handle, model?, restart_required: true}`; by key `{alias, device_key, handle?, model?, restart_required: true}` |
 | `actingctl devices unbind <alias> --state-root <dir>` | `ac_device_unbind {alias}` | `{alias, unbound, restart_required}` |
 
@@ -274,9 +289,10 @@ configuration tools of #387 D1b):
   session number for the device, never a device value; it changes when the device is replugged
   or the server restarts), `transport` `usb` when the row has a `usb:` segment and `tcp`
   otherwise, `state` as adb reports it (`device`, `unauthorized`, `offline`, …), `model`, the
-  alias the private file binds the device to (`bound_alias`, compared locally) and, for a `tcp`
-  row whose address is a loopback address (an emulator), `endpoint`. A row without a
-  `transport_id` has no handle. **No row names a serial.**
+  aliases the private file binds the device to (`bound_aliases`, compared locally; Workflow #479
+  G1, 0.12.115: every one of them, in the file's order, where the member `bound_alias` named the
+  first alone) and, for a `tcp` row whose address is a loopback address (an emulator),
+  `endpoint`. A row without a `transport_id` has no handle. **No row names a serial.**
 - **`bind`** checks that the selected configuration has the alias as a handset (`instance_unknown`
   with `instance_selector` when it has no such instance, `device_kind_unsupported` with `alias`
   when the instance is not a handset; actingd reports a handset's broken fields as
@@ -285,10 +301,13 @@ configuration tools of #387 D1b):
   `bound_at_unix_ms` and `bound_via` `cli` or `mcp` (or `ui`, below). #398 DB-2: before anything
   is written it refuses a row that cannot be the handset's device ("What a bind refuses", below).
   The new file is checked by the file's own
-  rules before it is written, so a device bound to another alias already is refused
-  (`device_bindings_invalid`, `duplicate_serial`); a binding of the same alias is replaced. The
-  file is replaced whole through a temporary sibling (`device_bindings_write_failed` with its
-  `path` when that fails).
+  rules before it is written, and a device bound to another alias already is refused
+  (`device_bindings_invalid`, `duplicate_serial`), unless (Workflow #479 G1, 0.12.115) every alias
+  it is bound to names, in the configuration the bind runs against (the selected one, or the
+  candidate below), the `device_group` the alias bound names. Nothing else of that configuration
+  is looked at: the group's other rules are check-config's. A binding of the same alias is
+  replaced. The file is replaced whole through a temporary sibling
+  (`device_bindings_write_failed` with its `path` when that fails).
 - **Against a candidate configuration** (#398 DB-1, 0.12.71; [v012-register.md](v012-register.md)
   §1.460; the coordinator's ruling on board #398). An installer that binds a phone while it
   installs creates the folders (the state root created empty), lays the programs, writes the
@@ -354,7 +373,7 @@ configuration tools of #387 D1b):
     takes its adb as a bind against a candidate does (the root `--root` names, else the root the
     program runs from by its place, never an install selection; else `install_root_unresolved`),
     and its answer says so: `bindings_unread` `{why, cause?}`, `why` `state_root_unknown`, so that
-    rows without `bound_alias` never read as "nothing is bound". The place's own refusal is then
+    rows without `bound_aliases` never read as "nothing is bound". The place's own refusal is then
     not the answer: a listing needs no state root; it is the member's `cause` (fix round 1: the
     Lab's row hands it on, so that a selection that cannot be read, or a configuration that names
     no state root, is not lost), as an outcome envelope; a listing that asked no place (the
@@ -469,12 +488,13 @@ else runs on it.
   logged by anything outside `acib`. Changing the secret orphans every iOS binding: each phone is
   bound again.
 - **The Lab's `devices`.** After adb's rows come the phones `acib devices` lists, each
-  `{device_key?, system: "ios", transport, bound_alias?}`: its key under the caller's salt
+  `{device_key?, system: "ios", transport, bound_aliases?}`: its key under the caller's salt
   (`--key-salt`, `--key-salt-env`), else under the installation's secret, by the rule adb's rows
-  have; `transport` is `acib`'s connection (`usb`, `network`, `unknown`); `bound_alias` is the
-  alias of the iOS row whose key is the phone's key under the secret (`acib` is asked for both keys
-  in one call). An adb row names no `system`: it is Android, as an entry without `system` is. A
-  salt reaches `acib` only as a variable of that one child's environment, under the Lab's names
+  have; `transport` is `acib`'s connection (`usb`, `network`, `unknown`); `bound_aliases` are the
+  aliases of the iOS rows whose key is the phone's key under the secret, in the file's order
+  (Workflow #479 G1; `acib` is asked for both keys in one call). An adb row names no `system`: it
+  is Android, as an entry without `system` is. A salt reaches `acib` only as a variable of that
+  one child's environment, under the Lab's names
   `ACTINGCOMMAND_ACIB_KEY_SALT` and `ACTINGCOMMAND_ACIB_BINDING_SALT` (never an argument, a log
   line or an answer; the caller's own `--key-salt-env` variable is not inherited by it), and `acib`
   is started as adb is: standard input from nowhere, pipes for its output and errors (register
@@ -499,7 +519,8 @@ else runs on it.
   the secret; the answer is `{alias, device_key, system: "ios", restart_required: true}` (and
   `config` against a candidate). The refusals of an Android bind keep their words: an alias that is
   no handset `device_kind_unsupported`, a key no phone has `device_key_unknown`, a phone bound to
-  another alias `device_bindings_invalid` `duplicate_serial`. A handle (adb's) or an Android
+  another alias `device_bindings_invalid` `duplicate_serial` (Workflow #479 G1: to an alias
+  outside the device group of the alias bound, as for Android). A handle (adb's) or an Android
   device's key for an iOS handset, and an iOS phone's key for an Android handset, are
   `device_row_unbindable` `system_mismatch` (with the adb row's handle where there is one).
   `acib` giving no list is `device_ios_list_failed` with `alias` and `ios_list_problem`; a
