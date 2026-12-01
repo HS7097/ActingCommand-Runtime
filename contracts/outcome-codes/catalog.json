@@ -7211,6 +7211,9 @@
         },
         "not_seen_on_target": {
           "description": "Within the bound, the host program the Runtime started was not seen with its windows on the target desktop."
+        },
+        "not_taking_commands": {
+          "description": "Workflow #511 HOSTDESK-4 (since 0.12.116; fix round 2, the rule of the withdrawal): the vendor's command line refused a Start's launch (a non-zero exit, whatever its code, or an error envelope), whichever instance's, and a read right after it found the host program alone on a desktop other than the default one, with no emulator, virtual machine, vendor command line or updater running and no service twice; so that host program, whoever started it, was ended (only while its process id named the process of its creation time) with its own helpers, and the launch was dispatched once more in the same start, the vendor's command line bringing the host program up its own way. When the system did not let it end, nothing was ended and nothing more dispatched."
         }
       }
     },

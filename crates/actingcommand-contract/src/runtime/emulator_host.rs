@@ -210,6 +210,13 @@ pub enum EmulatorHostPlacementFailure {
     /// Within the bound, the host program the Runtime started was not seen with its windows on
     /// the target desktop.
     NotSeenOnTarget,
+    /// Workflow #511 HOSTDESK-4 (since 0.12.116; fix round 2): the vendor's command line refused a
+    /// Start's launch, and the rule of the withdrawal found the host program alone on a desktop
+    /// other than the default one with nothing running beside it: it was ended (by its id and
+    /// creation time, whoever started it) with its own helpers, and the launch was dispatched once
+    /// more, so that the vendor's command line brings the host program up its own way; or the
+    /// system did not let it end, and nothing more was dispatched.
+    NotTakingCommands,
 }
 
 impl EmulatorHostPlacementFailure {
@@ -226,6 +233,7 @@ impl EmulatorHostPlacementFailure {
             Self::HostExited => "host_exited",
             Self::OtherHostRunning => "other_host_running",
             Self::NotSeenOnTarget => "not_seen_on_target",
+            Self::NotTakingCommands => "not_taking_commands",
         }
     }
 }

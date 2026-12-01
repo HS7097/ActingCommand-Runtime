@@ -9,10 +9,16 @@
 //! the host program on a desktop (`desktop.rs`, `place_host_program`): where its executable is in
 //! the installation, the processes whose running holds a placement (an emulator's virtual machine
 //! and the vendor's command line), the helpers the host program starts and its updater.
+//!
+//! Workflow #511 HOSTDESK-4 (since 0.12.116): the host program's executable by its plain path
+//! (discovery's path of the vendor's command line is canonical, so verbatim; the command line
+//! itself is still run by that path), and, fix round 2, the rule of the withdrawal of the host
+//! program, with its own helpers, when a launch was refused.
 
 use crate::desktop::{
     HOST_PLACEMENT_READ_BOUND, HostPlacementReport, HostPlacementRequest, HostProgram,
-    HostProgramProcesses, HostProgramRoles, SystemDesktop, place_host_program, read_host_placement,
+    HostProgramProcesses, HostProgramRoles, HostWithdrawal, SystemDesktop, place_host_program,
+    plain_path, read_host_placement, withdraw_host_program,
 };
 use crate::discovery::{DeviceDiscoveryProcess, mumu_instance_id};
 use actingcommand_contract::EmulatorHostPlacement;
@@ -77,15 +83,19 @@ pub fn read_mumu_host_placement() -> Option<EmulatorHostPlacement> {
 
 /// HOSTDESK-3: the host program's executable of the installation whose vendor command line is
 /// `mumu_manager_path`: under the installation root (the command line's directory's parent), in
-/// `nx_main`. `None` when the path has no such parent.
-fn mumu_host_executable(mumu_manager_path: &Path) -> Option<PathBuf> {
-    let root = mumu_manager_path.parent()?.parent()?;
+/// `nx_main`. `None` when the path has no such parent. HOSTDESK-4: the root by its plain path
+/// (`plain_path`), so the executable, the command line and the working directory of the host
+/// program carry no `\\?\` or `\\?\UNC\` of the canonical path the vendor's command line was found
+/// by; `None` also when the root has no plain form.
+pub(crate) fn mumu_host_executable(mumu_manager_path: &Path) -> Option<PathBuf> {
+    let root = plain_path(mumu_manager_path.parent()?.parent()?)?;
     Some(root.join(HOST_PROGRAM_DIRECTORY).join(HOST_PROGRAM))
 }
 
 /// HOSTDESK-3: one placement of MuMu's host program as `request` asks (`place_host_program`),
 /// for the installation whose vendor command line is `mumu_manager_path`. `None` on a platform
-/// without window stations, or when the path names no installation root.
+/// without window stations, or when the path names no installation root (HOSTDESK-4: or one
+/// without a plain form).
 pub fn place_mumu_host(
     mumu_manager_path: &Path,
     request: &HostPlacementRequest,
@@ -97,4 +107,15 @@ pub fn place_mumu_host(
         executable: &executable,
     };
     place_host_program(&SystemDesktop, &SystemDesktop, &program, request)
+}
+
+/// HOSTDESK-4 fix round 2: the rule of the withdrawal of MuMu's host program and its own helpers
+/// (`withdraw_host_program`), whoever started it. `None` on a platform without window stations.
+pub fn withdraw_mumu_host() -> Option<HostWithdrawal> {
+    withdraw_host_program(
+        &SystemDesktop,
+        &SystemDesktop,
+        &MUMU_HOST_ROLES,
+        &MUMU_HOST_PROCESSES,
+    )
 }

@@ -1001,6 +1001,9 @@ mod gate_511_hostdesk2;
 // Workflow #511 HOSTDESK-3 (0.12.115): a start decision that nothing holds or refuses places the
 // emulator host program first and goes on whatever the placement did; attempts are spaced by time.
 mod gate_511_hostdesk3;
+// Workflow #511 HOSTDESK-4 (0.12.116): a placement whose host program took no commands and was
+// withdrawn holds no start and is spaced like any attempt.
+mod gate_511_hostdesk4;
 mod home_entry;
 mod input;
 mod input_failure;

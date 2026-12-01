@@ -2150,6 +2150,16 @@ pub trait ExecutionBackendProvider: Send + Sync + 'static {
         None
     }
 
+    /// Workflow #511 HOSTDESK-4 (since 0.12.116; fix round 2): the rule of the withdrawal of the
+    /// emulator host program, asked when the vendor's command line refused a launch: on the
+    /// strong evidence a placement needs, a host program that runs alone on a desktop other than
+    /// the default one is ended by its id and creation time, whoever started it, then its own
+    /// helpers; nothing else. `None`: the provider has no emulator host or the platform has no
+    /// window stations. Providers without an emulator host keep this `None`: they end nothing.
+    fn withdraw_emulator_host(&self) -> Option<actingcommand_device::HostWithdrawal> {
+        None
+    }
+
     /// Workflow #398 RD-2 (model-398 v1.1 §4.1): opens the device-link watch of the provider's
     /// bound handsets, one `adb track-devices` process. `None` when the provider registers no
     /// bound handset: then no watch process runs (§12 RD-2-T9). Providers without handsets keep

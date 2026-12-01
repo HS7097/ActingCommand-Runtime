@@ -24,15 +24,15 @@ use actingcommand_device::{HostPlacementReport, HostPlacementRequest};
 use actingcommand_host_metrics::NetworkConnectivity;
 use serde_json::json;
 
-const A: &str = "hostdesk3.instance.a";
-const DEFAULT: &str = "Default";
+pub(super) const A: &str = "hostdesk3.instance.a";
+pub(super) const DEFAULT: &str = "Default";
 const BACKGROUND: &str = "background";
 /// `emulator_host.placement_spacing_ms`'s default.
-const SPACING_MS: u64 = 600_000;
+pub(super) const SPACING_MS: u64 = 600_000;
 /// `emulator_host.placement_wait_ms`'s default.
 const WAIT_MS: u64 = 15_000;
 /// How far the manual clock moves between a Start and the next Stop of one emulator.
-const LATER_MS: u64 = 1_000;
+pub(super) const LATER_MS: u64 = 1_000;
 /// The codes a placement tells a person by.
 const PLACEMENT_CODES: [HostCode; 6] = [
     HostCode::EmulatorHostStarted,
@@ -44,7 +44,7 @@ const PLACEMENT_CODES: [HostCode; 6] = [
 ];
 
 /// No emulator runs and the host program runs on `Default`, the Runtime there too: no danger.
-fn idle_host() -> EmulatorHostPlacement {
+pub(super) fn idle_host() -> EmulatorHostPlacement {
     EmulatorHostPlacement {
         host: EmulatorHostPlace::OnDesktop {
             desktop: DEFAULT.to_owned(),
@@ -69,14 +69,14 @@ fn split() -> EmulatorHostPlacement {
 }
 
 /// The placements answering `reports` in order.
-fn placements(reports: Vec<HostPlacementReport>) -> FakeHostPlacementScript {
+pub(super) fn placements(reports: Vec<HostPlacementReport>) -> FakeHostPlacementScript {
     Arc::new(std::sync::Mutex::new(FakeHostPlacements {
         reports: VecDeque::from(reports),
-        requests: Vec::new(),
+        ..FakeHostPlacements::default()
     }))
 }
 
-fn requests(script: &FakeHostPlacementScript) -> Vec<HostPlacementRequest> {
+pub(super) fn requests(script: &FakeHostPlacementScript) -> Vec<HostPlacementRequest> {
     script
         .lock()
         .expect("the placement script")
@@ -85,7 +85,7 @@ fn requests(script: &FakeHostPlacementScript) -> Vec<HostPlacementRequest> {
 }
 
 /// The request of a placement on `Default` (the default setting) with the default bound.
-fn request(may_attempt: bool) -> HostPlacementRequest {
+pub(super) fn request(may_attempt: bool) -> HostPlacementRequest {
     HostPlacementRequest {
         target_desktop: DEFAULT.to_owned(),
         wait: Duration::from_millis(WAIT_MS),
@@ -95,7 +95,7 @@ fn request(may_attempt: bool) -> HostPlacementRequest {
 
 /// A started host of the instance `A` (`instance`, `state`) that names `start_emulator`, on
 /// `clock`, whose provider answers the reads `reads` and the placements `script`.
-fn hostdesk_host(
+pub(super) fn hostdesk_host(
     root: &TempDir,
     instance: InstanceId,
     state: &Arc<FakeState>,
@@ -120,7 +120,9 @@ fn hostdesk_host(
 
 /// The `runtime.failed` records of the placements, in ledger order: the instance, the severity
 /// and the outcome.
-fn placement_records(host: &RuntimeHost) -> Vec<(Option<InstanceId>, EventSeverity, Outcome)> {
+pub(super) fn placement_records(
+    host: &RuntimeHost,
+) -> Vec<(Option<InstanceId>, EventSeverity, Outcome)> {
     host.query_persisted_events_for_test(EventQuery::default())
         .expect("ledger events")
         .iter()
