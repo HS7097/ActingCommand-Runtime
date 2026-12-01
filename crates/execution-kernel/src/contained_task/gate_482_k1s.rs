@@ -24,7 +24,7 @@
 // colour (its signature) to its right, and right of that a patch from which a scripted OCR provider
 // reads the card's name (its red level) and the read's confidence (its green level, in
 // hundredths). The two fixed slots are cards 0 and 1 of a list at offset 0. The keys are
-// `member-a`, `member-b` and `member-c`, read as `alpha`, `bravo` and `charlie` within 1 at a
+// `member_a`, `member_b` and `member_c`, read as `alpha`, `bravo` and `charlie` within 1 at a
 // margin of 1 and a floor of 800; `zulu` lies further than 2 from every alias, `alpzz` 2 from
 // `alpha`. The policy wants the keys the package's variable `wanted` ranks, the first ranked first
 // (the recorder's document for a variable): a wanted key scores minus its rank (-1 for the first,
@@ -64,7 +64,7 @@ const WANTED: &str = "wanted";
 const WANTED_KEY: &str = "session.dispatch.parameter.wanted";
 // The names the provider reads, by index; the first three are the keys' aliases.
 const NAMES: [&str; 5] = ["alpha", "bravo", "charlie", "zulu", "alpzz"];
-const MEMBERS: [&str; 3] = ["member-a", "member-b", "member-c"];
+const MEMBERS: [&str; 3] = ["member_a", "member_b", "member_c"];
 const BRAVO: usize = 1;
 const CHARLIE: usize = 2;
 const ZULU: usize = 3;
@@ -488,7 +488,7 @@ fn scan() -> Value {
 }
 
 // The same list's scan by page flips, seeking the page of the key `wanted` ranks first (the SEEK
-// gate's): the first page shows `member-a` and `member-b`, the second `member-c`.
+// gate's): the first page shows `member_a` and `member_b`, the second `member_c`.
 fn seek_scan() -> Value {
     let tap = |x: i32| json!({"x": x, "y": 50, "width": 10, "height": 6});
     let mut seeking = scan();
@@ -496,8 +496,8 @@ fn seek_scan() -> Value {
                                 "page_order": {"checks": ["check/page_0", "check/page_1"],
                                                "page_step_px": 56,
                                                "seek": {"variable": WANTED,
-                                                        "members": [["member-a", "member-b"],
-                                                                    ["member-c"]]}}});
+                                                        "members": [["member_a", "member_b"],
+                                                                    ["member_c"]]}}});
     seeking["reposition"] = json!({"kind": "rect", "rect": tap(44), "back_rect": tap(4),
                                    "max_content_step_px": 56});
     seeking
@@ -1024,7 +1024,7 @@ fn k1s_fixed_slots_every_name_known_and_the_wanted_key_absent_ends_on_the_on_emp
     let screens = [two_cards((BRAVO, SURE), (CHARLIE, SURE)), page(DETAIL)];
     for passing_over in [true, false] {
         let case = format!("passing over {passing_over}");
-        let task = step_plan(false, &["member-a"], passing_over);
+        let task = step_plan(false, &["member_a"], passing_over);
         let (result, device) = run(&task, &screens);
         let outcome = result.unwrap_or_else(|error| panic!("{case}: the run ends: {error:?}"));
         assert_eq!(outcome, completed(LIST_PAGE, Some(ABSENT)), "{case}");
@@ -1055,7 +1055,7 @@ fn k1s_fixed_slots_every_name_known_and_the_wanted_key_absent_ends_on_the_on_emp
 }
 
 // Test 2 (fixed slots): slot 0 reads `zulu`, a name out of the dictionary, slot 1 `bravo`, and the
-// wanted key is `member-a`. The empty decision does not stand: `selection_result_blocked`,
+// wanted key is `member_a`. The empty decision does not stand: `selection_result_blocked`,
 // `unknown_instances`, count 1, nothing tapped, never the `on_empty` key; the row names slot 0 as
 // the cell that blocked it. Without `others` the run fails the same way and writes no row.
 #[test]
@@ -1063,7 +1063,7 @@ fn k1s_fixed_slots_a_name_out_of_the_dictionary_still_blocks_the_empty_end_and_i
     let screens = [two_cards((ZULU, SURE), (BRAVO, SURE)), page(DETAIL)];
     for passing_over in [true, false] {
         let case = format!("passing over {passing_over}");
-        let task = step_plan(false, &["member-a"], passing_over);
+        let task = step_plan(false, &["member_a"], passing_over);
         let (result, device) = run(&task, &screens);
         assert_blocked(&case, (result, &device), "empty", "unknown_instances", 1);
         let record = record(&case, &device);
@@ -1091,11 +1091,11 @@ fn k1s_fixed_slots_a_name_out_of_the_dictionary_still_blocks_the_empty_end_and_i
     }
 }
 
-// Test 3 (fixed slots): one key wanted (`member-b`), slot 0 before it reads `zulu`. The step selects
+// Test 3 (fixed slots): one key wanted (`member_b`), slot 0 before it reads `zulu`. The step selects
 // slot 1 and taps its click box; the run ends on the detail page. The passed-over slot is bounded
-// over every key but `member-b`, none of which is wanted: the record's bound is `none_eligible`
+// over every key but `member_b`, none of which is wanted: the record's bound is `none_eligible`
 // and the row names slot 0 without blocking. Without `others` the slot is bounded over every key,
-// `member-b` included, at the chosen score (-1), a tie that does not block either.
+// `member_b` included, at the chosen score (-1), a tie that does not block either.
 #[test]
 fn k1s_fixed_slots_one_wanted_key_is_selected_beside_a_name_out_of_the_dictionary() {
     let screens = [two_cards((ZULU, SURE), (BRAVO, SURE)), page(DETAIL)];
@@ -1104,7 +1104,7 @@ fn k1s_fixed_slots_one_wanted_key_is_selected_beside_a_name_out_of_the_dictionar
         (false, TaskSelectionUpperBound::Max { milli: -1 }),
     ] {
         let case = format!("passing over {passing_over}");
-        let task = step_plan(false, &["member-b"], passing_over);
+        let task = step_plan(false, &["member_b"], passing_over);
         let (result, device) = run(&task, &screens);
         let outcome = result.unwrap_or_else(|error| panic!("{case}: the run ends: {error:?}"));
         assert_eq!(outcome, completed(DETAIL_PAGE, None), "{case}");
@@ -1130,13 +1130,13 @@ fn k1s_fixed_slots_one_wanted_key_is_selected_beside_a_name_out_of_the_dictionar
     }
 }
 
-// Test 4 (fixed slots): two keys wanted in order (`member-a`, then `member-b`); slot 0 reads `zulu`
-// and slot 1 `bravo`, the second key. The passed-over slot might be `member-a`, ranked above the
+// Test 4 (fixed slots): two keys wanted in order (`member_a`, then `member_b`); slot 0 reads `zulu`
+// and slot 1 `bravo`, the second key. The passed-over slot might be `member_a`, ranked above the
 // chosen one (-1 above -2): the decision does not stand, `outranked_possible`, count 1, nothing
 // tapped; the record's bound is -1 and the row names slot 0 as the cell that blocked it.
 #[test]
 fn k1s_fixed_slots_the_second_of_two_wanted_keys_is_blocked_by_a_name_out_of_the_dictionary() {
-    let task = step_plan(false, &["member-a", "member-b"], true);
+    let task = step_plan(false, &["member_a", "member_b"], true);
     let case = "two keys";
     let (result, device) = run(
         &task,
@@ -1167,7 +1167,7 @@ fn k1s_fixed_slots_the_second_of_two_wanted_keys_is_blocked_by_a_name_out_of_the
 // passes over nothing.
 #[test]
 fn k1s_fixed_slots_a_name_near_a_key_or_below_its_floor_is_unknown_as_before() {
-    let task = step_plan(false, &["member-a"], true);
+    let task = step_plan(false, &["member_a"], true);
     for (case, first) in [
         ("near", (NEAR_ALPHA, SURE)),
         ("below the floor", (ZULU, UNSURE)),
@@ -1206,7 +1206,7 @@ fn k1s_a_scanned_list_ends_empty_blocks_or_selects_as_a_fixed_one_does() {
 
     let case = "every card known";
     let (result, device) = run(
-        &step_plan(true, &["member-a"], true),
+        &step_plan(true, &["member_a"], true),
         &[known, page(DETAIL)],
     );
     let outcome = result.unwrap_or_else(|error| panic!("{case}: the run ends: {error:?}"));
@@ -1215,7 +1215,7 @@ fn k1s_a_scanned_list_ends_empty_blocks_or_selects_as_a_fixed_one_does() {
 
     let case = "a card out of the dictionary, the wanted key absent";
     let (result, device) = run(
-        &step_plan(true, &["member-a"], true),
+        &step_plan(true, &["member_a"], true),
         &[other.clone(), page(DETAIL)],
     );
     assert_blocked(case, (result, &device), "empty", "unknown_instances", 1);
@@ -1231,7 +1231,7 @@ fn k1s_a_scanned_list_ends_empty_blocks_or_selects_as_a_fixed_one_does() {
 
     let case = "one key wanted";
     let (result, device) = run(
-        &step_plan(true, &["member-b"], true),
+        &step_plan(true, &["member_b"], true),
         &[other.clone(), page(DETAIL)],
     );
     let outcome = result.unwrap_or_else(|error| panic!("{case}: the run ends: {error:?}"));
@@ -1256,7 +1256,7 @@ fn k1s_a_scanned_list_ends_empty_blocks_or_selects_as_a_fixed_one_does() {
 
     let case = "two keys wanted, the second chosen";
     let (result, device) = run(
-        &step_plan(true, &["member-a", "member-b"], true),
+        &step_plan(true, &["member_a", "member_b"], true),
         &[other, page(DETAIL)],
     );
     assert_blocked(case, (result, &device), "selected", "outranked_possible", 1);
@@ -1275,7 +1275,7 @@ fn k1s_a_scanned_list_ends_empty_blocks_or_selects_as_a_fixed_one_does() {
 // its position, 2. Either way the empty decision is blocked.
 #[test]
 fn k1s_a_scanned_card_is_passed_over_only_when_every_viewport_marks_it() {
-    let task = step_plan(true, &["member-a"], true);
+    let task = step_plan(true, &["member_a"], true);
     for (case, first) in [
         ("near", (NEAR_ALPHA, SURE)),
         ("below the floor", (ZULU, UNSURE)),
@@ -1334,7 +1334,7 @@ fn k1s_a_scanned_card_is_passed_over_only_when_every_viewport_marks_it() {
 #[test]
 fn k1s_admission_takes_others_where_its_rules_hold_and_refuses_each_rule() {
     let others = || Some(json!("pass_over"));
-    let one_key = control(&["member-b"], 1, 1);
+    let one_key = control(&["member_b"], 1, 1);
     for (case, declared) in [
         (
             "fixed slots, on_empty",
@@ -1363,31 +1363,31 @@ fn k1s_admission_takes_others_where_its_rules_hold_and_refuses_each_rule() {
     let cases = [
         (
             "a scan that seeks its page",
-            control(&["member-b"], 1, 1),
+            control(&["member_b"], 1, 1),
             pick_task(select("layout/cards", Some(seek_scan()), false, others())),
             "others seek=declared",
         ),
         (
             "the select that opens a loop's round",
-            control(&["member-b"], 1, 4),
+            control(&["member_b"], 1, 4),
             loop_task(select("layout/slots", None, false, others())),
             "others loop=declared",
         ),
         (
             "a layout that reads attributes of an unknown identity",
-            control(&["member-b"], 1, 1),
+            control(&["member_b"], 1, 1),
             pick_task(select("layout/open_slots", None, true, others())),
             "others layout=not_reject",
         ),
         (
             "a picture identity",
-            control(&["member-b"], 1, 1),
+            control(&["member_b"], 1, 1),
             pick_task(select("layout/icon_slots", None, true, others())),
             "others identity=not_text",
         ),
         (
             "a single frame over a repeated_anchor layout",
-            control(&["member-b"], 1, 1),
+            control(&["member_b"], 1, 1),
             pick_task(select("layout/cards", None, false, others())),
             "others layout=not_fixed_slots",
         ),
