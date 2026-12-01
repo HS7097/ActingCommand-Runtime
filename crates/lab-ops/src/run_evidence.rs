@@ -47,8 +47,9 @@ use actingcommand_contract::codes::ContractCode;
 use actingcommand_contract::outcome::{CodeStr, Outcome, RawSource};
 use actingcommand_contract::{
     ArtifactKind, ArtifactProducer, ArtifactRedactionState, EventPayload, EventQuery, EventType,
-    FrameId, InputAction, InputSamplingEvidence, ProjectedEvent, ProjectionPayload,
-    ProjectionProfile, RecognizedTarget, RequestId, RunId, TaskPayload, TaskSemanticFact,
+    FrameId, InputAction, InputSamplingEvidence, ProjectedArtifactReference, ProjectedEvent,
+    ProjectionPayload, ProjectionProfile, RecognizedTarget, RequestId, RunId, TaskPayload,
+    TaskSemanticFact,
 };
 use actingcommand_runtime_client::{
     ContainedRunState, RunKey, RunStatusMode, RuntimeClient, RuntimeClientError,
@@ -533,13 +534,7 @@ impl Assembly {
                         material_export::material_ref(event, artifact),
                     ));
                 }
-                // The run's task diagnostic stream: sealed by the artifact store when the run
-                // ends, with no frame of its own, and kept private until redacted.
-                if artifact.kind == ArtifactKind::DiagnosticJson
-                    && artifact.producer == ArtifactProducer::ArtifactStore
-                    && artifact.redaction_state == ArtifactRedactionState::Pending
-                    && event.links.frame_id().is_none()
-                {
+                if is_task_stream(event, artifact) {
                     self.overlay = Some(material_export::material_ref(event, artifact));
                 }
             }
@@ -655,6 +650,17 @@ impl Assembly {
             overlay: self.overlay.map(|reference| json!({"ref": reference})),
         })
     }
+}
+
+/// Whether `artifact` of the record `event` is the run's task diagnostic stream: sealed by the
+/// artifact store when the run ends, with no frame of its own, and kept private until redacted.
+/// Workflow #482 6a: the one test the evidence's `overlay` and the unresolved readings of `run
+/// show` and `standard-pack trial` (`crate::unresolved_readings`) find a run's stream by.
+pub fn is_task_stream(event: &ProjectedEvent, artifact: &ProjectedArtifactReference) -> bool {
+    artifact.kind == ArtifactKind::DiagnosticJson
+        && artifact.producer == ArtifactProducer::ArtifactStore
+        && artifact.redaction_state == ArtifactRedactionState::Pending
+        && event.links.frame_id().is_none()
 }
 
 /// One step's evidence: the recognition it decided on, its input and its frames.

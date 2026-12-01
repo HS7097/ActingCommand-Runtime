@@ -99,7 +99,7 @@ use actingcommand_lab_ops::cli_line::{self, Exit};
 use actingcommand_lab_ops::codes::{ArgumentProblem, RunState};
 use actingcommand_lab_ops::core_ops::{parse_duration, run_start_prepared};
 use actingcommand_lab_ops::wait::{Waited, wait_at_most};
-use actingcommand_lab_ops::{instance_selector, run_evidence, run_show, wait};
+use actingcommand_lab_ops::{instance_selector, run_evidence, run_show, unresolved_readings, wait};
 use actingcommand_resource_tooling::{
     AdoptDecision, AdoptSource, AdoptWorktree, PackTrialRecord, ResourceToolingCode,
     StandardPackAdoptRequest, StandardPackCatalogCutRequest, StandardPackCatalogRequest,
@@ -1130,7 +1130,10 @@ impl TrialRun<'_> {
     /// its sequence: the time names the record, so a run is recorded under one name), the record
     /// is written once by the resource tooling's writer and the answer is `{sent, plan,
     /// request_id, run_id?, end: {state, outcome_key?, final_page?, failure_code?,
-    /// failure_values?}, expected?, matched?, record, part_left?, warnings?}`. A run that ended
+    /// failure_values?}, unresolved_readings?, unresolved_readings_unread?, expected?, matched?,
+    /// record, part_left?, warnings?}` (Workflow #482 6a: the readings the run left unresolved, as
+    /// `run show` answers them, read after the terminal's record and before the writer; they change
+    /// neither the end nor the record). A run that ended
     /// normally succeeds (another end than `--expect` named is `matched` false with the warning
     /// `trial_end_unexpected`); a failed or cancelled run is refused with its own code and values
     /// beside the same members, as `run start` answers a failed run. Without a terminal, or
@@ -1173,6 +1176,9 @@ impl TrialRun<'_> {
         else {
             return Err(self.terminal_unrecorded(id, state, sent));
         };
+        // Workflow #482 6a: the readings the run left unresolved, from its task diagnostic stream,
+        // shown beside its end; neither the end nor the record changes for them.
+        let readings = unresolved_readings::read_ended(client, request_id, terminal.sequence);
         let record = PackTrialRecord::of_run(
             self.kept.clone(),
             at_unix_ms,
@@ -1191,6 +1197,7 @@ impl TrialRun<'_> {
             members.insert("run_id".to_owned(), json!(run_id));
         }
         members.insert("end".to_owned(), end_answer(state, &record.end));
+        unresolved_readings::insert(&mut members, &readings);
         if let Some(expected) = &record.plan.expect {
             members.insert("expected".to_owned(), json!(expected));
         }

@@ -3218,3 +3218,13 @@ tests = [
     "actingcommand-resource-tooling::lib::gate_506_s4::s4_r2_a_rule_that_opts_in_gets_no_warning",
 ]
 incident = ["#506 S4"]
+
+# Workflow #482 6a (0.12.111; brief rd-1123/brief-onestep-6a.md; contracts/resource-readings.md, "What the Lab shows of a miss"; contracts/standard-pack-trial.md, "The end"), on made-up task diagnostic streams of the Runtime's framing, no Runtime and no clock: a stream with a mark's miss in its first step, a list's miss with its count in its second and a miss written outside a step, beside a target row, a list's info note and the terminal, gives three rows in the stream's order, each its step (none for the third) and the warning's values, and run show's answer (run_show::answer_with) and a trial's members (unresolved_readings::insert, as the trial inserts them after its end) list them as unresolved_readings, the rest of each answer as before (1); a stream read whole without a miss, and a run without a stream, leave run show's answer and the trial's members byte for byte as before (2); a line of a miss that is no JSON record: the misses read are listed and both answers carry unresolved_readings_unread foreign_data_error (3). Adapted: the actinglab trial tests of gate_463_s311 (exec.toml), whose scripted connections answer the one more read of an ended run's diagnostic stream with a made-up ledger that holds none
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-ops::lib::gate_482_6a::u6a_a_runs_misses_are_listed_in_run_show_and_the_trial",
+    "actingcommand-lab-ops::lib::gate_482_6a::u6a_a_run_read_whole_answers_as_before",
+    "actingcommand-lab-ops::lib::gate_482_6a::u6a_a_line_naming_a_miss_that_does_not_read_is_named",
+]
+incident = ["#482 6a"]
