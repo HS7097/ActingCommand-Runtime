@@ -12,7 +12,7 @@ use super::follow::{follow_invalid, located_page_problem};
 use super::inserted::insert_before_invalid;
 use super::key::key_invalid;
 use super::looped::{LoopPlaces, loop_holds};
-use super::marks::{value_test_declaration, value_test_side_ocr};
+use super::marks::{reading_declaration, value_test_declaration, value_test_side_ocr};
 use super::model::{
     ClickFollowForm, ClickGesture, LabRecording, MarkFamily, RecordDestination, RecordRect,
     RecordSize, RecordedFrame, RecordedKey, RecordedMark, RecordingDefaults, RecordingEnding,
@@ -28,10 +28,10 @@ use crate::codes::{
 };
 use actingcommand_contract::{
     LabError, LabResult, MAX_FACT_TTL_MS, MAX_GOAL_ORDERED_COUNT, MAX_PACK_CATALOG_TITLE_BYTES,
-    ORDERED_VARIABLE_KEY_COLUMN, ORDERED_VARIABLE_RANK_COLUMN, SEGMENTED_SWIPE_BRAKE_DISTANCE_PX,
-    SEGMENTED_SWIPE_BRAKE_DURATION_MS, SEGMENTED_SWIPE_CORNER_HOLD_MS,
-    SEGMENTED_SWIPE_HORIZONTAL_DURATION_MS, TaskSchema, VARIABLE_FACT_KEY_PREFIX,
-    package_id_names_one_path_segment,
+    ORDERED_VARIABLE_KEY_COLUMN, ORDERED_VARIABLE_RANK_COLUMN, ResourceReadingDeclaration,
+    SEGMENTED_SWIPE_BRAKE_DISTANCE_PX, SEGMENTED_SWIPE_BRAKE_DURATION_MS,
+    SEGMENTED_SWIPE_CORNER_HOLD_MS, SEGMENTED_SWIPE_HORIZONTAL_DURATION_MS, TaskSchema,
+    VARIABLE_FACT_KEY_PREFIX, package_id_names_one_path_segment,
 };
 use actingcommand_execution_kernel::{linear_main_interface, prerequisite_package_id_valid};
 use serde_json::{Map, Value, json};
@@ -3142,6 +3142,7 @@ pub(crate) fn select_probe_plan(
         mask: None,
         unique: None,
         value_test: None,
+        reading: None,
         self_test: SelfTest {
             status: SelfTestStatus::NotEvaluated,
             reason: None,
@@ -3589,6 +3590,56 @@ fn loop_json(plan: &Plan, looped: &PlanLoop) -> Value {
     Value::Object(member)
 }
 
+/// #482 R1 (`contracts/lab-recording.md`, "Reading a number"): the entry task's
+/// `resource_readings`, one per generated mark that declares a reading, in package order (the
+/// steps' own marks, then the endings'): its target the mark's OCR target, its page the one the
+/// mark recognizes (its step's, which a press step takes from the step it presses before; its
+/// ending's). The step that takes the loop page generates none of its own marks, so none of their
+/// readings. A run only passes through a page transition and reads no mark there, so a mark of one
+/// declares none (`record mark` refuses it): one that does is `validation_failed`, never left
+/// unread. The kernel's admission judges the entries as a task's.
+fn resource_readings(plan: &Plan) -> LabResult<Vec<ResourceReadingDeclaration>> {
+    let mut readings = Vec::new();
+    for step in &plan.steps {
+        for mark in &step.step.marks {
+            if let Some(reading) = &mark.reading {
+                readings.push(reading_declaration(
+                    &plan.target_id(&mark.id),
+                    step.page_id()?,
+                    reading,
+                ));
+            }
+        }
+        if let Some(StepTransition::Page { marks, .. }) = &step.step.transition
+            && let Some(mark) = marks.iter().find(|mark| mark.reading.is_some())
+        {
+            return Err(with_details(
+                invalid(
+                    "validation_failed",
+                    format!(
+                        "mark '{}' of the page transition of step {} declares a reading, which a \
+                         run never reads there",
+                        mark.id, step.step.index
+                    ),
+                ),
+                json!({"mark": mark.id, "reason": "on_transition"}),
+            ));
+        }
+    }
+    for ending in &plan.endings {
+        for mark in &ending.ending.marks {
+            if let Some(reading) = &mark.reading {
+                readings.push(reading_declaration(
+                    &plan.target_id(&mark.id),
+                    &ending.page,
+                    reading,
+                ));
+            }
+        }
+    }
+    Ok(readings)
+}
+
 /// Each page's rule: its required marks and (Workflow #390 LAB-2) the marks it forbids, named by
 /// their targets. A page's own anchor is not listed: the anchor declares the page and the page
 /// requires its target `page/<page>` without a rule; a page whose rule would be empty has none.
@@ -3871,6 +3922,17 @@ pub(crate) fn render(
     // #506 T3: the recording's loop, from its first step's operation to its last's.
     if let Some(looped) = &plan.step_loop {
         task.insert("loop".into(), loop_json(plan, looped));
+    }
+    // #482 R1: the readings of the package's marks, present only when a mark declares one.
+    let readings = resource_readings(plan)?;
+    if !readings.is_empty() {
+        let readings = serde_json::to_value(&readings).map_err(|error| {
+            invalid(
+                "validation_failed",
+                format!("failed to encode the package's readings: {error}"),
+            )
+        })?;
+        task.insert("resource_readings".into(), readings);
     }
 
     let task_dir = plan.task_dir();
