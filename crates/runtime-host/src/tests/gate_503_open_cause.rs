@@ -20,13 +20,13 @@
 //! device layer's open is the registry's fake opener: its failure is the one the device layer
 //! gives (the wait that expired, as its command run, its worker request and its redirect gate
 //! give it), named by the device layer's step as `NemuIpcSession::open` names it, with the step's
-//! time given. Each failure reaches the host through a self-check, whose ledger record carries
-//! the word. Nothing touches a device, `MuMuManager` or the vendor library; nothing sleeps.
+//! time given. Each failure reaches the host through a person's read-only capture, the path both
+//! failed opens met, whose capture failure record carries the word. Nothing touches a device,
+//! `MuMuManager` or the vendor library; nothing sleeps.
 
 use super::gate_cap_idx;
 use super::gate_hs3 as hs3;
 use super::*;
-use actingcommand_contract::RuntimePayload;
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_device::{
     AdbConfig, CaptureBackendChoice, CaptureBackendConfig, CaptureOpenCause, CaptureOpenFailure,
@@ -79,9 +79,12 @@ fn value(outcome: &Outcome, key: &str) -> Option<Value> {
     outcome.value(key).cloned()
 }
 
-/// What the host records of a paired open that fails with `error`: the outcome of the
-/// `paired_backend_open_failed` record of a self-check of an instance whose paired open fails with
-/// it. Only that instance's self-check fails; the Runtime keeps running.
+/// What the host records of a paired open that fails with `error`: the outcome of the capture
+/// failure record (`paired_backend_open_failed`) of a person's read-only capture of an instance
+/// whose paired open fails with it, as both failed opens were met. That record names the failure
+/// whatever the open acquired; a self-check writes its record of a failed open only for an open
+/// that left resources to dispose of, and neither the port check nor the version read acquires
+/// any. Only that capture fails; the Runtime keeps running.
 fn recorded(error: DeviceError) -> Outcome {
     let root = TempDir::new().expect("tempdir");
     let state = Arc::new(FakeState::default());
@@ -94,21 +97,14 @@ fn recorded(error: DeviceError) -> Outcome {
     let ids = IdentifierIssuer::new().expect("identifier issuer");
     let request = runtime_request(
         &ids,
-        RuntimeOperation::SelfCheckInstance {
+        RuntimeOperation::ObserveReadonly {
             instance_alias: ALIAS.to_owned(),
         },
     );
     let receipt = host
         .process_request_for_test(&request, ConnectionId::new(503).expect("connection"))
-        .expect("self-check receipt");
-    let Some(RuntimeResult::InstanceSelfChecked { selfcheck, .. }) = receipt.result() else {
-        panic!("a self-check result: {receipt:?}");
-    };
-    assert_eq!(
-        selfcheck.failure_code.as_deref(),
-        Some(PAIRED_OPEN_FAILED),
-        "{selfcheck:?}"
-    );
+        .expect("read-only capture receipt");
+    assert_eq!(receipt.state(), RuntimeReceiptState::Failed, "{receipt:?}");
     let outcome = host
         .query_persisted_events_for_test(EventQuery {
             request_id: Some(request.request_id()),
@@ -117,14 +113,16 @@ fn recorded(error: DeviceError) -> Outcome {
         .expect("events of the request")
         .iter()
         .find_map(|event| match event.payload() {
-            EventPayload::Runtime(RuntimePayload::Failed(record))
-                if record.outcome().code().as_str() == PAIRED_OPEN_FAILED =>
+            EventPayload::Capture(CapturePayload::Failed(failure))
+                if failure.outcome().code().as_str() == PAIRED_OPEN_FAILED =>
             {
-                Some(record.outcome().clone())
+                Some(failure.outcome().clone())
             }
             _ => None,
         })
-        .expect("the self-check records the failed paired open");
+        .unwrap_or_else(|| {
+            panic!("the read-only capture records the failed paired open: {receipt:?}")
+        });
     assert!(host.fatal_error().expect("runtime health").is_none());
     host.close().expect("close host");
     outcome
