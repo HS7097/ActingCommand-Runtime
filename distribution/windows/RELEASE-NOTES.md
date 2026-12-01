@@ -9,6 +9,33 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.113
+
+本版是 v0.12.112 之后的 3 张 PR：#482 K1-V #2000、#500 SEEK-REC #2001、#503 IDLE-AWAKE #2002。
+**写这段说明时（12-01 18:00 JST）生产上跑的是 v0.12.112（12-01 16:12 起）。这一版不带账本升级，照常自动装。**
+接口区间都没动：`package` [3, 40]、`runtime-client` [12, 17]、`ledger` [3, 11]、`actingd-config` [5, 37]。没有新结果码。多出来的词和成员：`instance_idle_action` 的 `idle_wake_cause` 多一个 `emulator_running`；`record_scan_invalid` 的 `scan_problem` 多 `tap_outside_controls`、`back_before_forward`；`record_select_invalid` 的 `select_problem` 多 `stop_not_of_fold`、`wanted_value_with_seek`、`on_empty_with_seek`、`end_with_seek`、`seek_pressed_missing`；`run show` 和 `standard-pack trial` 的答复多两个成员 `passed_over`、`passed_over_unread`（有才出现）。
+**使用中的安装会碰到的**：
+- **按「停模拟器」睡着的实例，模拟器被人或代理经 Runtime 起起来以后，不再到原定的唤醒时刻去排自动启动和启动包**（#503 IDLE-AWAKE）：这一觉里 Runtime 见过它的模拟器停着、之后一次检查读到它开着（登记表里开着且端点已绑定），就把这台转成醒着，只记一条 `instance_idle_action`（`idle_wake_cause` 是 `emulator_running`）；之后照平常的计划判断，该停还会再停、带新的唤醒时刻。暂停着的实例也照样对账。
+- 别的都要用新的请求或命令才看得到；不用的话，包、录制和运行一个字节不变。
+
+- **为什么**（看板 #503、#482、#500）：
+  - 12-01 一台实例按空闲计划停了模拟器、记下「睡着、某时刻醒」；后来有人经 Runtime 把它的模拟器起了起来、用完没停。空闲状态里那条「睡着」没人改，到点照样排「自动启动加启动包」，启动包拿开着的游戏当冷启动跑，等满 180 秒失败。同一天早些时候还有一次同样的路径，只是当时停的那一页入口包认得、没失败。另一面是：人手起的模拟器，Runtime 当它还睡着，也不会替人停，一直占着内存。
+  - 一步制包还差的两处：读列表和挑选步跳过了词典外的名字，只有诊断流里有记录，`run show` 和试跑看不到；「按变量翻到那一页再选」的选择步录不出来，只能录成固定格再手改五处。
+
+- **改了什么**：
+  - **睡着的实例，模拟器其实开着时自己转成醒着**（#503 IDLE-AWAKE）：见上。只管 `stop_emulator` 的睡眠；重启欠下的唤醒、`close_app` 的睡眠、Runtime 重启时模拟器本来就开着的情形（比如 Runtime 停着的时候在外面起的）都照旧，照旧会补派一次启动包。
+  - **`run show` 和 `standard-pack trial` 列出运行里跳过了什么**（#482 K1-V）：读列表的 `contained_task_resource_reading_passed_over` 和挑选步的 `selection_passed_over` 两种记录，跳过数不是 0 的每条列进 `passed_over`：哪一步、`step_kind`（`list` 或 `select`）、跳过了几格、在哪些位置。诊断流读不了、或者提到这两种记录的那一行不是 JSON 时，答 `passed_over_unread`。一条都没有时答复不变。
+  - **录制直接录出「按变量翻到那一页、再选那一关」**（#500 SEEK-REC）：示范是「列表在第一页 → 点前进键一页页到最后 → 点后退键退回目标页 → 按下那一行」。`fold_scan` 带 `pages {forward, back, axis}` 把这些翻页点击折进选择步；选择请求写 `rows` 和 `scan {list, start, stop: "seek"}`，`start` 是每页同一处的页标区。`record stop` 生成按点击翻页的 scan（前进框、后退框、每页的页标模板、`seek` 和每页的成员）、`repeated_anchor` 布局，变量是一次一个键、由规则给值。每页的成员由示范时各页读到的名字得出；一个名字出现在两页、词典里的名字哪页都没有、两页的页标太像，都在录制时拒绝并说出是哪两页。自检对每一页各跑一次离线寻页。生成的包要 `package` 37，不带翻页的录制重新生成不变。
+
+- **部署和退路**：
+  - 没有要配的。账本修订没动，可以退回 v0.12.103 到 v0.12.112 的任何一版。
+  - 退回以前：带 `pages` 的录制文件旧版工具读不了，生成出来的包照常跑。
+
+- **已知的、留下的**：
+  - IDLE-AWAKE 管不到三种情形：模拟器是在 Runtime 之外起的；空闲停机报了成功、模拟器其实没停；`close_app` 的睡眠。这三种唤醒时照旧会对开着的游戏派启动包。
+  - SEEK-REC：示范必须从列表的第一页开始，会停在上次那一页的列表要先手动翻回第一页；锚的阈值用录制的默认值，要别的值靠 `scan.numbers` 给；翻页选关如果放在循环一轮的开头，录制时不拦，到 `record stop` 才被准入拒绝；只在合成画面上测过，没上真机。
+  - K1-V：`run show` 读诊断流那一段仍然没有带模拟 Runtime 的测试。
+
 ## v0.12.112
 
 本版是 v0.12.111 之后的 8 张 PR：#479 ACIB-FRONT #1991、#482 R2 #1992、#482 K1-L 和 6b #1994、#482 K1-S2 #1996、#479 ACIB-FRONT2 #1995、#503 LADDER-HOLD #1993、#482 LOOP-EMPTY #1997、#482 K1-C #1998。
