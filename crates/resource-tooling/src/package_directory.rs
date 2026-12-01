@@ -39,7 +39,8 @@ use actingcommand_contract::outcome::{Detail, Outcome};
 use actingcommand_contract::{
     BundleIndex, BundleIndexVersion, BundleMaintenance, BundlePack, LabError, LabErrorClass,
     LabResult, MaintenanceUse, STANDARD_PACK_LOADING_DIRECTORY, STANDARD_PACK_LOADING_FILE,
-    STANDARD_PACK_NOTICES_DIRECTORY, package_id_names_one_path_segment, reserved_package_id,
+    STANDARD_PACK_NOTICES_DIRECTORY, SYSTEM_APPLICATION_IDS_MEMBER, check_system_application_ids,
+    package_id_names_one_path_segment, reserved_package_id,
 };
 use actingcommand_execution_kernel::{NavigationPackageDescriptor, TaskPackageDescriptor};
 use actingcommand_execution_kernel::{PreparedContainedTask, validate_bundle_maintenance};
@@ -569,7 +570,9 @@ pub(crate) fn undeclared_recognition_packs(
 }
 
 /// The parts of the applications table the bundle relies on; the table's full check is
-/// `resource validate`.
+/// `resource validate`. Workflow #479 APP-SYS: a server's `system_application_ids` is held to the
+/// contract crate's one check of the member here too (`package_bundle_applications_invalid`
+/// naming its place), and the table is laid byte for byte as before.
 struct Applications {
     game: String,
     servers: BTreeSet<String>,
@@ -617,6 +620,12 @@ impl Applications {
                         "servers.{server}.default_package_id must be a string"
                     )));
                 }
+            }
+            // Workflow #479 APP-SYS: the server's application per device system, held to the
+            // contract crate's one check of the member, its place named.
+            if let Some(rows) = entry.get(SYSTEM_APPLICATION_IDS_MEMBER) {
+                check_system_application_ids(server, rows)
+                    .map_err(|issue| invalid(issue.to_string()))?;
             }
         }
         Ok(Self {

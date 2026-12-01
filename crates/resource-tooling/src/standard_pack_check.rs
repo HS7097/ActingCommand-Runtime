@@ -119,6 +119,13 @@
 //! (`standard_pack_catalog_coverage`). A root that still holds `ui.json` gets one
 //! `standard_pack_ui_retired` warning: no program reads that file any more. The file is listed in
 //! `root_files` before `loading.json`.
+//!
+//! Workflow #479 APP-SYS (contracts/resource-declarations.md, "The applications table"): right
+//! after `bundle.json`, the root's `applications.json`, when it holds one, is held to the contract
+//! crate's one check of each server's `system_application_ids` (`check_root_applications`); a
+//! member that breaks its rules refuses the root (`standard_pack_root_invalid`, `malformed`, its
+//! JSON pointer). The file is not listed in `root_files`, and a table without the member changes
+//! nothing of the answer.
 
 use crate::codes::ResourceToolingCode;
 use crate::notices_directory::game_root_notices;
@@ -138,11 +145,12 @@ use actingcommand_contract::outcome::{Detail, Outcome, RemedyProblem};
 use actingcommand_contract::{
     BundleIndex, CatalogScheduleFacts, InterruptThen, LabError, LabErrorClass, LabResult,
     NavigationProblem, NavigationRole, ProvidedCapability, RuntimeErrorCode,
-    STANDARD_PACK_BUNDLE_FILE, STANDARD_PACK_CATALOG_FILE, STANDARD_PACK_DISPLAY_LAYOUT_FILE,
-    STANDARD_PACK_GOAL_TABLES_FILE, STANDARD_PACK_GOALS_FILE, STANDARD_PACK_INTERRUPTS_FILE,
-    STANDARD_PACK_LOADING_FILE, STANDARD_PACK_NAVIGATION_FILE, STANDARD_PACK_PAGES_FILE,
-    STANDARD_PACK_RETIRED_UI_FILE, STANDARD_PACK_SCHEDULE_FILE, StandardPackProblem,
-    StandardPackRoot, StandardPackRootBytes, StandardPackRootIssue, catalog_display_outcome,
+    STANDARD_PACK_APPLICATIONS_FILE, STANDARD_PACK_BUNDLE_FILE, STANDARD_PACK_CATALOG_FILE,
+    STANDARD_PACK_DISPLAY_LAYOUT_FILE, STANDARD_PACK_GOAL_TABLES_FILE, STANDARD_PACK_GOALS_FILE,
+    STANDARD_PACK_INTERRUPTS_FILE, STANDARD_PACK_LOADING_FILE, STANDARD_PACK_NAVIGATION_FILE,
+    STANDARD_PACK_PAGES_FILE, STANDARD_PACK_RETIRED_UI_FILE, STANDARD_PACK_SCHEDULE_FILE,
+    SYSTEM_APPLICATION_IDS_MEMBER, StandardPackProblem, StandardPackRoot, StandardPackRootBytes,
+    StandardPackRootIssue, catalog_display_outcome, check_system_application_ids,
     parse_standard_pack_catalog_with, parse_standard_pack_schedule, read_standard_pack_root,
     retired_ui_outcome, standard_pack_catalog_differences,
 };
@@ -446,6 +454,8 @@ pub(crate) fn check_standard_pack_root_with_catalog(
         };
         root_invalid(&game, &root.join(STANDARD_PACK_BUNDLE_FILE), &issue)
     })?;
+    // Workflow #479 APP-SYS: the applications table's `system_application_ids`.
+    check_root_applications(&root, &game)?;
     // Workflow #444 NOTICES-3: the notices directory, unless a package is named like it.
     let notices = game_root_notices(&root, &game, checked.registry.package_ids())?;
     // Workflow #407 LOAD-1: with `loading.json`, every package's loading copy is the one it
@@ -1697,6 +1707,45 @@ pub(crate) fn root_issue_outcome(
         .path(path)
         .standard_pack_problem(issue.problem)
         .json_pointer(issue.pointer.clone())
+}
+
+/// Workflow #479 APP-SYS (`contracts/resource-declarations.md`, "The applications table"): the
+/// game root's `applications.json`, when it holds one, held to the contract crate's one check of
+/// the member `system_application_ids` of each server's entry (`check_system_application_ids`), as
+/// `package bundle` and `resource validate` hold it: the first issue refuses the root
+/// (`standard_pack_root_invalid`, `malformed`, at the issue's JSON pointer), and so does a file that
+/// does not read as JSON (at the pointer of the document). The rest of the table (its game, its
+/// servers, their `application_id`) is not this check's, so a table without the member asks
+/// nothing more, and a root without the file answers as before.
+pub(crate) fn check_root_applications(root: &Path, game: &str) -> LabResult<()> {
+    let path = root.join(STANDARD_PACK_APPLICATIONS_FILE);
+    let Some(bytes) = read_bounded(&path)? else {
+        return Ok(());
+    };
+    let refused = |pointer: String| {
+        root_invalid(
+            game,
+            &path,
+            &StandardPackRootIssue {
+                file: STANDARD_PACK_APPLICATIONS_FILE,
+                problem: StandardPackProblem::Malformed,
+                pointer,
+            },
+        )
+    };
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
+    let table =
+        serde_json::from_slice::<serde_json::Value>(bytes).map_err(|_| refused(String::new()))?;
+    let Some(servers) = table.get("servers").and_then(serde_json::Value::as_object) else {
+        return Ok(());
+    };
+    for (server, entry) in servers {
+        if let Some(rows) = entry.get(SYSTEM_APPLICATION_IDS_MEMBER) {
+            check_system_application_ids(server, rows)
+                .map_err(|issue| refused(issue.json_pointer()))?;
+        }
+    }
+    Ok(())
 }
 
 /// `standard_pack_root_invalid`: the root file at `path` breaks its shape, a limit or a

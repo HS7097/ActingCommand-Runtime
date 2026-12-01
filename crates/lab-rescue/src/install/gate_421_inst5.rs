@@ -1103,6 +1103,79 @@ fn inst5_452_a_malformed_application_id_is_refused_by_the_assembly_rule() {
     assert_eq!(line["added"]["application_id_from"], "given", "{line}");
 }
 
+// Workflow #479 APP-SYS (0.12.116; contracts/resource-declarations.md, "The applications table"):
+// without the option, the emulator instance this command adds (an Android device) takes the id
+// the game root declares for its server on Android, by the contract crate's one rule the host's
+// idle action reads it by: the server's `android` row of `system_application_ids` when it writes
+// one, its `application_id` otherwise (an `ios` row alone changes nothing). A member that breaks
+// its rules refuses the command as a missing id does, before anything is written.
+#[test]
+fn inst5_479_app_sys_an_emulator_instance_takes_the_android_id_its_game_root_declares() {
+    let declaring = |rows: Value| {
+        serde_json::to_vec(&json!({
+            "schema_version": "actingcommand.applications.v1",
+            "game": GAME,
+            "servers": {SERVER: {"application_id": DECLARED, "system_application_ids": rows}},
+        }))
+        .expect("JSON")
+    };
+    let android = "neutral.application.android";
+    let cases = [
+        (
+            "ios-row",
+            json!([{"system": "ios", "application_id": "neutral.Application-Phone"}]),
+            Some(DECLARED),
+        ),
+        (
+            "android-row",
+            json!([{"system": "android", "application_id": android}]),
+            Some(android),
+        ),
+        (
+            "wrong-word",
+            json!([{"system": "windows", "application_id": android}]),
+            None,
+        ),
+    ];
+    for (name, rows, written) in cases {
+        let temp = TempDir::new().expect("tempdir");
+        let host = FakeHost::new(&temp.path().join("work"));
+        let root = running(temp.path(), name, &host);
+        let table = temp
+            .path()
+            .join(format!("{name}-packs"))
+            .join(GAME)
+            .join("applications.json");
+        fs::write(&table, declaring(rows)).expect("the applications table");
+        let before = tree(&root);
+
+        let (line, exit) = rescue_line(&host, &root, "instance add", add_params(ADDED, 2, None));
+        match written {
+            Some(written) => {
+                assert_eq!(exit, 0, "{name}: {line}");
+                let config = config_of(&root);
+                let entry =
+                    member_of(&config, "/instances", "alias", ADDED).expect("the instance's entry");
+                assert_eq!(entry["application_id"], written, "{name}: {entry}");
+                assert_eq!(
+                    line["added"]["application_id_from"], "declared",
+                    "{name}: {line}"
+                );
+            }
+            None => {
+                assert_eq!(exit, 1, "{name}: {line}");
+                assert_eq!(
+                    top_value(&line, "install_refusal"),
+                    "instance_invalid",
+                    "{name}: {line}"
+                );
+                assert_eq!(tree(&root), before, "{name}: nothing staged");
+                assert!(calls(&host).is_empty(), "{name}: {:?}", calls(&host));
+            }
+        }
+    }
+}
+
 /// Workflow #452 (point 6, option C): the checked-in fixture both sides read: the live
 /// configuration, the game root's files, the parameters asked and the candidate `instance add`
 /// composes from them. apps/actingd (`config::gate_452_inst5`) reads it by its path relative to the
