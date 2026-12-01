@@ -116,7 +116,7 @@ fn task(largest: u32) -> Value {
         "coordinate_space": {"width": WIDTH, "height": HEIGHT},
         "entry_page": "home",
         "target_page": "done",
-        "max_steps": 4,
+        "max_steps": 3,
         "scheduling_outcome": {"mappings": [
             {"outcome_key": "listed", "effect": "no_designated_effect",
              "terminal_pages": ["done"]}
@@ -197,7 +197,7 @@ fn package_zip(largest: u32) -> Vec<u8> {
                 "capture_interval_ms": 100,
                 "step_timeout_ms": 32_000,
                 "timeout_ms": 300_000,
-                "max_steps": 4
+                "max_steps": 3
             })),
         ),
         (

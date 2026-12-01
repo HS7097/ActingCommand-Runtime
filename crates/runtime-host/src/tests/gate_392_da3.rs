@@ -12,7 +12,6 @@
 //! page in their 3x3 top-left block: `home` before any input, `second` after one, `third` after
 //! two, `terminal` after three, so the scale frame's first pixel keeps the page's colour.
 
-use super::gate_392_da2a::{number, text};
 use super::*;
 use actingcommand_contract::{
     CaptureExtent, DisplayMapKind, InputPathPoint, LabOperationEnd, TaskGeometryObservation,
@@ -534,18 +533,28 @@ fn da3_identity_a_1280x720_package_on_a_1280x720_device_records_and_sends_as_bef
     );
 }
 
-/// Fix 1, work order point 3 (`contracts/display-adapter.md` section 10): a pure scale whose
-/// double is not a whole number is refused up front, whatever the point. DA-2a's package at
-/// 16x12 on a 20x15 device (s = 5/4, which the capture side admits) recognises its home page; its
-/// first input, the point (1, 0), which `round_half_up(1 · 5/4)` would put at (1, 0) inside the
-/// frame, is not sent: the run ends `display_map_unresolved` with `input_scale_unsupported` at
-/// `display_input_map`, the frame 20x15 and the base 16x12. The effect intent keeps the tap
-/// (1, 0), no input intent is written, the device took no input, and the first geometry record
-/// names the pure scale 5/4.
+/// Workflow #392 DA-NEAREST (`contracts/display-adapter.md` section 10; it replaces DA-3 fix 1's
+/// refusal, which this test pinned before under the name
+/// `da3_fix1_a_scale_whose_double_is_not_whole_refuses_the_first_input_up_front`): a pure scale
+/// whose double is not a whole number sends. DA-2a's package at 16x12 on a 20x15 device (s = 5/4)
+/// recognises its home page (the frame's 3x3 top-left block, so the scale frame's first pixel
+/// keeps its colour) and taps the point (1, 0), which leaves at `round_half_up(1 · 5/4)` = 1,
+/// (1, 0); the frames then show its terminal page and the run completes. The effect intent keeps
+/// the tap (1, 0) and the frame size 20x15, the input intent and the device hold the tap (1, 0),
+/// and the first geometry record names the pure scale 5/4.
 #[test]
-fn da3_fix1_a_scale_whose_double_is_not_whole_refuses_the_first_input_up_front() {
+fn nearest_a_run_at_a_scale_whose_double_is_not_whole_sends_its_input() {
     let temp = TempDir::new().expect("tempdir");
     let (host, state) = device_host(&temp, (20, 15));
+    // DA-2a's package reads its page at (0, 0): `home` before the tap, `terminal` after it.
+    *state.pixel_script.lock().expect("pixel script") = Some(Arc::new(
+        |_capture: usize, inputs: usize| -> Vec<(usize, [u8; 3])> {
+            let page = if inputs > 0 { TERMINAL } else { HOME };
+            (0..3)
+                .flat_map(move |line| (0..3).map(move |column| (line * 20 + column, page)))
+                .collect()
+        },
+    ));
     let run = run(
         &host,
         &temp,
@@ -555,34 +564,23 @@ fn da3_fix1_a_scale_whose_double_is_not_whole_refuses_the_first_input_up_front()
     host.close().expect("close runtime host");
     assert_eq!(
         run.receipt.state(),
-        RuntimeReceiptState::Failed,
+        RuntimeReceiptState::Completed,
         "{:?}",
         run.receipt
     );
-    let outcome = run.receipt.outcome();
     assert_eq!(
-        outcome.code().as_str(),
-        "display_map_unresolved",
-        "{outcome:?}"
+        run.effects,
+        [EffectRecord {
+            action: InputAction::Tap { x: 1, y: 0 },
+            boxes: None,
+            frame_extent: CaptureExtent::new(20, 15),
+        }]
     );
+    assert_eq!(run.inputs, [InputAction::Tap { x: 1, y: 0 }]);
     assert_eq!(
-        text(outcome, "display_problem"),
-        Some("input_scale_unsupported")
-    );
-    assert_eq!(text(outcome, "stage"), Some("display_input_map"));
-    assert_eq!(number(outcome, "frame_width"), Some(20));
-    assert_eq!(number(outcome, "frame_height"), Some(15));
-    assert_eq!(number(outcome, "base_width"), Some(16));
-    assert_eq!(number(outcome, "base_height"), Some(12));
-    assert_eq!(
-        run.effects
-            .iter()
-            .map(|effect| effect.action.clone())
-            .collect::<Vec<_>>(),
+        *state.input_actions.lock().expect("fake input actions"),
         [InputAction::Tap { x: 1, y: 0 }]
     );
-    assert!(run.inputs.is_empty(), "{:?}", run.inputs);
-    assert_eq!(state.input_count.load(Ordering::Acquire), 0, "no input");
     assert_eq!(
         run.geometry
             .first()

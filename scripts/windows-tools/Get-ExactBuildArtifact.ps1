@@ -587,6 +587,21 @@ try {
                 $expectedFiles += $mcpProgram
             }
         }
+        # Workflow #479: a v3 artifact built since 0.12.111 also carries the iOS device bridge
+        # acib.exe and beside it its third-party notices acib-third-party-notices.md; earlier v3
+        # artifacts declare neither. A manifest that declares either requires both.
+        $acibFiles = @('acib.exe', 'acib-third-party-notices.md')
+        $declaredAcibFiles = @(
+            if ($manifest.PSObject.Properties.Name -contains 'files') {
+                @($manifest.files) | Where-Object { $null -ne $_ } | ForEach-Object {
+                    $path = $_.PSObject.Properties['path']
+                    if ($null -ne $path -and $acibFiles -ccontains [string]$path.Value) { [string]$path.Value }
+                }
+            }
+        )
+        if ($layout.Value -ceq 'platform-tools-v3' -and $declaredAcibFiles.Count -gt 0) {
+            $expectedFiles += $acibFiles
+        }
         $expectedFiles += @(
             'platform-tools/adb.exe',
             'platform-tools/AdbWinApi.dll',

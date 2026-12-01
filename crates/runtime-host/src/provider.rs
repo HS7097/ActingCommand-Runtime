@@ -82,6 +82,11 @@ type NemuSessionOpener = Arc<
 /// stopped): the main application, not a clone (the frozen capture bench used it too).
 const RESOLVED_NEMU_APP_INDEX: u32 = 0;
 
+/// Workflow #479 IOS-APP: the evidence of an iOS handset's three application rows in its
+/// capability table, the commands' `acib` (a free text of the table, as an Android one's
+/// `adb_application_lifecycle`).
+const IOS_APPLICATION_LIFECYCLE: &str = "acib_application_lifecycle";
+
 /// The typed, serde-free assembly the daemon hands the registry: every instance it registers,
 /// the vision provider it injects and the discovery surface it exposes. Built by the daemon
 /// from its configuration; consumed once by [`ExecutionBackendRegistry::from_assembly`].
@@ -505,7 +510,8 @@ impl EntryEndpoint {
     /// this build has no backend for any input or application operation on its device system,
     /// so nothing is opened or run for it (`device_system_backend_missing`, the stage
     /// `device_system_unsupported`). Workflow #479 F-3a: its capture opens through `acib`
-    /// (`open_ios_capture`) before this is asked.
+    /// (`open_ios_capture`) before this is asked; Workflow #479 IOS-APP: and its application
+    /// commands run through `acib` (`control_ios_application`) before this is asked.
     fn require_bound(&self, operation: impl Into<Location>) -> DeviceResult<()> {
         let operation: Location = operation.into();
         if self
@@ -1017,6 +1023,12 @@ impl ExecutionBackendEntry {
         witness: &FencedWrite,
         action: ApplicationLifecycleAction,
     ) -> DeviceResult<()> {
+        // Workflow #479 IOS-APP: an iOS handset's application commands are `acib`'s, whatever
+        // stand-ins its registration holds; an Android one's take the adb path below.
+        let ios = self.endpoint().ios_binding();
+        if let Some(binding) = ios {
+            return self.control_ios_application(binding, witness, action);
+        }
         let application_target = {
             let endpoint = self.endpoint();
             endpoint.require_bound(HostLocation::ControlApplication)?;
@@ -1039,6 +1051,36 @@ impl ExecutionBackendEntry {
             }
         }
         Ok(())
+    }
+
+    /// Workflow #479 IOS-APP (`contracts/device-binding.md`, "An iOS handset", "The application
+    /// commands"): `action` on the configured application (its bundle) of an iOS handset bound by
+    /// its key (`binding`), through the registration's `acib`: `acib launch`, `acib stop --via
+    /// archived`, a restart a stop then a launch. An unbound one is refused as every unbound
+    /// handset is; a registration that names no source knows no `acib` (`acib_missing`).
+    fn control_ios_application(
+        &self,
+        binding: Option<KeyedHandsetBinding>,
+        witness: &FencedWrite,
+        action: ApplicationLifecycleAction,
+    ) -> DeviceResult<()> {
+        let binding =
+            binding.ok_or_else(|| unbound_handset_refusal(HostLocation::ControlApplication))?;
+        let Some(source) = self.ios_capture.as_ref() else {
+            return Err(
+                DeviceError::transient("acib application command failed: acib_missing")
+                    .with_ios_application_failure(actingcommand_device::IosApplicationFailure::of(
+                        actingcommand_device::IosApplicationProblem::AcibMissing,
+                    )),
+            );
+        };
+        actingcommand_device::control_acib_application(
+            source,
+            witness,
+            binding.device_key().as_str(),
+            &self.application_id,
+            action,
+        )
     }
 
     /// The ADB baseline probe: the bound endpoint's `ensure_device` with a connect attempt
@@ -1413,7 +1455,8 @@ fn entry_capability_profile(
 /// table of a handset of the device system `system`: every row this build has no backend of
 /// unsupported and unavailable, its source the device system (`device_system:<system>`) and its
 /// failure semantics why. Workflow #479 F-3a: an iOS handset's frame row is implemented by
-/// `acib_screen_capture`, not verified, as every implemented row of the registry's own.
+/// `acib_screen_capture`, not verified, as every implemented row of the registry's own. Workflow
+/// #479 IOS-APP: and its three application rows by `acib_application_lifecycle`, not verified.
 fn device_system_capability_profile(
     system: actingcommand_contract::DeviceSystem,
 ) -> RuntimeHostResult<EmulatorCapabilityProfile> {
@@ -1436,6 +1479,21 @@ fn device_system_capability_profile(
                     EmulatorCapabilityAvailability::Unverified,
                     "Implementation selected: one acib screenshot child per frame, from the install root's tools\\acib.exe, for the read-only observations alone (a run's capture and a monitor are refused). Version, assets, connection and device availability have not been verified. Execution requires the existing Runtime admission and backend checks.",
                     actingcommand_device::CaptureBackendName::AcibScreenCapture.as_str(),
+                )?
+                .with_implementation(EmulatorCapabilityImplementation::Supported);
+            }
+            if matches!(
+                capability,
+                EmulatorCapability::ApplicationLaunch
+                    | EmulatorCapability::ApplicationStop
+                    | EmulatorCapability::ApplicationRestart
+            ) && system == actingcommand_contract::DeviceSystem::Ios
+            {
+                return EmulatorCapabilityEvidence::new(
+                    capability,
+                    EmulatorCapabilityAvailability::Unverified,
+                    "Implementation selected: one acib child per command, from the install root's tools\\acib.exe: acib launch, acib stop --via archived, a restart a stop then a launch (a stop that leaves the application running fails). Version, assets, connection and device availability have not been verified. Execution requires the existing Runtime admission and backend checks.",
+                    IOS_APPLICATION_LIFECYCLE,
                 )?
                 .with_implementation(EmulatorCapabilityImplementation::Supported);
             }

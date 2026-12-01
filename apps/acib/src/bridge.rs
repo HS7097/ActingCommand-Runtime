@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The eleven commands against the device, through the `idevice` library (board #479, ACIB-0 to
-//! ACIB-3c).
+//! ACIB-3c); (ACIB-TOUCH) the six of the display and HID services are in `hid.rs`, which takes
+//! the device, its tunnel and the context from here.
 //!
 //! (ACIB-3b, second round) `probe` asks the application service each way of [`ProbeWay::ALL`]
 //! on a connection of its own, each read through `tap.rs`, and answers per way only a word, an
@@ -59,6 +60,7 @@ use crate::answer::{
 };
 use crate::args::{KeyVariables, Out, Request, Target};
 use crate::framing::Printed;
+use crate::hid;
 use crate::key::{DeviceKey, Salt};
 use crate::matching::{self, Application, Installation, Look};
 use crate::out_file::{self, NotWritten};
@@ -282,13 +284,14 @@ impl Context {
         }
     }
 
-    /// (ACIB-3b) `running`, `launch` or `stop` enters `stage` now.
-    fn enter(&self, stage: Stage) {
+    /// (ACIB-3b) `running`, `launch` or `stop` (ACIB-TOUCH: or a command of `hid.rs`) enters
+    /// `stage` now.
+    pub fn enter(&self, stage: Stage) {
         self.steps.borrow_mut().enter(stage, self.started.elapsed());
     }
 
-    /// (ACIB-3b) The line of `running`, `launch` or `stop` that ends now, with how long each of
-    /// its stages took.
+    /// (ACIB-3b) The line of `running`, `launch` or `stop` (ACIB-TOUCH: or of a command of
+    /// `hid.rs`) that ends now, with how long each of its stages took.
     fn timed(&self, line: Line) -> Line {
         let times = self.steps.borrow_mut().end(self.started.elapsed());
         line.timed(times)
@@ -360,6 +363,24 @@ pub async fn answer(request: Request, context: &Context) -> Printed {
             device: target,
             wait_ms,
         } => probe(&target, wait_ms, context).await.map(Printed::line),
+        Request::HidProbe {
+            device: target,
+            wait_ms,
+        } => hid::probe(&target, wait_ms, context)
+            .await
+            .map(|line| Printed::line(context.timed(line))),
+        Request::Stream {
+            device: target,
+            hold_ms,
+        } => hid::stream(&target, hold_ms, context)
+            .await
+            .map(|line| Printed::line(context.timed(line))),
+        Request::Touch {
+            device: target,
+            touch,
+        } => hid::touch(&target, &touch, context)
+            .await
+            .map(|line| Printed::line(context.timed(line))),
     };
     answered.unwrap_or_else(|failure| {
         let device = given.or(context.device.get());
@@ -1859,7 +1880,7 @@ fn list_options() -> Dictionary {
 /// Sixteen bytes of a random UUID (version 4, its variant 10): two hashes of a hasher the
 /// standard library seeds at random for each new state (not for cryptography; an identifier of
 /// one request, as the library's own `Uuid::new_v4`).
-fn random_uuid() -> [u8; 16] {
+pub fn random_uuid() -> [u8; 16] {
     let state = RandomState::new();
     let mut bytes = [0u8; 16];
     bytes[..8].copy_from_slice(&state.hash_one(0u8).to_le_bytes());
@@ -1870,7 +1891,7 @@ fn random_uuid() -> [u8; 16] {
 }
 
 /// A UUID written as its text: 32 lowercase hexadecimal digits in groups of 8, 4, 4, 4 and 12.
-fn uuid_text(bytes: [u8; 16]) -> String {
+pub fn uuid_text(bytes: [u8; 16]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
     let mut text = String::with_capacity(36);
     for (index, &byte) in bytes.iter().enumerate() {
@@ -1899,7 +1920,7 @@ fn uuid_object(bytes: [u8; 16]) -> Option<XPCObject> {
 /// never read: the application service's own refusal (`CoreDevice(DeviceError)`) carries the
 /// debug text of the phone's error dictionary, which can name other applications. The library
 /// maps no refusal to a locked phone, so there is no kind for one.
-fn service_error_kind(error: &IdeviceError) -> ErrorKind {
+pub fn service_error_kind(error: &IdeviceError) -> ErrorKind {
     match error {
         IdeviceError::CoreDevice(CoreDeviceError::DeviceError(_)) => ErrorKind::DeviceRefused,
         IdeviceError::CoreDevice(
@@ -1979,7 +2000,10 @@ async fn instruments(
 
 /// The connection to the tunnel's lockdown service, CoreDeviceProxy, started in a session with
 /// this host's record.
-async fn proxy_service(device: &UsbmuxdDevice, record: &PairingFile) -> Result<Idevice, Failure> {
+pub async fn proxy_service(
+    device: &UsbmuxdDevice,
+    record: &PairingFile,
+) -> Result<Idevice, Failure> {
     let provider = device.to_provider(UsbmuxdAddr::default(), LABEL);
     open_service(
         &provider,
@@ -1993,7 +2017,7 @@ async fn proxy_service(device: &UsbmuxdDevice, record: &PairingFile) -> Result<I
 /// library's own TCP stack inside this process) and the remote service discovery handshake
 /// through it; `discovery` is called once the connection to the discovery port is made, as the
 /// handshake starts (a command of the application service enters its stage there).
-async fn open_tunnel(
+pub async fn open_tunnel(
     connection: Idevice,
     discovery: impl FnOnce(),
 ) -> Result<(AdapterHandle, RsdHandshake), Failure> {
@@ -2018,7 +2042,7 @@ async fn open_tunnel(
 
 /// The port inside the tunnel the handshake names for the remote service `name`, or
 /// `service_not_listed`.
-fn port_of(handshake: &RsdHandshake, name: &str) -> Result<u16, Failure> {
+pub fn port_of(handshake: &RsdHandshake, name: &str) -> Result<u16, Failure> {
     handshake
         .services
         .get(name)
@@ -2063,7 +2087,7 @@ async fn find(number: u32) -> Result<UsbmuxdDevice, Failure> {
 /// row [`keyed`] takes of the listed devices whose key under the salt of its variable is the key
 /// named (`key_salt_unusable` before usbmuxd is asked, `device_key_unknown`). The device's
 /// number is kept in the context once it is found.
-async fn locate(target: &Target, context: &Context) -> Result<UsbmuxdDevice, Failure> {
+pub async fn locate(target: &Target, context: &Context) -> Result<UsbmuxdDevice, Failure> {
     let device = match target {
         Target::Number(number) => find(*number).await?,
         Target::Key { key, salt_variable } => {
@@ -2109,7 +2133,7 @@ async fn pairing(device: &UsbmuxdDevice) -> Result<Option<PairingFile>, Failure>
 }
 
 /// The pairing record, or `not_paired`.
-async fn paired_record(device: &UsbmuxdDevice) -> Result<PairingFile, Failure> {
+pub async fn paired_record(device: &UsbmuxdDevice) -> Result<PairingFile, Failure> {
     pairing(device)
         .await?
         .ok_or(Failure::own(Problem::NotPaired))

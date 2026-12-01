@@ -84,6 +84,9 @@ mod gate_482_l1;
 // #482 S1: a select's checks on each card and `--name-contains`.
 #[cfg(test)]
 mod gate_482_s1;
+// #482 R1: an OCR mark declares a reading, which `record stop` writes as `resource_readings`.
+#[cfg(test)]
+mod gate_482_r1;
 // #463 S1-1: a press is recorded by the command that makes it (`tap`, `swipe`, `long-tap
 // --record`), with the screen before it and the screen after it.
 #[cfg(test)]
@@ -204,6 +207,10 @@ mod gate_463_self_scan;
 // fix round 1: the two recording paths that ask the map count such a size as the map does.
 #[cfg(test)]
 mod gate_479_f3b;
+// Workflow #392 DA-NEAREST: a press planned in the base on a stored 1334x750 frame leaves for the
+// device, each point inside the device box of its box.
+#[cfg(test)]
+mod gate_392_nearest;
 mod lab_run;
 mod lab_run_api;
 // Workflow #392 DA-L0: the layout probe, where each template mark of a page went on a saved frame

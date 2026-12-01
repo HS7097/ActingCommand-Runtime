@@ -4,7 +4,7 @@
 program of its own: the Runtime will speak to it as a separate process, as it speaks to adb.
 Nothing of the workspace depends on it.
 
-## This version (ACIB-0, ACIB-1 in 0.12.73; ACIB-2, ACIB-3 in 0.12.74; ACIB-3b, ACIB-3c in 0.12.75; ACIB-3d in 0.12.76)
+## This version (ACIB-0, ACIB-1 in 0.12.73; ACIB-2, ACIB-3 in 0.12.74; ACIB-3b, ACIB-3c in 0.12.75; ACIB-3d in 0.12.76; ACIB-TOUCH in 0.12.111)
 
 Each run is one command; it prints **one JSON line** on standard output and ends with status 0
 when the command was answered, or 1 when it was refused or failed. A refused or failed line
@@ -16,7 +16,9 @@ path `--out` names; it removes that file again when the picture could not be wri
 it. With `--out -` it writes no file: the picture's bytes follow the line on the standard output
 (below).
 
-**Two commands change what the phone runs and shows: `launch` and `stop`.** Every other
+**Two commands change what the phone runs and shows: `launch` and `stop`;** (ACIB-TOUCH) and
+five more: `stream`, which starts the screen's media stream and stops it again, and `tap`,
+`long-tap`, `swipe` and `drag`, which touch the screen ("Touching the screen", below). Every other
 command only reads. (ACIB-3d, fix round 2) The library's calls that would restart, shut down or
 otherwise change the phone, or install, remove or change an application, are named in "Calls this
 program never makes", below. `launch` starts one application, through the instruments server's process
@@ -32,8 +34,9 @@ with the same bundle, which starts the application anew, not in the state it was
 or `stop` whose deadline passes, or a `launch` or `stop` answered with any problem (below), may
 already have changed the phone: `acib running` tells what runs. (ACIB-3d) On a phone with iOS
 27.0.1 the library's own form of the kill ended nothing, sent as the library sends it and (fix
-round 1) with its answer waited for, the way `primitive` (below); **the way `archived` has not
-run on a phone**.
+round 1) with its answer waited for, the way `primitive` (below). (ACIB-TOUCH) On 2026-12-01, on
+the same phone, the way `archived` ended the application in each of three rounds and `primitive`
+in none of six tries (below): **`archived` is the default** since 0.12.111.
 
 usbmuxd is reached where the library finds it on this platform: on Windows the TCP port 27015
 of 127.0.0.1, which the device service of Apple's own software serves. Pairing is not part of
@@ -62,7 +65,12 @@ application's name, bundle identifier, path or pid is printed, logged or kept: t
 list stay in memory for the command, the answer types have no member that could hold one, and an
 error from the lookup on is shown by its kind alone, never by its text; of `probe`, an error of
 the application service too (the library hands the phone's refusal as the text of its error
-dictionary, which can name other applications).
+dictionary, which can name other applications). (ACIB-TOUCH) The screen's media stream that
+`stream` and the gestures start is never read, kept or decoded: its datagrams are counted as they
+are taken off their sockets, their bytes dropped unread. Of the display service's answers only
+their shape is shown (kinds, counts, booleans, member names cut as a service's name is), of a HID
+surface its number and usages and never its product's name, and of every error of these services
+only its kind.
 
 **No log subscriber, ever, without redaction.** `acib` installs no log subscriber and no
 logger. The library itself traces, at warning level, the whole error dictionary a phone answers
@@ -118,7 +126,8 @@ key, and a key holds neither the identifier nor the salt, only their digest.
 Every command takes `--timeout-ms <ms>` (default 30000); a command not finished by then answers
 `deadline_passed` (for `screenshot`, with the `stage` it was waiting in, below; for `running`,
 `launch` and `stop`, with the `stage` it was waiting in and `stage_ms`, below; for
-`orientation`, per reader; for `probe`, per way, below). `<n>` is the device's usbmuxd session
+`orientation`, per reader; for `probe`, per way, below; ACIB-TOUCH: the touch commands keep a
+reserve of it to end what they started, below). `<n>` is the device's usbmuxd session
 number, as `acib devices` lists it; wherever `--device <n>` is written below, `--device-key
 <key> --key-salt-env <NAME>` may stand in its place.
 
@@ -471,7 +480,7 @@ answer, error text or log line.
 - `acib stop --device <n> --bundle <id> [--via <kill>] [--wait-ms <ms>]`: the application's own
   processes the first look lists are each sent a kill request, one after the other, on the
   instruments server's process control channel: the method `killPid:`, in the form of the way
-  `--via` names (fix round 1: `primitive`, the default, `archived` or `library`; ACIB-3d, below,
+  `--via` names (ACIB-TOUCH: `archived`, the default, `primitive` or `library`; ACIB-3d, below,
   where each way's library calls are listed); the library does not name the signal the server
   sends. A way that asks for answers then waits for them, at most `--wait-ms` (1 to 120000,
   default 5000) in all, (fix round 1) each answer paired with its request by the number the
@@ -607,7 +616,8 @@ answer, error text or log line.
   the library could not read, and the library's error does not tell which (below); whether it
   answered the kill before that, the run at 15:17 does not tell (above). The ways, by `--via`:
 
-  - `primitive` (fix round 1: the default, the form that is known):
+  - `primitive` (fix round 1 to 0.12.110 the default; ACIB-TOUCH: sent only when `--via
+    primitive` names it):
     `RemoteServerClient::make_channel` of `com.apple.instruments.server.services.processcontrol`
     (its answer waited for), then per pid `Channel::call_method` with `killPid:`, the argument the
     library's own, `AuxValue::U32` of the pid, its answer asked for, then `Channel::read_message`
@@ -615,13 +625,16 @@ answer, error text or log line.
     (below). The same bytes as the library's `kill_app` but for the one flag that asks for an
     answer. On the phone at 15:17: nothing ended, and no answer was seen, the wait for it
     failing at once (above: whether one came is not known).
-  - `archived`, sent only when `--via archived` names it: the same calls, the argument
+  - `archived` (ACIB-TOUCH: the default since 0.12.111): the same calls, the argument
     `AuxValue::archived_value` of the pid as a signed number (as `device_info.rs` 99-101 makes
-    one). Not known: whether this server's `killPid:` takes an archived number, what it answers,
-    which signal it sends. **Its worst reading** (the review of #1849): the library never sends
-    `killPid:` in this form, and its source does not show how the server reads the archived
-    object, so that the server reads it as another number cannot be excluded: a kill may reach
-    another process. It has not run on a phone.
+    one). Not known: what this server's `killPid:` answers, which signal it sends. **Its worst
+    reading** (the review of #1849): the library never sends `killPid:` in this form, and its
+    source does not show how the server reads the archived object, so that the server reads it as
+    another number cannot be excluded: a kill may reach another process. On the phone (iOS
+    27.0.1, 2026-12-01, the system's settings application, three rounds of `launch`, `running`,
+    `stop` as then by default, `running`, `stop --via primitive`, `running`, `stop --via
+    archived`, `running`): `archived` ended the application each time (`remaining` empty, then
+    `running` false); `primitive`, six times, `still_running`.
   - `library`: the library's `ProcessControlClient::new` and `kill_app`, unchanged (what ended
     nothing at 13:28); only the looks after it differ, on a connection of their own. Not sent
     again since: the same bytes as at 13:28.
@@ -646,8 +659,9 @@ answer, error text or log line.
   4. `acib running --device <n> --bundle <id>`: whether the pid is gone (another pid is the
      application started anew, by the system or by a person: no stop).
 
-  `primitive` first (its bytes are known); `archived` only where its worst reading (above) is
-  accepted; `library` adds nothing to the run at 13:28.
+  (ACIB-TOUCH) `archived` is the default, the one way that ended an application on the phone; its
+  worst reading (above) is not excluded by those runs; `primitive` and `library` add nothing to
+  the runs before.
 
   **Pairing the answers (fix round 1).** The library numbers the messages it sends on a
   connection 1, 2, 3, … in their order (`services/dvt/remote_server.rs` 249, 791, 804; its
@@ -871,6 +885,159 @@ either: no identifier of the phone or of any application. A refusal of a step be
 between it and the instruments server (`not_paired`, `session_refused`, `tunnel_failed`,
 `service_not_listed` and the like) is answered as before, with no `stage_ms`.
 
+### Touching the screen: `hid-probe`, `stream`, `tap`, `long-tap`, `swipe`, `drag` (ACIB-TOUCH)
+
+Through the library's feature `display_stream` (idevice 0.1.68, `services/core_device/display_stream/`
+and `services/core_device/hid.rs`), step by step as its own examples take them
+(`tools/src/coredevice_stream.rs` 37-135, `tools/src/hid.rs` 421-459). **The phone drops every
+synthetic touch while no media stream of its display service is on** (`hid.rs` 1-11): each gesture
+therefore starts the screen's media stream, touches, and stops the stream again. **None of these
+has run on a phone yet.** Whether the phone answers the display service and the HID service at all
+(a phone with iOS 27.0.1 lists both in its handshake, and answered none of seven requests of
+another CoreDevice service), what it shows while the stream is on, where the touchscreen's
+normalized space has its origin and how it turns with the interface, and whether a press left by
+an `acib` that was killed lifts by itself are to be seen on the phone, in the steps at the end of
+this section.
+
+- `acib hid-probe --device <n> [--wait-ms <ms>]`, read-only: in the tunnel, the display service
+  (`com.apple.coredevice.displayservice`) and its two read-only requests, its media support
+  information (`media_support`) and its media stream server's status (`stream_status`), then the
+  HID service (`com.apple.coredevice.hid.universalhidservice`) and its list of surfaces
+  (`hid_surfaces`). Each step is waited for at most `--wait-ms` (1 to 120000, default 4000), none
+  after the command's deadline. Each of the three is a part, its `outcome` one of `answered`,
+  `service_not_listed`, `service_unreachable`, `handshake_failed`, `failed` (each of the last
+  three with `error_kind`), `no_answer` (the wait passed) and `not_asked` (the deadline left no
+  time). An answer of the display service is shown by its `shape`, never its content: its `kind`
+  (`dictionary`, `list`, `text`, `number`, `boolean` or `null`, as the answer reads turned into
+  JSON: a property list's data reads as a list of its bytes, its date as a text), the `count` of a
+  dictionary's members or a list's items, a boolean's `value`, and of a dictionary, two levels
+  down, its `members` (at most 64, in the order the answer holds them, each by its `name`, cut as a
+  service's name is, with its own shape) and how many more it holds (`unnamed`). The list of
+  surfaces names each surface's `service_id` (the main touchscreen is 257), `usage_page` and
+  `usage`, of its product's name only `"product":"withheld"`, and `touchscreen`, whether 257 is
+  among them. Status 0 when all three were answered.
+- `acib stream --device <n> [--hold-ms <ms>]`: the screen's media stream started (two sockets
+  inside the tunnel, then the audio stream and the video stream on one session, each offer
+  describing this program with the values of the library's example: a model and versions of
+  Apple's software, not this computer's), held `--hold-ms` (0 to 60000, default 3000; `held_ms`
+  how long it was), the server's status read while it is on (`status`), the stream stopped (the
+  library's `stop_media_stream`, every stream of the session) and the status read again
+  (`stopped_status`), each read a part as above. `stream` names `start_sent`, `audio_started`,
+  `video_started`, `stopped` (named once a start was sent), `stop_error_kind`, and
+  `audio_datagrams` and `video_datagrams`: how many datagrams the phone sent to the two sockets,
+  counted as they are taken off them, their bytes dropped unread. A start that was sent is
+  stopped, whatever came after it. What the phone shows while the stream is on is to be seen
+  (T2).
+- `acib tap --device <n> --frame <W>x<H> --orientation <o> --at <x>,<y>`: one tap, the press held
+  50 ms (the library's own tap, `hid.rs` 1161-1167).
+- `acib long-tap … --at <x>,<y> [--hold-ms <ms>]`: the press held `--hold-ms` (1 to 60000,
+  default 1000).
+- `acib swipe … --from <x>,<y> --to <x>,<y> [--duration-ms <ms>]`: a straight move over
+  `--duration-ms` (1 to 60000, default 300), lifted on arrival.
+- `acib drag … --points <x>,<y>;<x>,<y>;… --segment-ms <ms>,… [--pauses-ms <ms>,…]`: one press
+  through 2 to 16 points; segment `i` takes the `i`-th of `--segment-ms` (1 to 60000 each), and the
+  touch then pauses where it arrived for the `i`-th of `--pauses-ms` (0 to 60000 each; all 0 when
+  not given). The Runtime's two segmented drags are of this form: its path drag is its points with
+  its corner hold as the pause at every inner point and 0 at the last; its drag with a pause and a
+  brake is three points, the drag's and the brake's durations as the two segments and the pause at
+  the second point (without a brake, two points and the pause at the second).
+
+**The frame and the turn.** `--frame <W>x<H>` (each 1 to 16384) is the frame the pixels are of,
+and `--orientation` how it is read: `portrait`, `landscape_right` or `landscape_left` (the words
+of `acib orientation`), the interface orientation in which the frame's top-left corner is the
+screen's top-left corner as a person sees it. A frame the way the panel holds it, as a picture of
+the screen may be whatever the interface shows, is `portrait`. A portrait frame wider than it is
+high, a landscape one higher than it is wide, a point outside the frame (never moved into it), a
+gesture longer than 60000 ms in all, or one that with the reserve below does not fit
+`--timeout-ms`, is `command_line_invalid`. A pixel `(x, y)` is first turned onto the panel, its
+natural portrait way up: of `portrait` as it is; of a landscape frame `W` wide and `H` high, whose
+panel is `H` wide and `W` high, `landscape_right` `(H − 1 − y, x)` and `landscape_left`
+`(y, W − 1 − x)`. Each coordinate `p` of an axis `L` pixels long is then sent at the centre of its
+share of the touchscreen's normalized space, `⌊(p + ½) · 65536 / L⌋` (0 to 65535, 0 at the left
+or the top, as the library's example reads it: `tools/src/hid.rs` 37-39). **The two turns, and
+that the normalized space is the panel's own portrait one, are not yet seen on a phone** (T6). The
+line names the `frame`, the `orientation` and the `points` as sent (`{"x":…,"y":…}`, the press
+first, then where each move ends).
+
+**What is sent, and the lift.** Every report goes to the main touchscreen (surface 257) through
+the library's `send_multitouch` (`hid.rs` 1133-1141) with contacts of its own: the gesture's is
+identity 2, whose one-contact report is byte for byte the library's single-touch report (`hid.rs`
+124-127, 416-420, 450-454). In this order: the stream started; held 300 ms (`stream_settle`, the
+example's wait for the phone to match its surfaces against the stream); the HID service connected
+and its list of surfaces read, which must hold 257 (else `touchscreen_not_listed`); **the
+clearing**, one report that lifts every identity, 0 to 4, at the centre of the screen, so that a
+press an `acib` killed in a gesture left is lifted (that press is moved to the centre first; what
+such a report does when nothing is pressed is to be seen, T4); then the press and each touch of the
+gesture at its time (a move reports its place every 16 ms or more often, on the straight line, the
+last at its end); then **the lift of identity 2, where the last touch was tried, however the
+touches ended**: each touch sent, one failing (`touch_send_failed`), or the gesture's deadline
+coming first (`gesture_deadline_reached`); then the stream stopped. When the schedule no longer
+ends by the gesture's deadline, nothing but the clearing is sent (`no_time_left`). The line's
+`gesture` names `cleared`, `pressed`, `reports` (the touches sent, the press among them), `ended`
+(`completed`, `send_failed` or `deadline_reached`), `released`, and the kinds of the errors
+(`clear_error_kind`, `send_error_kind`, `release_error_kind`); `planned_ms` is the gesture's
+length. **`released` false (`release_failed`) means the phone may still hold the press**: that
+word comes before every other.
+
+**Deadlines.** The touch commands keep 3000 ms of `--timeout-ms` to end what they start: the
+stream's start, the steps before the press and the gesture end by the deadline less 3000 ms (of
+`stream`, its start and its hold), the lift by the deadline less 2000, the stop by the deadline less
+250. A start not answered by then is `stream_start_unanswered`; the steps before the press not
+done by then, or less time left than the gesture takes, `no_time_left`; a stop not answered by then
+`stream_stop_unanswered` (the stream may still be on). A `deadline_passed` of the whole command can
+then come only from the steps before the stream (the device, the tunnel, the display service's
+connection), when nothing was started. No mode stays up between runs: each command makes its own
+stream and its own connections.
+
+**Lines and problems.** For example `{"command":"tap","device":4,"frame":{"width":750,
+"height":1334},"orientation":"portrait","points":[{"x":32811,"y":32792}],"planned_ms":50,
+"gesture":{"cleared":true,"pressed":true,"reports":1,"ended":"completed","released":true},
+"stream":{"start_sent":true,"audio_started":true,"video_started":true,"stopped":true,
+"audio_datagrams":12,"video_datagrams":40},"stage_ms":{…}}`. The display service's connection
+failing answers `service_not_listed`, `service_unreachable` or `service_handshake_failed` on the
+line (with `error_kind`), nothing started; the HID service's the same words, the stream stopped;
+then `stream_start_failed` (with `error_kind`; `audio_started` tells which start),
+`hid_surfaces_failed`, `release_all_failed`, the gesture's words, and the stop's
+(`stream_stop_failed`, `stream_stop_unanswered`) only when nothing before it failed. The stages:
+`hid_probe` goes through `usbmuxd`, `proxy_tunnel`, `discovery_handshake`, `display_connection`,
+`media_support`, `stream_status`, `hid_connection`, `hid_surfaces`; `stream` through `usbmuxd`,
+`proxy_tunnel`, `discovery_handshake`, `display_connection`, `stream_start`, `stream_hold`,
+`stream_status`, `stream_stop`, `stopped_status`; a gesture through `usbmuxd`, `proxy_tunnel`,
+`discovery_handshake`, `display_connection`, `stream_start`, `stream_settle`, `hid_connection`,
+`hid_surfaces`, `release_all`, `gesture`, `release`, `stream_stop`; each line names how long each
+took in `stage_ms`.
+
+**Never.** The library's hardware buttons (the power and lock buttons lock the phone, which the
+owner forbids at all times), its keyboard, its scrolling, its system edge gestures, its whole
+Indigo client (`com.apple.coredevice.hid.indigo`, never opened) and its raw reports to any surface
+are never called ("Calls this program never makes", below); there is no command for a key or for
+text.
+
+**On the phone, one step at a time**, each only once the one before it passed (from T2 on the
+phone's state changes):
+
+1. T1: `acib hid-probe --device <n>`: passes when all three parts answer and `touchscreen` is
+   true; keep the two shapes and `stage_ms`.
+2. T2: `acib stream --device <n> --hold-ms 3000`: passes when `audio_started`, `video_started` and
+   `stopped` are true and `stopped_status` shows no session where `status` showed one; note what
+   the phone showed, the two counts and `stage_ms`.
+3. T3: `acib launch --device <n> --bundle com.apple.mobiletimer` (the system's clock), a
+   `screenshot`; `acib tap --device <n> --frame 750x1334 --orientation portrait --at <x>,<y>` on
+   another tab of its tab bar (never its content), a `screenshot`; a tap on the first tab again,
+   a `screenshot`: passes when the second picture differs from the first below the status bar and
+   the third does not, `acib running` names the same pid throughout, and `released` is true.
+4. T4: `acib long-tap … --hold-ms 5000`, and the process killed during the hold; then a tap as in
+   T3: passes when the screen answers it as in T3 (the clearing lifted what was left). A gesture
+   whose hold does not fit what is left of the deadline is refused before any press
+   (`no_time_left`, the stream stopped); a deadline that comes during a gesture whose sends are
+   slower than planned (`gesture_deadline_reached`, the lift sent after it) is held by the tests,
+   not made on the phone.
+5. T5: `acib swipe … --from <x>,<y> --to <x>,<y>` on the clock's list of world clocks, and
+   `acib long-tap …` on a tab: passes when the list scrolled and nothing else was hit.
+6. T6: once a landscape frame's size is known, a tap on a harmless place of a landscape
+   application, its frame read as it is given: passes when the place answers.
+7. T7: from T3 on, `stage_ms` of each run: how long a touch takes.
+
 ### Calls this program never makes
 
 (ACIB-3d, fix round 2.) Of the public interface of idevice 0.1.68, these calls restart, shut down,
@@ -882,9 +1049,10 @@ starts at, and what it would do to the phone. Read for this list was the public 
 module the features `acib` turns on compile in (`core_device`, `core_device_proxy`, `dvt`,
 `installation_proxy`, `mobile_image_mounter`, `rsd`, `springboardservices`, `tunnel_tcp_stack`,
 `usbmuxd`, and what they bring in: the lockdown client, always built, the XPC client, the TCP
-stack, the pairing record, the providers, the library's root); of the modules under features it
-does not turn on, the diagnostics relay and the restore service, which the reviews of #1849
-named. No call of these modules erases a phone.
+stack, the pairing record, the providers, the library's root; ACIB-TOUCH: `display_stream`, its
+display service and its HID clients); of the modules under features it does not turn on, the
+diagnostics relay and the restore service, which the reviews of #1849 named. No call of these
+modules erases a phone.
 
 **The whole phone.**
 
@@ -980,6 +1148,31 @@ named. No call of these modules erases a phone.
 - `OrientationServiceClient::rotate` (`services/core_device/orientation_service.rs` 90): it turns
   the phone's interface by 90 degrees.
 
+**Hardware buttons, keys, scrolling, system gestures and raw reports (ACIB-TOUCH).** The HID
+clients of the feature `display_stream`, in `services/core_device/hid.rs`; the whole Indigo client
+(`com.apple.coredevice.hid.indigo`) is never opened, and a test fails on a source line that names
+it.
+
+- `IndigoHidClient::send_button` (549): it presses or lifts a hardware button by its usage: the
+  power and lock buttons lock the phone; home, volume, mute and Siri among the others.
+- `IndigoHidClient::send_keyboard` (578): it presses or lifts a key of a keyboard.
+- `IndigoHidClient::send_digitizer` (601): the higher-level touch path; with an edge, one of the
+  system's edge gestures.
+- `IndigoHidClient::send_scroll` (640): it scrolls a digital crown or a dial.
+- `IndigoHidClient::send_vendor_defined` (671): it sends a raw vendor-defined report.
+- `UniversalHidServiceClient::send_report` (1091): it sends any raw report to any surface the phone
+  lists, its buttons' among them.
+- `UniversalHidServiceClient::send_digitizer` (1104): it sends the 19-byte gesture and pointer
+  report.
+- `UniversalHidServiceClient::create_main_keyboard` (1028): it registers a keyboard surface on the
+  phone.
+- `UniversalHidServiceClient::set_main_keyboard_usages` (1033): it sets the keys that keyboard
+  holds pressed.
+- `UniversalHidServiceClient::main_keyboard_key_down` (1043): it presses one key of it.
+- `UniversalHidServiceClient::main_keyboard_key_up` (1058): it lifts one key of it.
+- `UniversalHidServiceClient::reset_main_keyboard` (1074): it resets its keys.
+- `UniversalHidServiceClient::remove_main_keyboard` (1083): it removes it from the phone.
+
 The image mounter's four `mount_personalized` calls (467 to 621) are built only under the
 library's feature `tss`, which `acib` does not turn on.
 
@@ -994,8 +1187,12 @@ commands: whether one of them is ever built is decided with them, not here. Nor 
 library's general requests in it, which send whatever they are given (`Channel::call_method` and
 `RemoteServerClient::call_method`, CoreDevice's `invoke` calls, lockdown's `start_service`, the XPC
 client's `send_object`): `acib` uses some of them, and what it sends with each is written in its
-command's section. A feature of the library turned on later is read the same way, and its calls
-of these kinds are added here and to the test.
+command's section. (ACIB-TOUCH) Nor are the calls of the touch commands: the display service's
+`start_media_stream` and `stop_media_stream` and the HID service's `send_multitouch`, each described
+in "Touching the screen" above; the library's other touches (`tap`, `drag`, `multi_tap`,
+`send_touchscreen`) and its `start_video_output` are of their kind and not called. A feature of
+the library turned on later is read the same way, and its calls of these kinds are added here and
+to the test.
 
 **What holds it.** A test (`main.rs`,
 `the_source_names_none_of_the_calls_this_program_never_makes`) reads every source file of `acib`
@@ -1145,9 +1342,14 @@ The problem words: `command_line_invalid`, `async_runtime_failed`, `deadline_pas
 `picture_header_unknown`, `key_salt_unusable`, `binding_salt_unusable`, `device_key_unknown`,
 `orientation_failed`, `application_lookup_failed`, `process_list_failed`,
 `bundle_path_unreadable`, `process_paths_unreadable`, `application_entry_ambiguous`,
-`launch_failed`, `still_running`, `not_installed`. The error kinds:
+`launch_failed`, `still_running`, `not_installed`, `stream_start_failed`,
+`stream_start_unanswered`, `no_time_left`, `hid_surfaces_failed`, `touchscreen_not_listed`,
+`release_all_failed`, `touch_send_failed`, `gesture_deadline_reached`, `release_failed`,
+`stream_stop_failed`, `stream_stop_unanswered`. The error kinds:
 `device_refused`, `answer_unreadable`, `connection_failed`, `xpc_failed`, `other` (each named,
-with its cause, where `probe`'s ways and `running`, `launch` and `stop` are described above).
+with its cause, where `probe`'s ways and `running`, `launch` and `stop` are described above; of
+the touch commands, `device_refused` is the display service's or the HID service's own refusal,
+and a socket of the stream that could not be made is `connection_failed`).
 (Fix round 1) The words of `reply_failure`, beside a kill request of `stop` whose answer could not
 be waited for to its end: `reader_stopped`, `channel_cancelled`, `other` (above).
 
@@ -1165,8 +1367,9 @@ running it once with the phone locked and once unlocked is what tells whether th
 Not in this version: which application is in front (the library offers no way to ask it: its
 lists of applications and processes carry no mark of the application in front, and its
 application state notifications tell only what changes after they are turned on, so there is no
-command for it), any input, pairing, mounting an image, a stream of pictures, and a mode that
-stays up between requests.
+command for it), keys and text (ACIB-TOUCH: touches are in it), pairing, mounting an image, the
+pictures of the screen's media stream (`stream` and the gestures start it and never read it), and
+a mode that stays up between requests.
 
 ## Clean room
 
@@ -1180,4 +1383,9 @@ derived from the library's own source (0.1.68, and its repository's main branch 
 the source of its own MIT-licensed TCP stack (`jktcp` 0.1.8, which the library uses for the
 tunnel) and nothing else. (Fix round 1) The reading of the library's errors, the pairing of the
 answers by their numbers and the list of the library's other ways to end or signal a process were
-derived from the library's own source (0.1.68) and nothing else.
+derived from the library's own source (0.1.68) and nothing else. (ACIB-TOUCH) The touch commands,
+the stream and the probe of the display and HID services were derived from the library's own
+source (0.1.68, `services/core_device/hid.rs` and `services/core_device/display_stream/`), its own
+MIT-licensed examples (`tools/src/hid.rs`, `tools/src/coredevice_stream.rs`, at its tag `v0.1.68`),
+the UDP sockets of `jktcp` 0.1.8 (`handle.rs`) and nothing else; no copyleft project's code was
+read.

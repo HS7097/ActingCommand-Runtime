@@ -14,7 +14,21 @@
 //! acib launch      <device> --bundle <id> [--relaunch]     [--timeout-ms <ms>]
 //! acib stop        <device> --bundle <id> [--via <kill>] [--wait-ms <ms>] [--timeout-ms <ms>]
 //! acib probe       <device> [--wait-ms <ms>]               [--timeout-ms <ms>]
+//! acib hid-probe   <device> [--wait-ms <ms>]               [--timeout-ms <ms>]
+//! acib stream      <device> [--hold-ms <ms>]               [--timeout-ms <ms>]
+//! acib tap         <device> <frame> --at <x,y>             [--timeout-ms <ms>]
+//! acib long-tap    <device> <frame> --at <x,y> [--hold-ms <ms>] [--timeout-ms <ms>]
+//! acib swipe       <device> <frame> --from <x,y> --to <x,y> [--duration-ms <ms>] [--timeout-ms <ms>]
+//! acib drag        <device> <frame> --points <x,y;x,y;…> --segment-ms <ms,…> [--pauses-ms <ms,…>]
+//!                  [--timeout-ms <ms>]
 //! ```
+//!
+//! (ACIB-TOUCH) `<frame>` is `--frame <width>x<height> --orientation <o>`, the frame the pixels
+//! are of and how it is read (`portrait`, `landscape_right` or `landscape_left`); what the touch
+//! commands take is judged in `gesture.rs` ([`gesture::touch_request`], [`gesture::stream_hold`]):
+//! a point outside the frame, a gesture longer than its bound or, with the reserve kept for its
+//! lift and the stream's stop, longer than `--timeout-ms`, is refused. `hid-probe` takes
+//! `--wait-ms` as `probe` does.
 //!
 //! (ACIB-3b, second round) `<name>` is one remote service's name as the discovery handshake
 //! lists it (ASCII letters and digits, `.`, `-` and `_`); `--wait-ms` is how long `probe` waits
@@ -40,6 +54,7 @@
 //! command does not take.
 
 use crate::answer::{CommandName, Reader, StopWay, Way};
+use crate::gesture::{self, TouchOptions, TouchRequest};
 use crate::key;
 use crate::redact;
 
@@ -63,11 +78,11 @@ pub const STANDARD_OUTPUT: &str = "-";
 const RELAUNCH: &str = "--relaunch";
 /// How long `probe` waits for each way when `--wait-ms` does not say.
 pub const DEFAULT_WAIT_MS: u64 = 4_000;
-/// (ACIB-3d, fix round 1) The way `stop` sends its kill requests when `--via` does not say: the
-/// form that is known, the library's own (the pid as a 32-bit number), its answer waited for.
-/// `archived` is sent only when `--via` names it: how the phone reads that form the library's
-/// source does not show (README).
-pub const DEFAULT_STOP_WAY: StopWay = StopWay::Primitive;
+/// (ACIB-TOUCH) The way `stop` sends its kill requests when `--via` does not say: `archived`, the
+/// pid archived as a number, its answer waited for, the one way that ended an application on a
+/// phone with iOS 27.0.1 (2026-12-01, in each of three rounds; `primitive` in none of six tries).
+/// `primitive` and `library` are sent only when `--via` names them.
+pub const DEFAULT_STOP_WAY: StopWay = StopWay::Archived;
 /// (ACIB-3d) How long `stop` waits for the answers to its kill requests, of a way that asks for
 /// them, when `--wait-ms` does not say.
 pub const DEFAULT_KILL_WAIT_MS: u64 = 5_000;
@@ -156,6 +171,22 @@ pub enum Request {
         device: Target,
         wait_ms: u64,
     },
+    /// (ACIB-TOUCH) `hid-probe`: the display service's two read-only answers and the HID service's
+    /// list of surfaces, each waited for `wait_ms`.
+    HidProbe {
+        device: Target,
+        wait_ms: u64,
+    },
+    /// (ACIB-TOUCH) `stream`: the screen's media stream started, held `hold_ms`, stopped.
+    Stream {
+        device: Target,
+        hold_ms: u64,
+    },
+    /// (ACIB-TOUCH) `tap`, `long-tap`, `swipe` or `drag`: one gesture.
+    Touch {
+        device: Target,
+        touch: TouchRequest,
+    },
 }
 
 impl Request {
@@ -174,6 +205,9 @@ impl Request {
             Self::Stop { .. } => CommandName::Stop,
             Self::ServiceByName { .. } => CommandName::Services,
             Self::Probe { .. } => CommandName::Probe,
+            Self::HidProbe { .. } => CommandName::HidProbe,
+            Self::Stream { .. } => CommandName::Stream,
+            Self::Touch { touch, .. } => touch.command,
         }
     }
 
@@ -200,7 +234,10 @@ impl Request {
             | Self::Launch { device, .. }
             | Self::Stop { device, .. }
             | Self::ServiceByName { device, .. }
-            | Self::Probe { device, .. } => Some(device),
+            | Self::Probe { device, .. }
+            | Self::HidProbe { device, .. }
+            | Self::Stream { device, .. }
+            | Self::Touch { device, .. } => Some(device),
         }
     }
 
@@ -218,7 +255,10 @@ impl Request {
             | Self::Launch { .. }
             | Self::Stop { .. }
             | Self::ServiceByName { .. }
-            | Self::Probe { .. } => None,
+            | Self::Probe { .. }
+            | Self::HidProbe { .. }
+            | Self::Stream { .. }
+            | Self::Touch { .. } => None,
         }
     }
 
@@ -236,7 +276,10 @@ impl Request {
             | Self::Running { .. }
             | Self::Launch { .. }
             | Self::ServiceByName { .. }
-            | Self::Probe { .. } => None,
+            | Self::Probe { .. }
+            | Self::HidProbe { .. }
+            | Self::Stream { .. }
+            | Self::Touch { .. } => None,
         }
     }
 }
@@ -265,9 +308,11 @@ struct Options {
     relaunch: bool,
     service: Option<String>,
     wait_ms: Option<u64>,
+    /// (ACIB-TOUCH) The options only the touch commands take.
+    touch: TouchOptions,
 }
 
-/// The command line after the program's name; `None` when it is not one of the eleven commands
+/// The command line after the program's name; `None` when it is not one of the seventeen commands
 /// with their options (an option given twice, an unknown option, a number that is not one, a
 /// text too short, a bound of 0 or above [`MAX_MATCHING_LIMIT`], an empty `--out`, a way or a
 /// reader that is not one of its command's words, a key that is not written as a key, a
@@ -276,8 +321,9 @@ struct Options {
 /// the other, `--binding-salt-env` without `--key-salt-env` or on another command than
 /// `devices`, `--relaunch` on another command than `launch`, `--service` on another command than
 /// `services` or not written as a service's name, `--wait-ms` on another command than `probe`
-/// and (ACIB-3d) `stop` or outside 1 to [`MAX_WAIT_MS`]). Every option but `--relaunch` takes the
-/// argument after it as its value, whatever it is.
+/// and (ACIB-3d) `stop` or outside 1 to [`MAX_WAIT_MS`]; ACIB-TOUCH: or `hid-probe`; the six touch
+/// commands and their options, the options on another command, and what `gesture.rs` refuses of
+/// them). Every option but `--relaunch` takes the argument after it as its value, whatever it is.
 pub fn parse(arguments: &[String]) -> Option<Invocation> {
     let (command, given) = arguments.split_first()?;
     let mut options = Options::default();
@@ -324,13 +370,13 @@ pub fn parse(arguments: &[String]) -> Option<Invocation> {
                 options.wait_ms =
                     Some(number::<u64>(value).filter(|ms| (1..=MAX_WAIT_MS).contains(ms))?);
             }
-            _ => return None,
+            option => touch_option(&mut options.touch, option, value)?,
         }
     }
     let timeout_ms = options.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS);
     let request = match command.as_str() {
         "devices" => devices(options)?,
-        _ => on_a_device(command, options)?,
+        _ => on_a_device(command, options, timeout_ms)?,
     };
     Some(Invocation {
         request,
@@ -355,10 +401,14 @@ fn devices(options: Options) -> Option<Request> {
         relaunch: false,
         service: None,
         wait_ms: None,
+        touch,
     } = options
     else {
         return None;
     };
+    if !touch.is_empty() {
+        return None;
+    }
     match (key_salt, binding_salt) {
         (None, None) => Some(Request::Devices(None)),
         (Some(key), binding) => Some(Request::Devices(Some(KeyVariables { key, binding }))),
@@ -367,8 +417,8 @@ fn devices(options: Options) -> Option<Request> {
 }
 
 /// A command on one device: `--device`, or `--device-key` with `--key-salt-env`, and the
-/// command's own options.
-fn on_a_device(command: &str, options: Options) -> Option<Request> {
+/// command's own options; (ACIB-TOUCH) of a touch command, judged against `timeout_ms`.
+fn on_a_device(command: &str, options: Options, timeout_ms: u64) -> Option<Request> {
     let Options {
         device,
         device_key,
@@ -383,6 +433,7 @@ fn on_a_device(command: &str, options: Options) -> Option<Request> {
         relaunch,
         service,
         wait_ms,
+        touch,
     } = options
     else {
         return None;
@@ -392,6 +443,11 @@ fn on_a_device(command: &str, options: Options) -> Option<Request> {
         (None, Some(key), Some(salt_variable)) => Target::Key { key, salt_variable },
         _ => return None,
     };
+    // (ACIB-TOUCH) The options of the touch commands, which no other command takes.
+    let touching = matches!(command, "stream" | "tap" | "long-tap" | "swipe" | "drag");
+    if !touching && !touch.is_empty() {
+        return None;
+    }
     // The options only `services` (`--service`) and `probe` and (ACIB-3d) `stop` (`--wait-ms`)
     // take, and the others.
     let own = (service, wait_ms);
@@ -466,13 +522,62 @@ fn on_a_device(command: &str, options: Options) -> Option<Request> {
             device: target,
             wait_ms: wait_ms.unwrap_or(DEFAULT_WAIT_MS),
         },
+        ("hid-probe", None, None, None, None, None, false, (None, wait_ms)) => Request::HidProbe {
+            device: target,
+            wait_ms: wait_ms.unwrap_or(DEFAULT_WAIT_MS),
+        },
+        ("stream", None, None, None, None, None, false, (None, None)) => Request::Stream {
+            device: target,
+            hold_ms: gesture::stream_hold(&touch, timeout_ms)?,
+        },
+        (
+            "tap" | "long-tap" | "swipe" | "drag",
+            None,
+            None,
+            None,
+            None,
+            None,
+            false,
+            (None, None),
+        ) => Request::Touch {
+            device: target,
+            touch: gesture::touch_request(command, &touch, timeout_ms)?,
+        },
         _ => return None,
     };
     Some(request)
 }
 
+/// (ACIB-TOUCH) An option of the touch commands, `--hold-ms` and `--duration-ms` read as numbers,
+/// the others kept as given; `None` for another option, or one given twice.
+fn touch_option(touch: &mut TouchOptions, option: &str, value: &str) -> Option<()> {
+    let slot = match option {
+        "--frame" => &mut touch.frame,
+        "--orientation" => &mut touch.orientation,
+        "--at" => &mut touch.at,
+        "--from" => &mut touch.from,
+        "--to" => &mut touch.to,
+        "--points" => &mut touch.points,
+        "--segment-ms" => &mut touch.segment_ms,
+        "--pauses-ms" => &mut touch.pauses_ms,
+        "--hold-ms" => return once(&mut touch.hold_ms, number(value)?),
+        "--duration-ms" => return once(&mut touch.duration_ms, number(value)?),
+        _ => return None,
+    };
+    once(slot, value.to_owned())
+}
+
+/// `value` in `slot`, when `slot` holds none yet.
+fn once<T>(slot: &mut Option<T>, value: T) -> Option<()> {
+    if slot.is_some() {
+        return None;
+    }
+    *slot = Some(value);
+    Some(())
+}
+
 /// A decimal number of ASCII digits only (no sign, no space).
-fn number<T: std::str::FromStr>(text: &str) -> Option<T> {
+pub fn number<T: std::str::FromStr>(text: &str) -> Option<T> {
     if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
@@ -1262,8 +1367,8 @@ mod tests {
     /// `running`, `launch` and `stop` take a device (by its number or by its key) and
     /// `--bundle`, in any order, with `--timeout-ms`; `launch` takes `--relaunch`, a flag
     /// without a value, anywhere among its options; each names its command and its device.
-    /// (ACIB-3d) `stop` takes `--via` with a word of [`StopWay`] (without it, fix round 1:
-    /// `primitive`, the known form; `archived` only when named) and
+    /// (ACIB-3d) `stop` takes `--via` with a word of [`StopWay`] (without it, ACIB-TOUCH:
+    /// `archived`, the way that ended an application on a phone; the others only when named) and
     /// `--wait-ms` of 1 to [`MAX_WAIT_MS`] (without it: [`DEFAULT_KILL_WAIT_MS`]), in any order,
     /// and names its way; no other command has a way of `stop`.
     #[test]
@@ -1292,7 +1397,7 @@ mod tests {
                 request: Request::Stop {
                     device: Target::Number(4),
                     bundle: BUNDLE.to_owned(),
-                    via: StopWay::Primitive,
+                    via: StopWay::Archived,
                     wait_ms: DEFAULT_KILL_WAIT_MS,
                 },
                 timeout_ms: 9_000,

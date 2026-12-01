@@ -170,9 +170,20 @@ pub struct ExecutionFailureContext {
     /// Workflow #479 F-3a: the capture backend refused the picture it took as no frame and stays
     /// open holding nothing, so the capture closes no session (the primary device failure's).
     frame_refused: Option<actingcommand_device::FrameRefusal>,
+    /// Workflow #479 IOS-APP: why an iOS handset's application command through `acib` failed (the
+    /// primary device failure's).
+    ios_application: Option<actingcommand_device::IosApplicationFailure>,
 }
 
 impl ExecutionFailureContext {
+    /// Workflow #479 IOS-APP: why the iOS handset's application command this failure ended failed,
+    /// when it was one (`DeviceError::ios_application_failure`).
+    pub const fn ios_application_failure(
+        &self,
+    ) -> Option<actingcommand_device::IosApplicationFailure> {
+        self.ios_application
+    }
+
     /// Workflow #479 F-3a: why the iOS handset's capture this failure ended took no frame, when it
     /// was one (`DeviceError::ios_capture_failure`).
     pub const fn ios_capture_failure(&self) -> Option<actingcommand_device::IosCaptureFailure> {
@@ -560,6 +571,7 @@ impl ExecutionKernelError {
                 device_system_unsupported: error.device_system_unsupported(),
                 ios_capture: error.ios_capture_failure(),
                 frame_refused: error.frame_refused(),
+                ios_application: error.ios_application_failure(),
                 causes,
                 resources: error
                     .resource_contributions()
