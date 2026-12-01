@@ -5493,6 +5493,7 @@ fn ladder_hold_t3_person_a_wait_for_a_person_lets_the_kept_recovery_go() {
         .expect("the instance waits for a person");
     replay.tick();
     assert_eq!(kept(&replay), None, "the sweep's tick lets it go");
+    wait_for_suppressions(&replay.host, 2);
     assert_eq!(
         suppressions(&replay.host),
         vec![
