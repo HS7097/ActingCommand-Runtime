@@ -747,7 +747,7 @@ pub const ALLOW_LIST: &[AllowEntry] = &[
     },
     AllowEntry {
         path: "crates/lab-ops/src/unresolved_readings.rs",
-        item: Some("unresolved_code"),
+        item: Some("names_unresolved"),
         checks: &[Check::G5],
         reason: "standing: run show and standard-pack trial list the readings a run left unresolved by reading its task diagnostic stream, whose rows name them by a warning code of the execution kernel (Workflow #482 6a), which lab-ops does not depend on; this one function spells it",
     },

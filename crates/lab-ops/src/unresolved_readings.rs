@@ -46,15 +46,20 @@ pub const MAX_STREAM_BYTES: u64 = report::MAX_STREAM_BYTES;
 /// The row kinds read: a step's start, and the row of an error.
 const STEP_STARTED: &str = "step_started";
 const ERROR: &str = "error";
-/// How a `step_started` row names its kind in a stream line: a line holding neither this nor
-/// [`unresolved_code`] is no row this reads, and is not decoded.
+/// How a `step_started` row names its kind in a stream line: a line holding neither this nor the
+/// warning ([`names_unresolved`]) is no row this reads, and is not decoded.
 const STEP_STARTED_TEXT: &str = "\"step_started\"";
 
-/// The warning a reading that gave no reading is written with: a code of the execution kernel,
-/// which this crate does not depend on, so this one function spells it (the outcome guard's
-/// standing entry of it).
-fn unresolved_code() -> &'static str {
-    "contained_task_resource_reading_unresolved"
+/// Whether `text` names the warning a reading that gave no reading is written with: `wholly`, as
+/// an outcome names its code, or somewhere in it, as a stream line holds it. The warning is a
+/// code of the execution kernel, which this crate does not depend on, so this one function spells
+/// it (the outcome guard's standing entry of it).
+fn names_unresolved(text: &str, wholly: bool) -> bool {
+    if wholly {
+        text == "contained_task_resource_reading_unresolved"
+    } else {
+        text.contains("contained_task_resource_reading_unresolved")
+    }
 }
 
 /// What an ended run's stream says of its readings.
@@ -178,7 +183,7 @@ pub fn from_stream(bytes: &[u8]) -> Readings {
     for line in text.lines().skip(1) {
         let trimmed = line.trim();
         let line = trimmed.strip_prefix(',').unwrap_or(trimmed);
-        if !line.contains(STEP_STARTED_TEXT) && !line.contains(unresolved_code()) {
+        if !line.contains(STEP_STARTED_TEXT) && !names_unresolved(line, false) {
             continue;
         }
         let record = match serde_json::from_str::<Value>(line) {
@@ -199,7 +204,10 @@ pub fn from_stream(bytes: &[u8]) -> Readings {
             }
             Some(ERROR) => {
                 let outcome = &record["data"]["error"]["outcome"];
-                if outcome["code"].as_str() != Some(unresolved_code()) {
+                if !outcome["code"]
+                    .as_str()
+                    .is_some_and(|named| names_unresolved(named, true))
+                {
                     continue;
                 }
                 let mut row = Map::new();
