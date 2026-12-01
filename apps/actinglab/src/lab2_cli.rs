@@ -2907,6 +2907,7 @@ fn lab2_command_contracts() -> Vec<Lab2CommandContract> {
                 "--presses <1..1000>",
                 "--loop-first <a> --loop-last <b> --rounds-at-most <1..1000> --round-ms <ms>",
                 "--continue <id>",
+                "--loop-reads <id>,...",
                 "--remove-loop",
                 "--remove-inserted <n>",
                 "--box <recognize|press>=x1,y1:x2,y2",
