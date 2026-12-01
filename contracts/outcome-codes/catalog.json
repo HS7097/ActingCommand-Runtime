@@ -2051,7 +2051,7 @@
     },
     "acib_problem": {
       "type": "vocab:acib_problem",
-      "description": "acib's own word for a refused or failed screenshot, kept beside the cause it maps to; never its error text (Workflow #479 F-3a). Workflow #479 IOS-APP: also beside application_ios_failed, acib's word of the device, the tunnel or the instruments server for a launch or a stop."
+      "description": "acib's own word for a refused or failed screenshot, kept beside the cause it maps to; never its error text (Workflow #479 F-3a). Workflow #479 IOS-APP: also beside application_ios_failed, acib's word of the device, the tunnel or the instruments server for a launch or a stop. Workflow #479 IOS-RUN: also beside input_ios_failed (its word of the device, the tunnel or the display and HID services) and beside application_foreground_unknown of an iOS handset (its word of the device, the tunnel or the instruments server for acib front)."
     },
     "acib_stage": {
       "type": "vocab:acib_stage",
@@ -2064,6 +2064,18 @@
     "acib_application_stage": {
       "type": "vocab:acib_application_stage",
       "description": "The step acib launch or acib stop was waiting in when its own deadline passed, its stage beside deadline_passed (Workflow #479 IOS-APP)."
+    },
+    "ios_input_problem": {
+      "type": "vocab:ios_input_problem",
+      "description": "Why an iOS handset's input through acib failed or was refused before anything was sent, the one cause beside input_ios_failed (Workflow #479 IOS-RUN)."
+    },
+    "ios_front_mismatch": {
+      "type": "vocab:ios_front_mismatch",
+      "description": "What acib front read that disagrees with the configured application in front of an iOS handset, beside application_not_foreground (Workflow #479 IOS-RUN)."
+    },
+    "ios_front_problem": {
+      "type": "vocab:ios_front_problem",
+      "description": "Why acib front could not tell whether the configured application is in front of an iOS handset, beside application_foreground_unknown (Workflow #479 IOS-RUN)."
     },
     "device_row_problem": {
       "type": "vocab:device_row_problem",
@@ -7777,7 +7789,7 @@
       }
     },
     "acib_problem": {
-      "description": "acib's own word for a refused or failed screenshot (apps/acib/README.md, The commands), kept beside the cause it maps to; a word of none of these is an answer the Runtime does not read (acib_answer_unreadable) (Workflow #479 F-3a). Workflow #479 IOS-APP: beside application_ios_failed, its words of the device, the tunnel and the instruments server for a launch or a stop (not channel_refused, screenshot_failed or the picture's, which only a screenshot answers); a launch's or a stop's own words are each a cause of ios_application_problem.",
+      "description": "acib's own word for a refused or failed screenshot (apps/acib/README.md, The commands), kept beside the cause it maps to; a word of none of these is an answer the Runtime does not read (acib_answer_unreadable) (Workflow #479 F-3a). Workflow #479 IOS-APP: beside application_ios_failed, its words of the device, the tunnel and the instruments server for a launch or a stop (not channel_refused, screenshot_failed or the picture's, which only a screenshot answers); a launch's or a stop's own words are each a cause of ios_application_problem. Workflow #479 IOS-RUN: beside input_ios_failed, its words of the device and the tunnel (service_not_listed, service_unreachable and service_handshake_failed there of the display or HID service); beside application_foreground_unknown of an iOS handset, its words of the device, the tunnel and the instruments server for acib front (channel_refused there the notification channel's); a touch's or acib front's own words are each a cause of ios_input_problem or ios_front_problem.",
       "tokens": {
         "command_line_invalid": {
           "description": "acib refused its command line."
@@ -7994,6 +8006,183 @@
         },
         "looks_after_kills": {
           "description": "The looks at the list after the kills and the waits between them."
+        }
+      }
+    },
+    "ios_input_problem": {
+      "description": "Why an iOS handset's input through acib failed or was refused before anything was sent, the one cause beside input_ios_failed: a word of acib's of the device or the tunnel mapped to the cause its step names (the word kept in acib_problem), a word of the touch's own steps a cause of its own, what the Runtime saw of the child, or the input's own refusal, each word one cause (Workflow #479 IOS-RUN, contracts/device-binding.md, An iOS handset, The input).",
+      "tokens": {
+        "ios_device_not_listed": {
+          "description": "No phone usbmuxd lists has the handset's key (acib: device_key_unknown, device_not_listed)."
+        },
+        "ios_device_service_unreachable": {
+          "description": "Apple's device service (usbmuxd) gave no usable answer (acib: usbmuxd_unreachable, usbmuxd_list_failed, pair_record_unreadable)."
+        },
+        "ios_not_paired": {
+          "description": "This host holds no pairing record of the phone (acib: not_paired)."
+        },
+        "ios_tunnel_failed": {
+          "description": "A lockdown session, a service it starts, the tunnel or its remote service discovery failed (acib: lockdown_unreachable, lockdown_read_failed, lockdown_value_unexpected, session_refused, service_refused, tunnel_failed, rsd_unreachable, rsd_handshake_failed)."
+        },
+        "ios_touch_service_failed": {
+          "description": "The display service or the HID service is not listed, could not be reached or its own handshake failed (acib: service_not_listed, service_unreachable, service_handshake_failed), or a probe did not answer all its parts."
+        },
+        "ios_touchscreen_not_listed": {
+          "description": "The HID service lists no main touchscreen (acib: touchscreen_not_listed, or a probe's touchscreen false)."
+        },
+        "ios_stream_start_failed": {
+          "description": "The screen's media stream did not start, so nothing was pressed (acib: stream_start_failed, stream_start_unanswered)."
+        },
+        "ios_hid_surfaces_failed": {
+          "description": "The HID service's list of surfaces could not be read, so nothing was pressed (acib: hid_surfaces_failed)."
+        },
+        "ios_clearing_failed": {
+          "description": "The clearing before the press, one report lifting every contact, was not sent (acib: release_all_failed)."
+        },
+        "ios_no_time_left": {
+          "description": "Less time was left than the gesture takes, so nothing was pressed (acib: no_time_left)."
+        },
+        "ios_gesture_cut": {
+          "description": "A touch of the gesture was not sent, or the gesture's deadline came first; the lift was sent after it (acib: touch_send_failed, gesture_deadline_reached)."
+        },
+        "ios_release_failed": {
+          "description": "The lift was not sent: the phone may still hold the press, and the handset's coordinate inputs are refused until its application was restarted (acib: release_failed)."
+        },
+        "ios_stream_stop_failed": {
+          "description": "The gesture ended with its lift, but the stream was not stopped after it (acib: stream_stop_failed, stream_stop_unanswered)."
+        },
+        "ios_press_unsettled": {
+          "description": "An earlier gesture of this handset ended without an answer saying its press was lifted: nothing is sent until its application was stopped and launched again."
+        },
+        "ios_front_unread": {
+          "description": "No reading of acib front was taken for this input's frame before it (the foreground gate reads one before every coordinate input); nothing was sent."
+        },
+        "ios_gesture_too_long": {
+          "description": "The gesture is longer than acib takes in all (60 s); nothing was sent."
+        },
+        "ios_point_outside_frame": {
+          "description": "A point of the gesture lies outside its frame; nothing was sent."
+        },
+        "acib_deadline_passed": {
+          "description": "acib's own deadline passed (acib: deadline_passed)."
+        },
+        "acib_call_refused": {
+          "description": "acib refused the call itself before it asked the phone (acib: command_line_invalid, key_salt_unusable, async_runtime_failed)."
+        },
+        "acib_no_answer_in_time": {
+          "description": "The Runtime's wait, longer than acib's own deadline, passed before acib ended with its answer; the Runtime ended it then, past its gesture's own end, and the input's result is unknown."
+        },
+        "acib_answer_incomplete": {
+          "description": "acib ended without its whole answer (ended by another party, or no line end); the input's result is unknown."
+        },
+        "acib_answer_unreadable": {
+          "description": "The output is not one of the command's answers; the input's result is unknown."
+        },
+        "acib_errors_unreadable": {
+          "description": "The Runtime could not read the child's standard error to its end; the answer is not taken."
+        },
+        "acib_answer_too_long": {
+          "description": "The answer is over the Runtime's cap of one line of 4 KiB."
+        },
+        "acib_state_unreadable": {
+          "description": "Whether acib had ended could not be read until the Runtime's wait passed; it was ended then, and what it did is not known."
+        },
+        "acib_not_ended": {
+          "description": "The Runtime asked acib to end and could not confirm its end: it may still run, the input's resources are unconfirmed, and that instance alone is fenced."
+        },
+        "acib_missing": {
+          "description": "No acib where the Runtime runs it from: no tools\\acib.exe under the install root, or the Runtime runs from no install root."
+        },
+        "acib_not_started": {
+          "description": "The file is there but the system could not start it; nothing was sent."
+        },
+        "acib_readers_not_started": {
+          "description": "The child started but the system did not start the Runtime's readers of its output and errors; it was waited for, and nothing of it is read."
+        }
+      }
+    },
+    "ios_front_mismatch": {
+      "description": "What acib front read that disagrees with the configured application in front of an iOS handset, beside application_not_foreground (Workflow #479 IOS-RUN, contracts/device-binding.md, An iOS handset, The foreground gate).",
+      "tokens": {
+        "ios_not_installed": {
+          "description": "The bundle is not installed (acib: not_installed)."
+        },
+        "ios_not_running": {
+          "description": "The application does not run (acib: not_running)."
+        },
+        "ios_suspended": {
+          "description": "The phone says it suspended the application: another is in front (acib: suspended)."
+        },
+        "ios_orientation_differs": {
+          "description": "The interface's orientation is of the other shape than the frame's (acib: orientation_differs)."
+        }
+      }
+    },
+    "ios_front_problem": {
+      "description": "Why acib front could not tell whether the configured application is in front of an iOS handset, beside application_foreground_unknown: a word of acib's of the device or the tunnel mapped to the cause its step names (the word kept in acib_problem), a word of its own, or what the Runtime saw of the child, each word one cause (Workflow #479 IOS-RUN, contracts/device-binding.md, An iOS handset, The foreground gate).",
+      "tokens": {
+        "ios_device_not_listed": {
+          "description": "No phone usbmuxd lists has the handset's key (acib: device_key_unknown, device_not_listed)."
+        },
+        "ios_device_service_unreachable": {
+          "description": "Apple's device service (usbmuxd) gave no usable answer (acib: usbmuxd_unreachable, usbmuxd_list_failed, pair_record_unreadable)."
+        },
+        "ios_not_paired": {
+          "description": "This host holds no pairing record of the phone (acib: not_paired)."
+        },
+        "ios_tunnel_failed": {
+          "description": "A lockdown session, a service it starts, the tunnel or its remote service discovery failed (acib: lockdown_unreachable, lockdown_read_failed, lockdown_value_unexpected, session_refused, service_refused, tunnel_failed, rsd_unreachable, rsd_handshake_failed)."
+        },
+        "ios_instruments_server_failed": {
+          "description": "The instruments server is not listed, could not be reached or its first message failed (acib: service_not_listed, service_unreachable, service_handshake_failed)."
+        },
+        "ios_application_lookup_failed": {
+          "description": "The installation proxy's lookup of the bundle failed (acib: application_lookup_failed, bundle_path_unreadable)."
+        },
+        "ios_process_list_failed": {
+          "description": "The list of running processes could not be read or located nothing (acib: process_list_failed, process_paths_unreadable)."
+        },
+        "ios_state_unheard": {
+          "description": "The application's own state was not heard from the phone's notifications (acib: state_not_heard, state_unrecognized, channel_refused, notifications_enable_failed, notifications_read_failed)."
+        },
+        "ios_orientation_unread": {
+          "description": "The interface's orientation could not be read or was reported unknown (acib: orientation_failed, orientation_unknown)."
+        },
+        "ios_orientation_unsupported": {
+          "description": "The application is in front upside down, an orientation acib's touch does not take; nothing is pressed on it."
+        },
+        "acib_deadline_passed": {
+          "description": "acib's own deadline passed (acib: deadline_passed)."
+        },
+        "acib_call_refused": {
+          "description": "acib refused the call itself before it asked the phone (acib: command_line_invalid, key_salt_unusable, async_runtime_failed)."
+        },
+        "acib_no_answer_in_time": {
+          "description": "The Runtime's wait (10 s, above the 8 s deadline it gives acib) passed before acib ended with its answer; the Runtime ended it and its end is confirmed."
+        },
+        "acib_answer_incomplete": {
+          "description": "acib ended without its whole answer (ended by another party, or no line end)."
+        },
+        "acib_answer_unreadable": {
+          "description": "The output is not one of acib front's answers (an in_front of the other shape among them)."
+        },
+        "acib_errors_unreadable": {
+          "description": "The Runtime could not read the child's standard error to its end; the answer is not taken."
+        },
+        "acib_answer_too_long": {
+          "description": "The answer is over the Runtime's cap of one line of 4 KiB."
+        },
+        "acib_state_unreadable": {
+          "description": "The Runtime could not read whether acib had ended, so it ended it, and its end is confirmed."
+        },
+        "acib_missing": {
+          "description": "No acib where the Runtime runs it from."
+        },
+        "acib_not_started": {
+          "description": "The file is there but the system could not start it."
+        },
+        "acib_readers_not_started": {
+          "description": "The child started but the system did not start the Runtime's readers of its output and errors: the child is ended and nothing of it is read."
         }
       }
     },

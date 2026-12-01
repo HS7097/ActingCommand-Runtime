@@ -1896,6 +1896,117 @@ ruling = "Workflow #511 HOSTDESK-1 (Runtime 0.12.114; contracts/component-interf
 reason = "Renamed: the name gave the range [12, 17] and the row of revision 17, while the test asserts the declaration [12, 18] and the rows of revision 12 (its floor 12) and 18 (the range), so the name said a range the build no longer declares."
 covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_12_to_18_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [12, 18], the row of revision 12 says min is 12 and the row of revision 18 declares [12, 18]."
 
+# contract.toml, the row of Workflow #479 F-3a fix round 1, whose two tests Workflow #479 IOS-RUN's 0.12.116 adapts and renames.
+[[retired]]
+fragment = "contract"
+test = "actingcommand-contract::lib::event::tests::gate_479_f3a::f3a_a_geometry_record_naming_acib_is_refused_by_the_writer"
+ruling = "Workflow #479 IOS-RUN (Runtime 0.12.116; ledger 12; contracts/component-interfaces.md, the ledger row of revision 12; the coordinator's work order rd-1123/brief-479-ios-input.md: a run's frames are taken through acib, with their geometry)"
+reason = "Its requirement changed on purpose: it pinned that the writer refuses a geometry record that names acib_screen_capture. Ledger 12 admits it, with the source acib_screenshot, so the writer now writes such a record; the test pins that, and the writer's refusal of a source that disagrees with its display, under names that say so."
+covered_by = "actingcommand-contract::lib::event::tests::gate_479_f3a::ios_run_a_geometry_record_of_an_ios_handsets_run_frame_is_written_and_read_back and ios_run_an_acib_screenshot_that_disagrees_with_its_display_is_refused, in the same contract.toml row (#479 F-3a, #479 IOS-RUN)."
+
+[[retired]]
+fragment = "contract"
+test = "actingcommand-contract::lib::event::tests::gate_479_f3a::f3a_a_stored_geometry_record_naming_acib_is_refused_by_the_reader"
+ruling = "Workflow #479 IOS-RUN (Runtime 0.12.116; ledger 12; contracts/component-interfaces.md, the ledger row of revision 12)"
+reason = "Its requirement changed on purpose: it pinned that the reader refuses a stored geometry record whose frame names acib_screen_capture. Ledger 12 admits it; the reader now refuses only an acib_screenshot source that disagrees with its display, which the adapted test pins."
+covered_by = "actingcommand-contract::lib::event::tests::gate_479_f3a::ios_run_an_acib_screenshot_that_disagrees_with_its_display_is_refused (the reader's refusal) and ios_run_a_geometry_record_of_an_ios_handsets_run_frame_is_written_and_read_back (the record read back), in the same contract.toml row."
+
+# host.toml, the row of Workflow #479 F-2, whose tests that pinned an iOS handset inert Workflow #479 IOS-RUN's 0.12.116 retires.
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_479_f2::f2_an_ios_handset_is_never_available_and_its_facts_say_its_system_and_binding"
+ruling = "Workflow #479 IOS-RUN (Runtime 0.12.116; contracts/device-binding.md, An iOS handset; the coordinator's work order rd-1123/brief-479-ios-input.md, ruling 5: with its input, a run's capture, its self-check and its foreground gate, an iOS handset is no longer inert)"
+reason = "Its requirement changed on purpose: it pinned that an iOS handset is never available to policy (device_system:ios) whatever its self-check says. It is now available after a passing self-check, as any instance."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_479_ios_run::ios_run_h1_a_bound_ios_handset_is_prepared_self_checked_and_available (host.toml, row #479 IOS-RUN): no device_system:ios availability, available after its self-check, its fact device.system ios."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_479_f2::f2_an_input_is_refused_before_anything_opens"
+ruling = "Workflow #479 IOS-RUN (Runtime 0.12.116; contracts/device-binding.md, An iOS handset, The input)"
+reason = "Its requirement changed on purpose: it pinned that the registry refuses an iOS handset's input before anything opens (device_system_backend_missing). Its coordinate inputs and reset now run through acib; only a key and a text stay refused, at the host's front."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_479_ios_run::ios_run_h4_a_frameless_press_a_key_a_text_and_a_drill_are_refused (the key and the text) and ios_run_h2_a_persons_tap_asks_acib_front_and_presses_on_its_frame (the input through acib), host.toml row #479 IOS-RUN."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_479_f2::f2_fix1_a_tap_a_key_and_a_swipe_are_refused_at_the_hosts_front"
+ruling = "Workflow #479 IOS-RUN (Runtime 0.12.116; contracts/device-binding.md, An iOS handset, The input)"
+reason = "Its requirement changed on purpose: it pinned that a tap, a key and a swipe of an iOS handset are denied at the host's front with device_system_backend_missing. The tap and the swipe now pass to the foreground gate (a frame named) or are denied input_ios_frame_required; the key stays denied as before."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_479_ios_run::ios_run_h4_a_frameless_press_a_key_a_text_and_a_drill_are_refused, host.toml row #479 IOS-RUN."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_479_f2::f2_fix1_a_start_attempts_no_ios_handset_and_the_emulator_beside_them_starts_as_alone"
+ruling = "Workflow #479 IOS-RUN (Runtime 0.12.116; the coordinator's ruling 5: an iOS handset with all four of its backends is scheduled)"
+reason = "Its requirement changed on purpose: it pinned that a start attempts no iOS handset. The start now prepares it as any instance (its input's acib hid-probe, one frame)."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_479_ios_run::ios_run_h1_a_bound_ios_handset_is_prepared_self_checked_and_available, host.toml row #479 IOS-RUN."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_479_f2::f2_fix2_a_self_check_and_a_drill_are_refused_at_their_entry"
+ruling = "Workflow #479 IOS-RUN (Runtime 0.12.116; contracts/device-binding.md, An iOS handset)"
+reason = "Its requirement changed on purpose: it pinned that a person's self-check of an iOS handset is refused at its entry. The self-check now runs (its preparation probes the touch and takes a frame); the drill stays refused."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_479_ios_run::ios_run_h4_a_frameless_press_a_key_a_text_and_a_drill_are_refused (the drill) and ios_run_h1_a_bound_ios_handset_is_prepared_self_checked_and_available (the preparation), host.toml row #479 IOS-RUN."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_479_f2::f2_fix2_a_stand_pause_of_an_ios_handset_is_quiet_at_once_and_its_resume_reconnects_nothing"
+ruling = "Workflow #479 IOS-RUN (Runtime 0.12.116; the coordinator's ruling 5)"
+reason = "Its requirement changed on purpose: it pinned that an inert iOS handset's pause is quiet at once and its resume reconnects nothing (scheduling_resume_without_backend). The handset is no longer inert: its pause and its resume are an ordinary instance's, which the scheduling pause's own gates pin."
+covered_by = "actingcommand-runtime-host::lib::host::lease::gate_479_ios_run_needs::ios_run_n1_an_ios_handset_is_scheduled_only_with_all_four_needs (host.toml row #479 IOS-RUN): the predicate that made it inert no longer holds for it; an ordinary instance's pause and resume in the rows of #480 PG-2a to PG-2e."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_479_f2::f2_fix2_a_tools_hold_over_an_emulator_and_an_ios_handset_is_quiet_and_both_resume"
+ruling = "Workflow #479 IOS-RUN (Runtime 0.12.116; the coordinator's ruling 5)"
+reason = "Its requirement changed on purpose: it pinned that a tool's hold over an emulator and an inert iOS handset is quiet and both resume without a reconnect of the handset. The handset is no longer inert, so the hold treats it as any instance."
+covered_by = "actingcommand-runtime-host::lib::host::lease::gate_479_ios_run_needs::ios_run_n1_an_ios_handset_is_scheduled_only_with_all_four_needs (host.toml row #479 IOS-RUN); a tool's hold over instances in the rows of #480 PG-2a to PG-2e."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_479_f2::f2_fix4_an_unbound_ios_handsets_pause_and_resume_answer_as_a_bound_ones"
+ruling = "Workflow #479 IOS-RUN (Runtime 0.12.116; the coordinator's ruling 5)"
+reason = "Its requirement changed on purpose: it pinned that an unbound iOS handset's pause and resume answer as an inert bound one's. Neither is inert now: an unbound iOS handset is an unbound handset, whose pause and resume are an unbound Android handset's."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_479_f3a::f3a_fix1_h9_an_unbound_ios_handset_answers_what_an_unbound_handset_answers (host.toml row #479 F-3a): the unbound iOS handset prepared and refused as the unbound Android one; an unbound handset's pause in the rows of #398 RD-1b."
+
+# host.toml, the row of #480 PG-2e, whose iOS handset's test Workflow #479 IOS-RUN's 0.12.116 retires.
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_480_pg2e::pg2e_2_an_ios_handsets_pause_answers_its_mode_and_nothing_in_its_way"
+ruling = "Workflow #479 IOS-RUN (Runtime 0.12.116; the coordinator's ruling 5)"
+reason = "Its requirement changed on purpose: it pinned that an inert iOS handset's pause is released at once in both modes. The handset is no longer inert, so its pause is an ordinary instance's."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_480_pg2e::pg2e_2_a_pause_held_at_a_first_start_answers_stand_and_nothing_in_its_way and the other tests of (2) in the same host.toml row (#480 PG-2e)."
+
+# host.toml, the row of Workflow #479 F-3a, whose second test and fix round 1's sixth Workflow #479 IOS-RUN's 0.12.116 retires.
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_479_f3a::f3a_h2_an_input_a_self_check_and_a_drill_stay_refused"
+ruling = "Workflow #479 IOS-RUN (Runtime 0.12.116; contracts/device-binding.md, An iOS handset, The input)"
+reason = "Its requirement changed on purpose: it pinned that a bound iOS handset's tap and self-check are denied with device_system_backend_missing. Both have their backends now; its drill stays refused."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_479_ios_run::ios_run_h4_a_frameless_press_a_key_a_text_and_a_drill_are_refused and ios_run_h2_a_persons_tap_asks_acib_front_and_presses_on_its_frame, host.toml row #479 IOS-RUN."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_479_f3a::f3a_fix1_h6_a_runs_capture_on_a_bound_ios_handset_is_refused"
+ruling = "Workflow #479 IOS-RUN (Runtime 0.12.116; ledger 12; contracts/device-binding.md, An iOS handset, A run's frames)"
+reason = "Its requirement changed on purpose: it pinned that a run's capture of a bound iOS handset is refused before it is requested. A run now captures from it, its geometry record holding acib_screen_capture (ledger 12)."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_479_ios_run::ios_run_h6_a_runs_capture_on_a_bound_ios_handset_is_no_longer_refused, host.toml row #479 IOS-RUN."
+
+# host.toml, the row of Workflow #479 IOS-APP, whose fourth test Workflow #479 IOS-RUN's 0.12.116 retires.
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_479_ios_app::ios_app_h4_an_ios_handset_stays_unscheduled_after_its_application_commands"
+ruling = "Workflow #479 IOS-RUN (Runtime 0.12.116; the coordinator's ruling 5)"
+reason = "Its requirement changed on purpose: it pinned that an iOS handset stays unscheduled after its application commands (its tap denied, its availability withdrawn under device_system:ios). It is scheduled now."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_479_ios_run::ios_run_h1_a_bound_ios_handset_is_prepared_self_checked_and_available, host.toml row #479 IOS-RUN."
+
+# host.toml, the row of #503 FACT-R, whose test k Workflow #479 IOS-RUN's 0.12.116 adapts and renames for the declared ledger range.
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_k_the_declaration_and_the_ledger_row_say_3_to_11"
+ruling = "Workflow #479 IOS-RUN (Runtime 0.12.116; contracts/component-interfaces.md, the ledger row of revision 12)"
+reason = "Its requirement changed on purpose: it pinned that the declaration says ledger [3, 11]. The declaration says [3, 12] now; the row of revision 11 still says [3, 11], which the renamed test keeps, beside the row of revision 12."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_k_the_ledger_row_11_says_3_to_11_and_the_declaration_reads_it_within_3_to_12, in the same host.toml row (#503 FACT-R)."
+
 # apps.toml, the row of Workflow #429 R-0b (the build's runtime-client range; #479 PERSON fix round 1).
 [[retired]]
 fragment = "apps"

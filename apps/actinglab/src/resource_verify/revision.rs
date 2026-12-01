@@ -110,6 +110,10 @@
 //!   `on_empty` of the `select` of the operation a task file's `loop` names as its `first`, in a
 //!   `linear_steps` pack, members of an existing select step that no row of [`ROWS`] can tell
 //!   apart, so read on its own ([`loop_opens_with_on_empty`]).
+//! - **A server's application per device system**, 41 (Workflow #479 APP-SYS): the root's
+//!   `applications.json` whose entry of a server writes `system_application_ids`, whatever it
+//!   holds, read from its bytes by the contract crate's `applications_write_system_ids`, as
+//!   `pack-catalog.json`'s version is; a table without the member needs nothing.
 //!
 //! Any other file needs nothing here, and so does a JSON file that does not read (the format step
 //! refuses it). A feature that adds a `package` revision adds its row here, in its own slice.
@@ -117,9 +121,11 @@
 use super::bundle::PACKAGE_REVISION;
 use actingcommand_contract::{
     GIVEN_BY_MEMBER, GIVEN_BY_PACKAGE_REVISION, GOALS_PACKAGE_REVISION, NOTICES_PACKAGE_REVISION,
-    STANDARD_PACK_CATALOG_FILE, STANDARD_PACK_GOAL_TABLES_FILE, STANDARD_PACK_GOALS_FILE,
-    STANDARD_PACK_INTERRUPTS_FILE, TaskSchema, VARIABLES_PACKAGE_REVISION,
-    catalog_package_revision, goal_tables_package_revision, notice_relative_path,
+    STANDARD_PACK_APPLICATIONS_FILE, STANDARD_PACK_CATALOG_FILE, STANDARD_PACK_GOAL_TABLES_FILE,
+    STANDARD_PACK_GOALS_FILE, STANDARD_PACK_INTERRUPTS_FILE,
+    SYSTEM_APPLICATION_IDS_PACKAGE_REVISION, TaskSchema, VARIABLES_PACKAGE_REVISION,
+    applications_write_system_ids, catalog_package_revision, goal_tables_package_revision,
+    notice_relative_path,
 };
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -975,6 +981,17 @@ fn entry_revision(
     }
     if name == STANDARD_PACK_INTERRUPTS_FILE {
         return document_revision(bytes, File::Interrupts, false, None);
+    }
+    // Workflow #479 APP-SYS: `applications.json`, 41 (`SYSTEM_APPLICATION_IDS_PACKAGE_REVISION`)
+    // when a server's entry writes `system_application_ids`, whatever it holds, read from its bytes
+    // by the contract crate's one reading, as `pack-catalog.json`'s version above; a table without
+    // it needs nothing of its own.
+    if name == STANDARD_PACK_APPLICATIONS_FILE {
+        return if applications_write_system_ids(bytes) {
+            SYSTEM_APPLICATION_IDS_PACKAGE_REVISION
+        } else {
+            PACKAGE_REVISION
+        };
     }
     let Some((pack, within)) = pack_entry(name) else {
         return PACKAGE_REVISION;

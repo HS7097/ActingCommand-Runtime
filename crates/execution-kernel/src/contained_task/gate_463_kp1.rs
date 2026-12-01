@@ -696,7 +696,8 @@ fn kp1_a_package_with_a_key_step_needs_revision_17_and_one_without_keeps_its_rev
     // select step that passes over a name out of its dictionary, Workflow #482 K1-L and K1-S2 39,
     // a list reading that writes how many it passed over or must be read whole and a second key
     // for a passed-over end, Workflow #482 LOOP-EMPTY 40, a loop's select first that declares
-    // `on_empty`, and Workflow #479 PERSON 41, a shared interrupt's result `person_required`.
+    // `on_empty`, and Workflow #479 APP-SYS and PERSON 41, a server's application per device
+    // system in a root's `applications.json` and a shared interrupt's result `person_required`.
     assert_eq!(own, [3, KEY_REVISION + 24]);
     assert!(package_edge_holds(own, with_key));
     assert!(!package_edge_holds(earlier, with_key));

@@ -138,7 +138,11 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   register §1.555) raises `max` to 11: a `fact.invalidated` of the existing shape that reclaims
 ///   a record expired for more than seven days, its trigger a `runtime.failed` the record does not
 ///   list, a changed rule of an existing record that an older history read refuses; revision-3 to
-///   revision-10 ledgers are still read, so [3, 11], one way.
+///   revision-10 ledgers are still read, so [3, 11], one way. Workflow #479 IOS-RUN (0.12.116)
+///   raises `max` to 12: a run's geometry record of an iOS handset's frame, which names the capture
+///   backend `acib_screen_capture` (F-3a's refusal of it gone), the source `acib_screenshot` and the
+///   rotation source `picture_shape`, and a backend open record of the input `acib_touch` with its
+///   check passed; revision-3 to revision-11 ledgers are still read, so [3, 12], one way.
 /// - `package` 3: the one `package` bump of v0.12.0 (register §6); only bundle index v4 is read.
 ///   Workflow #411 B15 R1 (register §1.111) raises `max` to 4 in v0.12.3: a pack's `remedy` and
 ///   `provides`; a revision-3 pack is still read. Workflow #406 T3 (register §1.137) raises it to
@@ -250,9 +254,13 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   pack without any of them keeps its revision, so [3, 39]. Workflow #482 LOOP-EMPTY (0.12.112)
 ///   raises it to 40: a loop's select `first` that declares `on_empty`, which every Runtime before
 ///   it refuses at admission (`contained_task_linear_invalid`, `reason=loop_select_on_empty`); a
-///   pack without one keeps its revision, so [3, 40]. #479 PERSON (0.12.116) raises it to 41: the
-///   word `person_required` of an `interrupts.json` entry's `result`, which every Runtime before it
-///   refuses as `malformed`; a root without it keeps its revision, so [3, 41].
+///   pack without one keeps its revision, so [3, 40]. Workflow #479 APP-SYS (0.12.116) raises it
+///   to 41: a game root's `applications.json` whose server writes `system_application_ids`, which
+///   every Runtime before it reads as if the member were not there (its idle action compares the
+///   instance's application with the server's `application_id` alone); a table without it keeps
+///   its revision, so [3, 41]. #479 PERSON (the same release) shares revision 41: the word
+///   `person_required` of an `interrupts.json` entry's `result`, which every Runtime before it
+///   refuses as `malformed`; a root without it keeps its revision.
 /// - `runtime-client` [2, 2]: request v4, receipt v2; requests v1 to v3 are refused. Workflow
 ///   #429 R-0 (0.12.30, register §1.213) raises `max` to 3: the workbench's request kinds and
 ///   members; every revision-2 request is still answered as before, so [2, 3]. Workflow #429
@@ -319,7 +327,7 @@ const V0120: &[(&str, [u64; 2])] = &[
     ("actingd-config", [5, 39]),
     ("install-control", [0, 0]),
     ("install-selection", [1, 1]),
-    ("ledger", [3, 11]),
+    ("ledger", [3, 12]),
     ("package", [3, 41]),
     ("runtime-client", [12, 19]),
     ("runtime-outcomes", [1, 1]),

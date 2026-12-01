@@ -206,6 +206,9 @@ mod evidence_export;
 mod facts;
 // IDLE-1 (Alice's ruling 41): the idle action of an instance with no task soon, and its wake.
 mod idle;
+// #479 APP-SYS: the one read of the application a game's table declares for an instance's system.
+#[cfg(test)]
+pub(crate) use idle::{DeclaredApplicationMiss, declared_application_id};
 // ISO-M (#419): the failure scope core, the closed Global list and `contain_failure`.
 pub(crate) mod failure_scope;
 mod failure_settlement;
@@ -7388,9 +7391,13 @@ impl RegisteredInstance {
     /// no backend at the front of its admission (`lease::device_system_refusal`). Workflow #479
     /// F-3a: the predicate is split into the input's (this one) and the capture's
     /// (`lease::DeviceOperation::has_backend_on`): an iOS handset has a read-only capture.
-    fn device_system_without_input_backend(&self) -> Option<actingcommand_contract::DeviceSystem> {
+    /// Workflow #479 IOS-RUN (the coordinator's ruling 5): such a handset is inert while its system
+    /// lacks any one of the four things scheduling needs (`lease::SchedulingNeeds`: an input, a
+    /// run's capture, a preparation and a foreground gate); an iOS handset has all four since
+    /// IOS-RUN, so it is scheduled like any instance.
+    fn device_system_not_schedulable(&self) -> Option<actingcommand_contract::DeviceSystem> {
         self.handset_system()
-            .filter(|system| !lease::DeviceOperation::Input.has_backend_on(*system))
+            .filter(|system| !lease::SchedulingNeeds::of(*system).all_met())
     }
 
     /// Workflow #429 R-3 (register §1.272): whether an automatic emulator start may start this

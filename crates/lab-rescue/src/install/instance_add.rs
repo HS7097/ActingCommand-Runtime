@@ -12,8 +12,10 @@
 //! - **The application id** (Workflow #452): the one given, else the one the game's root declares
 //!   for the server (`<standard_packs.root>/<game>/applications.json`,
 //!   `servers.<server>.application_id`, [`declared_application_id`]), the member the host's idle
-//!   action reads; the entry records it and the answer says which (`application_id_from`, `given`
-//!   or `declared`). A given id is written whether or not the root declares another.
+//!   action reads (Workflow #479 APP-SYS: the one on Android, an `android` row of the server's
+//!   `system_application_ids` before it); the entry records it and the answer says which
+//!   (`application_id_from`, `given` or `declared`). A given id is written whether or not the root
+//!   declares another.
 //! - **What is refused before anything is written**, each `instance_invalid`: an alias the
 //!   configuration has (an entry of `instances` or a row of `policy.facts.instances`), with `alias`;
 //!   an emulator index an entry binds (`instance_index`), with `alias`, `instance_index` and the
@@ -564,10 +566,12 @@ fn bound(paths: &Paths, config: &Value, asked: &Asked) -> Result<PathBuf, Outcom
 
 /// Workflow #452: the application id the game root `game_root` declares for the asked server, read
 /// as the host's idle action reads it (`applications.json`, a leading byte-order mark skipped,
-/// `servers.<server>.application_id`). That reader is the host's own (`crates/runtime-host`,
-/// `host::idle`), which this crate does not depend on, and the contract crate has none: this is
-/// the smallest reader of the same member. No file, an unreadable or non-JSON one, no such member,
-/// or an id not of the form the configuration's assembly takes ([`application_id_form`]) refuses
+/// `servers.<server>.application_id`). Workflow #479 APP-SYS: by the contract crate's one rule of
+/// that member, `server_application_id`, which the host's idle action reads it by too, on Android,
+/// the system of the emulator this command adds: the `android` row of the server's
+/// `system_application_ids` when it writes one, else `application_id`. No file, an unreadable or
+/// non-JSON one, no such member, a `system_application_ids` that breaks its rules, or an id not of
+/// the form the configuration's assembly takes ([`application_id_form`]) refuses
 /// `instance_invalid` with `game`, `server`, the file's `path` and the read's failure as the cause
 /// when there is one.
 fn declared_application_id(game_root: &Path, asked: &Asked) -> Result<String, Outcome> {
@@ -581,14 +585,15 @@ fn declared_application_id(game_root: &Path, asked: &Asked) -> Result<String, Ou
     let bytes = files::read_all(&path).map_err(|cause| undeclared().caused_by(cause))?;
     let table: Value = serde_json::from_slice(files::without_bom(&bytes))
         .map_err(|error| undeclared().caused_by(files::json_failure(&error)))?;
-    table
-        .get("servers")
-        .and_then(|servers| servers.get(asked.server.as_str()))
-        .and_then(|server| server.get("application_id"))
-        .and_then(Value::as_str)
-        .filter(|declared| application_id_form(declared))
-        .map(str::to_owned)
-        .ok_or_else(undeclared)
+    actingcommand_contract::server_application_id(
+        &table,
+        asked.server.as_str(),
+        actingcommand_contract::DeviceSystem::Android,
+    )
+    .ok()
+    .filter(|declared| application_id_form(declared))
+    .map(str::to_owned)
+    .ok_or_else(undeclared)
 }
 
 /// Every instance id the live file names and every one a journal of the root recorded as added.

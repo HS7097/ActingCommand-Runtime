@@ -307,6 +307,170 @@ actingcommand_contract::outcome_vocabulary! {
 }
 // Workflow #479 IOS-APP (end).
 
+// Workflow #479 IOS-RUN: an iOS handset's input and its foreground check through `acib` (begin).
+actingcommand_contract::outcome_vocabulary! {
+    /// Workflow #479 IOS-RUN (vocabulary `ios_input_problem`; `contracts/device-binding.md`, "An
+    /// iOS handset", "The input"): why an iOS handset's input through `acib` failed or was refused
+    /// before anything was sent, the one cause beside `input_ios_failed`. A word of `acib`'s of the
+    /// device or the tunnel maps to the cause its step names (the word kept beside it in
+    /// `acib_problem`); a word of the touch's own steps is a cause of its own; the Runtime's own
+    /// words say what it saw of the child, as a capture's do.
+    pub enum IosInputProblem: "ios_input_problem" {
+        /// No phone usbmuxd lists has the handset's key (`device_key_unknown`,
+        /// `device_not_listed`).
+        IosDeviceNotListed => "ios_device_not_listed",
+        /// Apple's device service (usbmuxd) gave no usable answer (`usbmuxd_unreachable`,
+        /// `usbmuxd_list_failed`, `pair_record_unreadable`).
+        IosDeviceServiceUnreachable => "ios_device_service_unreachable",
+        /// This host holds no pairing record of the phone (`not_paired`).
+        IosNotPaired => "ios_not_paired",
+        /// A lockdown session, a service it starts, the tunnel or its remote service discovery
+        /// failed (`lockdown_unreachable`, `lockdown_read_failed`, `lockdown_value_unexpected`,
+        /// `session_refused`, `service_refused`, `tunnel_failed`, `rsd_unreachable`,
+        /// `rsd_handshake_failed`).
+        IosTunnelFailed => "ios_tunnel_failed",
+        /// The display service or the HID service is not listed, could not be reached or its own
+        /// handshake failed (`service_not_listed`, `service_unreachable`,
+        /// `service_handshake_failed`); a probe that did not answer all its parts.
+        IosTouchServiceFailed => "ios_touch_service_failed",
+        /// The HID service lists no main touchscreen (`touchscreen_not_listed`, or a probe's
+        /// `touchscreen` false).
+        IosTouchscreenNotListed => "ios_touchscreen_not_listed",
+        /// The screen's media stream did not start (`stream_start_failed`,
+        /// `stream_start_unanswered`); nothing was pressed.
+        IosStreamStartFailed => "ios_stream_start_failed",
+        /// The HID service's list of surfaces could not be read (`hid_surfaces_failed`); nothing
+        /// was pressed.
+        IosHidSurfacesFailed => "ios_hid_surfaces_failed",
+        /// The clearing before the press was not sent (`release_all_failed`).
+        IosClearingFailed => "ios_clearing_failed",
+        /// Less time was left than the gesture takes, so nothing was pressed (`no_time_left`).
+        IosNoTimeLeft => "ios_no_time_left",
+        /// A touch of the gesture was not sent, or the gesture's deadline came first; the lift was
+        /// sent after it (`touch_send_failed`, `gesture_deadline_reached`).
+        IosGestureCut => "ios_gesture_cut",
+        /// The lift was not sent: the phone may still hold the press (`release_failed`).
+        IosReleaseFailed => "ios_release_failed",
+        /// The gesture ended with its lift, but the stream was not stopped after it
+        /// (`stream_stop_failed`, `stream_stop_unanswered`).
+        IosStreamStopFailed => "ios_stream_stop_failed",
+        /// An earlier gesture of this handset ended without an answer that says its press was
+        /// lifted: nothing is sent to it until its application was stopped and launched again.
+        IosPressUnsettled => "ios_press_unsettled",
+        /// No reading of `acib front` was taken for this input's frame before it (the host's
+        /// foreground gate reads one before every coordinate input); nothing was sent.
+        IosFrontUnread => "ios_front_unread",
+        /// The gesture is longer than `acib` takes in all (60 s); nothing was sent.
+        IosGestureTooLong => "ios_gesture_too_long",
+        /// A point of the gesture lies outside its frame; nothing was sent.
+        IosPointOutsideFrame => "ios_point_outside_frame",
+        /// `acib`'s own deadline passed (`deadline_passed`).
+        AcibDeadlinePassed => "acib_deadline_passed",
+        /// `acib` refused the call itself (`command_line_invalid`, `key_salt_unusable`,
+        /// `async_runtime_failed`).
+        AcibCallRefused => "acib_call_refused",
+        /// The Runtime's wait, longer than `acib`'s own deadline, passed before `acib` ended with
+        /// its answer; the Runtime ended it, past its gesture's own deadline.
+        AcibNoAnswerInTime => "acib_no_answer_in_time",
+        /// `acib` ended without its whole answer (ended by another party, or no line end).
+        AcibAnswerIncomplete => "acib_answer_incomplete",
+        /// The output is not one of the command's answers.
+        AcibAnswerUnreadable => "acib_answer_unreadable",
+        /// The child's standard error could not be read to its end.
+        AcibErrorsUnreadable => "acib_errors_unreadable",
+        /// The answer is over the Runtime's cap of one line.
+        AcibAnswerTooLong => "acib_answer_too_long",
+        /// Whether `acib` ended could not be read until the Runtime's wait passed; it was ended.
+        AcibStateUnreadable => "acib_state_unreadable",
+        /// `acib` was asked to end and its end could not be confirmed (the instance is fenced).
+        AcibNotEnded => "acib_not_ended",
+        /// No `acib` where the Runtime runs it from.
+        AcibMissing => "acib_missing",
+        /// The file is there but the system could not start it.
+        AcibNotStarted => "acib_not_started",
+        /// The system did not start the Runtime's readers of the child's output and errors.
+        AcibReadersNotStarted => "acib_readers_not_started",
+    }
+}
+
+actingcommand_contract::outcome_vocabulary! {
+    /// Workflow #479 IOS-RUN (vocabulary `ios_front_mismatch`): what `acib front` read that
+    /// disagrees with the configured application in front of an iOS handset, beside
+    /// `application_not_foreground`.
+    pub enum IosFrontMismatch: "ios_front_mismatch" {
+        /// The bundle is not installed (`not_installed`).
+        IosNotInstalled => "ios_not_installed",
+        /// The application does not run (`not_running`).
+        IosNotRunning => "ios_not_running",
+        /// The phone says it suspended the application: another is in front (`suspended`).
+        IosSuspended => "ios_suspended",
+        /// The interface's orientation is of the other shape than the frame's
+        /// (`orientation_differs`).
+        IosOrientationDiffers => "ios_orientation_differs",
+    }
+}
+
+actingcommand_contract::outcome_vocabulary! {
+    /// Workflow #479 IOS-RUN (vocabulary `ios_front_problem`): why `acib front` could not tell
+    /// whether the configured application is in front of an iOS handset, beside
+    /// `application_foreground_unknown`. A word of `acib`'s of the device or the tunnel maps to the
+    /// cause its step names (the word kept beside it in `acib_problem`); the Runtime's own words
+    /// say what it saw of the child.
+    pub enum IosFrontProblem: "ios_front_problem" {
+        /// No phone usbmuxd lists has the handset's key.
+        IosDeviceNotListed => "ios_device_not_listed",
+        /// Apple's device service (usbmuxd) gave no usable answer.
+        IosDeviceServiceUnreachable => "ios_device_service_unreachable",
+        /// This host holds no pairing record of the phone.
+        IosNotPaired => "ios_not_paired",
+        /// A lockdown session, a service it starts, the tunnel or its remote service discovery
+        /// failed.
+        IosTunnelFailed => "ios_tunnel_failed",
+        /// The instruments server is not listed, could not be reached or its first message failed
+        /// (`service_not_listed`, `service_unreachable`, `service_handshake_failed`).
+        IosInstrumentsServerFailed => "ios_instruments_server_failed",
+        /// The installation proxy's lookup of the bundle failed (`application_lookup_failed`,
+        /// `bundle_path_unreadable`).
+        IosApplicationLookupFailed => "ios_application_lookup_failed",
+        /// The list of running processes could not be read or located nothing
+        /// (`process_list_failed`, `process_paths_unreadable`).
+        IosProcessListFailed => "ios_process_list_failed",
+        /// The application's own state was not heard from the phone's notifications
+        /// (`state_not_heard`, `state_unrecognized`, `channel_refused`,
+        /// `notifications_enable_failed`, `notifications_read_failed`).
+        IosStateUnheard => "ios_state_unheard",
+        /// The interface's orientation could not be read or was reported unknown
+        /// (`orientation_failed`, `orientation_unknown`).
+        IosOrientationUnread => "ios_orientation_unread",
+        /// The application is in front upside down, an orientation `acib`'s touch does not take;
+        /// nothing is pressed on it.
+        IosOrientationUnsupported => "ios_orientation_unsupported",
+        /// `acib`'s own deadline passed (`deadline_passed`).
+        AcibDeadlinePassed => "acib_deadline_passed",
+        /// `acib` refused the call itself.
+        AcibCallRefused => "acib_call_refused",
+        /// The Runtime's wait passed before `acib` ended with its answer; it was ended.
+        AcibNoAnswerInTime => "acib_no_answer_in_time",
+        /// `acib` ended without its whole answer.
+        AcibAnswerIncomplete => "acib_answer_incomplete",
+        /// The output is not one of `acib front`'s answers.
+        AcibAnswerUnreadable => "acib_answer_unreadable",
+        /// The child's standard error could not be read to its end.
+        AcibErrorsUnreadable => "acib_errors_unreadable",
+        /// The answer is over the Runtime's cap of one line.
+        AcibAnswerTooLong => "acib_answer_too_long",
+        /// Whether `acib` ended could not be read; it was ended.
+        AcibStateUnreadable => "acib_state_unreadable",
+        /// No `acib` where the Runtime runs it from.
+        AcibMissing => "acib_missing",
+        /// The file is there but the system could not start it.
+        AcibNotStarted => "acib_not_started",
+        /// The system did not start the Runtime's readers of the child's output and errors.
+        AcibReadersNotStarted => "acib_readers_not_started",
+    }
+}
+// Workflow #479 IOS-RUN (end).
+
 // Workflow #411 A36a: the vendor stdio redirect's process-wide gate (begin).
 actingcommand_contract::outcome_codes! {
     /// Workflow #411 A36a: the process-wide gate around the stdio redirect of a vendor library

@@ -709,6 +709,31 @@ struct StoredDeviceEvidence {
     frame_refused: Option<FrameRefusal>,
     /// Workflow #479 IOS-APP: why an iOS handset's application command through `acib` failed.
     ios_application: Option<IosApplicationFailure>,
+    /// Workflow #479 IOS-RUN: why an iOS handset's input through `acib` failed or was refused.
+    ios_input: Option<IosInputFailure>,
+    /// Workflow #479 IOS-RUN fix round 2: why the `acib release` that followed a gesture whose
+    /// press is not known to have ended failed, when it did.
+    ios_input_release: Option<IosInputFailure>,
+}
+
+/// Workflow #479 IOS-RUN (`contracts/device-binding.md`, "An iOS handset", "The input"): why an iOS
+/// handset's input through `acib` failed or was refused: the one cause (`ios_input_problem`), and
+/// `acib`'s own word of the device or the tunnel where it answered one. Never `acib`'s error text,
+/// its standard error or a session number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IosInputFailure {
+    pub problem: crate::IosInputProblem,
+    pub acib_problem: Option<crate::AcibProblem>,
+}
+
+impl IosInputFailure {
+    /// The cause `problem` alone, with no word of `acib`'s.
+    pub const fn of(problem: crate::IosInputProblem) -> Self {
+        Self {
+            problem,
+            acib_problem: None,
+        }
+    }
 }
 
 /// Workflow #479 IOS-APP (`contracts/device-binding.md`, "An iOS handset", "The application
@@ -797,6 +822,39 @@ impl DeviceError {
         self.evidence
             .as_deref()
             .and_then(|evidence| evidence.ios_application)
+    }
+
+    /// Workflow #479 IOS-RUN: this error as an iOS handset's input through `acib` that failed or
+    /// was refused, for `failure`.
+    pub fn with_ios_input_failure(mut self, failure: IosInputFailure) -> Self {
+        self.evidence.get_or_insert_with(Default::default).ios_input = Some(failure);
+        self
+    }
+
+    /// Workflow #479 IOS-RUN: why the iOS handset's input this error ended failed, when it was one
+    /// ([`Self::with_ios_input_failure`]).
+    pub fn ios_input_failure(&self) -> Option<IosInputFailure> {
+        self.evidence
+            .as_deref()
+            .and_then(|evidence| evidence.ios_input)
+    }
+
+    /// Workflow #479 IOS-RUN fix round 2: this error, an iOS handset's gesture whose press is not
+    /// known to have ended, with the failure of the `acib release` that followed it (`failure`),
+    /// which changes nothing of the gesture's own.
+    pub fn with_ios_input_release_failure(mut self, failure: IosInputFailure) -> Self {
+        self.evidence
+            .get_or_insert_with(Default::default)
+            .ios_input_release = Some(failure);
+        self
+    }
+
+    /// Workflow #479 IOS-RUN fix round 2: why the `acib release` that followed the gesture this
+    /// error ended failed, when it did ([`Self::with_ios_input_release_failure`]).
+    pub fn ios_input_release_failure(&self) -> Option<IosInputFailure> {
+        self.evidence
+            .as_deref()
+            .and_then(|evidence| evidence.ios_input_release)
     }
 
     /// Workflow #479 F-3a: this error as a picture its backend refused as no frame (`refusal`),

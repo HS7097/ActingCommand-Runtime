@@ -49,9 +49,8 @@ fn own_package_range() -> [u64; 2] {
 /// Workflow #506 S1, register §1.564, to 33, Workflow #506 S2, register §1.570, to 34, and
 /// Workflow #506 S5, register §1.571, to 35, and Workflow #506 S4, register §1.572, to 36, and
 /// Workflow #500 SEEK to 37, and Workflow #482 K1-S1 to 38, and Workflow #482 K1-L and K1-S2 to 39,
-/// and Workflow #482 LOOP-EMPTY to 40, and #479 PERSON to 41) and places both; an installer of
-/// [3, 23] refuses the
-/// zip of 24 at its edge and places the zip of 16.
+/// and Workflow #482 LOOP-EMPTY to 40, and Workflow #479 APP-SYS and PERSON to 41) and places both;
+/// an installer of [3, 23] refuses the zip of 24 at its edge and places the zip of 16.
 #[test]
 fn cv1_a_zip_with_a_version_2_catalog_needs_package_24_and_one_with_version_1_keeps_16() {
     let version_1 =

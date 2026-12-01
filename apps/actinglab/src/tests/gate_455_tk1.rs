@@ -53,8 +53,9 @@ fn own_package_range() -> [u64; 2] {
 /// register §1.546, to [3, 32], Workflow #506 S1, register §1.564, to [3, 33], Workflow #506 S2,
 /// register §1.570, to [3, 34], Workflow #506 S5, register §1.571, to [3, 35], Workflow #506 S4,
 /// register §1.572, to [3, 36], Workflow #500 SEEK to [3, 37], Workflow #482 K1-S1 to
-/// [3, 38], Workflow #482 K1-L and K1-S2 to [3, 39], Workflow #482 LOOP-EMPTY to [3, 40], #479
-/// PERSON to [3, 41]) and holds both; an installer of [3, 25] refuses the zip of 26 at its edge and places the zip of 14.
+/// [3, 38], Workflow #482 K1-L and K1-S2 to [3, 39], Workflow #482 LOOP-EMPTY to [3, 40], Workflow
+/// #479 APP-SYS and PERSON to [3, 41]) and holds both; an installer of [3, 25] refuses the zip of 26
+/// at its edge and places the zip of 14.
 #[test]
 fn tk1_a_variable_a_rule_gives_needs_package_26_and_an_earlier_installer_refuses_it() {
     let choice = |given_by: Option<Value>| {

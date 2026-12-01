@@ -464,8 +464,10 @@ project's iOS device bridge (`apps/acib`), is a program of its own, as adb is th
 Since Workflow #479 F-3a (0.12.75, [v012-register.md](v012-register.md) §1.486) this build takes
 a bound iOS handset's frames through `acib` for the read-only observations ("The capture", below);
 it presses nothing on it. Since Workflow #479 IOS-APP (0.12.111) it also launches, stops and
-restarts the handset's application through `acib` ("The application commands", below); nothing
-else runs on it.
+restarts the handset's application through `acib` ("The application commands", below). Since
+Workflow #479 IOS-RUN (0.12.116) it prepares, self-checks, gates, presses on and runs packs on a
+bound iOS handset like any instance ("Scheduled like any instance" and the items after it, below,
+which replace what the earlier items say of inertness, of the input and of a run's capture).
 
 - **The configuration.** `"device": {"kind": "handset", "system": "ios"}`. `system` is a closed
   pair, `android` or `ios`; absent means `android`; beside another kind, or another word, it is
@@ -709,7 +711,107 @@ else runs on it.
   fenced, but a child whose end cannot be confirmed (`acib_not_ended`) fences that instance alone,
   as a capture's does. The capability table's three application rows are
   `acib_application_lifecycle`, not verified. Its input still has no backend, so the handset stays
-  inert and unscheduled (availability withdrawn under `device_system:ios`).
+  inert and unscheduled (availability withdrawn under `device_system:ios`). Since Workflow #479
+  IOS-RUN (0.12.116) a stop that succeeded and a launch that succeeded after it (a restart, or the
+  two commands) also settle a press not known to have ended ("The input", below).
+- **Scheduled like any instance** (Workflow #479 IOS-RUN, since 0.12.116, `ledger` 12; the
+  coordinator's work order `rd-1123/brief-479-ios-input.md`; where it differs, this replaces what is
+  said above). A handset is inert while its device system lacks any one of four things: an input, a
+  run's capture, a preparation (its self-check) and a foreground gate. An iOS handset has all four
+  now, so it is no longer inert: the start prepares it, its policy availability follows its
+  self-check as any instance's (an earlier build's `device_system:ios` withdrawal is lifted by the
+  first passing self-check, and replaced by the self-check's own when it fails), the idle planner
+  and the scheduler act on it, and its pause, resume and self-check are an ordinary instance's. Its
+  ADB baseline is none (a bound one has nothing to wait for), and it reports no Android foreground
+  (its assigned application beside none). A key, a text (`input_backend_open_failed`), a monitor's
+  configuration (`capture_backend_open_failed`) and a drill (`recovery_ladder_drill_unsupported`)
+  stay refused at their entry with `device_system_backend_missing`. A recovery ladder's readiness
+  reads Android's foreground, which an iOS handset never reports, so a rung that waits for it ends
+  not ready. The capability table names `acib_touch` for the tap, long tap, swipe, segmented swipe
+  and reset rows, not verified.
+- **The preparation.** Its input's open is one read-only `acib hid-probe --device-key <key>
+  --key-salt-env ACTINGCOMMAND_ACIB_KEY_SALT --wait-ms 4000 --timeout-ms 10000` (the Runtime waits
+  12 s): it passes when the display service and the HID service answer and the HID service lists
+  the main touchscreen; its open report names `acib_touch` with its input check passed. Its
+  capture's first frame is the capture check and, as its open reached nothing, its connection's
+  too: a first frame that passes its check passes the capture open report's `connection`, so the
+  capture entry of the self-check passes as an Android handset's does. Nothing touches the screen.
+- **The foreground gate.** Before every coordinate input (a tap, a long tap, a swipe, a drag) the
+  gate runs one read-only `acib front --device-key <key> --key-salt-env ACTINGCOMMAND_ACIB_KEY_SALT
+  --bundle <bundle> --expect <shape> --timeout-ms 8000` (the Runtime waits 10 s), `<shape>` the
+  shape of the frame the input was decided on (`landscape` when it is wider than it is high).
+  `in_front` passes, and the interface orientation it read (`portrait`, `landscape_right`,
+  `landscape_left`) is that input's; `not_in_front` is `application_not_foreground` with what
+  disagreed in `ios_front_mismatch`; a read that tells nothing, a refusal of `acib` and every way
+  the child gives no answer are `application_foreground_unknown` with why in `ios_front_problem`
+  (and `acib_problem`); upside down is `ios_orientation_unsupported`. Each is the gate's denial,
+  `command.rejected`, no intent, nothing sent. A coordinate input that names no frame is denied
+  before the gate, `input_ios_frame_required`; actinglab captures one first on an instance whose
+  table names `acib_touch`, as on the emulator's own input.
+- **A remaining risk of the gate** (fix round 2; the coordinator's ruling: no code guards it, this
+  says it). `in_front` does not rule out that the application left the front within the last
+  second (`apps/acib/README.md`, "Is it in front": seen on a phone, the application just left still
+  says `Running` for about a second). It happens when another application comes to the front (the
+  game opened a link, a store page or another application, or the system brought one up) less than
+  a second before the gate's read, while the frame the input was decided on still showed the game.
+  The gate then passes, and **one tap may land on another application**; its result is the input's
+  as recorded, nothing tells it apart. What holds it down now: a package run on an iOS handset taps
+  no control that leaves the game (a link out, a store page, an advertisement); a frame that shows
+  another application matches none of the package's pages, so the run stops there and presses
+  nothing (`contained_task_page_unknown`); and the gate's next read, a second later, answers
+  `not_in_front` (`ios_suspended`).
+- **The input.** One child per input, from the program, under the salt and through the launcher of
+  "The capture": `acib tap`, `long-tap`, `swipe` or `drag` with `--frame <W>x<H> --orientation
+  <o>` (the frame and the orientation the gate read for this very input, taken once: without that
+  reading nothing is sent, `ios_front_unread`) and the gesture's own flags (a segmented drag is one
+  `drag`: the vertical brake's and the pause and brake's points with their pause at the second
+  point, the path's with its corner hold at every inner point; fix round 2: `acib drag` takes 2 to
+  32 points, as many as the Runtime's path drag sends); the reset is one `acib release`.
+  `acib`'s own deadline is the gesture's length, 6 s for what comes before the press and the 3 s
+  `acib` keeps to end it; the Runtime waits 2 s longer and **never ends a touching child before
+  that wait**, whatever its streams do, so it ends no gesture `acib` is still within. A failure is
+  `input_backend_operation_failed` (`input_backend_open_failed` for the probe) caused by
+  `input_ios_failed`, its one cause `ios_input_problem`. **A gesture whose child ended without an
+  answer saying it pressed nothing or lifted its press** (killed, crashed, ended past the wait,
+  unreadable, `release_failed`) has an unknown result (its effect indeterminate), and the phone
+  may still hold a finger down: every later coordinate input of the handset is denied at the gate,
+  `input_ios_press_unsettled`, nothing asked or sent, until its application was stopped and then
+  launched again through the Runtime; an `acib release` does not lift it (on a phone it stopped the
+  stream and left the press). Fix round 2: such a gesture is followed at once by one `acib release`
+  within its own deadline and wait, as the reset's, which stops the screen's stream a killed child
+  leaves on the phone; neither its success nor its failure changes the input's result or lifts the
+  unsettled press, and its failure is kept beside the input's as that cause's `cleanup` link
+  (`input_ios_failed` with the release's own `ios_input_problem`). None follows while the
+  gesture's child may still run (its end not confirmed, `acib_not_ended`). A child whose state no
+  look could read until the wait passed is ended then and is `acib_state_unreadable`. The unsettled
+  press is the Runtime's own state, in memory, and a restart of the Runtime forgets it. A child whose
+  end cannot be confirmed fences that instance alone. No
+  hardware button (power and lock among them), keyboard, scroll, edge gesture or text is ever
+  sent: `acib` has no command for one.
+- **A run's frames** (`ledger` 12). A run captures through `acib` as the observations do, and each
+  frame carries its geometry: the picture is its display, whole and untransformed, in the
+  orientation the interface shows (a landscape application in front gives a landscape picture,
+  never turned), its source `{kind: "acib_screenshot", shape}` and its rotation by its shape alone
+  (`picture_shape`: `r0` for a portrait picture, `r90` for a landscape one, whichever side the phone
+  was turned to). F-3a's refusal of `acib_screen_capture` in a geometry record is gone with this
+  revision; a reader of `ledger` 11 or lower refuses such a record.
+- **The safe area.** An iOS handset's configuration entry takes `display_safe_area.model` as any
+  instance's does ([display-adapter.md](display-adapter.md), section 9). A run whose game's display
+  declaration measures on the safe area needs one: without it a handset's frame has no insets and
+  the run ends `contained_task_geometry_unavailable` (`safe_area_unavailable`). A phone without a
+  notch declares a model whose forms give 0 on every side, one form for each display size and
+  rotation its pictures come in: its portrait picture at `r0` and its landscape picture at `r90`
+  (for a 750 x 1334 screen, `{"display": {"width": 750, "height": 1334}, "rotation": "r0"}` and
+  `{"display": {"width": 1334, "height": 750}, "rotation": "r90"}`). A phone with a notch can only
+  declare landscape insets that hold on both sides (the notch's width left and right), since its
+  pictures do not tell which side it is turned to.
+- **Its application in the game's table** (Workflow #479 APP-SYS, since 0.12.116). The bundle an
+  iOS handset's commands name is its configuration's `application_id`, as every instance's. A game
+  root's `applications.json` may declare a server's iOS identifier apart from its Android one
+  (`system_application_ids`, [resource-declarations.md](resource-declarations.md), "The
+  applications table"); where the Runtime compares an instance's application with the one its
+  game declares (the idle action's `close_app`), it takes the row of the instance's device system,
+  `ios` for an iOS handset, and the server's `application_id` when no such row is written.
 
 ## Later slices
 

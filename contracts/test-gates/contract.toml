@@ -970,14 +970,14 @@ tests = [
 ]
 incident = ["#480", "PG-2d"]
 
-# Workflow #479 F-3a fix round 1 (0.12.75; register §1.486; brief rd-1119/brief-479-f3a-fix1.md, item 4; contracts/component-interfaces.md, the runtime-client row of revision 13; ledger stays [3, 9]): the run's geometry record (task.geometry_observed) holds no capture backend acib_screen_capture. Built with the contract's own types: the writer refuses, invalid_task_semantic_payload, the initial record of a frame of acib_screen_capture whose producer observed no geometry, and the records whose frame's producer or whose observation observed a display with that backend; the same records of an adb_screencap frame, a display observed through adb or no geometry observed, are written and read back. The reader refuses the written record of an adb_screencap frame with no geometry observed once its frame's backend is set to acib_screen_capture (it decodes; the record's check refuses it, invalid_task_semantic_payload), the same record before the edit reading back
+# Workflow #479 F-3a fix round 1 (0.12.75; register §1.486; brief rd-1119/brief-479-f3a-fix1.md, item 4; contracts/component-interfaces.md, the runtime-client row of revision 13; ledger stays [3, 9]): the run's geometry record (task.geometry_observed) held no capture backend acib_screen_capture; the writer and the reader refused it. Adapted by Workflow #479 IOS-RUN (0.12.116; brief rd-1123/brief-479-ios-input.md; the ledger row of revision 12), the requirement changing what it pins (the two tests of F-3a renamed, their retirements in ci/retired-gates.toml): built with the contract's own types, the records of an adb_screencap frame (a display observed through adb, or no geometry observed) are written and read back as before; the initial record of an acib_screen_capture frame of 1334x750 and of 750x1334, its producer and its observation the source acib_screenshot of the frame's shape with its rotation r90 or r0 by picture_shape, identity, concludes pass and is written and read back unchanged, its source {kind acib_screenshot, shape} and its rotation {state observed, rotation, source picture_shape} as written; the writer refuses (invalid_task_semantic_payload) an acib_screenshot whose shape is not its display's, one whose rotation is not its shape's, and an adb source with a rotation by picture_shape; the reader refuses the same (invalid_task_semantic_payload) once a written record's shape is set to portrait on a landscape display
 [[gate]]
 coverage = "Y"
 tests = [
-    "actingcommand-contract::lib::event::tests::gate_479_f3a::f3a_a_geometry_record_naming_acib_is_refused_by_the_writer",
-    "actingcommand-contract::lib::event::tests::gate_479_f3a::f3a_a_stored_geometry_record_naming_acib_is_refused_by_the_reader",
+    "actingcommand-contract::lib::event::tests::gate_479_f3a::ios_run_a_geometry_record_of_an_ios_handsets_run_frame_is_written_and_read_back",
+    "actingcommand-contract::lib::event::tests::gate_479_f3a::ios_run_an_acib_screenshot_that_disagrees_with_its_display_is_refused",
 ]
-incident = ["#479 F-3a"]
+incident = ["#479 F-3a", "#479 IOS-RUN"]
 
 # Workflow #455 G-SLx (0.12.78; register §1.501; coordinator work order rd-1121/brief-455-locks.md, rulings 1 and 2; contracts/standard-pack-goals.md, "The checks"; contracts/package-variables.md, "The root check"), the contract crate's half: the goal check's references are made of the root's package ids alone, so with made-up packages (three of the root, among them G-R1's that marked a capability irreversible and the one that provided it unmarked, and one the references were not told of, each running a rule that writes a fixed value and declaring a variable) a tier over the four rules and the four placements are goal_package_unknown at the untold package's rule and name and nothing else, and references made from no package pass no rule and know no variable (1); the root check takes no judgement of irreversibility, so on V1 fix round 1's root (a package marking cap_x and declaring mine, one providing it unmarked, one whose remedy lists it, one providing cap_y) every variable applies, extra once with both packages that declare it, the provenance listing has no not_applying member, the root's judgement keeps none from applying, and a package no reader was told of is held to nothing (2)
 [[gate]]
@@ -1078,6 +1078,17 @@ tests = [
     "actingcommand-contract::lib::runtime::gate_482_t::t_a_request_without_paths_is_todays_and_one_with_paths_round_trips",
 ]
 incident = ["#482 T"]
+
+# Workflow #479 APP-SYS (0.12.116; package 41; contracts/resource-declarations.md, "The applications table"; no new code): a server's entry of a game root's applications.json may write system_application_ids, rows {system, application_id}, system android or ios. The one rule server_application_id: a table without the member gives application_id on both systems, and no entry, no application_id, a blank or a number Undeclared on both, as the readers answered before (1); an ios row is iOS's while Android keeps application_id, an android row Android's while iOS keeps it, both rows each its own, a row answering where the entry has no application_id (2); the one check check_system_application_ids refuses, whatever system is asked for, a word of no system ("windows", "IOS") at its row's system and a system written twice at the second row's system (SystemTwice, first 0), each with its place servers.<server>.system_application_ids[<row>].<member> and its JSON pointer, and so a member that is no list, null, empty or of three rows, a row that is no object, an unknown member, a missing system or application_id, an Android id of the iOS form, an iOS id with _ and an undotted id; 255 bytes taken, 256 refused (3); applications_write_system_ids: a table that writes the member in a server's entry, whatever it holds (null too, after a byte order mark too), needs package 41, a table without it, the name at the top level and a file that is no JSON none (4)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::applications::gate_479_app_sys::app_sys_c1_without_the_member_both_systems_take_application_id",
+    "actingcommand-contract::lib::applications::gate_479_app_sys::app_sys_c2_each_system_takes_its_own_row_and_a_system_without_one_application_id",
+    "actingcommand-contract::lib::applications::gate_479_app_sys::app_sys_c3_a_wrong_word_or_a_system_written_twice_is_refused_at_its_place",
+    "actingcommand-contract::lib::applications::gate_479_app_sys::app_sys_c4_a_table_writing_the_member_needs_package_41_and_one_without_it_none",
+]
+incident = ["#479 APP-SYS"]
 
 # #479 PERSON fix round 1 (0.12.116; contracts/scheduling-pause.md, Resume; contracts/component-interfaces.md, the runtime-client row 19): a resume without person_dealt_with, of one instance and of every instance, with an expectation and without, encodes as revision 18's request, naming no person_dealt_with, alone and in its envelope, and the word written false decodes to the same request; a resume with the word encodes it true beside the scope, round-trips and validates, alone and in its envelope; a member the operation does not know still does not decode.
 [[gate]]

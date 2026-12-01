@@ -825,8 +825,8 @@ fn sel2l_a_layout_without_the_member_projects_as_before_and_package_20_is_in_ran
     // select step that passes over a name out of its dictionary, Workflow #482 K1-L and K1-S2 to
     // 39, a list reading that writes how many it passed over or must be read whole and a second
     // key for a passed-over end, Workflow #482 LOOP-EMPTY to 40, a loop's select first that
-    // declares `on_empty`, and Workflow #479 PERSON to 41, a shared interrupt's result
-    // `person_required`; 20 stays within it.
+    // declares `on_empty`, and Workflow #479 APP-SYS and PERSON to 41, a server's application per
+    // device system and a shared interrupt's result `person_required`; 20 stays within it.
     assert_eq!(own, [3, SHARED_READ_REVISION + 21]);
     assert!(package_edge_holds(own, needs));
     assert!(!package_edge_holds([3, SHARED_READ_REVISION - 1], needs));

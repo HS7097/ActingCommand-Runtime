@@ -1259,23 +1259,30 @@ fn factr_j_a_fact_that_lists_runtime_failed_is_dropped_by_the_warning_and_counte
     store.close();
 }
 
-// Test 11: the Runtime's declaration says `ledger` [3, 11], and the interfaces document's `ledger`
-// row of revision 11 states that range.
+// Test 11: the interfaces document's `ledger` row of revision 11 states [3, 11]. Workflow #479
+// IOS-RUN (adapted and renamed, the requirement moving the declared range, its retirement in
+// ci/retired-gates.toml): the Runtime's declaration says `ledger` [3, 12], which the row of
+// revision 12 states, revision 11's reading still within it.
 #[test]
-fn factr_k_the_declaration_and_the_ledger_row_say_3_to_11() {
+fn factr_k_the_ledger_row_11_says_3_to_11_and_the_declaration_reads_it_within_3_to_12() {
     let declaration: serde_json::Value = serde_json::from_str(include_str!(
         "../../../../distribution/windows/component-interfaces.json"
     ))
     .expect("the declaration is JSON");
-    assert_eq!(declaration["speaks"]["ledger"], serde_json::json!([3, 11]));
-    let row = include_str!("../../../../contracts/component-interfaces.md")
+    assert_eq!(declaration["speaks"]["ledger"], serde_json::json!([3, 12]));
+    let rows = include_str!("../../../../contracts/component-interfaces.md")
         .lines()
         .skip_while(|line| !line.starts_with("| `ledger` |"))
         .skip(1)
         .take_while(|line| line.starts_with("| | | | "))
-        .find(|line| line.starts_with("| | | | 11 |"))
-        .expect("the ledger row of revision 11");
-    assert!(row.contains("declares [3, 11]"), "{row}");
+        .collect::<Vec<_>>();
+    let row = |revision: &str| {
+        rows.iter()
+            .find(|line| line.starts_with(&format!("| | | | {revision} |")))
+            .unwrap_or_else(|| panic!("the ledger row of revision {revision}"))
+    };
+    assert!(row("11").contains("declares [3, 11]"), "{}", row("11"));
+    assert!(row("12").contains("declares [3, 12]"), "{}", row("12"));
 }
 
 // Test 12 (fix round 1, review F3): a plan that holds at the publication's time and not at its

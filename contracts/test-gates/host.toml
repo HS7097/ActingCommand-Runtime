@@ -4476,14 +4476,6 @@ incident = ["#453 S5b"]
 coverage = "Y"
 tests = [
     "actingcommand-runtime-host::lib::tests::gate_479_f2::f2_a_bound_ios_handsets_binding_records_its_stored_key_as_its_fingerprint",
-    "actingcommand-runtime-host::lib::tests::gate_479_f2::f2_an_ios_handset_is_never_available_and_its_facts_say_its_system_and_binding",
-    "actingcommand-runtime-host::lib::tests::gate_479_f2::f2_an_input_is_refused_before_anything_opens",
-    "actingcommand-runtime-host::lib::tests::gate_479_f2::f2_fix1_a_tap_a_key_and_a_swipe_are_refused_at_the_hosts_front",
-    "actingcommand-runtime-host::lib::tests::gate_479_f2::f2_fix1_a_start_attempts_no_ios_handset_and_the_emulator_beside_them_starts_as_alone",
-    "actingcommand-runtime-host::lib::tests::gate_479_f2::f2_fix2_a_self_check_and_a_drill_are_refused_at_their_entry",
-    "actingcommand-runtime-host::lib::tests::gate_479_f2::f2_fix2_a_stand_pause_of_an_ios_handset_is_quiet_at_once_and_its_resume_reconnects_nothing",
-    "actingcommand-runtime-host::lib::tests::gate_479_f2::f2_fix2_a_tools_hold_over_an_emulator_and_an_ios_handset_is_quiet_and_both_resume",
-    "actingcommand-runtime-host::lib::tests::gate_479_f2::f2_fix4_an_unbound_ios_handsets_pause_and_resume_answer_as_a_bound_ones",
 ]
 incident = ["#479 F-2"]
 
@@ -4512,7 +4504,6 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_480_pg2e::pg2e_2_a_tools_hold_in_draining_answers_its_mode_and_what_its_drain_read",
     "actingcommand-runtime-host::lib::tests::gate_480_pg2e::pg2e_2_a_restored_pause_answers_stand_and_nothing_in_its_way",
     "actingcommand-runtime-host::lib::tests::gate_480_pg2e::pg2e_2_a_pause_held_at_a_first_start_answers_stand_and_nothing_in_its_way",
-    "actingcommand-runtime-host::lib::tests::gate_480_pg2e::pg2e_2_an_ios_handsets_pause_answers_its_mode_and_nothing_in_its_way",
     "actingcommand-runtime-host::lib::tests::gate_480_pg2e::pg2e_3_reading_the_status_runs_no_check_of_a_pause",
     "actingcommand-runtime-host::lib::tests::gate_480_pg2e::pg2e_7_a_resume_that_takes_the_gate_first_leaves_the_settled_record_unwritten",
 ]
@@ -4523,11 +4514,9 @@ incident = ["#480", "PG-2e"]
 coverage = "Y"
 tests = [
     "actingcommand-runtime-host::lib::tests::gate_479_f3a::f3a_h1_the_observations_of_a_bound_ios_handset_open_on_acib",
-    "actingcommand-runtime-host::lib::tests::gate_479_f3a::f3a_h2_an_input_a_self_check_and_a_drill_stay_refused",
     "actingcommand-runtime-host::lib::tests::gate_479_f3a::f3a_h3_a_black_picture_answers_its_cause_and_the_next_capture_succeeds",
     "actingcommand-runtime-host::lib::tests::gate_479_f3a::f3a_h4_a_child_that_cannot_be_ended_fences_its_instance_alone",
     "actingcommand-runtime-host::lib::tests::gate_479_f3a::f3a_h5_a_refusal_of_acib_answers_its_cause_and_its_errors_reach_nothing",
-    "actingcommand-runtime-host::lib::tests::gate_479_f3a::f3a_fix1_h6_a_runs_capture_on_a_bound_ios_handset_is_refused",
     "actingcommand-runtime-host::lib::tests::gate_479_f3a::f3a_fix1_h7_a_monitors_configuration_on_a_bound_ios_handset_is_refused",
     "actingcommand-runtime-host::lib::tests::gate_479_f3a::f3a_fix1_h8_the_capture_of_a_contained_page_observation_opens_on_acib",
     "actingcommand-runtime-host::lib::tests::gate_479_f3a::f3a_fix1_h9_an_unbound_ios_handset_answers_what_an_unbound_handset_answers",
@@ -5143,7 +5132,7 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_h_a_store_past_its_bound_reclaims_back_to_it_or_is_refused",
     "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_i_a_runs_new_list_on_a_full_instance_takes_the_room_of_expired_facts",
     "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_j_a_fact_that_lists_runtime_failed_is_dropped_by_the_warning_and_counted_as_freed",
-    "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_k_the_declaration_and_the_ledger_row_say_3_to_11",
+    "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_k_the_ledger_row_11_says_3_to_11_and_the_declaration_reads_it_within_3_to_12",
     "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_l_a_plan_that_no_longer_holds_at_its_warnings_time_writes_nothing",
     "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_m_a_full_server_takes_a_new_key_in_the_room_of_its_longest_expired_fact",
     "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_n_a_key_the_active_catalog_reads_is_kept_until_a_catalog_reads_it_no_more",
@@ -5376,7 +5365,6 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_479_ios_app::ios_app_h1_a_bound_ios_handsets_launch_stop_and_restart_complete_through_acib",
     "actingcommand-runtime-host::lib::tests::gate_479_ios_app::ios_app_h2_a_failed_command_answers_its_cause_and_fences_nothing",
     "actingcommand-runtime-host::lib::tests::gate_479_ios_app::ios_app_h3_a_child_that_cannot_be_ended_fences_its_handset_alone",
-    "actingcommand-runtime-host::lib::tests::gate_479_ios_app::ios_app_h4_an_ios_handset_stays_unscheduled_after_its_application_commands",
     "actingcommand-runtime-host::lib::tests::gate_479_ios_app::ios_app_h5_an_android_handsets_application_command_takes_the_adb_path_as_before",
 ]
 incident = ["#479 IOS-APP"]
@@ -5443,6 +5431,25 @@ tests = [
 ]
 incident = ["#511 HOSTDESK-1"]
 
+# Workflow #479 IOS-RUN (0.12.116; brief rd-1123/brief-479-ios-input.md; design rd-1123/design-ios-line-1201.md sections 2 to 5; contracts/device-binding.md, "An iOS handset"; ledger 12): a bound iOS handset on the registry's own registration, acib scripted behind its launcher (gate_479_f3a's, which answers an input's read-only hid-probe itself), no clock read. As the configuration's policy instance it is prepared at the start (one acib hid-probe under the key with --timeout-ms 10000 and no salt, then one frame), no availability under device_system:ios is written and its last availability is true; its capability table names acib_touch for the tap, long tap, swipe, segmented swipe and reset rows, acib_screen_capture for the frame, acib_application_lifecycle for the application rows and device_system:ios unavailable and unsupported for every other, key and text among them; its fact device.system is ios (1). A person's tap on the 2x1 frame an observe took asks acib front --expect landscape --bundle of the configured bundle, then is one acib tap with --frame 2x1 --orientation landscape_right --at 1,0, under the key and never the salt, committed (one input.committed) (2). acib front's not_in_front with suspended denies the tap application_not_foreground with ios_front_mismatch ios_suspended, unknown with state_not_heard application_foreground_unknown with ios_front_problem ios_state_unheard, nothing pressed (3). A tap and a swipe without a frame are denied input_ios_frame_required, a key and a text input_backend_open_failed caused by device_system_backend_missing, a drill recovery_ladder_drill_unsupported with the same cause, no child but the preparation's (4). A tap whose child is gone fails input_backend_operation_failed caused by input_ios_failed with ios_input_problem acib_answer_incomplete; then a tap on a new frame is denied input_ios_press_unsettled twice, around a reset that completes (one acib release); after an application restart (stop, launch) the next tap asks the gate and is committed; the children are screenshot, front, tap, screenshot, release, stop, launch, screenshot, front, tap after the preparation's; nothing fenced (5). On the host's fake provider a run's capture on a bound iOS handset is requested and nothing of the run names device_system_backend_missing (6). In the host module: SchedulingNeeds::of answers input, run capture, preparation and foreground gate for Android and for iOS, all met, and lacking any one of the four is not met; DeviceOperation::has_backend_on of iOS holds the input, the capture, a run's capture, the preparation and the application, and not KeyOrText, a monitor or a drill; of_input names a key and a text KeyOrText, a tap and a reset Input (n1). Changed, not added (the rows "#479 F-2", "#479 F-3a", "#479 IOS-APP", "#480 PG-2e" and "#503 FACT-R"; the retirements in ci/retired-gates.toml): gate_479_f2 keeps its binding record test alone, the eight that pinned the handset inert left it; gate_479_f3a loses h2 and fix round 1's h6, and its h1, h3, h4, h5, fix round 1's h7, h8 and h9 meet the start's preparation first (h1's table holding acib_touch, h9's iOS handset prepared and failing as the unbound Android one, no ladder); gate_479_ios_app loses h4 and its h1 to h3 meet the preparation first; gate_480_pg2e loses its iOS pause test; gate_503_factr's k is renamed for the declared range [3, 12]. Fix round 2 (the review of PR 2009; the coordinator's rulings): in (5) one acib release follows the gone tap at once, and its failure (stream_stop_unanswered) is that input_ios_failed cause's cleanup link, input_ios_failed with ios_input_problem ios_stream_stop_failed, the children then screenshot, front, tap, release, screenshot, release, stop, launch, screenshot, front, tap after the preparation's. A person's stand pause of the bound iOS handset completes and its resume answers the self-check of a reconnect, the start's probe and a second probe, a second frame, capture acib_screen_capture 2x1 ok, touch acib_touch ok with no bounds, not invasive, no failure (7); a person's self-check answers the same after one more probe and frame (8); a person's run of a 2x1 package on the registry's own iOS registration takes its frames from the scripted acib and its first geometry record (initial) concludes pass, its frame acib_screen_capture of 2x1, its producer's and the display's observation the source acib_screenshot landscape, rotation r90 by picture_shape, display 2x1, nothing pressed (9); on the host's fake provider, an emulator, the second policy instance, beside a bound iOS handset whose input does not open, is prepared at the start without a failure and available, the handset neither (10); on the registry, a bound iOS handset whose probe never ends holds the start only until the Runtime ends that probe, once, at its own time of at least ACIB_PROBE_WAIT_MS and under ACIB_PROBE_WAIT_MS plus ACIB_SCREENSHOT_WAIT_MS, the start goes on, that handset is not prepared, and the iOS handset beside it, of another key, is prepared and available (11)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_479_ios_run::ios_run_h1_a_bound_ios_handset_is_prepared_self_checked_and_available",
+    "actingcommand-runtime-host::lib::tests::gate_479_ios_run::ios_run_h2_a_persons_tap_asks_acib_front_and_presses_on_its_frame",
+    "actingcommand-runtime-host::lib::tests::gate_479_ios_run::ios_run_h3_the_gate_answers_the_words_of_acib_front",
+    "actingcommand-runtime-host::lib::tests::gate_479_ios_run::ios_run_h4_a_frameless_press_a_key_a_text_and_a_drill_are_refused",
+    "actingcommand-runtime-host::lib::tests::gate_479_ios_run::ios_run_h5_a_gone_gesture_refuses_coordinate_inputs_until_a_restart",
+    "actingcommand-runtime-host::lib::tests::gate_479_ios_run::ios_run_h6_a_runs_capture_on_a_bound_ios_handset_is_no_longer_refused",
+    "actingcommand-runtime-host::lib::tests::gate_479_ios_run::ios_run_h7_a_paused_ios_handset_resumes_with_a_probe_and_a_frame",
+    "actingcommand-runtime-host::lib::tests::gate_479_ios_run::ios_run_h8_a_persons_self_check_of_an_ios_handset_probes_and_takes_a_frame",
+    "actingcommand-runtime-host::lib::tests::gate_479_ios_run::ios_run_h9_a_runs_frame_through_acib_writes_its_acib_screenshot_geometry",
+    "actingcommand-runtime-host::lib::tests::gate_479_ios_run::ios_run_h10_an_emulator_beside_a_failing_ios_preparation_is_prepared_and_available",
+    "actingcommand-runtime-host::lib::tests::gate_479_ios_run::ios_run_h11_a_probe_that_never_ends_holds_the_start_no_longer_than_its_bound",
+    "actingcommand-runtime-host::lib::host::lease::gate_479_ios_run_needs::ios_run_n1_an_ios_handset_is_scheduled_only_with_all_four_needs",
+]
+incident = ["#479 IOS-RUN"]
+
 # Workflow #511 HOSTDESK-2 (0.12.114; contracts/emulator-control.md, "Where the emulator host runs"; contracts/runtime-config.md, "The emulator_host section"; contracts/component-interfaces.md, the actingd-config row of revision 38): on HOSTDESK-1's fake desktop system, the read names the calling thread's desktop (absent when it cannot be named) and gives a single desktop's emulators as its side (1); the danger states are a split (emulators on two desktops, or a service twice alone) and a landing beside none of the running emulators (host program on another desktop, or not running and the Runtime's own desktop another) (2); a host program without a window, a host not running beside a Runtime desktop that cannot be named, emulators beside the host program and a host program on a desktop the setting does not name are no danger, the last one a mismatch host_on_other_desktop (3); the mismatch is host_on_other_desktop first, else emulators_on_other_desktop, none while the read cannot tell or nothing differs, foreground naming Default in any case (4). On the host's fake provider (scripted reads, the manual clock, no commit seam): a configured start is held with one emulator_autostart_host_split (alias, each emulator's desktop and number, no service twice), reads again only 5 s later, and goes on by itself with emulator_autostart_host_clear (elapsed_ms 5000), both runtime.failed records under the instance (5); a person's start in a split is Denied emulator_control_host_split naming every emulator, a restart with every emulator on background and the host on Default is Denied emulator_control_host_misplaced with landing_desktop Default, nothing driven, a stop read nothing (6); a service twice alone lets a start go on when the second read 5 s later on the clock finds it once, and refuses it emulator_control_host_split with service_duplicated when it finds it twice again (7); an unreadable read (host without a window) refuses no person's start and holds no automatic start, told once as emulator_host_unreadable host_without_window (8); emulator_host.next_start background by an instruction (background_desktop refused config_key_not_settable) with everything on Default shows next_start, the background desktop and mismatch host_on_other_desktop in the lab status and holds or refuses no start, telling nothing (9).
 [[gate]]
 coverage = "Y"
@@ -5476,6 +5483,15 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_511_hostdesk3::hostdesk3_placement_attempts_are_spaced_by_the_runtime_clock_not_counted",
 ]
 incident = ["#511 HOSTDESK-3"]
+
+# Workflow #479 APP-SYS (0.12.116; contracts/resource-declarations.md, "The applications table"; contracts/runtime-config.md, the idle action; no new code): the Runtime's one read of the application a game's table declares, close_app's, takes the row of the instance's device system. The reader (host::idle::declared_application_id) on a game root of its own: a table without system_application_ids gives application_id on Android and iOS; an ios row is iOS's while Android keeps application_id; an android row Android's while iOS keeps it; a table that declares none, and a root without the file, keep their refusal's text of before; a word of no system refuses both systems with its place in the detail (h1). Through the host, an emulator instance (its configured application neutral.application) under close_app with a plan whose next task is four hours away: a table whose server writes only an ios row closes it as before, one whose android row is its own beside another application_id closes it, and one whose android row is another application refuses it invalid_application_identity naming that application, nothing stopped, the Runtime going on (h2)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_479_app_sys::app_sys_h1_the_reader_takes_the_id_the_table_declares_for_the_instances_system",
+    "actingcommand-runtime-host::lib::tests::gate_479_app_sys::app_sys_h2_close_app_takes_the_android_row_of_an_emulator_instance_and_refuses_another",
+]
+incident = ["#479 APP-SYS"]
 
 # #479 PERSON (0.12.116; contracts/package-reference.md, interrupts.json result; contracts/scheduling-blackout.md, the person's wait; contracts/instance-fact-store.md, Person required facts; contracts/device-group.md): a shared interrupt page whose entry declares result person_required ends its run with contained_task_person_required after its handler or with nothing pressed, the instance fact names the page, the instance's tasks wait while another instance's run, a device's other member waits too, a ladder rung meeting the page stops the ladder, a restart keeps the wait, and a person's resume of the instance ends it.
 [[gate]]
