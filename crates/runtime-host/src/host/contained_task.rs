@@ -4947,6 +4947,12 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
         self.diagnostic_loop_round(outcome)
     }
 
+    /// Workflow #482 K1-S1: what a select step that passes over passed over, a row of the task
+    /// diagnostic on the frame captured last, written once its decision is recorded.
+    fn record_select_passed_over(&mut self, outcome: Outcome) -> Result<(), Self::Error> {
+        self.diagnostic_select_passed_over(outcome)
+    }
+
     /// Workflow #463 U1, fix round 2 (rule 6): the Runtime-clock time left before the earlier of
     /// the run's host deadline and the end of its admitted runtime budget (a scheduled run's,
     /// `ContainedRunControl::runtime_budget_end`); none for a run with neither. A failed clock

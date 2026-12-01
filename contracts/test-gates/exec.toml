@@ -4912,3 +4912,19 @@ tests = [
     "actingcommand-device::lib::capture::acib::application::gate_479_ios_app::ios_app_t4_a_child_out_of_time_is_ended_and_one_that_cannot_be_ended_is_unconfirmed",
 ]
 incident = ["#479 IOS-APP"]
+
+# Workflow #482 K1-S1 (0.12.111; package 38; contracts/selection-graph.md, "Passing over a name out of the dictionary"; the coordinator's rulings of 12-01: no second outcome key, scheduling_outcome, mappings and the host's matching untouched, no ledger change): a select step may declare others pass_over. Over synthetic neutral step plans with one select step over two fixed slots or a scanned list (its on_empty key mapped to the list): every name known and the wanted key absent ends on the on_empty key with or without the member (1); a name out of the dictionary beside an absent wanted key still blocks the empty end (selection_result_blocked, unknown_instances, count 1), and the row selection_passed_over names slot 0 with unknown_instances, no row without the member (2); one key wanted beside it is selected and tapped, its bound none_eligible (max -1 without the member, a tie) and the row naming slot 0 without blocking (3); two keys in order, the second chosen, are blocked outranked_possible, the bound -1, the row naming slot 0 as the blocker (4); a name near a key or below its floor is unknown as before, blocked, nothing passed over (5); a scanned list does the same, the row naming viewport 0 and position 0 as the record's unknown[] does (6); a scanned card is passed over only when every viewport marks it: far then near counts 0, far on both names viewport 0 and position 2 (7); admission takes the member over fixed slots and a scan with and without on_empty and null, refuses others seek=declared, others loop=declared, others layout=not_reject, others identity=not_text and others layout=not_fixed_slots, and the declaration gate takes pass_over alone (InvalidValue, InvalidType at /operations/0/select/others) (8). The Lab's revision table counts select.others as 38 in a pack of either mode, a list reading's others staying 27.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-execution-kernel::lib::contained_task::gate_482_k1s::k1s_fixed_slots_every_name_known_and_the_wanted_key_absent_ends_on_the_on_empty_key",
+    "actingcommand-execution-kernel::lib::contained_task::gate_482_k1s::k1s_fixed_slots_a_name_out_of_the_dictionary_still_blocks_the_empty_end_and_is_named",
+    "actingcommand-execution-kernel::lib::contained_task::gate_482_k1s::k1s_fixed_slots_one_wanted_key_is_selected_beside_a_name_out_of_the_dictionary",
+    "actingcommand-execution-kernel::lib::contained_task::gate_482_k1s::k1s_fixed_slots_the_second_of_two_wanted_keys_is_blocked_by_a_name_out_of_the_dictionary",
+    "actingcommand-execution-kernel::lib::contained_task::gate_482_k1s::k1s_fixed_slots_a_name_near_a_key_or_below_its_floor_is_unknown_as_before",
+    "actingcommand-execution-kernel::lib::contained_task::gate_482_k1s::k1s_a_scanned_list_ends_empty_blocks_or_selects_as_a_fixed_one_does",
+    "actingcommand-execution-kernel::lib::contained_task::gate_482_k1s::k1s_a_scanned_card_is_passed_over_only_when_every_viewport_marks_it",
+    "actingcommand-execution-kernel::lib::contained_task::gate_482_k1s::k1s_admission_takes_others_where_its_rules_hold_and_refuses_each_rule",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_482_k1s::k1s_a_select_step_that_writes_others_needs_revision_38_and_nothing_else_does",
+]
+incident = ["#482 K1-S1"]

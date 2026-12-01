@@ -37,8 +37,9 @@
 // Workflow #506 S2: a round's readings, which a select of a loop's body decides with.
 use super::linear_loop::RoundReadings;
 use super::scan::{
-    Bound, RuntimeScanSource, ScanDeclaration, ScanSelectEnd, ScanSelection, ScanSession,
-    SelectionKind, bound_inputs, decision_blocking, record_bound, result_blocked,
+    Bound, CellPlace, PassedOverCell, RuntimeScanSource, ScanDeclaration, ScanSelectEnd,
+    ScanSelection, ScanSession, SelectionKind, bound_inputs, cell_blocking, decision_blocking,
+    passed_over_row, record_bound, result_blocked,
 };
 use super::{
     ClickRect, ContainedTaskError, ContainedTaskGuardOutcome, ContainedTaskRunError,
@@ -62,9 +63,9 @@ use actingcommand_pack_containment::LoadedBundle;
 use actingcommand_recognition::Scene;
 use actingcommand_recognition_pack::{
     CandidateFeatureValue, CandidateIdentityDeclaration, CandidateIdentityRecognition,
-    CandidateLayout, CandidateNameRead, CandidatePoolJudgements, CandidateProjectionFailure,
-    JudgedProjection, MAX_IDENTITY_TEMPLATES, PackPoint, PackRegion, RecognitionEvaluator,
-    RecognitionTarget, TargetKind, UnknownIdentityHandling,
+    CandidateLayout, CandidateNameMark, CandidateNameRead, CandidatePoolJudgements,
+    CandidateProjectionFailure, JudgedProjection, MAX_IDENTITY_TEMPLATES, PackPoint, PackRegion,
+    RecognitionEvaluator, RecognitionTarget, TargetKind, UnknownIdentityHandling,
 };
 use actingcommand_selection_policy::{
     Candidate, CandidateStatus, CandidateVerdict, DecisionReason, GateUnknownHandling,
@@ -161,6 +162,21 @@ pub(super) struct TaskSelect {
     /// of `package` revision 7.
     #[serde(default)]
     track_px: Option<u32>,
+    /// Workflow #482 K1-S1 (`package` revision 38): what the step does with a candidate whose
+    /// name the identity mapping reads as none of its keys; absent (or `null`), every unknown
+    /// candidate is bounded as before.
+    #[serde(default)]
+    others: Option<SelectOthers>,
+}
+
+/// Workflow #482 K1-S1: the closed vocabulary of `select.others`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum SelectOthers {
+    /// A candidate the identity mapping marks none of the step's keys on every read is passed
+    /// over: it stays an unknown instance, and when the step selects, its upper bound leaves out
+    /// the key the step chose.
+    PassOver,
 }
 
 /// Workflow #411 B4 (b-plan §2.4, D3): what a single-frame select compares on its confirmation
@@ -264,9 +280,23 @@ pub(super) struct PreparedSelect {
     /// of its task's linear loop, so its `empty` decision with nothing unknown is the loop's exit,
     /// decided as a step that declares `on_empty` decides it.
     exits_loop: bool,
+    /// Workflow #482 K1-S1: the step declares `others: pass_over`.
+    pass_over: bool,
 }
 
 impl PreparedSelect {
+    /// Workflow #482 K1-S1: the step declares `others: pass_over`, so its scan's viewports mark
+    /// each candidate's name as the identity mapping marks it.
+    pub(super) const fn passes_over(&self) -> bool {
+        self.pass_over
+    }
+
+    /// Whether an `empty` decision with nothing unknown ends the step normally: it declares
+    /// `on_empty` (Workflow #308 SEL-L4b) or opens a round of a linear loop (Workflow #506 S1).
+    fn ends_empty(&self) -> bool {
+        self.on_empty_key.is_some() || self.exits_loop
+    }
+
     /// The step's candidate layout (Workflow #308 SEL-L3: a scan session's layout).
     pub(super) fn layout_id(&self) -> &str {
         &self.layout_id
@@ -304,6 +334,7 @@ impl PreparedSelect {
             confirm: SelectConfirm::default(),
             track_px: None,
             exits_loop: false,
+            pass_over: false,
         }
     }
 
@@ -498,6 +529,14 @@ pub(super) fn prepare_select_steps(
                 ));
             }
         }
+        // Workflow #482 K1-S1 (`contracts/selection-graph.md`, "Passing over a name out of the
+        // dictionary"): what admits `others: pass_over`.
+        if select.others.is_some()
+            && let Some(detail) =
+                others_refusal(select, layout, identity_feature.as_deref(), exits_loop)
+        {
+            return Err(failure(SELECT_INVALID, detail));
+        }
         // Workflow #506 S1 (`contracts/linear-steps.md`, "A bounded loop"): a select step that
         // opens each round of a linear loop decides `empty` as one that declares `on_empty` does,
         // its empty decision with nothing unknown being the loop's exit: a `none_allowed` policy,
@@ -561,7 +600,11 @@ pub(super) fn prepare_select_steps(
                 ),
             ));
         }
-        if select.scan.is_some() || select.on_empty.is_some() || exits_loop {
+        if select.scan.is_some()
+            || select.on_empty.is_some()
+            || exits_loop
+            || select.others.is_some()
+        {
             bound_inputs(layout, &policy, identity_feature.as_deref())
                 .map_err(|detail| failure(SELECT_INVALID, format!("upper_bound {detail}")))?;
         }
@@ -583,6 +626,7 @@ pub(super) fn prepare_select_steps(
             confirm: select.confirm(),
             track_px: select.track_px,
             exits_loop,
+            pass_over: select.others == Some(SelectOthers::PassOver),
         };
         operation.prepared_select = Some(Box::new(prepared));
     }
@@ -620,6 +664,50 @@ fn track_refusal(select: &TaskSelect, layout: &CandidateLayout) -> Option<String
         }
         (true, Some(_)) => None,
     }
+}
+
+/// Workflow #482 K1-S1 (`contracts/selection-graph.md`, "Passing over a name out of the
+/// dictionary"): why admission refuses a step's `others: pass_over`, if it does, the first that
+/// holds: the step opens a round of a linear loop (`others loop=declared`), its scan seeks its page
+/// (`others seek=declared`), its layout does not reject an unknown identity (`others
+/// layout=not_reject`), it has no identity feature (`others identity=absent`) or one that is not
+/// read as text (`others identity=not_text`: only an OCR read is marked none of the keys), or it
+/// is a single-frame select whose layout is not `fixed_slots` (`others layout=not_fixed_slots`,
+/// the layout whose every slot one frame reads, as for `on_empty`).
+fn others_refusal(
+    select: &TaskSelect,
+    layout: &CandidateLayout,
+    identity_feature: Option<&str>,
+    exits_loop: bool,
+) -> Option<String> {
+    let identity = identity_feature
+        .and_then(|name| layout.features.iter().find(|feature| feature.name == name))
+        .and_then(|feature| feature.identity.as_ref());
+    let refusal = if exits_loop {
+        "others loop=declared"
+    } else if select
+        .scan
+        .as_ref()
+        .is_some_and(ScanDeclaration::declares_seek)
+    {
+        "others seek=declared"
+    } else if layout.unknown_identity != UnknownIdentityHandling::Reject {
+        "others layout=not_reject"
+    } else if identity.is_none() {
+        "others identity=absent"
+    } else if !identity.is_some_and(|identity| {
+        matches!(
+            identity.recognition,
+            CandidateIdentityRecognition::OcrAliases { .. }
+        )
+    }) {
+        "others identity=not_text"
+    } else if select.scan.is_none() && layout.kind != CandidateLayoutKind::FixedSlots {
+        "others layout=not_fixed_slots"
+    } else {
+        return None;
+    };
+    Some(refusal.to_owned())
 }
 
 /// The layout's one identity feature, when it declares exactly one (Workflow #308 SEL-L4b): the
@@ -1686,7 +1774,14 @@ impl PreparedContainedTask {
                 .into());
             }
         }
-        let (projection, origins, _) = self.project_transaction_placed(
+        // Workflow #482 K1-S1: with what the identity mapping judged beside the projection, which
+        // a step that passes over marks its candidates' names by.
+        let TransactionProjection {
+            projection,
+            origins,
+            judged,
+            ..
+        } = self.project_transaction_judged(
             runtime,
             operation,
             observation,
@@ -1717,20 +1812,30 @@ impl PreparedContainedTask {
         )?;
         let mut record =
             selection_record(prepared, &projection, &snapshot, now_unix_ms, &decision)?;
+        // Workflow #482 K1-S1: the candidates a step that declares `others: pass_over` passes
+        // over; none for every other step.
+        let passed_over = if prepared.pass_over {
+            passed_over_candidates(layout, &projection, &judged, prepared.identity_feature())
+        } else {
+            BTreeSet::new()
+        };
         // Workflow #308 SEL-L4b: rules 2 and 3 of S0 §3.2 apply to a single-frame select that
         // declares `on_empty`, whose record then carries `unknown_check` (§1.9). Workflow #506
-        // S1: and to one that opens a round of a linear loop.
-        let unknown_check = if prepared.on_empty_key.is_some() || prepared.exits_loop {
+        // S1: and to one that opens a round of a linear loop. Workflow #482 K1-S1: and to one
+        // that passes over, whose passed-over candidates those rules judge.
+        let checked = if prepared.ends_empty() || prepared.pass_over {
             Some(single_frame_unknown_check(
                 prepared,
                 layout,
                 &projection,
                 &decision,
+                &passed_over,
                 (&facts, &tables, now_unix_ms),
             )?)
         } else {
             None
         };
+        let unknown_check = checked.as_ref().map(|(check, _)| *check);
         record.unknown_check = unknown_check;
         let not_attempted = TaskSelectionConfirmation::NotAttempted;
         let (confirmation, result): Attempted<R::Error> = match (chosen(&decision)?, unknown_check)
@@ -1739,14 +1844,18 @@ impl PreparedContainedTask {
                 not_attempted,
                 Err(result_blocked(&decision, check.blocking, check.unknown_instances).into()),
             ),
-            (None, Some(_)) if matches!(decision.outcome, SelectionOutcome::Empty) => (
-                not_attempted,
-                Ok(SelectAttempt::Empty {
-                    outcome_key: prepared.on_empty_key.clone().unwrap_or_default(),
-                    page_label: observation.page_label.clone(),
-                    last_frame: None,
-                }),
-            ),
+            (None, Some(_))
+                if prepared.ends_empty() && matches!(decision.outcome, SelectionOutcome::Empty) =>
+            {
+                (
+                    not_attempted,
+                    Ok(SelectAttempt::Empty {
+                        outcome_key: prepared.on_empty_key.clone().unwrap_or_default(),
+                        page_label: observation.page_label.clone(),
+                        last_frame: None,
+                    }),
+                )
+            }
             (None, _) => (
                 not_attempted,
                 Err(ContainedTaskError::with_detail(
@@ -1795,6 +1904,15 @@ impl PreparedContainedTask {
             selection: Box::new(record),
             run_ending,
         });
+        // Workflow #482 K1-S1: after the decision's record, the row of what a step that passes
+        // over passed over (`selection_passed_over`, 0 included), for every end but a run-ending
+        // one.
+        let recorded = match (recorded, &checked) {
+            (Ok(()), Some((_, cells))) if prepared.pass_over && !run_ending => {
+                runtime.record_select_passed_over(passed_over_row(&operation.id, cells))
+            }
+            (recorded, _) => recorded,
+        };
         let now = super::budget_observation_now(runtime, timing.pace());
         match recorded {
             Err(error) if !run_ending => Err(ContainedTaskRunError::Boundary(error)),
@@ -2321,6 +2439,11 @@ impl PreparedContainedTask {
             remaining,
         )?;
         session.pin_seek(&self.control.package_id)?;
+        // Workflow #482 K1-S1: a step that passes over marks each viewport's names and judges
+        // its positions by those marks.
+        if prepared.pass_over {
+            session.passing_over();
+        }
         let draw = step_point_draw(runtime, step_index, &operation.id)?;
         let mut source = RuntimeScanSource::new(
             self,
@@ -2331,7 +2454,8 @@ impl PreparedContainedTask {
             first,
             (step_index, timing, deadline, draw),
             false,
-        );
+        )
+        .marking_names(prepared.pass_over);
         // Workflow #506 S1: a step that opens a round of a linear loop ends empty as one that
         // declares `on_empty` does.
         let selection = session.select(
@@ -2345,6 +2469,7 @@ impl PreparedContainedTask {
             unknown_check,
             confirmation,
             end,
+            passed_over,
         } = selection?;
         let end = match end {
             ScanSelectEnd::Failed(ContainedTaskRunError::Boundary(error))
@@ -2405,6 +2530,14 @@ impl PreparedContainedTask {
             selection: Box::new(record),
             run_ending,
         });
+        // Workflow #482 K1-S1: after the decision's record, the row of what a scan that passes
+        // over passed over, as a single-frame select writes it.
+        let recorded = match (recorded, passed_over) {
+            (Ok(()), Some(cells)) if !run_ending => {
+                runtime.record_select_passed_over(passed_over_row(&operation.id, &cells))
+            }
+            (recorded, _) => recorded,
+        };
         match recorded {
             Err(error) if !run_ending => Err(ContainedTaskRunError::Boundary(error)),
             _ => result,
@@ -2485,13 +2618,19 @@ fn scan_click(
 /// identity) and those the evaluator dropped as unknown, each bounded at its Known identity, or
 /// over the whole domain without one, with the pinned `facts` at their instant. Workflow #357
 /// DB-2 (M-357a v1.1 §4.3): a static table drop is no unknown instance.
+///
+/// Workflow #482 K1-S1: a candidate of `passed_over` stays an unknown instance; when the decision
+/// selected, its bound leaves the chosen candidate's identity out of the domain. Beside the check,
+/// each passed-over candidate as the row `selection_passed_over` names it: its slot (its
+/// `instance_index`) and, when it is one the decision did not stand by, why.
 fn single_frame_unknown_check(
     prepared: &PreparedSelect,
     layout: &CandidateLayout,
     projection: &CandidateProjection,
     decision: &SelectionDecision,
+    passed_over: &BTreeSet<String>,
     (facts, tables, now_unix_ms): (&SelectionFactSnapshot, &SelectionTables, u64),
-) -> Result<TaskSelectionUnknownCheck, ContainedTaskError> {
+) -> Result<(TaskSelectionUnknownCheck, Vec<PassedOverCell>), ContainedTaskError> {
     let evaluated = decision
         .candidates
         .iter()
@@ -2505,24 +2644,40 @@ fn single_frame_unknown_check(
         .iter()
         .filter(|candidate| candidate.actionable && !evaluated.contains(candidate.id.as_str()))
         .collect::<Vec<_>>();
-    let upper = if unknown.is_empty() {
+    let identity_of = |candidate: &actingcommand_contract::ProjectedCandidate| {
+        prepared
+            .identity_feature()
+            .and_then(|name| match candidate.features.get(name) {
+                Some(CandidateFeature::Identity { value, .. }) => Some(value.clone()),
+                _ => None,
+            })
+    };
+    // Workflow #482 K1-S1: the identity of the candidate the decision chose, if it chose one, for
+    // a step that passed over a candidate.
+    let chosen_identity = if passed_over.is_empty() {
         None
     } else {
+        chosen(decision)?
+            .and_then(|candidate_id| projection.candidate(candidate_id))
+            .and_then(identity_of)
+    };
+    // Each unknown instance's own bound, in projection order.
+    let mut bounds = Vec::with_capacity(unknown.len());
+    if !unknown.is_empty() {
         let (field_domains, domain) =
             bound_inputs(layout, &prepared.policy, prepared.identity_feature()).map_err(
                 |detail| {
                     ContainedTaskError::with_detail(SELECT_INVALID, format!("upper_bound {detail}"))
                 },
             )?;
-        let mut upper = Bound::None;
-        for candidate in &unknown {
-            let identities = prepared
-                .identity_feature()
-                .and_then(|name| match candidate.features.get(name) {
-                    Some(CandidateFeature::Identity { value, .. }) => Some(vec![value.clone()]),
-                    _ => None,
-                })
-                .unwrap_or_else(|| domain.clone());
+        for &candidate in &unknown {
+            let mut identities =
+                identity_of(candidate).map_or_else(|| domain.clone(), |identity| vec![identity]);
+            if passed_over.contains(&candidate.id)
+                && let Some(chosen) = &chosen_identity
+            {
+                identities.retain(|identity| identity != chosen);
+            }
             let bound = upper_bound_with_tables(
                 &prepared.policy,
                 tables,
@@ -2534,16 +2689,57 @@ fn single_frame_unknown_check(
             .map_err(|error| {
                 ContainedTaskError::with_detail(SELECTION_EVALUATION_FAILED, error.to_string())
             })?;
-            upper = upper.max(Bound::from(bound));
+            bounds.push(Bound::from(bound));
         }
-        Some(upper)
-    };
+    }
+    let upper = (!unknown.is_empty()).then(|| bounds.iter().copied().fold(Bound::None, Bound::max));
     let unknown_instances = u32::try_from(unknown.len()).unwrap_or(u32::MAX);
-    Ok(TaskSelectionUnknownCheck {
-        unknown_instances,
-        blocking: decision_blocking(decision, upper, unknown_instances)?,
-        upper_bound: record_bound(upper),
-    })
+    let blocking = decision_blocking(decision, upper, unknown_instances)?;
+    let cells = unknown
+        .iter()
+        .zip(&bounds)
+        .filter(|(candidate, _)| passed_over.contains(&candidate.id))
+        .map(|(candidate, bound)| {
+            Ok(PassedOverCell {
+                place: CellPlace::Slot(candidate.instance_index),
+                blocking: cell_blocking(decision, blocking, *bound)?,
+            })
+        })
+        .collect::<Result<Vec<_>, ContainedTaskError>>()?;
+    Ok((
+        TaskSelectionUnknownCheck {
+            unknown_instances,
+            blocking,
+            upper_bound: record_bound(upper),
+        },
+        cells,
+    ))
+}
+
+/// Workflow #482 K1-S1 (`contracts/selection-graph.md`, "Passing over a name out of the
+/// dictionary"): the actionable candidates of `projection` whose identity feature `identity_feature`
+/// the identity mapping marked none of the step's keys, by the one judgement a list reading passes
+/// over by ([`CandidateLayout::name_mark`]): a name read, at or above its confidence floor, further
+/// than `max_distance + minimum_margin` from every alias. None without an identity feature.
+fn passed_over_candidates(
+    layout: &CandidateLayout,
+    projection: &CandidateProjection,
+    judged: &CandidatePoolJudgements,
+    identity_feature: Option<&str>,
+) -> BTreeSet<String> {
+    let Some(feature) = identity_feature else {
+        return BTreeSet::new();
+    };
+    projection
+        .candidates()
+        .iter()
+        .filter(|candidate| {
+            candidate.actionable
+                && layout.name_mark(projection, judged, &candidate.id, feature)
+                    == CandidateNameMark::NoneOfTheKeys
+        })
+        .map(|candidate| candidate.id.clone())
+        .collect()
 }
 
 /// One select step evaluated offline on a saved frame (Workflow #308; the `actinglab select`
@@ -3064,6 +3260,7 @@ mod tests {
             confirm: SelectConfirm::CandidateSet,
             track_px: None,
             exits_loop: false,
+            pass_over: false,
         }));
         let mut pack: actingcommand_recognition_pack::RecognitionPack =
             serde_json::from_value(serde_json::json!({

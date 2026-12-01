@@ -216,6 +216,12 @@ actingcommand_contract::outcome_codes! {
         SelectionResultBlocked => "selection_result_blocked": error / pack_logic_mismatch,
         SelectionIdentityUnconfirmed => "selection_identity_unconfirmed": error / pack_logic_mismatch,
         SelectionIdentityMismatch => "selection_identity_mismatch": error / pack_logic_mismatch,
+        // Workflow #482 K1-S1 (`contracts/selection-graph.md`, "Passing over a name out of the
+        // dictionary"): what a select step that declares `others: pass_over` passed over, a task
+        // diagnostic row of the phase `select` (keys `pack_operation_id`, `count`;
+        // `passed_over_slots`, `passed_over_positions`).
+        /// Info. A select step that passes over judged its decision.
+        SelectionPassedOver => "selection_passed_over": info / none,
         // Post-admission OCR.
         OcrFieldsMissing => "ocr_fields_missing": error / declaration_error,
         OcrFieldsDictionaryMissing => "ocr_fields_dictionary_missing": error / declaration_error,

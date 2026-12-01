@@ -61,7 +61,8 @@ const READ_LIST_MEMBERS: &[&str] = &[
 ];
 
 /// Workflow #503 LIST-A (`package` revision 27): the optional member of a `read_list` object, and
-/// the one word of its closed vocabulary.
+/// the one word of its closed vocabulary. Workflow #482 K1-S1 (`package` revision 38): the same
+/// member of a `select` object, with the same one word.
 const READ_LIST_OTHERS: &str = "others";
 const READ_LIST_PASS_OVER: &str = "pass_over";
 
@@ -1359,7 +1360,7 @@ impl Declaration<'_> {
     /// declares its `guard` and its `expect_after`, and is never an unguarded trusted
     /// coordinate. Whether the layout and the policy fit the task is checked with the policy
     /// document (`select_policy`). It may also declare `scan`, `on_empty`, (Workflow #411 B4)
-    /// `confirm` and (Workflow #404 FS-3) `track_px`.
+    /// `confirm`, (Workflow #404 FS-3) `track_px` and (Workflow #482 K1-S1) `others`.
     fn select_step(
         &self,
         operation: &Map<String, Value>,
@@ -1377,6 +1378,7 @@ impl Declaration<'_> {
                 "on_empty",
                 "confirm",
                 "track_px",
+                READ_LIST_OTHERS,
             ],
         )?;
         let layout_pointer = child(&select_pointer, "layout_id");
@@ -1458,6 +1460,17 @@ impl Declaration<'_> {
         // select over a `repeated_anchor` layout.
         if let Some(track_px) = select.get("track_px").filter(|value| !value.is_null()) {
             self.unsigned(track_px, &child(&select_pointer, "track_px"))?;
+        }
+        // Workflow #482 K1-S1 (package revision 38): `others`, when declared (a `null` is an absent
+        // one), is the word `pass_over`, as a list reading's is; Runtime admission checks the
+        // step it stands on.
+        if declares(select, READ_LIST_OTHERS) {
+            let others_pointer = child(&select_pointer, READ_LIST_OTHERS);
+            let others = &select[READ_LIST_OTHERS];
+            self.string(others, &others_pointer)?;
+            if others.as_str() != Some(READ_LIST_PASS_OVER) {
+                return Err(self.error(&others_pointer, ResourceDeclarationReason::InvalidValue));
+            }
         }
         Ok(())
     }
