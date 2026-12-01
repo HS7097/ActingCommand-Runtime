@@ -8,20 +8,33 @@
 //! [`HostProgramRoles`] (MuMu's are in `mumu_host.rs`, the one file that names them). Every system
 //! call goes through [`DesktopSystem`], so the read is tested on a fake one: [`SystemDesktop`] makes
 //! the calls on Windows and answers [`DesktopSystemError::Unsupported`] on every other platform.
-//! Nothing here creates, switches or closes a desktop it did not open, and nothing starts, stops or
-//! ends a process; no call sends a window message, so none of them waits on another process.
+//! Nothing the read calls creates, switches or closes a desktop it did not open, or starts, stops
+//! or ends a process (HOSTDESK-3's placement, below, is apart); no call sends a window message, so
+//! none of them waits on another process.
 //!
 //! Workflow #511 HOSTDESK-2 (the same release): the read gives where the host program runs, each
 //! desktop's emulators (one desktop too), whether a service runs twice and the desktop the calling
 //! thread runs on ([`DesktopSystem::thread_desktop_name`], the Runtime's own). Two judgements of a
 //! read, both only from what it found: the danger states ([`placement_hazard`]) and why it differs
 //! from where the setting wants the host program ([`placement_mismatch`]).
+//!
+//! Workflow #511 HOSTDESK-3 (since 0.12.115): the write primitives ([`DesktopControl`]: open or
+//! create a desktop and keep it, start a process on a desktop outside this process's job with the
+//! user's default environment, end a process only while its creation time is the one read, and
+//! wait for its exit) and the one placement built on them ([`place_host_program`]), which acts only
+//! on strong evidence: no emulator, no busy process and no service twice by the process table, and
+//! a read that could tell. It starts the host program on the target desktop when it does not run
+//! and the Runtime's own desktop is another; it replaces it when it runs on another desktop, back
+//! to back, ending nothing but the host program the read found and that program's own helpers.
+//! Everything else it leaves untouched. Like the read, every call goes through the replaceable
+//! system interfaces.
 
 use actingcommand_contract::{
-    EmulatorHostMismatch, EmulatorHostPlace, EmulatorHostPlacement, EmulatorHostSide,
-    EmulatorHostTarget, EmulatorHostUnreadable,
+    EmulatorHostMismatch, EmulatorHostPlace, EmulatorHostPlacement, EmulatorHostPlacementFailure,
+    EmulatorHostSide, EmulatorHostTarget, EmulatorHostUnreadable,
 };
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -492,6 +505,670 @@ fn side(
     }
 }
 
+/// Workflow #511 HOSTDESK-3: how long a helper process of a replaced host program is waited for
+/// once it was ended, at most (its end is certain once asked; the wait only lets it go first).
+const HELPER_EXIT_WAIT: Duration = Duration::from_secs(1);
+/// Workflow #511 HOSTDESK-3: how often a placement reads again while it waits for the host program
+/// it started to show on the target desktop.
+const PLACEMENT_POLL: Duration = Duration::from_millis(250);
+
+/// Workflow #511 HOSTDESK-3: one process to start ([`DesktopControl::start_process`]).
+#[derive(Debug, Clone, Copy)]
+pub struct ProcessStart<'a> {
+    /// The desktop of the interactive window station it starts on.
+    pub desktop: &'a str,
+    pub executable: &'a Path,
+    /// Its arguments, after the quoted executable on its command line; empty for none.
+    pub arguments: &'a str,
+    /// Its working directory.
+    pub directory: &'a Path,
+}
+
+/// Workflow #511 HOSTDESK-3: a process [`DesktopControl::start_process`] started: its id and its
+/// creation time (`None` when it could not be read).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StartedProcess {
+    pub process_id: u32,
+    pub created: Option<u64>,
+}
+
+/// Workflow #511 HOSTDESK-3: why [`DesktopControl::start_process`] started nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartError {
+    /// This platform has no window stations.
+    Unsupported,
+    /// This process is in a job that lets no child leave it (the system's error `os_error`): the
+    /// process was not started inside it either.
+    BreakawayRefused { os_error: u32 },
+    /// The system call failed with this error number.
+    Os(u32),
+}
+
+/// Workflow #511 HOSTDESK-3: what [`DesktopControl::end_process`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProcessEnd {
+    /// The process was ended and exited within the wait.
+    Exited,
+    /// The process was ended and had not exited when the wait was over.
+    StillRunning,
+    /// No process of that id was created at the time given (it ended, or the id names another
+    /// process): nothing was ended.
+    IdentityChanged,
+}
+
+/// Workflow #511 HOSTDESK-3: the system calls a placement makes that change something; the
+/// program's are [`SystemDesktop`] and a test passes its own.
+pub trait DesktopControl {
+    /// Whether a file is at `path`.
+    fn executable_exists(&self, path: &Path) -> bool;
+    /// Opens the desktop `name` of this process's window station, creating it when it does not
+    /// exist, and keeps it open for the life of this process; the default desktop is neither
+    /// created nor kept.
+    fn open_desktop(&self, name: &str) -> Result<(), DesktopSystemError>;
+    /// Whether a process started now can be started outside this process's job: `true` when this
+    /// process is in no job, or its job lets a child leave it.
+    fn breakaway_allowed(&self) -> Result<bool, DesktopSystemError>;
+    /// Starts `start` on its desktop, outside this process's job, with the user's default
+    /// environment (none of this process's own), inheriting no handle.
+    fn start_process(&self, start: &ProcessStart<'_>) -> Result<StartedProcess, StartError>;
+    /// Ends the process `process_id` only while it is the process created at `created`, and waits
+    /// at most `wait` for its exit.
+    fn end_process(
+        &self,
+        process_id: u32,
+        created: u64,
+        wait: Duration,
+    ) -> Result<ProcessEnd, DesktopSystemError>;
+    /// Waits `duration` (a test's clock moves instead).
+    fn pause(&self, duration: Duration);
+}
+
+/// Workflow #511 HOSTDESK-3: the processes of a host program beyond the roles of the read.
+#[derive(Debug, Clone, Copy)]
+pub struct HostProgramProcesses {
+    /// The image names of the processes whose running means an emulator is being started, runs or
+    /// is being stopped, beside an emulator's own: while one runs, nothing is placed.
+    pub busy: &'static [&'static str],
+    /// The image names of the helper processes the host program starts: those that are the
+    /// replaced host program's own children are ended once its successor was started.
+    pub helpers: &'static [&'static str],
+    /// The image names of the host program's updater: while one runs, nothing is placed.
+    pub updaters: &'static [&'static str],
+}
+
+/// Workflow #511 HOSTDESK-3: one host program to place: its roles, its other processes and its
+/// executable.
+#[derive(Debug, Clone, Copy)]
+pub struct HostProgram<'a> {
+    pub roles: &'a HostProgramRoles,
+    pub processes: &'a HostProgramProcesses,
+    pub executable: &'a Path,
+}
+
+/// Workflow #511 HOSTDESK-3: one placement's request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostPlacementRequest {
+    /// The desktop the host program belongs on.
+    pub target_desktop: String,
+    /// The bound of the whole placement: the replaced host program's exit and the new one showing
+    /// on the target desktop.
+    pub wait: Duration,
+    /// Whether an attempt may be made now (`false` within the spacing since the latest one).
+    pub may_attempt: bool,
+}
+
+/// Workflow #511 HOSTDESK-3: what one placement did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HostPlacementReport {
+    /// Nothing to do, or nothing may be done: an emulator, a busy process or a service twice
+    /// runs, the host program already runs on the target desktop, it does not run and the
+    /// Runtime's own desktop is the target (the vendor's command line brings it up there), or the
+    /// processes changed under the placement. Nothing was done.
+    Untouched,
+    /// The read could not tell: why, the desktop it concerns and the system's error. Nothing was
+    /// done.
+    Unread {
+        cause: EmulatorHostUnreadable,
+        desktop: Option<String>,
+        os_error: Option<u32>,
+    },
+    /// A start or a replacement was due, within the spacing since the latest attempt: nothing was
+    /// done.
+    Spaced,
+    /// A start or a replacement was due while the updater `process_id` runs: nothing was done.
+    UpdaterRunning { process_id: u32 },
+    /// The host program did not run; the one started, `process_id`, was seen alone on the target
+    /// desktop `elapsed` after the placement began.
+    Started { process_id: u32, elapsed: Duration },
+    /// The host program `replaced` on another desktop was ended and `process_id` started on the
+    /// target desktop with its arguments, seen there alone `elapsed` after the placement began;
+    /// `helpers_ended` of the replaced one's helpers were ended, `helpers_left` could not be.
+    Replaced {
+        process_id: u32,
+        replaced: u32,
+        helpers_ended: u32,
+        helpers_left: u32,
+        elapsed: Duration,
+    },
+    /// This process's job lets no child leave it (or that could not be read, `os_error`): nothing
+    /// was started inside it. `replaced`: the host program ended before the start was refused.
+    BreakawayRefused {
+        replaced: Option<u32>,
+        os_error: Option<u32>,
+    },
+    /// The step `failure` failed: the system's error, the host program started (`process_id`) and
+    /// the one ended (`replaced`), when there are.
+    Failed {
+        failure: EmulatorHostPlacementFailure,
+        os_error: Option<u32>,
+        process_id: Option<u32>,
+        replaced: Option<u32>,
+    },
+}
+
+/// Workflow #511 HOSTDESK-3: one placement of `program` on the desktop `request` names, through
+/// `system` and `control`. `None` when the platform has no window stations. It reads first, and
+/// acts only on strong evidence:
+/// - no process of an emulator or a busy process runs (by the process table, not only the
+///   windows), no service runs twice, and the read could tell (else `unread`);
+/// - the host program does not run, the Runtime's own desktop is known and is not the target:
+///   it is started on the target desktop without arguments;
+/// - exactly one host program runs, on another desktop than the target: it is replaced, back to
+///   back: ended only while its creation time is the read's, waited for, and started again at
+///   once on the target desktop with its own arguments; then the helpers that are its own
+///   children (by their parent and created after it) are ended, and nothing else;
+/// - everything else is `untouched`.
+///
+/// Due work is `updater_running` while an updater runs and `spaced` while `request.may_attempt`
+/// is `false`; both do nothing. Every attempt first checks the executable, the desktop and the
+/// job, so those failures end or start nothing; a fresh listing just before the end or the start
+/// makes a placement that finds an emulator or a busy process `untouched`. The started host
+/// program must then be seen alone with its windows on the target desktop within `request.wait`.
+pub fn place_host_program(
+    system: &dyn DesktopSystem,
+    control: &dyn DesktopControl,
+    program: &HostProgram<'_>,
+    request: &HostPlacementRequest,
+) -> Option<HostPlacementReport> {
+    let started = system.now();
+    let target = request.target_desktop.as_str();
+    let placement = read_host_placement(system, program.roles, HOST_PLACEMENT_READ_BOUND)?;
+    if let EmulatorHostPlace::Unreadable {
+        cause,
+        desktop,
+        os_error,
+    } = &placement.host
+    {
+        return Some(HostPlacementReport::Unread {
+            cause: *cause,
+            desktop: desktop.clone(),
+            os_error: *os_error,
+        });
+    }
+    let listed = match system.processes_named(&placement_names(program)) {
+        Ok(listed) => listed,
+        Err(DesktopSystemError::Unsupported) => return None,
+        Err(error) => return Some(unlisted(error)),
+    };
+    let Some(plan) = placement_plan(&placement, &listed, program, target) else {
+        return Some(HostPlacementReport::Untouched);
+    };
+    if let Some(updater) = listed
+        .iter()
+        .find(|entry| named(entry, program.processes.updaters))
+    {
+        return Some(HostPlacementReport::UpdaterRunning {
+            process_id: updater.process_id,
+        });
+    }
+    if !request.may_attempt {
+        return Some(HostPlacementReport::Spaced);
+    }
+    let placing = Placing {
+        system,
+        control,
+        program,
+        target,
+        started,
+        deadline: started.saturating_add(request.wait),
+    };
+    let attempt = match plan {
+        PlacementPlan::Start => placing.start_anew(),
+        PlacementPlan::Replace { old, created } => placing.replace(&listed, old, created),
+    };
+    Some(match attempt {
+        Ok(report) | Err(report) => report,
+    })
+}
+
+/// Every image name a placement lists: the roles', the busy processes', the helpers' and the
+/// updaters'.
+fn placement_names(program: &HostProgram<'_>) -> Vec<&'static str> {
+    let roles = program.roles;
+    let processes = program.processes;
+    roles
+        .host
+        .iter()
+        .chain(roles.emulators)
+        .chain(roles.services)
+        .chain(processes.busy)
+        .chain(processes.helpers)
+        .chain(processes.updaters)
+        .copied()
+        .collect()
+}
+
+/// The processes could not be listed: the placement cannot tell, and does nothing.
+fn unlisted(error: DesktopSystemError) -> HostPlacementReport {
+    HostPlacementReport::Unread {
+        cause: EmulatorHostUnreadable::ProcessesUnlisted,
+        desktop: None,
+        os_error: match error {
+            DesktopSystemError::Os(os_error) => Some(os_error),
+            DesktopSystemError::Unsupported | DesktopSystemError::PastDeadline => None,
+        },
+    }
+}
+
+/// A failed step's report.
+const fn failed(
+    failure: EmulatorHostPlacementFailure,
+    os_error: Option<u32>,
+    process_id: Option<u32>,
+    replaced: Option<u32>,
+) -> HostPlacementReport {
+    HostPlacementReport::Failed {
+        failure,
+        os_error,
+        process_id,
+        replaced,
+    }
+}
+
+/// The system's error number of a failed call, when it has one.
+const fn os_error_of(error: DesktopSystemError) -> Option<u32> {
+    match error {
+        DesktopSystemError::Os(os_error) => Some(os_error),
+        DesktopSystemError::Unsupported | DesktopSystemError::PastDeadline => None,
+    }
+}
+
+/// What a placement found it is to do.
+enum PlacementPlan<'a> {
+    /// Start the host program, which does not run, on the target desktop.
+    Start,
+    /// Replace the host program `old`, created at `created`, by one on the target desktop.
+    Replace {
+        old: &'a ProcessSnapshotEntry,
+        created: u64,
+    },
+}
+
+/// What `placement` and the listing `listed` call for, by strong evidence only; `None`: nothing.
+fn placement_plan<'a>(
+    placement: &EmulatorHostPlacement,
+    listed: &'a [ProcessSnapshotEntry],
+    program: &HostProgram<'_>,
+    target: &str,
+) -> Option<PlacementPlan<'a>> {
+    let roles = program.roles;
+    let busy = listed
+        .iter()
+        .any(|entry| named(entry, roles.emulators) || named(entry, program.processes.busy));
+    let service_twice = roles.services.iter().any(|service| {
+        listed
+            .iter()
+            .filter(|entry| service.eq_ignore_ascii_case(&entry.image_name))
+            .count()
+            > 1
+    });
+    if busy || service_twice || placement.service_duplicated || !placement.emulators.is_empty() {
+        return None;
+    }
+    let hosts = listed
+        .iter()
+        .filter(|entry| named(entry, roles.host))
+        .collect::<Vec<_>>();
+    match &placement.host {
+        EmulatorHostPlace::NotRunning => {
+            let own = placement.runtime_desktop.as_deref()?;
+            (hosts.is_empty() && !own.eq_ignore_ascii_case(target)).then_some(PlacementPlan::Start)
+        }
+        EmulatorHostPlace::OnDesktop { desktop } => {
+            if desktop.eq_ignore_ascii_case(target) {
+                return None;
+            }
+            let &[old] = hosts.as_slice() else {
+                return None;
+            };
+            let created = old.created?;
+            Some(PlacementPlan::Replace { old, created })
+        }
+        EmulatorHostPlace::Unreadable { .. } => None,
+    }
+}
+
+/// The arguments of `command_line`, everything after its program: a program in double quotes
+/// ends at the closing quote, any other at the first blank.
+fn arguments_of(command_line: &str) -> String {
+    let line = command_line.trim_start();
+    let rest = match line.strip_prefix('"') {
+        Some(quoted) => quoted.find('"').map_or("", |end| &quoted[end + 1..]),
+        None => line
+            .find(char::is_whitespace)
+            .map_or("", |end| &line[end..]),
+    };
+    rest.trim_start().to_owned()
+}
+
+/// What a placement's read after its start found of the host program it started.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Seen {
+    /// It runs alone, its windows on the target desktop.
+    Placed,
+    /// Another host program runs.
+    Other,
+    /// It ended, and no other runs.
+    Exited,
+    /// It runs alone, its windows not (yet) all on the target desktop, or the read could not
+    /// tell.
+    Elsewhere,
+}
+
+/// One placement under way: its system interfaces, its program and target, and when it began
+/// and must end on the system's clock.
+struct Placing<'a> {
+    system: &'a dyn DesktopSystem,
+    control: &'a dyn DesktopControl,
+    program: &'a HostProgram<'a>,
+    target: &'a str,
+    started: Duration,
+    deadline: Duration,
+}
+
+impl Placing<'_> {
+    /// What is left of the placement's bound.
+    fn left(&self) -> Duration {
+        self.deadline.saturating_sub(self.system.now())
+    }
+
+    fn elapsed(&self) -> Duration {
+        self.system.now().saturating_sub(self.started)
+    }
+
+    /// The checks before anything is ended or started: the executable is there, the target
+    /// desktop is open (created when it did not exist), and a process can leave this process's
+    /// job. The working directory, the executable's own.
+    fn prepare(&self) -> Result<&Path, HostPlacementReport> {
+        let executable = self.program.executable;
+        let directory = executable
+            .parent()
+            .filter(|_| self.control.executable_exists(executable));
+        let Some(directory) = directory else {
+            return Err(failed(
+                EmulatorHostPlacementFailure::ExecutableMissing,
+                None,
+                None,
+                None,
+            ));
+        };
+        self.control.open_desktop(self.target).map_err(|error| {
+            failed(
+                EmulatorHostPlacementFailure::DesktopUnopenable,
+                os_error_of(error),
+                None,
+                None,
+            )
+        })?;
+        match self.control.breakaway_allowed() {
+            Ok(true) => Ok(directory),
+            Ok(false) => Err(HostPlacementReport::BreakawayRefused {
+                replaced: None,
+                os_error: None,
+            }),
+            Err(error) => Err(HostPlacementReport::BreakawayRefused {
+                replaced: None,
+                os_error: os_error_of(error),
+            }),
+        }
+    }
+
+    /// A fresh listing just before the end or the start: `Some` report when an emulator or a busy
+    /// process runs (`untouched`), when `with_hosts` and a host program runs (`untouched`), or
+    /// when the listing failed (`unread`).
+    fn changed_meanwhile(&self, with_hosts: bool) -> Option<HostPlacementReport> {
+        let roles = self.program.roles;
+        let mut names = roles
+            .emulators
+            .iter()
+            .chain(self.program.processes.busy)
+            .copied()
+            .collect::<Vec<_>>();
+        if with_hosts {
+            names.extend(roles.host.iter().copied());
+        }
+        match self.system.processes_named(&names) {
+            Ok(running) if running.is_empty() => None,
+            Ok(_) => Some(HostPlacementReport::Untouched),
+            Err(error) => Some(unlisted(error)),
+        }
+    }
+
+    /// Starts the host program on the target desktop with `arguments`; `replaced` names the host
+    /// program ended before it, for the report of a failure.
+    fn start(
+        &self,
+        directory: &Path,
+        arguments: &str,
+        replaced: Option<u32>,
+    ) -> Result<StartedProcess, HostPlacementReport> {
+        let start = ProcessStart {
+            desktop: self.target,
+            executable: self.program.executable,
+            arguments,
+            directory,
+        };
+        self.control
+            .start_process(&start)
+            .map_err(|error| match error {
+                StartError::BreakawayRefused { os_error } => {
+                    HostPlacementReport::BreakawayRefused {
+                        replaced,
+                        os_error: Some(os_error),
+                    }
+                }
+                StartError::Os(os_error) => failed(
+                    EmulatorHostPlacementFailure::StartFailed,
+                    Some(os_error),
+                    None,
+                    replaced,
+                ),
+                StartError::Unsupported => failed(
+                    EmulatorHostPlacementFailure::StartFailed,
+                    None,
+                    None,
+                    replaced,
+                ),
+            })
+    }
+
+    /// The host program does not run: started on the target desktop without arguments, as the
+    /// vendor's own shortcut starts it, and seen there.
+    fn start_anew(&self) -> Result<HostPlacementReport, HostPlacementReport> {
+        let directory = self.prepare()?;
+        if let Some(report) = self.changed_meanwhile(true) {
+            return Ok(report);
+        }
+        let started = self.start(directory, "", None)?;
+        self.verify(started, None)?;
+        Ok(HostPlacementReport::Started {
+            process_id: started.process_id,
+            elapsed: self.elapsed(),
+        })
+    }
+
+    /// The host program `old` (created at `created`) runs on another desktop: replaced back to
+    /// back by one on the target desktop with its own arguments; then its own helpers in
+    /// `listed` are ended.
+    fn replace(
+        &self,
+        listed: &[ProcessSnapshotEntry],
+        old: &ProcessSnapshotEntry,
+        created: u64,
+    ) -> Result<HostPlacementReport, HostPlacementReport> {
+        let command_line = self
+            .system
+            .process_command_line(old.process_id)
+            .ok_or_else(|| {
+                failed(
+                    EmulatorHostPlacementFailure::CommandLineUnreadable,
+                    None,
+                    None,
+                    None,
+                )
+            })?;
+        let arguments = arguments_of(&command_line);
+        // Its own helpers only: children of this host program by their parent, created after it.
+        let helpers = listed
+            .iter()
+            .filter(|entry| {
+                named(entry, self.program.processes.helpers)
+                    && entry.parent_process_id == old.process_id
+                    && entry.created.is_some_and(|at| at >= created)
+            })
+            .collect::<Vec<_>>();
+        let directory = self.prepare()?;
+        if let Some(report) = self.changed_meanwhile(false) {
+            return Ok(report);
+        }
+        let replaced = Some(old.process_id);
+        match self
+            .control
+            .end_process(old.process_id, created, self.left())
+        {
+            Ok(ProcessEnd::Exited) => {}
+            Ok(ProcessEnd::IdentityChanged) => {
+                return Err(failed(
+                    EmulatorHostPlacementFailure::HostIdentityChanged,
+                    None,
+                    None,
+                    None,
+                ));
+            }
+            Ok(ProcessEnd::StillRunning) => {
+                return Err(failed(
+                    EmulatorHostPlacementFailure::ExitTimedOut,
+                    None,
+                    None,
+                    replaced,
+                ));
+            }
+            Err(error) => {
+                return Err(failed(
+                    EmulatorHostPlacementFailure::EndFailed,
+                    os_error_of(error),
+                    None,
+                    None,
+                ));
+            }
+        }
+        let started = self.start(directory, &arguments, replaced)?;
+        let (helpers_ended, helpers_left) = self.end_helpers(&helpers);
+        self.verify(started, replaced)?;
+        Ok(HostPlacementReport::Replaced {
+            process_id: started.process_id,
+            replaced: old.process_id,
+            helpers_ended,
+            helpers_left,
+            elapsed: self.elapsed(),
+        })
+    }
+
+    /// Ends each of `helpers` while it is the process the listing found: how many were ended,
+    /// and how many could not be (one that already ended is neither).
+    fn end_helpers(&self, helpers: &[&ProcessSnapshotEntry]) -> (u32, u32) {
+        let mut ended = 0u32;
+        let mut left = 0u32;
+        for helper in helpers {
+            let Some(created) = helper.created else {
+                left = left.saturating_add(1);
+                continue;
+            };
+            let wait = HELPER_EXIT_WAIT.min(self.left());
+            match self.control.end_process(helper.process_id, created, wait) {
+                Ok(ProcessEnd::Exited | ProcessEnd::StillRunning) => {
+                    ended = ended.saturating_add(1);
+                }
+                Ok(ProcessEnd::IdentityChanged) => {}
+                Err(_) => left = left.saturating_add(1),
+            }
+        }
+        (ended, left)
+    }
+
+    /// Waits within the bound until the host program `started` runs alone with its windows on
+    /// the target desktop; else the failure the last read found.
+    fn verify(
+        &self,
+        started: StartedProcess,
+        replaced: Option<u32>,
+    ) -> Result<(), HostPlacementReport> {
+        let process_id = Some(started.process_id);
+        loop {
+            let seen = self.seen(started);
+            match seen {
+                Seen::Placed => return Ok(()),
+                Seen::Exited => {
+                    return Err(failed(
+                        EmulatorHostPlacementFailure::HostExited,
+                        None,
+                        process_id,
+                        replaced,
+                    ));
+                }
+                Seen::Other | Seen::Elsewhere => {}
+            }
+            let left = self.left();
+            if left.is_zero() {
+                let failure = if seen == Seen::Other {
+                    EmulatorHostPlacementFailure::OtherHostRunning
+                } else {
+                    EmulatorHostPlacementFailure::NotSeenOnTarget
+                };
+                return Err(failed(failure, None, process_id, replaced));
+            }
+            self.control.pause(PLACEMENT_POLL.min(left));
+        }
+    }
+
+    /// One read after the start: where the host program runs, then which host programs run.
+    fn seen(&self, started: StartedProcess) -> Seen {
+        let on_target = matches!(
+            read_host_placement(self.system, self.program.roles, HOST_PLACEMENT_READ_BOUND),
+            Some(EmulatorHostPlacement {
+                host: EmulatorHostPlace::OnDesktop { ref desktop },
+                ..
+            }) if desktop.eq_ignore_ascii_case(self.target)
+        );
+        let Ok(hosts) = self.system.processes_named(self.program.roles.host) else {
+            return Seen::Elsewhere;
+        };
+        let ours = |entry: &ProcessSnapshotEntry| {
+            entry.process_id == started.process_id
+                && (started.created.is_none() || entry.created == started.created)
+        };
+        if hosts.iter().any(|entry| !ours(entry)) {
+            Seen::Other
+        } else if !hosts.iter().any(ours) {
+            Seen::Exited
+        } else if on_target {
+            Seen::Placed
+        } else {
+            Seen::Elsewhere
+        }
+    }
+}
+
 /// The system's desktops: the Windows calls on Windows, [`DesktopSystemError::Unsupported`] on
 /// every other platform.
 #[derive(Debug, Clone, Copy, Default)]
@@ -587,32 +1264,121 @@ impl DesktopSystem for SystemDesktop {
     }
 }
 
-/// The Windows calls: each opens only what it reads and closes it again; none creates or switches
-/// a desktop or touches a process beyond a limited query.
+/// Workflow #511 HOSTDESK-3: the Windows calls that change something.
+#[cfg(windows)]
+impl DesktopControl for SystemDesktop {
+    fn executable_exists(&self, path: &Path) -> bool {
+        path.is_file()
+    }
+
+    fn open_desktop(&self, name: &str) -> Result<(), DesktopSystemError> {
+        os::open_desktop(name)
+    }
+
+    fn breakaway_allowed(&self) -> Result<bool, DesktopSystemError> {
+        os::breakaway_allowed()
+    }
+
+    fn start_process(&self, start: &ProcessStart<'_>) -> Result<StartedProcess, StartError> {
+        os::start_process(start)
+    }
+
+    fn end_process(
+        &self,
+        process_id: u32,
+        created: u64,
+        wait: Duration,
+    ) -> Result<ProcessEnd, DesktopSystemError> {
+        os::end_process(process_id, created, wait)
+    }
+
+    fn pause(&self, duration: Duration) {
+        std::thread::sleep(duration);
+    }
+}
+
+/// Workflow #511 HOSTDESK-3: no window station, so nothing to change.
+#[cfg(not(windows))]
+impl DesktopControl for SystemDesktop {
+    fn executable_exists(&self, path: &Path) -> bool {
+        path.is_file()
+    }
+
+    fn open_desktop(&self, _name: &str) -> Result<(), DesktopSystemError> {
+        Err(DesktopSystemError::Unsupported)
+    }
+
+    fn breakaway_allowed(&self) -> Result<bool, DesktopSystemError> {
+        Err(DesktopSystemError::Unsupported)
+    }
+
+    fn start_process(&self, _start: &ProcessStart<'_>) -> Result<StartedProcess, StartError> {
+        Err(StartError::Unsupported)
+    }
+
+    fn end_process(
+        &self,
+        _process_id: u32,
+        _created: u64,
+        _wait: Duration,
+    ) -> Result<ProcessEnd, DesktopSystemError> {
+        Err(DesktopSystemError::Unsupported)
+    }
+
+    fn pause(&self, duration: Duration) {
+        std::thread::sleep(duration);
+    }
+}
+
+/// The Windows calls: each read opens only what it reads and closes it again, and creates or
+/// switches no desktop or touches a process beyond a limited query. Workflow #511 HOSTDESK-3: the
+/// calls that change something are apart, at the end: they create or open a desktop and keep it,
+/// start a process, and end one.
 #[cfg(windows)]
 mod os {
-    use super::{DesktopSystemError, ProcessSnapshotEntry};
+    use super::{
+        DEFAULT_DESKTOP, DesktopSystemError, INTERACTIVE_WINDOW_STATION, ProcessEnd,
+        ProcessSnapshotEntry, ProcessStart, StartError, StartedProcess,
+    };
+    use std::collections::BTreeMap;
     use std::ffi::c_void;
     use std::mem::{size_of, zeroed};
-    use std::time::Instant;
+    use std::os::windows::ffi::OsStrExt;
+    use std::ptr::{null, null_mut};
+    use std::sync::{Mutex, PoisonError};
+    use std::time::{Duration, Instant};
     use windows_sys::Win32::Foundation::{
-        CloseHandle, ERROR_NO_MORE_FILES, FILETIME, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
-        SetLastError,
+        CloseHandle, ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER, ERROR_NO_MORE_FILES, FILETIME,
+        GENERIC_ALL, GetLastError, HANDLE, INVALID_HANDLE_VALUE, SetLastError, WAIT_OBJECT_0,
+        WAIT_TIMEOUT,
     };
+    use windows_sys::Win32::Security::{TOKEN_DUPLICATE, TOKEN_IMPERSONATE, TOKEN_QUERY};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
         TH32CS_SNAPPROCESS,
     };
+    use windows_sys::Win32::System::Environment::{
+        CreateEnvironmentBlock, DestroyEnvironmentBlock,
+    };
+    use windows_sys::Win32::System::JobObjects::{
+        IsProcessInJob, JOB_OBJECT_LIMIT_BREAKAWAY_OK, JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+        QueryInformationJobObject,
+    };
     use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
     use windows_sys::Win32::System::StationsAndDesktops::{
-        CloseDesktop, DESKTOP_ENUMERATE, DESKTOP_READOBJECTS, EnumDesktopWindows, EnumDesktopsW,
-        GetProcessWindowStation, GetThreadDesktop, GetUserObjectInformationW, OpenDesktopW,
-        UOI_NAME,
+        CloseDesktop, CreateDesktopW, DESKTOP_ENUMERATE, DESKTOP_READOBJECTS, EnumDesktopWindows,
+        EnumDesktopsW, GetProcessWindowStation, GetThreadDesktop, GetUserObjectInformationW,
+        OpenDesktopW, UOI_NAME,
     };
     use windows_sys::Win32::System::Threading::{
-        GetCurrentThreadId, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        CREATE_BREAKAWAY_FROM_JOB, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, GetCurrentProcess,
+        GetCurrentThreadId, GetProcessTimes, OpenProcess, OpenProcessToken, PROCESS_INFORMATION,
+        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, STARTUPINFOW,
+        TerminateProcess, WaitForSingleObject,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+    use windows_sys::core::BOOL;
 
     /// The longest window station or desktop name read, in UTF-16 units.
     const NAME_UNITS: usize = 256;
@@ -882,6 +1648,12 @@ mod os {
             return None;
         }
         let handle = OwnedHandle(handle);
+        creation_time(handle.0)
+    }
+
+    /// The creation time of the process `handle` (a live handle with at least limited query
+    /// access), in the system's 100 ns units since 1601; `None` when it cannot be read.
+    fn creation_time(handle: HANDLE) -> Option<u64> {
         // SAFETY: an all-zero FILETIME is a valid value.
         let mut creation: FILETIME = unsafe { zeroed() };
         // SAFETY: as above.
@@ -890,9 +1662,8 @@ mod os {
         let mut kernel: FILETIME = unsafe { zeroed() };
         // SAFETY: as above.
         let mut user: FILETIME = unsafe { zeroed() };
-        // SAFETY: a live handle opened for a limited query and four writable FILETIMEs.
-        if unsafe { GetProcessTimes(handle.0, &mut creation, &mut exit, &mut kernel, &mut user) }
-            == 0
+        // SAFETY: a live handle opened for at least a limited query and four writable FILETIMEs.
+        if unsafe { GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user) } == 0
         {
             return None;
         }
@@ -961,5 +1732,203 @@ mod os {
         // SAFETY: the text lies inside the block, as just checked, and the block is alive.
         let text = unsafe { std::slice::from_raw_parts(header.buffer, units) };
         Some(String::from_utf16_lossy(text))
+    }
+
+    // Workflow #511 HOSTDESK-3: the calls that change something.
+
+    /// The desktops this process created or opened to start a process on, by their name in lower
+    /// case, each handle (as an address) kept open for the life of this process so that the
+    /// desktop outlives a moment without processes.
+    static HELD_DESKTOPS: Mutex<BTreeMap<String, usize>> = Mutex::new(BTreeMap::new());
+
+    /// The user's default environment block (`CreateEnvironmentBlock` of this process's token,
+    /// nothing of this process's own environment), destroyed when it is dropped.
+    struct EnvironmentBlock(*mut c_void);
+
+    impl Drop for EnvironmentBlock {
+        fn drop(&mut self) {
+            // SAFETY: a block `CreateEnvironmentBlock` returned, destroyed exactly once.
+            unsafe {
+                DestroyEnvironmentBlock(self.0);
+            }
+        }
+    }
+
+    fn wide_os(text: &std::ffi::OsStr) -> Vec<u16> {
+        text.encode_wide().chain(Some(0)).collect()
+    }
+
+    pub(super) fn open_desktop(name: &str) -> Result<(), DesktopSystemError> {
+        if name.eq_ignore_ascii_case(DEFAULT_DESKTOP) {
+            return Ok(());
+        }
+        let mut held = HELD_DESKTOPS.lock().unwrap_or_else(PoisonError::into_inner);
+        let key = name.to_ascii_lowercase();
+        if held.contains_key(&key) {
+            return Ok(());
+        }
+        let wide_name = wide(name);
+        // SAFETY: a NUL-terminated name, no device and no mode (both must be null), no flags,
+        // default security; an existing desktop of the name is opened instead of created.
+        let desktop =
+            unsafe { CreateDesktopW(wide_name.as_ptr(), null(), null(), 0, GENERIC_ALL, null()) };
+        if desktop.is_null() {
+            return Err(last_error());
+        }
+        held.insert(key, desktop as usize);
+        Ok(())
+    }
+
+    /// Whether this process is in a job.
+    fn in_job() -> Result<bool, DesktopSystemError> {
+        let mut result: BOOL = 0;
+        // SAFETY: this process's pseudo handle, no job named (any job) and a writable result.
+        if unsafe { IsProcessInJob(GetCurrentProcess(), null_mut(), &mut result) } == 0 {
+            return Err(last_error());
+        }
+        Ok(result != 0)
+    }
+
+    pub(super) fn breakaway_allowed() -> Result<bool, DesktopSystemError> {
+        if !in_job()? {
+            return Ok(true);
+        }
+        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        // SAFETY: no job handle (this process's own job), a writable structure of the size given.
+        let read = unsafe {
+            QueryInformationJobObject(
+                null_mut(),
+                JobObjectExtendedLimitInformation,
+                (&raw mut limits).cast::<c_void>(),
+                size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+                null_mut(),
+            )
+        };
+        if read == 0 {
+            return Err(last_error());
+        }
+        let breakaway = JOB_OBJECT_LIMIT_BREAKAWAY_OK | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK;
+        Ok((limits.BasicLimitInformation.LimitFlags & breakaway) != 0)
+    }
+
+    /// The user's default environment, as the shell starts a program with.
+    fn user_environment() -> Result<EnvironmentBlock, u32> {
+        let mut token: HANDLE = null_mut();
+        // SAFETY: this process's pseudo handle, query and duplicate access and a writable handle.
+        let opened = unsafe {
+            OpenProcessToken(
+                GetCurrentProcess(),
+                TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_IMPERSONATE,
+                &mut token,
+            )
+        };
+        if opened == 0 {
+            // SAFETY: read at once after the call that failed.
+            return Err(unsafe { GetLastError() });
+        }
+        let token = OwnedHandle(token);
+        let mut block: *mut c_void = null_mut();
+        // SAFETY: a writable block pointer and a live token; nothing of this process's own
+        // environment is inherited.
+        if unsafe { CreateEnvironmentBlock(&mut block, token.0, 0) } == 0 {
+            // SAFETY: read at once after the call that failed.
+            return Err(unsafe { GetLastError() });
+        }
+        Ok(EnvironmentBlock(block))
+    }
+
+    pub(super) fn start_process(start: &ProcessStart<'_>) -> Result<StartedProcess, StartError> {
+        let application = wide_os(start.executable.as_os_str());
+        let mut command_line = vec![u16::from(b'"')];
+        command_line.extend(start.executable.as_os_str().encode_wide());
+        command_line.push(u16::from(b'"'));
+        if !start.arguments.is_empty() {
+            command_line.push(u16::from(b' '));
+            command_line.extend(start.arguments.encode_utf16());
+        }
+        command_line.push(0);
+        let directory = wide_os(start.directory.as_os_str());
+        let mut desktop = wide(&format!("{INTERACTIVE_WINDOW_STATION}\\{}", start.desktop));
+        let environment = user_environment().map_err(StartError::Os)?;
+        // SAFETY: an all-zero STARTUPINFOW is a valid value; its size is set before use.
+        let mut startup: STARTUPINFOW = unsafe { zeroed() };
+        startup.cb = size_of::<STARTUPINFOW>() as u32;
+        startup.lpDesktop = desktop.as_mut_ptr();
+        // SAFETY: an all-zero PROCESS_INFORMATION is a valid value.
+        let mut information: PROCESS_INFORMATION = unsafe { zeroed() };
+        // SAFETY: NUL-terminated application, command line (writable, as the call requires),
+        // directory and desktop, a live environment block of UTF-16 text, no inherited handle,
+        // and a startup and an information structure that outlive the call.
+        let created = unsafe {
+            CreateProcessW(
+                application.as_ptr(),
+                command_line.as_mut_ptr(),
+                null(),
+                null(),
+                0,
+                CREATE_UNICODE_ENVIRONMENT | CREATE_BREAKAWAY_FROM_JOB,
+                environment.0.cast_const(),
+                directory.as_ptr(),
+                &startup,
+                &mut information,
+            )
+        };
+        if created == 0 {
+            // SAFETY: read at once after the call that failed.
+            let error = unsafe { GetLastError() };
+            if error == ERROR_ACCESS_DENIED && in_job().unwrap_or(false) {
+                return Err(StartError::BreakawayRefused { os_error: error });
+            }
+            return Err(StartError::Os(error));
+        }
+        let process = OwnedHandle(information.hProcess);
+        drop(OwnedHandle(information.hThread));
+        Ok(StartedProcess {
+            process_id: information.dwProcessId,
+            created: creation_time(process.0),
+        })
+    }
+
+    pub(super) fn end_process(
+        process_id: u32,
+        created: u64,
+        wait: Duration,
+    ) -> Result<ProcessEnd, DesktopSystemError> {
+        // SAFETY: takes no pointers; a non-null handle is closed by `OwnedHandle`.
+        let handle = unsafe {
+            OpenProcess(
+                PROCESS_TERMINATE | PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
+                0,
+                process_id,
+            )
+        };
+        if handle.is_null() {
+            // SAFETY: read at once after the call that failed.
+            let error = unsafe { GetLastError() };
+            if error == ERROR_INVALID_PARAMETER {
+                // No process has the id.
+                return Ok(ProcessEnd::IdentityChanged);
+            }
+            return Err(DesktopSystemError::Os(error));
+        }
+        let handle = OwnedHandle(handle);
+        // The handle holds the process: the creation time read through it is the one ended.
+        if creation_time(handle.0) != Some(created) {
+            return Ok(ProcessEnd::IdentityChanged);
+        }
+        // SAFETY: a live handle opened with terminate access.
+        if unsafe { TerminateProcess(handle.0, 1) } == 0 {
+            return Err(last_error());
+        }
+        // Never INFINITE (u32::MAX): the wait is bounded.
+        let millis = u32::try_from(wait.as_millis())
+            .unwrap_or(u32::MAX)
+            .min(u32::MAX - 1);
+        // SAFETY: a live handle opened with synchronize access.
+        match unsafe { WaitForSingleObject(handle.0, millis) } {
+            WAIT_OBJECT_0 => Ok(ProcessEnd::Exited),
+            WAIT_TIMEOUT => Ok(ProcessEnd::StillRunning),
+            _ => Err(last_error()),
+        }
     }
 }

@@ -71,7 +71,7 @@ pub mod store_update;
 // Workflow #392 DA-5a: the ordered task schema of a `task.json`.
 pub mod task_schema;
 pub mod taskflow;
-// #479 TPL-ALLOW (since 0.12.115): an instance's template score allowance and its one rule.
+// #479 TPL-ALLOW (since 0.12.116): an instance's template score allowance and its one rule.
 pub mod template_allowance;
 pub mod types;
 

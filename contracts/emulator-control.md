@@ -2171,13 +2171,13 @@ link. A configuration the module cannot read is its usual `config_unreadable` or
 `actinglab serve --stdio`, and a tool of the Lab's MCP server, as every rescue row the module
 serves.
 
-## Where the emulator host runs (Workflow #511 HOSTDESK-1 and HOSTDESK-2, since 0.12.114)
+## Where the emulator host runs (Workflow #511 HOSTDESK-1 and HOSTDESK-2, since 0.12.114; HOSTDESK-3, since 0.12.115)
 
 A read of where the emulator host program (the vendor's program that starts the emulators) runs:
 one bounded read of the desktops of the Runtime's own window station, within 2 s, made only for a
 `Status` answer and for a decision to start an emulator (no thread, no periodic read). It only
 reads: it starts, stops, ends and replaces nothing and creates, opens for writing or switches no
-desktop. A read (`placement`) gives:
+desktop (the placement below is apart). A read (`placement`) gives:
 
 - `host`, by `kind`: `not_running` (no process of the host program runs), `on_desktop {desktop}`
   (every top-level window of the host program is on that desktop) or `unreadable {cause,
@@ -2226,8 +2226,37 @@ before anything is driven, `emulator_control_host_split` or `emulator_control_ho
 naming each running emulator's desktop and number (`emulators`) and the desktop it would land on.
 A stop never reads and is never held. **A read that cannot tell holds and refuses nothing**: it is
 told once per change, `emulator_host_unreadable`. **A setting not met holds and refuses nothing**:
-it is a preference, which only the status shows. Nothing in this release starts, moves or replaces
-the host program by the setting.
+it is a preference, which the status shows and the placement below meets when it may.
+
+**The placement (Workflow #511 HOSTDESK-3, since 0.12.115).** A start decision that nothing held
+or refused places the host program on the setting's desktop before the vendor's command line runs:
+a person's, an agent's or the Lab's start or restart before its claim, an automatic start once its
+start gate opened, the ladder's rung once its gate passed (a recognition starts nothing and places
+nothing). It reads again and acts only on strong evidence: no emulator process, no virtual machine
+of one and no run of the vendor's command line by the process table (not only by the windows), no
+service twice, and a read that could tell.
+
+- The host program does not run and the setting's desktop is not the Runtime's own: the Runtime
+  starts it there, without arguments (as the vendor's shortcut does), in its own directory, with
+  the user's default environment, outside the Runtime's job, creating the desktop when it does not
+  exist and keeping it open while the Runtime runs; then waits until a read sees it alone there.
+- The host program runs on another desktop: replaced back to back. It is ended only while its
+  process id still names the process the read found (its creation time), waited for, and started
+  at once on the setting's desktop with its own arguments; then the helper processes that are its
+  own children (by their parent, created after it) are ended, and no other process. Not while its
+  updater runs (`emulator_host_updater_running`).
+- Anything else is left as it is, silently: an emulator runs, the host program is already there,
+  or it does not run and the Runtime's own desktop is the setting's (the vendor's command line
+  brings it up there).
+
+**It never holds the start**: whatever it did, the start goes on as before. What it did is one
+record under the instance (an automatic start's also its report line): `emulator_host_started`,
+`emulator_host_replaced`, `emulator_host_placement_failed` (the step in `placement_failure`),
+`emulator_host_breakaway_refused` (the Runtime's job lets no child leave it: nothing is started
+inside it), `emulator_host_updater_running` or `emulator_host_placement_spaced`. Two attempts are at
+least `emulator_host.placement_spacing_ms` apart on the Runtime clock, by time and never by count;
+one placement, the exit of the replaced host program and the new one showing included, is bounded by
+`emulator_host.placement_wait_ms`. Placements run one at a time; no thread or timer places.
 
 **Not supported.** Whether the emulators on a desktop other than the default one keep running and
 showing frames is not guaranteed after the session is locked and unlocked, after the display has

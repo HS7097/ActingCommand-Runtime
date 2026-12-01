@@ -1260,7 +1260,7 @@ fn factr_j_a_fact_that_lists_runtime_failed_is_dropped_by_the_warning_and_counte
 }
 
 // Test 11: the interfaces document's `ledger` row of revision 11 states [3, 11]. #479 TPL-ALLOW
-// (0.12.115, the ledger row of revision 12) raises `max` to 12: the Runtime's declaration says
+// (0.12.116, the ledger row of revision 12) raises `max` to 12: the Runtime's declaration says
 // [3, 12], and the row of revision 12 states that range (renamed from
 // `factr_k_the_declaration_and_the_ledger_row_say_3_to_11`, its retirement in
 // ci/retired-gates.toml).

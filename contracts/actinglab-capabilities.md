@@ -71,7 +71,7 @@ written ([lab-recording.md](lab-recording.md), "A recording's size").
 
 Workflow #392 DA-L0 (0.12.83; [display-adapter.md](display-adapter.md) section 14): `layout probe
 --scene <png> (--package <path> | --zip <file>) [--page <id>] [--tolerance-px <n>]
-[--template-allowance-milli <n>]` (#479 TPL-ALLOW, 0.12.115: the option, which `detect-page`
+[--template-allowance-milli <n>]` (#479 TPL-ALLOW, 0.12.116: the option, which `detect-page`
 takes too, is an instance's template allowance, [runtime-config.md](runtime-config.md), "Template
 allowance"; a mark found by it alone carries `allowance` `reached` `allowance`) (MCP
 `ac_layout_probe`), a row of the authoring module, needs `offline` and `read_only`, is

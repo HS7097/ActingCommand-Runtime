@@ -341,7 +341,7 @@ pub(crate) static ROWS: &[KeyRow] = &[
         reader: "#453 S2",
         since: "0.12.60",
     },
-    // #479 TPL-ALLOW (`actingd-config` revision 39): the instance's template score allowance, in
+    // #479 TPL-ALLOW (`actingd-config` revision 40): the instance's template score allowance, in
     // thousandths; reported only for an entry that names it or an instruction that sets it (no
     // default row: absent is none), settable, so a configuration without it renders the rows it
     // rendered before.

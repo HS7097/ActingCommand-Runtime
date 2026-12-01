@@ -320,7 +320,7 @@
     },
     "desktop": {
       "type": "name",
-      "description": "A desktop of the Runtime's window station, by its name: where a running emulator's window is (a record of emulators), or the desktop a read of where the emulator host program runs could not open (Workflow #511 HOSTDESK-2, since 0.12.114)."
+      "description": "A desktop of the Runtime's window station, by its name: where a running emulator's window is (a record of emulators), or the desktop a read of where the emulator host program runs could not open (Workflow #511 HOSTDESK-2, since 0.12.114); on a placement of the emulator host program, the desktop the setting names (Workflow #511 HOSTDESK-3)."
     },
     "landing_desktop": {
       "type": "name",
@@ -341,6 +341,14 @@
     "placement_unreadable": {
       "type": "vocab:host_placement_unreadable",
       "description": "Why a read of where the emulator host program runs could not tell, on emulator_host_unreadable (Workflow #511 HOSTDESK-2, since 0.12.114; contracts/emulator-control.md \"Where the emulator host runs\")."
+    },
+    "placement_failure": {
+      "type": "vocab:host_placement_failure",
+      "description": "The step at which the Runtime's placement of the emulator host program on the setting's desktop failed, on emulator_host_placement_failed (Workflow #511 HOSTDESK-3, since 0.12.115; contracts/emulator-control.md \"Where the emulator host runs\")."
+    },
+    "replaced_pid": {
+      "type": "integer",
+      "description": "The process id of the emulator host program the Runtime ended to start it again on the setting's desktop (Workflow #511 HOSTDESK-3, since 0.12.115)."
     },
     "carried_bytes": {
       "type": "integer",
@@ -7154,6 +7162,46 @@
         }
       }
     },
+    "host_placement_failure": {
+      "description": "The step at which the Runtime's placement of the emulator host program on the setting's desktop failed, the value placement_failure of emulator_host_placement_failed (Workflow #511 HOSTDESK-3, since 0.12.115; contracts/emulator-control.md \"Where the emulator host runs\"). The emulator start that asked for the placement goes on in every case.",
+      "review": "pending",
+      "source": {
+        "file": "crates/actingcommand-contract/src/runtime/emulator_host.rs",
+        "enum": "EmulatorHostPlacementFailure"
+      },
+      "tokens": {
+        "executable_missing": {
+          "description": "The host program's executable is not at its place in the vendor's installation; nothing was ended or started."
+        },
+        "desktop_unopenable": {
+          "description": "The target desktop could not be opened or created; nothing was ended or started."
+        },
+        "command_line_unreadable": {
+          "description": "The command line of the host program to replace could not be read; nothing was ended."
+        },
+        "host_identity_changed": {
+          "description": "The process id of the host program to replace names no process created when the read found it (it ended, or the id names another process); nothing was ended."
+        },
+        "end_failed": {
+          "description": "The host program to replace could not be ended; nothing was started."
+        },
+        "exit_timed_out": {
+          "description": "The host program to replace was ended but did not exit within the bound; nothing was started."
+        },
+        "start_failed": {
+          "description": "The new host program could not be started."
+        },
+        "host_exited": {
+          "description": "The host program the Runtime started ended before it was seen on the target desktop."
+        },
+        "other_host_running": {
+          "description": "Another host program than the one the Runtime started runs beside it or instead of it."
+        },
+        "not_seen_on_target": {
+          "description": "Within the bound, the host program the Runtime started was not seen with its windows on the target desktop."
+        }
+      }
+    },
     "emulator_watch_kind": {
       "description": "What the emulator watch asked of an instance's emulator (EMU-BIND, since 0.12.28).",
       "tokens": {
@@ -7574,7 +7622,7 @@
           "description": "Two bindings name the same alias."
         },
         "duplicate_serial": {
-          "description": "Two bindings name the same device (two Android rows of one serial, or, Workflow #479 F-2, two iOS rows of one device key): one device is bound to one instance only."
+          "description": "Two bindings name the same device (two Android rows of one serial, or, Workflow #479 F-2, two iOS rows of one device key) where one device may not be bound twice. Since Workflow #479 G1 (0.12.115) one device may be bound to the members of one device group: the file's reader takes a device bound twice; actingd's assembly refuses it when an alias of the device is no handset of its configuration (handsets of one device outside one group are undeclared_shared_device), and the Lab's bind when the aliases would not all name the device group of the alias bound."
         },
         "serial_invalid": {
           "description": "A serial is not 1 to 64 bytes of printable ASCII without white space."
@@ -10299,10 +10347,7 @@
           "description": "An entry's device_group is not a name of 1 to 64 bytes under the alias rules (empty, longer than 64 bytes, or holding a control character). The first of the group checks, on every entry that names a group, before the kind rules; aliases is the entry and config_key is device_group."
         },
         "device_mismatch": {
-          "description": "The members of a group of several name the device by different keys or values: all must name the same instance_index, all the same instance_name, or all the same host and port (and serial when one is named). config_key is the key that differs."
-        },
-        "handset_member": {
-          "description": "A member of a group of several is a handset (device.kind handset): the private binding file binds one serial to one alias. config_key is device."
+          "description": "The members of a group of several name the device by different keys or values: all must name the same instance_index, all the same instance_name, or all the same host and port (and serial when one is named). config_key is the key that differs. Since Workflow #479 G1 (0.12.115) a handset is a member too, named by the device the private binding file binds it to: all the members bound to one device (one serial, or one device key), or none bound. Members bound to different devices, some bound and some not, and a handset beside an entry of another kind are config_key device."
         },
         "fixture_member": {
           "description": "A member of a group of several is a fixture entry. config_key is fixture_backend."
@@ -10317,7 +10362,7 @@
           "description": "A member of a group of several turns on a device-level action the first slice does not make group-aware: start_emulator true, an idle.action in effect other than none, or a ladder profile in effect whose rungs hold emulator_restart. config_key is start_emulator, idle.action or recovery_ladder_profile."
         },
         "undeclared_shared_device": {
-          "description": "Two entries outside one device group name the same device: the same instance_index, instance_name, serial, or host and port at assembly, or the same discovered index or ADB port after the start's discovery. config_key is the shared key."
+          "description": "Two entries outside one device group name the same device: the same instance_index, instance_name, serial, or host and port at assembly, or the same discovered index or ADB port after the start's discovery. config_key is the shared key. Since Workflow #479 G1 (0.12.115) two handsets the private binding file binds to one device are such entries too, config_key device."
         },
         "several_members_unsupported": {
           "description": "A group of several that breaks no other rule, refused at load by every build before the slice \"order within one device\". config_key is device_group."

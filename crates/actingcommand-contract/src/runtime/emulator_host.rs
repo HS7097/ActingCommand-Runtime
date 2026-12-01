@@ -136,8 +136,9 @@ impl crate::outcome::VocabularyToken for EmulatorHostUnreadable {
 }
 
 /// `emulator_host.next_start`: the desktop the host program's next start belongs on (Workflow
-/// #511 HOSTDESK-2). Nothing moves a running host program by it; a start the Runtime makes of the
-/// host program reads it then.
+/// #511 HOSTDESK-2). Workflow #511 HOSTDESK-3: a decision to start an emulator places the host
+/// program there when it may (started there when it does not run, replaced back to back while no
+/// emulator runs), and never holds the start for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EmulatorHostTarget {
@@ -177,4 +178,62 @@ pub enum EmulatorHostMismatch {
     /// The host program does not run or runs on the setting's desktop, while an emulator's window
     /// is on another desktop.
     EmulatorsOnOtherDesktop,
+}
+
+/// Workflow #511 HOSTDESK-3: the step at which the Runtime's placement of the emulator host
+/// program on the setting's desktop failed (the vocabulary `host_placement_failure`, the value
+/// `placement_failure` of `emulator_host_placement_failed`). Every failure leaves the emulator
+/// start that asked for the placement to go on as before.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum EmulatorHostPlacementFailure {
+    /// The host program's executable is not at its place in the vendor's installation: nothing
+    /// was ended or started.
+    ExecutableMissing,
+    /// The target desktop could not be opened or created: nothing was ended or started.
+    DesktopUnopenable,
+    /// The command line of the host program to replace could not be read: nothing was ended.
+    CommandLineUnreadable,
+    /// The process id of the host program to replace names no process created when the read found
+    /// it (it ended, or the id names another process): nothing was ended.
+    HostIdentityChanged,
+    /// The host program to replace could not be ended: nothing was started.
+    EndFailed,
+    /// The host program to replace was ended but did not exit within the bound: nothing was
+    /// started.
+    ExitTimedOut,
+    /// The new host program could not be started.
+    StartFailed,
+    /// The host program the Runtime started ended before it was seen on the target desktop.
+    HostExited,
+    /// Another host program than the one the Runtime started runs beside it, or instead of it.
+    OtherHostRunning,
+    /// Within the bound, the host program the Runtime started was not seen with its windows on
+    /// the target desktop.
+    NotSeenOnTarget,
+}
+
+impl EmulatorHostPlacementFailure {
+    /// The failure's word.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ExecutableMissing => "executable_missing",
+            Self::DesktopUnopenable => "desktop_unopenable",
+            Self::CommandLineUnreadable => "command_line_unreadable",
+            Self::HostIdentityChanged => "host_identity_changed",
+            Self::EndFailed => "end_failed",
+            Self::ExitTimedOut => "exit_timed_out",
+            Self::StartFailed => "start_failed",
+            Self::HostExited => "host_exited",
+            Self::OtherHostRunning => "other_host_running",
+            Self::NotSeenOnTarget => "not_seen_on_target",
+        }
+    }
+}
+
+impl crate::outcome::VocabularyToken for EmulatorHostPlacementFailure {
+    const VOCABULARY: &'static str = "host_placement_failure";
+
+    fn token(self) -> &'static str {
+        self.as_str()
+    }
 }

@@ -165,7 +165,7 @@ pub struct InstanceExecutionFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     loading: Option<LoadingFile>,
     // #479 TPL-ALLOW: the instance's template score allowance, in thousandths. Interface anchor
-    // `actingd-config` revision 39 (contracts/component-interfaces.md): a Runtime before it refuses
+    // `actingd-config` revision 40 (contracts/component-interfaces.md): a Runtime before it refuses
     // an entry that names it, because the member denies unknown members; an entry that does not
     // keeps its revision.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -329,7 +329,7 @@ pub(crate) const INSTANCE_TEMPLATE_ALLOWANCE_ROW: KeyRow = KeyRow {
     default: DefaultSource::None,
     settable: Settable::Yes,
     reader: "#479 TPL-ALLOW",
-    since: "0.12.115",
+    since: "0.12.116",
 };
 
 /// #479 TPL-ALLOW: the template allowance in effect for the instance whose registry id is

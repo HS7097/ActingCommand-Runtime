@@ -4,22 +4,43 @@
 //! that names the processes of MuMu's host program, of an emulator and of the two hypervisor
 //! services. The read itself is vendor-neutral (`desktop.rs`); the Runtime host only sees where
 //! "the emulator host program" runs, through the execution backend provider.
+//!
+//! Workflow #511 HOSTDESK-3 (since 0.12.115): and for the placement, which starts or replaces
+//! the host program on a desktop (`desktop.rs`, `place_host_program`): where its executable is in
+//! the installation, the processes whose running holds a placement (an emulator's virtual machine
+//! and the vendor's command line), the helpers the host program starts and its updater.
 
 use crate::desktop::{
-    HOST_PLACEMENT_READ_BOUND, HostProgramRoles, SystemDesktop, read_host_placement,
+    HOST_PLACEMENT_READ_BOUND, HostPlacementReport, HostPlacementRequest, HostProgram,
+    HostProgramProcesses, HostProgramRoles, SystemDesktop, place_host_program, read_host_placement,
 };
 use crate::discovery::{DeviceDiscoveryProcess, mumu_instance_id};
 use actingcommand_contract::EmulatorHostPlacement;
+use std::path::{Path, PathBuf};
 
 /// The host program under `nx_main`: it starts every emulator, so an emulator's windows land on
 /// the desktop it runs on.
 const HOST_PROGRAM: &str = "MuMuNxMain.exe";
+/// The installation's directory that holds the host program, beside the vendor's command line.
+const HOST_PROGRAM_DIRECTORY: &str = "nx_main";
 /// An emulator's own process, one per running instance; its command line names the instance
 /// (`-v <index>`).
 const EMULATOR: &str = "MuMuNxDevice.exe";
 /// The two hypervisor services, started on demand; their clients on another desktop get a
 /// second copy of them.
 const SERVICES: [&str; 2] = ["MuMuNxSVC.exe", "MuMuVMMSVC.exe"];
+/// HOSTDESK-3: an emulator's virtual machine, and the vendor's command line, which may be starting
+/// or stopping one: while either runs, the host program is not placed.
+const BUSY: [&str; 2] = ["MuMuVMMHeadless.exe", "MuMuManager.exe"];
+/// HOSTDESK-3: the helper processes the host program starts, ended after the host program that
+/// started them was replaced.
+const HELPERS: [&str; 3] = [
+    "MuMuNxService.exe",
+    "CefViewWing.exe",
+    "crashpad_handler.exe",
+];
+/// HOSTDESK-3: the host program's updater: while it runs, the host program is not placed.
+const UPDATERS: [&str; 1] = ["MuMuNxUpdater.exe"];
 
 /// MuMu's processes by role, for [`read_host_placement`].
 const MUMU_HOST_ROLES: HostProgramRoles = HostProgramRoles {
@@ -27,6 +48,13 @@ const MUMU_HOST_ROLES: HostProgramRoles = HostProgramRoles {
     emulators: &[EMULATOR],
     services: &SERVICES,
     instance_index: emulator_instance_index,
+};
+
+/// HOSTDESK-3: MuMu's other processes, for [`place_host_program`].
+const MUMU_HOST_PROCESSES: HostProgramProcesses = HostProgramProcesses {
+    busy: &BUSY,
+    helpers: &HELPERS,
+    updaters: &UPDATERS,
 };
 
 /// The MuMu index an emulator's command line names, as instance discovery reads it.
@@ -45,4 +73,28 @@ fn emulator_instance_index(command_line: &str) -> Option<u16> {
 /// desktop.
 pub fn read_mumu_host_placement() -> Option<EmulatorHostPlacement> {
     read_host_placement(&SystemDesktop, &MUMU_HOST_ROLES, HOST_PLACEMENT_READ_BOUND)
+}
+
+/// HOSTDESK-3: the host program's executable of the installation whose vendor command line is
+/// `mumu_manager_path`: under the installation root (the command line's directory's parent), in
+/// `nx_main`. `None` when the path has no such parent.
+fn mumu_host_executable(mumu_manager_path: &Path) -> Option<PathBuf> {
+    let root = mumu_manager_path.parent()?.parent()?;
+    Some(root.join(HOST_PROGRAM_DIRECTORY).join(HOST_PROGRAM))
+}
+
+/// HOSTDESK-3: one placement of MuMu's host program as `request` asks (`place_host_program`),
+/// for the installation whose vendor command line is `mumu_manager_path`. `None` on a platform
+/// without window stations, or when the path names no installation root.
+pub fn place_mumu_host(
+    mumu_manager_path: &Path,
+    request: &HostPlacementRequest,
+) -> Option<HostPlacementReport> {
+    let executable = mumu_host_executable(mumu_manager_path)?;
+    let program = HostProgram {
+        roles: &MUMU_HOST_ROLES,
+        processes: &MUMU_HOST_PROCESSES,
+        executable: &executable,
+    };
+    place_host_program(&SystemDesktop, &SystemDesktop, &program, request)
 }

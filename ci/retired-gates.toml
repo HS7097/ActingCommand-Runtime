@@ -1900,6 +1900,6 @@ covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_bu
 [[retired]]
 fragment = "host"
 test = "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_k_the_declaration_and_the_ledger_row_say_3_to_11"
-ruling = "#479 TPL-ALLOW (Runtime 0.12.115; contracts/component-interfaces.md, the ledger row of revision 12: the template evidence's member allowance takes ledger 12, declared [3, 12])"
+ruling = "#479 TPL-ALLOW (Runtime 0.12.116; contracts/component-interfaces.md, the ledger row of revision 12: the template evidence's member allowance takes ledger 12, declared [3, 12])"
 reason = "Renamed: the name gave the declaration [3, 11] of #503 FACT-R, while the test asserts the declaration [3, 12] since #479 TPL-ALLOW (ledger max 12), so the name said a range the build no longer declares."
 covered_by = "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_k_the_declaration_says_3_to_12_and_the_ledger_rows_11_and_12_say_so, in the host.toml row of #503 FACT-R: the declaration speaks ledger [3, 12], the row of revision 11 declares [3, 11] and the row of revision 12 declares [3, 12]."

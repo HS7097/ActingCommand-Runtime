@@ -106,9 +106,11 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   it to 37: the members `relief_commit_bytes` and `relief_confirm_ms` of the `emulator_control`
 ///   section; revisions 5 to 36 are still read, so [5, 37]. Workflow #511 HOSTDESK-2 (0.12.114)
 ///   raises it to 38: the section `emulator_host` (`next_start`, `background_desktop`,
-///   `duplicate_confirm_ms`); revisions 5 to 37 are still read, so [5, 38]. #479 TPL-ALLOW
-///   (0.12.115) raises it to 39: an instance entry's `execution.template_allowance_milli`;
-///   revisions 5 to 38 are still read, so [5, 39].
+///   `duplicate_confirm_ms`); revisions 5 to 37 are still read, so [5, 38]. Workflow #511
+///   HOSTDESK-3 (0.12.115) raises it to 39: the members `placement_spacing_ms` and
+///   `placement_wait_ms` of the `emulator_host` section; revisions 5 to 38 are still read, so
+///   [5, 39]. #479 TPL-ALLOW (0.12.116) raises it to 40: an instance entry's
+///   `execution.template_allowance_milli`; revisions 5 to 39 are still read, so [5, 40].
 /// - `install-control` was [0, 1] (model-378 §16 A-7). Workflow #434 LAB-6S4a (0.12.63, register
 ///   §1.287, "Slice LAB-6S4a") lowers it to [0, 0]: the request kind `InstallTransition` and
 ///   actingd's `--install-held` start, which revision 1 named, are gone; an installer that speaks
@@ -137,7 +139,7 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   register §1.555) raises `max` to 11: a `fact.invalidated` of the existing shape that reclaims
 ///   a record expired for more than seven days, its trigger a `runtime.failed` the record does not
 ///   list, a changed rule of an existing record that an older history read refuses; revision-3 to
-///   revision-10 ledgers are still read, so [3, 11], one way. #479 TPL-ALLOW (0.12.115) raises
+///   revision-10 ledgers are still read, so [3, 11], one way. #479 TPL-ALLOW (0.12.116) raises
 ///   `max` to 12: the optional member `allowance` of a template row and of an OCR anchor's
 ///   evidence, written only under a template allowance above 0; revision-3 to revision-11 ledgers
 ///   are still read, so [3, 12], one way.
@@ -313,7 +315,7 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   was first released) changes the member's shape in place and keeps the range.
 /// - `runtime-outcomes` [1, 1]: the new interface of model-378 §10.
 const V0120: &[(&str, [u64; 2])] = &[
-    ("actingd-config", [5, 39]),
+    ("actingd-config", [5, 40]),
     ("install-control", [0, 0]),
     ("install-selection", [1, 1]),
     ("ledger", [3, 12]),

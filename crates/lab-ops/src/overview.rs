@@ -70,7 +70,7 @@
 //! HOSTDESK-2: `{observed_at_unix_ms, placement, next_start, background_desktop, mismatch?}`,
 //! passed through as the Runtime answers it.
 //!
-//! #479 TPL-ALLOW (0.12.115): an instance row carries `template_allowance_milli`, the instance's
+//! #479 TPL-ALLOW (0.12.116): an instance row carries `template_allowance_milli`, the instance's
 //! template allowance in thousandths, from the configuration's facts (`config.parameters.instance`),
 //! where its configuration sets one; a row without it is an instance without one.
 
