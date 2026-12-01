@@ -2,7 +2,10 @@
 
 //! The eleven commands against the device, through the `idevice` library (board #479, ACIB-0 to
 //! ACIB-3c); (ACIB-TOUCH) the six of the display and HID services are in `hid.rs`, which takes
-//! the device, its tunnel and the context from here.
+//! the device, its tunnel and the context from here; (ACIB-FRONT) so is `release`, and `front`
+//! and `app-state-probe` are in `front.rs` and `notices.rs`, which take from here the steps of
+//! `running` ([`looked_up`], [`instruments_server`], [`look`]) and the reader `springboard` of
+//! `orientation` ([`read_orientation`]).
 //!
 //! (ACIB-3b, second round) `probe` asks the application service each way of [`ProbeWay::ALL`]
 //! on a connection of its own, each read through `tap.rs`, and answers per way only a word, an
@@ -60,9 +63,11 @@ use crate::answer::{
 };
 use crate::args::{KeyVariables, Out, Request, Target};
 use crate::framing::Printed;
+use crate::front;
 use crate::hid;
 use crate::key::{DeviceKey, Salt};
 use crate::matching::{self, Application, Installation, Look};
+use crate::notices;
 use crate::out_file::{self, NotWritten};
 use crate::redact;
 use crate::stages::Steps;
@@ -156,14 +161,14 @@ type Xpc = RemoteXpcClient<Box<dyn ReadWrite>>;
 type CoreDevice = CoreDeviceServiceClient<Box<dyn ReadWrite>>;
 /// (ACIB-3c) The instruments server's client on a connection inside the tunnel
 /// (`com.apple.instruments.dtservicehub`: idevice 0.1.68, `services/dvt/mod.rs` 37-46).
-type Instruments = RemoteServerClient<Box<dyn ReadWrite>>;
+pub type Instruments = RemoteServerClient<Box<dyn ReadWrite>>;
 /// (ACIB-3c) A channel of the instruments server, opened by a request of its own and borrowing
 /// the client while it is held (`services/dvt/remote_server.rs` 425-458, 1298-1355).
 type ServerChannel<'a> = Channel<'a, Box<dyn ReadWrite>>;
 /// (ACIB-3c) The tunnel, which stays open while it is held, (ACIB-3d) the port inside it the
 /// discovery handshake names for the instruments server, and the instruments server's client in
 /// it, or the kind of the error its first message failed with.
-type ServerConnection = (AdapterHandle, u16, Result<Instruments, ErrorKind>);
+pub type ServerConnection = (AdapterHandle, u16, Result<Instruments, ErrorKind>);
 /// (ACIB-3d) Another connection to the instruments server, its first message read, or what stopped
 /// it: `service_unreachable` (the connection) or `service_handshake_failed` (its first message),
 /// with the error's kind.
@@ -231,10 +236,10 @@ const LIST_OPTIONS: [(&str, bool); 8] = [
 /// about the bundle: the device, this host's pairing record for it (kept in memory for the
 /// command, never shown), and what the lookup says of the bundle, or the kind of the error it
 /// failed with.
-struct LookedUp {
-    device: UsbmuxdDevice,
-    record: PairingFile,
-    installation: Result<Installation, ErrorKind>,
+pub struct LookedUp {
+    pub device: UsbmuxdDevice,
+    pub record: PairingFile,
+    pub installation: Result<Installation, ErrorKind>,
 }
 
 /// (ACIB-3c) What `running`, `launch` or `stop` does after a step whose answer decides it
@@ -379,6 +384,23 @@ pub async fn answer(request: Request, context: &Context) -> Printed {
             device: target,
             touch,
         } => hid::touch(&target, &touch, context)
+            .await
+            .map(|line| Printed::line(context.timed(line))),
+        Request::Release { device: target } => hid::release(&target, context)
+            .await
+            .map(|line| Printed::line(context.timed(line))),
+        Request::Front {
+            device: target,
+            bundle,
+            expect,
+        } => front::front(&target, &bundle, expect, context)
+            .await
+            .map(|line| Printed::line(context.timed(line))),
+        Request::AppStateProbe {
+            device: target,
+            bundle,
+            wait_ms,
+        } => notices::probe(&target, &bundle, wait_ms, context)
             .await
             .map(|line| Printed::line(context.timed(line))),
     };
@@ -909,7 +931,7 @@ async fn orientation(
 /// its lockdown service in a session with this host's record, or its remote shim inside the
 /// tunnel. Only the read is sent (`getInterfaceOrientation`); nothing sets, locks or turns an
 /// orientation.
-async fn read_orientation(
+pub async fn read_orientation(
     device: &UsbmuxdDevice,
     record: &PairingFile,
     reader: Reader,
@@ -1303,7 +1325,11 @@ fn running_after_look(asked: Running, look: Result<Look, ErrorKind>) -> Running 
 /// fails as every command's does (its problem word, the library's text cut as `redact.rs` cuts
 /// it); the lookup failing is its [`ErrorKind`] alone. Each step enters its stage first:
 /// `usbmuxd`, `application_lookup`.
-async fn looked_up(target: &Target, bundle: &str, context: &Context) -> Result<LookedUp, Failure> {
+pub async fn looked_up(
+    target: &Target,
+    bundle: &str,
+    context: &Context,
+) -> Result<LookedUp, Failure> {
     context.enter(Stage::Usbmuxd);
     let device = locate(target, context).await?;
     let record = paired_record(&device).await?;
@@ -1348,7 +1374,7 @@ async fn looked_up(target: &Target, bundle: &str, context: &Context) -> Result<L
 /// `stop` connects to again for its looks after the kills. A step before it fails as every
 /// command's does. Each step enters its stage first: `proxy_tunnel`, `discovery_handshake`,
 /// `service_connection`, `server_first_message`.
-async fn instruments_server(
+pub async fn instruments_server(
     device: &UsbmuxdDevice,
     record: &PairingFile,
     context: &Context,
@@ -1395,7 +1421,7 @@ async fn device_info(client: &mut Instruments) -> Result<ServerChannel<'_>, Erro
 /// (ACIB-3c) One look, on a device information channel of its own: the pids of the processes
 /// whose executable lies inside one of `directories`, the application's and its extensions'
 /// apart, and (fix round 1) `located` and how the application was located ([`Look`]).
-async fn look(client: &mut Instruments, directories: &[String]) -> Result<Look, ErrorKind> {
+pub async fn look(client: &mut Instruments, directories: &[String]) -> Result<Look, ErrorKind> {
     let mut channel = device_info(client).await?;
     processes_on(&mut channel, directories).await
 }

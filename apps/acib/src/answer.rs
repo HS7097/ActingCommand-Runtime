@@ -26,7 +26,13 @@
 //! (kinds, counts, booleans and member names cut as a service's name), of the HID service's
 //! surfaces their numbers and usages and never a product's name, and of the screen's media stream
 //! only counts of its datagrams; the line of a gesture ([`Touch`]) its frame's size, the points it
-//! sent in the normalized space, what was sent and whether the contact was lifted.
+//! sent in the normalized space, what was sent and whether the contact was lifted. (ACIB-FRONT)
+//! The line of `front` ([`Front`]) holds of the one bundle asked for what `running` holds of it,
+//! the orientation the phone reports and a word of its own; the line of `release`
+//! ([`ReleaseLine`]) whether its clearing was sent and what was done with the stream; the line of
+//! `app-state-probe` ([`AppStateProbe`]) counts of every application's state notifications and,
+//! of the one bundle's alone, each notification's time, pid, texts (cut as a service's name is)
+//! and how it was told to be the bundle's: no other application's name, path or pid.
 
 use crate::gesture::{FrameOrientation, FrameSize, Normalized, Performed};
 use crate::key::DeviceKey;
@@ -60,6 +66,12 @@ pub enum CommandName {
     LongTap,
     Swipe,
     Drag,
+    /// (ACIB-FRONT) Whether one application is in front, as far as two reads tell.
+    Front,
+    /// (ACIB-FRONT) The end of a gesture alone: every contact lifted, the stream stopped.
+    Release,
+    /// (ACIB-FRONT) `app-state-probe` on the command line.
+    AppStateProbe,
 }
 
 /// Why a command was refused or failed: this program's own words, not Runtime outcome codes.
@@ -70,7 +82,7 @@ pub enum CommandName {
 #[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(rename_all = "snake_case")]
 pub enum Problem {
-    /// The command line is not one of the seventeen commands with their options.
+    /// The command line is not one of the twenty commands with their options.
     CommandLineInvalid,
     /// The async runtime of this process could not be built.
     AsyncRuntimeFailed,
@@ -148,7 +160,9 @@ pub enum Problem {
     /// line names the error's [`ErrorKind`] and no text; (ACIB-3d) of `stop`, also the first
     /// message on the connection of its looks after the kills, as for `service_unreachable`.
     ServiceHandshakeFailed,
-    /// The instruments server did not open its screenshot channel.
+    /// The instruments server did not open its screenshot channel; (ACIB-FRONT) of
+    /// `app-state-probe`, its channel of application notifications, the line naming the error's
+    /// [`ErrorKind`].
     ChannelRefused,
     /// The service did not answer the screenshot request with a picture; no file is written.
     ScreenshotFailed,
@@ -195,7 +209,8 @@ pub enum Problem {
     StillRunning,
     /// `launch`: the installation proxy's lookup does not hold the bundle, so no launch was sent
     /// and the instruments server was not asked (the line's `installed` is false, as `running`
-    /// and `stop` answer it).
+    /// and `stop` answer it); (ACIB-FRONT) `app-state-probe`: the same, and nothing was listened
+    /// to.
     NotInstalled,
     /// (ACIB-TOUCH) The display service answered a request that starts the screen's media stream
     /// (the audio stream's, then the video stream's; `audio_started` tells which) with an error,
@@ -211,7 +226,8 @@ pub enum Problem {
     /// phone could be taken, or finished in time: of `stream`, before the start was sent; of a
     /// gesture, while the stream settled, the HID service was connected or listed its surfaces,
     /// or before the clearing or the press was sent, or with less time left than the gesture
-    /// takes. Nothing was pressed.
+    /// takes. Nothing was pressed. (ACIB-FRONT) Of `release`, the same steps before its clearing,
+    /// or the clearing not sent by its own deadline.
     NoTimeLeft,
     /// (ACIB-TOUCH) A gesture: the HID service did not answer its list of surfaces with one; the
     /// line names the error's [`ErrorKind`]. Nothing was pressed.
@@ -220,7 +236,8 @@ pub enum Problem {
     /// Nothing was pressed.
     TouchscreenNotListed,
     /// (ACIB-TOUCH) A gesture: the clearing (every contact identity lifted) could not be sent; the
-    /// line names the error's [`ErrorKind`]. Nothing was pressed.
+    /// line names the error's [`ErrorKind`]. Nothing was pressed. (ACIB-FRONT) Of `release`, its
+    /// one report: a press left on the phone may still be held.
     ReleaseAllFailed,
     /// (ACIB-TOUCH) A gesture: a touch could not be sent (the line's `gesture` names how many were,
     /// and the error's kind); the lift was sent after it (`released`).
@@ -239,6 +256,16 @@ pub enum Problem {
     /// (ACIB-TOUCH) The stop of the stream was not answered in the time kept for it: the stream may
     /// still be on. Answered only when nothing before it failed.
     StreamStopUnanswered,
+    /// (ACIB-FRONT) `front`: the phone reported the interface orientation as unknown (0, or a
+    /// value the library does not name), and nothing else told the answer: `front` `unknown`.
+    OrientationUnknown,
+    /// (ACIB-FRONT) `app-state-probe`: the request that turns the application state notifications
+    /// on could not be written (the line names the error's [`ErrorKind`]); nothing was listened to.
+    NotificationsEnableFailed,
+    /// (ACIB-FRONT) `app-state-probe`: a read of the notifications' channel failed before the wait
+    /// ended (the connection ended, the phone cancelled the channel: the error's [`ErrorKind`]);
+    /// what came before is kept in the line.
+    NotificationsReadFailed,
 }
 
 /// How a request failed, by this program's own words: what the library's error tells apart, and
@@ -1029,8 +1056,20 @@ pub enum Stage {
     Release,
     /// (ACIB-TOUCH) `stream` and the gestures: the stop of the stream.
     StreamStop,
-    /// (ACIB-TOUCH) `stream`: the display service's status once the stream is stopped.
+    /// (ACIB-TOUCH) `stream`: the display service's status once the stream is stopped; (ACIB-FRONT)
+    /// and `release`.
     StoppedStatus,
+    /// (ACIB-FRONT) `front`: the SpringBoard service started in a lockdown session and its read of
+    /// the interface orientation (the reader `springboard` of `orientation`).
+    InterfaceOrientation,
+    /// (ACIB-FRONT) `app-state-probe`: the instruments server's channel of application
+    /// notifications, opened by a request of its own, and the request that turns the application
+    /// state notifications on.
+    NotificationsOn,
+    /// (ACIB-FRONT) `app-state-probe`: the wait, each notification read as it comes.
+    NotificationsWait,
+    /// (ACIB-FRONT) `app-state-probe`: the request that turns them off again.
+    NotificationsOff,
 }
 
 /// How long each finished stage of `running`, `launch` or `stop` took, in whole
@@ -1953,8 +1992,9 @@ pub struct HidProbe {
 
 /// (ACIB-TOUCH) What a command did with the screen's media stream: whether a start was sent (from
 /// then on the stream is stopped, however the command goes on), whether the audio stream and the
-/// video stream were started, whether the stop was answered (none when no start was sent) and the
-/// kind of its error, and how many datagrams the stream's two sockets took: counted, never read.
+/// video stream were started, whether the stop was answered (none when no start was sent;
+/// ACIB-FRONT: `release` sends the stop whenever the display service is connected) and the kind of
+/// its error, and how many datagrams the stream's two sockets took: counted, never read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
 pub struct StreamFacts {
     pub start_sent: bool,
@@ -2016,6 +2056,251 @@ pub struct Touch {
     pub stage_ms: Option<StageTimes>,
 }
 
+/// (ACIB-FRONT) `acib release --device <n>`: no gesture, only what ends one. Whether the clearing
+/// (every contact identity, 0 to 4, lifted) was sent (`cleared`, and the kind of its error), what
+/// was done with the stream (`stream`: `release` starts one of its own, as a gesture does, and
+/// stops every stream, its own and one an earlier run left), the display service's status once
+/// the stream is stopped (`stopped_status`), and the problem with its error's kind.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ReleaseLine {
+    pub command: CommandName,
+    pub device: u32,
+    pub cleared: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clear_error_kind: Option<ErrorKind>,
+    pub stream: StreamFacts,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stopped_status: Option<Part>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub problem: Option<Problem>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_kind: Option<ErrorKind>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stage_ms: Option<StageTimes>,
+}
+
+/// (ACIB-FRONT) The shape of the frame `front` is asked about (`--expect`): `portrait` (not wider
+/// than it is high) or `landscape` (not higher than it is wide).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Expected {
+    Portrait,
+    Landscape,
+}
+
+impl Expected {
+    /// Every shape, in the order the README names them.
+    pub const ALL: [Self; 2] = [Self::Portrait, Self::Landscape];
+
+    /// The shape's word, as `--expect` takes it and the line names it.
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Portrait => "portrait",
+            Self::Landscape => "landscape",
+        }
+    }
+
+    /// The shape `word` names, if it names one (exactly, case included).
+    pub fn from_word(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|shape| shape.word() == word)
+    }
+
+    /// Whether an interface in `orientation` shows a frame of this shape: `portrait` and
+    /// `portrait_upside_down` a portrait one, `landscape_right` and `landscape_left` a landscape
+    /// one; `None` of `unknown`, which tells nothing.
+    pub const fn fits(self, orientation: Orientation) -> Option<bool> {
+        match (self, orientation) {
+            (_, Orientation::Unknown) => None,
+            (Self::Portrait, Orientation::Portrait | Orientation::PortraitUpsideDown)
+            | (Self::Landscape, Orientation::LandscapeRight | Orientation::LandscapeLeft) => {
+                Some(true)
+            }
+            _ => Some(false),
+        }
+    }
+}
+
+/// (ACIB-FRONT) What `front` answers, by this program's own words, one for each answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FrontAnswer {
+    /// The application's own process runs and the interface orientation is of the shape
+    /// expected: what can be read agrees with the application in front (not a proof: README).
+    InFront,
+    /// What was read does not agree with it (`mismatch` says which read).
+    NotInFront,
+    /// Nothing read tells either: a read failed or the phone reported the orientation unknown
+    /// (`problem` says which), and nothing read disagrees.
+    Unknown,
+}
+
+/// (ACIB-FRONT) Beside `not_in_front`, the read that disagrees, the first of these in this order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mismatch {
+    /// The installation proxy's lookup does not hold the bundle.
+    NotInstalled,
+    /// The instruments server's list locates processes and none of the application itself.
+    NotRunning,
+    /// The phone reports an orientation of the other shape.
+    OrientationDiffers,
+}
+
+/// (ACIB-FRONT) Of `front`'s line, what the steps `running` takes read of the one bundle
+/// (`process`): its members as `running` names them, and its problem with its error's kind.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Presence {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub installed: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub running: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pids: Option<Vec<u32>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extension_pids: Option<Vec<u32>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub located: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub application_located: Option<ApplicationLocated>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub problem: Option<Problem>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_kind: Option<ErrorKind>,
+}
+
+impl Presence {
+    /// What the answer `running` of `running` holds of the bundle.
+    pub fn of(running: Running) -> Self {
+        Self {
+            installed: running.installed,
+            running: running.running,
+            pids: running.pids,
+            extension_pids: running.extension_pids,
+            located: running.located,
+            application_located: running.application_located,
+            problem: running.problem,
+            error_kind: running.error_kind,
+        }
+    }
+}
+
+/// (ACIB-FRONT) `acib front --device <n> --bundle <id> --expect <shape>`, read-only: the bundle,
+/// the shape asked about, what was read of the bundle's processes (`process`), the orientation
+/// the phone reports through the reader `springboard` (`interface`, as a reader of `orientation`
+/// answers; none when the bundle is not installed), and the answer (`front`), with the read that
+/// disagrees beside `not_in_front` (`mismatch`) and the cause beside `unknown` (`problem`, status
+/// 1: the word of the read that failed, or `orientation_unknown`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Front {
+    pub command: CommandName,
+    pub device: u32,
+    pub bundle: String,
+    pub expect: Expected,
+    pub process: Presence,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub interface: Option<Candidate>,
+    pub front: FrontAnswer,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mismatch: Option<Mismatch>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub problem: Option<Problem>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stage_ms: Option<StageTimes>,
+}
+
+/// (ACIB-FRONT) How a notification of `app-state-probe` was told to be the bundle's own
+/// application's, by this program's own words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MatchedBy {
+    /// Its pid is one of the application's own the look before the notifications listed.
+    Pid,
+    /// Its executable's name, read as a place, is the application itself by `running`'s rule.
+    Path,
+    /// Its application name is the bundle identifier, without regard to ASCII case.
+    Name,
+}
+
+/// (ACIB-FRONT) What `app-state-probe` saw within the first part of its wait
+/// (`on_open`), by this program's own words: whether turning the notifications on brought an
+/// account of the present.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OnOpen {
+    /// No notification came in it.
+    Nothing,
+    /// Notifications of one process came in it.
+    OneProcess,
+    /// Notifications of two processes or more came in it.
+    SeveralProcesses,
+}
+
+/// (ACIB-FRONT) One notification of the bundle's own application: when it came, from the
+/// notifications turned on (`ms`), its pid, its state's text (`state`, as the phone gave it, cut as
+/// a service's name is; none when the notification held none), the notification's own word
+/// (`notification`, cut alike), and how it was told to be the bundle's (`by`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TargetNotice {
+    pub ms: u64,
+    pub pid: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    pub notification: String,
+    pub by: Vec<MatchedBy>,
+}
+
+/// (ACIB-FRONT) What `app-state-probe` read while it listened: how long (`waited_ms`); how many
+/// notifications came (`received`), of how many processes (`processes`), and how many messages
+/// the library could not read as one (`unreadable`), counts alone; when the first came
+/// (`first_ms`); of the first `window_ms` (1000, or the whole wait when shorter) how many came
+/// (`in_window`) and the word of their processes (`on_open`); and the bundle's own: how many
+/// (`target_count`) and the first 64 of them (`target`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Notices {
+    pub waited_ms: u64,
+    pub received: usize,
+    pub processes: usize,
+    pub unreadable: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_ms: Option<u64>,
+    pub window_ms: u64,
+    pub in_window: usize,
+    pub on_open: OnOpen,
+    pub target_count: usize,
+    pub target: Vec<TargetNotice>,
+}
+
+/// (ACIB-FRONT) `acib app-state-probe --device <n> --bundle <id> [--wait-ms <ms>]`, read-only: the
+/// bundle, the wait asked for, what the look before the notifications read of it (`installed`,
+/// `running`, `pids`, as `running` names them), what came while it listened (`notifications`),
+/// whether the notifications were turned off again (`turned_off`, and the kind of its error), and
+/// the problem with its error's kind.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AppStateProbe {
+    pub command: CommandName,
+    pub device: u32,
+    pub bundle: String,
+    pub wait_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub installed: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub running: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pids: Option<Vec<u32>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notifications: Option<Notices>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turned_off: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub off_error_kind: Option<ErrorKind>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub problem: Option<Problem>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_kind: Option<ErrorKind>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stage_ms: Option<StageTimes>,
+}
+
 /// A refused or failed command.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Refused {
@@ -2063,6 +2348,9 @@ pub enum Line {
     HidProbe(HidProbe),
     Stream(StreamLine),
     Touch(Touch),
+    Front(Front),
+    Release(ReleaseLine),
+    AppStateProbe(AppStateProbe),
     Refused(Refused),
 }
 
@@ -2162,6 +2450,18 @@ impl Line {
                 stage_ms: Some(times),
                 ..touch
             }),
+            Self::Front(front) => Self::Front(Front {
+                stage_ms: Some(times),
+                ..front
+            }),
+            Self::Release(release) => Self::Release(ReleaseLine {
+                stage_ms: Some(times),
+                ..release
+            }),
+            Self::AppStateProbe(probe) => Self::AppStateProbe(AppStateProbe {
+                stage_ms: Some(times),
+                ..probe
+            }),
             other => other,
         }
     }
@@ -2208,6 +2508,9 @@ impl Line {
             }
             Self::Stream(stream) => stream.problem.is_none(),
             Self::Touch(touch) => touch.problem.is_none(),
+            Self::Front(front) => front.problem.is_none(),
+            Self::Release(release) => release.problem.is_none(),
+            Self::AppStateProbe(probe) => probe.problem.is_none(),
             Self::Devices(_)
             | Self::Services(_)
             | Self::Images(_)
