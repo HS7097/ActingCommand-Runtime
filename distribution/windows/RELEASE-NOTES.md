@@ -9,6 +9,40 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.112
+
+本版是 v0.12.111 之后的 8 张 PR：#479 ACIB-FRONT #1991、#482 R2 #1992、#482 K1-L 和 6b #1994、#482 K1-S2 #1996、#479 ACIB-FRONT2 #1995、#503 LADDER-HOLD #1993、#482 LOOP-EMPTY #1997、#482 K1-C #1998。
+**写这段说明时（12-01 15:04 JST）生产上跑的是 v0.12.111（12-01 13:06 起）。这一版不带账本升级，照常自动装。**
+接口区间：`package` 升到 [3, 40]（39：读列表的 `passed_over_fact_key`、`on_unresolved`，挑选步 `on_empty` 的 `passed_over_key` 和 mapping 的 `uncertain`；40：循环打头的挑选可以带 `on_empty`）；别的没动。新增结果码两个：`contained_task_list_reading_unresolved`（error）、`standard_pack_rule_stop_uncertain`（error）。`record_loop_invalid` 的 `loop_problem` 多四个词：`loop_reads_first`、`loop_reads_duplicate`、`loop_reads_mark`、`loop_reads_page`。诊断行 `contained_task_resource_reading_passed_over` 多一个成员 `passed_over_positions`。
+**使用中的安装会碰到的**：
+- **恢复梯子的两处行为变了**（#503）：一、计划运行在主包里失败、它的恢复被冷却窗口压掉时，这次恢复不再丢：每台实例留一个，窗口结束时放进来；留着的时候这台有运行成功、暂停、围栏、被入口封锁等就作废。二、一次失败让梯子启动了或被冷却压掉了的那一对（实例，任务），在这台没有冷却窗口生效、没有留着的恢复、也没有梯子占着或等着之前不再派，第一次失败也一样；这段等待记成 `instance_task_failure_waiting`。别的任务、别的实例、手动运行不受管。一窗一梯不变，不按次数。
+- 别的都要用新的声明或命令才看得到；不用的话，包、录制和运行一个字节不变。
+
+- **为什么**（看板 #503、#482、#479）：
+  - 12-01 一台实例上一个包失败后，梯子重启应用救回了主页，同一个包 3 秒后又被派出去、把画面推回原处，而这时在冷却窗口里，再来的恢复请求只记一条就被丢掉，这台两次各卡了几十分钟。11-20 补过这个洞的两种形状（不可用的实例、入口失败），这是第三种：实例可用、失败在主包里。
+  - 一步制包还差的几处：带每轮读数的循环要在生成的包上手写 `reads`；读列表跳过了词典外的名字，读这张表的规则看不见；挑选步「要的不在、而有被跳过的格」只能算失败；带循环的包分不出「没东西可做了」和「这一趟的轮数用完了」，规则只能按次数停。
+  - iPhone 这条线：`acib` 没有一条命令说得出一个应用在不在前台；手势途中 `acib` 被结束会留下画面流。
+
+- **改了什么**：
+  - **被冷却压掉的恢复留到窗口结束再做；刚碰过梯子的那一对等到没有窗口再派**（#503 LADDER-HOLD）：见上。那一对的等待只跟它最近一次失败走，等完就了结，之后别的任务的梯子开的窗口不再压它。扫除把留着的恢复放进来的那一刻，评估仍照「还留着」算，不留空档。只在内存里，Runtime 重启后和窗口一起丢。
+  - **录制上声明循环每轮读数**（#482 R2）：`record mark --loop-first <a> --loop-last <b> --loop-reads <id,…>`，`record stop` 生成循环的 `reads`。内核准入会拒的写法在声明时就拒，各有自己的原因词（见上）。不带 `reads` 的录制重新生成不变。
+  - **读列表把跳过了几格发布成事实；读不全可以声明成失败**（#482 K1-L、6b，`package` 39）：`read_list` 的 `passed_over_fact_key`（一个整数事实键，只许和 `others: "pass_over"` 同在；整表发布时同一帧、同一有效期发出去，0 也发；没读出时不发）和 `on_unresolved: "fail"`（这张表没读全时这一趟算失败，码 `contained_task_list_reading_unresolved`）。跳过数是单独的一次发布、紧挨在表之前；表的发布被拒时，已经发出去的跳过数会留在上一张表旁边。
+  - **挑选步「有跳过格的落空」落第二个结局键**（#482 K1-S2，`package` 39）：mapping 加 `"uncertain": true`，挑选步的 `on_empty` 加 `passed_over_key`。决定是空、而且每个未知格都是被跳过的，才落这个键；有任何一格没读出照旧失败。`uncertain` 不许和 `busy`、`remedy` 同在。`standard-pack adopt` 自动生成 `feedback_stop` 时不带这种键。
+  - **规则不许在不确定的结局键上停**（#482 K1-C）：`standard-pack check`、`package bundle --schedule`、`standard-pack adopt`、安装器的 `place`，规则的 `feedback_stop` 点名了标 `uncertain` 的键就拒（`standard_pack_rule_stop_uncertain`），在 `not` 下面也算；`trigger`、池、目标里点名照放。Runtime 的派发那一头这一版不查。
+  - **循环打头的挑选可以带 `on_empty`**（#482 LOOP-EMPTY，`package` 40）：声明了，任何一轮它的决定是空且没有未知格，就照普通挑选步在循环那一页用它的键结束运行，循环后面的步不走；没声明的照旧是循环的出口。轮数到了、时间不够、`continue` 不成立照旧接着走后面的步。这样规则可以在「没东西可做了」的键上停，不用按次数。
+  - **`acib` 说得出一个应用在不在前台**（#479 ACIB-FRONT、ACIB-FRONT2）：`acib front --device <n> --bundle <id> --expect portrait|landscape`，读三样：进程表里有没有它、手机推的应用状态、界面方向。状态是 `Suspended` 答 `not_in_front`（`suspended`），是 `Running` 且方向对得上答 `in_front`，读不到答 `unknown`。另有 `acib release`（全部抬起、停掉留下的画面流）和 `acib app-state-probe`（只读，看状态通知）。
+
+- **部署和退路**：
+  - 没有要配的。账本修订没动，可以退回 v0.12.103 到 v0.12.111 的任何一版。
+  - 退回以前：写了 `passed_over_fact_key`、`on_unresolved`、`passed_over_key`、`uncertain`，或者给循环打头的挑选写了 `on_empty` 的包，旧版 Runtime 不收，先撤下；带 `--loop-reads` 的录制文件旧版工具读不了，生成出来的包照常跑。
+
+- **已知的、留下的**：
+  - `acib front` 的 `in_front` 不是证明：一个应用刚被切到后台的约一秒内仍会答 `in_front`（在一部手机上见到的）；盖在应用上面的系统弹层分不出。
+  - `acib release` 停得掉留下的画面流，**清不掉被结束的手势留下的那一下按着**（在一部手机上见到的）；能取消它的是下一次完整的点按，或者另一个应用被带到前台，两种都是取消、不是补成一次点击。
+  - K1-C 只有安装器 `place` 那一处是整条命令测的；`check`、`bundle`、`adopt` 三处只测了共用的那一步。
+  - 恢复梯子：暂停作废留着的恢复是在扫除的下一拍做的，测试分不出是哪一拍；blackout、空闲停机两种作废没有测试。
+  - 带循环的包里，循环「轮数到了」和「没声明 `on_empty` 时落空」仍落同一个结局；录制还不能给循环打头的挑选写 `on_empty`，要在生成的包上手写。
+
 ## v0.12.111
 
 本版是 v0.12.110 之后的 8 张 PR：#479 #1981、#392 #1987、#482 R1 #1984、#482 6a #1982、#482 SC #1985、#479 IOS-APP #1986、#479 ACIB-TOUCH #1988、#482 K1-S1 #1989。
