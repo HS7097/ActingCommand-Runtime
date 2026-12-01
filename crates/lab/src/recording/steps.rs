@@ -24,9 +24,10 @@ use super::inserted::{
     recording_active as inserted_recording_active,
 };
 use super::key::{apply_key, check_key_step, key_effect_exists, key_on_dropped, key_on_entry};
-use super::looped::{LOOP_PAGE_MISMATCH, loop_holds, loop_recording_active};
+use super::looped::{LOOP_PAGE_MISMATCH, loop_holds, loop_page_taken, loop_recording_active};
 use super::marks::{
-    EvalFrame, MarkRejection, derive_check, evaluate_mark, prepare_mark, validate_mark_id,
+    EvalFrame, MarkRejection, READING_INVALID, READING_ON_LOOP_PAGE, derive_check, evaluate_mark,
+    evaluate_reading, mark_time_declaration, prepare_mark, validate_mark_id,
 };
 use super::model::{
     ApplicationAttempt, BoxBecause, BoxFrameTaken, BoxView, ClickExecution, ClickFollow,
@@ -58,7 +59,8 @@ use crate::display_base::{RECORDING_BASE_SIZE, admit_recording_frame};
 use crate::recording_api::{change_digest, unchanged_for};
 use actingcommand_contract::outcome::{Detail, Outcome};
 use actingcommand_contract::{
-    InputSamplingEvidence, LabError, LabResult, SEGMENTED_SWIPE_BRAKE_DISTANCE_PX,
+    InputSamplingEvidence, LabError, LabResult, ResourceReadingDeclaration,
+    SEGMENTED_SWIPE_BRAKE_DISTANCE_PX, validate_resource_readings,
 };
 use actingcommand_execution_kernel::{DriveDraw, path_drag_bounds_hold, sampling_algorithm_name};
 use actingcommand_recognition::Rect;
@@ -1057,6 +1059,18 @@ fn evaluate_batch(
             test.reason = Some("self_test_failed".to_string());
             failure = Some(detail);
         }
+        // #482 R1: an own OCR mark's reading reads on every frame its self-test passed on, as the
+        // kernel reads it, and (fix round 1) its page does not require the number it read; without
+        // an OCR model it is not evaluated, as its mark is not.
+        if failure.is_none()
+            && let Some(reading) = &mark.reading
+            && let Some(provider) = ocr.ocr_provider()
+            && let Some((reason, detail)) = evaluate_reading(mark, reading, &frames, provider)?
+        {
+            test.status = SelfTestStatus::Failed;
+            test.reason = Some(reason.to_string());
+            failure = Some(detail);
+        }
         if let Some(detail) = failure {
             rejections.push(MarkRejection::new(
                 &mark.id,
@@ -1172,6 +1186,16 @@ fn add_marks(
     in_use.extend(batch.own.iter().flat_map(RecordedMark::target_ids));
     let mut assets = template_assets(&session.recording);
     assets.retain(|_, id| !released.contains(id));
+    // #482 R1: the readings the package declares beside the marks this command adds: the
+    // recording's other marks' and the target's own that stay.
+    let mut skip = released.clone();
+    skip.extend(batch.own.iter().map(|mark| mark.id.clone()));
+    let mut readings = recorded_readings(&session.recording, &skip);
+    readings.extend(batch.own.iter().filter_map(|mark| {
+        mark.reading
+            .as_ref()
+            .map(|reading| mark_time_declaration(&mark.id, reading))
+    }));
     let now = now_unix_ms();
     for spec in specs {
         validate_mark_id(&spec.id)?;
@@ -1191,6 +1215,20 @@ fn add_marks(
                 continue;
             }
         };
+        // #482 R1: the contract crate's rules of a task's readings (at most 16, ids and fact keys
+        // unique) beside the readings declared before it.
+        if let Some(reading) = &prepared.mark.reading {
+            readings.push(mark_time_declaration(&spec.id, reading));
+            if let Err(code) = validate_resource_readings(&readings) {
+                readings.pop();
+                rejections.push(MarkRejection::new(
+                    &spec.id,
+                    READING_INVALID,
+                    json!({"reading_code": code.as_str()}),
+                ));
+                continue;
+            }
+        }
         let mut mark = prepared.mark;
         // Workflow #434 LAB-2 fix 2: the lock holder's initiator word, filled when the mark is
         // made, so that the answer of `record mark` carries the word the file does.
@@ -1206,6 +1244,37 @@ fn add_marks(
         batch.own.push(mark);
     }
     Ok(())
+}
+
+/// #482 R1: the readings of the marks of `recording` that `record stop` generates (the own marks of
+/// its effective steps, their page transitions' and its endings'), but those of the marks `skip`
+/// names, each as [`mark_time_declaration`] judges it.
+fn recorded_readings(
+    recording: &LabRecording,
+    skip: &BTreeSet<String>,
+) -> Vec<ResourceReadingDeclaration> {
+    let mut marks: Vec<&RecordedMark> = Vec::new();
+    for step in effective_steps(recording) {
+        marks.extend(step.marks.iter());
+        if let Some(StepTransition::Page { marks: moved, .. }) = &step.transition {
+            marks.extend(moved.iter());
+        }
+    }
+    marks.extend(
+        recording
+            .endings
+            .iter()
+            .flat_map(|ending| ending.marks.iter()),
+    );
+    marks
+        .into_iter()
+        .filter(|mark| !skip.contains(&mark.id))
+        .filter_map(|mark| {
+            mark.reading
+                .as_ref()
+                .map(|reading| mark_time_declaration(&mark.id, reading))
+        })
+        .collect()
 }
 
 /// The one check of a mark's target ids entering the recording's id space `in_use`, claimed in
@@ -1945,6 +2014,19 @@ pub(crate) fn apply_marks(
         &released,
         &mut rejections,
     )?;
+    // #482 R1: the step that takes the loop page generates none of its own marks, so none of them
+    // declares a reading (the loop's declaration refuses one the step already holds).
+    if let Some((returning, first)) = loop_page_taken(&session.recording)
+        && returning == target
+    {
+        for mark in batch.own.iter().filter(|mark| mark.reading.is_some()) {
+            rejections.push(MarkRejection::new(
+                &mark.id,
+                READING_ON_LOOP_PAGE,
+                json!({"step": target, "loop_first": first}),
+            ));
+        }
+    }
     add_reuse(session, &mut batch, &request.reuse, Some(target))?;
     // Workflow #390 LAB-2: the marks the page forbids after this command.
     let existing_forbidden = effective_step(&session.recording, target)?
@@ -5469,6 +5551,10 @@ fn to_transition(recording: &mut LabRecording, index: u32) -> LabResult<()> {
     }
     if !has_marks(step) {
         return Err(to_transition_invalid(index, "step_has_no_marks"));
+    }
+    // #482 R1: a run only passes through a page transition and reads no mark there.
+    if step.marks.iter().any(|mark| mark.reading.is_some()) {
+        return Err(to_transition_invalid(index, "mark_declares_reading"));
     }
     let ids = step
         .marks

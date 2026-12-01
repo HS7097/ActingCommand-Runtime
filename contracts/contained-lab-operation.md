@@ -394,9 +394,12 @@ rectangle and point of the answer is in the base, and `--tap`, `--tap-rect`, `--
 element's press and a declared operation's input are taken in the base and sent to the device
 through the run's own exit (`DisplayMap::send_input`); the statement is then `frame_coordinates
 {space: "base", base_pixels: [width, height], reduced_from: [device width, device height],
-orientation, applies_to}`. A ratio the input side does not send under (a pure scale whose double
-is not a whole number, such as 5/4) refuses the operation at `input`, `display_map_unresolved`
-(`input_scale_unsupported`), with nothing sent. The `frame_path` and `preview` an operation hands
+orientation, applies_to}`. Until Workflow #392 DA-NEAREST (0.12.111) a pure scale whose double is
+not a whole number (5/4) refused the operation at `input`, `display_map_unresolved`
+(`input_scale_unsupported`); it now sends there too, a point that rounds out of its box moved at
+most one device pixel into it, and a box with no whole device pixel (most one-pixel `--tap` boxes
+at 1334×750) refuses the operation at `input`, `display_map_unresolved` (`collapsed`), with nothing
+sent ([display-adapter.md](display-adapter.md) section 10, "Points"). The `frame_path` and `preview` an operation hands
 out are the frames brought to the base; the device frame stays the capture's artifact in the
 Runtime's ledger, named by the answer's frame references. No client form of `do` sends its tap
 itself: `do --capture` without `--dry-run` is always this Lab operation, and `do --capture

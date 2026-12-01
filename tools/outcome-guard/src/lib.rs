@@ -746,6 +746,12 @@ pub const ALLOW_LIST: &[AllowEntry] = &[
         reason: "standing: the task schema member read_list shares its spelling with the kernel's stage location read_list (Workflow #428 S168-4, register section 1.291 S168C-3); pack-containment, which the kernel depends on, spells the member in this one function",
     },
     AllowEntry {
+        path: "crates/lab-ops/src/unresolved_readings.rs",
+        item: Some("names_unresolved"),
+        checks: &[Check::G5],
+        reason: "standing: run show and standard-pack trial list the readings a run left unresolved by reading its task diagnostic stream, whose rows name them by a warning code of the execution kernel (Workflow #482 6a), which lab-ops does not depend on; this one function spells it",
+    },
+    AllowEntry {
         path: "crates/runtime-client/src/client.rs",
         item: Some("RuntimeClient::instance_fact_snapshot_whole"),
         checks: &[Check::G5],

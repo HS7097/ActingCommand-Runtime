@@ -6,8 +6,8 @@
 //! base on a 1920x1080 frame (s = 3/2): every point of a rectangle drawn in it leaves inside the
 //! rectangle's inward device box, at `round_half_up(v · 3/2)`; a swipe's two points leave as two
 //! points do; an input decided on a frame of another size is stale. On a 1600x900 frame
-//! (s = 5/4) every input is refused `input_scale_unsupported` at `display_input_map`, before
-//! anything is converted.
+//! (s = 5/4) DA-5ab refused every input `input_scale_unsupported`; Workflow #392 DA-NEAREST sends
+//! it, each point inside its device box.
 
 use super::*;
 
@@ -109,30 +109,60 @@ fn da5ab_an_input_in_base_coordinates_leaves_at_three_halves_inside_its_device_b
     );
 }
 
+/// Workflow #392 DA-NEAREST (it replaces the refusal this module pinned before under the name
+/// `da5ab_an_input_at_five_quarters_is_refused_before_anything_is_converted`): at 5/4 the one exit
+/// sends. The base's centre (640, 360) leaves at (800, 450), (0, 0) at (0, 0), and the swipe from
+/// (0, 0) to (1279, 719) as one to (1599, 899) (1598.75 and 898.75 up). The box (1, 1, 2, 2) spans
+/// 1.25 .. 3.75, inward (2, 2, 1, 1): its point 1 goes to 1 (1.25), one before it, and its point 2
+/// to 3 (2.5, up), one past it; each moves one into it, so every point of the box leaves at (2, 2).
 #[test]
-fn da5ab_an_input_at_five_quarters_is_refused_before_anything_is_converted() {
+fn nearest_an_input_at_five_quarters_leaves_inside_its_device_box() {
     let map = lab_map((1600, 900));
-    let refused = Err(InputSendError::Unresolved(DisplayMapUnresolved {
-        problem: DisplayProblem::InputScaleUnsupported,
-        stage: DisplayLocation::InputMap,
-        frame: extent(1600, 900),
-        base: extent(1280, 720),
-    }));
-    for action in [
-        InputAction::Tap { x: 640, y: 360 },
-        InputAction::Tap { x: 0, y: 0 },
-        InputAction::Swipe {
-            x1: 0,
-            y1: 0,
-            x2: 1279,
-            y2: 719,
-            duration_ms: 300,
-        },
+    let device = Some(extent(1600, 900));
+    for (action, expected) in [
+        (
+            InputAction::Tap { x: 640, y: 360 },
+            InputAction::Tap { x: 800, y: 450 },
+        ),
+        (
+            InputAction::Tap { x: 0, y: 0 },
+            InputAction::Tap { x: 0, y: 0 },
+        ),
+        (
+            InputAction::Swipe {
+                x1: 0,
+                y1: 0,
+                x2: 1279,
+                y2: 719,
+                duration_ms: 300,
+            },
+            InputAction::Swipe {
+                x1: 0,
+                y1: 0,
+                x2: 1599,
+                y2: 899,
+                duration_ms: 300,
+            },
+        ),
     ] {
         assert_eq!(
-            map.send_input(&action, &[], Some(extent(1600, 900))),
-            refused,
+            map.send_input(&action, &[], device),
+            Ok(expected),
             "{action:?}"
         );
+    }
+    let quarter_box = Rect::new(1, 1, 2, 2);
+    assert_eq!(
+        map.map_input_box(quarter_box, None),
+        Ok(Rect::new(2, 2, 1, 1))
+    );
+    for x in 1..3 {
+        for y in 1..3 {
+            assert_eq!(
+                map.send_input(&InputAction::Tap { x, y }, &[quarter_box], device),
+                Ok(InputAction::Tap { x: 2, y: 2 }),
+                "({x}, {y})"
+            );
+        }
     }
 }

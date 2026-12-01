@@ -93,9 +93,10 @@ fn scale_record(num: u32, den: u32) -> TaskGeometryDisplayMap {
 /// axis's factor (a game that draws the base at one factor) it lies within the contract's bound:
 /// `|W·Hb − H·Wb| / Hb` device pixels across and `/ Wb` down, beyond the half pixel of rounding
 /// (480 / 720 = 0.667 and 480 / 1280 = 0.375 for both sizes). A press maps by the same two
-/// factors (the base's centre (640, 360) to (667, 375) and (683, 384)), and the input side,
-/// under factors whose doubles are not whole, sends none: `input_scale_unsupported` at
-/// `display_input_map`.
+/// factors (the base's centre (640, 360) to (667, 375) and (683, 384)). Workflow #392
+/// DA-NEAREST: the input side, which refused every input under factors whose doubles are not
+/// whole (`input_scale_unsupported` at `display_input_map`), admits it and its one exit sends it
+/// there.
 #[test]
 fn f3b_a_display_within_a_pixel_of_the_base_is_its_display_scaled_by_two_factors() {
     for (frame, across, down, press) in [
@@ -168,17 +169,13 @@ fn f3b_a_display_within_a_pixel_of_the_base_is_its_display_scaled_by_two_factors
             }),
             "{frame:?}"
         );
-        let refused = map
-            .admit_input(&tap)
-            .expect_err("the input side sends under neither factor");
+        assert_eq!(map.admit_input(&tap), Ok(()), "{frame:?}");
         assert_eq!(
-            refused,
-            DisplayMapUnresolved {
-                problem: DisplayProblem::InputScaleUnsupported,
-                stage: DisplayLocation::InputMap,
-                frame: extent(frame.0, frame.1),
-                base: extent(1280, 720),
-            },
+            map.send_input(&tap, &[], Some(extent(frame.0, frame.1))),
+            Ok(InputAction::Tap {
+                x: press.0,
+                y: press.1
+            }),
             "{frame:?}"
         );
     }
