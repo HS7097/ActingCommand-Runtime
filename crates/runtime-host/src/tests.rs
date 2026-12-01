@@ -714,6 +714,9 @@ mod gate_479_ios_app;
 // Workflow #479 IOS-RUN (0.12.116): a bound iOS handset is prepared, self-checked and scheduled; its
 // coordinate inputs pass `acib front` and press on their frame through a scripted `acib`.
 mod gate_479_ios_run;
+// Workflow #479 APP-SYS (0.12.116): `close_app` takes the application the game's table declares
+// for the instance's device system, and refuses one that is not the instance's as before.
+mod gate_479_app_sys;
 // Workflow #479 G3 (0.12.116): the members of a device group on one iOS handset switch by `acib
 // front`: the member in front switches nothing, any other answer stops every other member.
 mod gate_479_g3;

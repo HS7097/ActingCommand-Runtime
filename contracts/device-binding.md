@@ -825,6 +825,13 @@ which replace what the earlier items say of inertness, of the input and of a run
   `{"display": {"width": 1334, "height": 750}, "rotation": "r90"}`). A phone with a notch can only
   declare landscape insets that hold on both sides (the notch's width left and right), since its
   pictures do not tell which side it is turned to.
+- **Its application in the game's table** (Workflow #479 APP-SYS, since 0.12.116). The bundle an
+  iOS handset's commands name is its configuration's `application_id`, as every instance's. A game
+  root's `applications.json` may declare a server's iOS identifier apart from its Android one
+  (`system_application_ids`, [resource-declarations.md](resource-declarations.md), "The
+  applications table"); where the Runtime compares an instance's application with the one its
+  game declares (the idle action's `close_app`), it takes the row of the instance's device system,
+  `ios` for an iOS handset, and the server's `application_id` when no such row is written.
 
 ## Later slices
 
