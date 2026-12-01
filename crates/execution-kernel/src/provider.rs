@@ -2106,7 +2106,7 @@ pub trait ExecutionBackendProvider: Send + Sync + 'static {
         None
     }
 
-    /// Workflow #511 HOSTDESK-1 (since 0.12.113): one bounded, read-only read of where the
+    /// Workflow #511 HOSTDESK-1 (since 0.12.114): one bounded, read-only read of where the
     /// emulator host program runs: not running, on one desktop of the Runtime's window station,
     /// split over two, or not readable and why. It starts, stops and ends nothing and creates or
     /// switches no desktop. `None`: the provider has no emulator host to read (no emulator bound

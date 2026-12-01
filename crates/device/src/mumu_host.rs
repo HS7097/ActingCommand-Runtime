@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! MuMu's names for the placement read (Workflow #511 HOSTDESK-1, since 0.12.113): the one file
+//! MuMu's names for the placement read (Workflow #511 HOSTDESK-1, since 0.12.114): the one file
 //! that names the processes of MuMu's host program, of an emulator and of the two hypervisor
 //! services. The read itself is vendor-neutral (`desktop.rs`); the Runtime host only sees where
 //! "the emulator host program" runs, through the execution backend provider.

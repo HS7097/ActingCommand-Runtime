@@ -30,7 +30,7 @@
 // first test, renamed for the range it asserts, and the second's refused row, whose R* is that
 // range. Workflow #482 T (0.12.110) raises `max` to 17 and keeps the floor: [12, 17]; the first
 // test, renamed for the range it asserts, and the second's refused row, whose R* is that range.
-// Workflow #511 HOSTDESK-1 (0.12.113) raises `max` to 18 and keeps the floor: [12, 18]; the first
+// Workflow #511 HOSTDESK-1 (0.12.114) raises `max` to 18 and keeps the floor: [12, 18]; the first
 // test, renamed for the range it asserts, and the second's refused row, whose R* is that range.
 
 use super::manifest::{Speaks, UiDeclaration, parse_declaration};

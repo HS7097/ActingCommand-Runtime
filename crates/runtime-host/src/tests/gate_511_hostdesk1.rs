@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Workflow #511 HOSTDESK-1 (0.12.113; contracts/emulator-control.md, "Where the emulator host
+// Workflow #511 HOSTDESK-1 (0.12.114; contracts/emulator-control.md, "Where the emulator host
 // runs"; `runtime-client` 18): `Status` carries `emulator_host`, one read of where the emulator
 // host program runs, made for the answer, only where the provider has an emulator host to read and
 // never on a connection bound to `ui`. Behind a provider without one (the fake's default, as every

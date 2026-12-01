@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Workflow #511 HOSTDESK-1 (0.12.113): where a host program runs, read through a fake desktop
+//! Workflow #511 HOSTDESK-1 (0.12.114): where a host program runs, read through a fake desktop
 //! system: no window station, desktop or process of this machine is read. Neutral roles: one
 //! host program, one emulator process per instance (its command line `-v <index>`) and two
 //! services; the window station lists the desktops `Default` and `background`, in that order,

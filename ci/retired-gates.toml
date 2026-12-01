@@ -1884,7 +1884,7 @@ covered_by = "actingcommand-runtime-host::lib::tests::gate_479_f3a::f3a_h2_an_in
 [[retired]]
 fragment = "apps"
 test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_12_to_17"
-ruling = "Workflow #511 HOSTDESK-1 (Runtime 0.12.113; contracts/component-interfaces.md, the runtime-client row of revision 18: the status member emulator_host takes runtime-client 18, declared [12, 18])"
+ruling = "Workflow #511 HOSTDESK-1 (Runtime 0.12.114; contracts/component-interfaces.md, the runtime-client row of revision 18: the status member emulator_host takes runtime-client 18, declared [12, 18])"
 reason = "Renamed: the name gave the range [12, 17] the build declared at Workflow #482 T, while the test asserts [12, 18] since Workflow #511 HOSTDESK-1 (runtime-client max 18), so the name said a range the build no longer declares."
 covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_12_to_18, in the apps.toml row of Workflow #429 R-0b: the build's own declaration speaks runtime-client [12, 18]."
 
@@ -1892,6 +1892,6 @@ covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_
 [[retired]]
 fragment = "apps"
 test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_12_to_17_and_its_rows_say_so"
-ruling = "Workflow #511 HOSTDESK-1 (Runtime 0.12.113; contracts/component-interfaces.md, the runtime-client row of revision 18: the status member emulator_host takes runtime-client 18, declared [12, 18])"
+ruling = "Workflow #511 HOSTDESK-1 (Runtime 0.12.114; contracts/component-interfaces.md, the runtime-client row of revision 18: the status member emulator_host takes runtime-client 18, declared [12, 18])"
 reason = "Renamed: the name gave the range [12, 17] and the row of revision 17, while the test asserts the declaration [12, 18] and the rows of revision 12 (its floor 12) and 18 (the range), so the name said a range the build no longer declares."
 covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_12_to_18_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [12, 18], the row of revision 12 says min is 12 and the row of revision 18 declares [12, 18]."

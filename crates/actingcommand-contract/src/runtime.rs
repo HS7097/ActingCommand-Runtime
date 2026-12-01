@@ -82,7 +82,7 @@ pub use schedule_history::*;
 // two requests that read and set one application's goals by name.
 mod goals;
 pub use goals::*;
-// Workflow #511 HOSTDESK-1 (since 0.12.113; `runtime-client` 18): where the emulator host program
+// Workflow #511 HOSTDESK-1 (since 0.12.114; `runtime-client` 18): where the emulator host program
 // runs, the status member `emulator_host`.
 mod emulator_host;
 pub use emulator_host::*;
@@ -123,7 +123,7 @@ pub use emulator_host::*;
 // before, declared [12, 16]. Revision 17 (Workflow #482 T, since 0.12.110): the request member
 // `ContainedTaskRequest.prerequisite_paths` (`ContainedTaskPrerequisitePath`), which only a direct
 // run given paths sends; a request without it is byte for byte that of 16, declared [12, 17].
-// Revision 18 (Workflow #511 HOSTDESK-1, since 0.12.113): the status member `emulator_host`
+// Revision 18 (Workflow #511 HOSTDESK-1, since 0.12.114): the status member `emulator_host`
 // (`emulator_host.rs`), which a reader of 17 or lower refuses; the Runtime answers it on no
 // connection bound to `ui` (nor one that came `via` the UI), so the console gets every answer as
 // before, and `min` stays 12: declared [12, 18].
@@ -2078,7 +2078,7 @@ pub struct RuntimeControlPlaneStatus {
     /// Runtime's messages, from memory; absent with no `agent_wake` section.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     agent_wake: Option<AgentWakeStatus>,
-    /// Workflow #511 HOSTDESK-1 (since 0.12.113, `runtime-client` 18): where the emulator host
+    /// Workflow #511 HOSTDESK-1 (since 0.12.114, `runtime-client` 18): where the emulator host
     /// program runs, one bounded read made for this answer; absent where the provider has no
     /// emulator host to read and on a connection bound to `ui` (or `via` the UI).
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -38,7 +38,7 @@
 // the floor: this build declares [12, 17]. The first test, renamed for the range it asserts, reads
 // it and the rows that state it (revision 12 its floor, revision 17 the range); the other two ask
 // the same edges on [12, 17] (I [12, 17] in the refused row).
-// Workflow #511 HOSTDESK-1 (0.12.113; the `runtime-client` row of revision 18) raises `max` to 18
+// Workflow #511 HOSTDESK-1 (0.12.114; the `runtime-client` row of revision 18) raises `max` to 18
 // and keeps the floor: this build declares [12, 18]. The first test, renamed for the range it
 // asserts, reads it and the rows that state it (revision 12 its floor, revision 18 the range); the
 // other two ask the same edges on [12, 18] (I [12, 18] in the refused row).

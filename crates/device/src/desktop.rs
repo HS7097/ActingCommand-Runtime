@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Read-only desktop primitives of the Windows window station, and the read of where a host
-//! program runs that is built on them (Workflow #511 HOSTDESK-1, since 0.12.113;
+//! program runs that is built on them (Workflow #511 HOSTDESK-1, since 0.12.114;
 //! `contracts/emulator-control.md`, "Where the emulator host runs").
 //!
 //! Vendor-neutral: a provider names its host program, its emulators and their services in a

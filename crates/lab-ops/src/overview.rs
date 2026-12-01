@@ -64,7 +64,7 @@
 //! messages to registered channels, the status member of the one Status read; absent with no
 //! `agent_wake` section, and MCP never cuts it. Rows are read with `facts`, key `host.agent_wake`.
 //!
-//! Workflow #511 HOSTDESK-1 (0.12.113): the block `emulator_host` is where the emulator host
+//! Workflow #511 HOSTDESK-1 (0.12.114): the block `emulator_host` is where the emulator host
 //! program runs, `{observed_at_unix_ms, placement}`, the status member of the one Status read,
 //! which the Runtime read for that answer; absent where its provider has no emulator host to
 //! read, and MCP never cuts it.

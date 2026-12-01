@@ -22,7 +22,7 @@ mod tests {
     // EMU-BIND A and C (0.12.28): a Start's failed `info` read is no observation yet, and a
     // failure carries the failing read's own text.
     mod gate_emu_bind;
-    // Workflow #511 HOSTDESK-1 (0.12.113): where a host program runs, read through a fake
+    // Workflow #511 HOSTDESK-1 (0.12.114): where a host program runs, read through a fake
     // desktop system.
     mod gate_511_hostdesk1;
 }

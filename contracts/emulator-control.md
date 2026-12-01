@@ -2171,7 +2171,7 @@ link. A configuration the module cannot read is its usual `config_unreadable` or
 `actinglab serve --stdio`, and a tool of the Lab's MCP server, as every rescue row the module
 serves.
 
-## Where the emulator host runs (Workflow #511 HOSTDESK-1, since 0.12.113)
+## Where the emulator host runs (Workflow #511 HOSTDESK-1, since 0.12.114)
 
 `Status` carries `emulator_host {observed_at_unix_ms, placement}` (`runtime-client` 18): where
 the emulator host program (the vendor's program that starts the emulators) runs, as one bounded

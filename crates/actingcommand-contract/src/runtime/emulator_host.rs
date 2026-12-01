@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Where the emulator host program runs (Workflow #511 HOSTDESK-1, since 0.12.113;
+//! Where the emulator host program runs (Workflow #511 HOSTDESK-1, since 0.12.114;
 //! `runtime-client` revision 18; `contracts/emulator-control.md`, "Where the emulator host
 //! runs"): the status member `emulator_host`, one bounded read-only read of the desktops of the
 //! Runtime's window station, made for the `Status` answer that carries it. The program, its

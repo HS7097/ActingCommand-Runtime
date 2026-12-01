@@ -454,7 +454,7 @@ impl HostShared {
         })
     }
 
-    /// Workflow #511 HOSTDESK-1 (since 0.12.113, `runtime-client` 18;
+    /// Workflow #511 HOSTDESK-1 (since 0.12.114, `runtime-client` 18;
     /// `contracts/emulator-control.md`, "Where the emulator host runs"): one bounded, read-only
     /// read of where the emulator host program runs, made for this answer alone, on the request's
     /// own thread (no thread of its own, nothing kept between reads) and stamped with the
