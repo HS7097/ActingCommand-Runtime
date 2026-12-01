@@ -982,4 +982,10 @@ outcome_keys! {
     // what a loop's round judged by, one record per key a mark of `reads` publishes
     // (`contained_task_loop_round_read`). ----
     round_readings: records(reading_id, fact_key; reading_value, score_milli, unknown_reason),
+    // ---- Workflow #482 K1-S1 (contracts/selection-graph.md "Passing over a name out of the
+    // dictionary"): which cells a select step passed over, and which of them its decision did not
+    // stand by (`selection_passed_over`). ----
+    slot_index: integer,
+    passed_over_slots: records(slot_index; selection_blocking),
+    passed_over_positions: records(viewport_index, position_index; selection_blocking),
 }

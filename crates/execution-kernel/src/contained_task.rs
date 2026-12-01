@@ -124,6 +124,9 @@ mod gate_500_seek;
 // Workflow #482 SC: the one window of a scan's step, from its declaration alone.
 #[cfg(test)]
 mod gate_482_sc;
+// Workflow #482 K1-S1: a select step passes over names outside its dictionary.
+#[cfg(test)]
+mod gate_482_k1s;
 // Workflow #450 FL-1a and FL-1b: a list grouped from fields read one position per frame.
 mod field_list;
 // Workflow #450 FL-1a and FL-1b: the field list's named tests, the kernel's halves.
@@ -3302,6 +3305,15 @@ pub trait ContainedTaskRuntime {
     /// round's first input. A runtime writes it into the run's diagnostics as it writes a loop's
     /// end ([`Self::record_loop_exit`]); the default records nothing.
     fn record_loop_round(&mut self, _outcome: Outcome) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
+    /// Workflow #482 K1-S1 (`contracts/selection-graph.md`, "Passing over a name out of the
+    /// dictionary"): what a select step that declares `others: pass_over` passed over
+    /// (`selection_passed_over`, `outcome`), once its decision is recorded, on the frame the run
+    /// captured last. A runtime writes it into the run's diagnostics as it writes a loop's round
+    /// ([`Self::record_loop_round`]); the default records nothing.
+    fn record_select_passed_over(&mut self, _outcome: Outcome) -> Result<(), Self::Error> {
         Ok(())
     }
 }

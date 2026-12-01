@@ -3042,6 +3042,27 @@
         "unknown_reason": "optional"
       },
       "description": "What a round of a linear loop that declares reads judged by, on contained_task_loop_round_read: one record per fact key a mark of reads publishes, in the order of reads and of each mark's keys: the mark (reading_id), the key, and either the value the round's selects are given (reading_value, its canonical JSON) with its confidence in milli (score_milli), or the reason the key is unknown that round (unknown_reason, the word the policy is given); no text read, no region, no image (#506 S2, contracts/linear-steps.md \"What a round reads\", since 0.12.108)."
+    },
+    "slot_index": {
+      "type": "integer",
+      "description": "A slot of a fixed_slots candidate layout, from 0 in the layout's order: the instance_index its candidate carries in the projection a select step's record holds (Workflow #482 K1-S1, since 0.12.111)."
+    },
+    "passed_over_slots": {
+      "type": "records",
+      "fields": {
+        "slot_index": "required",
+        "selection_blocking": "optional"
+      },
+      "description": "The slots a single-frame select step that declares others pass_over passed over, on selection_passed_over, in slot order: each a slot whose name the identity mapping read, at or above its confidence floor, further than max_distance plus minimum_margin from every alias; selection_blocking where the step's decision did not stand by that slot (unknown_instances for an empty or insufficient decision, outranked_possible for a selected one it might outrank); no text read (Workflow #482 K1-S1, contracts/selection-graph.md \"Passing over a name out of the dictionary\", since 0.12.111)."
+    },
+    "passed_over_positions": {
+      "type": "records",
+      "fields": {
+        "viewport_index": "required",
+        "position_index": "required",
+        "selection_blocking": "optional"
+      },
+      "description": "The positions a select step's scan that declares others pass_over passed over, on selection_passed_over, in first-seen order: each a position (position_index) whose name the identity mapping marked none of the step's keys on every coverage viewport that read it, with the first of them (viewport_index), the position and viewport the step's record names; selection_blocking where the step's decision did not stand by that position, as for passed_over_slots; no text read (Workflow #482 K1-S1, contracts/selection-graph.md \"Passing over a name out of the dictionary\", since 0.12.111)."
     }
   },
   "vocabularies": {

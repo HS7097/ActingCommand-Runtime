@@ -692,8 +692,9 @@ fn kp1_a_package_with_a_key_step_needs_revision_17_and_one_without_keeps_its_rev
     // Workflow #506 S1 (register §1.564) 33, a linear task's loop, Workflow #506 S2 (register
     // §1.570) 34, the readings of a loop's round, Workflow #506 S5 (register §1.571) 35, what
     // stands for a reading's number, Workflow #506 S4 (register §1.572) 36, a press of a dialog's
-    // maximum, and Workflow #500 SEEK 37, a scan that seeks its page.
-    assert_eq!(own, [3, KEY_REVISION + 20]);
+    // maximum, Workflow #500 SEEK 37, a scan that seeks its page, and Workflow #482 K1-S1 38, a
+    // select step that passes over a name out of its dictionary.
+    assert_eq!(own, [3, KEY_REVISION + 21]);
     assert!(package_edge_holds(own, with_key));
     assert!(!package_edge_holds(earlier, with_key));
     assert!(package_edge_holds(own, without_key));

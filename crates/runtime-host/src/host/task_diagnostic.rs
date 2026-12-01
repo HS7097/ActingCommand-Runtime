@@ -1035,10 +1035,32 @@ impl RuntimeContainedTask<'_> {
     /// Workflow #506: a row of the phase `loop`, a recognition error row without a target carrying
     /// `outcome`, on the frame the run captured last.
     fn diagnostic_loop_row(&mut self, outcome: Outcome) -> Result<(), RequestFailure> {
+        self.diagnostic_phase_row("loop", outcome)
+    }
+
+    /// Workflow #482 K1-S1 (`contracts/selection-graph.md`, "Passing over a name out of the
+    /// dictionary"): what a select step that declares `others: pass_over` passed over
+    /// (`selection_passed_over`, info: how many cells and which, no text read), written once its
+    /// decision is recorded, on the frame the run captured last, as a recognition error row of the
+    /// phase `select` without a target, as a loop's rows are: no new row shape, no ledger record.
+    pub(super) fn diagnostic_select_passed_over(
+        &mut self,
+        outcome: Outcome,
+    ) -> Result<(), RequestFailure> {
+        self.diagnostic_phase_row("select", outcome)
+    }
+
+    /// A recognition error row of the phase `phase` without a target carrying `outcome`, on the
+    /// frame the run captured last.
+    fn diagnostic_phase_row(
+        &mut self,
+        phase: &str,
+        outcome: Outcome,
+    ) -> Result<(), RequestFailure> {
         self.diagnostic(
             None,
             Payload::Error(Box::new(TaskDiagnosticErrorData::Recognition {
-                phase: "loop".to_owned(),
+                phase: phase.to_owned(),
                 target_id: None,
                 error: TaskDiagnosticRecognitionError {
                     region: None,

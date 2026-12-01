@@ -68,8 +68,8 @@ pub use online::{
     replay_scan_with_tables,
 };
 pub(super) use select::{
-    IdentityState, ScanSelectEnd, ScanSelection, SelectionKind, bound_inputs, decision_blocking,
-    record_bound, result_blocked,
+    CellPlace, IdentityState, PassedOverCell, ScanSelectEnd, ScanSelection, SelectionKind,
+    bound_inputs, cell_blocking, decision_blocking, passed_over_row, record_bound, result_blocked,
 };
 
 use super::list_reading::{
@@ -1166,7 +1166,7 @@ pub(super) struct ScanSession<'a> {
     /// the scan with [`ScanEnd::RowsExceeded`]. `None` for a select step.
     row_limit: Option<usize>,
     /// Workflow #503 LIST-A: the list reading declares `others: pass_over`; `false` for every other
-    /// session, which reads every position as before.
+    /// session, which reads every position as before. Workflow #482 K1-S1: or the select step does.
     pass_over: bool,
     /// Workflow #357 DB-2: the shared tables `policy` declares, fixed for the attempt.
     tables: &'a SelectionTables,
@@ -1355,7 +1355,9 @@ impl<'a> ScanSession<'a> {
     }
 
     /// Workflow #503 LIST-A: a list reading that declares `others: pass_over` passes over a
-    /// position every read of which the identity mapping marked none of the wanted keys.
+    /// position every read of which the identity mapping marked none of the wanted keys. Workflow
+    /// #482 K1-S1: so does a select step that declares it, whose passed-over positions stay
+    /// unknown instances (`select::ScanSession::decide_attempt`).
     pub(super) fn passing_over(&mut self) {
         self.pass_over = true;
     }

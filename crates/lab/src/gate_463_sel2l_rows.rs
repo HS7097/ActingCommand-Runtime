@@ -1118,8 +1118,9 @@ fn sel2l_rows_the_generated_package_is_admitted_at_package_20_and_refused_below(
     // linear task's loop, Workflow #506 S2 (register §1.570) to [3, 34], the readings of a loop's
     // round, Workflow #506 S5 (register §1.571) to [3, 35], what stands for a reading's number,
     // Workflow #506 S4 (register §1.572) to [3, 36], a press of a dialog's maximum, and Workflow
-    // #500 SEEK to [3, 37], a scan that seeks its page; [20, 20] stays within it.
-    assert_eq!(own, [3, 37]);
+    // #500 SEEK to [3, 37], a scan that seeks its page, and Workflow #482 K1-S1 to [3, 38], a
+    // select step that passes over a name out of its dictionary; [20, 20] stays within it.
+    assert_eq!(own, [3, 38]);
     assert!(package_edge_holds(own, [20, 20]));
     assert!(!package_edge_holds([3, 19], [20, 20]));
 }

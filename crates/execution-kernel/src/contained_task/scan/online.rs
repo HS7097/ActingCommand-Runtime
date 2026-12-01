@@ -117,6 +117,15 @@ impl<'s, R: ContainedTaskRuntime> RuntimeScanSource<'s, R> {
         self
     }
 
+    /// Workflow #482 K1-S1: the source of a select step that declares `others: pass_over`
+    /// (`pass_over`), each of whose viewports marks the instances the identity mapping marks none
+    /// of the step's keys, as a list reading's that passes over marks them; nothing changes for
+    /// any other step.
+    pub(in crate::contained_task) fn marking_names(mut self, pass_over: bool) -> Self {
+        self.pass_over = pass_over;
+        self
+    }
+
     /// Workflow #428 S168-4: the device capture time of the frame a list reading's end check
     /// passed on, once it passed.
     pub(in crate::contained_task) const fn end_captured_at(&self) -> Option<SystemTime> {
@@ -1115,6 +1124,10 @@ fn scan_session<R: ContainedTaskRuntime, T>(
         budget,
     )?;
     session.pin_seek(&task.control.package_id)?;
+    // Workflow #482 K1-S1: a step that passes over passes over here as in a run.
+    if prepared.passes_over() {
+        session.passing_over();
+    }
     let mut source = RuntimeScanSource::new(
         task,
         runtime,
@@ -1124,6 +1137,7 @@ fn scan_session<R: ContainedTaskRuntime, T>(
         &first,
         (0, timing, deadline, PointDraw::uniform(None)),
         replay,
-    );
+    )
+    .marking_names(prepared.passes_over());
     body(&mut session, &mut source)
 }
