@@ -1782,3 +1782,19 @@ test = "actingcommand-lab::lib::gate_463_s210::s210_a_target_that_reads_the_whol
 ruling = "#482 CROP (0.12.110; the coordinator's work order rd-1123/brief-onestep-crop.md: a regression case's scene pastes only the regions its own page reads)"
 reason = "Its requirement changed on purpose: it pinned that a mark over the whole frame on one page makes every case's scene the whole frame and names every case record_case_whole_frame; from CROP on only the case of the page that reads the whole frame is so, so the name said what no longer holds."
 covered_by = "actingcommand-lab::lib::gate_463_s210::crop_a_target_that_reads_the_whole_frame_makes_only_its_pages_scene_the_whole_frame, in the exec.toml row of #482 CROP: the same recording, the final case's scene its whole frame and named record_case_whole_frame with whole_4 alone, the other cases holding their squares alone, every case passing."
+
+# apps.toml, the row of Workflow #429 R-0b (the build's runtime-client range; Workflow #482 T).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_12_to_16"
+ruling = "Workflow #482 T (0.12.110; the coordinator's work order rd-1123/brief-onestep-t.md: a direct run's request member ContainedTaskRequest.prerequisite_paths takes runtime-client 17, declared [12, 17])"
+reason = "Renamed: the name gave the range [12, 16] the build declared at Workflow #455 RR4b-2 and Workflow #503 FACT-P, while the test asserts [12, 17] since Workflow #482 T (runtime-client max 17), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_12_to_17, in the apps.toml row of Workflow #429 R-0b: the build's own declaration speaks runtime-client [12, 17]."
+
+# apps.toml, the row of #480 PG-2e (the build's runtime-client range and the rows that state it; Workflow #482 T).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_12_to_16_and_its_rows_say_so"
+ruling = "Workflow #482 T (0.12.110; the coordinator's work order rd-1123/brief-onestep-t.md: a direct run's request member ContainedTaskRequest.prerequisite_paths takes runtime-client 17, declared [12, 17])"
+reason = "Renamed: the name gave the range [12, 16] and the row of revision 16, while the test asserts the declaration [12, 17] and the rows of revision 12 (its floor 12) and 17 (the range), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_12_to_17_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [12, 17], the row of revision 12 says min is 12 and the row of revision 17 declares [12, 17]."

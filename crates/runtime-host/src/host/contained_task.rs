@@ -7895,10 +7895,14 @@ impl HostShared {
         // shared tables of its package and its prerequisite layers.
         let mut standard_pack = self.prepare_run_standard_pack(&prepared)?;
         let navigated = super::navigation::navigation_applies(standard_pack.interrupts.as_deref());
-        let prerequisites =
-            self.resolve_prerequisite_chain(instance_alias, &prepared, navigated, || {
-                self.package_material_deadline(active_run.control.deadline())
-            })?;
+        // Workflow #482 T: a direct run reads a declared layer at the path its request gives.
+        let prerequisites = self.resolve_direct_prerequisite_chain(
+            instance_alias,
+            &prepared,
+            navigated,
+            task_request.prerequisite_paths(),
+            || self.package_material_deadline(active_run.control.deadline()),
+        )?;
         for layer in &prerequisites {
             self.bind_run_tables(layer, &mut standard_pack.tables)?;
         }
