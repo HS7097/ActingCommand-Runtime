@@ -278,7 +278,14 @@ fn read_answer(
     let line = serde_json::from_slice::<AcibApplicationLine>(&output[..end])
         .map_err(|_| of(IosApplicationProblem::AcibAnswerUnreadable))?;
     if let Some(word) = line.problem.as_deref() {
-        return Err(answered(step, word, line.waited_in.as_deref())
+        // The stage `acib` names, as the vocabulary's word; one it does not hold names none.
+        let stage = line.waited_in.as_deref().and_then(|waited_in| {
+            AcibApplicationStage::ALL
+                .iter()
+                .copied()
+                .find(|known| known.as_str() == waited_in)
+        });
+        return Err(answered(step, word, stage)
             .unwrap_or_else(|| of(IosApplicationProblem::AcibAnswerUnreadable)));
     }
     if !success {
@@ -298,13 +305,11 @@ fn read_answer(
 /// the application's own steps is a cause of its own, a word of the device, the tunnel or the
 /// instruments server maps to that step's cause and is kept beside it. `None` for a word of none
 /// of the step's answers.
-fn answered(step: Step, word: &str, stage: Option<&str>) -> Option<IosApplicationFailure> {
-    let acib_stage = stage.and_then(|stage| {
-        AcibApplicationStage::ALL
-            .iter()
-            .copied()
-            .find(|known| known.as_str() == stage)
-    });
+fn answered(
+    step: Step,
+    word: &str,
+    acib_stage: Option<AcibApplicationStage>,
+) -> Option<IosApplicationFailure> {
     let own = match (step, word) {
         (_, "application_lookup_failed") => Some(IosApplicationProblem::IosApplicationLookupFailed),
         (Step::Launch, "not_installed") => Some(IosApplicationProblem::IosApplicationNotInstalled),

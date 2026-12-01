@@ -365,13 +365,13 @@ fn ios_app_t4_a_child_out_of_time_is_ended_and_one_that_cannot_be_ended_is_uncon
         Script::hanging(true),
         Script::hanging(true),
     ]);
-    let source = source(&acib);
+    let hanging = source(&acib);
     for action in [
         ApplicationLifecycleAction::Launch,
         ApplicationLifecycleAction::Stop,
         ApplicationLifecycleAction::Restart,
     ] {
-        let error = control(&source, action).expect_err("past the wait");
+        let error = control(&hanging, action).expect_err("past the wait");
         assert_eq!(
             cause(&error).problem,
             IosApplicationProblem::AcibNoAnswerInTime,
