@@ -20,14 +20,19 @@
 //! of every other only a count, and the count of distinct pids, leave this module ([`Tally`]). The
 //! library traces a member of a notification it does not know at warning level (its text and its
 //! value), which no subscriber shows (`main.rs`).
+//!
+//! (ACIB-FRONT2) `front` listens the same way ([`listen`], which the two share), on the connection
+//! its list was read on, for at most [`STATE_WAIT`], and stops at the bundle's own application's
+//! first notification ([`Heard`]); of it only its state, pid, time and how it was told leave this
+//! module ([`stated`]), and of every other notification only the count.
 
 use crate::answer::{
-    AppStateProbe, CommandName, Failure, Line, MatchedBy, Notices, OnOpen, Problem, Stage,
-    TargetNotice, whole_milliseconds,
+    AppState, AppStateProbe, CommandName, ErrorKind, Failure, Line, MatchedBy, Notices, OnOpen,
+    Problem, Stage, StateReader, TargetNotice, whole_milliseconds,
 };
 use crate::args::Target;
-use crate::bridge::{self, Context};
-use crate::front::{self, Listed, Looked, Seen};
+use crate::bridge::{self, Context, Instruments};
+use crate::front::{self, Listed, Looked, Seen, Stated};
 use crate::matching::{self, Process};
 use crate::redact;
 use idevice::IdeviceError;
@@ -40,6 +45,14 @@ use tokio::time::Instant;
 /// The request that turns the application state notifications on and off (idevice 0.1.68,
 /// `services/dvt/notifications.rs` 52 and 147).
 const STATE_NOTIFICATIONS: &str = "setApplicationStateNotificationsEnabled:";
+/// (ACIB-FRONT2) The most `front` waits for the application's own notification, from the request
+/// that turns them on: on a phone, turning them on brought one notification of every process
+/// within the first milliseconds (README, "Is it in front").
+const STATE_WAIT: Duration = Duration::from_millis(500);
+/// (ACIB-FRONT2) The state's text of the application in front, as a phone wrote it (README).
+const RUNNING: &str = "Running";
+/// (ACIB-FRONT2) The state's text of an application left in the background, as a phone wrote it.
+const SUSPENDED: &str = "Suspended";
 /// The first part of the wait (`on_open`): on a phone where nothing is launched or switched while
 /// the probe listens, what comes in it comes of the notifications being turned on.
 const OPEN_WINDOW: Duration = Duration::from_millis(1_000);
@@ -157,22 +170,252 @@ impl Tally {
     }
 }
 
-/// `line` stopped by `problem`, of the kind of `error`.
-fn stopped(mut line: AppStateProbe, problem: Problem, error: &IdeviceError) -> Line {
+/// (ACIB-FRONT2) What a listen ([`listen`]) gives what it reads to: `app-state-probe`'s [`Tally`],
+/// `front`'s [`Heard`].
+pub trait Listener {
+    /// The notification `info`, come `at` after the request that turned the notifications on, held
+    /// against `wanted`: `true` when the listener has heard what it listens for, which ends the
+    /// wait.
+    fn notified(&mut self, at: Duration, info: &NotificationInfo, wanted: &Wanted<'_>) -> bool;
+
+    /// A message of the channel the library's reader read whole but not as a notification.
+    fn not_a_notification(&mut self) {}
+}
+
+impl Listener for Tally {
+    /// Each notification is taken ([`Tally::take`]); the probe listens to the end of its wait.
+    fn notified(&mut self, at: Duration, info: &NotificationInfo, wanted: &Wanted<'_>) -> bool {
+        self.take(at, info, wanted);
+        false
+    }
+
+    fn not_a_notification(&mut self) {
+        self.unreadable();
+    }
+}
+
+/// (ACIB-FRONT2) Why a listen's wait ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ended {
+    /// The listener heard what it listens for.
+    Heard,
+    /// The wait asked for passed.
+    WaitPassed,
+    /// The command's deadline, less [`OFF_MARGIN`], came before the wait asked for passed.
+    DeadlineNear,
+    /// A read of the channel failed, of this kind (what came before is kept by the listener).
+    ReadFailed(ErrorKind),
+}
+
+/// (ACIB-FRONT2) A listen whose notifications were turned on: why its wait ended, how long it
+/// listened from the request that turned them on, and whether the request that turns them off was
+/// written (`turned_off`; the kind of its error when it failed).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Listened {
+    pub ended: Ended,
+    pub waited: Duration,
+    pub turned_off: bool,
+    pub off_error_kind: Option<ErrorKind>,
+}
+
+/// (ACIB-FRONT2) The listen `app-state-probe` and `front` share, on `client`, the instruments
+/// server's connection the look read its list on: the channel of application notifications
+/// (`notifications_on`; `channel_refused` when the server does not open it) and on it the request
+/// that turns them on (`notifications_enable_failed` when it cannot be written), each refused with
+/// the error's kind and nothing listened to; the wait (`notifications_wait`), `wait` from the
+/// request on and no later than the command's deadline less [`OFF_MARGIN`], each notification given
+/// to `listener` as it comes (a message the library reads whole but not as one, too; a read that
+/// fails ends the wait), until the listener has heard what it listens for; then the request that
+/// turns them off (`notifications_off`), by the deadline less [`LINE_MARGIN`].
+pub async fn listen<L: Listener>(
+    client: &mut Instruments,
+    wait: Duration,
+    wanted: &Wanted<'_>,
+    listener: &mut L,
+    context: &Context,
+) -> Result<Listened, (Problem, ErrorKind)> {
+    context.enter(Stage::NotificationsOn);
+    let mut notices = NotificationsClient::new(client)
+        .await
+        .map_err(|error| (Problem::ChannelRefused, bridge::service_error_kind(&error)))?;
+    let on = vec![AuxValue::archived_value(true)];
+    notices
+        .channel
+        .call_method(Some(STATE_NOTIFICATIONS), Some(on), false)
+        .await
+        .map_err(|error| {
+            (
+                Problem::NotificationsEnableFailed,
+                bridge::service_error_kind(&error),
+            )
+        })?;
+    let opened = Instant::now();
+    context.enter(Stage::NotificationsWait);
+    let end = context.deadline.unwrap_or(opened + FAR);
+    let before = |margin: Duration| end.checked_sub(margin).unwrap_or(opened);
+    let asked = opened + wait;
+    let until = asked.min(before(OFF_MARGIN));
+    let passed = if asked <= until {
+        Ended::WaitPassed
+    } else {
+        Ended::DeadlineNear
+    };
+    let ended = loop {
+        match tokio::time::timeout_at(until, notices.get_notification()).await {
+            Err(_) => break passed,
+            Ok(Ok(info)) => {
+                if listener.notified(opened.elapsed(), &info, wanted) {
+                    break Ended::Heard;
+                }
+            }
+            // A message the library read whole but could not read as a notification (it holds
+            // no notification's word): given as such, and the reading goes on.
+            Ok(Err(IdeviceError::UnexpectedResponse(_))) => listener.not_a_notification(),
+            Ok(Err(error)) => break Ended::ReadFailed(bridge::service_error_kind(&error)),
+        }
+    };
+    let waited = opened.elapsed();
+    context.enter(Stage::NotificationsOff);
+    let off = vec![AuxValue::archived_value(false)];
+    let turned = notices
+        .channel
+        .call_method(Some(STATE_NOTIFICATIONS), Some(off), false);
+    let turned = tokio::time::timeout_at(before(LINE_MARGIN), turned).await;
+    Ok(Listened {
+        ended,
+        waited,
+        turned_off: matches!(turned, Ok(Ok(()))),
+        off_error_kind: match &turned {
+            Ok(Err(error)) => Some(bridge::service_error_kind(error)),
+            Ok(Ok(())) | Err(_) => None,
+        },
+    })
+}
+
+/// (ACIB-FRONT2) What `front` keeps of its listen: how many notifications came, and of the
+/// bundle's own application's ([`Wanted::matched`]) the last one given, its time, pid, state's text
+/// and how it was told; of every other notification nothing but the count. The bundle's own ends
+/// the wait, so a listen gives it one at most.
+#[derive(Debug, Default)]
+pub struct Heard {
+    received: usize,
+    own: Option<Own>,
+}
+
+/// (ACIB-FRONT2) One notification of the bundle's own application, as [`Heard`] keeps it: its
+/// state's text as the phone wrote it, never shown but cut ([`stated`]).
+#[derive(Debug)]
+struct Own {
+    at: Duration,
+    pid: u32,
+    state: String,
+    by: Vec<MatchedBy>,
+}
+
+impl Listener for Heard {
+    /// Counted; the bundle's own application's kept, in place of one before it, and the wait
+    /// ended.
+    fn notified(&mut self, at: Duration, info: &NotificationInfo, wanted: &Wanted<'_>) -> bool {
+        self.received += 1;
+        let by = wanted.matched(info);
+        if by.is_empty() {
+            return false;
+        }
+        self.own = Some(Own {
+            at,
+            pid: info.pid,
+            state: info.state_description.clone(),
+            by,
+        });
+        true
+    }
+}
+
+/// (ACIB-FRONT2) What `front` reads of its listen ([`listen`] with [`Heard`]), and the line's
+/// `app_state`. The bundle's own application's notification heard: of the state's text `Running`
+/// (exactly) [`Stated::Running`], of `Suspended` [`Stated::Suspended`], of any other, an empty one
+/// too, `state_unrecognized`; its text is shown cut as a service's name is. None heard: a read that
+/// failed `notifications_read_failed` with its kind, the command's deadline `deadline_passed`, the
+/// wait passed `state_not_heard`. The channel not opened or the request not written: its word with
+/// its kind, nothing listened to (no `received`, no `turned_off`).
+pub fn stated(
+    heard: Heard,
+    listened: Result<Listened, (Problem, ErrorKind)>,
+) -> (Stated, AppState) {
+    let mut line = AppState {
+        via: StateReader::Notifications,
+        state: None,
+        problem: None,
+        error_kind: None,
+        pid: None,
+        ms: None,
+        by: Vec::new(),
+        received: None,
+        turned_off: None,
+    };
+    let listened = match listened {
+        Ok(listened) => listened,
+        Err((problem, kind)) => {
+            line.problem = Some(problem);
+            line.error_kind = Some(kind);
+            return (Stated::Unread(problem), line);
+        }
+    };
+    line.received = Some(heard.received);
+    line.turned_off = Some(listened.turned_off);
+    let stated = match (heard.own, listened.ended) {
+        (Some(own), _) => {
+            line.state = (!own.state.is_empty()).then(|| redact::shown_name(&own.state));
+            line.pid = Some(own.pid);
+            line.ms = Some(whole_milliseconds(own.at));
+            line.by = own.by;
+            match own.state.as_str() {
+                RUNNING => Stated::Running,
+                SUSPENDED => Stated::Suspended,
+                _ => Stated::Unread(Problem::StateUnrecognized),
+            }
+        }
+        (None, Ended::ReadFailed(kind)) => {
+            line.error_kind = Some(kind);
+            Stated::Unread(Problem::NotificationsReadFailed)
+        }
+        (None, Ended::DeadlineNear) => Stated::Unread(Problem::DeadlinePassed),
+        (None, Ended::WaitPassed | Ended::Heard) => Stated::Unread(Problem::StateNotHeard),
+    };
+    if let Stated::Unread(problem) = stated {
+        line.problem = Some(problem);
+    }
+    (stated, line)
+}
+
+/// (ACIB-FRONT2) `front`'s listen on `client` ([`listen`]), at most [`STATE_WAIT`], ended by the
+/// bundle's own application's first notification ([`Heard`]), and what it tells ([`stated`]).
+pub async fn state_of(
+    client: &mut Instruments,
+    wanted: &Wanted<'_>,
+    context: &Context,
+) -> (Stated, AppState) {
+    let mut heard = Heard::default();
+    let listened = listen(client, STATE_WAIT, wanted, &mut heard, context).await;
+    stated(heard, listened)
+}
+
+/// `line` stopped by `problem`, of the error's kind `kind`.
+fn stopped(mut line: AppStateProbe, problem: Problem, kind: ErrorKind) -> Line {
     line.problem = Some(problem);
-    line.error_kind = Some(bridge::service_error_kind(error));
+    line.error_kind = Some(kind);
     Line::AppStateProbe(line)
 }
 
 /// `app-state-probe`, read-only: the steps of `running` ([`front::looked`]); a bundle the lookup
 /// does not hold answers `not_installed`, and a step that told nothing its word, nothing listened
-/// to. Then, on the connection the list was read on, the channel of application notifications
-/// (`notifications_on`, `channel_refused` when the server does not open it) and the request that
-/// turns them on (`notifications_enable_failed` when it cannot be written); the wait
-/// (`notifications_wait`), `wait_ms` from the request on and no later than the command's deadline
-/// less [`OFF_MARGIN`], each notification read as it comes ([`Tally`]; a read that fails ends it,
-/// `notifications_read_failed`, what came before kept); then the request that turns them off
-/// (`notifications_off`, `turned_off`), by the deadline less [`LINE_MARGIN`].
+/// to. Then, on the connection the list was read on, the listen ([`listen`]): the channel of
+/// application notifications (`notifications_on`, `channel_refused` when the server does not open
+/// it) and the request that turns them on (`notifications_enable_failed` when it cannot be
+/// written); the wait (`notifications_wait`), `wait_ms` from the request on and no later than the
+/// command's deadline less [`OFF_MARGIN`], each notification read as it comes ([`Tally`]; a read
+/// that fails ends it, `notifications_read_failed`, what came before kept); then the request that
+/// turns them off (`notifications_off`, `turned_off`), by the deadline less [`LINE_MARGIN`].
 pub async fn probe(
     target: &Target,
     bundle: &str,
@@ -223,53 +466,16 @@ pub async fn probe(
         directories: &directories,
         pids: &pids,
     };
-    context.enter(Stage::NotificationsOn);
-    let mut notices = match NotificationsClient::new(&mut client).await {
-        Ok(notices) => notices,
-        Err(error) => return Ok(stopped(line, Problem::ChannelRefused, &error)),
-    };
-    let on = vec![AuxValue::archived_value(true)];
-    if let Err(error) = notices
-        .channel
-        .call_method(Some(STATE_NOTIFICATIONS), Some(on), false)
-        .await
-    {
-        return Ok(stopped(line, Problem::NotificationsEnableFailed, &error));
-    }
-    let opened = Instant::now();
-    context.enter(Stage::NotificationsWait);
-    let end = context.deadline.unwrap_or(opened + FAR);
-    let before = |margin: Duration| end.checked_sub(margin).unwrap_or(opened);
-    let until = (opened + Duration::from_millis(wait_ms)).min(before(OFF_MARGIN));
     let mut tally = Tally::default();
-    let mut failed = None;
-    loop {
-        match tokio::time::timeout_at(until, notices.get_notification()).await {
-            Err(_) => break,
-            Ok(Ok(info)) => tally.take(opened.elapsed(), &info, &wanted),
-            // A message the library read whole but could not read as a notification (it holds
-            // no notification's word): counted, and the reading goes on.
-            Ok(Err(IdeviceError::UnexpectedResponse(_))) => tally.unreadable(),
-            Ok(Err(error)) => {
-                failed = Some(bridge::service_error_kind(&error));
-                break;
-            }
-        }
-    }
-    let waited = opened.elapsed();
-    context.enter(Stage::NotificationsOff);
-    let off = vec![AuxValue::archived_value(false)];
-    let turned = notices
-        .channel
-        .call_method(Some(STATE_NOTIFICATIONS), Some(off), false);
-    let turned = tokio::time::timeout_at(before(LINE_MARGIN), turned).await;
-    line.turned_off = Some(matches!(turned, Ok(Ok(()))));
-    line.off_error_kind = match &turned {
-        Ok(Err(error)) => Some(bridge::service_error_kind(error)),
-        Ok(Ok(())) | Err(_) => None,
+    let wait = Duration::from_millis(wait_ms);
+    let listened = match listen(&mut client, wait, &wanted, &mut tally, context).await {
+        Ok(listened) => listened,
+        Err((problem, kind)) => return Ok(stopped(line, problem, kind)),
     };
-    line.notifications = Some(tally.notices(waited));
-    if let Some(kind) = failed {
+    line.turned_off = Some(listened.turned_off);
+    line.off_error_kind = listened.off_error_kind;
+    line.notifications = Some(tally.notices(listened.waited));
+    if let Ended::ReadFailed(kind) = listened.ended {
         line.problem = Some(Problem::NotificationsReadFailed);
         line.error_kind = Some(kind);
     }
