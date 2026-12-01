@@ -8,8 +8,10 @@
 # (ACIB-2) the interface orientation; (ACIB-3) it tells whether one application runs, launches it
 # and stops it, (ACIB-3c) through the installation proxy and the instruments server's device
 # information and process control channels, under the `installation_proxy` and `dvt` features
-# already on (CoreDevice's application service, under `core_device`, only `probe` asks). Nothing
-# of the workspace depends on it, and it depends on no crate of the workspace.
+# already on (CoreDevice's application service, under `core_device`, only `probe` asks);
+# (ACIB-TOUCH) it reads the display and HID services, starts and stops the screen's media stream
+# and touches the screen. Nothing of the workspace depends on it, and it depends on no crate of
+# the workspace.
 
 [package]
 name = "actingcommand-ios-bridge"
@@ -32,10 +34,12 @@ path = "src/main.rs"
 # the tunnel, CoreDevice's screen capture service (`core_device`) and the instruments server's
 # screenshot channel (`dvt`). ACIB-2: the SpringBoard services client, whose one read of the
 # interface orientation `orientation` asks (`springboardservices`, a feature that brings in no
-# crate).
+# crate). ACIB-TOUCH: the display service's media stream and the HID service's touchscreen
+# (`display_stream`, which brings in `web-time`; `flate2` and `futures` were locked already).
 idevice = { version = "=0.1.68", default-features = false, features = [
     "core_device",
     "core_device_proxy",
+    "display_stream",
     "dvt",
     "installation_proxy",
     "mobile_image_mounter",
