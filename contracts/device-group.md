@@ -1060,14 +1060,15 @@ of a device group of several:
   the member there; the probe keeps its own records, and only a failure that poisons the Runtime
   is returned.
 - **Neither former fatal path is reached.** A capture that fails closes under the member's own
-  lease or a dedicated close lease on a free device (a lease of another member, which refused
-  that close busy and ended the Runtime, cannot hold the device under the guard once the round is
-  made; a dedicated close lease that a waiting claim refuses, judged by the probing member's own
-  gate as for an instance alone, so also a claim of another member that member's own gate holds,
-  is recorded once, #411 A52, and the session close ahead closes the session); the recovery
+  lease or, since Runtime 0.12.110 (Workflow #456), under the session close ahead when the member
+  holds no lease of its own (a lease of another member, which refused that close busy and ended
+  the Runtime, cannot hold the device under the guard once the round is made; a waiting claim,
+  one its own gate holds back included, and the takeover cooldown do not refuse the session close
+  ahead, so the refusal #411 A52 recorded once is no longer met on this path); the recovery
   coordination (`monitor_recovery_admission`) runs under the same guard and reads no lease of
-  another member (whose token made it fatal). The capture failure of a keyless
-  capture during a takeover cooldown is not changed here (its own defect, board #456).
+  another member (whose token made it fatal). The capture failure of a keyless capture during a
+  takeover cooldown closes the same way since 0.12.110 (board #456;
+  [read-session-resource-close.md](read-session-resource-close.md), "Device session lifetime").
 - **An instance alone on its device** meets none of this: the judgement and the close return
   before any lock, and its probe is exactly as before.
 
