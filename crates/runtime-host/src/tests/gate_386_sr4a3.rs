@@ -429,8 +429,12 @@ fn sr4a3_t17_d_a_ladder_claim_waiting_when_a_blackout_starts_is_dropped() {
 
     set_host_blackouts(&host, json!([once("t17.wait", now - 60_000, until)]), 1704);
 
-    wait_until("the waiting ladder claim's drop", || {
+    // The sweep cancels the waiting claim first and writes its `recovery_ladder_suppressed`
+    // after it (`drop_waiting_ladder_claims`): the wait is for the record too, which comes last,
+    // not for the claim's leaving the queue alone.
+    wait_until("the waiting ladder claim's drop and its record", || {
         claims(&host, POLICY_INSTANCE_ALIAS) == (None, vec![])
+            && !suppressions(&all_events(&host)).is_empty()
     });
     let events = all_events(&host);
     assert_eq!(
