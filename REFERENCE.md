@@ -209,7 +209,7 @@ A pack's coordinates are in the resolution it declares (today's standard packs u
 
 ## MCP server
 
-**Today: two generations side by side.** The second generation is `actinglab-mcp.exe` in Tools, the main entry today: no tiers, every operation of the Lab's operation table (`contracts/lab-operations.json`) is one tool, 169 of them on Windows; `actinglab mcp config --client <client>` prints its registration snippet (see `contracts/lab-two-entries.md`). What follows in this section describes the first generation, `actingctl mcp-serve`, which stays as it is until it is removed.
+**Today: two generations side by side.** The second generation is `actinglab-mcp.exe` in Tools, the main entry today: no tiers, every operation of the Lab's operation table (`contracts/lab-operations.json`) is one tool, 171 of them on Windows; `actinglab mcp config --client <client>` prints its registration snippet (see `contracts/lab-two-entries.md`). What follows in this section describes the first generation, `actingctl mcp-serve`, which stays as it is until it is removed.
 
 `actingctl mcp-serve` (since v0.11.0) is a local MCP server on stdio for agent clients such as Claude Code and Codex. It is tools-only (no resources or prompts) and dual-era: a client either sends `initialize` first (protocol 2025-11-25, 2025-06-18 or 2025-03-26) or carries the stateless 2026-07-28 `_meta` on every request. It decides no business rule: what a run is, whether it may run and whether it is done come from the Runtime unchanged.
 

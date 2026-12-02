@@ -209,7 +209,7 @@ v0.12.83 声明的接口：`actingd-config` [5, 35]、`install-selection` [1, 1]
 
 ## MCP 服务
 
-**现状：两代服务并存。** 第二代是 Tools 里的 `actinglab-mcp.exe`，当前的主入口：不分档，Lab 操作表（`contracts/lab-operations.json`）里的每个操作是一个工具，Windows 上 169 个；`actinglab mcp config --client <客户端>` 打印它的注册片段（见 `contracts/lab-two-entries.md`）。本节下面写的是第一代 `actingctl mcp-serve`，在移除前保持不变。
+**现状：两代服务并存。** 第二代是 Tools 里的 `actinglab-mcp.exe`，当前的主入口：不分档，Lab 操作表（`contracts/lab-operations.json`）里的每个操作是一个工具，Windows 上 171 个；`actinglab mcp config --client <客户端>` 打印它的注册片段（见 `contracts/lab-two-entries.md`）。本节下面写的是第一代 `actingctl mcp-serve`，在移除前保持不变。
 
 `actingctl mcp-serve`（v0.11.0 起）是 stdio 上的本地 MCP 服务，供 Claude Code、Codex 等智能体客户端使用。它只有工具（tools-only），不提供 resources / prompts，支持两代协议：客户端要么先发 `initialize`（协议 2025-11-25、2025-06-18 或 2025-03-26），要么每次请求都带无状态 2026-07-28 的 `_meta`。它不判定任何业务规则：什么是一次运行、能否运行、是否完成，都原样来自 Runtime。
 

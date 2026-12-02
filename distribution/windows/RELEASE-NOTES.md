@@ -9,6 +9,38 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.117
+
+本版是 v0.12.116 之后的 1 张 PR：#479 INST-H #2018。
+**写这段说明时（12-02 12:57 JST）生产上跑的是 v0.12.116（12-02 04:42 起）。**
+接口：都不变（`ledger` [3, 12]、`actingd-config` [5, 40]、`runtime-client` [12, 19]、`package` [3, 41]），可以退回 v0.12.116。状态回答的形状和 v0.12.116 一样。Lab 操作表多一个操作 `instance device`（MCP 工具 `ac_instance_device`；Windows 上的工具从 170 个到 171 个），`instance add` 多五个参数（`handset`、`like`、`device_group`、`device_key`、`key_salt_env`）；`actingd check-config` 多两个可选的选项（`--device-bindings`、`--instructions`）。新结果码一个：`check_config_instructions_invalid`。新位置一个：`install_instance_device`。词表 `install_refusal` 多五个词：`instance_instruction_conflict`、`swap_not_reversed`、`bindings_changed`、`device_change_unrecorded`、`device_change_backup_unusable`。
+**使用中的安装会碰到的**：
+- 不加手机实例、不改实例设备的安装，只有一处不同：Runtime 运行着的时候做 `instance add`，多一道对运行时指令的核对（见下面「运行时指令」），有指令会在下一次启动时失效的话，这次添加在动任何文件之前被拒。
+- 加模拟器实例的 `instance add`，候选配置、操作记录、回答都和以前一样。
+
+- **为什么**：
+  - 看板 #479：要让 Runtime 在一部 iOS 手机上调度几款游戏，先得能把手机实例加进配置、把已有的实例从模拟器改到手机上。以前 Lab 没有这样的操作。配置文件和私有绑定文件是两个文件，check-config 又拒绝没绑定的手机实例，所以要有一个操作把两个文件放在一起核、在一次操作里一起换。
+
+- **改了什么**：
+  - **加一台 iOS 手机实例**：`instance add <别名> --game <g> --server <s> --handset ios --device-key <键> [--like <别名>] [--device-group <组名>] [--application-id <编号>] [--key-salt-env <变量名>]`。`--handset` 和模拟器的三个参数（`--mumu-index`、`--touch-backend`、`--capture-backend`）不能同时给。`--device-key` 必须给，是 `devices` 列出来的那部手机的键：手机实例不会在没绑定的状态下被加进去。写进配置的条目是别名、实例编号、应用编号和 `device {kind: handset, system: ios}`；给了 `--device-group` 就再写组名和 `idle {action: none}`；给了 `--like` 就把那台同游戏实例的启动包和识别包两项抄过来，别的不抄。没给应用编号时，取这个服务器在 iOS 上声明的那一个。
+  - **改一台实例由什么设备带**：新操作 `instance device <别名>`，只在 Runtime 运行着的时候能用。改到手机：`--handset ios --device-key <键> [--device-group <组名>]`，条目里模拟器才有的成员（编号、端口、两个后端、`start_emulator`、adb 相关的几项，以及动作是 `stop_emulator` 的 `idle`）拿掉，换成 `device`。改回模拟器：`--mumu-index <n> --touch-backend <b> --capture-backend <b>`，只写这三项和应用编号，模拟器条目原来别的成员不写回。`--restore`（单独用）把条目照「当初改成手机的那一次操作留下的配置副本」原样放回去；条目在这期间没被改过、文件又是 Lab 写出来的格式时，一去一回文件逐字节相同。找不到那一次操作报 `device_change_unrecorded`，副本读不了报 `device_change_backup_unusable`。别名、实例编号和条目里别的成员都不动。回答里的 `changed` 列出拿掉的和写上的成员的名字。
+  - **配置和绑定文件在一次操作里一起换**：写锁之下，先把要写的私有绑定文件放在现行文件旁边当候选，check-config 把候选配置和候选绑定文件放在一起核（新选项 `--device-bindings`），通过以后才开操作。操作里两个文件各换一次、各留一份 `.prev-<毫秒>` 副本：加绑定时先换配置、后换绑定文件，去掉绑定时反过来，所以停在两次之间留下的是「一台没绑定的手机实例」，不会是「绑给一个不存在的手机实例的一行」。第二次换入失败（不是进程被杀）时把第一次的换回去；换不回去就报 `swap_not_reversed`，带每个文件现在的样子和留下的每份副本。绑定文件在候选写好以后被别人改过（另一次 `devices bind`、人手改），报 `bindings_changed`，不覆盖别人的改动。手机已经绑给这个别名、配置也没变时，回答 `unchanged: true`，什么都不停。
+  - **运行时指令**：`instance add`（Runtime 运行着时）和 `instance device` 在安装器暂停实例之后、关 Runtime 之前，把运行中的 Runtime 手里的运行时指令交给 check-config（新选项 `--instructions`），照启动时恢复指令的同一套规则在候选配置上演一遍。有任何一条在下一次启动时不会原样恢复（被丢掉，或被文件里的新值顶掉），操作以 `instance_instruction_conflict` 结束：带别名、条数，每条只带它的键和原因，不带值；暂停交还，什么都没关、什么文件都没动。由人先清掉挡路的指令再来。改成手机的实例上有 `start_emulator` 指令时，在这之前就按键名直接拒（哪些实例由发现绑定只有启动时知道，check-config 看不到）。这两个命令自己不清任何指令。
+  - **换完以后实例是暂停的**：新加的实例以 `instance.added` 暂停，改了设备的实例以 `instance.device_changed` 暂停，都要人 `resume` 才开始跑。别人加的暂停原样留着。
+  - **留下的文件看得到**：绑定文件的候选、`.prev-<毫秒>` 副本和撤销时挪开的副本都在状态根的私有文件夹里，`leftovers` 和 `status` 里的计数把它们和安装根里的一起列出来。
+  - **经 MCP 用时**：不提供 `key_salt_env`，设备键只按这个安装自己的密钥认。
+
+- **部署和退路**：
+  - 没有单向的东西，自动部署会照常装上；可以退回 v0.12.116。退回以后配置里已经加好的手机实例照常能跑，只是这两种操作没有了。
+  - Lab 比运行中的 Runtime 新的时候（工具先换了、Runtime 还是 v0.12.116 及以前），这两种操作会以 `config_refused_by_target` 结束、什么都不写：先把这一版装上。
+  - 没有要配的。
+
+- **已知的、留下的**：
+  - 操作被记为完成之后、给这台实例加上它自己的暂停之前，Lab 的进程如果恰好结束，实例身上只剩安装器的暂停；安装器的暂停一放开，它就会不暂停地在新设备上跑起来。`instance add` 从一开始就有这个缺口。做这两种操作之前先加一个自己的全局暂停，看到实例确实暂停了再放开，可以绕开。
+  - 手机在一个有几个成员的设备组里时，操作停在两次换入之间留下的状态，启动会被拒（同组别的成员是绑定着的）。这时操作是没做完的，Lab 和看门狗都不会启动 Runtime，要先 `op resume` 或 `undo`。
+  - `instance remove` 还没做。
+  - 界面上还没有这两种操作的入口。
+
 ## v0.12.116
 
 本版是 v0.12.115 之后的 6 张 PR：#479 IOS-RUN #2009、#479 APP-SYS #2011、#479 TPL-ALLOW #2010、#479 PERSON #2012、#479 G3+G7 #2015、#511 HOSTDESK-4 #2016。
