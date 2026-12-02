@@ -10,6 +10,7 @@ use actingcommand_contract::{
 };
 use actingcommand_ledger::GlobalLedger;
 use actingcommand_runtime_config::StartupDiscoveryConfig;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// A synchronous, startup-only view of the Host's existing ledger authority.
@@ -20,7 +21,7 @@ pub struct ProviderStartup<'a> {
     pub(crate) links: EventLinksDraft,
     pub(crate) preparation_boundary: &'a dyn Fn() -> RuntimeHostResult<()>,
     /// Workflow #390 DISC-1: the Runtime clock, whose waits a test clock counts instead.
-    pub(crate) clock: &'a dyn RuntimeClock,
+    pub(crate) clock: &'a Arc<dyn RuntimeClock>,
     /// Workflow #390 DISC-1: the `startup_discovery` section in effect.
     pub(crate) startup_discovery: StartupDiscoveryConfig,
 }
@@ -39,6 +40,12 @@ impl ProviderStartup<'_> {
     pub fn pause(&mut self, duration: Duration) -> RuntimeHostResult<()> {
         self.clock.pause(duration);
         (self.preparation_boundary)()
+    }
+
+    /// #503 NEMU-VER: the Runtime clock itself, for a provider whose own waits run on it after
+    /// the start (the registry's, `ExecutionBackendRegistry::with_runtime_clock`).
+    pub fn runtime_clock(&self) -> Arc<dyn RuntimeClock> {
+        Arc::clone(self.clock)
     }
 
     pub fn record(

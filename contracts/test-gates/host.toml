@@ -5599,3 +5599,16 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_503_upd_start::upd_start_6_an_instance_without_a_startup_package_keeps_the_fact",
 ]
 incident = ["#503 UPD-START"]
+
+# #503 NEMU-VER (0.12.123; contracts/device-binding.md, "Backends"; contracts/outcome-codes, paired_backend_open_failed and the vocabulary manager_version_problem): a paired open reads the Nemu input's MuMuManager version once per binding and keeps it until a rebinding; a read whose answer cannot be used, neither past its bound nor below the floor, is read again, three reads in all, one and then two seconds apart on the Runtime clock. On a real registry entry bound through discovery with the file's application index, its version read a script of the device layer's answers, its clock a manual Runtime clock, its paired open a fake that opens no device; nothing sleeps. A first read that is not JSON and a second that answers: a person's read-only capture completes through the fake provider's paired device, two reads one second apart, no paired_backend_open_failed among its records (1); three reads that exit 3: manager_version_failed with manager_version_problem exit_nonzero, exit_code 3 and attempts 3, three seconds waited, nothing opened, and the host's capture failure record carries the values; the next paired open reads again (2); three paired opens of a binding read the version once (3); a rebinding makes the next paired open read again, once (4); a version below the floor (below_minimum) and a read past its bound (manager_version_timeout, timeout) are read once, no wait, attempts 1 (5, 6). Adapted, CaptureOpenFailure gaining a member (manager_version None): gate_411_a50, gate_503_open_cause, gate_hs5; the registries of gate_hs3 and gate_hs5 whose paired opens reach the open answer an accepted version (hs3::accepted_version)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_503_nemu_ver::nemu_ver_1_a_read_that_fails_then_answers_lets_the_capture_complete_with_no_failure",
+    "actingcommand-runtime-host::lib::tests::gate_503_nemu_ver::nemu_ver_2_three_reads_that_cannot_be_used_fail_naming_the_problem_and_the_attempts",
+    "actingcommand-runtime-host::lib::tests::gate_503_nemu_ver::nemu_ver_3_a_binding_that_read_its_version_reopens_without_reading_it",
+    "actingcommand-runtime-host::lib::tests::gate_503_nemu_ver::nemu_ver_4_a_rebinding_drops_the_version_and_the_next_open_reads_it_again",
+    "actingcommand-runtime-host::lib::tests::gate_503_nemu_ver::nemu_ver_5_a_version_below_the_floor_is_not_read_again",
+    "actingcommand-runtime-host::lib::tests::gate_503_nemu_ver::nemu_ver_6_a_read_past_its_bound_is_not_read_again",
+]
+incident = ["#503 NEMU-VER"]

@@ -1841,6 +1841,10 @@
       "type": "vocab:nemu_app_index_problem",
       "description": "Why nemu_app_index_missing found no Nemu application index for a paired Nemu open whose configuration names none (#402 HS-3)."
     },
+    "manager_version_problem": {
+      "type": "vocab:manager_version_problem",
+      "description": "Which way a paired Nemu open's MuMuManager version read gave no version the Nemu input accepts, on paired_backend_open_failed with capture_open_cause manager_version_failed or manager_version_timeout (#503 NEMU-VER, since 0.12.123)."
+    },
     "device_hold": {
       "type": "vocab:device_hold",
       "description": "What holds a handset (Workflow #398 RD-5b)."
@@ -7408,10 +7412,10 @@
           "description": "#503 (since 0.12.110): a paired open's port check did not pass: the instance is bound off its index's base port, and the bounded read of the instance's information through MuMuManager (info -v <index>) failed or reported another port than the bound one."
         },
         "manager_version_failed": {
-          "description": "#503 (since 0.12.110): a paired open's MuMuManager version read failed (it could not run, exited with an error or answered no version the Nemu input accepts), before its bound."
+          "description": "#503 (since 0.12.110): a paired open's MuMuManager version read failed (it could not run, exited with an error or answered no version the Nemu input accepts), before its bound. #503 NEMU-VER (since 0.12.123): the read is made once per binding, before its first paired open, and read again up to three reads in all; manager_version_problem says which way it failed and attempts how many reads were made."
         },
         "manager_version_timeout": {
-          "description": "#503 (since 0.12.110): a paired open's MuMuManager version read did not end within its bound (the instance's adb command timeout)."
+          "description": "#503 (since 0.12.110): a paired open's MuMuManager version read did not end within its bound (the instance's adb command timeout). #503 NEMU-VER (since 0.12.123): not read again; manager_version_problem timeout and attempts with it."
         },
         "vendor_stdio_busy": {
           "description": "#503 (since 0.12.110): while a paired open's worker loaded the vendor library, connected or probed the display's resolution, another vendor library call of the process held the stdio redirect past its bound (vendor_stdio_redirect_busy), such as another instance's capture or open."
@@ -8248,6 +8252,32 @@
         },
         "info_malformed": {
           "description": "MuMuManager answered something other than the documented document: not UTF-8, not JSON, over the output bound, or no state among running, stopped and not_installed."
+        }
+      }
+    },
+    "manager_version_problem": {
+      "description": "Which way a paired Nemu open's MuMuManager version read, the one a binding makes before its first paired open, gave no version the Nemu input accepts (#503 NEMU-VER, since 0.12.123). Every problem but timeout and below_minimum is read again, three reads in all, one and two seconds apart; the outcome's attempts says how many reads were made, and the read's own text, with its output cut at 512 bytes, is the outcome's foreign link.",
+      "tokens": {
+        "launch_failed": {
+          "description": "The read did not run: no single MuMuManager.exe under the installation's root, a path that is not Unicode, or a start, pipe or wait of the program that failed."
+        },
+        "exit_nonzero": {
+          "description": "The program exited with an error; exit_code when the system gave one."
+        },
+        "output_invalid": {
+          "description": "Its output was not UTF-8 or was over 4096 bytes."
+        },
+        "json_invalid": {
+          "description": "Its output was not JSON."
+        },
+        "version_missing": {
+          "description": "Its JSON held no version string of four dot-separated numbers."
+        },
+        "below_minimum": {
+          "description": "The version it answered is below the Runtime's floor, 6.3.2.0. Not read again."
+        },
+        "timeout": {
+          "description": "The read did not end within its bound, the instance's adb command timeout (capture_open_cause manager_version_timeout). Not read again."
         }
       }
     },

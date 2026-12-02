@@ -815,6 +815,10 @@ outcome_keys! {
     // ---- #402 HS-3 (the Nemu application index resolved at the paired open,
     // contracts/device-binding.md "Backends"): why `nemu_app_index_missing` found no index. ----
     nemu_app_index_problem: vocab(nemu_app_index_problem),
+    // ---- #503 NEMU-VER (the Nemu input's version read at the paired open,
+    // contracts/device-binding.md "Backends"): which way `manager_version_failed` or
+    // `manager_version_timeout` found no version the Nemu input accepts. ----
+    manager_version_problem: vocab(manager_version_problem),
     // ---- SS-2h (pool lines and the capped spending order, contracts/scheduling/README.md "Pool
     // lines", "Capped spending order"): begin ----
     pool_capacity: integer,

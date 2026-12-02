@@ -336,6 +336,9 @@ mod gate_503_placer;
 // #503 OPEN-CAUSE (0.12.110): a paired open that fails before the session's own report names the
 // step that failed and how long it took.
 mod gate_503_open_cause;
+// #503 NEMU-VER (0.12.123): a paired open reads the Nemu input's `MuMuManager version` once per
+// binding, and reads it again, three reads in all, when its answer cannot be used.
+mod gate_503_nemu_ver;
 
 // #503 PACE (0.12.100; register §1.545): a pair whose scheduled runs keep failing waits a growing
 // interval between its dispatches from its second failure in a row on, and is set aside for its

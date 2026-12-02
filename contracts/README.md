@@ -89,7 +89,18 @@ The staging stream carries no verified reference. Its owner must consume it
 with `seal_stream` or `abort` before normal task termination, including a
 normally terminable failure or cancellation. Write and seal errors clean up
 the staging file and propagate the original failure with any cleanup error;
-an errored stream cannot seal successfully. Explicit abort also reports cleanup
+an errored stream cannot seal successfully. #503 SEAL-KEEP (since 0.12.123):
+a seal whose read-back length or SHA-256 differs from the write calculation
+(`artifact_hash_mismatch`) keeps the staging file instead, moved to the
+store's `seal-quarantine` folder as
+`<sequence>.quarantined.<staging name>.<extension of its kind>`;
+the folder keeps at most 8 such files (a constant of the build), the oldest
+removed first, and lies outside the object folder, so no verification,
+retention, cleanup or capacity decision of published artifacts reads it. The
+failure carries the kept file's size and SHA-256 (`actual_bytes`,
+`actual_sha256`), never its bytes; a file the store could not keep is removed
+as before, with `artifact_quarantine_failed` as the failure's non-fatal
+secondary cause. Explicit abort also reports cleanup
 failure. Abrupt process termination can leave an unpublished partial file;
 that file has no diagnostic authority or recovery mechanism. Publication facts
 remain owned by GlobalLedger. Memory for store IO is bounded independently of
