@@ -45,7 +45,8 @@ pub(super) fn run_layout(subcommand: &str, args: &[String]) -> CliOutcome<Value>
 /// `layout probe --scene <png> (--package <path> | --zip <file>) [--page <id>] [--tolerance-px
 /// <n>] [--template-allowance-milli <n>]`: every option given once, the scene required, the
 /// tolerance a whole number of pixels (`LAYOUT_PROBE_DEFAULT_TOLERANCE_PX` without it), the
-/// allowance a whole number of thousandths (none without it).
+/// allowance a whole number of thousandths (none without it; #479 TPL-OFFLINE: within an
+/// instance's range, and named in the answer when given).
 fn run_probe(args: &[String]) -> CliOutcome<Value> {
     let flags = FlagArgs::parse_reading(args, &LAYOUT_PROBE_READS)?;
     refuse_repeated_options(&flags, "layout probe", &[])?;
@@ -82,14 +83,17 @@ fn run_probe(args: &[String]) -> CliOutcome<Value> {
             capture_config: None,
             require_fresh: false,
             fresh_delay: Duration::ZERO,
-            template_allowance,
+            template_allowance: template_allowance
+                .unwrap_or(actingcommand_recognition_pack::TemplateAllowance::NONE),
         },
         page,
         tolerance_px,
     })?;
-    serde_json::to_value(response).map_err(|error| {
+    let answer = serde_json::to_value(response).map_err(|error| {
         CliError::device(format!(
             "failed to serialize the layout probe's answer: {error}"
         ))
-    })
+    })?;
+    // #479 TPL-OFFLINE: the allowance the probe judged under, when given.
+    super::readonly_cli::with_template_allowance(answer, template_allowance)
 }

@@ -19,7 +19,8 @@ const ONE_FRAME_REPEATS: &[&str] = &[];
 /// Workflow #434 LAB-5B3: the flags `tap-target` reads: the legacy routing it refuses, its target
 /// (also its first positional, `target_argument`), the seed, the dry run, and the readers' frame
 /// input and package; `--capture` it reads and then refuses with the readers'. Workflow #434
-/// LAB-5B4: its command line is parsed by it (`FlagArgs::parse_reading`).
+/// LAB-5B4: its command line is parsed by it (`FlagArgs::parse_reading`). #479 TPL-OFFLINE: and
+/// the readers' template allowance.
 pub(super) const TAP_TARGET_READS: FlagReads = FlagReads {
     row: "tap-target",
     parts: &[
@@ -31,13 +32,15 @@ pub(super) const TAP_TARGET_READS: FlagReads = FlagReads {
         },
         &super::lab_draw::SEED_READS,
         &super::readonly_cli::READONLY_INPUT_READS,
+        &super::readonly_cli::TEMPLATE_ALLOWANCE_READS,
         &super::contained_resources::PACKAGE_LOCATOR_READS,
     ],
     positionals: &["<target>"],
 };
 
 /// Workflow #434 LAB-5B3: the flags `navigate` reads; the step timing only when it presses (no dry
-/// run). Workflow #434 LAB-5B4: its command line is parsed by it; no positional.
+/// run). Workflow #434 LAB-5B4: its command line is parsed by it; no positional. #479
+/// TPL-OFFLINE: and the readers' template allowance.
 pub(super) const NAVIGATE_READS: FlagReads = FlagReads {
     row: "navigate",
     parts: &[
@@ -49,6 +52,7 @@ pub(super) const NAVIGATE_READS: FlagReads = FlagReads {
         },
         &super::lab_draw::SEED_READS,
         &super::readonly_cli::READONLY_INPUT_READS,
+        &super::readonly_cli::TEMPLATE_ALLOWANCE_READS,
         &super::contained_resources::PACKAGE_LOCATOR_READS,
     ],
     positionals: &[],
@@ -69,8 +73,9 @@ pub(super) fn run_tap_target(global: &GlobalOptions, args: &[String]) -> CliOutc
         let instance_alias = capture_requested
             .then(|| resolve_instance_id(global, &config))
             .transpose()?;
-        // Workflow #428 LAB-OCR-DL: and whether its switch raised the OCR inference deadline.
-        let (input, ocr_deadline_max) =
+        // Workflow #428 LAB-OCR-DL: and whether its switch raised the OCR inference deadline. #479
+        // TPL-OFFLINE: and the template allowance the input judges under, when given.
+        let (input, ocr_deadline_max, template_allowance) =
             super::readonly_cli::recognition_input_with_config(global, &flags, false, &config)?;
         let mut lab =
             super::env_detection::build_drive_lab(config, instance_alias.as_deref(), !dry_run)?;
@@ -82,9 +87,12 @@ pub(super) fn run_tap_target(global: &GlobalOptions, args: &[String]) -> CliOutc
             capture_requested,
             draw: super::lab_draw::press_draw(seed)?,
         };
-        super::offline_ocr::with_ocr_deadline(
-            serialize_response(lab.tap_target(request, &mut ledger)?)?,
-            ocr_deadline_max,
+        super::readonly_cli::with_template_allowance(
+            super::offline_ocr::with_ocr_deadline(
+                serialize_response(lab.tap_target(request, &mut ledger)?)?,
+                ocr_deadline_max,
+            )?,
+            template_allowance,
         )
     })();
     finish_semantic_result_with_ledger(global, ledger, result)
@@ -112,8 +120,9 @@ pub(super) fn run_navigate(global: &GlobalOptions, args: &[String]) -> CliOutcom
         let instance_alias = capture_requested
             .then(|| resolve_instance_id(global, &config))
             .transpose()?;
-        // Workflow #428 LAB-OCR-DL: and whether its switch raised the OCR inference deadline.
-        let (input, ocr_deadline_max) =
+        // Workflow #428 LAB-OCR-DL: and whether its switch raised the OCR inference deadline. #479
+        // TPL-OFFLINE: and the template allowance the input judges under, when given.
+        let (input, ocr_deadline_max, template_allowance) =
             super::readonly_cli::recognition_input_with_config(global, &flags, true, &config)?;
         let mut lab =
             super::env_detection::build_drive_lab(config, instance_alias.as_deref(), !dry_run)?;
@@ -128,9 +137,12 @@ pub(super) fn run_navigate(global: &GlobalOptions, args: &[String]) -> CliOutcom
             poll: (!dry_run).then(|| parse_optional_duration_ms(&flags, "--poll-ms", 500)),
             draw: super::lab_draw::press_draw(seed)?,
         };
-        super::offline_ocr::with_ocr_deadline(
-            serialize_response(lab.navigate(request, &mut ledger)?)?,
-            ocr_deadline_max,
+        super::readonly_cli::with_template_allowance(
+            super::offline_ocr::with_ocr_deadline(
+                serialize_response(lab.navigate(request, &mut ledger)?)?,
+                ocr_deadline_max,
+            )?,
+            template_allowance,
         )
     })();
     finish_semantic_result_with_ledger(global, ledger, result)

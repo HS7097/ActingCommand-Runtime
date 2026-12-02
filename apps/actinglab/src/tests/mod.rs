@@ -404,6 +404,11 @@ mod gate_482_loop_empty;
 // check of the member, and the revision table counts a table that writes it as `package` 41.
 #[path = "gate_479_app_sys.rs"]
 mod gate_479_app_sys;
+// #479 TPL-OFFLINE: every offline reading of a saved frame takes an instance's template allowance
+// within its range, judges by it as a run does and names it in its answer; without it every answer
+// is as before.
+#[path = "gate_479_tpl_offline.rs"]
+mod gate_479_tpl_offline;
 use actingcommand_contract::{IdentifierIssuer, InstanceId};
 use actingcommand_device::{CaptureBackend, DeviceError, DeviceResult, InputBackend};
 use actingcommand_runtime_host::{

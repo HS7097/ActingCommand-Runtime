@@ -3358,3 +3358,15 @@ tests = [
     "actingcommand-lab-rescue::lib::install::gate_479_inst_h::insth_l14_a_key_listed_under_the_labs_own_variable",
 ]
 incident = ["#479 INST-H"]
+
+# #479 TPL-OFFLINE (0.12.120; brief rd-1123/brief-479-tpl-offline.md; contracts/runtime-config.md, "Template allowance", "Offline"; contracts/lab-operations.json, the parameter template_allowance_milli), actinglab on a synthetic neutral package and saved frame, no Runtime: every offline reading of a saved frame that judges templates takes --template-allowance-milli (MCP template_allowance_milli), an instance's template allowance, and judges by the evaluator's own rule a run takes. One frame and one template whose threshold is 0.024 above its score there: recognize and is-visible fail without it, with 0 and with 20 (reached neither) and pass with 30 (reached allowance, the declared threshold kept); detect-page, current-page and observe see the page that forbids the template without it and the page that requires it with 30; layout probe probes under it. The eleven rows (observe, do, ensure, wait on their --scene paths, recognize, is-visible, detect-page, current-page, tap-target, navigate, layout probe) answer template_allowance_milli only when given, recognize otherwise the same; 81 is validation_failed out_of_range with range_min 0 and range_max 80 (the instance key's range), a word wrong_type, 80 taken, and the --capture forms refuse it conflicting; without it recognize keeps its members and no reader's answer mentions an allowance; the MCP face takes the member and refuses 81.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actinglab::bin:actinglab::tests::gate_479_tpl_offline::tpl_offline_t1_a_badge_below_its_threshold_fails_without_and_passes_with_thirty",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_479_tpl_offline::tpl_offline_t2_each_offline_row_names_the_allowance_only_when_given",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_479_tpl_offline::tpl_offline_t3_an_allowance_outside_the_instance_range_is_refused",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_479_tpl_offline::tpl_offline_t4_without_the_option_the_answer_is_as_before",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_479_tpl_offline::tpl_offline_t5_the_mcp_face_takes_the_member",
+]
+incident = ["#479 TPL-OFFLINE"]

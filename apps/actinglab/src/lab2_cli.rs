@@ -175,18 +175,22 @@ pub(crate) fn run_observe(global: &GlobalOptions, args: &[String]) -> CliOutcome
     if flags.bool("--capture") {
         return run_runtime_observe(global, &flags);
     }
+    // #479 TPL-OFFLINE: the template allowance of the instance whose saved frame this is, refused
+    // outside its range before anything is loaded or read.
+    let template_allowance = super::readonly_cli::template_allowance_option(&flags)?;
     let ids = Lab2Ids::new();
     let instance = lab2_instance(global, &flags);
     let resources =
         super::contained_resources::load_with_ocr_deadline(&flags, "observe", ocr_deadline_max)?;
     let (evaluator, _) = super::contained_resources::recognition_pipeline(&resources)?;
+    let evaluator = judged_under(evaluator, template_allowance);
     super::offline_ocr::require_pages(&resources)?;
     let view = super::contained_resources::observation_resources(&resources)?;
     // #411 Lab B-2: one to five frames, oldest first, the last the current frame; target
     // consensus reads the last frames it requires.
     let loaded_scene = load_lab2_scene(global, &flags, &evaluator)?;
     let frames = loaded_scene.frames();
-    let (outcome, recovery_hint) = observation::detect(resources, &frames)?;
+    let (outcome, recovery_hint) = observation::detect(resources, &frames, template_allowance)?;
     if outcome.matched {
         refuse_layouts_beyond_the_frames(&evaluator, &outcome.page, frames.len())?;
     }
@@ -236,7 +240,11 @@ pub(crate) fn run_observe(global: &GlobalOptions, args: &[String]) -> CliOutcome
         "arbitration": isolated_offline_projection(),
     });
     // Workflow #428 LAB-OCR-DL: the deadline the switch raised the OCR inference to, when given.
-    let mut payload = super::offline_ocr::with_ocr_deadline(payload, ocr_deadline_max)?;
+    // #479 TPL-OFFLINE: and the template allowance the observation judged under, when given.
+    let mut payload = super::readonly_cli::with_template_allowance(
+        super::offline_ocr::with_ocr_deadline(payload, ocr_deadline_max)?,
+        template_allowance,
+    )?;
     // Workflow #396 LAB-3: actions whose OCR target was not evaluated without an OCR model are
     // named with the unavailable OCR state; observe does not fail for them.
     if !ocr_not_evaluated.is_empty() {
@@ -1790,7 +1798,9 @@ impl UnreadFlag {
 }
 
 /// Workflow #428 LAB-OCR-DL: each `--scene` path of the four verbs reads the switch that raises the
-/// OCR inference deadline of its evaluation; no `--capture` path does.
+/// OCR inference deadline of its evaluation; no `--capture` path does. #479 TPL-OFFLINE: so with
+/// the template allowance of the instance whose saved frame it reads; a `--capture` path refuses
+/// it (`conflicting`).
 const OBSERVE_SCENE: Lab2Path = Lab2Path {
     name: "observe --scene",
     reads: &[
@@ -1803,6 +1813,7 @@ const OBSERVE_SCENE: Lab2Path = Lab2Path {
         "--preview",
         "--test-capture-delay-ms",
         super::offline_ocr::OCR_DEADLINE_MAX_FLAG,
+        super::readonly_cli::TEMPLATE_ALLOWANCE_FLAG,
     ],
     repeats: &["--scene"],
 };
@@ -1839,6 +1850,7 @@ const DO_SCENE: Lab2Path = Lab2Path {
         "--after-timeout-ms",
         "--seed",
         super::offline_ocr::OCR_DEADLINE_MAX_FLAG,
+        super::readonly_cli::TEMPLATE_ALLOWANCE_FLAG,
     ],
     repeats: &["--scene"],
 };
@@ -1919,6 +1931,7 @@ const ENSURE_SCENE: Lab2Path = Lab2Path {
         "--allow-destructive",
         "--test-capture-delay-ms",
         super::offline_ocr::OCR_DEADLINE_MAX_FLAG,
+        super::readonly_cli::TEMPLATE_ALLOWANCE_FLAG,
     ],
     repeats: &["--scene"],
 };
@@ -1967,6 +1980,7 @@ const WAIT_SCENE: Lab2Path = Lab2Path {
         "--poll-ms",
         "--test-capture-delay-ms",
         super::offline_ocr::OCR_DEADLINE_MAX_FLAG,
+        super::readonly_cli::TEMPLATE_ALLOWANCE_FLAG,
     ],
     repeats: &["--scene"],
 };
@@ -2120,6 +2134,20 @@ fn saved_scene(flags: &FlagArgs) -> bool {
     !flags.bool("--capture") && flags.optional_path("--scene").is_some()
 }
 
+/// #479 TPL-OFFLINE: `evaluator` judging every template comparison of the saved frames under the
+/// template allowance `--template-allowance-milli` gave, by the evaluator's own
+/// `with_template_allowance`, the one a run of an instance of that allowance judges by; the
+/// evaluator as it is without the option.
+fn judged_under(
+    evaluator: RecognitionEvaluator,
+    template_allowance: Option<actingcommand_recognition_pack::TemplateAllowance>,
+) -> RecognitionEvaluator {
+    match template_allowance {
+        Some(allowance) => evaluator.with_template_allowance(allowance),
+        None => evaluator,
+    }
+}
+
 fn reject_mixed_online_and_offline_scene(flags: &FlagArgs, command: &str) -> CliOutcome<()> {
     if flags.optional_path("--scene").is_some() {
         return Err(CliError::usage(format!(
@@ -2227,10 +2255,14 @@ pub(crate) fn run_do(global: &GlobalOptions, args: &[String]) -> CliOutcome<Valu
     if flags.bool("--capture") {
         return run_runtime_do(&flags, &target, &instance, allow_destructive, draw);
     }
+    // #479 TPL-OFFLINE: the template allowance of the instance whose saved frame this is, refused
+    // outside its range before anything is loaded or read.
+    let template_allowance = super::readonly_cli::template_allowance_option(&flags)?;
     let result = (|| -> CliOutcome<Value> {
         let resources =
             super::contained_resources::load_with_ocr_deadline(&flags, "do", ocr_deadline_max)?;
         let (evaluator, detector) = super::contained_resources::recognition_pipeline(&resources)?;
+        let evaluator = judged_under(evaluator, template_allowance);
         let env_resolved = Vec::<env_detection::ResolvedEnvValue>::new();
         guard_evaluable_target(&evaluator, &target, "do")?;
         let loaded_scene = load_lab2_scene(global, &flags, &evaluator)?;
@@ -2327,8 +2359,12 @@ pub(crate) fn run_do(global: &GlobalOptions, args: &[String]) -> CliOutcome<Valu
         }
         attach_draw(&mut payload, draw.as_ref(), sampling);
         attach_env_resolved(&mut payload, &env_resolved);
-        // Workflow #428 LAB-OCR-DL: the deadline the switch raised the OCR inference to.
-        super::offline_ocr::with_ocr_deadline(payload, ocr_deadline_max)
+        // Workflow #428 LAB-OCR-DL: the deadline the switch raised the OCR inference to. #479
+        // TPL-OFFLINE: and the template allowance the plan judged under, when given.
+        super::readonly_cli::with_template_allowance(
+            super::offline_ocr::with_ocr_deadline(payload, ocr_deadline_max)?,
+            template_allowance,
+        )
     })();
     result.and_then(|payload| project_lab2_payload(&payload, &flags))
 }
@@ -2358,10 +2394,14 @@ pub(crate) fn run_ensure(global: &GlobalOptions, args: &[String]) -> CliOutcome<
         let draw = super::lab_draw::press_draw(super::lab_draw::seed_flag(&flags)?)?;
         return run_runtime_ensure(&flags, &to, &instance, dry_run, allow_destructive, draw);
     }
+    // #479 TPL-OFFLINE: the template allowance of the instance whose saved frame this is, refused
+    // outside its range before anything is loaded or read.
+    let template_allowance = super::readonly_cli::template_allowance_option(&flags)?;
     let result = (|| -> CliOutcome<Value> {
         let resources =
             super::contained_resources::load_with_ocr_deadline(&flags, "ensure", ocr_deadline_max)?;
         let (evaluator, detector) = super::contained_resources::recognition_pipeline(&resources)?;
+        let evaluator = judged_under(evaluator, template_allowance);
         let env_resolved = Vec::<env_detection::ResolvedEnvValue>::new();
         let graph = super::contained_resources::navigation_graph(&resources)?;
         let scene = load_lab2_scene(global, &flags, &evaluator)?;
@@ -2382,8 +2422,12 @@ pub(crate) fn run_ensure(global: &GlobalOptions, args: &[String]) -> CliOutcome<
             });
             attach_reduced_coordinates(&mut payload, &scene);
             attach_env_resolved(&mut payload, &env_resolved);
-            // Workflow #428 LAB-OCR-DL: the deadline the switch raised the OCR inference to.
-            return super::offline_ocr::with_ocr_deadline(payload, ocr_deadline_max);
+            // Workflow #428 LAB-OCR-DL: the deadline the switch raised the OCR inference to. #479
+            // TPL-OFFLINE: and the template allowance the plan judged under, when given.
+            return super::readonly_cli::with_template_allowance(
+                super::offline_ocr::with_ocr_deadline(payload, ocr_deadline_max)?,
+                template_allowance,
+            );
         }
         if !start.matched {
             let details = isolated_offline_error_details(
@@ -2428,7 +2472,10 @@ pub(crate) fn run_ensure(global: &GlobalOptions, args: &[String]) -> CliOutcome<
         });
         attach_reduced_coordinates(&mut payload, &scene);
         attach_env_resolved(&mut payload, &env_resolved);
-        super::offline_ocr::with_ocr_deadline(payload, ocr_deadline_max)
+        super::readonly_cli::with_template_allowance(
+            super::offline_ocr::with_ocr_deadline(payload, ocr_deadline_max)?,
+            template_allowance,
+        )
     })();
     result.and_then(|payload| project_lab2_payload(&payload, &flags))
 }
@@ -2451,6 +2498,9 @@ pub(crate) fn run_wait(global: &GlobalOptions, args: &[String]) -> CliOutcome<Va
     if flags.bool("--capture") {
         return run_runtime_wait(global, &flags);
     }
+    // #479 TPL-OFFLINE: the template allowance of the instance whose saved frame this is, refused
+    // outside its range before anything is loaded or read.
+    let template_allowance = super::readonly_cli::template_allowance_option(&flags)?;
     let ids = Lab2Ids::new();
     let wf_id = ids.issue(IdKind::Wf);
     let instance = lab2_instance(global, &flags);
@@ -2458,6 +2508,7 @@ pub(crate) fn run_wait(global: &GlobalOptions, args: &[String]) -> CliOutcome<Va
         let resources =
             super::contained_resources::load_with_ocr_deadline(&flags, "wait", ocr_deadline_max)?;
         let (evaluator, detector) = super::contained_resources::recognition_pipeline(&resources)?;
+        let evaluator = judged_under(evaluator, template_allowance);
         let env_resolved = Vec::<env_detection::ResolvedEnvValue>::new();
         let timeout = parse_optional_duration_ms(&flags, "--timeout-ms", 5_000)?;
         let poll = parse_optional_duration_ms(&flags, "--poll-ms", 200)?;
@@ -2481,8 +2532,12 @@ pub(crate) fn run_wait(global: &GlobalOptions, args: &[String]) -> CliOutcome<Va
         payload["instance"] = json!(instance);
         payload["arbitration"] = isolated_offline_projection();
         attach_env_resolved(&mut payload, &env_resolved);
-        // Workflow #428 LAB-OCR-DL: the deadline the switch raised the OCR inference to.
-        super::offline_ocr::with_ocr_deadline(payload, ocr_deadline_max)
+        // Workflow #428 LAB-OCR-DL: the deadline the switch raised the OCR inference to. #479
+        // TPL-OFFLINE: and the template allowance the wait judged under, when given.
+        super::readonly_cli::with_template_allowance(
+            super::offline_ocr::with_ocr_deadline(payload, ocr_deadline_max)?,
+            template_allowance,
+        )
     })();
     result.and_then(|payload| project_lab2_payload(&payload, &flags))
 }
@@ -2627,11 +2682,15 @@ fn lab2_projection_request(flags: &FlagArgs, evidence_id: Option<String>) -> Pro
         } else {
             ProjectionVerbosity::Min
         },
-        // Workflow #428 LAB-OCR-DL: Min never drops the raised deadline's member either.
+        // Workflow #428 LAB-OCR-DL: Min never drops the raised deadline's member either. #479
+        // TPL-OFFLINE: nor the template allowance's.
         fields: fields_from_flags(flags)
             .into_iter()
             .chain(FRAME_MEMBERS.map(str::to_string))
-            .chain([super::offline_ocr::OCR_DEADLINE_MEMBER.to_string()])
+            .chain([
+                super::offline_ocr::OCR_DEADLINE_MEMBER.to_string(),
+                super::readonly_cli::TEMPLATE_ALLOWANCE_MEMBER.to_string(),
+            ])
             .collect(),
         evidence_id,
     }
