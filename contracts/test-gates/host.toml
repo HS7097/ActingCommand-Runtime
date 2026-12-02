@@ -5550,3 +5550,19 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_511_hostdesk4::hostdesk4_a_start_whose_renewal_before_its_second_launch_is_refused_still_stamps_its_return",
 ]
 incident = ["#511 HOSTDESK-4"]
+
+# Workflow #479 IOS-ENTRY (0.12.119; brief rd-1123/brief-479-ios-entry.md and the coordinator's rulings on it; contracts/device-group.md, "A group of one is today", "An iOS handset alone"; contracts/device-binding.md, "An iOS handset", "The preparation", "A portrait frame at the entry"): on the host's fake provider, an instance resolved as a bound iOS handset whose entry names a group of one, its foreground answered and counted by the fake, gate_mapp2b's neutral package as the run's and the startup package; the last test scripts acib behind the registry's own registration (gate_479_f3a's). In front: one read, and the run's records those of a host with the switch off, ids and times normalised. Behind: the startup package runs on the run's key, the lease is renewed, then the run; without a startup package the switch fails at startup_package (startup_package_missing) and the cooldown runs; a startup run on the update dialog or a page for a person fails the switch with that code. A portrait first frame on an iOS handset ends contained_task_page_unknown caused by display_map_unresolved (orientation_mismatch); an emulator's, and another display_problem, end as before. The switch takes an iOS handset alone and no emulator or Android handset alone. A refused acib hid-probe at the start's preparation records input_backend_open_failed caused by input_ios_failed with acib's word, and nothing of acib's text. ios_run_h9 (adapted) pins the switch's one acib front before a lone handset's run.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_479_ios_entry::ios_entry_h1_in_front_one_read_and_the_records_of_a_run_without_the_switch",
+    "actingcommand-runtime-host::lib::tests::gate_479_ios_entry::ios_entry_h2_a_handset_behind_is_started_by_its_startup_package_before_its_run",
+    "actingcommand-runtime-host::lib::tests::gate_479_ios_entry::ios_entry_h3_a_handset_behind_without_a_startup_package_fails_its_switch_and_cools_down",
+    "actingcommand-runtime-host::lib::tests::gate_479_ios_entry::ios_entry_h4_a_startup_run_on_the_update_dialog_fails_the_switch_as_a_members_does",
+    "actingcommand-runtime-host::lib::tests::gate_479_ios_entry::ios_entry_h5_a_startup_run_on_a_page_for_a_person_fails_the_switch_as_a_members_does",
+    "actingcommand-runtime-host::lib::tests::gate_479_ios_entry::ios_entry_h6_a_portrait_first_frame_on_an_ios_handset_ends_as_a_page_unknown",
+    "actingcommand-runtime-host::lib::tests::gate_479_ios_entry::ios_entry_h7_any_other_instance_or_refusal_ends_its_run_as_before",
+    "actingcommand-runtime-host::lib::tests::gate_479_ios_entry::ios_entry_h8_the_switch_takes_an_ios_handset_alone_and_no_other_instance_alone",
+    "actingcommand-runtime-host::lib::tests::gate_479_ios_entry::ios_entry_h9_a_refused_input_probe_records_why_and_nothing_of_acibs_text",
+]
+incident = ["#479 IOS-ENTRY"]

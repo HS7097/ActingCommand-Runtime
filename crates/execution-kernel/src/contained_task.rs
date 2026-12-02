@@ -669,6 +669,17 @@ impl ContainedTaskError {
         self.values.is_some()
     }
 
+    /// Workflow #479 IOS-ENTRY (0.12.119; `contracts/device-binding.md`, "An iOS handset", "A
+    /// portrait frame at the entry"): this failure ends its run as `code` instead, its own
+    /// outcome (its code and every value it carries) kept whole as the cause (`caused_by`). Its
+    /// detail, timing and every other mark stay as they are.
+    pub fn end_as(&mut self, code: impl Into<Code>) {
+        let code = code.into();
+        let cause = self.outcome();
+        self.code = ContainedTaskCode::Registered(code);
+        self.values = Some(Box::new(Outcome::new(code).caused_by(cause)));
+    }
+
     /// Workflow #411 B1 (follow-up BT-B1-FIX): the sampling timeout `self` cut its observation's
     /// recognition short; that recognition has no result to record.
     fn abandoning_recognition(mut self) -> Self {

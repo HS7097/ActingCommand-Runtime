@@ -176,6 +176,10 @@ The crate's registry is `crates/display-adapter/src/codes.rs`, its fragment
   `safe_area_declaration_invalid`,
   `safe_area_model_repeated`, `safe_area_model_undeclared` and `safe_area_form_undeclared`, with
   the optional values `path`, `other_path`, `json_pointer` and `config_key` (section 9.4).
+  Workflow #479 IOS-ENTRY (0.12.119): on an iOS handset, a run's first frame refused at
+  `display_map_build` with `orientation_mismatch` before its main package started ends the run as
+  `contained_task_page_unknown`, this refusal its cause ([device-binding.md](device-binding.md),
+  "A portrait frame at the entry"); every other refusal ends a run as before.
 - Locations (the value of `stage`): `display_map_build`, `display_region_map`,
   `display_input_map`.
 - Refusals the host reports under its own codes: an unknown rotation

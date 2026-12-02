@@ -326,7 +326,10 @@ with, the excluded ones included: `contained_task_page_unknown`,
 `contained_task_prerequisite_step_limit`, `contained_task_prerequisite_final_page_missing`,
 `contained_task_return_home_entry_unmatched`, a layer's own `page_confirmation_failed`,
 `contained_task_linear_intermediate_unobserved`, `contained_task_step_unconfirmed` and
-`contained_task_guard_refused`. A run the start's reconciliation settles from its terminal (its
+`contained_task_guard_refused`. Workflow #479 IOS-ENTRY (0.12.119): on an iOS handset a run's first
+frame of the other orientation than its package's ends the run as `contained_task_page_unknown`
+([device-binding.md](device-binding.md), "A portrait frame at the entry"), so at its entry it is
+one of these. A run the start's reconciliation settles from its terminal (its
 settlement was interrupted) has no failure identity and settles as before. *A known gap, not
 fixed in this slice* (fix round 6, ruling 6): a failure at the entry that a reconciliation settles
 (the process died between the run's terminal state and its settlement, or the online settlement

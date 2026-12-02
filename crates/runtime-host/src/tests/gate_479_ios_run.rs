@@ -796,13 +796,20 @@ fn ios_run_h8_a_persons_self_check_of_an_ios_handset_probes_and_takes_a_frame() 
 /// its first geometry record holds the frame of `acib_screen_capture` (2 x 1), its producer's and
 /// the display's observation each the source `acib_screenshot` of the landscape shape, its
 /// rotation `r90` by `picture_shape`, concluding `pass`. The frames match none of the package's
-/// pages, so nothing is pressed.
+/// pages, so nothing is pressed. Workflow #479 IOS-ENTRY (0.12.119; adapted, the requirement
+/// changing what it pins): the handset is alone on its device, so the switch before the run asks
+/// `acib front` of its bundle once, before the run's first frame; answered `in_front`, nothing more
+/// is asked or started.
 #[test]
 fn ios_run_h9_a_runs_frame_through_acib_writes_its_acib_screenshot_geometry() {
     let root = TempDir::new().expect("tempdir");
     let package = root.path().join("neutral-ios-run.zip");
     fs::write(&package, neutral_contained_task_package(false)).expect("write package");
-    let acib = ScriptedAcib::scripted(Vec::new(), prepared(), Some(frame()));
+    let acib = ScriptedAcib::scripted(
+        Vec::new(),
+        after_preparation(vec![in_front()]),
+        Some(frame()),
+    );
     let host = host_of(
         &root,
         vec![ios_registration(ALIAS, instance_id(), Arc::clone(&acib))],
@@ -871,10 +878,15 @@ fn ios_run_h9_a_runs_frame_through_acib_writes_its_acib_screenshot_geometry() {
             CaptureExtent::new(2, 1)
         );
     }
+    let children = verbs(&acib);
+    assert_eq!(
+        children.get(..2),
+        Some(["screenshot".to_owned(), "front".to_owned()].as_slice()),
+        "the start's frame, then the switch's one read: {children:?}"
+    );
     assert!(
-        verbs(&acib).iter().all(|verb| verb == "screenshot"),
-        "frames alone, nothing pressed: {:?}",
-        verbs(&acib)
+        children.len() > 2 && children[2..].iter().all(|verb| verb == "screenshot"),
+        "then the run's frames alone, nothing pressed or started: {children:?}"
     );
     assert!(host.fatal_error().expect("runtime health").is_none());
     host.close().expect("close host");
