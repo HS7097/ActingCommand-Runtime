@@ -1049,6 +1049,9 @@ impl PreparedContainedTask {
         (step_index, timing): (u32, ContainedTaskTimingContext),
         replay: bool,
     ) -> Result<ScannedList, ContainedTaskRunError<R::Error>> {
+        // Workflow #392 DA-2b-A: a list reading's scan moves the list by input, which a translated
+        // frame does not take; it is refused before it reads anything, at the map's own stage.
+        super::display_gate::refuse_translated_scan(&first.display_map)?;
         let layout = self
             .evaluator
             .candidate_layout(&prepared.layout_id)

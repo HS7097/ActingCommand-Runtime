@@ -2022,3 +2022,11 @@ test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_de
 ruling = "#479 PERSON fix round 1 (Runtime 0.12.116; contracts/component-interfaces.md, the runtime-client row of revision 19: the request member ResumeScheduling.person_dealt_with takes runtime-client 19, declared [12, 19])"
 reason = "Renamed: the name gave the range [12, 18] and the row of revision 18, while the test asserts the declaration [12, 19] and the rows of revision 12 (its floor 12) and 19 (the range), so the name said a range the build no longer declares."
 covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_12_to_19_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [12, 19], the row of revision 12 says min is 12 and the row of revision 19 declares [12, 19]."
+
+# exec.toml, the row of Workflow #392 DA-2a DA2-T3, whose test Workflow #392 DA-2b-A's 0.12.123 adapts and renames.
+[[retired]]
+fragment = "exec"
+test = "actingcommand-execution-kernel::lib::contained_task::gate_392_da2a::da2a_t3_a_translation_waits_for_da_2b_and_sends_nothing"
+ruling = "Workflow #392 DA-2b-A (Runtime 0.12.123; the owner's ruling of 2026-12-03; contracts/display-adapter.md section 8, Translations)"
+reason = "Its requirement changed on purpose: it pinned that the frame gate refuses a translation translation_unsupported until DA-2b and that a run on it ends there with no input. The gate now passes a translation of an uncropped frame onto its scale frame; the input such a run would draw is refused before it is drawn."
+covered_by = "actingcommand-execution-kernel::lib::contained_task::gate_392_da2a::da2a_t3_a_translation_passes_the_gate_onto_its_scale_frame (the same frame, in the same exec.toml row) and gate_392_da2b_a::da2b_a_a_run_on_a_translated_frame_refuses_its_input_before_it_is_drawn (a run on a translated frame sends no input), exec.toml row #392 DA-2b-A."

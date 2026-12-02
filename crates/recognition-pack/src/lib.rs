@@ -12,7 +12,7 @@ use recognition::color_digest::{
     self, ColorDigest, ColorDigestAlgorithm, ColorDigestError, ColorDigestGrid,
     ColorDigestThresholds,
 };
-use recognition::{MatchMetric, Scene};
+use recognition::{MatchMetric, Scene, SceneLayoutKey};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::cell::RefCell;
@@ -36,6 +36,8 @@ mod gate_cfl2;
 mod ocr_preprocess;
 // #463 PRIV-1: the one list of a pack's read regions.
 mod read_regions;
+// Workflow #392 DA-2b-A: a pack's regions placed for a scene of a translated frame.
+mod scene_placement;
 mod target_consensus;
 // Workflow #396 REC-7.
 mod template_mask;
@@ -233,8 +235,19 @@ impl RecognitionPackError {
         error
     }
 
+    /// Workflow #392 DA-2b-A: a region of `owner` (a target or a candidate layout) that a scene's
+    /// layout does not place, under the display adapter's own outcome.
+    pub(crate) fn unplaced(owner: &str, member: &str, outcome: Outcome) -> Self {
+        let mut error = Self::fatal(format!(
+            "'{owner}' {member} is not placed on the scene: {outcome}"
+        ));
+        error.outcome = Some(outcome);
+        error
+    }
+
     /// The registered outcome of an evaluation that refused to conclude: a text read
-    /// (Workflow #396 REC-1) or a unique template search past its limit (REC-2).
+    /// (Workflow #396 REC-1) or a unique template search past its limit (REC-2); Workflow #392
+    /// DA-2b-A: or a region a scene's layout does not place (`display_map_unresolved`).
     pub fn outcome(&self) -> Option<&Outcome> {
         self.outcome.as_ref()
     }
@@ -669,6 +682,59 @@ pub struct RecognitionEvaluator {
     /// ([`Self::with_template_allowance`]); none by default. Every template comparison of the
     /// evaluator takes its bar from it ([`TemplateAllowance::bar`]).
     template_allowance: TemplateAllowance,
+    /// Workflow #392 DA-2b-A: the layout this evaluator's regions were placed for
+    /// ([`Self::on_scene`]); `None` for the package's own evaluator, whose regions are the base's.
+    placed_for: Option<SceneLayoutKey>,
+    /// Workflow #392 DA-2b-A: this evaluator placed for the layouts of the scenes it was asked
+    /// about.
+    placed: PlacedEvaluators,
+}
+
+/// Workflow #392 DA-2b-A: the refusal of a scene whose layout is not the one an evaluator's
+/// regions were placed for.
+const SCENE_NOT_PLACED: &str =
+    "the scene's layout is not the one this evaluator's regions were placed for";
+
+/// Workflow #392 DA-2b-A: how many layouts an evaluator keeps its placed copies for; a run's frames
+/// keep one map while its geometry holds.
+const MAX_PLACED_LAYOUTS: usize = 4;
+
+/// Workflow #392 DA-2b-A: an evaluator placed for one layout, by the layout's key.
+type PlacedEntry = (SceneLayoutKey, Arc<RecognitionEvaluator>);
+
+/// Workflow #392 DA-2b-A: the evaluators placed for the layouts of the scenes an evaluator was
+/// asked about, the latest [`MAX_PLACED_LAYOUTS`] of them. A clone starts with none, so that a
+/// copy whose pack or defaults change never hands out an evaluator placed from the original's.
+#[derive(Debug, Default)]
+struct PlacedEvaluators(std::sync::Mutex<Vec<PlacedEntry>>);
+
+impl Clone for PlacedEvaluators {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+/// Workflow #392 DA-2b-A (`contracts/display-adapter.md` sections 4 and 8): an evaluator whose
+/// regions lie where a scene shows them ([`RecognitionEvaluator::on_scene`]): the evaluator itself
+/// for a scene of base pixels, or a copy of it with every region of its pack placed by the scene's
+/// layout.
+#[derive(Debug, Clone)]
+pub enum PlacedEvaluator<'a> {
+    /// The evaluator itself: the scene's pixels are its base's, or it was placed for the scene.
+    Base(&'a RecognitionEvaluator),
+    /// The evaluator with its regions placed by the scene's layout.
+    Placed(Arc<RecognitionEvaluator>),
+}
+
+impl std::ops::Deref for PlacedEvaluator<'_> {
+    type Target = RecognitionEvaluator;
+
+    fn deref(&self) -> &RecognitionEvaluator {
+        match self {
+            Self::Base(evaluator) => evaluator,
+            Self::Placed(evaluator) => evaluator.as_ref(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1373,7 +1439,9 @@ pub(crate) struct JointCandidate {
 /// target for the same frame's collection (REC-6) and count in this consumer's text read budget
 /// (REC-8); callers cannot import evaluations from another frame.
 pub struct SceneEvaluation<'a> {
-    evaluator: &'a RecognitionEvaluator,
+    /// Workflow #392 DA-2b-A: the evaluator placed for the scene's layout
+    /// ([`RecognitionEvaluator::on_scene`]); the evaluator itself for a scene of base pixels.
+    evaluator: PlacedEvaluator<'a>,
     scene: &'a Scene,
     templates: RefCell<HashMap<String, RecognitionPackResult<TargetEvaluation>>>,
     sample_scenes: Vec<&'a Scene>,
@@ -1413,7 +1481,7 @@ struct RememberedOcrObservation {
 
 impl SceneEvaluation<'_> {
     pub fn evaluator(&self) -> &RecognitionEvaluator {
-        self.evaluator
+        &self.evaluator
     }
     pub fn scene(&self) -> &Scene {
         self.scene
@@ -1714,7 +1782,10 @@ impl RecognitionEvaluator {
 
     pub fn scene_context<'a>(&'a self, scene: &'a Scene) -> SceneEvaluation<'a> {
         SceneEvaluation {
-            evaluator: self,
+            // Workflow #392 DA-2b-A: a scene this evaluator cannot be placed for keeps the
+            // evaluator itself, whose first evaluation refuses the scene with the placement's own
+            // refusal (`validate_coordinate_space`).
+            evaluator: self.on_scene(scene).unwrap_or(PlacedEvaluator::Base(self)),
             scene,
             templates: RefCell::new(HashMap::new()),
             sample_scenes: vec![scene],
@@ -1788,6 +1859,8 @@ impl RecognitionEvaluator {
             unsupported_targets,
             search_clock: recognition::SearchClock::system(),
             template_allowance: TemplateAllowance::NONE,
+            placed_for: None,
+            placed: PlacedEvaluators::default(),
         })
     }
 
@@ -1795,6 +1868,8 @@ impl RecognitionEvaluator {
     /// of the system's monotonic clock.
     pub fn with_search_clock(mut self, clock: recognition::SearchClock) -> Self {
         self.search_clock = clock;
+        // Workflow #392 DA-2b-A: copies placed before keep the clock they were placed with.
+        self.placed = PlacedEvaluators::default();
         self
     }
 
@@ -1804,7 +1879,47 @@ impl RecognitionEvaluator {
     /// region's anchor. With [`TemplateAllowance::NONE`] it judges as before, bit for bit.
     pub fn with_template_allowance(mut self, allowance: TemplateAllowance) -> Self {
         self.template_allowance = allowance;
+        // Workflow #392 DA-2b-A: copies placed before keep the allowance they were placed with.
+        self.placed = PlacedEvaluators::default();
         self
+    }
+
+    /// Workflow #392 DA-2b-A (`contracts/display-adapter.md` sections 4 and 8): this evaluator as
+    /// it reads `scene`. A scene of base pixels (every scene but one the display adapter brought
+    /// from a translated frame) and a scene of the layout this evaluator was placed for are read
+    /// by the evaluator itself, exactly as before. A scene with another layout is read by a copy of
+    /// the evaluator whose pack has every region placed by that layout (its targets', its
+    /// candidate layouts' slots, bands and shared reads; lengths, offsets, relative regions and
+    /// input boxes as they are) and whose coordinate space is the scene's; the copy is kept for
+    /// the next scene of the same layout. A copy placed for one layout never reads a scene of
+    /// another, nor of base pixels.
+    pub fn on_scene(&self, scene: &Scene) -> RecognitionPackResult<PlacedEvaluator<'_>> {
+        let layout = scene.layout();
+        if layout.map(|layout| layout.key()) == self.placed_for {
+            return Ok(PlacedEvaluator::Base(self));
+        }
+        let (Some(layout), None) = (layout, self.placed_for) else {
+            return Err(RecognitionPackError::fatal(SCENE_NOT_PLACED));
+        };
+        let key = layout.key();
+        let mut placed = self
+            .placed
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((_, evaluator)) = placed.iter().find(|(known, _)| *known == key) {
+            return Ok(PlacedEvaluator::Placed(Arc::clone(evaluator)));
+        }
+        let mut evaluator = self.clone();
+        evaluator.pack =
+            scene_placement::placed_pack(&self.pack, layout, (scene.width(), scene.height()))?;
+        evaluator.placed_for = Some(key);
+        let evaluator = Arc::new(evaluator);
+        if placed.len() >= MAX_PLACED_LAYOUTS {
+            placed.remove(0);
+        }
+        placed.push((key, Arc::clone(&evaluator)));
+        Ok(PlacedEvaluator::Placed(evaluator))
     }
 
     /// #479 TPL-ALLOW: the template allowance this evaluator judges under.
@@ -1864,6 +1979,11 @@ impl RecognitionEvaluator {
         target_id: &str,
         regions: &[PackRect],
     ) -> RecognitionPackResult<TemplateRegionEvaluationBatch> {
+        // Workflow #392 DA-2b-A: the regions are the scene's pixels; the target is the copy's
+        // placed for the scene's layout.
+        if let PlacedEvaluator::Placed(placed) = self.on_scene(scene)? {
+            return placed.evaluate_template_regions(scene, target_id, regions);
+        }
         self.validate_coordinate_space(scene)?;
         let RecognitionTarget::Template(target) = self.target(target_id)? else {
             return Err(RecognitionPackError::fatal(format!(
@@ -2053,11 +2173,11 @@ impl RecognitionEvaluator {
         target_id: &str,
         timeout_ms: u64,
     ) -> RecognitionPackResult<OcrObservationEvaluation> {
-        self.evaluate_ocr_observation_in_scene(
-            &self.scene_context(scene),
-            target_id,
-            Some(timeout_ms),
-        )
+        // Workflow #392 DA-2b-A: read by the context's evaluator, the one placed for the scene.
+        let context = self.scene_context(scene);
+        context
+            .evaluator
+            .evaluate_ocr_observation_in_scene(&context, target_id, Some(timeout_ms))
     }
 
     fn evaluate_ocr_observation_in_scene(
@@ -3080,6 +3200,16 @@ impl RecognitionEvaluator {
     }
 
     fn validate_coordinate_space(&self, scene: &Scene) -> RecognitionPackResult<()> {
+        // Workflow #392 DA-2b-A: a scene the display adapter brought from a translated frame is
+        // read only by an evaluator placed for its layout ([`Self::on_scene`]), and a scene of
+        // base pixels only by one that was not placed: a region is never read at its base place
+        // in a scene that shows it elsewhere.
+        if scene.layout().map(|layout| layout.key()) != self.placed_for {
+            return Err(match self.on_scene(scene) {
+                Err(refused) => refused,
+                Ok(_) => RecognitionPackError::fatal(SCENE_NOT_PLACED),
+            });
+        }
         if let Some(expected) = self.pack.coordinate_space
             && (scene.width() != expected.width || scene.height() != expected.height)
         {
