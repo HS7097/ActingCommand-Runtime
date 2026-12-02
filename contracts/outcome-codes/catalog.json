@@ -10136,7 +10136,7 @@
           "description": "The scale factor would be below 1: the device is smaller than the package's base."
         },
         "collapsed": {
-          "description": "The mapped region, input box or area has no width or no height left."
+          "description": "The mapped region, input box or area has no width or no height left. Workflow #392 DA-2b-B fix round 1 (0.12.123; the coordinator's ruling of 2026-12-03, replacing DA-NEAREST's): an input box at least one pixel wide and high is never refused with it on the device side; along an axis where it keeps no whole device pixel inward it takes the device pixel holding the centre of its exact device range (contracts/display-adapter.md sections 5 and 10)."
         },
         "outside_frame": {
           "description": "The mapped region or point lies wholly outside the frame."
@@ -10172,7 +10172,7 @@
           "description": "Workflow #392 DA-L0: the frame's width over its height is below the base's (a frame taller than the base's ratio), so that, brought to the base's height, it is narrower than the base. No map refuses with it: the Lab's layout probe, which measures the room a frame of the base's ratio or wider has across, refuses such a scene with it (lab_scene_size_unsupported)."
         },
         "between_zones": {
-          "description": "Workflow #392 DA-2b-B (0.12.123): under a translation, a box or a point the kernel found on the scale frame (a template's match, a located text, a candidate's click placed from its anchor's match), which an input follows, lies in the room between two zones' stretches, where the nine-grid places no base box or point (contracts/display-adapter.md section 10, \"Found boxes\"): the input cannot be made in base coordinates, nothing is sent and the run ends (stage display_input_map)."
+          "description": "Workflow #392 DA-2b-B (0.12.123): under a translation, a box or a point the kernel found on the scale frame (a template's match, a located text, a candidate's click placed from its anchor's match), which an input follows, lies in the room between two zones' stretches, where the nine-grid places no base box or point (contracts/display-adapter.md section 10, \"Found boxes\"): the input cannot be made in base coordinates, nothing is sent and the run ends (stage display_input_map). Fix round 1 (the coordinator's ruling of 2026-12-03): only a box or a point lying wholly in that room along an axis; a box with a part outside it is clicked in its longest part that has a base box, and a target_center tap at the point of its placed box nearest the centre that has a base point."
         }
       }
     },

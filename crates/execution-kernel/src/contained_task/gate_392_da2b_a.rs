@@ -1180,7 +1180,8 @@ fn da2b_b_a_linear_step_on_a_translated_frame_taps_in_base_pixels() {
 /// the 1281x720 one of 1334x750, the base box (1150, 288, 48, 48) both times: a `target_center`
 /// click taps (1174, 312), its centre, as on 1280x720 and 2560x1440. The centre icon, found at
 /// (760, 288) of the 1560x720 scale frame, gives a `target` click the base box (620, 288, 48, 48):
-/// the tap is drawn inside it and the effect intent names it as the tap's sampling region.
+/// without an action seed the tap is that box's centre, (644, 312), and the effect intent records
+/// it (fix round 1: no seed, no sampling evidence; this test expected one before).
 #[test]
 fn da2b_b_a_click_that_follows_a_found_icon_is_drawn_in_its_base_box() {
     let follow = |kind: &str, icon: &str| {
@@ -1211,33 +1212,24 @@ fn da2b_b_a_click_that_follows_a_found_icon_is_drawn_in_its_base_box() {
             "{size:?}"
         );
     }
+    // Fix round 1 (CI's first round on the slice): the scripted runtime gives no action seed, so
+    // the kernel draws the box's centre with no sampling evidence (`drawn_press`); the base box is
+    // what that centre is of, (644, 312), where the found box's own centre was (784, 312). The
+    // seeded draw and its sampling region are `da2b_b_fix1_*`'s.
     let in_the_centre = follow("target", "icon/centre");
     let runtime = run(&in_the_centre, WIDE);
-    let [InputAction::Tap { x, y }] = runtime.inputs() else {
-        panic!("one tap: {:?}", runtime.inputs());
-    };
-    assert!(
-        (620..668).contains(x) && (288..336).contains(y),
-        "inside the base box: ({x}, {y})"
-    );
-    let regions = runtime
+    assert_eq!(runtime.inputs(), [InputAction::Tap { x: 644, y: 312 }]);
+    let intents = runtime
         .traces()
         .iter()
         .filter_map(|trace| match trace {
             ContainedTaskTrace::EffectIntent {
-                sampling: Some(sampling),
-                ..
-            } => Some(
-                sampling
-                    .source_regions()
-                    .iter()
-                    .map(|region| (region.x(), region.y(), region.width(), region.height()))
-                    .collect::<Vec<_>>(),
-            ),
+                action, sampling, ..
+            } => Some((action.clone(), sampling.is_some())),
             _ => None,
         })
         .collect::<Vec<_>>();
-    assert_eq!(regions, [vec![(620, 288, 48, 48)]]);
+    assert_eq!(intents, [(InputAction::Tap { x: 644, y: 312 }, false)]);
 }
 
 /// The review's added check on a still sample: a `still_frames` recheck's region is a positional
@@ -1277,4 +1269,339 @@ fn da2b_a_a_still_frames_region_is_cut_where_its_centre_puts_it() {
     assert_ne!(wide, base, "not at its base place");
     let (identity, _, base) = digest_of((BASE, BASE));
     assert_eq!(identity, base, "cut at its declared box on the base");
+}
+
+// ---- Workflow #392 DA-2b-B fix round 1 (the coordinator's rulings and the independent review's
+// items 2 and 4): a found box with no base box of its own size, a click's offset across a third
+// line, a candidate's click placed from its anchor's match, and a found box wholly in the room
+// between two zones' stretches. Every expected value is worked out by hand from
+// `contracts/display-adapter.md` sections 3, 5 and 10.
+
+/// A template evaluation of `id` that passed with its match at `(x, y, width, height)` of the scale
+/// frame.
+fn found_at(id: &str, (x, y, width, height): (i32, i32, i32, i32)) -> TargetEvaluation {
+    TargetEvaluation {
+        id: id.to_owned(),
+        kind: TargetKind::Template,
+        passed: true,
+        template: Some(actingcommand_recognition_pack::TemplateEvaluation {
+            x,
+            y,
+            width,
+            height,
+            raw_score: 1.0,
+            score: 1.0,
+            threshold: 0.9,
+            scale_milli: None,
+            luma: None,
+            allowance: None,
+        }),
+        color: None,
+        ocr: None,
+        nn: None,
+        color_digest: None,
+        composite: None,
+        sample_evaluations: Vec::new(),
+        sampling: None,
+        message: "matched".to_owned(),
+        failure: None,
+        value_test: None,
+        uniqueness: None,
+    }
+}
+
+/// The frame gate's map and scene of a home frame of `size` under the declaration.
+fn gate_of(size: ((u32, u32), (u32, u32))) -> (actingcommand_display_adapter::DisplayMap, Scene) {
+    let task = task(false);
+    let frame = frame_with(size, false);
+    let scale = task
+        .control
+        .resolution
+        .validate_frame(&frame, Some(&declaration()))
+        .unwrap_or_else(|error| panic!("{size:?} passes the gate: {error:?}"));
+    (
+        *scale.map(),
+        scale.scene().expect("the scale frame's scene"),
+    )
+}
+
+/// A base input as drawn, and the box its sampling evidence names.
+type Drawn = (InputAction, Option<(i32, i32, i32, i32)>);
+
+/// The base input `click` draws for `target` on a frame under `map`, with the seed `seed` (none:
+/// the box's centre).
+fn drawn_on(
+    click: serde_json::Value,
+    map: &actingcommand_display_adapter::DisplayMap,
+    target: &TargetEvaluation,
+    seed: Option<u64>,
+) -> Result<Drawn, ContainedTaskError> {
+    let click: TaskClick = serde_json::from_value(click).expect("a click");
+    click
+        .draw_input_on::<std::convert::Infallible>(
+            &Resolution {
+                width: BASE.0,
+                height: BASE.1,
+            },
+            Some(map),
+            Some(target),
+            PointDraw::uniform(seed),
+            &mut no_touch_choice,
+        )
+        .map_err(uniform_draw_error)
+        .map(|(action, sampling)| (action, sampling.map(|sampling| sampled_box(&sampling))))
+}
+
+fn sampled_box(sampling: &InputSamplingEvidence) -> (i32, i32, i32, i32) {
+    let region = sampling.source_regions()[0];
+    (region.x(), region.y(), region.width(), region.height())
+}
+
+/// The device input the host sends for the base `action` drawn in `boxes` under `map`, on a frame
+/// of `frame`: the run's one exit.
+fn sent_under(
+    map: &actingcommand_display_adapter::DisplayMap,
+    action: &InputAction,
+    boxes: &[(i32, i32, i32, i32)],
+    frame: (u32, u32),
+) -> InputAction {
+    let boxes = boxes
+        .iter()
+        .map(|&(x, y, width, height)| {
+            actingcommand_display_adapter::Rect::new(
+                i64::from(x),
+                i64::from(y),
+                i64::from(width),
+                i64::from(height),
+            )
+        })
+        .collect::<Vec<_>>();
+    map.send_input(
+        action,
+        &boxes,
+        Some(CaptureExtent::new(frame.0, frame.1).expect("a frame")),
+    )
+    .unwrap_or_else(|error| panic!("{action:?} is sent: {error:?}"))
+}
+
+fn assert_between_zones(error: &ContainedTaskError, frame: (u32, u32)) {
+    assert_eq!(error.code().as_str(), "display_map_unresolved");
+    let values = error.outcome().values().clone();
+    for (key, expected) in [
+        ("display_problem", json!("between_zones")),
+        ("stage", json!("display_input_map")),
+        ("frame_width", json!(frame.0)),
+        ("frame_height", json!(frame.1)),
+        ("base_width", json!(BASE.0)),
+        ("base_height", json!(BASE.1)),
+    ] {
+        assert_eq!(values.get(key), Some(&expected), "{key}");
+    }
+}
+
+/// Review item 2 (fix round 1): a click with an `offset` lands at the position found plus the
+/// offset. On 1560x720 (s = 1, room 280) the icon found at (380, 300, 48, 48), in the start's
+/// stretch, with the offset (200, 0, 20, 20): the box found plus the offset, (580, 300, 20, 20),
+/// centre 590, lies in the middle's stretch and goes back to the base box (440, 300, 20, 20)
+/// (moved by 140); an `offset` click and a `target` click with that offset draw their unseeded tap
+/// at its centre, (450, 310), and a `target_center` click with it taps (450, 310), the base point
+/// at the placed box's centre (590). Each leaves at (590, 310): 380 + 200 + 10. Before this round
+/// the offset was added to the base box (380 + 200 = 580, centre 590 in the base's middle third),
+/// which the host moved by 140 more, to (730, 310). Seeded, the sampling region is the base box.
+#[test]
+fn da2b_b_fix1_an_offset_click_lands_at_the_found_position_plus_its_offset() {
+    let (map, _) = gate_of(WIDE);
+    let target = found_at("icon/centre", (380, 300, 48, 48));
+    let offset = json!({"x": 200, "y": 0, "width": 20, "height": 20});
+    for (kind, boxes) in [
+        ("offset", vec![(440, 300, 20, 20)]),
+        ("target", vec![(440, 300, 20, 20)]),
+        ("target_center", Vec::new()),
+    ] {
+        let click = json!({"kind": kind, "target_id": "icon/centre", "offset": offset});
+        let (action, sampled) =
+            drawn_on(click.clone(), &map, &target, None).expect("an unseeded click");
+        assert_eq!(action, InputAction::Tap { x: 450, y: 310 }, "{kind}");
+        assert_eq!(sampled, None, "{kind}");
+        assert_eq!(
+            sent_under(&map, &action, &boxes, WIDE.0),
+            InputAction::Tap { x: 590, y: 310 },
+            "{kind}"
+        );
+        let (_, sampled) = drawn_on(click, &map, &target, Some(7)).expect("a seeded click");
+        assert_eq!(sampled, boxes.first().copied(), "{kind}");
+    }
+}
+
+/// Section 2 (fix round 1, the coordinator's ruling): on 1334x750 (the scale frame 1281x720, room
+/// 1) a target found with its centre at 853.5 (849, 300, 9, 20) or 854.0 (849, 300, 10, 20) has no
+/// base box of its size and is no longer refused: a `target` click takes the base box of the
+/// longest part that has one, (849, 300, 8, 20) (cut from the end, the middle's) or
+/// (849, 300, 9, 20) (cut from the start, the end's, moved by 1), the seeded sampling region; its
+/// unseeded tap (853, 310) leaves at (889, 323) or (890, 323), inside the found box's device range
+/// (884.38 .. 894.79 across). A `target_center` click on (851, 300, 7, 20), whose placed centre 854
+/// has no base point, taps (853, 310), the nearest that has one, and leaves at (889, 323). On
+/// 1560x720 a target found wholly in the room between two zones' stretches, (480, 100, 20, 20), is
+/// `between_zones` before anything is drawn.
+#[test]
+fn da2b_b_fix1_a_found_box_between_the_stretches_is_clicked_in_its_longest_part() {
+    let (near, _) = gate_of(NEAR);
+    let target = json!({"kind": "target", "target_id": "icon/centre"});
+    for (found, base, device) in [
+        ((849, 300, 9, 20), (849, 300, 8, 20), (889, 323)),
+        ((849, 300, 10, 20), (849, 300, 9, 20), (890, 323)),
+    ] {
+        let evaluation = found_at("icon/centre", found);
+        let (action, _) =
+            drawn_on(target.clone(), &near, &evaluation, None).expect("an unseeded click");
+        assert_eq!(action, InputAction::Tap { x: 853, y: 310 }, "{found:?}");
+        assert_eq!(
+            sent_under(&near, &action, &[base], NEAR.0),
+            InputAction::Tap {
+                x: device.0,
+                y: device.1
+            },
+            "{found:?}"
+        );
+        let (_, sampled) =
+            drawn_on(target.clone(), &near, &evaluation, Some(7)).expect("a seeded click");
+        assert_eq!(sampled, Some(base), "{found:?}");
+    }
+    let centre = json!({"kind": "target_center", "target_id": "icon/centre"});
+    let (action, sampled) = drawn_on(
+        centre,
+        &near,
+        &found_at("icon/centre", (851, 300, 7, 20)),
+        None,
+    )
+    .expect("a centre tap");
+    assert_eq!(
+        (action.clone(), sampled),
+        (InputAction::Tap { x: 853, y: 310 }, None)
+    );
+    assert_eq!(
+        sent_under(&near, &action, &[], NEAR.0),
+        InputAction::Tap { x: 889, y: 323 }
+    );
+    let (wide, _) = gate_of(WIDE);
+    let refused = drawn_on(
+        target,
+        &wide,
+        &found_at("icon/centre", (480, 100, 20, 20)),
+        None,
+    )
+    .expect_err("wholly between the stretches");
+    assert_between_zones(&refused, WIDE.0);
+}
+
+/// Review item 4 (fix round 1): a select step's candidate of a `repeated_anchor` layout, whose
+/// click rectangle the layout places from its anchor's match on the scale frame, goes back to its
+/// base box before the tap is drawn (`SelectedCandidate::draw_input`, the `found` branch): on
+/// 1560x720 the rectangle (760, 288, 48, 48) is the base box (620, 288, 48, 48), the unseeded tap
+/// its centre (644, 312) and the seeded sampling region that box. A fixed slot's declared click is
+/// in base pixels already and drawn where it is declared: (620, 288, 48, 48) taps (644, 312). A
+/// placed rectangle wholly in the room between two zones' stretches, (480, 100, 20, 20), is
+/// `between_zones`.
+#[test]
+fn da2b_b_fix1_a_repeated_anchor_candidates_click_goes_back_to_its_base_box() {
+    use super::selection::SelectedCandidate;
+    use actingcommand_contract::CandidateLayoutKind;
+    let observation = || {
+        let (map, scene) = gate_of(WIDE);
+        PageObservation {
+            page_label: HOME_PAGE.to_owned(),
+            scene,
+            stability_sample: None,
+            input_context: None,
+            captured_at: SystemTime::UNIX_EPOCH,
+            frame_started: Instant::now(),
+            sample_scenes: Vec::new(),
+            sampling: None,
+            display_map: map,
+        }
+    };
+    let resolution = Resolution {
+        width: BASE.0,
+        height: BASE.1,
+    };
+    let draw = |click: ClickRect, kind: CandidateLayoutKind, seed: Option<u64>| {
+        SelectedCandidate::for_test(click, observation(), kind)
+            .draw_input::<std::convert::Infallible>(
+                &resolution,
+                PointDraw::uniform(seed),
+                &mut no_touch_choice,
+            )
+            .map_err(uniform_draw_error)
+            .map(|(action, sampling)| (action, sampling.map(|sampling| sampled_box(&sampling))))
+    };
+    let rect = |x: i32, y: i32, width: i32, height: i32| ClickRect {
+        x,
+        y,
+        width,
+        height,
+    };
+    assert_eq!(
+        draw(
+            rect(760, 288, 48, 48),
+            CandidateLayoutKind::RepeatedAnchor,
+            None
+        ),
+        Ok((InputAction::Tap { x: 644, y: 312 }, None))
+    );
+    let (_, sampled) = draw(
+        rect(760, 288, 48, 48),
+        CandidateLayoutKind::RepeatedAnchor,
+        Some(7),
+    )
+    .expect("a seeded tap");
+    assert_eq!(sampled, Some((620, 288, 48, 48)));
+    assert_eq!(
+        draw(
+            rect(620, 288, 48, 48),
+            CandidateLayoutKind::FixedSlots,
+            None
+        ),
+        Ok((InputAction::Tap { x: 644, y: 312 }, None))
+    );
+    let refused = draw(
+        rect(480, 100, 20, 20),
+        CandidateLayoutKind::RepeatedAnchor,
+        None,
+    )
+    .expect_err("wholly between the stretches");
+    assert_between_zones(&refused, WIDE.0);
+}
+
+/// Review item 4 (fix round 1): a run whose click follows a found box wholly in the room between
+/// two zones' stretches ends there. On 1560x720 the guard finds the centre icon at
+/// (760, 288, 48, 48); the `offset` click (-280, 0, 20, 20) puts the box at (480, 288, 20, 20),
+/// every centre of every part of it between 426 2/3 and 566 2/3: the run ends
+/// `display_map_unresolved` (`between_zones`) at `display_input_map` with the frame's and the
+/// base's sizes, before any effect intent, and no input is sent.
+#[test]
+fn da2b_b_fix1_a_run_whose_click_lies_wholly_between_the_stretches_ends_between_zones() {
+    let task = task_with(
+        false,
+        json!({"id": "open", "from": "home", "to": "terminal",
+               "click": {"kind": "offset", "target_id": "icon/centre",
+                         "offset": {"x": -280, "y": 0, "width": 20, "height": 20}},
+               "guard": {"page_id": "home", "target_id": "icon/centre",
+                         "expected_rect": {"x": 0, "y": 0, "width": BASE.0, "height": BASE.1},
+                         "verify_template": "icon/centre"}}),
+    );
+    let mut runtime = ScriptedRuntime::new(vec![
+        vec![scripted(WIDE, HOME)],
+        vec![scripted(WIDE, TERMINAL)],
+    ])
+    .with_display_layout(declaration());
+    let error = run_failure(task.run(&mut runtime));
+    assert_between_zones(&error, WIDE.0);
+    assert!(runtime.inputs().is_empty(), "no input");
+    assert!(
+        !runtime
+            .traces()
+            .iter()
+            .any(|trace| matches!(trace, ContainedTaskTrace::EffectIntent { .. })),
+        "no effect intent"
+    );
 }

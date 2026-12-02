@@ -2432,8 +2432,11 @@ writes it:
   key's list is `out_of_range`, another type `wrong_type`. Console tier `hidden`.
 - **What it changes.** The host reads the rule in effect each time it prepares a run for the
   instance (its package and every layer of it, and a ladder's comparison of a frame with its entry
-  pages), so an instruction takes effect at the instance's next run. A game root that holds its own
-  `display-layout.json` decides for its runs, and the instance's rule is not read; without one the
+  pages), so an instruction takes effect at the instance's next run (fix round 1: a run the
+  scheduler dispatches, a direct run, a package the host starts and a ladder's comparison all settle
+  it in the one place a run's preparation reads its game root). A game root that holds its own
+  `display-layout.json` decides for its runs, and the instance's rule is not read and nothing warns
+  that it was passed over (the run's record names the game's rule); without one the
   instance's rule is the run's declaration, its `scale` and `anchor_area` as written (no nearest
   correction, which no map reads); with neither, a run maps as before: the identity, a pure scale
   (within a pixel of the base's shape, F-3b) or `layout_undeclared`. A rule that measures on the

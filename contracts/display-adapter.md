@@ -10,7 +10,7 @@ onto whatever frame the device delivers. This document grows slice by slice:
 | DA-4 | the game's declaration file `display-layout.json` (`actingcommand.display-layout.v1`), parsed by the contract crate | its own section, later |
 | DA-2a | the capture side for the identity and a pure scale: the frame gate, the scale frame, evidence out of the adapter, the run's declaration, rebuilds and the geometry records | section 8 |
 | DA-2b-A | the kernel's frame gate on a translation of an uncropped, upright frame whose anchor area holds the base: recognition on its scale frame with every region of the recognition pack placed by the map, a candidate layout's `readable_band` included; a positional box moved whole with the zone of its centre (`straddles_zones` no longer given) | sections 3, 4 and 8, 0.12.123 |
-| DA-2b-B | the input side under the translations DA-2b-A admits: every tap and drag of a run leaves through the frame's map, a point drawn in a box moving with the box's zones, and a box or a point recognition found goes back to the base box or point placed there (`between_zones` where none is); an instance's own display layout rule, for a game that declares none | sections 2, 7, 8 and 10, 0.12.123 |
+| DA-2b-B | the input side under the translations DA-2b-A admits: every tap and drag of a run leaves through the frame's map, a point drawn in a box moving with the box's zones, and a box or a point recognition found goes back to the base box or point placed there (`between_zones` where none is); an instance's own display layout rule, for a game that declares none; fix round 1 (the coordinator's rulings of 2026-12-03): an input box with no whole device pixel takes the pixel holding its centre under every map (it replaces DA-NEAREST's `collapsed`), a found box with no base box of its size is clicked in its longest part that has one, a click's offset is added where the box was found | sections 2, 5, 7, 8, 10 and 11, 0.12.123 |
 | DA-2b | cropped and turned frames, a translation whose anchor area is smaller than the base, a scan's geometry (its track, and the readable band as a scan measures its viewports by it), the Lab's observations and presses on a translated frame, the nearest correction window, the `anchor` member | later |
 | DA-4b-D | the declared safe area: declaration files of device models, an instance's model setting, the live change (Alice's ruling 69; it replaces DA-4b, which read a device's cutout) | section 9 |
 | DA-3 | the input side: every click and drag kind, `display_map_stale`, the crop offset and the turn undone for input | section 10, built in 0.12.59 for the identity and the pure scales whose double is a whole number (3/2, 2, 5/2, 3, …); every other pure scale from DA-NEAREST |
@@ -161,7 +161,7 @@ Integer arithmetic only, so the same inputs give the same results bit for bit on
 | Use | Scale frame → device frame |
 |---|---|
 | a point | `round_half_up(v · num / den)` |
-| an input box (click, long press, drag, path drag, page turn) | inward: left and top edges `ceil`, right and bottom edges `floor`; less than one pixel wide or high is `collapsed` |
+| an input box (click, long press, drag, path drag, page turn) | inward: left and top edges `ceil`, right and bottom edges `floor`; along an axis where that leaves no pixel, the one pixel holding the centre of the exact range, `⌊(a + b) · num / (2 · den)⌋` (Workflow #392 DA-2b-B fix round 1, the coordinator's ruling of 2026-12-03, replacing DA-NEAREST's `collapsed` there); a box with no width or no height is `collapsed` |
 | an evidence or projection box | outward: left and top edges `floor`, right and bottom edges `ceil` |
 | a length in base pixels (a brake, `cross_px`, `delta`, `min_segment_px`) | `round_half_up(v · num / den)`, then held to its own bounds by its caller |
 | device frame → scale frame (the reverse; insets, the layout, the crop's offset) | `round_half_up(v · den / num)` |
@@ -207,7 +207,11 @@ The crate's registry is `crates/display-adapter/src/codes.rs`, its fragment
   the optional values `path`, `other_path`, `json_pointer` and `config_key` (section 9.4);
   Workflow #392 DA-2b-B adds `between_zones` (stage `display_input_map`): a box or a point found
   on a translated frame's scale frame, which an input follows, lies in the room between two zones'
-  stretches, where no base box or point is placed (section 10, "Found boxes").
+  stretches, where no base box or point is placed (section 10, "Found boxes"); fix round 1 (the
+  coordinator's rulings of 2026-12-03): only one that lies wholly there along an axis, a box with
+  a part outside it being clicked in its longest part that has a base box; and `collapsed` names
+  an input box only when it has no width or no height, a box with no whole device pixel inward
+  taking the pixel holding its centre (section 5; section 10, "Points").
   Workflow #479 IOS-ENTRY (0.12.119): on an iOS handset, a run's first frame refused at
   `display_map_build` with `orientation_mismatch` before its main package started ends the run as
   `contained_task_page_unknown`, this refusal its cause ([device-binding.md](device-binding.md),
@@ -568,8 +572,14 @@ with no interface revision, no new code and no record gaining a member.
   the box the step drew it in, cut to the scale frame, and that box's device box rounded inward:
   the step's effect intent names those boxes (its sampling regions: a tap's or a long press's one,
   a drag's press and end), and a path drag's points are bound by its own box. A point drawn in no
-  box and a brake's end ("Kinds") are bound by the scale frame and the device frame. A box with no
-  whole device pixel is `collapsed`. A point whose pixel lies in the device frame and in its device
+  box and a brake's end ("Kinds") are bound by the scale frame and the device frame. A box's device
+  box is its inward box (section 5); Workflow #392 DA-2b-B fix round 1 (the coordinator's ruling of
+  2026-12-03; it replaces the DA-NEAREST sentence "A box with no whole device pixel is
+  `collapsed`"): along an axis where the inward box keeps no pixel, the device box is the one pixel
+  holding the centre of the box's exact device range, `⌊(a + b) · s / 2⌋`; every factor being at
+  least 1, a box at least one base pixel long has an exact range at least one device pixel long,
+  so that pixel's centre lies in the range (the point stays in the declared box; the pixel reaches a
+  little past it). Only a box with no width or no height is `collapsed`. A point whose pixel lies in the device frame and in its device
   bound is sent there. DA-NEAREST (the coordinator's ruling in the slice's work order: a point may
   move, only inside its own box and by at most one device pixel): a point inside its bound in the
   scale frame whose pixel falls outside the device bound goes to the device bound's nearest pixel,
@@ -582,7 +592,11 @@ with no interface revision, no new code and no record gaining a member.
     holds a pixel sends its point `P = ⌊v · s + ½⌋`, and `⌊a · s + ½⌋ ≤ P ≤ ⌊(b − 1) · s + ½⌋`.
     Below: `⌊a · s + ½⌋ > a · s − ½ > ⌈a · s⌉ − 3/2`, so `P ≥ ⌈a · s⌉ − 1`. Above: `s ≥ 1` gives
     `(b − 1) · s + ½ ≤ b · s − ½`, so `P ≤ ⌊b · s⌋`, one past the box's last pixel `⌊b · s⌋ − 1`.
-    Either way the nearest pixel of the box is at most one away. A point drawn in no box never
+    Either way the nearest pixel of the box is at most one away. Fix round 1, a box whose inward
+    box is empty along the axis: that needs `s < 2` and `b = a + 1` (a span of at least two base
+    pixels, or a factor of at least 2, covers a whole device pixel), the point is `v = a` and its
+    device box the pixel `p = ⌊a · s + s / 2⌋`; `s ≥ 1` gives `p ≥ ⌊a · s + ½⌋ = P`, and
+    `s < 2` gives `p < a · s + 1`, so `p ≤ ⌊a · s⌋ + 1 ≤ P + 1`: again at most one. A point drawn in no box never
     moves: the scale frame has `L = round_half_up(W / s)` pixels on an axis of `W`, so
     `(L − 1) · s ≤ W − s / 2` and `P ≤ W − 1` (for `s > 1`; `P = v` at 1). A brake's end is the end
     it starts from as sent, within one pixel of `v · s` (`(0, 1)` above it when moved forward,
@@ -604,10 +618,18 @@ with no interface revision, no new code and no record gaining a member.
     with an odd side `L` and a display side of `(3 · L − 1) / 2`, a drag with a pause and a brake
     whose brake ends at the base's last pixel could round one past the frame and was refused for
     some drawn ends; its end now moves into the frame. No base in use has an odd side.
-  - *Not moved into a box.* A box with no whole device pixel stays `collapsed`: at 1334×750 a box
-    one base pixel wide has a whole device pixel inward on only 56 of the 1280 columns and 60 of
-    the 720 rows, so a one-pixel box there is nearly always `collapsed`. A point outside its own
-    box, the scale frame or the device frame is refused as above, never moved.
+  - *A box with no whole device pixel* (Workflow #392 DA-2b-B fix round 1, the coordinator's
+    ruling of 2026-12-03, which replaces DA-NEAREST's "Not moved into a box": such a box stayed
+    `collapsed`, and a package's first one-pixel `rect` tap ended every run on 1334×750 so). At
+    1334×750 a box one base pixel wide has a whole device pixel inward on only 56 of the 1280
+    columns and 60 of the 720 rows; every other one takes the pixel holding its centre: the base box
+    (22, 234, 1, 1) is the device pixel (23, 244) (22.5 · 667/640 = 23.45, 234.5 · 25/24 = 244.27),
+    where its point (22, 234) is sent. No two neighbouring one-pixel boxes take the same pixel (their
+    centres lie `s ≥ 1` apart), and each pixel lies within the pixels its box's exact range
+    covers. At 5/4 a one-pixel box at 1 or 2 modulo 4 takes 5k + 1 or 5k + 3. Under a factor whose
+    double is whole every box at least one pixel long keeps a pixel inward, so nothing changes
+    there. A point outside its own box, the scale frame or the device frame is refused as above,
+    never moved.
 - **Found boxes** (Workflow #392 DA-2b-B). The kernel makes every input in base pixels. A click
   that follows what recognition found (a `target`, `target_center` or `offset` click on its guard's
   template match or located text, and a select's candidate whose click box a `repeated_anchor`
@@ -625,6 +647,26 @@ with no interface revision, no new code and no record gaining a member.
   base place: `display_map_unresolved` (`between_zones`) at stage `display_input_map`, before
   anything is drawn or recorded, and nothing is sent. A fixed slot's `click` and every declared
   click box are base boxes already. Under every map but a translation each box and point is itself.
+  Fix round 1 (the coordinator's rulings of 2026-12-03 and the review's item 2), along each axis on
+  its own:
+  1. A click's `offset` is added where the box was found, in the scale frame (an offset is a
+     length, section 4), and only that box goes back to the base, for a `target`, a
+     `target_center` and an `offset` click alike: the click lands at the position found plus the
+     offset whatever zone either lies in (added to the base box, as before this round, an offset
+     across a third line moved the click by one zone's room more, 140 on 1560x720, silently).
+  2. A box with a base box of its own size goes back to it, as above, byte for byte. A box with
+     none (its centre in the room) is cut from one end only, by as little as can be (from its end
+     first, then from its start, the end's at a tie), to the longest part that has one, and that
+     base box is the click's: the point drawn in it lands inside the box as found, and the effect
+     intent records that base box. On 1334x750 by height (the scale frame 1281x720, room 1) a box
+     found with its centre at 853.5, (849, y, 9, h), takes (849, y, 8, h); one at 854.0,
+     (849, y, 10, h), takes (849, y, 9, h), its part from 850 moved by 1. Only a box no part of
+     which has a base box, wholly in the room, is `between_zones`.
+  3. A `target_center` tap is the base point placed at the centre of the (cut) box as placed; when
+     no base point is placed there, the one placed at the point of the placed box nearest that
+     centre, the earlier at a tie (`DisplayMap::base_point_in`): on 1334x750 the box found at
+     (851, y, 7, h), centre 854, taps 853. Only a box no point of which is placed is
+     `between_zones`.
 - **Kinds.** A tap and a long press map their point; a swipe its press and its end; a drag with a
   pause and a brake its press and end, and its brake's cross `round_half_up(|d| · s)` with its
   sign from its end as sent (DA-NEAREST: the brake's end is bound by the frame, "Points"); a path
@@ -690,7 +732,14 @@ with no interface revision, no new code and no record gaining a member.
   `display_region_map`, section 8); a cropped frame and a turned frame (`translation_unsupported`,
   `orientation_mismatch`); a box found in the room between two zones' stretches (`between_zones`,
   "Found boxes"). A run's records name the rule its map was built by but not whether it was the
-  game's or the instance's.
+  game's or the instance's. Fix round 1: on a display wider (or taller) than the base's ratio, of
+  room `R` beyond the base, the room between two zones' stretches is two strips of centres, after
+  the start's third `⌊R / 2⌋` wide and before the end's `R − ⌊R / 2⌋` wide: on 1560x720 by height two strips
+  of 140 scale pixels each (centres 426 2/3 .. 566 2/3 and 993 1/3 .. 1133 1/3), on 1334x750 one of
+  one pixel (centres 853 1/3 .. 854 1/3). A box found with a part outside them is clicked in that
+  part ("Found boxes"); a box or a `target_center` box lying wholly in one cannot be clicked, and
+  is refused `display_map_unresolved` (`between_zones`) at `display_input_map` with nothing sent,
+  never clicked elsewhere.
 
 ## 11 The Lab on a display that maps to the base (DA-5ab)
 
@@ -746,11 +795,13 @@ nothing changes, byte for byte.
   Until DA-NEAREST a pure scale whose double is not a whole number (5/4) refused the operation at
   its `input` stage, `display_map_unresolved` (`input_scale_unsupported`); from DA-NEAREST it
   sends there too (section 10, "Points"): at 5/4 (640, 360) is sent as (800, 450). A coordinate
-  selection's box is the one-pixel rectangle at its point, so on such a display a press there has
-  no whole device pixel unless its point's rounding happens to keep one, and is refused `collapsed`
-  at `display_input_map` with nothing sent: at 5/4 a coordinate of 1 or 2 modulo 4 (1, 2, 5, 6, …)
-  on either axis; at 1334×750 nearly every coordinate. An element's or a declared operation's
-  box keeps a pixel. The records keep the base input (the prepared
+  selection's box is the one-pixel rectangle at its point, so on such a display that box often has
+  no whole device pixel inward: at 5/4 a coordinate of 1 or 2 modulo 4 (1, 2, 5, 6, …) on either
+  axis, at 1334×750 nearly every coordinate. Until Workflow #392 DA-2b-B fix round 1 such a press
+  was refused `collapsed` at `display_input_map` with nothing sent; from it (the coordinator's
+  ruling of 2026-12-03) the press takes the run's own exit unchanged and is sent at the device
+  pixel holding its box's centre (section 10, "Points"): at 5/4 the base point (1, 2) is sent as
+  (1, 3) and (641, 362) as (801, 453). An element's or a declared operation's box keeps a pixel. The records keep the base input (the prepared
   record's `action` and `geometry`, an attempt's `action`); the input intent records what was sent,
   in device pixels, as a run's does. The client's `ensure --capture` sends its route's inputs the
   same way. A recorded click (`do --capture --record`) is planned in the recording's coordinates.

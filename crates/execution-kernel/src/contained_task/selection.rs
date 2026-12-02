@@ -402,6 +402,32 @@ pub(super) enum SelectAttempt {
 }
 
 impl SelectedCandidate {
+    /// Workflow #392 DA-2b-B: whether a candidate of a layout of `kind` has its click rectangle
+    /// found on the frame: a `repeated_anchor` layout places it from its anchor's match; a fixed
+    /// slot's `click` is declared in base pixels.
+    pub(super) fn found_by(kind: CandidateLayoutKind) -> bool {
+        kind == CandidateLayoutKind::RepeatedAnchor
+    }
+
+    /// Tests only (Workflow #392 DA-2b-B fix round 1, review item 4): the candidate of a layout of
+    /// `kind` whose click rectangle is `click` on the confirmation frame `frame`, its guard a
+    /// trusted coordinate, no identity, no draw of a scan.
+    #[cfg(test)]
+    pub(super) fn for_test(
+        click: ClickRect,
+        frame: PageObservation,
+        kind: CandidateLayoutKind,
+    ) -> Self {
+        Self {
+            guard: ContainedTaskGuardOutcome::TrustedCoordinate,
+            click,
+            frame,
+            identity: None,
+            draw: None,
+            found: Self::found_by(kind),
+        }
+    }
+
     /// One tap sampled inside the candidate's click rectangle, as a `rect` click samples one
     /// (Workflow #406 T12: drawn by `draw`, landing where `choose` chooses). Workflow #392
     /// DA-2b-B: a rectangle found on a translated frame is first brought back to the base box the
@@ -2378,7 +2404,7 @@ impl PreparedContainedTask {
                 },
                 frame,
                 draw: None,
-                found: layout.kind == CandidateLayoutKind::RepeatedAnchor,
+                found: SelectedCandidate::found_by(layout.kind),
                 identity: prepared.identity_feature().and_then(|name| {
                     match candidate.features.get(name) {
                         Some(CandidateFeature::Identity { value, .. }) => Some(value.clone()),
@@ -2607,7 +2633,7 @@ impl PreparedContainedTask {
                             // A scan is refused under a translation before it reads anything
                             // (`refuse_translated_scan`); its click is the found one as a
                             // projection's of the same layout.
-                            found: layout.kind == CandidateLayoutKind::RepeatedAnchor,
+                            found: SelectedCandidate::found_by(layout.kind),
                         }))
                     })
                     .map_err(ContainedTaskRunError::Task),

@@ -108,20 +108,27 @@ fn device_host(
         (device, model),
         after_input,
         (WIDTH, HEIGHT),
-        &[0, 1],
+        TOP,
     )
 }
 
-/// [`device_host`] on frames and a display of `size`, the page shown in the first two columns of
-/// each of `rows` (Workflow #392 DA-2b-B: test 2 shows it where a top inset moves the page's mark
-/// too).
+/// Where a frame shows a page: the first two columns of a row, the page before the run's input
+/// and the one after it.
+type Paint = &'static [(usize, [u8; 3], [u8; 3])];
+
+/// The frame's top two rows: `home` before the input, `terminal` after it.
+const TOP: Paint = &[(0, HOME, TERMINAL), (1, HOME, TERMINAL)];
+
+/// [`device_host`] on frames and a display of `size`, each frame painted by `paint` (Workflow #392
+/// DA-2b-B: test 2 shows the pages where a top inset moves the page's mark too; fix round 1: after
+/// the input it shows `terminal` only there, so that only the rebuilt map reads it).
 fn device_host_on(
     temp: &TempDir,
     root: &Path,
     (device, model): (Device, Option<&str>),
     after_input: Box<dyn Fn() + Send + Sync>,
     (width, height): (u32, u32),
-    rows: &'static [usize],
+    paint: Paint,
 ) -> (RuntimeHost, Arc<FakeState>, InstanceId) {
     let state = Arc::new(FakeState::default());
     state.physical_task_geometry.store(true, Ordering::Release);
@@ -136,17 +143,16 @@ fn device_host_on(
     let hooked = AtomicBool::new(false);
     *state.pixel_script.lock().expect("pixel script") = Some(Arc::new(
         move |_capture: usize, inputs: usize| -> Vec<(usize, [u8; 3])> {
-            let page = if inputs > 0 {
-                if !hooked.swap(true, Ordering::AcqRel) {
-                    after_input();
-                }
-                TERMINAL
-            } else {
-                HOME
-            };
-            rows.iter()
-                .flat_map(|line| [line * row, line * row + 1])
-                .map(|index| (index, page))
+            let after = inputs > 0;
+            if after && !hooked.swap(true, Ordering::AcqRel) {
+                after_input();
+            }
+            paint
+                .iter()
+                .flat_map(|&(line, before, later)| {
+                    let page = if after { later } else { before };
+                    [(line * row, page), (line * row + 1, page)]
+                })
                 .collect()
         },
     ));
@@ -319,9 +325,16 @@ fn da4bd_t1_a_file_of_two_models_applies_to_an_instance_that_declares_either() {
 /// Workflow #392 DA-2b-B: test 2's device, 40 rows taller than the package's 720x1280, so that its
 /// frames are a translation whose anchor area holds the base before and after a top inset of 40.
 const TALL: u32 = 1320;
-/// The rows test 2's frames show the page in: the top, and the top of the safe area under an inset
-/// of 40, where the anchors on the safe area put the page's mark.
-const TALL_ROWS: &[usize] = &[0, 1, 40, 41];
+/// How test 2's frames show the pages: before the input `home` at the top and at the top of the safe
+/// area under an inset of 40 (rows 40 and 41), where the anchors on the safe area put the page's
+/// mark; after it (fix round 1, review item 3) `terminal` only at rows 40 and 41 and still `home` at
+/// the top, so the run reads `terminal`, and completes, only under the map rebuilt for the inset.
+const TALL_ROWS: Paint = &[
+    (0, HOME, HOME),
+    (1, HOME, HOME),
+    (40, HOME, TERMINAL),
+    (41, HOME, TERMINAL),
+];
 
 /// Test 2's expected records (Workflow #392 DA-2b-B: on a 720x1320 device, so that the run goes on
 /// through the change and completes instead of waiting out its window): the run's one input on the
@@ -448,6 +461,53 @@ fn da4bd_t2_changing_the_model_setting_changes_the_map_at_the_next_frame() {
     });
     host.close().expect("close runtime host");
     assert_changed_at_the_next_frame(&switched, &state);
+}
+
+/// Workflow #392 DA-2b-B fix round 1 (review item 3): the most captures a run of test 2's package
+/// takes when it ends at the first frame after its input: its entry frame and that frame, with
+/// room for one more of each. A run that waited out its step window instead would capture many
+/// hundreds.
+const AT_ONCE_CAPTURES: usize = 4;
+
+/// Workflow #392 DA-2b-B fix round 1 (review item 3): test 2's file on the package's own 720x1280
+/// device. Its first frames, insets 0, are the identity, and the run's one input leaves; inside the
+/// first capture after it the file is rewritten to top 40, which leaves the anchors on the safe
+/// area 1240 high, less than the base: the frame gate refuses that frame at once,
+/// `display_map_unresolved` (`translation_unsupported`) at `display_map_build` with the frame's
+/// size, and the run ends with it after at most [`AT_ONCE_CAPTURES`] captures, never waiting out
+/// its window.
+#[test]
+fn da2b_b_fix1_t2_an_inset_leaving_the_anchors_below_the_base_ends_the_run_at_once() {
+    let temp = TempDir::new().expect("tempdir");
+    let root = pack_root(&temp, &layout("screen", "safe_area"));
+    let path = write_declaration(
+        &temp,
+        "phone.json",
+        &declaration(&[MODEL_A], (WIDTH, HEIGHT), [0, 0, 0, 0]),
+    );
+    let edited =
+        serde_json::to_vec_pretty(&declaration(&[MODEL_A], (WIDTH, HEIGHT), [0, 40, 0, 0]))
+            .expect("declaration JSON");
+    let (host, state, _) = device_host(
+        &temp,
+        &root,
+        Device::Handset,
+        Some(MODEL_A),
+        Box::new(move || fs::write(&path, &edited).expect("edit the declaration")),
+    );
+    let run = run(&host, &temp, "narrowed", &package_at(WIDTH, HEIGHT));
+    host.close().expect("close runtime host");
+    refused(&run, "translation_unsupported");
+    assert_eq!(
+        state.input_count.load(Ordering::Acquire),
+        1,
+        "the run's one input, on the first map"
+    );
+    let captures = state.capture_count.load(Ordering::Acquire);
+    assert!(
+        captures <= AT_ONCE_CAPTURES,
+        "{captures} captures: the run ends at the first frame after the change"
+    );
 }
 
 /// One refusal of test 3: the run fails `display_map_unresolved` with `display_problem` `problem`

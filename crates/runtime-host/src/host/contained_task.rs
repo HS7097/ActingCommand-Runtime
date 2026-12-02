@@ -8090,15 +8090,9 @@ impl HostShared {
         // Workflow #373 NAV-6: the run's shared interrupt pages, read in its preparation;
         // Workflow #373 NAV-5: with its navigation data, which replaces the return-home fallback;
         // Workflow #392 DA-2a: with its game's display declaration; Workflow #357 DB-2: and the
-        // shared tables of its package and its prerequisite layers.
-        let mut standard_pack = self.prepare_run_standard_pack(&prepared)?;
-        // Workflow #392 DA-2b-B: a game that declares no display layout maps under the instance's
-        // own rule, when it declares one.
-        standard_pack.display_layout = self.run_display_layout(
-            instance_alias,
-            prepared.game(),
-            standard_pack.display_layout.take(),
-        )?;
+        // shared tables of its package and its prerequisite layers. Workflow #392 DA-2b-B: a game
+        // that declares no display layout maps under the instance's own rule, when it declares one.
+        let mut standard_pack = self.prepare_run_standard_pack(instance_alias, &prepared)?;
         let navigated = super::navigation::navigation_applies(standard_pack.interrupts.as_deref());
         // Workflow #482 T: a direct run reads a declared layer at the path its request gives.
         let prerequisites = self.resolve_direct_prerequisite_chain(
@@ -8721,15 +8715,9 @@ impl HostShared {
             })?;
         // Workflow #373 NAV-6: the run's shared interrupt pages, read in its preparation
         // (Workflow #392 DA-2a: with its game's display declaration; Workflow #357 DB-2: and the
-        // shared tables of its package and its prerequisite layers).
-        let mut standard_pack = self.prepare_run_standard_pack(&prepared)?;
-        // Workflow #392 DA-2b-B: a game that declares no display layout maps under the instance's
-        // own rule, when it declares one.
-        standard_pack.display_layout = self.run_display_layout(
-            instance_alias,
-            prepared.game(),
-            standard_pack.display_layout.take(),
-        )?;
+        // shared tables of its package and its prerequisite layers; Workflow #392 DA-2b-B: a game
+        // that declares no display layout maps under the instance's own rule, when it declares one).
+        let mut standard_pack = self.prepare_run_standard_pack(instance_alias, &prepared)?;
         for layer in &prerequisites {
             self.bind_run_tables(layer, &mut standard_pack.tables)?;
         }

@@ -50,6 +50,19 @@ const MIDDLE: (i32, i32, i32, i32) = (420, 300, 40, 40);
 const RIGHT: (i32, i32, i32, i32) = (1180, 300, 40, 40);
 const FROM: (i32, i32, i32, i32) = (100, 100, 40, 40);
 const TO: (i32, i32, i32, i32) = (1180, 580, 40, 40);
+/// Fix round 1: the side of the icon a click follows, four flat quadrants, dark at the top left and
+/// the bottom right.
+const ICON: usize = 48;
+const DARK: [u8; 3] = [30, 30, 30];
+const BRIGHT: [u8; 3] = [230, 230, 230];
+
+fn icon_pixel(across: usize, down: usize) -> [u8; 3] {
+    if (across < ICON / 2) == (down < ICON / 2) {
+        DARK
+    } else {
+        BRIGHT
+    }
+}
 
 /// The instance's rule as its `instances[]` entry writes it: by height, on the screen.
 fn by_height() -> Value {
@@ -90,9 +103,21 @@ fn manifest(instance: InstanceId, rule: Option<Value>) -> RuntimeConfigManifest 
 /// `root` when given.
 fn device_host(
     temp: &TempDir,
+    size: (u32, u32),
+    root: Option<&Path>,
+    rule: Option<Value>,
+) -> (RuntimeHost, Arc<FakeState>, InstanceId) {
+    device_host_with(temp, size, root, rule, (ALIAS, None))
+}
+
+/// [`device_host`] whose one instance is `alias` (fix round 1: the scheduler's fixture instance for
+/// a scheduled run), its frames showing, with `icon`, [`ICON`] at that device pixel too.
+fn device_host_with(
+    temp: &TempDir,
     (width, height): (u32, u32),
     root: Option<&Path>,
     rule: Option<Value>,
+    (alias, icon): (&str, Option<(usize, usize)>),
 ) -> (RuntimeHost, Arc<FakeState>, InstanceId) {
     let state = Arc::new(FakeState::default());
     state.physical_task_geometry.store(true, Ordering::Release);
@@ -104,9 +129,17 @@ fn device_host(
     *state.pixel_script.lock().expect("pixel script") = Some(Arc::new(
         move |_capture: usize, inputs: usize| -> Vec<(usize, [u8; 3])> {
             let page = PAGES[inputs.min(PAGES.len() - 1)];
-            (0..3)
+            let mut pixels = (0..3)
                 .flat_map(move |line| (0..3).map(move |column| (line * row + column, page)))
-                .collect()
+                .collect::<Vec<_>>();
+            if let Some((left, top)) = icon {
+                pixels.extend((0..ICON).flat_map(move |down| {
+                    (0..ICON).map(move |across| {
+                        ((top + down) * row + left + across, icon_pixel(across, down))
+                    })
+                }));
+            }
+            pixels
         },
     ));
     let registered = instance_id();
@@ -119,7 +152,7 @@ fn device_host(
         16384,
         false,
     ));
-    let provider = FakeProvider::one(ALIAS, registered, Arc::clone(&state))
+    let provider = FakeProvider::one(alias, registered, Arc::clone(&state))
         .with_resolved_override(Arc::new(std::sync::Mutex::new(resolved)));
     let host = RuntimeHost::start(
         config(temp)
@@ -133,6 +166,11 @@ fn device_host(
 
 /// The 1280x720 route package of the four inputs (see the module header).
 fn package() -> Vec<u8> {
+    package_first(LEFT)
+}
+
+/// [`package`] whose first tap, from `home`, is drawn in `first` (fix round 1: a one-pixel box).
+fn package_first(first: (i32, i32, i32, i32)) -> Vec<u8> {
     let space = json!({"width": 1280, "height": 720});
     let control = json!({
         "schema_version": "Lab-1y.control.v1",
@@ -163,7 +201,7 @@ fn package() -> Vec<u8> {
         "entry_page": "home",
         "target_page": "terminal",
         "operations": [
-            press("left", "home", "second", LEFT),
+            press("left", "home", "second", first),
             press("middle", "second", "third", MIDDLE),
             press("right", "third", "fourth", RIGHT),
             {"id": "swipe", "from": "fourth", "to": "terminal",
@@ -329,8 +367,12 @@ fn assert_completed(run: &InputRun, case: &str) {
     );
 }
 
+/// A base input an effect intent records, with its base boxes (fix round 1: named for clippy's
+/// `type_complexity`).
+type Drawn = (InputAction, Vec<(i32, i32, i32, i32)>);
+
 /// The base inputs the run's effect intents record, with their base boxes.
-fn drawn(run: &InputRun) -> Vec<(InputAction, Vec<(i32, i32, i32, i32)>)> {
+fn drawn(run: &InputRun) -> Vec<Drawn> {
     run.effects
         .iter()
         .map(|effect| {
@@ -636,4 +678,351 @@ fn da2b_b_the_rule_is_settable_and_the_next_run_reads_it() {
             .and_then(|observation| observation.display_map),
         Some(by_height_record(1, 1, 1560))
     );
+}
+
+/// Fix round 1, review item 1: a run the scheduler dispatches maps under the instance's rule as a
+/// direct run does (every way a run of the instance is prepared settles its declaration in one
+/// place). The scheduler's fixture instance, whose entry writes the rule by height on the screen,
+/// on 1560x720 frames: a dispatched run of the four-input package completes; its effect intents
+/// keep the base inputs and boxes, the device receives each by the hand rule (the middle tap moved
+/// by 140 with its box, the right one and the swipe's end by 280), and its geometry record names the
+/// translation, declared. Before this round the scheduled run took the game's declaration only and
+/// was refused `layout_undeclared` here.
+#[test]
+fn da2b_b_fix1_a_scheduled_run_maps_under_the_instances_rule() {
+    let temp = TempDir::new().expect("tempdir");
+    let (host, state, _) = device_host_with(
+        &temp,
+        (1560, 720),
+        None,
+        Some(by_height()),
+        (POLICY_INSTANCE_ALIAS, None),
+    );
+    host.activate_policy_catalog(&policy_sources(1))
+        .expect("activate the policy catalog");
+    let (_, intent, reasons) = evaluated_policy_dispatch(&host, PolicyTrigger::FactsChanged);
+    record_policy_approval(&host, &intent);
+    let path = temp.path().join("scheduled.zip");
+    fs::write(&path, package()).expect("write the scheduled package");
+    let request = ContainedTaskRequest::new(path.to_string_lossy().into_owned())
+        .expect("contained task request");
+    let PolicyDispatchAdmission::Granted { context } = host
+        .admit_scheduled_policy_dispatch(
+            &intent,
+            &reasons,
+            &policy_context(&host, &intent),
+            &request,
+        )
+        .expect("the scheduled admission")
+    else {
+        panic!("a policy run context")
+    };
+    let receipt = host
+        .run_scheduled_contained_task(&context, &request)
+        .expect("the scheduled run");
+    host.complete_scheduled_policy_run(&context, &receipt)
+        .expect("the scheduled run settles");
+    let events = host
+        .query_persisted_events_for_test(EventQuery {
+            run_id: Some(context.run_id()),
+            ..EventQuery::default()
+        })
+        .expect("the scheduled run's records");
+    host.close().expect("close runtime host");
+    assert_eq!(
+        receipt.state(),
+        RuntimeReceiptState::Completed,
+        "{receipt:?}"
+    );
+    let (effects, inputs, geometry) = super::gate_392_da3::input_records(&events);
+    let drawn = effects
+        .iter()
+        .map(|effect| {
+            (
+                effect.action.clone(),
+                effect.boxes.clone().unwrap_or_default(),
+            )
+        })
+        .collect::<Vec<Drawn>>();
+    assert_eq!(
+        drawn
+            .iter()
+            .map(|(_, boxes)| boxes.clone())
+            .collect::<Vec<_>>(),
+        [vec![LEFT], vec![MIDDLE], vec![RIGHT], vec![FROM, TO]]
+    );
+    let expected = drawn
+        .iter()
+        .map(|(action, boxes)| WIDE.input(action, boxes))
+        .collect::<Vec<_>>();
+    assert_eq!(inputs, expected, "the input intents");
+    assert_eq!(
+        *state.input_actions.lock().expect("fake input actions"),
+        expected,
+        "the device"
+    );
+    assert_eq!(
+        geometry
+            .first()
+            .and_then(|observation| observation.display_map),
+        Some(by_height_record(1, 1, 1560))
+    );
+}
+
+/// Fix round 1, section 1 (the coordinator's ruling of 2026-12-03, replacing DA-NEAREST's
+/// `collapsed`; so in production before it): on a 1334x750 device without a rule (667/640 across,
+/// 25/24 down) a package whose first step taps the one-pixel box (22, 234, 1, 1) runs. The box has
+/// no whole device pixel inward (22.93 .. 23.97 across, 243.75 .. 244.79 down); its device box is
+/// the pixel holding its centre, (23, 244) (22.5 · 667/640 = 23.45, 234.5 · 25/24 = 244.27), where
+/// the tap (22, 234) rounds too, so the device receives (23, 244). The run sends its four inputs
+/// and completes, and the task evidence pairs each with its step, `linked`, no `source_mismatch`.
+/// Until this round every run of it ended `display_map_unresolved` (`collapsed`) at
+/// `display_input_map` with nothing sent.
+#[test]
+fn da2b_b_fix1_a_one_pixel_tap_on_1334x750_without_a_rule_is_sent_at_its_centres_pixel() {
+    const ONE: (i32, i32, i32, i32) = (22, 234, 1, 1);
+    let temp = TempDir::new().expect("tempdir");
+    let (host, state, _) = device_host(&temp, (1334, 750), None, None);
+    let run = run(&host, &temp, "one-pixel", &package_first(ONE));
+    host.close().expect("close runtime host");
+    assert_completed(&run, "1334x750");
+    assert_eq!(
+        drawn(&run).first(),
+        Some(&(InputAction::Tap { x: 22, y: 234 }, vec![ONE]))
+    );
+    let device = InputAction::Tap { x: 23, y: 244 };
+    assert_eq!(run.inputs.first(), Some(&device), "the input intent");
+    assert_eq!(run.inputs.len(), 4);
+    assert_eq!(
+        state
+            .input_actions
+            .lock()
+            .expect("fake input actions")
+            .first(),
+        Some(&device),
+        "the device"
+    );
+    assert_eq!(task_evidence(&temp, &run), (vec!["linked"; 4], false));
+}
+
+/// Fix round 1: a 1280x720 package of one guarded step from `home` (the first page colour) to
+/// `terminal` (the second, what the device shows after one input) whose click is `click`, following
+/// the template `icon` ([`ICON`]) its guard finds in the base region (`region_x`, 280, 88, 88).
+fn follow_package(region_x: u32, click: Value) -> Vec<u8> {
+    let space = json!({"width": 1280, "height": 720});
+    let control = json!({
+        "schema_version": "Lab-1y.control.v1",
+        "package_id": "neutral.test.follow",
+        "execution_mode": "navigable_route",
+        "game": GAME,
+        "server": "test",
+        "resolution": space,
+        "entry_task_id": "task",
+        "capture_interval_ms": 1,
+        "step_timeout_ms": 20_000,
+        "timeout_ms": 40_000,
+        "max_steps": 2
+    });
+    let task = json!({
+        "schema_version": "0.9",
+        "task_id": "task",
+        "game": GAME,
+        "server_scope": ["test"],
+        "coordinate_space": space,
+        "entry_page": "home",
+        "target_page": "terminal",
+        "operations": [{
+            "id": "open", "from": "home", "to": "terminal", "click": click,
+            "guard": {"page_id": "home", "target_id": "icon",
+                      "expected_rect": {"x": 0, "y": 0, "width": 1280, "height": 720},
+                      "verify_template": "icon"}
+        }]
+    });
+    let mark = json!({"x": 0, "y": 0, "width": 1, "height": 1});
+    let recognition = json!({
+        "schema_version": "0.7",
+        "game": GAME,
+        "server": "test",
+        "coordinate_space": space,
+        "defaults": {"color_max_distance": 0.0},
+        "targets": [
+            {"type": "color", "id": "page/home", "region": mark, "expected": PAGES[0]},
+            {"type": "color", "id": "page/terminal", "region": mark, "expected": PAGES[1]},
+            {"type": "template", "id": "icon", "template_path": "recognition/assets/icon.png",
+             "region": {"x": region_x, "y": 280, "width": 88, "height": 88}, "threshold": 0.9}
+        ]
+    });
+    let pages = json!({
+        "schema_version": "0.3",
+        "pages": [
+            {"id": "neutral/home", "required": ["page/home"], "optional": [], "forbidden": []},
+            {"id": "neutral/terminal", "required": ["page/terminal"], "optional": [],
+             "forbidden": []}
+        ]
+    });
+    let icon = Frame::from_pixels(
+        ICON as u32,
+        ICON as u32,
+        (0..ICON)
+            .flat_map(|down| (0..ICON).flat_map(move |across| icon_pixel(across, down)))
+            .collect(),
+        PixelFormat::Rgb8,
+        CaptureBackendName::FixtureSimulation,
+    )
+    .expect("the icon")
+    .png_for_artifact()
+    .expect("the icon's PNG");
+    let json_bytes = |value: &Value| serde_json::to_vec(value).expect("package JSON");
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    let options = FileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for (path, contents) in [
+        ("control.json", json_bytes(&control)),
+        (
+            "resources/manifest.json",
+            json_bytes(&json!({"schema_version": "0.3", "entry_task_id": "task"})),
+        ),
+        ("resources/operations/task/task.json", json_bytes(&task)),
+        (
+            "resources/recognition/neutral.test.pack.json",
+            json_bytes(&recognition),
+        ),
+        ("resources/recognition/assets/icon.png", icon),
+        (
+            "resources/recognition/neutral.test.pages.json",
+            json_bytes(&pages),
+        ),
+    ] {
+        zip.start_file(path, options).expect("package entry");
+        zip.write_all(&contents).expect("package content");
+    }
+    zip.finish().expect("finish package").into_inner()
+}
+
+/// The outcomes of the failed terminals of `host`'s ledger.
+fn failed_terminals(host: &RuntimeHost) -> Vec<actingcommand_contract::outcome::Outcome> {
+    host.query_persisted_events_for_test(EventQuery {
+        event_type: Some(EventType::TaskFailed),
+        ..EventQuery::default()
+    })
+    .expect("the failed terminals")
+    .iter()
+    .filter_map(|event| match event.payload() {
+        EventPayload::Task(TaskPayload::Semantic(payload)) => match payload.fact() {
+            TaskSemanticFact::TerminalCommitted {
+                outcome: Some(outcome),
+                ..
+            } => Some(outcome.clone()),
+            _ => None,
+        },
+        _ => None,
+    })
+    .collect()
+}
+
+/// Fix round 1, review item 4 (the host's half of review item 2 and section 2): on a 1560x720
+/// device under the instance's rule (by height on the screen; s = 1, room 280), a click that follows
+/// the icon its guard found leaves where the icon was found:
+/// - a `target` click on the icon drawn at (760, 300), in the middle's stretch, is drawn in the base
+///   box (620, 300, 48, 48) (moved by 140), the effect intent's sampling region, and the device
+///   receives the drawn point moved by 140 with its box, inside (760 .. 808, 300 .. 348);
+/// - an `offset` click (200, 0, 20, 20) on the icon drawn at (380, 300), in the start's stretch:
+///   the box found plus the offset, (580, 300, 20, 20), goes back to the base box
+///   (440, 300, 20, 20), and the device receives the drawn point moved by 140, inside
+///   (580 .. 600, 300 .. 320), the found position plus the offset (before this round 140 further).
+#[test]
+fn da2b_b_fix1_a_click_that_follows_a_found_icon_leaves_where_it_was_found() {
+    for (icon_x, region_x, click, base) in [
+        (
+            760,
+            600,
+            json!({"kind": "target", "target_id": "icon"}),
+            (620, 300, 48, 48),
+        ),
+        (
+            380,
+            360,
+            json!({"kind": "offset", "target_id": "icon",
+                   "offset": {"x": 200, "y": 0, "width": 20, "height": 20}}),
+            (440, 300, 20, 20),
+        ),
+    ] {
+        let temp = TempDir::new().expect("tempdir");
+        let (host, state, _) = device_host_with(
+            &temp,
+            (1560, 720),
+            None,
+            Some(by_height()),
+            (ALIAS, Some((icon_x, 300))),
+        );
+        let run = run(&host, &temp, "follow", &follow_package(region_x, click));
+        host.close().expect("close runtime host");
+        assert_completed(&run, &format!("{icon_x}"));
+        let drawn = drawn(&run);
+        let [(action, boxes)] = drawn.as_slice() else {
+            panic!("{icon_x}: one effect intent, {drawn:?}");
+        };
+        assert_eq!(boxes, &vec![base], "{icon_x}: the base box");
+        let expected = WIDE.input(action, boxes);
+        assert_eq!(run.inputs, [expected.clone()], "{icon_x}: the input intent");
+        assert_eq!(
+            *state.input_actions.lock().expect("fake input actions"),
+            [expected.clone()],
+            "{icon_x}: the device"
+        );
+        let InputAction::Tap { x, y } = expected else {
+            panic!("{icon_x}: a tap, {expected:?}");
+        };
+        let found = if icon_x == 760 { 760 } else { 580 };
+        let side = if icon_x == 760 { 48 } else { 20 };
+        assert!(
+            (found..found + side).contains(&x) && (300..300 + side).contains(&y),
+            "{icon_x}: ({x}, {y}) where it was found"
+        );
+    }
+}
+
+/// Fix round 1, review item 4: a run whose click follows a found box lying wholly in the room
+/// between two zones' stretches ends there, and its records say so. On the 1560x720 device under
+/// the instance's rule, the icon drawn at (380, 300) and the `offset` click (100, 0, 20, 20): the
+/// box (480, 300, 20, 20), every centre of every part of it between 426 2/3 and 566 2/3, has no base
+/// box: the run fails `display_map_unresolved` (`between_zones`) at `display_input_map`, its
+/// terminal record carries that outcome, no effect intent is recorded and nothing is sent.
+#[test]
+fn da2b_b_fix1_a_run_ending_between_zones_sends_nothing_and_records_why() {
+    let temp = TempDir::new().expect("tempdir");
+    let (host, state, _) = device_host_with(
+        &temp,
+        (1560, 720),
+        None,
+        Some(by_height()),
+        (ALIAS, Some((380, 300))),
+    );
+    let click = json!({"kind": "offset", "target_id": "icon",
+                       "offset": {"x": 100, "y": 0, "width": 20, "height": 20}});
+    let run = run(&host, &temp, "between", &follow_package(360, click));
+    let terminals = failed_terminals(&host);
+    host.close().expect("close runtime host");
+    assert_eq!(
+        run.receipt.state(),
+        RuntimeReceiptState::Failed,
+        "{:?}",
+        run.receipt
+    );
+    let between = |outcome: &actingcommand_contract::outcome::Outcome| {
+        outcome.code().as_str() == "display_map_unresolved"
+            && outcome.value("display_problem").and_then(Value::as_str) == Some("between_zones")
+            && outcome.value("stage").and_then(Value::as_str) == Some("display_input_map")
+    };
+    assert!(between(run.receipt.outcome()), "{:?}", run.receipt);
+    assert!(
+        terminals.iter().any(between),
+        "the terminal record: {terminals:?}"
+    );
+    assert!(
+        run.effects.is_empty(),
+        "no effect intent: {:?}",
+        run.effects
+    );
+    assert!(run.inputs.is_empty(), "no input intent");
+    assert_eq!(state.input_count.load(Ordering::Acquire), 0, "nothing sent");
 }

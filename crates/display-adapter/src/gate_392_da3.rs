@@ -144,10 +144,14 @@ fn da3_points_land_in_the_device_frame_and_in_their_device_box_at_the_edges() {
     );
     // Without a box the same point is sent where it maps.
     assert_eq!(sent(&thirds, &tap(1, 1), &[]), Ok(tap(1, 1)));
-    // A box one base pixel wide spans 4/3 .. 8/3: no whole device pixel, `collapsed`.
-    let collapsed = unresolved(sent(&thirds, &tap(1, 1), &[rect(1, 1, 1, 1)]));
-    assert_eq!(collapsed.problem, DisplayProblem::Collapsed);
-    assert_eq!(collapsed.stage, DisplayLocation::InputMap);
+    // A box one base pixel wide spans 4/3 .. 8/3: no whole device pixel inward. Workflow #392
+    // DA-2b-B fix round 1 (the coordinator's ruling, replacing DA-NEAREST's `collapsed`): its device
+    // box is the pixel holding the range's centre, 2 (3/2 · 4/3), and (1, 1), which rounds to 1,
+    // goes there.
+    assert_eq!(
+        sent(&thirds, &tap(1, 1), &[rect(1, 1, 1, 1)]),
+        Ok(tap(2, 2))
+    );
     // A point outside the base is outside the scale frame, refused, never clamped.
     let outside = unresolved(sent(&half, &tap(1280, 0), &[]));
     assert_eq!(outside.problem, DisplayProblem::OutsideFrame);

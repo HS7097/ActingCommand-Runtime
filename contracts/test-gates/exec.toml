@@ -2611,7 +2611,7 @@ tests = [
 ]
 incident = ["#392 DA-1"]
 
-# Workflow #392 DA-1 (model 392 v1.2 section 13; contracts/display-adapter.md): points and lengths to the nearest, input boxes inward, evidence boxes outward; an input box under one pixel and a narrow crossing box on a narrower scale space are collapsed (DA1-T12)
+# Workflow #392 DA-1 (model 392 v1.2 section 13; contracts/display-adapter.md): points and lengths to the nearest, input boxes inward, evidence boxes outward; an input box under one pixel inward takes the pixel holding its centre (Workflow #392 DA-2b-B fix round 1: (1, 1, 1, 1) at 4/3 is (2, 2, 1, 1)), and one with no width and a narrow crossing box on a narrower scale space are collapsed (DA1-T12)
 [[gate]]
 coverage = "Y"
 tests = [
@@ -2726,6 +2726,36 @@ tests = [
 ]
 incident = ["#392 DA-2b-B"]
 
+# Workflow #392 DA-2b-B fix round 1 (0.12.123; the coordinator's ruling of 2026-12-03, replacing DA-NEAREST's "a box with no whole device pixel stays collapsed"; contracts/display-adapter.md sections 5 and 10, "Points"): an input box with no whole device pixel inward takes, along that axis, the device pixel holding the centre of its exact range: on 1334x750 without a rule the one-pixel box (22, 234, 1, 1) is the device pixel (23, 244), where its tap is sent; every one-pixel column and row there has a pixel (inward on 56 columns and 60 rows, its centre's on the rest), within the pixels its exact range covers, no two neighbours sharing one; at 5/4 the boxes at 1 and 2 modulo 4 take 5k + 1 and 5k + 3; at 3/2 and 1 every one-pixel box keeps its inward pixel, as before
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-display-adapter::lib::gate_392_da2b_b::da2b_b_fix1_a_one_pixel_box_on_1334x750_takes_the_device_pixel_of_its_centre",
+    "actingcommand-display-adapter::lib::gate_392_da2b_b::da2b_b_fix1_at_five_quarters_every_one_pixel_box_has_a_device_pixel",
+    "actingcommand-display-adapter::lib::gate_392_da2b_b::da2b_b_fix1_under_a_factor_whose_double_is_whole_every_one_pixel_box_keeps_its_inward_pixel",
+]
+incident = ["#392 DA-2b-B"]
+
+# Workflow #392 DA-2b-B fix round 1 (0.12.123; the coordinator's ruling; contracts/display-adapter.md section 10, "Found boxes"): a found box with no base box of its own size goes back to the base box of its longest part that has one, cut from one end (the end first at a tie): on 1281x720 (1334x750 by height) a box centred at 853.5 or 854.0 takes (849, 300, 8, 20) or (849, 300, 9, 20) and its centre tap leaves at (889, 323) or (890, 323), inside the found box; on 1560x720 (400, 100, 60, 20) takes (400, 100, 53, 20); a box wholly between the stretches is between_zones; a target_center tap whose placed centre has no base point takes the nearest one of its box, (853, 310) for the box found at (851, 300, 7, 20)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-display-adapter::lib::gate_392_da2b_b::da2b_b_fix1_a_found_box_between_the_stretches_goes_back_to_its_longest_part_with_a_base_box",
+    "actingcommand-display-adapter::lib::gate_392_da2b_b::da2b_b_fix1_a_centre_tap_with_no_base_point_takes_the_nearest_one_in_its_box",
+]
+incident = ["#392 DA-2b-B"]
+
+# Workflow #392 DA-2b-B fix round 1 (0.12.123; the independent review's items 2 and 4; the coordinator's ruling; contracts/display-adapter.md section 10, "Found boxes"): in the kernel, an offset, target or target_center click with the offset (200, 0, 20, 20) on an icon found at (380, 300) of the 1560x720 scale frame draws in the base box (440, 300, 20, 20) and leaves at (590, 310), the found position plus the offset (140 further before); on 1334x750 a target found centred at 853.5 or 854.0 is clicked in its longest part with a base box, and a target_center tap at the nearest placed base point; a repeated_anchor candidate's click placed at (760, 288, 48, 48) goes back to (620, 288, 48, 48), a fixed slot's declared click stays; a found box wholly between the stretches, and a run whose offset click lies there, end display_map_unresolved (between_zones) at display_input_map with no effect intent and no input
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-execution-kernel::lib::contained_task::gate_392_da2b_a::da2b_b_fix1_an_offset_click_lands_at_the_found_position_plus_its_offset",
+    "actingcommand-execution-kernel::lib::contained_task::gate_392_da2b_a::da2b_b_fix1_a_found_box_between_the_stretches_is_clicked_in_its_longest_part",
+    "actingcommand-execution-kernel::lib::contained_task::gate_392_da2b_a::da2b_b_fix1_a_repeated_anchor_candidates_click_goes_back_to_its_base_box",
+    "actingcommand-execution-kernel::lib::contained_task::gate_392_da2b_a::da2b_b_fix1_a_run_whose_click_lies_wholly_between_the_stretches_ends_between_zones",
+]
+incident = ["#392 DA-2b-B"]
+
 # Workflow #392 DA-2b-B (0.12.123; contracts/runtime-config.md, "An instance's display layout"; actingd-config revision 42): instance.<id>.display_layout.scale.by, .scale.area and .anchor_area, per instance only, the words of a game's display-layout.json: a configuration that names none renders no row and no instance has a rule; an entry that writes {scale: {by, area}, anchor_area} gives that instance alone its three explicit, settable rows and its rule; one key alone is config_value_invalid section_check for the first one missing, a word outside a key's list out_of_range and another type wrong_type; three instructions over no base set the rule and check the section instance, one alone is refused, and clearing them leaves none
 [[gate]]
 coverage = "Y"
@@ -2766,7 +2796,7 @@ tests = [
 ]
 incident = ["#392 DA-2a"]
 
-# Workflow #392 DA-3 (work order point 4; model 392 v1.2 §4.6; contracts/display-adapter.md section 10): an input point goes to the nearest device pixel inside the device frame and inside the device box its base box maps to inward, the last column and row and a one-pixel box at the scales 3/2, 2 and 3 included; at 4/3 a point on its box's edge goes to the device box's nearest pixel (Workflow #392 DA-NEAREST, 0.12.111: (1, 1) in (1, 1, 2, 2) is sent at (2, 2), where it was refused out of bounds before) and a one-pixel box is collapsed, a point outside the base outside_frame
+# Workflow #392 DA-3 (work order point 4; model 392 v1.2 §4.6; contracts/display-adapter.md section 10): an input point goes to the nearest device pixel inside the device frame and inside the device box its base box maps to inward, the last column and row and a one-pixel box at the scales 3/2, 2 and 3 included; at 4/3 a point on its box's edge goes to the device box's nearest pixel (Workflow #392 DA-NEAREST, 0.12.111: (1, 1) in (1, 1, 2, 2) is sent at (2, 2), where it was refused out of bounds before) and (Workflow #392 DA-2b-B fix round 1) a one-pixel box takes the pixel holding its centre, (1, 1) in (1, 1, 1, 1) sent at (2, 2) where it was collapsed before, a point outside the base outside_frame
 [[gate]]
 coverage = "Y"
 tests = [
@@ -2804,7 +2834,7 @@ tests = [
 ]
 incident = ["#392 DA-3", "#392 DA-3b"]
 
-# Workflow #392 DA-3 fix 1 (work order point 3; contracts/display-adapter.md section 10, "The maps it sends under" and "Points"), as Workflow #392 DA-NEAREST (0.12.111; brief rd-1123/brief-392-da-nearest.md, the coordinator's ruling) leaves it: the input side sends under every pure scale. Under the scales whose double is whole nothing moves: over an 8x4 base at 1, 3/2, 2, 5/2, 3, 7/2 and 4 every point drawn in no box and every point of every box is sent at round_half_up(v · s) inside its inward device box, every drag with a pause and a brake ended at every point of every box and braked to every point of the base is sent with its brake's end that plus round_half_up(|d| · s) with its sign inside the frame, and every vertical-brake drag cornered at every point of every box its brake (1 to 3) below the top with its end round_half_up(brake · s) above, as the kind it is at 1 and as a drag with a pause and a brake otherwise (the expected values by hand, the results before this slice) (1). At 4/3, 5/4, 8/5 and 9/4 every point of every box is sent at the device box's pixel nearest to round_half_up(v · s), within one of it along each axis, some point moving, a box without a device pixel collapsed, and at 5/4 every brake's end at the frame's pixel nearest to the end sent plus the scaled cross, within one, some moving; on 1334x750 and 1366x768 every interval of the 1280x720 base up to 8 pixels long on each axis likewise (2)
+# Workflow #392 DA-3 fix 1 (work order point 3; contracts/display-adapter.md section 10, "The maps it sends under" and "Points"), as Workflow #392 DA-NEAREST (0.12.111; brief rd-1123/brief-392-da-nearest.md, the coordinator's ruling) leaves it: the input side sends under every pure scale. Under the scales whose double is whole nothing moves: over an 8x4 base at 1, 3/2, 2, 5/2, 3, 7/2 and 4 every point drawn in no box and every point of every box is sent at round_half_up(v · s) inside its inward device box, every drag with a pause and a brake ended at every point of every box and braked to every point of the base is sent with its brake's end that plus round_half_up(|d| · s) with its sign inside the frame, and every vertical-brake drag cornered at every point of every box its brake (1 to 3) below the top with its end round_half_up(brake · s) above, as the kind it is at 1 and as a drag with a pause and a brake otherwise (the expected values by hand, the results before this slice) (1). At 4/3, 5/4, 8/5 and 9/4 every point of every box is sent at the device box's pixel nearest to round_half_up(v · s), within one of it along each axis, some point moving, a box without a whole device pixel inward at the pixel holding its centre (Workflow #392 DA-2b-B fix round 1; collapsed before), and at 5/4 every brake's end at the frame's pixel nearest to the end sent plus the scaled cross, within one, some moving; on 1334x750 and 1366x768 every interval of the 1280x720 base up to 8 pixels long on each axis likewise (2)
 [[gate]]
 coverage = "Y"
 tests = [
@@ -4933,7 +4963,7 @@ tests = [
 ]
 incident = ["#500 SEEK"]
 
-# Workflow #392 DA-NEAREST (0.12.111; brief rd-1123/brief-392-da-nearest.md, the coordinator's ruling; contracts/display-adapter.md section 10, "Points"): on 1334x750 against 1280x720 (667/640 across, 25/24 down) the input side sends, and a point that rounds outside the device box of its own box goes to the box's nearest pixel, along each axis, at most one device pixel (by hand): every point of (1, 1, 2, 2), inward (2, 2, 1, 1), is sent at (2, 2) (the corner (1, 1) moved one along each axis), every point of (11, 11, 2, 2), inward (12, 12, 1, 1), at (12, 12) (its points 12 at 13 moved back one), the base's far corner (1279, 719) at (1333, 749) and (1270, 710) at (1324, 740) unmoved, the same through send_input; (3, 1) and (0, 1), outside (1, 1, 2, 2), are out of bounds and not moved; (1, 1, 1, 1) is collapsed at display_input_map with the sizes; a path drag in (1, 1, 12, 12) through (1, 1), (12, 12), (6, 3) is sent in (2, 2, 11, 11) through (2, 2), (12, 12), (6, 3); a vertical-brake drag from (1, 1) to the corner (12, 114) drawn in (11, 113, 2, 2) leaves as a drag with a pause and a brake (2, 2) → (12, 118) → (12, 14), the brake 104; a drag with a pause and a brake from (1, 1) to (1209, 360) drawn in (1209, 359, 2, 3) braked to (1279, 360) is sent (2, 2) → (1261, 375) → (1333, 375), its brake's end, one past the frame at 1334, moved to the last column, and braked to (1280, 360), outside the base, is out of bounds (1). The Lab: a stored 1334x750 scene is read on 1280x720 (scene_in_base, frame_coordinates reduced from 1334x750), and presses planned on it in the base leave through lab_display_map and send_input inside their device boxes: (1, 1) in (1, 1, 2, 2) at (2, 2), (12, 12) in (11, 11, 2, 2) at (12, 12), (640, 360) in (600, 340, 80, 40) at (667, 375) and (1279, 719) in (1270, 710, 10, 10) at (1333, 749) (2)
+# Workflow #392 DA-NEAREST (0.12.111; brief rd-1123/brief-392-da-nearest.md, the coordinator's ruling; contracts/display-adapter.md section 10, "Points"): on 1334x750 against 1280x720 (667/640 across, 25/24 down) the input side sends, and a point that rounds outside the device box of its own box goes to the box's nearest pixel, along each axis, at most one device pixel (by hand): every point of (1, 1, 2, 2), inward (2, 2, 1, 1), is sent at (2, 2) (the corner (1, 1) moved one along each axis), every point of (11, 11, 2, 2), inward (12, 12, 1, 1), at (12, 12) (its points 12 at 13 moved back one), the base's far corner (1279, 719) at (1333, 749) and (1270, 710) at (1324, 740) unmoved, the same through send_input; (3, 1) and (0, 1), outside (1, 1, 2, 2), are out of bounds and not moved; (1, 1, 1, 1), collapsed until Workflow #392 DA-2b-B fix round 1, is the pixel holding its centre, (1, 1), where (1, 1) is sent, and (1, 1, 0, 1) is collapsed at display_input_map with the sizes; a path drag in (1, 1, 12, 12) through (1, 1), (12, 12), (6, 3) is sent in (2, 2, 11, 11) through (2, 2), (12, 12), (6, 3); a vertical-brake drag from (1, 1) to the corner (12, 114) drawn in (11, 113, 2, 2) leaves as a drag with a pause and a brake (2, 2) → (12, 118) → (12, 14), the brake 104; a drag with a pause and a brake from (1, 1) to (1209, 360) drawn in (1209, 359, 2, 3) braked to (1279, 360) is sent (2, 2) → (1261, 375) → (1333, 375), its brake's end, one past the frame at 1334, moved to the last column, and braked to (1280, 360), outside the base, is out of bounds (1). The Lab: a stored 1334x750 scene is read on 1280x720 (scene_in_base, frame_coordinates reduced from 1334x750), and presses planned on it in the base leave through lab_display_map and send_input inside their device boxes: (1, 1) in (1, 1, 2, 2) at (2, 2), (12, 12) in (11, 11, 2, 2) at (12, 12), (640, 360) in (600, 340, 80, 40) at (667, 375) and (1279, 719) in (1270, 710, 10, 10) at (1333, 749) (2)
 [[gate]]
 coverage = "Y"
 tests = [

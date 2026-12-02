@@ -398,8 +398,10 @@ orientation, applies_to}`. Until Workflow #392 DA-NEAREST (0.12.111) a pure scal
 not a whole number (5/4) refused the operation at `input`, `display_map_unresolved`
 (`input_scale_unsupported`); it now sends there too, a point that rounds out of its box moved at
 most one device pixel into it, and a box with no whole device pixel (most one-pixel `--tap` boxes
-at 1334×750) refuses the operation at `input`, `display_map_unresolved` (`collapsed`), with nothing
-sent ([display-adapter.md](display-adapter.md) section 10, "Points"). The `frame_path` and `preview` an operation hands
+at 1334×750) is sent at the device pixel holding its centre (Workflow #392 DA-2b-B fix round 1,
+the coordinator's ruling of 2026-12-03; until then it refused the operation at `input`,
+`display_map_unresolved` (`collapsed`), with nothing sent) ([display-adapter.md](display-adapter.md)
+section 10, "Points"). The `frame_path` and `preview` an operation hands
 out are the frames brought to the base; the device frame stays the capture's artifact in the
 Runtime's ledger, named by the answer's frame references. No client form of `do` sends its tap
 itself: `do --capture` without `--dry-run` is always this Lab operation, and `do --capture

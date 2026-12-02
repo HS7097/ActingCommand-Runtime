@@ -624,8 +624,9 @@ fn da1_t11_the_rotation_table_has_four_rows() {
 }
 
 /// DA1-T12: the rounding table: points and lengths to the nearest, input boxes inward,
-/// evidence boxes outward; an input box with less than one pixel left, and a narrow crossing
-/// box on a narrower scale space, are `collapsed`.
+/// evidence boxes outward; an input box with less than one pixel left inward takes the pixel
+/// holding its centre (Workflow #392 DA-2b-B fix round 1; `collapsed` before), one with no width
+/// and a narrow crossing box on a narrower scale space are `collapsed`.
 #[test]
 fn da1_t12_the_rounding_table_holds() {
     // s = 3/2 (1920×1080 for 1280×720).
@@ -656,10 +657,17 @@ fn da1_t12_the_rounding_table_holds() {
         assert_eq!(map.device_length(length), device, "{length}");
     }
     // s = 4/3 (1280×720 for 960×540): (1, 1, 1, 1) spans 4/3 .. 8/3, no whole pixel inward.
+    // Workflow #392 DA-2b-B fix round 1 (the coordinator's ruling, replacing DA-NEAREST's
+    // `collapsed`): it takes the pixel holding the range's centre, 2 (3/2 · 4/3 = 2) on each axis.
+    // Only a box with no width is `collapsed`.
     let thirds = self::map((960, 540), plain(1280, 720), None);
+    assert_eq!(
+        thirds.device_input_box(rect(1, 1, 1, 1)),
+        Ok(rect(2, 2, 1, 1))
+    );
     let collapsed = thirds
-        .device_input_box(rect(1, 1, 1, 1))
-        .expect_err("no whole pixel inside");
+        .device_input_box(rect(1, 1, 0, 1))
+        .expect_err("no width");
     assert_eq!(collapsed.problem, DisplayProblem::Collapsed);
     assert_eq!(collapsed.stage, DisplayLocation::InputMap);
     // 1440×1080 by height: scale space 960×720, room -320; a box from the left column (400)

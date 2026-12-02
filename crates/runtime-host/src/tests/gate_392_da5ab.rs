@@ -245,6 +245,51 @@ fn nearest_a_lab_press_on_a_device_five_quarters_the_base_leaves_at_its_device_p
     );
 }
 
+/// Workflow #392 DA-2b-B fix round 1 (the coordinator's ruling of 2026-12-03, replacing DA-NEAREST's
+/// `collapsed`; `contracts/display-adapter.md` sections 10 and 11): a Lab coordinate press, whose box
+/// is the one-pixel rectangle at its point, is sent at 5/4 at a coordinate of 1 or 2 modulo 4 too,
+/// where that rectangle has no whole device pixel inward and was refused `collapsed` with nothing
+/// sent: its device box is the pixel holding its centre. On the 1600x900 device the base point
+/// (1, 2) leaves as (1, 3) (1 spans 1.25 .. 2.5, centre 1.875; 2 spans 2.5 .. 3.75, centre 3.125;
+/// the point rounds to them: 1.25 and 2.5 up) and (641, 362) as (801, 453) (801.25 and 452.5 up).
+#[test]
+fn da2b_b_fix1_a_lab_press_on_a_one_pixel_box_without_a_whole_device_pixel_is_sent() {
+    let root = TempDir::new().expect("tempdir");
+    let (host, state) = device_host(&root, (1600, 900));
+    let package = package(&root);
+    let client = lab::lab_client(&root);
+    let presses = [
+        (
+            InputAction::Tap { x: 1, y: 2 },
+            InputAction::Tap { x: 1, y: 3 },
+        ),
+        (
+            InputAction::Tap { x: 641, y: 362 },
+            InputAction::Tap { x: 801, y: 453 },
+        ),
+    ];
+    for (base, _) in &presses {
+        let verified = press(&client, &package, base.clone());
+        let record = &verified.operation().record;
+        assert!(record.failure.is_none(), "{base:?}: {:?}", record.failure);
+        assert_eq!(
+            record.prepared.action.as_ref(),
+            Some(base),
+            "the base input"
+        );
+    }
+    drop(client);
+    host.close().expect("close host");
+    assert_eq!(
+        *state.input_actions.lock().expect("fake input actions"),
+        presses
+            .iter()
+            .map(|(_, device)| device.clone())
+            .collect::<Vec<_>>(),
+        "the device received each base input at its centre's pixel"
+    );
+}
+
 /// Fix round 1: a 1280x720 observation package of the pages `neutral/page_a` and `neutral/page_b`
 /// (their colour on the first pixel, as #412 Lab B-3 S2's), whose one navigation edge `a_to_b`,
 /// the element of `page_a`, is pressed in [`BOX`].

@@ -4,8 +4,9 @@
 //! ruling in the slice's work order): the input side sends under every pure scale, and a point
 //! inside its bound (the box it was drawn in; else the frame) whose nearest device pixel falls
 //! outside the bound's device box goes to that box's nearest pixel, along each axis on its own, at
-//! most one device pixel. A point outside its own box, a box with no device pixel and every map the
-//! capture side refuses are refused as before. Under the scales whose double is whole nothing
+//! most one device pixel. A point outside its own box and every map the capture side refuses are
+//! refused as before; a box with no whole device pixel inward, refused `collapsed` until Workflow
+//! #392 DA-2b-B fix round 1, now has the pixel holding its exact range's centre on that axis. Under the scales whose double is whole nothing
 //! moves, so every result there is the one before this slice. Every expected value is worked out
 //! here by hand from the rounding table (a point and a length `round_half_up(v · num / den)`, an
 //! input box inward), never by the code under test. Against the base 1280x720, 1334x750 is 667/640
@@ -71,6 +72,21 @@ fn up(value: i64, num: i64, den: i64) -> i64 {
 /// `⌊v · num / den⌋` for `v ≥ 0`, by hand.
 fn down(value: i64, num: i64, den: i64) -> i64 {
     value * num / den
+}
+
+/// Workflow #392 DA-2b-B fix round 1 (the coordinator's ruling of 2026-12-03, replacing
+/// DA-NEAREST's `collapsed`), by hand: the device pixels `low .. high` of a box's span
+/// `start .. end` along an axis of factor `num / den`, and whether it took its centre's pixel:
+/// inward, `⌈start · s⌉ .. ⌊end · s⌋`, when that holds a pixel; else the one pixel holding the
+/// centre of the exact range, `⌊(start + end) · num / (2 · den)⌋`.
+fn device_span(start: i64, end: i64, num: i64, den: i64) -> (i64, i64, bool) {
+    let (low, high) = (up(start, num, den), down(end, num, den));
+    if high > low {
+        (low, high, false)
+    } else {
+        let pixel = (start + end) * num / (2 * den);
+        (pixel, pixel + 1, true)
+    }
 }
 
 /// A length `d` in base pixels on the device, by hand: `round_half_up(|d| · num / den)` with the
@@ -183,7 +199,10 @@ fn assert_collapsed(
 ///
 /// Only into its own box: (3, 1) goes to 3 (3.13), one past the device box of (1, 1, 2, 2), and
 /// (0, 1) to 0, before it; both lie outside that box in the base and are out of bounds, not moved.
-/// A box with no device pixel stays refused: (1, 1, 1, 1) spans 1.04 .. 2.08 across, `collapsed`.
+/// The box (1, 1, 1, 1) spans 1.04 .. 2.08 across and down, no whole pixel inward: Workflow #392
+/// DA-2b-B fix round 1 (the coordinator's ruling, replacing DA-NEAREST's `collapsed`) gives it the
+/// pixel holding its range's centre, 1 on each axis (1.56), where (1, 1) lands (1.04 up to 1).
+/// Only a box with no width, (1, 1, 0, 1), is `collapsed`.
 ///
 /// A path drag in (1, 1, 12, 12), inward (2, 2, 11, 11) (1.04 .. 13.55 and 1.04 .. 13.54), through
 /// (1, 1), (12, 12) and (6, 3) is sent in that box through (2, 2), (12, 12) and (6, 3) (6.25 and
@@ -237,8 +256,9 @@ fn nearest_points_on_the_edges_and_corners_of_their_box_on_1334x750_go_into_its_
         sent(&map, &tap(0, 1), &[low]),
         Err(InputMapError::OutOfBounds)
     );
+    assert_eq!(sent(&map, &tap(1, 1), &[rect(1, 1, 1, 1)]), Ok(tap(1, 1)));
     assert_collapsed(
-        sent(&map, &tap(1, 1), &[rect(1, 1, 1, 1)]),
+        sent(&map, &tap(1, 1), &[rect(1, 1, 0, 1)]),
         (1334, 750),
         BASE,
     );
@@ -384,9 +404,11 @@ fn nearest_under_a_scale_whose_double_is_whole_every_point_is_sent_as_before() {
 /// along each axis, into its device box. Over a small base at 4/3 (6x3), 5/4 (8x4), 8/5 (10x5)
 /// and 9/4 (8x4), every point of every box is sent at the device box's pixel nearest to
 /// `round_half_up(v · s)` (by hand: that value held to `⌈a · s⌉ .. ⌊b · s⌋ − 1` on each axis),
-/// which lies within one of it, and some point moves; a box without a device pixel on an axis is
-/// `collapsed`. At 5/4, every drag with a pause and a brake pressed at (0, 0) in (0, 0, 1, 1), its
-/// end drawn at every point of every box that keeps a device pixel and braked to every point of the
+/// which lies within one of it, and some point moves; a box without a whole device pixel inward on
+/// an axis has there the one pixel holding the centre of its exact range (Workflow #392 DA-2b-B fix
+/// round 1, the coordinator's ruling replacing DA-NEAREST's `collapsed`; below 2 some box does). At
+/// 5/4, every drag with a pause and a brake pressed at (0, 0) in (0, 0, 1, 1), its
+/// end drawn at every point of every box and braked to every point of the
 /// base, is sent with its brake's end at the frame's pixel nearest to the end sent plus
 /// `round_half_up(|d| · s)` with the sign of `d`, which lies within one of it, and some brake's end
 /// moves. On 1334x750 and 1366x768 against 1280x720 (683/640 across and 16/15 down for the
@@ -407,20 +429,11 @@ fn nearest_under_any_other_scale_a_point_moves_at_most_one_pixel_into_its_device
         let (n, d) = (i64::from(num), i64::from(den));
         let mut moved = 0_usize;
         let mut brakes_moved = 0_usize;
+        let mut centred = 0_usize;
         for (input_box, points) in every_box(i64::from(base.0), i64::from(base.1)) {
-            let (left, top) = (up(input_box.x, n, d), up(input_box.y, n, d));
-            let (right, bottom) = (
-                down(input_box.right(), n, d),
-                down(input_box.bottom(), n, d),
-            );
-            if right <= left || bottom <= top {
-                assert_collapsed(
-                    sent(&map, &tap(input_box.x, input_box.y), &[input_box]),
-                    frame,
-                    base,
-                );
-                continue;
-            }
+            let (left, right, across) = device_span(input_box.x, input_box.right(), n, d);
+            let (top, bottom, down_axis) = device_span(input_box.y, input_box.bottom(), n, d);
+            centred += usize::from(across || down_axis);
             for (x, y) in points {
                 let rounded = (nearest(x, n, d), nearest(y, n, d));
                 let kept = (
@@ -472,6 +485,13 @@ fn nearest_under_any_other_scale_a_point_moves_at_most_one_pixel_into_its_device
         if (num, den) == (5, 4) {
             assert!(brakes_moved > 0, "5/4: some brake's end moves");
         }
+        // Workflow #392 DA-2b-B fix round 1: below 2 some box keeps no whole pixel inward and
+        // takes its centre's (at 9/4 every box keeps one).
+        assert_eq!(
+            centred > 0,
+            num < 2 * den,
+            "{num}/{den}: boxes at their centre's pixel"
+        );
     }
     for (frame, across, down_axis) in [
         ((1334, 750), (667, 640), (25, 24)),
@@ -480,6 +500,7 @@ fn nearest_under_any_other_scale_a_point_moves_at_most_one_pixel_into_its_device
         let map = map(BASE, frame);
         assert_eq!(map.admit_input(&tap(0, 0)), Ok(()), "{frame:?}");
         let mut moved = 0_usize;
+        let mut centred = 0_usize;
         for (is_across, length_of_axis, (num, den)) in [
             (true, i64::from(BASE.0), across),
             (false, i64::from(BASE.1), down_axis),
@@ -491,12 +512,9 @@ fn nearest_under_any_other_scale_a_point_moves_at_most_one_pixel_into_its_device
                     } else {
                         rect(0, start, 1, end - start)
                     };
-                    let (low, high) = (up(start, num, den), down(end, num, den));
+                    let (low, high, centre) = device_span(start, end, num, den);
+                    centred += usize::from(centre);
                     let at = |v: i64| if is_across { tap(v, 0) } else { tap(0, v) };
-                    if high <= low {
-                        assert_collapsed(sent(&map, &at(start), &[input_box]), frame, BASE);
-                        continue;
-                    }
                     for v in start..end {
                         let rounded = nearest(v, num, den);
                         let kept = rounded.clamp(low, high - 1);
@@ -515,5 +533,6 @@ fn nearest_under_any_other_scale_a_point_moves_at_most_one_pixel_into_its_device
             }
         }
         assert!(moved > 0, "{frame:?}: some point moves");
+        assert!(centred > 0, "{frame:?}: some box at its centre's pixel");
     }
 }

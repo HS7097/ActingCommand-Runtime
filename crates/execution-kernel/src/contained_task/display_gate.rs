@@ -339,8 +339,12 @@ pub(super) fn refuse_translated_scan(map: &DisplayMap) -> Result<(), ContainedTa
 /// placed from its anchor's match), in the base pixels an input is drawn in: under a translation
 /// the one base box of its size the map moves onto it (`DisplayMap::base_input_box`), so the tap
 /// drawn in it lands where the box was found; itself under every other map, whose scale frame is
-/// the base. A box between two zones' stretches is `display_map_unresolved` (`between_zones`) at
-/// stage `display_input_map`.
+/// the base. Fix round 1 (the coordinator's ruling): a box with no base box of its own size goes
+/// back to the base box of its longest part, cut from one end, that has one, so the tap drawn in it
+/// still lands inside the box as found; only a box wholly between two zones' stretches along an
+/// axis is `display_map_unresolved` (`between_zones`) at stage `display_input_map`. A click that
+/// follows a found box with an `offset` brings the found box plus the offset here (the offset is a
+/// length, the same in the scale frame as in the base).
 pub(super) fn base_click_box(
     map: &DisplayMap,
     found: ClickRect,
@@ -370,7 +374,10 @@ pub(super) fn base_click_box(
 /// translation. Under a translation the box moves with the zone of its centre and a point drawn in
 /// no box with its own, which may differ by half a pixel at a third line; the tap is the base point
 /// the map places at the centre of the placed box (`DisplayMap::base_point`), so it lands at the
-/// centre of the box as found, and `between_zones` when no base point lands there.
+/// centre of the box as found. Fix round 1 (the coordinator's ruling): when no base point lands at
+/// that centre, the base point of the placed box nearest it along each axis
+/// (`DisplayMap::base_point_in`, the earlier at a tie), so it still lands inside the box;
+/// `between_zones` only when no point of the placed box has one.
 pub(super) fn base_centre_tap(
     map: &DisplayMap,
     rect: ClickRect,
@@ -390,12 +397,7 @@ pub(super) fn base_centre_tap(
             RegionClass::Positional,
         )
         .map_err(refused)?;
-    let tap = map
-        .base_point(actingcommand_display_adapter::Point::new(
-            placed.x + placed.width / 2,
-            placed.y + placed.height / 2,
-        ))
-        .map_err(refused)?;
+    let tap = map.base_point_in(placed).map_err(refused)?;
     let narrow = |value: i64| i32::try_from(value).map_err(|_| outside_frame(map));
     Ok((narrow(tap.x)?, narrow(tap.y)?))
 }

@@ -13034,10 +13034,11 @@ impl TaskClick {
     /// by `draw`; a single-region press with several candidates lands where `choose` (the
     /// runtime's landing history) chooses. Workflow #392 DA-2b-B: `map` is the map of the frame
     /// the target was recognised on; under a translation the target's box, found on the scale
-    /// frame, goes back to the base box the map places there before the click's own offset is
-    /// added (`display_gate::base_click_box`), and a `target_center` tap is the base point placed
-    /// at the centre of its box (`display_gate::base_centre_tap`); under every other map, and
-    /// without one, both are as before.
+    /// frame, goes back to the base box the map places there (`display_gate::base_click_box`), and
+    /// a `target_center` tap is the base point placed at the centre of its box
+    /// (`display_gate::base_centre_tap`); under every other map, and without one, both are as
+    /// before. Fix round 1 (review item 2): the click's own offset is added to the box as found,
+    /// in the scale frame, before it goes back to the base.
     fn draw_input_on<E>(
         &self,
         resolution: &Resolution,
@@ -13157,11 +13158,11 @@ impl TaskClick {
                         ExecutionKernelCode::ContainedTaskGuardTargetMissing.code(),
                     )
                 })?;
-                let (found, located_text) = target_click_box(target)?;
-                let mut rect = match map {
-                    Some(map) => display_gate::base_click_box(map, found)?,
-                    None => found,
-                };
+                // Workflow #392 DA-2b-B fix round 1 (review item 2): the click's offset is added
+                // where the box was found (an offset is a length, the same in the scale frame as
+                // in the base), and only then does the box go back to the base, so the click lands
+                // at the found position plus the offset whatever zone either lies in.
+                let (mut rect, located_text) = target_click_box(target)?;
                 if located_text && self.kind == "target_center" {
                     return Err(ContainedTaskError::new(
                         ExecutionKernelCode::ContainedTaskOperationInvalid.code(),
@@ -13189,6 +13190,9 @@ impl TaskClick {
                         width: offset.width,
                         height: offset.height,
                     };
+                }
+                if let Some(map) = map {
+                    rect = display_gate::base_click_box(map, rect)?;
                 }
                 rect.validate(resolution)?;
                 if self.kind == "target_center" {
