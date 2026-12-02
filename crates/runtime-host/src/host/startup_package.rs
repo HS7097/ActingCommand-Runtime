@@ -475,7 +475,9 @@ impl HostShared {
     /// ended, and a queued claim on the device stays queued. A failure of the startup run is
     /// recorded as any startup package's (`runtime.failed` under the member and the causation
     /// id) and returned; a Runtime-level one is the error. Afterwards the key must still
-    /// validate: a key the startup run lost is the run's failure.
+    /// validate: a key the startup run lost is the run's failure. Workflow #479 IOS-ENTRY
+    /// (0.12.119): an iOS handset alone on its device runs its startup package so too
+    /// (`HostShared::switches_before_run`); every other instance alone is refused.
     pub(super) fn run_startup_package_on_borrowed_key(
         &self,
         token: &LeaseToken,
@@ -486,7 +488,7 @@ impl HostShared {
         need: super::switch::RunNeed,
     ) -> RuntimeHostResult<Result<OperationSuccess, RuntimeHostError>> {
         let member = token.instance_id();
-        if !self.in_group_of_several(member) {
+        if !self.switches_before_run(member)? {
             return Ok(Err(super::switch::member_mismatch()));
         }
         let resolved = lock(
@@ -553,14 +555,15 @@ impl HostShared {
     /// the reserve) lies after now. `Ok(Err(refusal))` otherwise: the scheduler's own refusal of
     /// the key, `startup_package_missing` for a member with no startup package, or
     /// `contained_task_deadline_unavailable` for a key with too little time left. An instance
-    /// alone on its device is refused first (`instance_mismatch`).
+    /// alone on its device is refused first (`instance_mismatch`), but an iOS handset (Workflow
+    /// #479 IOS-ENTRY, `HostShared::switches_before_run`).
     pub(super) fn borrowed_key_admits(
         &self,
         token: &LeaseToken,
         connection_id: ConnectionId,
         need: super::switch::RunNeed,
     ) -> RuntimeHostResult<Result<(), RuntimeHostError>> {
-        if !self.in_group_of_several(token.instance_id()) {
+        if !self.switches_before_run(token.instance_id())? {
             return Ok(Err(super::switch::member_mismatch()));
         }
         let now = self.monotonic_ms()?;

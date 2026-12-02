@@ -2037,6 +2037,12 @@ pub(super) struct RuntimeContainedTask<'a> {
     display_base: Option<CaptureExtent>,
     geometry_deadline: Option<Instant>,
     geometry_rechecked: bool,
+    /// Workflow #479 IOS-ENTRY (0.12.119): how many frames of the run (every layer's) reached its
+    /// geometry, so that its end can tell a refusal of its first frame.
+    frames_retained: u32,
+    /// Workflow #479 IOS-ENTRY: whether an application effect of the run came before its first
+    /// frame (an application entry's, which runs before any capture): the main package started.
+    effect_before_first_frame: bool,
     input_step_action_id: Option<ActionId>,
     post_input_action_id: Option<ActionId>,
     /// #398 R1 §5.2 (RD-3i): when the last input completed; the next capture's floor. Unlike
@@ -2608,6 +2614,23 @@ fn geometry_read_failure(error: RuntimeHostError, instance_id: InstanceId) -> Ru
     task_geometry_error(HostCode::ContainedTaskGeometryUnavailable).with_caused_by(error.outcome())
 }
 
+/// Workflow #479 IOS-ENTRY (0.12.119): whether `error` is the frame gate's refusal of a frame of
+/// the other orientation than its package's: `display_map_unresolved` with `display_problem`
+/// `orientation_mismatch` at stage `display_map_build`.
+fn orientation_refusal(error: &actingcommand_execution_kernel::ContainedTaskError) -> bool {
+    use actingcommand_display_adapter::{DisplayCode, DisplayLocation, DisplayProblem};
+    let outcome = error.outcome();
+    let says = |key: &str, word: &str| {
+        outcome.value(key).and_then(serde_json::Value::as_str) == Some(word)
+    };
+    error.code().as_str() == DisplayCode::MapUnresolved.as_str()
+        && says(
+            "display_problem",
+            DisplayProblem::OrientationMismatch.as_str(),
+        )
+        && says("stage", DisplayLocation::MapBuild.as_str())
+}
+
 /// Workflow #392 DA-4b-D: a declared safe area the frame cannot have, as `display_map_unresolved`
 /// at stage `display_map_build` with the frame's size and its `display_problem`: the file and the
 /// JSON pointer of a broken declaration, the two files of a repeated model, the setting whose model
@@ -3052,6 +3075,8 @@ impl RuntimeContainedTask<'_> {
         frame_id: IssuedFrameId,
         session: CaptureGeometrySessionRef,
     ) -> Result<(), RequestFailure> {
+        // Workflow #479 IOS-ENTRY: counted before anything of the frame is judged.
+        self.frames_retained = self.frames_retained.saturating_add(1);
         #[cfg(test)]
         let width = if self
             .host
@@ -5970,6 +5995,11 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
         if !self.supports_application_effect() {
             return Ok(ApplicationEffectSupport::Unsupported);
         }
+        // Workflow #479 IOS-ENTRY: an application entry's effect runs before the run's first
+        // frame, which is then no frame from before the main package started.
+        if self.frames_retained == 0 {
+            self.effect_before_first_frame = true;
+        }
         let controlled = self.host.application_control(
             self.request,
             self.token,
@@ -8125,8 +8155,20 @@ impl HostShared {
         // never comes here. Workflow #437 MAPP-2d: the switch runs inside the claim's lease, the
         // run renews it after the switch's startup run, and from the switch on the run's key is
         // the lease as the scheduler holds it (`HostShared::run_token`): the token the renewal
-        // returned, or the granted one when nothing was renewed.
-        let token = if self.switch_applies(resolved.instance_id()) {
+        // returned, or the granted one when nothing was renewed. Workflow #479 IOS-ENTRY
+        // (0.12.119): an iOS handset alone on its device switches so too
+        // (`HostShared::switches_before_run`).
+        let switches = match self.run_switch_applies(resolved.instance_id()) {
+            Ok(switches) => switches,
+            Err(error) => {
+                return Err(self.cleanup_composite_failure(
+                    token,
+                    connection_id,
+                    RequestFailure::poison_without_terminal(error),
+                ));
+            }
+        };
+        let token = if switches {
             let links = self.events.request_links(
                 request,
                 Some(resolved.instance_id()),
@@ -8817,9 +8859,13 @@ impl HostShared {
         held: HeldPackageLease,
         need: super::switch::RunNeed,
     ) -> Result<OperationSuccess, RequestFailure> {
-        // Only a member of a device group of several borrows a key so; nothing runs for any
-        // other instance, and the key is left as it is.
-        if !self.in_group_of_several(held.token.instance_id()) {
+        // Only a member of a device group of several borrows a key so, and (Workflow #479
+        // IOS-ENTRY) an iOS handset alone on its device; nothing runs for any other instance, and
+        // the key is left as it is.
+        if !self
+            .switches_before_run(held.token.instance_id())
+            .map_err(RequestFailure::poison_without_terminal)?
+        {
             return Err(RequestFailure::request(
                 super::switch::member_mismatch(),
                 RuntimeReceiptState::Failed,
@@ -9231,8 +9277,13 @@ impl HostShared {
         // so from the switch on the run's key is the lease as the scheduler holds it
         // (`HostShared::run_token`): the token the renewal returned, or the granted one when
         // nothing was renewed. The failed settlement's release resolves it the same way
-        // (`ensure_scheduled_policy_lease_released`).
-        let switched_token = if self.switch_applies(token.instance_id()) {
+        // (`ensure_scheduled_policy_lease_released`). Workflow #479 IOS-ENTRY (0.12.119): an iOS
+        // handset alone on its device switches so too (`HostShared::switches_before_run`): its
+        // application not in front, its own startup package brings it there before the run.
+        let switched_token = if self
+            .run_switch_applies(token.instance_id())
+            .map_err(RequestFailure::poison_without_terminal)?
+        {
             let links = self.events.request_links(
                 &validated,
                 Some(resolved.instance_id()),
@@ -9535,6 +9586,8 @@ impl HostShared {
             },
             geometry_deadline: None,
             geometry_rechecked: false,
+            frames_retained: 0,
+            effect_before_first_frame: false,
             input_step_action_id: None,
             post_input_action_id: None,
             pending_input_floor: None,
@@ -9745,6 +9798,26 @@ impl HostShared {
                 .task_failure(error.timing(), error.timing_check_position());
         }
         runtime.recheck_task_geometry(&mut execution);
+        // Workflow #479 IOS-ENTRY (0.12.119; `contracts/device-binding.md`, "An iOS handset", "A
+        // portrait frame at the entry"): on an iOS handset, a run's first frame that its frame gate
+        // refused for the other orientation than its package's (`orientation_mismatch` at
+        // `display_map_build`), before its main package started, shows no page of the game, which
+        // is not in front in its orientation: the run ends with `contained_task_page_unknown`,
+        // the gate's refusal whole as its cause, so the entry's block and its recovery take it as
+        // any screen the package does not know. Any other refusal, a later frame, a run whose main
+        // package started (an entry fact that says so, or an application entry's effect before
+        // the frame, as a startup run's restart) and every other instance end as before.
+        if let Err(ContainedTaskRunError::Task(error)) = &mut execution
+            && runtime.frames_retained == 1
+            && !runtime.effect_before_first_frame
+            && !control.run_entry().started
+            && orientation_refusal(error)
+            && self
+                .ios_handset(control.instance_id)
+                .map_err(RequestFailure::poison_without_terminal)?
+        {
+            error.end_as(SharedCode::ContainedTaskPageUnknown.code());
+        }
         // #385 P-k (Tk-10): the run's last factor segment ends with its execution; the time its
         // budget clock did not count is kept for its settlement.
         if runtime.pacing.open.is_some() {

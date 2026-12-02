@@ -479,7 +479,12 @@ it presses nothing on it. Since Workflow #479 IOS-APP (0.12.111) it also launche
 restarts the handset's application through `acib` ("The application commands", below). Since
 Workflow #479 IOS-RUN (0.12.116) it prepares, self-checks, gates, presses on and runs packs on a
 bound iOS handset like any instance ("Scheduled like any instance" and the items after it, below,
-which replace what the earlier items say of inertness, of the input and of a run's capture).
+which replace what the earlier items say of inertness, of the input and of a run's capture). Since
+Workflow #479 IOS-ENTRY (0.12.119) a run on it first brings its application to the front with its
+startup package when `acib front` does not answer it in front, alone on its device too ("The
+application in front"), a run's first frame of the other orientation ends the run as a screen the
+package does not know ("A portrait frame at the entry"), and a failed input open says why ("The
+preparation").
 
 - **The configuration.** `"device": {"kind": "handset", "system": "ios"}`. `system` is a closed
   pair, `android` or `ios`; absent means `android`; beside another kind, or another word, it is
@@ -750,7 +755,14 @@ which replace what the earlier items say of inertness, of the input and of a run
   where `acib` writes it; 0.12.116 and 0.12.117 read `touchscreen` at the top of the line, which
   `acib` never wrote, so the input of no real phone opened: `input_backend_open_failed`, the
   instance unavailable by its self-check); its open report names `acib_touch` with its input
-  check passed. Its
+  check passed. A probe that fails is the open's failure, `input_backend_open_failed` caused by
+  `input_ios_failed` with its one cause `ios_input_problem` and, beside it, `acib`'s own word
+  (`acib_problem`) where it answered one ("The input"); never `acib`'s error text, its command line
+  or the salt. Workflow #479 IOS-ENTRY (0.12.119): a preparation (the start's, a resume's, a
+  self-check's) whose input open failed so writes that failure as its own `runtime.failed` record
+  (stage `connection_preparation`) beside its `instance_preparation_finished`, whose outcome stays
+  the bare code, as a preparation does for a paired open refused for want of an application index;
+  until 0.12.118 only the bare code was recorded, and what `acib` said could not be found. Its
   capture's first frame is the capture check and, as its open reached nothing, its connection's
   too: a first frame that passes its check passes the capture open report's `connection`, so the
   capture entry of the self-check passes as an Android handset's does. Nothing touches the screen.
@@ -778,9 +790,34 @@ which replace what the earlier items say of inertness, of the input and of a run
   another application matches none of the package's pages, so the run stops there and presses
   nothing (`contained_task_page_unknown`); and the gate's next read, a second later, answers
   `not_in_front` (`ios_suspended`).
+- **A portrait frame at the entry** (Workflow #479 IOS-ENTRY, since 0.12.119; the coordinator's
+  ruling on the work order `rd-1123/brief-479-ios-entry.md`). A run's first frame that the frame
+  gate refuses because it is of the other orientation than the run's package
+  (`display_map_unresolved` with `display_problem` `orientation_mismatch` at stage
+  `display_map_build`, [display-adapter.md](display-adapter.md) section 2.1), before the run's main
+  package started (no entry fact says it started, and no application entry's effect ran before
+  that frame, as a startup run's restart does), shows no page of the game: on a phone that is the application not in front in
+  its orientation (the home screen, another application, the game still starting in portrait), as
+  in the risk above. So on an iOS handset such a run ends with `contained_task_page_unknown`, the
+  gate's refusal kept whole as its cause (`caused_by`: `display_map_unresolved` with its
+  `display_problem`, `stage` and sizes), and is then what any run that met a screen its package
+  does not know is: at its entry (a prerequisite chain's or a page graph's entry check, a home
+  entry's preflight) a failure at the entry, which blocks the instance and climbs the block's
+  recovery, the handset's profile's return home and application restart
+  ([policy-suspension.md](policy-suspension.md), "A failure at the entry"); elsewhere (a fact
+  refresh's run, which checks no entry) the `pack_logic` trigger's ladder at its lease end. Until
+  0.12.118 such a run ended `display_map_unresolved` (class `declaration_error`), which no trigger
+  takes, so each task only failed and the next one was dispatched. Only that refusal of a run's
+  first frame on an iOS handset changes: another `display_problem`, a later frame, a run whose main
+  package started (a frame after an application entry's own start included, which the arrival
+  wait after a `launch` or a `restart` takes as a frame that did not confirm the step,
+  [display-adapter.md](display-adapter.md) section 8) and every other instance end as before,
+  their records unchanged; the frame's
+  geometry record (`task.geometry_observed`) is written as before and no recheck is added.
 - **The application in front** (Workflow #479 G3, 0.12.116; the coordinator's work order
   `rd-1123/brief-479-ios-group-g3g7.md`). Wherever the Runtime asks which application is in front
-  of an iOS handset without a frame (the switch before a run of a device group's member, the start
+  of an iOS handset without a frame (the switch before a run of a device group's member and,
+  Workflow #479 IOS-ENTRY since 0.12.119, of an iOS handset alone on its device, the start
   of a member's application and the ladder's application restart rung before it, the idle action's
   check), it asks the gate's question of the configured bundle: one `acib front ... --expect
   landscape`, and one more with `--expect portrait` only when the first answers `not_in_front`

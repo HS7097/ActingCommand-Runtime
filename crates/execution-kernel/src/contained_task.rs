@@ -42,7 +42,7 @@ use actingcommand_contract::{
 use capture_cadence::{CaptureBackoff, MAX_DECLARED_INTERVAL_MS, StillLimitReached};
 use loading::{Charge, FrameRow, LoadingAllowance, LoadingFrame, LoadingLimit};
 use observation_window::{InputRecheck, RecheckedInput};
-use sample_retry::{ExtraRounds, SampleRetries, is_geometry_change};
+use sample_retry::{ExtraRounds, SampleRetries, is_geometry_change, is_turned_frame};
 use still_wait::StillUnrecognised;
 use timing::PaceClock;
 use wait_step::{HeldFrame, HeldPage};
@@ -410,6 +410,10 @@ mod gate_392_da2a;
 // #402 HS-5d (register §1.279): the arrival wait goes on across a display's change.
 #[cfg(test)]
 mod gate_hs5d;
+// Workflow #479 IOS-ENTRY (0.12.119): the arrival wait after a `launch` or a `restart` goes on
+// across frames of the other orientation; after an input such a frame still ends the run.
+#[cfg(test)]
+mod gate_479_turned_arrival;
 // #479 TPL-ALLOW: a task's guards and its pages judge under the one template allowance it was
 // prepared with.
 #[cfg(test)]
@@ -667,6 +671,17 @@ impl ContainedTaskError {
     /// Workflow #386 SR-1: whether the kernel attached the values the code declares.
     pub fn has_values(&self) -> bool {
         self.values.is_some()
+    }
+
+    /// Workflow #479 IOS-ENTRY (0.12.119; `contracts/device-binding.md`, "An iOS handset", "A
+    /// portrait frame at the entry"): this failure ends its run as `code` instead, its own
+    /// outcome (its code and every value it carries) kept whole as the cause (`caused_by`). Its
+    /// detail, timing and every other mark stay as they are.
+    pub fn end_as(&mut self, code: impl Into<Code>) {
+        let code = code.into();
+        let cause = self.outcome();
+        self.code = ContainedTaskCode::Registered(code);
+        self.values = Some(Box::new(Outcome::new(code).caused_by(cause)));
     }
 
     /// Workflow #411 B1 (follow-up BT-B1-FIX): the sampling timeout `self` cut its observation's
@@ -5598,6 +5613,7 @@ impl PreparedContainedTask {
                     // runtime tells it.
                     unrecorded_end: runtime.unrecorded_screen_end(),
                     restart_segment: false,
+                    after_application: false,
                 },
             );
         }
@@ -8834,7 +8850,13 @@ impl PreparedContainedTask {
                     // to the application's between them, HS-5a D3) ends as a frame that did not
                     // confirm the step, and the wait goes on in its window: the window's check
                     // and the pause before the next observation, as after any such frame.
-                    Err(failure) if is_geometry_change(&failure) => {
+                    // Workflow #479 IOS-ENTRY (0.12.119): so does, after a `launch` or a
+                    // `restart`, a frame the frame gate refused for its other orientation (a
+                    // phone's upright home screen while the application has not turned it yet).
+                    Err(failure)
+                        if is_geometry_change(&failure)
+                            || (operation.starts_application() && is_turned_frame(&failure)) =>
+                    {
                         last_frame_page = None;
                         missed = true;
                         still.observation_ended(runtime);
@@ -12164,6 +12186,18 @@ struct TaskOperation {
 }
 
 impl TaskOperation {
+    /// Workflow #479 IOS-ENTRY (0.12.119): whether the step's effect starts the application, a
+    /// `launch` or a `restart`: its arrival wait takes a frame of the other orientation as a frame
+    /// that did not confirm it ([`sample_retry::is_turned_frame`]).
+    fn starts_application(&self) -> bool {
+        self.application.as_ref().is_some_and(|effect| {
+            matches!(
+                effect.action,
+                ApplicationLifecycleAction::Launch | ApplicationLifecycleAction::Restart
+            )
+        })
+    }
+
     /// Workflow #308 SEL-L4b: the outcome key of the step's `on_empty`, when it declares one.
     fn on_empty_key(&self) -> Option<&str> {
         self.select

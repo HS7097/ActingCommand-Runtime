@@ -2671,8 +2671,12 @@ impl HostShared {
                 // §1.271): a paired open the registry refused for want of an application index
                 // acquired nothing, so it has none; its record is still written, since only it
                 // names the refusal (`nemu_app_index_missing` with `nemu_app_index_problem`).
+                // Workflow #479 IOS-ENTRY (0.12.119): so is an iOS handset's input open whose
+                // `acib hid-probe` failed, since only it names why (`input_ios_failed` with
+                // `ios_input_problem` and `acib`'s own word).
                 if error.resource_quiescence().is_some()
                     || error.failure_context().nemu_app_index_problem().is_some()
+                    || error.failure_context().ios_input_failure().is_some()
                 {
                     self.append_lifecycle_failure(
                         RuntimeLifecycleFailureStage::ConnectionPreparation,

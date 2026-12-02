@@ -47,6 +47,13 @@
 //! through the one writer ([`HostShared::front_after_own_application_effect`]). A policy cycle reads
 //! the map for the order within one device (`HostShared::policy_device_groups`); a start begins
 //! with none, and a stale entry costs at most one switch, which reads the real foreground.
+//!
+//! Workflow #479 IOS-ENTRY (0.12.119; `contracts/device-group.md`, "A group of one is today"): the
+//! switch before a run (and only it) takes an iOS handset alone on its device too
+//! ([`HostShared::switches_before_run`]): with its application not in front, its own startup
+//! package brings it there before the run, as a member's does, and nothing is stopped. Everything
+//! else here (the stops of other members, a start outside a run, the member in front) stays a
+//! group of several's.
 
 use super::resource_fence::UnconfirmedResources;
 use super::*;
@@ -183,13 +190,52 @@ impl HostShared {
     /// Workflow #437 MAPP-2b (`contracts/device-group.md`, "The switch before a run"): whether the
     /// switch and everything MAPP-2b builds around it (the lease sized for it, the clock that
     /// leaves it out, the cooldown) applies to `instance_id`: a member of a device group of
-    /// several. An instance alone on its device never meets any of it.
+    /// several. An instance alone on its device never meets any of it. Workflow #479 IOS-ENTRY:
+    /// the run paths ask [`Self::run_switch_applies`] instead, which takes an iOS handset alone
+    /// too; a start outside a run and a step's own application effect keep this question.
     pub(super) fn switch_applies(&self, instance_id: InstanceId) -> bool {
         #[cfg(test)]
         if self.switch_off_for_test.load(Ordering::Acquire) {
             return false;
         }
         self.in_group_of_several(instance_id)
+    }
+
+    /// Workflow #479 IOS-ENTRY (0.12.119): whether `instance_id` is an iOS handset, bound or not,
+    /// alone on its device or not.
+    pub(super) fn ios_handset(&self, instance_id: InstanceId) -> RuntimeHostResult<bool> {
+        let system = lock(
+            &self.registered_instances,
+            HostLocation::ReadInstanceRegistry,
+        )?
+        .get(&instance_id)
+        .and_then(RegisteredInstance::handset_system);
+        Ok(system == Some(actingcommand_contract::DeviceSystem::Ios))
+    }
+
+    /// Workflow #479 IOS-ENTRY (0.12.119; `contracts/device-group.md`, "A group of one is today",
+    /// "The switch before a run"): whether the switch before a run takes part in a run of
+    /// `instance_id`: a member of a device group of several, or an iOS handset, alone on its
+    /// device too (a group of one), whose application its own startup package brings to the front
+    /// when `acib front` does not answer it in front. Every other instance alone on its device
+    /// never meets the switch. A start outside a run ([`Self::stop_others_before_start`]), the
+    /// stops of other members and the member in front stay a group of several's.
+    pub(super) fn switches_before_run(&self, instance_id: InstanceId) -> RuntimeHostResult<bool> {
+        if self.in_group_of_several(instance_id) {
+            return Ok(true);
+        }
+        self.ios_handset(instance_id)
+    }
+
+    /// Workflow #479 IOS-ENTRY (0.12.119): the run paths' question ([`Self::switches_before_run`]),
+    /// which, in this crate's test build only, the test-only switch turns off as it turns off
+    /// [`Self::switch_applies`].
+    pub(super) fn run_switch_applies(&self, instance_id: InstanceId) -> RuntimeHostResult<bool> {
+        #[cfg(test)]
+        if self.switch_off_for_test.load(Ordering::Acquire) {
+            return Ok(false);
+        }
+        self.switches_before_run(instance_id)
     }
 
     /// Workflow #437 MAPP-2a (`contracts/device-group.md`, "The switch before a run"): the one
@@ -199,7 +245,8 @@ impl HostShared {
     /// run's request, and `need` the time that run still needs on the key after the switch's
     /// startup run.
     ///
-    /// 1. An instance alone on its device is left alone: nothing is read, stopped or run.
+    /// 1. An instance alone on its device is left alone: nothing is read, stopped or run. Workflow
+    ///    #479 IOS-ENTRY: but an iOS handset, which has no other member to stop.
     /// 2. The key must still validate as the device's, and the member's application must be
     ///    known; then one foreground read through the member's registration. Its ADB failure is
     ///    handled as the foreground gate's (the member's ADB facts dropped, an unconfirmed
@@ -397,13 +444,14 @@ impl HostShared {
     /// `connection_id`, found as `release_host_key` finds a host key. When the device holds no
     /// such lease any more (it ended, lapsed or was handed on), the granted token itself, so what
     /// then validates or releases it meets that end as before. An instance alone on its device
-    /// never renews: its granted token is returned and nothing is read.
+    /// never renews: its granted token is returned and nothing is read. Workflow #479 IOS-ENTRY:
+    /// but an iOS handset, whose switch may renew ([`Self::switches_before_run`]).
     pub(super) fn run_token(
         &self,
         granted: &LeaseToken,
         connection_id: ConnectionId,
     ) -> RuntimeHostResult<LeaseToken> {
-        if !self.switch_applies(granted.instance_id()) {
+        if !self.run_switch_applies(granted.instance_id())? {
             return Ok(granted.clone());
         }
         Ok(lock(&self.scheduler, HostLocation::ReadHostKey)?
@@ -429,6 +477,10 @@ impl HostShared {
     /// Runtime-level failure (`Err`), since a stop may already have run then too. A lease renewal
     /// after the steps (`HostShared::switch_before_run`) changes nothing here: the device's state
     /// is what counts.
+    ///
+    /// Workflow #479 IOS-ENTRY (0.12.119): a run's switch (`startup`) takes an iOS handset alone
+    /// on its device too ([`Self::switches_before_run`]), which has no other member to stop and
+    /// no member in front to note; a start outside a run stays a group of several's.
     fn switch_front(
         &self,
         links: EventLinksDraft,
@@ -439,7 +491,13 @@ impl HostShared {
         #[cfg(test)]
         self.switch_entries_for_test.fetch_add(1, Ordering::AcqRel);
         let member = token.instance_id();
-        if !self.in_group_of_several(member) {
+        let several = self.in_group_of_several(member);
+        let applies = if startup.is_some() {
+            self.switches_before_run(member)?
+        } else {
+            several
+        };
+        if !applies {
             return Ok(Ok(ApplicationSwitch::default()));
         }
         let steps = self.switch_steps(links, token, connection_id, startup);
@@ -452,7 +510,9 @@ impl HostShared {
                 return Err(error);
             }
         };
-        self.note_front(member, switched.is_ok())?;
+        if several {
+            self.note_front(member, switched.is_ok())?;
+        }
         Ok(switched)
     }
 
@@ -915,8 +975,8 @@ impl RuntimeHost {
     /// on the key after the switch. Workflow #437 MAPP-2b: the run paths call the switch inside
     /// the host (`HostShared::switch_before_run`); this entry stays for a caller that holds a
     /// member's key itself. An instance alone on its device is left alone (an empty
-    /// [`ApplicationSwitch`]). `Ok(Err)` is the switch's failure, `application_switch_failed` with
-    /// its step; `Err` a Runtime-level failure.
+    /// [`ApplicationSwitch`]), but an iOS handset (Workflow #479 IOS-ENTRY). `Ok(Err)` is the
+    /// switch's failure, `application_switch_failed` with its step; `Err` a Runtime-level failure.
     pub fn switch_application(
         &self,
         request: &RuntimeRequest,
@@ -1257,6 +1317,19 @@ impl RuntimeHost {
             .shared_ref(location)?
             .switch_entries_for_test
             .load(Ordering::Acquire))
+    }
+
+    /// Workflow #479 IOS-ENTRY: whether the switch before a run takes part in a run of `alias`
+    /// (`HostShared::switches_before_run`): a member of a device group of several, or an iOS
+    /// handset.
+    pub(crate) fn switches_before_run_for_test(&self, alias: &str) -> RuntimeHostResult<bool> {
+        let location = crate::codes::test_spellings::TestLocation::SwitchEntriesForTest;
+        let shared = self.shared_ref(location)?;
+        let instance = shared
+            .resolve_instance(alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        shared.switches_before_run(instance)
     }
 
     /// The time `token` has left on the Runtime clock while the scheduler still takes it, whole

@@ -176,6 +176,10 @@ The crate's registry is `crates/display-adapter/src/codes.rs`, its fragment
   `safe_area_declaration_invalid`,
   `safe_area_model_repeated`, `safe_area_model_undeclared` and `safe_area_form_undeclared`, with
   the optional values `path`, `other_path`, `json_pointer` and `config_key` (section 9.4).
+  Workflow #479 IOS-ENTRY (0.12.119): on an iOS handset, a run's first frame refused at
+  `display_map_build` with `orientation_mismatch` before its main package started ends the run as
+  `contained_task_page_unknown`, this refusal its cause ([device-binding.md](device-binding.md),
+  "A portrait frame at the entry"); every other refusal ends a run as before.
 - Locations (the value of `stage`): `display_map_build`, `display_region_map`,
   `display_input_map`.
 - Refusals the host reports under its own codes: an unknown rotation
@@ -214,13 +218,27 @@ DA-3.
   | a refusal of the map | — | `display_map_unresolved` with the map's problem; a frame whose geometry does not show its display is `contained_task_frame_invalid` |
 
   Every refusal is at stage `display_map_build`, with the frame's and the base's sizes, and ends
-  the run with no input. It replaces `contained_task_frame_resolution_mismatch`, retired (§0.2
-  C10). Recognition, its regions and its lengths stay in base pixels on the scale frame; the frames
-  of one observation keep one map (`recognition_sample_geometry_changed`, and for a candidate
-  sample `candidate_sample_page_or_geometry_changed`). In a page graph's step confirmation and
-  a step plan's wait after an input or an application effect, such an observation ends as a frame
-  that did not confirm the step and the wait goes on in its window (#402 HS-5d, since 0.12.40;
-  [application-lifecycle.md](application-lifecycle.md)).
+  the run with no input, but one (below). It replaces `contained_task_frame_resolution_mismatch`,
+  retired (§0.2 C10). Recognition, its regions and its lengths stay in base pixels on the scale
+  frame; the frames of one observation keep one map (`recognition_sample_geometry_changed`, and
+  for a candidate sample `candidate_sample_page_or_geometry_changed`). In a page graph's step
+  confirmation and a step plan's wait after an input or an application effect, such an observation
+  ends as a frame that did not confirm the step and the wait goes on in its window (#402 HS-5d,
+  since 0.12.40; [application-lifecycle.md](application-lifecycle.md)).
+  **The one exception** (Workflow #479 IOS-ENTRY, since 0.12.119; the coordinator's ruling of
+  12-02): in the arrival wait after an application effect that starts the application (a `launch`
+  or a `restart`; a page graph's step confirmation of such a step, a step plan's wait after it), an
+  observation the gate refuses as a frame turned upright (`display_map_unresolved`,
+  `orientation_mismatch`, `display_map_build`) is a frame that did not confirm the step, exactly
+  as HS-5d's: the wait goes on in the same window after the same pause, and a window (with its
+  extra rounds) spent so ends the wait with its own code and limit (`page_confirmation_failed`,
+  `contained_task_linear_application_unconfirmed`), the gate's code neither the code nor a cause.
+  A phone's screen behind a landscape application is its home screen, upright, and the application
+  just started turns it a moment later; an emulator's desktop is landscape, so it never showed this.
+  Every other wait (after an input, the entry, a page's own wait, a retry decision) and every other
+  `display_problem` (`translation_unsupported`, the safe-area problems, …) end the run as above.
+  The kernel tells no device kind: an Android phone that starts a landscape game from its upright
+  launcher is the same case.
 - **Evidence.** A recognition record's frame size is the device frame's; each recognised target's
   region is the device box that covers it (outward, section 5). The task diagnostic stream's rows
   keep scale-frame pixels in this slice.

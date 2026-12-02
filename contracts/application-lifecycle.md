@@ -24,7 +24,18 @@ do not keep one geometry (`recognition_sample_geometry_changed`: a target consen
 both sides of the change) ends as a frame that did not confirm the step, in a page graph's step
 confirmation and in a step plan's wait after an input or an application effect, and the wait
 takes its next observation in the same window, after the same pause; a window it spends ends
-the wait with the wait's own code, as before.
+the wait with the wait's own code, as before. A phone's frames turn instead of moving display
+(Workflow #479 IOS-ENTRY, since 0.12.119; the coordinator's ruling of 12-02): behind a landscape
+application its screen is its home screen, upright, and an application a `launch` or a `restart`
+has just started turns it a moment later. So the arrival wait after a `launch` or a `restart`
+(a page graph's step confirmation of such a step, a step plan's wait after it), and only it, takes
+a frame the frame gate refuses as turned upright (`display_map_unresolved`,
+`orientation_mismatch`, `display_map_build`) as HS-5d's: a frame that did not confirm the step,
+the next observation in the same window after the same pause, a spent window ending the wait
+with its own code and limit (`page_confirmation_failed`,
+`contained_task_linear_application_unconfirmed`), the gate's code neither the code nor a cause.
+After an input, at the entry and in every other wait such a frame still ends the run
+([display-adapter.md](display-adapter.md) section 8, "The frame gate").
 
 (MAPP, not built yet; Workflow #437, [device-group.md](device-group.md).) Several instances may
 declare one device as a device group. Each is still one application, and everything above and

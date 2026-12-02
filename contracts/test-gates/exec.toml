@@ -5052,3 +5052,14 @@ tests = [
     "actingcommand-device::lib::capture::acib::input::gate_479_ios_run::g3_t1_the_application_in_front_is_asked_of_either_shape_and_leaves_no_reading",
 ]
 incident = ["#479 G3"]
+
+# Workflow #479 IOS-ENTRY (0.12.119; the coordinator's ruling of 12-02 on brief rd-1123/brief-479-ios-entry.md; contracts/display-adapter.md section 8, contracts/application-lifecycle.md): on the scripted runtime, as #402 HS-5d's gate. In the arrival wait after a launch or a restart (a page graph's application entry run as a startup package runs it, a step plan's application entry), 0 to 3 frames of the other orientation (1x2 against the 2x1 package, which the frame gate refuses as orientation_mismatch) before the application's own home are frames that did not confirm the step and the wait arrives; a window of them ends the wait with its own code (page_confirmation_failed, contained_task_linear_application_unconfirmed) and its 1000 ms limit, the gate's code neither the code nor a cause; after an input step such a frame still ends the run with display_map_unresolved (orientation_mismatch), in a page graph and in a step plan.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-execution-kernel::lib::contained_task::gate_479_turned_arrival::turned_graph_arrival_goes_on_across_turned_frames",
+    "actingcommand-execution-kernel::lib::contained_task::gate_479_turned_arrival::turned_linear_arrival_goes_on_across_turned_frames",
+    "actingcommand-execution-kernel::lib::contained_task::gate_479_turned_arrival::turned_a_window_of_turned_frames_ends_the_wait_with_its_own_code",
+    "actingcommand-execution-kernel::lib::contained_task::gate_479_turned_arrival::turned_a_turned_frame_after_an_input_still_ends_the_run",
+]
+incident = ["#479 IOS-ENTRY"]

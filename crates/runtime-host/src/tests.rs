@@ -720,6 +720,10 @@ mod gate_479_app_sys;
 // Workflow #479 G3 (0.12.116): the members of a device group on one iOS handset switch by `acib
 // front`: the member in front switches nothing, any other answer stops every other member.
 mod gate_479_g3;
+// Workflow #479 IOS-ENTRY (0.12.119): an iOS handset alone on its device is brought to the front by
+// its own startup package before a run, a portrait first frame ends its run as a page the package
+// does not know, and a refused input probe records why.
+mod gate_479_ios_entry;
 // STORE-FG-2 (0.12.29): a store update package's store tap goes to exactly its allowed store;
 // every other input expects the assigned application.
 mod gate_store_fg2;

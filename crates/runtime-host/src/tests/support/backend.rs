@@ -157,6 +157,12 @@ pub(super) struct FakeState {
     // of that device's sessions, which the other members' states share: each capture or input
     // backend the instance opens or closes is written to it, in order.
     session_log: std::sync::Mutex<Option<(String, DeviceSessionLog)>>,
+    // Workflow #479 IOS-ENTRY: after each application command, how many captures show the frame
+    // and the display of the other orientation (`physical_task_extent` turned), as a phone's
+    // upright home screen before the application turns it; 0, none.
+    turned_after_application: AtomicUsize,
+    // Workflow #479 IOS-ENTRY: the captures made when the last application command came.
+    captures_at_application: AtomicUsize,
 }
 
 /// Workflow #437 MAPP-1c: one device's session log, shared by its members' fake states: each
@@ -232,19 +238,38 @@ impl FakeState {
 
     /// The frame and display extent of `physical_task_geometry` (Workflow #392 DA-A); after an
     /// input, the extent `physical_task_extent_after_input` gives, when set (Workflow #392 DA-2a).
+    /// Workflow #479 IOS-ENTRY: within the first `turned_after_application` captures after an
+    /// application command, that extent turned (width and height swapped).
     fn physical_task_extent(&self) -> (u32, u32) {
         let changed = *self
             .physical_task_extent_after_input
             .lock()
             .expect("fake physical task extent after input");
-        match changed {
+        let (width, height) = match changed {
             Some(extent) if self.input_count.load(Ordering::Acquire) > 0 => extent,
             _ => self
                 .physical_task_extent
                 .lock()
                 .expect("fake physical task extent")
                 .unwrap_or((16, 9)),
+        };
+        let turned = self.turned_after_application.load(Ordering::Acquire);
+        let since = self
+            .capture_count
+            .load(Ordering::Acquire)
+            .saturating_sub(self.captures_at_application.load(Ordering::Acquire));
+        if turned > 0 && self.application_count.load(Ordering::Acquire) > 0 && since <= turned {
+            (height, width)
+        } else {
+            (width, height)
         }
+    }
+
+    /// Workflow #479 IOS-ENTRY: after each application command, the first `captures` captures
+    /// show the frame and the display of the other orientation.
+    fn turn_after_application(&self, captures: usize) {
+        self.turned_after_application
+            .store(captures, Ordering::Release);
     }
 }
 
@@ -1926,6 +1951,11 @@ impl ExecutionBackendProvider for FakeProvider {
             .get(instance_alias)
             .expect("resolved fake application instance");
         entry.state.application_count.fetch_add(1, Ordering::AcqRel);
+        // Workflow #479 IOS-ENTRY: the captures the turned frames after this command count from.
+        entry.state.captures_at_application.store(
+            entry.state.capture_count.load(Ordering::Acquire),
+            Ordering::Release,
+        );
         entry
             .state
             .application_actions
