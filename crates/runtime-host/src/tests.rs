@@ -697,6 +697,8 @@ mod gate_392_da3;
 mod gate_392_da3b;
 // Workflow #392 DA-5ab: the Lab's presses in the package's base on a display that maps to it.
 mod gate_392_da5ab;
+// Workflow #392 DA-2b-B: a translated run's taps and drags under an instance's display layout rule.
+mod gate_392_da2b_b;
 mod gate_398_rd1a;
 mod gate_398_rd1b;
 // Workflow #398 RD-2: a handset's wired device link through the host.

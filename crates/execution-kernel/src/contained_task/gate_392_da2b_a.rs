@@ -5,9 +5,10 @@
 // height on the screen, a frame wider than the base's ratio is resampled once to its scale frame
 // and recognised there, every region of the pack placed by the frame's map: a template's search
 // region corner by corner, a colour probe across a third line whole with the zone of its centre.
-// The evidence names the device frame's pixels. The input the run would draw on such a frame is
-// refused before it is drawn, with the input side's token; the identity and a pure scale read the
-// same pack as before.
+// The evidence names the device frame's pixels. The identity and a pure scale read the same pack as
+// before. Workflow #392 DA-2b-B (it replaces DA-2b-A's refusal of the input): the run draws its
+// input on such a frame in base pixels as on the base, and a click that follows a found icon is
+// drawn in the base box the frame's map places there; the host maps both.
 //
 // The scenes are synthetic and neutral. A 1280x720 package declares a page colour at (0, 0, 4, 4),
 // two 48x48 icons (four flat quadrants), one in the middle third at (620, 288) searched in
@@ -28,8 +29,8 @@
 // (1100, 500), in the last third, which an OCR provider reads as 42 where the number's colour is
 // and as no text elsewhere); a translation whose anchor area is smaller than the base along either
 // axis is refused at the gate as before DA-2b-A, with no recognition and no input; a linear step's
-// click on a translated frame is refused before it is drawn; a still-frames region is cut where its
-// centre's zone moves it.
+// click on a translated frame was refused before it was drawn (DA-2b-B: it is drawn in base
+// pixels); a still-frames region is cut where its centre's zone moves it.
 
 use super::observation_window::StillScreen;
 use super::readings::ReadingRelay;
@@ -198,6 +199,19 @@ fn pack(consensus: bool) -> actingcommand_recognition_pack::RecognitionPack {
 
 /// A navigable route from `home` to `terminal`: `open`, a tap at (430, 110) guarded by the probe.
 fn task(consensus: bool) -> PreparedContainedTask {
+    task_with(
+        consensus,
+        json!({"id": "open", "from": "home", "to": "terminal",
+               "click": {"kind": "point", "x": 430, "y": 110},
+               "guard": {"page_id": "home", "target_id": "probe/cross",
+                         "expected_rect": {"x": PROBE_X, "y": PROBE_Y,
+                                           "width": PROBE_SIDE, "height": PROBE_SIDE},
+                         "color_probe": "probe/cross"}}),
+    )
+}
+
+/// The navigable route from `home` to `terminal` whose one operation is `operation`.
+fn task_with(consensus: bool, operation: serde_json::Value) -> PreparedContainedTask {
     let space = json!({"width": BASE.0, "height": BASE.1});
     let control: TaskControl = serde_json::from_value(json!({
         "schema_version": "Lab-1y.control.v1",
@@ -219,14 +233,7 @@ fn task(consensus: bool) -> PreparedContainedTask {
         "server_scope": ["test"],
         "coordinate_space": space,
         "target_page": "terminal",
-        "operations": [
-            {"id": "open", "from": "home", "to": "terminal",
-             "click": {"kind": "point", "x": 430, "y": 110},
-             "guard": {"page_id": "home", "target_id": "probe/cross",
-                       "expected_rect": {"x": PROBE_X, "y": PROBE_Y,
-                                         "width": PROBE_SIDE, "height": PROBE_SIDE},
-                       "color_probe": "probe/cross"}}
-        ]
+        "operations": [operation]
     }))
     .expect("task program");
     program.operations[0]
@@ -575,41 +582,38 @@ fn da2b_a_a_probe_across_a_third_line_is_read_where_its_centre_puts_it() {
     );
 }
 
-/// A run on a translated frame of the home page: its page is recognised and its guard (the probe)
-/// passes on the scale frame, and its tap is refused before it is drawn, with the input side's
-/// own token: `display_map_unresolved` (`translation_unsupported`) at `display_input_map`, the
-/// frame's and the base's sizes. No effect intent is recorded and no input is sent. The identity
-/// and the pure scale 2560x1440 send the same tap, as before, and the run arrives.
+/// Workflow #392 DA-2b-B (it replaces DA-2b-A's refusal of the tap): a run on a translated frame of
+/// the home page, 1560x720 or 1334x750, recognises its page and passes its guard (the probe) on the
+/// scale frame, then draws its tap in base pixels as on the base, (430, 110), records its effect
+/// intent and hands the tap to the runtime, whose host maps it; the run arrives. The identity and
+/// the pure scale 2560x1440 send the same tap, as before, and the run arrives.
 #[test]
-fn da2b_a_a_run_on_a_translated_frame_refuses_its_input_before_it_is_drawn() {
+fn da2b_b_a_run_on_a_translated_frame_draws_its_tap_in_base_pixels() {
     let task = task(false);
-    let mut runtime =
-        ScriptedRuntime::new(vec![vec![scripted(WIDE, HOME)]]).with_display_layout(declaration());
-    let error = run_failure(task.run(&mut runtime));
-    assert_eq!(error.code().as_str(), "display_map_unresolved");
-    let values = error.outcome().values().clone();
-    for (key, expected) in [
-        ("display_problem", json!("translation_unsupported")),
-        ("stage", json!("display_input_map")),
-        ("frame_width", json!(1560)),
-        ("frame_height", json!(720)),
-        ("base_width", json!(1280)),
-        ("base_height", json!(720)),
-    ] {
-        assert_eq!(values.get(key), Some(&expected), "{key}");
+    for size in [WIDE, NEAR] {
+        let mut runtime = ScriptedRuntime::new(vec![
+            vec![scripted(size, HOME)],
+            vec![scripted(size, TERMINAL)],
+        ])
+        .with_display_layout(declaration());
+        task.run(&mut runtime)
+            .unwrap_or_else(|error| panic!("the run on {size:?} arrives: {error:?}"));
+        assert_eq!(
+            runtime.inputs(),
+            [InputAction::Tap { x: 430, y: 110 }],
+            "{size:?}"
+        );
+        assert!(
+            runtime.traces().iter().any(|trace| matches!(
+                trace,
+                ContainedTaskTrace::EffectIntent {
+                    action: InputAction::Tap { x: 430, y: 110 },
+                    ..
+                }
+            )),
+            "{size:?}: the effect intent in base pixels"
+        );
     }
-    assert!(runtime.inputs().is_empty(), "no input");
-    assert!(
-        !runtime
-            .traces()
-            .iter()
-            .any(|trace| matches!(trace, ContainedTaskTrace::EffectIntent { .. })),
-        "no effect intent"
-    );
-    assert!(runtime.traces().iter().any(|trace| matches!(
-        trace,
-        ContainedTaskTrace::RecognitionCompleted { page_label: Some(page), .. } if page == HOME_PAGE
-    )));
 
     for size in [(BASE, BASE), ((2560, 1440), BASE)] {
         let mut runtime = ScriptedRuntime::new(vec![
@@ -1147,33 +1151,14 @@ fn linear_package() -> Vec<u8> {
     zip.finish().expect("finish zip").into_inner()
 }
 
-/// The review's added refusal on a step plan: a `linear_steps` run on the 1560x720 frame
-/// recognises its home page, and its step `open` is refused before its tap is drawn,
-/// `display_map_unresolved` (`translation_unsupported`) at `display_input_map` with the frame's
-/// and the base's sizes: no effect intent and no input. On 1280x720 and 2560x1440 the same run taps
-/// once and arrives, as before.
+/// Workflow #392 DA-2b-B (it replaces the review's refusal on a step plan): a `linear_steps` run on
+/// the 1560x720 and the 1334x750 frames recognises its home page, draws its step `open`'s tap in
+/// base pixels, (430, 110), and arrives, as on 1280x720 and 2560x1440.
 #[test]
-fn da2b_a_a_linear_step_on_a_translated_frame_refuses_its_tap_before_it_is_drawn() {
+fn da2b_b_a_linear_step_on_a_translated_frame_taps_in_base_pixels() {
     let task = PreparedContainedTask::load("neutral.instance", &linear_package())
         .unwrap_or_else(|error| panic!("the linear package is admitted: {error}"));
-    let mut runtime =
-        ScriptedRuntime::new(vec![vec![scripted(WIDE, HOME)]]).with_display_layout(declaration());
-    let error = run_failure(task.run(&mut runtime));
-    assert_translation_unsupported(&error, "display_input_map", WIDE.0);
-    assert!(runtime.inputs().is_empty(), "no input");
-    assert!(
-        !runtime
-            .traces()
-            .iter()
-            .any(|trace| matches!(trace, ContainedTaskTrace::EffectIntent { .. })),
-        "no effect intent"
-    );
-    assert!(runtime.traces().iter().any(|trace| matches!(
-        trace,
-        ContainedTaskTrace::RecognitionCompleted { page_label: Some(page), .. } if page == HOME_PAGE
-    )));
-
-    for size in [(BASE, BASE), ((2560, 1440), BASE)] {
+    for size in [WIDE, NEAR, (BASE, BASE), ((2560, 1440), BASE)] {
         let mut runtime = ScriptedRuntime::new(vec![
             vec![scripted(size, HOME)],
             vec![scripted(size, TERMINAL)],
@@ -1181,8 +1166,78 @@ fn da2b_a_a_linear_step_on_a_translated_frame_refuses_its_tap_before_it_is_drawn
         .with_display_layout(declaration());
         task.run(&mut runtime)
             .unwrap_or_else(|error| panic!("the linear run on {size:?} arrives: {error:?}"));
-        assert_eq!(runtime.inputs().len(), 1, "{size:?}");
+        assert_eq!(
+            runtime.inputs(),
+            [InputAction::Tap { x: 430, y: 110 }],
+            "{size:?}"
+        );
     }
+}
+
+/// Workflow #392 DA-2b-B (`contracts/display-adapter.md` section 10, "Found boxes"): a click that
+/// follows an icon the guard found on a translated frame is drawn in the base box the map places
+/// there. The right icon is found at (1430, 288) of the 1560x720 scale frame and at (1151, 288) of
+/// the 1281x720 one of 1334x750, the base box (1150, 288, 48, 48) both times: a `target_center`
+/// click taps (1174, 312), its centre, as on 1280x720 and 2560x1440. The centre icon, found at
+/// (760, 288) of the 1560x720 scale frame, gives a `target` click the base box (620, 288, 48, 48):
+/// the tap is drawn inside it and the effect intent names it as the tap's sampling region.
+#[test]
+fn da2b_b_a_click_that_follows_a_found_icon_is_drawn_in_its_base_box() {
+    let follow = |kind: &str, icon: &str| {
+        task_with(
+            false,
+            json!({"id": "open", "from": "home", "to": "terminal",
+                   "click": {"kind": kind, "target_id": icon},
+                   "guard": {"page_id": "home", "target_id": icon,
+                             "expected_rect": {"x": 0, "y": 0, "width": BASE.0, "height": BASE.1},
+                             "verify_template": icon}}),
+        )
+    };
+    let run = |task: &PreparedContainedTask, size: ((u32, u32), (u32, u32))| {
+        let mut runtime = ScriptedRuntime::new(vec![
+            vec![scripted(size, HOME)],
+            vec![scripted(size, TERMINAL)],
+        ])
+        .with_display_layout(declaration());
+        task.run(&mut runtime)
+            .unwrap_or_else(|error| panic!("the run on {size:?} arrives: {error:?}"));
+        runtime
+    };
+    let centre_of_right = follow("target_center", "icon/right");
+    for size in [WIDE, NEAR, (BASE, BASE), ((2560, 1440), BASE)] {
+        assert_eq!(
+            run(&centre_of_right, size).inputs(),
+            [InputAction::Tap { x: 1174, y: 312 }],
+            "{size:?}"
+        );
+    }
+    let in_the_centre = follow("target", "icon/centre");
+    let runtime = run(&in_the_centre, WIDE);
+    let [InputAction::Tap { x, y }] = runtime.inputs() else {
+        panic!("one tap: {:?}", runtime.inputs());
+    };
+    assert!(
+        (620..668).contains(x) && (288..336).contains(y),
+        "inside the base box: ({x}, {y})"
+    );
+    let regions = runtime
+        .traces()
+        .iter()
+        .filter_map(|trace| match trace {
+            ContainedTaskTrace::EffectIntent {
+                sampling: Some(sampling),
+                ..
+            } => Some(
+                sampling
+                    .source_regions()
+                    .iter()
+                    .map(|region| (region.x(), region.y(), region.width(), region.height()))
+                    .collect::<Vec<_>>(),
+            ),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(regions, [vec![(620, 288, 48, 48)]]);
 }
 
 /// The review's added check on a still sample: a `still_frames` recheck's region is a positional

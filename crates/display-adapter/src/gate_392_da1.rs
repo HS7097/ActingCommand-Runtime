@@ -803,11 +803,16 @@ fn da1_t15_a_cropped_frame_moves_regions_up_and_inputs_down_by_its_offset() {
 /// DA1-T16: each of the `display_problem` tokens the map gives, reached through its own path, is
 /// the code `display_map_unresolved` (category error, ladder class `declaration_error`) with that
 /// token, its stage and the frame's and the base's sizes (Workflow #392 DA-2b-A: five of the six;
-/// `straddles_zones` is no longer given).
+/// `straddles_zones` is no longer given; Workflow #392 DA-2b-B adds `between_zones`, a found box
+/// the map places no base box onto).
 #[test]
 fn da1_t16_every_display_problem_is_display_map_unresolved() {
     let narrow = map((1280, 720), plain(1440, 1080), Some(BY_HEIGHT));
     let cropped_map = map((1080, 2340), cropped(), None);
+    // Workflow #392 DA-2b-B: on 1560x720 by height (room 280) a box found with its centre at 505
+    // of the scale space lies between the start's stretch (centres below 426 2/3) and the
+    // middle's (from 566 2/3): no base box is placed there.
+    let wide = map((1280, 720), plain(1560, 720), Some(BY_HEIGHT));
     let rows = [
         refusal(build((1280, 720), plain(2340, 1080), None)),
         refusal(build((1280, 720), plain(960, 540), None)),
@@ -818,6 +823,8 @@ fn da1_t16_every_display_problem_is_display_map_unresolved() {
             .map_region(rect(0, 2338, 100, 2), None, RegionClass::Positional)
             .expect_err("outside the frame"),
         refusal(build((1280, 720), plain(720, 1280), None)),
+        wide.base_input_box(rect(500, 0, 10, 10))
+            .expect_err("between the zones"),
     ];
     let expected = [
         (
@@ -848,6 +855,12 @@ fn da1_t16_every_display_problem_is_display_map_unresolved() {
             DisplayProblem::OrientationMismatch,
             DisplayLocation::MapBuild,
             (720, 1280),
+            (1280, 720),
+        ),
+        (
+            DisplayProblem::BetweenZones,
+            DisplayLocation::InputMap,
+            (1560, 720),
             (1280, 720),
         ),
     ];

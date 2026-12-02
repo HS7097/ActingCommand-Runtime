@@ -2030,3 +2030,19 @@ test = "actingcommand-execution-kernel::lib::contained_task::gate_392_da2a::da2a
 ruling = "Workflow #392 DA-2b-A (Runtime 0.12.123; the owner's ruling of 2026-12-03; contracts/display-adapter.md section 8, Translations)"
 reason = "Its requirement changed on purpose: it pinned that the frame gate refuses a translation translation_unsupported until DA-2b and that a run on it ends there with no input. The gate now passes a translation of an uncropped frame onto its scale frame; the input such a run would draw is refused before it is drawn."
 covered_by = "actingcommand-execution-kernel::lib::contained_task::gate_392_da2a::da2a_t3_a_translation_passes_the_gate_onto_its_scale_frame (the same frame, in the same exec.toml row) and gate_392_da2b_a::da2b_a_a_run_on_a_translated_frame_refuses_its_input_before_it_is_drawn (a run on a translated frame sends no input), exec.toml row #392 DA-2b-A."
+
+# exec.toml, the first row of Workflow #392 DA-2b-A, whose test Workflow #392 DA-2b-B's 0.12.123 adapts and renames.
+[[retired]]
+fragment = "exec"
+test = "actingcommand-execution-kernel::lib::contained_task::gate_392_da2b_a::da2b_a_a_run_on_a_translated_frame_refuses_its_input_before_it_is_drawn"
+ruling = "Workflow #392 DA-2b-B (Runtime 0.12.123; the owner's ruling of 2026-12-03: the special resolutions first; contracts/display-adapter.md section 10)"
+reason = "Its requirement changed on purpose: it pinned that a run on a translated frame refuses its tap translation_unsupported at display_input_map before it is drawn. The kernel now draws the tap in base pixels on such a frame and the host sends it under the frame's map."
+covered_by = "actingcommand-execution-kernel::lib::contained_task::gate_392_da2b_a::da2b_b_a_run_on_a_translated_frame_draws_its_tap_in_base_pixels (the same run on 1560x720 and 1334x750, in the same exec.toml row), and the host's gate_392_da2b_b tests, host.toml row #392 DA-2b-B, for the device points sent."
+
+# exec.toml, the fix round 1 row of Workflow #392 DA-2b-A, whose test Workflow #392 DA-2b-B's 0.12.123 adapts and renames.
+[[retired]]
+fragment = "exec"
+test = "actingcommand-execution-kernel::lib::contained_task::gate_392_da2b_a::da2b_a_a_linear_step_on_a_translated_frame_refuses_its_tap_before_it_is_drawn"
+ruling = "Workflow #392 DA-2b-B (Runtime 0.12.123; the owner's ruling of 2026-12-03: the special resolutions first; contracts/display-adapter.md section 10)"
+reason = "Its requirement changed on purpose: it pinned that a linear_steps run on a translated frame refuses its tap translation_unsupported at display_input_map before it is drawn. The kernel now draws the tap in base pixels on such a frame and the host sends it under the frame's map."
+covered_by = "actingcommand-execution-kernel::lib::contained_task::gate_392_da2b_a::da2b_b_a_linear_step_on_a_translated_frame_taps_in_base_pixels (the same linear run on 1560x720 and 1334x750, in the same exec.toml row)."

@@ -102,16 +102,37 @@ fn device_host(
     model: Option<&str>,
     after_input: Box<dyn Fn() + Send + Sync>,
 ) -> (RuntimeHost, Arc<FakeState>, InstanceId) {
+    device_host_on(
+        temp,
+        root,
+        (device, model),
+        after_input,
+        (WIDTH, HEIGHT),
+        &[0, 1],
+    )
+}
+
+/// [`device_host`] on frames and a display of `size`, the page shown in the first two columns of
+/// each of `rows` (Workflow #392 DA-2b-B: test 2 shows it where a top inset moves the page's mark
+/// too).
+fn device_host_on(
+    temp: &TempDir,
+    root: &Path,
+    (device, model): (Device, Option<&str>),
+    after_input: Box<dyn Fn() + Send + Sync>,
+    (width, height): (u32, u32),
+    rows: &'static [usize],
+) -> (RuntimeHost, Arc<FakeState>, InstanceId) {
     let state = Arc::new(FakeState::default());
     state.physical_task_geometry.store(true, Ordering::Release);
     *state
         .physical_task_extent
         .lock()
-        .expect("fake physical task extent") = Some((WIDTH, HEIGHT));
+        .expect("fake physical task extent") = Some((width, height));
     state
         .transition_capture_after_input
         .store(true, Ordering::Release);
-    let row = WIDTH as usize;
+    let row = width as usize;
     let hooked = AtomicBool::new(false);
     *state.pixel_script.lock().expect("pixel script") = Some(Arc::new(
         move |_capture: usize, inputs: usize| -> Vec<(usize, [u8; 3])> {
@@ -123,8 +144,8 @@ fn device_host(
             } else {
                 HOME
             };
-            [0, 1, row, row + 1]
-                .into_iter()
+            rows.iter()
+                .flat_map(|line| [line * row, line * row + 1])
                 .map(|index| (index, page))
                 .collect()
         },
@@ -295,12 +316,23 @@ fn da4bd_t1_a_file_of_two_models_applies_to_an_instance_that_declares_either() {
     }
 }
 
-/// Test 2's expected records: the run's one input on the first frame's map (insets 0, the plain
-/// identity, so the record names no map), then the first frame after the input recorded `changed`
-/// with trigger `insets_changed`: its frame carries top 40 and its rebuilt map is the translation
-/// they make (the anchors on the safe area, 1/1, the 720x1280 scale space and base, the insets
-/// declared). The run's later end (a translation waits for DA-2b) is not what this pins.
+/// Workflow #392 DA-2b-B: test 2's device, 40 rows taller than the package's 720x1280, so that its
+/// frames are a translation whose anchor area holds the base before and after a top inset of 40.
+const TALL: u32 = 1320;
+/// The rows test 2's frames show the page in: the top, and the top of the safe area under an inset
+/// of 40, where the anchors on the safe area put the page's mark.
+const TALL_ROWS: &[usize] = &[0, 1, 40, 41];
+
+/// Test 2's expected records (Workflow #392 DA-2b-B: on a 720x1320 device, so that the run goes on
+/// through the change and completes instead of waiting out its window): the run's one input on the
+/// first frame's map (insets 0: the translation of the 720x1320 scale space, by width on the
+/// screen, the anchors on the whole safe area), then the first frame after the input recorded
+/// `changed` with trigger `insets_changed`: its frame carries top 40, and its rebuilt map is the
+/// translation they make, the anchors on the safe area below the inset (the record names the same
+/// rule, scale and spaces: the insets are the frame's). On that map the run reads `terminal` where
+/// the anchors put the mark and completes.
 fn assert_changed_at_the_next_frame(run: &Run, state: &FakeState) {
+    assert_completed(run, "changed");
     assert_eq!(
         state.input_count.load(Ordering::Acquire),
         1,
@@ -310,10 +342,24 @@ fn assert_changed_at_the_next_frame(run: &Run, state: &FakeState) {
     let [initial, changed, ..] = geometry.as_slice() else {
         panic!("an initial and a changed record: {geometry:?}");
     };
+    let translation = Some(TaskGeometryDisplayMap {
+        kind: DisplayMapKind::Translate,
+        scale_num: 1,
+        scale_den: 1,
+        scale_width: WIDTH,
+        scale_height: TALL,
+        base_width: WIDTH,
+        base_height: HEIGHT,
+        scale_by: DisplayScaleBy::Width,
+        scale_area: DisplayArea::Screen,
+        anchor_area: DisplayArea::SafeArea,
+        insets_source: Some(DisplayInsetsSource::Declared),
+        declared: true,
+    });
     assert_eq!(initial.phase, TaskGeometryPhase::Initial);
     assert_eq!(initial.conclusion, TaskGeometryConclusion::Pass);
     assert_eq!(frame_insets(initial), Some(insets(0, 0, 0, 0)));
-    assert_eq!(initial.display_map, None, "the plain identity");
+    assert_eq!(initial.display_map, translation);
     assert_eq!(changed.phase, TaskGeometryPhase::Changed);
     assert_eq!(
         changed.trigger,
@@ -321,29 +367,13 @@ fn assert_changed_at_the_next_frame(run: &Run, state: &FakeState) {
     );
     assert_eq!(changed.conclusion, TaskGeometryConclusion::Pass);
     assert_eq!(frame_insets(changed), Some(insets(0, 40, 0, 0)));
-    assert_eq!(
-        changed.display_map,
-        Some(TaskGeometryDisplayMap {
-            kind: DisplayMapKind::Translate,
-            scale_num: 1,
-            scale_den: 1,
-            scale_width: WIDTH,
-            scale_height: HEIGHT,
-            base_width: WIDTH,
-            base_height: HEIGHT,
-            scale_by: DisplayScaleBy::Width,
-            scale_area: DisplayArea::Screen,
-            anchor_area: DisplayArea::SafeArea,
-            insets_source: Some(DisplayInsetsSource::Declared),
-            declared: true,
-        })
-    );
+    assert_eq!(changed.display_map, translation);
 }
 
 /// Test 2, the file (ruling 69: 修改设置后实时生效): editing the instance's declaration file while
 /// its run runs changes the map from the next frame, with a `changed` record, and no restart. The
 /// file declares insets 0 for the run's first frames; inside the first capture after the input it
-/// is rewritten to top 40.
+/// is rewritten to top 40. Workflow #392 DA-2b-B: on the 720x1320 device the run completes.
 #[test]
 fn da4bd_t2_editing_the_declaration_changes_the_map_at_the_next_frame() {
     let temp = TempDir::new().expect("tempdir");
@@ -351,17 +381,17 @@ fn da4bd_t2_editing_the_declaration_changes_the_map_at_the_next_frame() {
     let path = write_declaration(
         &temp,
         "phone.json",
-        &declaration(&[MODEL_A], (WIDTH, HEIGHT), [0, 0, 0, 0]),
+        &declaration(&[MODEL_A], (WIDTH, TALL), [0, 0, 0, 0]),
     );
-    let edited =
-        serde_json::to_vec_pretty(&declaration(&[MODEL_A], (WIDTH, HEIGHT), [0, 40, 0, 0]))
-            .expect("declaration JSON");
-    let (host, state, _) = device_host(
+    let edited = serde_json::to_vec_pretty(&declaration(&[MODEL_A], (WIDTH, TALL), [0, 40, 0, 0]))
+        .expect("declaration JSON");
+    let (host, state, _) = device_host_on(
         &temp,
         &root,
-        Device::Handset,
-        Some(MODEL_A),
+        (Device::Handset, Some(MODEL_A)),
         Box::new(move || fs::write(&path, &edited).expect("edit the declaration")),
+        (WIDTH, TALL),
+        TALL_ROWS,
     );
     let run = run(&host, &temp, "edited", &package_at(WIDTH, HEIGHT));
     host.close().expect("close runtime host");
@@ -371,7 +401,8 @@ fn da4bd_t2_editing_the_declaration_changes_the_map_at_the_next_frame() {
 /// Test 2, the setting: changing the instance's model setting while its run runs changes the map
 /// from the next frame, with a `changed` record, and no restart. Model A's file declares insets
 /// 0, model B's top 40; the first capture after the input waits while the test sets the
-/// instance's model to B through `ConfigureSettings`.
+/// instance's model to B through `ConfigureSettings`. Workflow #392 DA-2b-B: on the 720x1320
+/// device the run completes.
 #[test]
 fn da4bd_t2_changing_the_model_setting_changes_the_map_at_the_next_frame() {
     let temp = TempDir::new().expect("tempdir");
@@ -379,21 +410,20 @@ fn da4bd_t2_changing_the_model_setting_changes_the_map_at_the_next_frame() {
     write_declaration(
         &temp,
         "a.json",
-        &declaration(&[MODEL_A], (WIDTH, HEIGHT), [0, 0, 0, 0]),
+        &declaration(&[MODEL_A], (WIDTH, TALL), [0, 0, 0, 0]),
     );
     write_declaration(
         &temp,
         "b.json",
-        &declaration(&[MODEL_B], (WIDTH, HEIGHT), [0, 40, 0, 0]),
+        &declaration(&[MODEL_B], (WIDTH, TALL), [0, 40, 0, 0]),
     );
     let (reached, reached_rx) = mpsc::channel::<()>();
     let (proceed, proceed_rx) = mpsc::channel::<()>();
     let proceed_rx = std::sync::Mutex::new(proceed_rx);
-    let (host, state, instance) = device_host(
+    let (host, state, instance) = device_host_on(
         &temp,
         &root,
-        Device::Handset,
-        Some(MODEL_A),
+        (Device::Handset, Some(MODEL_A)),
         Box::new(move || {
             reached
                 .send(())
@@ -404,6 +434,8 @@ fn da4bd_t2_changing_the_model_setting_changes_the_map_at_the_next_frame() {
                 .recv_timeout(GATE_WAIT)
                 .expect("the test set the model");
         }),
+        (WIDTH, TALL),
+        TALL_ROWS,
     );
     let switched = thread::scope(|scope| {
         let running = scope.spawn(|| run(&host, &temp, "switched", &package_at(WIDTH, HEIGHT)));

@@ -10,7 +10,8 @@ onto whatever frame the device delivers. This document grows slice by slice:
 | DA-4 | the game's declaration file `display-layout.json` (`actingcommand.display-layout.v1`), parsed by the contract crate | its own section, later |
 | DA-2a | the capture side for the identity and a pure scale: the frame gate, the scale frame, evidence out of the adapter, the run's declaration, rebuilds and the geometry records | section 8 |
 | DA-2b-A | the kernel's frame gate on a translation of an uncropped, upright frame whose anchor area holds the base: recognition on its scale frame with every region of the recognition pack placed by the map, a candidate layout's `readable_band` included; a positional box moved whole with the zone of its centre (`straddles_zones` no longer given) | sections 3, 4 and 8, 0.12.123 |
-| DA-2b | cropped and turned frames, a translation whose anchor area is smaller than the base, the input side under a translation, a scan's geometry (its track, and the readable band as a scan measures its viewports by it), the nearest correction window, the `anchor` member | later |
+| DA-2b-B | the input side under the translations DA-2b-A admits: every tap and drag of a run leaves through the frame's map, a point drawn in a box moving with the box's zones, and a box or a point recognition found goes back to the base box or point placed there (`between_zones` where none is); an instance's own display layout rule, for a game that declares none | sections 2, 7, 8 and 10, 0.12.123 |
+| DA-2b | cropped and turned frames, a translation whose anchor area is smaller than the base, a scan's geometry (its track, and the readable band as a scan measures its viewports by it), the Lab's observations and presses on a translated frame, the nearest correction window, the `anchor` member | later |
 | DA-4b-D | the declared safe area: declaration files of device models, an instance's model setting, the live change (Alice's ruling 69; it replaces DA-4b, which read a device's cutout) | section 9 |
 | DA-3 | the input side: every click and drag kind, `display_map_stale`, the crop offset and the turn undone for input | section 10, built in 0.12.59 for the identity and the pure scales whose double is a whole number (3/2, 2, 5/2, 3, …); every other pure scale from DA-NEAREST |
 | DA-NEAREST | the input side under every pure scale: a point that rounds outside the device box of its own box goes to the box's nearest pixel, at most one device pixel along each axis | section 10, "Points", 0.12.111 |
@@ -45,7 +46,10 @@ delivered frame's size, the logical display's size, its rotation when known, the
 stream recorded one, and the insets in use (logical-display pixels at the current rotation).
 `rule` is the mapping side of the game's declaration, which the contract crate parses (DA-4):
 `scale_by` (`height` or `width`), `scale_area` and `anchor_area` (`screen` or `safe_area`);
-`None` when the game declares no display layout. A map
+`None` when the game declares no display layout. Workflow #392 DA-2b-B: for a game that declares
+none, the rule an instance declares in its configuration (`instance.<id>.display_layout.*`, the same
+three words, [runtime-config.md](runtime-config.md), "An instance's display layout") is the run's;
+a game's own declaration always decides for its runs. A map
 holds while the frame size, display, rotation, crop, insets, rule and base hold.
 
 ### 2.1 Orientation (the rotation table)
@@ -200,7 +204,10 @@ The crate's registry is `crates/display-adapter/src/codes.rs`, its fragment
   scale, so no input is refused with it, section 10); DA-4b-D adds
   `safe_area_declaration_invalid`,
   `safe_area_model_repeated`, `safe_area_model_undeclared` and `safe_area_form_undeclared`, with
-  the optional values `path`, `other_path`, `json_pointer` and `config_key` (section 9.4).
+  the optional values `path`, `other_path`, `json_pointer` and `config_key` (section 9.4);
+  Workflow #392 DA-2b-B adds `between_zones` (stage `display_input_map`): a box or a point found
+  on a translated frame's scale frame, which an input follows, lies in the room between two zones'
+  stretches, where no base box or point is placed (section 10, "Found boxes").
   Workflow #479 IOS-ENTRY (0.12.119): on an iOS handset, a run's first frame refused at
   `display_map_build` with `orientation_mismatch` before its main package started ends the run as
   `contained_task_page_unknown`, this refusal its cause ([device-binding.md](device-binding.md),
@@ -226,7 +233,10 @@ DA-3.
   interrupt and navigation packages) maps its frames under it. The mapping rule is built from it
   (`DisplayRule::from(&StandardPackDisplayLayout)`); the declaration's shape is the contract
   crate's only. A run without a standard-pack root, and the Lab's dry runs, map without one, as
-  the Lab's online observations and operations do (section 11).
+  the Lab's online observations and operations do (section 11). Workflow #392 DA-2b-B: a run of a
+  game that declares none (its root holds no `display-layout.json`, or there is no root) takes
+  the rule its instance declares in effect at its preparation (section 2), as the run's declaration
+  for the whole run; with neither, nothing changes.
 - **The frame gate.** Every frame the kernel recognises passes one gate, at each of its six
   capture entries: the entry page, a navigation locate, a sample, a page frame, a reading's
   agreement frame and the Lab's dry-run select. The gate builds the frame's map from the frame's
@@ -309,13 +319,14 @@ DA-3.
   a reading's frame goes to its recognition thread with its map (fix round 1), so its marks are
   read at their placed regions there too. The evidence names the device frame's size and each
   region as the device box that covers it, as
-  under a pure scale. What this slice does not do there is refused before it starts, with the
-  input side's token (section 10): an input the kernel would draw on a translated frame, a click's,
-  a select's or a step plan's, is `display_map_unresolved` (`translation_unsupported`) at stage
-  `display_input_map`, before anything is drawn or recorded, and nothing is sent; a scan's or a list
-  reading's viewports, which move the list by input and whose geometry (the track, and the band as
-  the scan measures its viewports by it) this slice does not place, are `display_map_unresolved`
-  (`translation_unsupported`) at stage `display_region_map`
+  under a pure scale. Until Workflow #392 DA-2b-B an input the kernel would draw on a translated
+  frame was refused before it was drawn (`translation_unsupported` at `display_input_map`); from
+  DA-2b-B (0.12.123) the kernel draws every click's, select's and step plan's input in base pixels
+  as on the base, a box recognition found going back to its base box first, and the host sends it
+  under the frame's map (section 10). What is still not done there is refused before it starts: a
+  scan's or a list reading's viewports, which move the list by input and whose geometry (the
+  track, and the band as the scan measures its viewports by it) is not placed, are
+  `display_map_unresolved` (`translation_unsupported`) at stage `display_region_map`
   before the session reads anything. The Lab's dry runs map without a declaration and never meet a
   translation. The identity and a pure scale read as before, byte for byte: their scenes carry no
   map and the package's own evaluator reads them.
@@ -419,7 +430,8 @@ Every key is settable ([runtime-config.md](runtime-config.md), "The `display_saf
 ### 9.3 Which insets a frame takes
 
 Only a run whose game's display declaration measures the scale or the anchors on the safe area
-(`scale.area` or `anchor_area` `safe_area`) asks. A `screen` declaration, a run without a
+(`scale.area` or `anchor_area` `safe_area`) asks (Workflow #392 DA-2b-B: or whose instance's rule
+does, for a game that declares none; it is the run's declaration then, section 8). A `screen` declaration, a run without a
 declaration and a frame whose producer recorded no geometry are never touched by any declaration
 file or setting. For a frame of such a run, the host reads the instance's model in effect at that
 frame and:
@@ -506,9 +518,14 @@ with no interface revision, no new code and no record gaining a member.
   `display_map_unresolved` at stage `display_input_map` with the frame's and the base's sizes: a
   translation or a cropped frame `translation_unsupported`, a turned frame
   `orientation_mismatch`. The capture side refuses such frames first, so no run reaches this
-  refusal before DA-2b; from DA-2b-A the capture side passes a translation, and the kernel refuses
+  refusal before DA-2b; from DA-2b-A the capture side passes a translation, and the kernel refused
   an input it would draw on such a frame first, with the same refusal at the same stage, before
-  the input is drawn (section 8, "Translations"). Until DA-NEAREST a pure scale whose double is not a whole number was
+  the input was drawn (section 8, "Translations"). Workflow #392 DA-2b-B (0.12.123; the owner's
+  ruling of 2026-12-03, the special resolutions first): the input side sends under every
+  translation the capture side admits, an uncropped, upright frame whose anchor area holds the
+  base (`DisplayMap::anchors_hold_the_base`), each point by "Points" below; a cropped frame and a
+  translation whose anchor area is smaller than the base stay `translation_unsupported`, a turned
+  frame `orientation_mismatch`. No interface revision moves for it and no record gains a member. Until DA-NEAREST a pure scale whose double is not a whole number was
   refused `input_scale_unsupported` at the run's first input, whatever its point, because a point
   on a box's edge could round outside the box's device box; DA-NEAREST moves such a point into its
   box instead ("Points"), and no input is refused with that token any more.
@@ -540,7 +557,14 @@ with no interface revision, no new code and no record gaining a member.
   input leaves under the map of the last frame. That detection belongs to the rotation
   verification slice.
 - **Points.** Each point goes into the scale frame by the anchor of its own zone (outside it:
-  `outside_frame`), then to the device frame `round_half_up(v · s)` (section 5). Its **bound** is
+  `outside_frame`), then to the device frame `round_half_up(v · s)` (section 5). Workflow #392
+  DA-2b-B: a point drawn in a box goes by the zones the box moved with instead, under a
+  translation the zones of the box's centre (section 3; the box is an input box, a positional box
+  of section 4), so it keeps its place in the box wherever its own zone lies: on 1560x720 by height
+  the tap (421, 310) drawn in (420, 300, 40, 40), whose centre (440) is in the middle third, leaves
+  at (561, 310), moved by 140 with its box. A point drawn in no box, and a brake's end, keep their
+  own zone (a brake's end follows its corner as before). Under the identity and a pure scale every
+  zone places a coordinate at the same place, so nothing changes there. Its **bound** is
   the box the step drew it in, cut to the scale frame, and that box's device box rounded inward:
   the step's effect intent names those boxes (its sampling regions: a tap's or a long press's one,
   a drag's press and end), and a path drag's points are bound by its own box. A point drawn in no
@@ -584,6 +608,23 @@ with no interface revision, no new code and no record gaining a member.
     one base pixel wide has a whole device pixel inward on only 56 of the 1280 columns and 60 of
     the 720 rows, so a one-pixel box there is nearly always `collapsed`. A point outside its own
     box, the scale frame or the device frame is refused as above, never moved.
+- **Found boxes** (Workflow #392 DA-2b-B). The kernel makes every input in base pixels. A click
+  that follows what recognition found (a `target`, `target_center` or `offset` click on its guard's
+  template match or located text, and a select's candidate whose click box a `repeated_anchor`
+  layout places from its anchor's match) has that box in the scale frame on a translated frame.
+  Before the input is drawn the box goes back to the one base box of its size the map moves onto
+  it, whole with the zone of its centre (`DisplayMap::base_input_box`): along each axis each zone
+  places the centres of its third at its own stretch of the scale space, and the stretches do not
+  overlap while the anchor area holds the base, so at most one zone puts the box there. The
+  click's own offset is then added in base pixels as before, and its tap drawn in the base box
+  lands where the box was found. A `target_center` tap is the base point the map places, by its own
+  zone, at the centre of the placed box (`DisplayMap::base_point`), so a centre half a pixel past a
+  third line, whose box and point would go by different zones, still lands at the box's centre. A
+  box or a point whose centre lies in the room between two zones' stretches (on 1560x720 by height,
+  a centre between 426 2/3 and 566 2/3 of the scale space, or between 993 1/3 and 1133 1/3) has no
+  base place: `display_map_unresolved` (`between_zones`) at stage `display_input_map`, before
+  anything is drawn or recorded, and nothing is sent. A fixed slot's `click` and every declared
+  click box are base boxes already. Under every map but a translation each box and point is itself.
 - **Kinds.** A tap and a long press map their point; a swipe its press and its end; a drag with a
   pause and a brake its press and end, and its brake's cross `round_half_up(|d| · s)` with its
   sign from its end as sent (DA-NEAREST: the brake's end is bound by the frame, "Points"); a path
@@ -618,6 +659,11 @@ with no interface revision, no new code and no record gaining a member.
   a pause and a brake sent, so the step pairs; an input that is not that drag still pairs with
   nothing. DA-NEAREST: the same conversion moves a point into its device box as the host moved it
   ("Points"), so such a step pairs with the point sent and with nothing at the point's rounding.
+  Workflow #392 DA-2b-B: a record of a declared rule (`declared`, the game's or the instance's)
+  builds the map under that rule (`scale_by`, `scale_area`, `anchor_area`), with the insets the
+  record's frame carried (`frame.producer.safe_insets`) when it measures on the safe area, so a
+  translated run's inputs pair, each point moved with its box; a record without one builds the map
+  as before.
 - **The Lab's declared operations.** Until DA-5ab a Lab declared operation sent an input only on
   a frame of its package's size and refused any other, `display_map_unresolved`
   (`input_scale_unsupported`). DA-5ab replaces that refusal: its input leaves under the frame's
@@ -637,7 +683,14 @@ with no interface revision, no new code and no record gaining a member.
   run; a geometry change after the last frame was taken (the rotation verification slice); drawing
   the points in the device box itself (DA-NEAREST sends the pure scales whose double is not whole
   by moving a point that rounds outside its box, "Points"); a Lab declared operation on a scaled
-  frame, and the Lab's own inputs (DA-5ab, section 11).
+  frame, and the Lab's own inputs (DA-5ab, section 11). Still not done after Workflow #392 DA-2b-B,
+  each refused as before rather than done another way: the Lab's observations and presses on a
+  translated frame (the Lab reads no declaration, so its frames never map to a translation); a
+  scan's moves and a list reading's viewports on a translated frame (`translation_unsupported` at
+  `display_region_map`, section 8); a cropped frame and a turned frame (`translation_unsupported`,
+  `orientation_mismatch`); a box found in the room between two zones' stretches (`between_zones`,
+  "Found boxes"). A run's records name the rule its map was built by but not whether it was the
+  game's or the instance's.
 
 ## 11 The Lab on a display that maps to the base (DA-5ab)
 

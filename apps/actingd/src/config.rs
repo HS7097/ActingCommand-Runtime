@@ -1215,6 +1215,13 @@ struct InstanceConfig {
     // that names it, because the entry denies unknown members.
     #[serde(default)]
     display_safe_area: Option<actingcommand_runtime_config::InstanceDisplaySafeAreaFile>,
+    /// Workflow #392 DA-2b-B: the instance's own display layout rule
+    /// (`instance.<id>.display_layout.scale.by`, `.scale.area`, `.anchor_area`), read for a game
+    /// that declares none; left out, none.
+    // Interface anchor `actingd-config` revision 42: a Runtime before DA-2b-B refuses an entry
+    // that names it, because the entry denies unknown members.
+    #[serde(default)]
+    display_layout: Option<actingcommand_runtime_config::InstanceDisplayLayoutFile>,
     /// STILL-1: the instance's own still limit (`instance.<id>.execution.capture.still_limit_ms`);
     /// left out, the `execution` section's.
     // Interface anchor `actingd-config` revision 24: a Runtime before STILL-1 refuses an entry
@@ -1916,6 +1923,13 @@ impl ActingdConfigFile {
             members.insert(
                 actingcommand_runtime_config::display_safe_area::SECTION.to_owned(),
                 serde_json::to_value(&instance.display_safe_area)
+                    .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
+            );
+            // Workflow #392 DA-2b-B: reported as `instance.<id>.display_layout.scale.by`,
+            // `.scale.area` and `.anchor_area` when the file names them; left out, none.
+            members.insert(
+                actingcommand_runtime_config::display_layout::MEMBER.to_owned(),
+                serde_json::to_value(&instance.display_layout)
                     .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
             );
             // STILL-1: reported as `instance.<id>.execution.capture.still_limit_ms`; left out,

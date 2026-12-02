@@ -272,7 +272,8 @@ fn f3b_an_exactly_proportional_display_maps_as_before_member_for_member() {
 /// 720), so the base row 83 goes to 83 · 667 / 640 = 86.50 (87) and the record names the
 /// declaration; without a rule the same row goes by the height's 25/24 to 86.46 (86). By height it
 /// is the rule's translation, 25/24 on a scale space of 1334 · 24 / 25 = 1280.64 (1281) columns,
-/// under which nothing is sent, `translation_unsupported`.
+/// under which nothing was sent (`translation_unsupported`) until Workflow #392 DA-2b-B: its anchor
+/// area, 1281x720, holds the base, so the input side sends under it.
 #[test]
 fn f3b_a_declared_rule_for_1334x750_still_decides() {
     let by_width = map((1334, 750), Some(BY_WIDTH));
@@ -298,9 +299,8 @@ fn f3b_a_declared_rule_for_1334x750_still_decides() {
     assert_eq!(factor(by_height.scale()), (25, 24));
     assert_eq!(factor(by_height.height_scale()), (25, 24));
     assert_eq!(by_height.scale_extent(), extent(1281, 720));
-    let refused = by_height
-        .admit_input(&InputAction::Tap { x: 640, y: 360 })
-        .expect_err("a translation sends nothing");
-    assert_eq!(refused.problem, DisplayProblem::TranslationUnsupported);
-    assert_eq!(refused.stage, DisplayLocation::InputMap);
+    assert_eq!(
+        by_height.admit_input(&InputAction::Tap { x: 640, y: 360 }),
+        Ok(())
+    );
 }

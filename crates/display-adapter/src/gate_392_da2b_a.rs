@@ -144,8 +144,8 @@ fn da2b_a_a_centre_on_a_third_line_is_in_the_middle() {
 /// (s = 3/2, scale space 1560x720, room 280) the boxes (400, 600), (420, 600) and (840, 600),
 /// 40x40, with their centres in the left, middle and right zones, land at (400, 600), (560, 600)
 /// and (1120, 600) of the scale space, inward (600, 900), (840, 900) and (1680, 900), 60x60, on the
-/// device. The input side still sends nothing under a translation (`admit_input`,
-/// `translation_unsupported`): that is a later slice's.
+/// device. Workflow #392 DA-2b-B: the input side sends under this translation, whose anchor area
+/// (1560x720) holds the base (`admit_input`).
 #[test]
 fn da2b_a_an_input_box_across_a_third_line_maps_by_its_centre() {
     let translated = map((1280, 720), plain(2340, 1080), Some(BY_HEIGHT));
@@ -161,11 +161,10 @@ fn da2b_a_an_input_box_across_a_third_line_maps_by_its_centre() {
             "{region:?}"
         );
     }
-    let refused = translated
-        .admit_input(&InputAction::Tap { x: 440, y: 620 })
-        .expect_err("no input under a translation");
-    assert_eq!(refused.problem, DisplayProblem::TranslationUnsupported);
-    assert_eq!(refused.stage, DisplayLocation::InputMap);
+    assert_eq!(
+        translated.admit_input(&InputAction::Tap { x: 440, y: 620 }),
+        Ok(())
+    );
 }
 
 /// The identity and a pure scale place every positional box where it is, across a third line or

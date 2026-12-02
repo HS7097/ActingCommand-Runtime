@@ -871,6 +871,36 @@ impl HostShared {
         }))))
     }
 
+    /// Workflow #392 DA-2b-B (`contracts/display-adapter.md` section 2; `contracts/runtime-config.md`,
+    /// "An instance's display layout"): the display declaration a run of `game` on the instance
+    /// `instance_alias` maps its frames under, read once in its preparation. A game root's own
+    /// `display-layout.json` (`game_layout`, read with the root) decides; without one the
+    /// instance's rule in effect (`instance.<id>.display_layout.*`), when it declares one, is the
+    /// run's declaration: its `scale` and `anchor_area` as written, the game the run's, and no
+    /// nearest correction (`radius_px` 0), which no map reads. Neither: none, as before.
+    pub(super) fn run_display_layout(
+        &self,
+        instance_alias: &str,
+        game: &str,
+        game_layout: Option<StandardPackDisplayLayout>,
+    ) -> RuntimeHostResult<Option<StandardPackDisplayLayout>> {
+        if game_layout.is_some() {
+            return Ok(game_layout);
+        }
+        Ok(self
+            .display_layout_rule(instance_alias)?
+            .map(|rule| StandardPackDisplayLayout {
+                schema_version: actingcommand_contract::StandardPackDisplayLayoutVersion::V1,
+                game: game.to_owned(),
+                scale: actingcommand_contract::DisplayLayoutScale {
+                    by: rule.scale_by,
+                    area: rule.scale_area,
+                },
+                anchor_area: rule.anchor_area,
+                correction: actingcommand_contract::DisplayLayoutCorrection { radius_px: 0 },
+            }))
+    }
+
     /// [`Self::prepare_run_interrupts`] with the tables of the run's own package (Workflow #357
     /// DB-2): what a run's preparation reads of its standard-pack root, its tables included.
     pub(super) fn prepare_run_standard_pack(

@@ -407,8 +407,9 @@ mod display_gate;
 // test): the gate at the six capture entries.
 #[cfg(test)]
 mod gate_392_da2a;
-// Workflow #392 DA-2b-A: a translated frame recognised at its placed regions; its input and its
-// scans refused before they start.
+// Workflow #392 DA-2b-A: a translated frame recognised at its placed regions; its scans refused
+// before they start. Workflow #392 DA-2b-B: its inputs drawn in base pixels, a found box's first
+// brought back to its base box.
 #[cfg(test)]
 mod gate_392_da2b_a;
 // #402 HS-5d (register §1.279): the arrival wait goes on across a display's change.
@@ -6388,18 +6389,6 @@ impl PreparedContainedTask {
                                             }
                                         },
                                     };
-                                // Workflow #392 DA-2b-A: no input is drawn on a translated frame:
-                                // the input side does not send there (the host's token, before
-                                // anything is drawn or recorded).
-                                display_gate::refuse_translated_input(
-                                    &selected
-                                        .as_ref()
-                                        .map_or_else(
-                                            || rechecked.as_ref().unwrap_or(observed),
-                                            |selected| &selected.frame,
-                                        )
-                                        .display_map,
-                                )?;
                                 // Workflow #308 SEL-L4b: a scan select drew the step's seed for
                                 // its moves; its tap reuses it. Workflow #406 T12: with the touch
                                 // keys the scan was handed.
@@ -6430,13 +6419,16 @@ impl PreparedContainedTask {
                                                     .code(),
                                             )
                                         })?;
-                                        let (action, sampling) = click.draw_input::<R::Error>(
+                                        let frame = rechecked.as_ref().unwrap_or(observed);
+                                        // Workflow #392 DA-2b-B: a target found on a translated
+                                        // frame goes back to its base box first.
+                                        let (action, sampling) = click.draw_input_on::<R::Error>(
                                             &self.control.resolution,
+                                            Some(&frame.display_map),
                                             target.as_ref(),
                                             draw,
                                             &mut runtime_touch_choice(runtime),
                                         )?;
-                                        let frame = rechecked.as_ref().unwrap_or(observed);
                                         (action, sampling, frame.input_context.clone())
                                     }
                                 };
@@ -13025,12 +13017,31 @@ impl TaskClick {
         .map_err(uniform_draw_error)
     }
 
-    /// The click's input and its sampling evidence. Workflow #406 T12: its box points are drawn
-    /// by `draw`; a single-region press with several candidates lands where `choose` (the
-    /// runtime's landing history) chooses.
+    /// Tests only: [`Self::draw_input_on`] on a frame of the base (no map: a target's box is
+    /// taken as it was found).
+    #[cfg(test)]
     fn draw_input<E>(
         &self,
         resolution: &Resolution,
+        target: Option<&TargetEvaluation>,
+        draw: PointDraw,
+        choose: &mut TouchChoice<'_, E>,
+    ) -> Result<(InputAction, Option<InputSamplingEvidence>), ContainedTaskRunError<E>> {
+        self.draw_input_on(resolution, None, target, draw, choose)
+    }
+
+    /// The click's input and its sampling evidence. Workflow #406 T12: its box points are drawn
+    /// by `draw`; a single-region press with several candidates lands where `choose` (the
+    /// runtime's landing history) chooses. Workflow #392 DA-2b-B: `map` is the map of the frame
+    /// the target was recognised on; under a translation the target's box, found on the scale
+    /// frame, goes back to the base box the map places there before the click's own offset is
+    /// added (`display_gate::base_click_box`), and a `target_center` tap is the base point placed
+    /// at the centre of its box (`display_gate::base_centre_tap`); under every other map, and
+    /// without one, both are as before.
+    fn draw_input_on<E>(
+        &self,
+        resolution: &Resolution,
+        map: Option<&actingcommand_display_adapter::DisplayMap>,
         target: Option<&TargetEvaluation>,
         draw: PointDraw,
         choose: &mut TouchChoice<'_, E>,
@@ -13146,7 +13157,11 @@ impl TaskClick {
                         ExecutionKernelCode::ContainedTaskGuardTargetMissing.code(),
                     )
                 })?;
-                let (mut rect, located_text) = target_click_box(target)?;
+                let (found, located_text) = target_click_box(target)?;
+                let mut rect = match map {
+                    Some(map) => display_gate::base_click_box(map, found)?,
+                    None => found,
+                };
                 if located_text && self.kind == "target_center" {
                     return Err(ContainedTaskError::new(
                         ExecutionKernelCode::ContainedTaskOperationInvalid.code(),
@@ -13177,13 +13192,11 @@ impl TaskClick {
                 }
                 rect.validate(resolution)?;
                 if self.kind == "target_center" {
-                    (
-                        InputAction::Tap {
-                            x: rect.x + rect.width / 2,
-                            y: rect.y + rect.height / 2,
-                        },
-                        None,
-                    )
+                    let (x, y) = match map {
+                        Some(map) => display_gate::base_centre_tap(map, rect)?,
+                        None => (rect.x + rect.width / 2, rect.y + rect.height / 2),
+                    };
+                    (InputAction::Tap { x, y }, None)
                 } else {
                     drawn_tap(rect, draw, choose)?
                 }

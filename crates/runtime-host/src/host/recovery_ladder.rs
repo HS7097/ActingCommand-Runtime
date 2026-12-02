@@ -4007,6 +4007,9 @@ impl HostShared {
             Ok(standard_pack) => standard_pack.display_layout,
             Err(failure) => return not_compared(failure),
         };
+        // Workflow #392 DA-2b-B: the frame is compared under the declaration a run of the
+        // instance maps under: the game's, else the instance's own rule.
+        let layout = self.run_display_layout(&pending.instance_alias, prepared.game(), layout)?;
         let png = match read_projected_verified(self.artifacts.root(), frame.observation.artifact())
         {
             Ok(png) => png,

@@ -75,6 +75,8 @@ mod defaults;
 pub mod device_group;
 pub mod device_link;
 pub mod device_state;
+// Workflow #392 DA-2b-B: an instance's own display layout rule, `instance.<id>.display_layout.*`.
+pub mod display_layout;
 pub mod display_safe_area;
 mod effective;
 pub mod emulator_control;
@@ -118,6 +120,9 @@ pub use defaults::{
 pub use device_group::{DEVICE_GROUP, DeviceAction};
 pub use device_link::{DeviceLinkConfig, DeviceLinkFile, OfflineAction};
 pub use device_state::{DeviceStateConfig, DeviceStateFile, KeyguardInsecureAction, ThermalLevel};
+pub use display_layout::{
+    InstanceDisplayLayoutFile, InstanceDisplayLayoutScaleFile, InstanceDisplayRule,
+};
 pub use display_safe_area::{
     DisplaySafeAreaConfig, DisplaySafeAreaFile, InstanceDisplaySafeAreaFile,
 };
@@ -256,6 +261,10 @@ mod gate_479_tpl_allow;
 // #503 MEM-4: the start gate's two keys of the share of the emulators just started.
 #[cfg(test)]
 mod gate_503_mem4;
+
+// Workflow #392 DA-2b-B: an instance's display layout rule, per instance only, none by default.
+#[cfg(test)]
+mod gate_392_da2b_b;
 
 // ACT-1, ACT-2 (Workflow #407, register §1.250): the `execution.action_gap` keys.
 #[cfg(test)]

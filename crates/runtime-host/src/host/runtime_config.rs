@@ -1673,6 +1673,35 @@ impl HostShared {
             })
     }
 
+    /// Workflow #392 DA-2b-B (`contracts/runtime-config.md`, "An instance's display layout"): the
+    /// display layout rule the instance `instance_alias` declares in effect
+    /// (`EffectiveConfig::display_layout_rule` by its registry id; an alias the registry does not
+    /// hold reads its own keys, which no configuration carries, so none), read each time the host
+    /// prepares a run for the instance.
+    pub(super) fn display_layout_rule(
+        &self,
+        instance_alias: &str,
+    ) -> RuntimeHostResult<Option<actingcommand_runtime_config::InstanceDisplayRule>> {
+        let instance_id = lock(
+            &self.registered_instances,
+            ConfigHostLocation::ReadRuntimeConfig,
+        )?
+        .values()
+        .find(|instance| instance.instance_alias == instance_alias)
+        .map(|instance| crate::failure_identity::identifier_text(&instance.instance_id));
+        let config = lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?;
+        config
+            .display_layout_rule(instance_id.as_deref().unwrap_or(instance_alias))
+            .map_err(|failure| {
+                RuntimeHostError::fatal(
+                    failure.failure_code(),
+                    ConfigHostLocation::ReadRuntimeConfig,
+                    RuntimeErrorCode::RuntimeHalted,
+                )
+                .with_outcome_values(|outcome| failure.with_values(outcome))
+            })
+    }
+
     /// LOAD-3 (Workflow #407, register §1.260): `execution.loading.mode` in effect for the instance
     /// `instance_alias` (`EffectiveConfig::loading_mode` by its registry id; an alias the registry
     /// does not hold takes the section's), read at each step of a contained run and handed to the

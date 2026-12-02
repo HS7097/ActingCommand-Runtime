@@ -52,6 +52,12 @@
 //! region placed by [`DisplayMap::map_region`]. Under a translation a positional box without an
 //! anchor moves whole with the zone of its centre ([`Zone::of_centre`]) and keeps its size;
 //! `straddles_zones` is no longer given.
+//!
+//! Workflow #392 DA-2b-B (`contracts/display-adapter.md` section 10): the input side sends under
+//! the translations the frame gate admits ([`DisplayMap::admit_input`]); a point drawn in a box
+//! moves with the zones the box moved with, and a box or a point found on the scale frame goes
+//! back to the base box or point placed there ([`DisplayMap::base_input_box`],
+//! [`DisplayMap::base_point`]).
 
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
@@ -85,6 +91,9 @@ mod gate_392_nearest;
 // centre.
 #[cfg(test)]
 mod gate_392_da2b_a;
+// Workflow #392 DA-2b-B: the input side under a translation; a found box back to its base box.
+#[cfg(test)]
+mod gate_392_da2b_b;
 
 /// A point in one of the adapter's spaces, in pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -548,6 +557,12 @@ pub enum InputMapError {
 struct InputBound {
     scale: Rect,
     device: Rect,
+    /// Workflow #392 DA-2b-B: the zones the box moved with, across and down, when they are not
+    /// each point's own: an explicit anchor's, or under a translation the zones of the box's
+    /// centre. A point drawn in the box moves with them, so it lands where it was drawn in the
+    /// box. `None` for the frame's bound and under every map whose anchor area is the base, where
+    /// every zone places a coordinate at the same place.
+    zones: Option<(Zone, Zone)>,
 }
 
 /// Workflow #392 DA-NEAREST: a point of an input in the scale frame, and the device pixel it is
@@ -926,9 +941,19 @@ impl DisplayMap {
         anchor: Option<Anchor>,
     ) -> Result<InputBound, DisplayMapUnresolved> {
         let scale = self.region_in_frame(region, anchor, true, DisplayLocation::InputMap)?;
+        // Workflow #392 DA-2b-B: the zones the whole box moved with, which its points take.
+        let zones = match anchor {
+            Some(anchor) => Some(anchor.zones()),
+            None if self.kind == DisplayMapKind::Translate => Some((
+                Zone::of_centre(region.x, region.width, self.base.width()),
+                Zone::of_centre(region.y, region.height, self.base.height()),
+            )),
+            None => None,
+        };
         Ok(InputBound {
             scale,
             device: self.device_input_box(scale)?,
+            zones,
         })
     }
 
@@ -939,13 +964,22 @@ impl DisplayMap {
         point: Point,
         anchor: Option<Anchor>,
     ) -> Result<Point, DisplayMapUnresolved> {
-        let (zone_x, zone_y) = match anchor {
-            Some(anchor) => anchor.zones(),
-            None => (
+        self.map_point_with(point, anchor.map(Anchor::zones))
+    }
+
+    /// [`Self::map_point`] with the zones `zones` in place of the point's own (Workflow #392
+    /// DA-2b-B: the zones of the box the point was drawn in).
+    fn map_point_with(
+        &self,
+        point: Point,
+        zones: Option<(Zone, Zone)>,
+    ) -> Result<Point, DisplayMapUnresolved> {
+        let (zone_x, zone_y) = zones.unwrap_or_else(|| {
+            (
                 Zone::of(point.x, self.base.width()),
                 Zone::of(point.y, self.base.height()),
-            ),
-        };
+            )
+        });
         let x = self.place_x(point.x, zone_x) - self.frame_offset.x;
         let y = self.place_y(point.y, zone_y) - self.frame_offset.y;
         let inside = (0..i64::from(self.scale_frame.width())).contains(&x)
@@ -1049,11 +1083,15 @@ impl DisplayMap {
     /// axis's factor whatever it is (1334x750: 667/640 and 25/24; 5/4), where DA-3 fix 1 admitted
     /// only the factors whose double is whole and refused every other `input_scale_unsupported`: a
     /// point that rounds outside its device box now goes to the box's nearest pixel
-    /// ([`Self::device_input`]), so no point is refused for which point was drawn.
+    /// ([`Self::device_input`]), so no point is refused for which point was drawn. Workflow #392
+    /// DA-2b-B: a translation of an uncropped, upright frame whose anchor area holds the base
+    /// ([`Self::anchors_hold_the_base`]), the translations the kernel's frame gate admits, is
+    /// admitted too; a translation whose anchor area is smaller than the base along either axis
+    /// is still `translation_unsupported`, as at the frame gate.
     pub fn admit_input(&self, _action: &InputAction) -> Result<(), DisplayMapUnresolved> {
         let problem = if self.turn.is_some() {
             Some(DisplayProblem::OrientationMismatch)
-        } else if self.kind == DisplayMapKind::Translate || self.crop.is_some() {
+        } else if self.crop.is_some() || !self.anchors_hold_the_base() {
             Some(DisplayProblem::TranslationUnsupported)
         } else {
             None
@@ -1078,6 +1116,81 @@ impl DisplayMap {
                 current: self.frame,
             })
         }
+    }
+
+    /// Workflow #392 DA-2b-A fix round 1, DA-2b-B (`contracts/display-adapter.md` section 8,
+    /// "Translations"): whether the anchor area is at least the base along both axes. The
+    /// identity and a pure scale have the base itself as their anchor area. On an uncropped frame
+    /// whose anchor area holds the base every box of positive size inside the base is placed
+    /// inside the scale frame, a positional box with its own size and a search hint with at least
+    /// its own, so no placement is refused; the kernel's frame gate and [`Self::admit_input`]
+    /// refuse every other translation.
+    pub fn anchors_hold_the_base(&self) -> bool {
+        self.anchor_area.width >= i64::from(self.base.width())
+            && self.anchor_area.height >= i64::from(self.base.height())
+    }
+
+    /// Workflow #392 DA-2b-B (`contracts/display-adapter.md` section 10, "Found boxes"): a box
+    /// found on the scale frame (a template's match, a located text, a candidate's click placed
+    /// from its anchor's match) as the base box an input is drawn in: the one box of its size the
+    /// map moves, whole with the zone of its centre ([`Self::map_input_box`]'s placement), onto
+    /// it, so that an input drawn in it lands where the box was found. Under every map but a
+    /// translation the scale frame is the base and the box is itself. Along each axis at most one
+    /// zone puts the box there (each zone places the centres of its third at its own stretch of
+    /// the scale space, and the stretches do not overlap when the anchor area holds the base); a
+    /// box whose centre lies between two stretches, in the room the nine-grid gives no base box,
+    /// is `display_map_unresolved` (`between_zones`) at stage `display_input_map`.
+    pub fn base_input_box(&self, found: Rect) -> Result<Rect, DisplayMapUnresolved> {
+        if self.kind != DisplayMapKind::Translate {
+            return Ok(found);
+        }
+        let between = || self.unresolved(DisplayProblem::BetweenZones, DisplayLocation::InputMap);
+        let x = unplace(
+            found.x + self.frame_offset.x,
+            self.anchor_area.x,
+            self.anchor_area.width,
+            self.base.width(),
+            |x| Zone::of_centre(x, found.width, self.base.width()),
+        )
+        .ok_or_else(between)?;
+        let y = unplace(
+            found.y + self.frame_offset.y,
+            self.anchor_area.y,
+            self.anchor_area.height,
+            self.base.height(),
+            |y| Zone::of_centre(y, found.height, self.base.height()),
+        )
+        .ok_or_else(between)?;
+        Ok(Rect::new(x, y, found.width, found.height))
+    }
+
+    /// Workflow #392 DA-2b-B: a point found on the scale frame (the centre of a found box a
+    /// `target_center` click taps) as the base point the map places there by its own zone
+    /// ([`Self::map_point`]); itself under every map but a translation. A point in the room
+    /// between two zones' stretches is `display_map_unresolved` (`between_zones`) at stage
+    /// `display_input_map`, as for [`Self::base_input_box`].
+    pub fn base_point(&self, found: Point) -> Result<Point, DisplayMapUnresolved> {
+        if self.kind != DisplayMapKind::Translate {
+            return Ok(found);
+        }
+        let between = || self.unresolved(DisplayProblem::BetweenZones, DisplayLocation::InputMap);
+        let x = unplace(
+            found.x + self.frame_offset.x,
+            self.anchor_area.x,
+            self.anchor_area.width,
+            self.base.width(),
+            |x| Zone::of(x, self.base.width()),
+        )
+        .ok_or_else(between)?;
+        let y = unplace(
+            found.y + self.frame_offset.y,
+            self.anchor_area.y,
+            self.anchor_area.height,
+            self.base.height(),
+            |y| Zone::of(y, self.base.height()),
+        )
+        .ok_or_else(between)?;
+        Ok(Point::new(x, y))
     }
 
     /// Workflow #392 DA-5ab (`contracts/display-adapter.md` sections 10 and 11): the one exit an
@@ -1353,6 +1466,7 @@ impl DisplayMap {
         InputBound {
             scale: self.full_frame(),
             device: Rect::new(0, 0, i64::from(frame.width()), i64::from(frame.height())),
+            zones: None,
         }
     }
 
@@ -1370,7 +1484,9 @@ impl DisplayMap {
 
     /// A base point of an input in the scale frame and in device-frame pixels, inside the device
     /// frame and inside `within`, the box it was drawn in, when it has one (else the frame:
-    /// [`Self::kept_within`]).
+    /// [`Self::kept_within`]). Workflow #392 DA-2b-B: a point drawn in a box moves with the zones
+    /// the box moved with (under a translation the zones of its centre), so it keeps its place in
+    /// the box; a point drawn in no box moves with its own.
     fn device_input_point(
         &self,
         x: i32,
@@ -1378,7 +1494,10 @@ impl DisplayMap {
         within: Option<InputBound>,
     ) -> Result<PlacedPoint, InputMapError> {
         let scale = self
-            .map_point(Point::new(i64::from(x), i64::from(y)), None)
+            .map_point_with(
+                Point::new(i64::from(x), i64::from(y)),
+                within.and_then(|bound| bound.zones),
+            )
             .map_err(InputMapError::Unresolved)?;
         let device = self.kept_within(
             scale,
@@ -1521,6 +1640,25 @@ fn place(value: i64, zone: Zone, area_start: i64, area_length: i64, base: u32) -
         Zone::End => room,
     };
     area_start + value + offset
+}
+
+/// Workflow #392 DA-2b-B: the base coordinate [`place`] puts at `placed` of the scale space along
+/// one axis, when one does: for each zone the coordinate its offset gives, kept when `zone_of`
+/// (the rule that zone is judged by, of a coordinate or of a box's centre) puts it in that zone.
+/// `None` when no zone does: `placed` lies in the room between two zones' stretches.
+fn unplace(
+    placed: i64,
+    area_start: i64,
+    area_length: i64,
+    base: u32,
+    zone_of: impl Fn(i64) -> Zone,
+) -> Option<i64> {
+    [Zone::Start, Zone::Middle, Zone::End]
+        .into_iter()
+        .find_map(|zone| {
+            let value = placed - place(0, zone, area_start, area_length, base);
+            (zone_of(value) == zone).then_some(value)
+        })
 }
 
 /// The insets of `area` (none for the screen); the safe area needs read insets that leave a

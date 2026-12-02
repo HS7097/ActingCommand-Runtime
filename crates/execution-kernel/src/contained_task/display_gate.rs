@@ -41,13 +41,21 @@
 //! Lab operation's input leaves under (`DisplayMap::send_input`, the run's exit).
 //!
 //! Workflow #392 DA-2b-A: the kernel's own regions are placed by the same map: a stability
-//! region and a still-frames region are positional boxes. What this slice does not do under a
-//! translation is refused before it starts, with the input side's token
-//! (`translation_unsupported`): an input the kernel would draw from what it recognised
-//! ([`refuse_translated_input`]) and a scan's or a list reading's viewports, which move the list
-//! by input ([`refuse_translated_scan`]).
+//! region and a still-frames region are positional boxes. What that slice did not do under a
+//! translation was refused before it started, with the input side's token
+//! (`translation_unsupported`): an input the kernel would draw from what it recognised and a
+//! scan's or a list reading's viewports, which move the list by input
+//! ([`refuse_translated_scan`], still refused).
+//!
+//! Workflow #392 DA-2b-B (`contracts/display-adapter.md` section 10): the kernel draws every input
+//! of a translated frame in base pixels as on any other frame, and the host maps it. A box an
+//! input follows that recognition found on the scale frame (a target's match or located text, a
+//! candidate's click placed from its anchor's match) is first brought back to the base box the
+//! frame's map places there ([`base_click_box`]), and a `target_center` tap to the base point at
+//! the placed box's centre ([`base_centre_tap`]); one that lies between two zones' stretches is
+//! `display_map_unresolved` (`between_zones`) at `display_input_map`, before anything is drawn.
 
-use super::{ContainedTaskError, ExecutionKernelCode, Resolution, scene_from_pixels};
+use super::{ClickRect, ContainedTaskError, ExecutionKernelCode, Resolution, scene_from_pixels};
 use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
@@ -183,24 +191,13 @@ impl Resolution {
         // smaller than the base along either axis (a display narrower than the base's ratio
         // scaled by height, one wider scaled by width, or insets that leave the anchors less than
         // the base), whose room is negative there: some regions would collapse when placed.
-        if map.crop().is_some() || !anchors_hold_the_base(&map) {
+        // Workflow #392 DA-2b-B: the adapter's own test (`DisplayMap::anchors_hold_the_base`), the
+        // one the input side admits a translation by.
+        if map.crop().is_some() || !map.anchors_hold_the_base() {
             return Err(waits(DisplayProblem::TranslationUnsupported));
         }
         Ok(map)
     }
-}
-
-/// Workflow #392 DA-2b-A, fix round 1 (`contracts/display-adapter.md` section 8, "Translations"):
-/// whether the anchor area of `map` is at least the base along both axes. The identity and a pure
-/// scale have the base itself as their anchor area. The invariant the gate keeps by refusing every
-/// other translation: on an uncropped frame whose anchor area holds the base, every region of
-/// positive size inside the base is placed inside the scale frame, a positional box with its own
-/// size and a search hint with at least its own (`DisplayMap::map_region`), so that no placement a
-/// frame through the gate meets is refused.
-fn anchors_hold_the_base(map: &DisplayMap) -> bool {
-    let anchors = map.anchor_area();
-    let base = map.base();
-    anchors.width >= i64::from(base.width()) && anchors.height >= i64::from(base.height())
 }
 
 /// Workflow #392 DA-2b-A (`contracts/display-adapter.md` sections 4 and 8): a translated frame's
@@ -320,33 +317,98 @@ pub(super) fn placed_evaluator<'e>(
     })
 }
 
-/// Workflow #392 DA-2b-A: an input the kernel would draw on a frame under `map`. Under a
-/// translation the input side sends nothing (`DisplayMap::admit_input`, the host's refusal), and
-/// what the kernel recognised lies in the scale frame, not in the base it draws inputs in: the
-/// step is refused before its input is drawn, with the host's token, `display_map_unresolved`
-/// (`translation_unsupported`) at stage `display_input_map`, the frame's and the base's sizes.
-pub(super) fn refuse_translated_input(map: &DisplayMap) -> Result<(), ContainedTaskError> {
-    refuse_translated(map, DisplayLocation::InputMap)
-}
-
 /// Workflow #392 DA-2b-A: a scan's or a list reading's viewports on a frame under `map`. Under a
 /// translation they are refused before the session reads anything, `display_map_unresolved`
 /// (`translation_unsupported`) at stage `display_region_map`: the session moves the list by input,
-/// which the input side does not send there, and its track and band are not placed by this slice.
+/// and its track and band, by which it measures its viewports, are not placed (Workflow #392
+/// DA-2b-B leaves them so).
 pub(super) fn refuse_translated_scan(map: &DisplayMap) -> Result<(), ContainedTaskError> {
-    refuse_translated(map, DisplayLocation::RegionMap)
-}
-
-fn refuse_translated(map: &DisplayMap, stage: DisplayLocation) -> Result<(), ContainedTaskError> {
     if map.kind() == DisplayMapKind::Translate {
         return Err(refused(DisplayMapUnresolved {
             problem: DisplayProblem::TranslationUnsupported,
-            stage,
+            stage: DisplayLocation::RegionMap,
             frame: map.frame(),
             base: map.base(),
         }));
     }
     Ok(())
+}
+
+/// Workflow #392 DA-2b-B (`contracts/display-adapter.md` section 10, "Found boxes"): a click box
+/// recognition found on a frame under `map` (a target's match or located text, a candidate's click
+/// placed from its anchor's match), in the base pixels an input is drawn in: under a translation
+/// the one base box of its size the map moves onto it (`DisplayMap::base_input_box`), so the tap
+/// drawn in it lands where the box was found; itself under every other map, whose scale frame is
+/// the base. A box between two zones' stretches is `display_map_unresolved` (`between_zones`) at
+/// stage `display_input_map`.
+pub(super) fn base_click_box(
+    map: &DisplayMap,
+    found: ClickRect,
+) -> Result<ClickRect, ContainedTaskError> {
+    if map.kind() != DisplayMapKind::Translate {
+        return Ok(found);
+    }
+    let base = map
+        .base_input_box(Rect::new(
+            i64::from(found.x),
+            i64::from(found.y),
+            i64::from(found.width),
+            i64::from(found.height),
+        ))
+        .map_err(refused)?;
+    let narrow = |value: i64| i32::try_from(value).map_err(|_| outside_frame(map));
+    Ok(ClickRect {
+        x: narrow(base.x)?,
+        y: narrow(base.y)?,
+        width: narrow(base.width)?,
+        height: narrow(base.height)?,
+    })
+}
+
+/// Workflow #392 DA-2b-B: the tap of a `target_center` click on `rect`, a base box, on a frame
+/// under `map`: its centre `(x + width / 2, y + height / 2)`, as before, under every map but a
+/// translation. Under a translation the box moves with the zone of its centre and a point drawn in
+/// no box with its own, which may differ by half a pixel at a third line; the tap is the base point
+/// the map places at the centre of the placed box (`DisplayMap::base_point`), so it lands at the
+/// centre of the box as found, and `between_zones` when no base point lands there.
+pub(super) fn base_centre_tap(
+    map: &DisplayMap,
+    rect: ClickRect,
+) -> Result<(i32, i32), ContainedTaskError> {
+    if map.kind() != DisplayMapKind::Translate {
+        return Ok((rect.x + rect.width / 2, rect.y + rect.height / 2));
+    }
+    let placed = map
+        .map_region(
+            Rect::new(
+                i64::from(rect.x),
+                i64::from(rect.y),
+                i64::from(rect.width),
+                i64::from(rect.height),
+            ),
+            None,
+            RegionClass::Positional,
+        )
+        .map_err(refused)?;
+    let tap = map
+        .base_point(actingcommand_display_adapter::Point::new(
+            placed.x + placed.width / 2,
+            placed.y + placed.height / 2,
+        ))
+        .map_err(refused)?;
+    let narrow = |value: i64| i32::try_from(value).map_err(|_| outside_frame(map));
+    Ok((narrow(tap.x)?, narrow(tap.y)?))
+}
+
+/// `display_map_unresolved` (`outside_frame`) at stage `display_input_map` for a coordinate of
+/// `map`'s frame that no input coordinate holds.
+fn outside_frame(map: &DisplayMap) -> ContainedTaskError {
+    refused(DisplayMapUnresolved {
+        problem: DisplayProblem::OutsideFrame,
+        stage: DisplayLocation::InputMap,
+        frame: map.frame(),
+        base: map.base(),
+    })
 }
 
 /// Workflow #392 DA-5ab: a Lab frame on its package's base (see [`lab_scene_on_base`]): the

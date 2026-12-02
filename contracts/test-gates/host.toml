@@ -2847,14 +2847,25 @@ tests = [
 ]
 incident = ["#392 DA-4b-D"]
 
-# Workflow #392 DA-4b-D (Alice's ruling 69; work order test 2): editing the declaration file, or changing the instance's model setting, while a run runs changes the map from the next frame: recorded changed (insets_changed) with the rebuilt map, no restart
+# Workflow #392 DA-4b-D (Alice's ruling 69; work order test 2): editing the declaration file, or changing the instance's model setting, while a run runs changes the map from the next frame: recorded changed (insets_changed) with the rebuilt map, no restart; adapted by Workflow #392 DA-2b-B (0.12.123) so that neither waits out its run's window: a 720x1280 package on a 720x1320 handset by width on the screen with the anchors on the safe area is a translation whose anchor area holds the base before and after the top inset of 40, its one input sent on the first map, the first frame after it recorded changed (insets_changed) with top 40 and the rebuilt translation, and the run completes on its target page, read where the anchors below the inset put its mark
 [[gate]]
 coverage = "Y"
 tests = [
     "actingcommand-runtime-host::lib::tests::gate_392_da4bd::da4bd_t2_editing_the_declaration_changes_the_map_at_the_next_frame",
     "actingcommand-runtime-host::lib::tests::gate_392_da4bd::da4bd_t2_changing_the_model_setting_changes_the_map_at_the_next_frame",
 ]
-incident = ["#392 DA-4b-D"]
+incident = ["#392 DA-4b-D", "#392 DA-2b-B"]
+
+# Workflow #392 DA-2b-B (0.12.123; the coordinator's work order, its tests; the owner's ruling of 2026-12-03; contracts/display-adapter.md sections 2, 8 and 10; contracts/runtime-config.md, "An instance's display layout"): a 1280x720 package of four inputs (taps drawn in boxes whose centres lie in the first, the middle and the last third, the middle one across the first third line, and a swipe from the first third to the last) on an emulator instance whose entry writes the rule by height on the screen, on a game root without display-layout.json: on 1560x720 and 1334x750 the run recognises its pages and completes, the device and the input intents receive every input at the base point the effect intent records moved by the share of the room of its box centre's third and scaled by the hand rule, the run's geometry record names the rule and the translation (1/1 on 1560x720, 25/24 on 1281x720, by height on the screen, declared), and the task evidence pairs every input linked with no source_mismatch (1); a game root whose display-layout.json scales by width decides over the instance's rule: on 1560x720 its translation's anchor area is lower than the base and the run is refused translation_unsupported before any input, its record naming the game's rule (2); without a rule, and with it on 1280x720 and 2560x1440, the same package sends the base inputs and twice them as before, the records naming no map and the pure scale; without a rule 1560x720 is refused layout_undeclared with no input (3); the rule set by one instruction of the three keys while the Runtime runs makes the next run on 1560x720 translate and complete, and clearing it makes the run after refused again (4)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_392_da2b_b::da2b_b_an_instances_rule_maps_every_tap_and_drag_of_a_translated_run",
+    "actingcommand-runtime-host::lib::tests::gate_392_da2b_b::da2b_b_a_game_layout_decides_over_the_instances_rule",
+    "actingcommand-runtime-host::lib::tests::gate_392_da2b_b::da2b_b_without_a_rule_and_on_the_base_and_a_pure_scale_a_run_is_as_before",
+    "actingcommand-runtime-host::lib::tests::gate_392_da2b_b::da2b_b_the_rule_is_settable_and_the_next_run_reads_it",
+]
+incident = ["#392 DA-2b-B"]
 
 # Workflow #392 DA-4b-D (work order test 3; #420 S4): a malformed file, one model in two files, a model no file declares and a file without the frame's form each end the run at its first frame with no input, display_map_unresolved with its display_problem
 [[gate]]
