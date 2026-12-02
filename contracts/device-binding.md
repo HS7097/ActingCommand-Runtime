@@ -746,7 +746,11 @@ which replace what the earlier items say of inertness, of the input and of a run
 - **The preparation.** Its input's open is one read-only `acib hid-probe --device-key <key>
   --key-salt-env ACTINGCOMMAND_ACIB_KEY_SALT --wait-ms 4000 --timeout-ms 10000` (the Runtime waits
   12 s): it passes when the display service and the HID service answer and the HID service lists
-  the main touchscreen; its open report names `acib_touch` with its input check passed. Its
+  the main touchscreen (Workflow #479 IOS-PROBE, 0.12.118: the line's `hid_surfaces.touchscreen`,
+  where `acib` writes it; 0.12.116 and 0.12.117 read `touchscreen` at the top of the line, which
+  `acib` never wrote, so the input of no real phone opened: `input_backend_open_failed`, the
+  instance unavailable by its self-check); its open report names `acib_touch` with its input
+  check passed. Its
   capture's first frame is the capture check and, as its open reached nothing, its connection's
   too: a first frame that passes its check passes the capture open report's `connection`, so the
   capture entry of the self-check passes as an Android handset's does. Nothing touches the screen.
