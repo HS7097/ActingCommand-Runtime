@@ -515,7 +515,9 @@
     "start_commit_reserve_bytes": 17179869184,
     "start_spacing_ms": 30000,
     "relief_commit_bytes": 6442450944,
-    "relief_confirm_ms": 30000
+    "relief_confirm_ms": 30000,
+    "start_ramp_ms": 300000,
+    "start_ramp_reserve_bytes": 6442450944
   },
   "emulator_host": {
     "next_start": "foreground",

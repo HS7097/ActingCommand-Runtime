@@ -175,13 +175,16 @@ actingcommand_contract::outcome_codes! {
         /// Warning (#503 MEM). Automatic emulator starts are held: the host's available commit is
         /// below `emulator_control.start_commit_reserve_bytes`. Once per short episode, host-wide,
         /// for the instance first in line (keys `alias`, `commit_available_bytes`,
-        /// `commit_limit_bytes`, `commit_reserve_bytes`, `idle_action` for an idle wake). A
-        /// `runtime.failed` record under the instance's links and its report line.
+        /// `commit_limit_bytes`, `commit_reserve_bytes`, `idle_action` for an idle wake; #503
+        /// MEM-4: `commit_ramp_reserve_bytes` and `commit_ramp_count`, the share of the emulators
+        /// just started, while it is not 0). A `runtime.failed` record under the instance's links
+        /// and its report line.
         EmulatorAutostartCommitShort => "emulator_autostart_commit_short": warning / none,
         /// Info (#503 MEM). The host's available commit is back at or above the reserve and the
         /// held automatic start goes on (keys `alias`, `elapsed_ms` since the episode began,
-        /// `commit_available_bytes`, `commit_limit_bytes`, `commit_reserve_bytes`). A
-        /// `runtime.failed` record under the instance's links and its report line.
+        /// `commit_available_bytes`, `commit_limit_bytes`, `commit_reserve_bytes`; #503 MEM-4: the
+        /// share as on the short line). A `runtime.failed` record under the instance's links and
+        /// its report line.
         EmulatorAutostartCommitReady => "emulator_autostart_commit_ready": info / none,
         /// Warning (#503 MEM). The host's commit could not be read; the automatic start goes on
         /// without the headroom check. Once per failing streak (keys `alias`, `failure_code` the
@@ -212,7 +215,9 @@ actingcommand_contract::outcome_codes! {
         /// Warning (#503 MEM-3). The start gate held the Start of the recovery ladder's
         /// emulator-restart rung: the host's available commit is below
         /// `emulator_control.start_commit_reserve_bytes` (keys `commit_available_bytes`,
-        /// `commit_limit_bytes`, `commit_reserve_bytes`). The cause of the rung's
+        /// `commit_limit_bytes`, `commit_reserve_bytes`; #503 MEM-4: plus the share of the
+        /// emulators just started, `commit_ramp_reserve_bytes` and `commit_ramp_count`, while it is
+        /// not 0). The cause of the rung's
         /// `recovery_ladder_interrupted` (the instance sleeps until its idle wake), or of its
         /// `recovery_rung_skipped_start_held` (it stopped nothing).
         RecoveryEmulatorStartCommitShort => "recovery_emulator_start_commit_short": warning / none,

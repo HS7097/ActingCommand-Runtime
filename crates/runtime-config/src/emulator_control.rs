@@ -46,6 +46,19 @@
 //!
 //! The performance monitor's sample reads both at every sample, so an instruction changes each
 //! while the Runtime runs. No per-instance form.
+//!
+//! #503 MEM-4 (`contracts/emulator-control.md`, "Commit headroom and spacing"; `actingd-config`
+//! revision 41) adds the share of the emulators just started to the start gate's reserve:
+//!
+//! - `start_ramp_ms` (default 300 000; `0..=3600000`, `0` counts none): how long after an
+//!   emulator's Start of any kind returned the gate still counts it, unless a Stop has returned it
+//!   stopped (a failed Stop leaves it counted);
+//! - `start_ramp_reserve_bytes` (default 6 442 450 944, 6 GiB; `0` adds none): what the gate adds
+//!   to `start_commit_reserve_bytes` for each emulator it counts, of another instance than the
+//!   asker's.
+//!
+//! The gate reads both at every ask, as the other two; either `0`, or the reserve `0`, turns the
+//! share off. No per-instance form.
 
 use crate::codes::ConfigValueProblem;
 use crate::effective::ConfigFailure;
@@ -79,6 +92,12 @@ pub const RELIEF_COMMIT_BYTES: &str = "emulator_control.relief_commit_bytes";
 /// #503 MEM-R: how long the available commit stays below the relief line at every sample before
 /// relief acts, in milliseconds.
 pub const RELIEF_CONFIRM_MS: &str = "emulator_control.relief_confirm_ms";
+/// #503 MEM-4: how long after an emulator's Start returned the start gate counts its share, in
+/// milliseconds; `0` counts none.
+pub const START_RAMP_MS: &str = "emulator_control.start_ramp_ms";
+/// #503 MEM-4: the share, in bytes, the start gate adds to the reserve for each emulator it counts;
+/// `0` adds none.
+pub const START_RAMP_RESERVE_BYTES: &str = "emulator_control.start_ramp_reserve_bytes";
 
 /// The smallest `restart_exit_wait_ms`: one second.
 pub const RESTART_EXIT_WAIT_MIN_MS: i64 = 1_000;
@@ -126,6 +145,17 @@ const RELIEF_CONFIRM_RANGE: KeyRange = KeyRange::Integer {
     min: 0,
     max: 600_000,
 };
+/// #503 MEM-4: the bounds of `start_ramp_ms`, none (`0`) to one hour. Schema, not a threshold.
+const START_RAMP_RANGE: KeyRange = KeyRange::Integer {
+    min: 0,
+    max: 3_600_000,
+};
+/// #503 MEM-4: the bounds of `start_ramp_reserve_bytes`, none (`0`) to one tebibyte, as the
+/// reserve's. Schema, not a threshold.
+const START_RAMP_RESERVE_RANGE: KeyRange = KeyRange::Integer {
+    min: 0,
+    max: 1 << 40,
+};
 
 /// The section as the configuration file and the defaults file write it: every member may be
 /// left out and none is unknown (M387 §5.3).
@@ -162,6 +192,13 @@ pub struct EmulatorControlFile {
     relief_commit_bytes: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     relief_confirm_ms: Option<Value>,
+    // Interface anchor `actingd-config` revision 41 (contracts/component-interfaces.md; #503
+    // MEM-4): a Runtime before #503 MEM-4 refuses a file that names either member, because the
+    // section denies unknown members; a file that names neither keeps its revision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    start_ramp_ms: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    start_ramp_reserve_bytes: Option<Value>,
 }
 
 /// emu-watch: a key of the watch, read at every tick of the watch, so an instruction takes
@@ -209,6 +246,21 @@ const fn relief_row(name: &'static str, value_type: ValueType, range: KeyRange) 
     }
 }
 
+/// #503 MEM-4: a key of the share of the emulators just started, read at every ask of the start
+/// gate, so an instruction takes effect at the next one.
+const fn ramp_row(name: &'static str, value_type: ValueType, range: KeyRange) -> KeyRow {
+    KeyRow {
+        name: KeyName::Exact(name),
+        file_path: FilePath::Key,
+        value_type,
+        range,
+        default: DefaultSource::File,
+        settable: Settable::Yes,
+        reader: "MEM-4",
+        since: "0.12.120",
+    }
+}
+
 /// One row per key of the section.
 pub(crate) static ROWS: &[KeyRow] = &[
     KeyRow {
@@ -245,6 +297,12 @@ pub(crate) static ROWS: &[KeyRow] = &[
         RELIEF_CONFIRM_MS,
         ValueType::DurationMs,
         RELIEF_CONFIRM_RANGE,
+    ),
+    ramp_row(START_RAMP_MS, ValueType::DurationMs, START_RAMP_RANGE),
+    ramp_row(
+        START_RAMP_RESERVE_BYTES,
+        ValueType::Integer,
+        START_RAMP_RESERVE_RANGE,
     ),
 ];
 
@@ -323,6 +381,12 @@ pub struct EmulatorStartGateConfig {
     /// #503 MEM-R: how long the available commit stays below the line in effect at every sample
     /// before relief acts, in milliseconds (`0..=600000`).
     pub relief_confirm_ms: u64,
+    /// #503 MEM-4: how long after an emulator's Start returned the gate counts its share, in
+    /// milliseconds (`0..=3600000`; `0` counts none).
+    pub ramp_ms: u64,
+    /// #503 MEM-4: the share, in bytes, the gate adds to the reserve for each emulator it counts
+    /// (`0..=1099511627776`; `0` adds none).
+    pub ramp_reserve_bytes: u64,
 }
 
 impl EmulatorStartGateConfig {
@@ -338,7 +402,22 @@ impl EmulatorStartGateConfig {
             spacing_ms: bounded(value, START_SPACING_MS, START_SPACING_RANGE)?,
             relief_commit_bytes: bounded(value, RELIEF_COMMIT_BYTES, RELIEF_COMMIT_RANGE)?,
             relief_confirm_ms: bounded(value, RELIEF_CONFIRM_MS, RELIEF_CONFIRM_RANGE)?,
+            ramp_ms: bounded(value, START_RAMP_MS, START_RAMP_RANGE)?,
+            ramp_reserve_bytes: bounded(value, START_RAMP_RESERVE_BYTES, START_RAMP_RESERVE_RANGE)?,
         })
+    }
+
+    /// #503 MEM-4: the window and the share of each emulator the gate counts in it, in effect: the
+    /// gate requires `commit_reserve_bytes` plus `ramp_reserve_bytes` for each emulator of another
+    /// instance than the asker's whose Start returned within `ramp_ms` and that no Stop has
+    /// returned stopped since. None (the share off, the gate the reserve alone) while either key
+    /// or the reserve is `0`.
+    pub fn ramp_in_effect(&self) -> Option<(u64, u64)> {
+        if self.ramp_ms == 0 || self.ramp_reserve_bytes == 0 || self.commit_reserve_bytes == 0 {
+            None
+        } else {
+            Some((self.ramp_ms, self.ramp_reserve_bytes))
+        }
     }
 
     /// #503 MEM-R: the relief line in effect, in bytes: the lesser of `relief_commit_bytes` and

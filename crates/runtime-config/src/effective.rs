@@ -546,7 +546,8 @@ impl EffectiveConfig {
     }
 
     /// #503 MEM: the automatic emulator starts' gate keys of the `emulator_control` section in
-    /// effect (`start_commit_reserve_bytes`, `start_spacing_ms`).
+    /// effect (`start_commit_reserve_bytes`, `start_spacing_ms`; #503 MEM-R the relief line's two;
+    /// #503 MEM-4 `start_ramp_ms` and `start_ramp_reserve_bytes`).
     pub fn emulator_start_gate(
         &self,
     ) -> Result<emulator_control::EmulatorStartGateConfig, ConfigFailure> {

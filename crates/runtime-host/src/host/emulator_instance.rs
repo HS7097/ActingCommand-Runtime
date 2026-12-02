@@ -1545,6 +1545,15 @@ impl HostShared {
                 }
             }
         };
+        // #503 MEM-4 (the coordinator's ruling of 12-02): every Stop of any kind that did not fail
+        // comes here, and one that returned its emulator stopped (no process in its outcome; a
+        // Stop the status read after its timeout settled as done included) ends the emulator's
+        // share of the start gate's reserve. A Stop that failed returned above and leaves the
+        // share to its window's end, since its emulator most likely still runs and still takes
+        // its commit.
+        if action == EmulatorInstanceAction::Stop && !outcome.process_started {
+            self.note_emulator_stop_returned(instance_id)?;
+        }
         // Workflow #381 B D6: a Stop that `info` alone confirmed (its process listing failed)
         // is recorded once at Warning before its `command.validated`.
         if action == EmulatorInstanceAction::Stop

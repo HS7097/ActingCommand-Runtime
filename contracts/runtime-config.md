@@ -1024,6 +1024,8 @@ a file that does not name it keeps its revision.
 | `emulator_control.start_spacing_ms` (#503 MEM, since 0.12.102) | milliseconds `0..=600000`, how long after the latest emulator Start of any kind returned an automatic start may go on, on the Runtime clock; `0` spaces nothing | `30000` | yes |
 | `emulator_control.relief_commit_bytes` (#503 MEM-R, since 0.12.105) | integer `0..=1099511627776`, the relief line, in bytes: below the lesser of it and `start_commit_reserve_bytes` for the confirm time the Runtime stops one emulator that runs nothing; `0` turns relief off | `6442450944` | yes |
 | `emulator_control.relief_confirm_ms` (#503 MEM-R, since 0.12.105) | milliseconds `0..=600000`, how long the available commit stays below the relief line at every sample before relief acts, on the Runtime clock; `0` acts at the first sample below it | `30000` | yes |
+| `emulator_control.start_ramp_ms` (#503 MEM-4, since 0.12.120) | milliseconds `0..=3600000`, how long after an emulator's Start of any kind returned the start gate still counts its share, on the Runtime clock; `0` counts none | `300000` | yes |
+| `emulator_control.start_ramp_reserve_bytes` (#503 MEM-4, since 0.12.120) | integer `0..=1099511627776`, the share, in bytes, the start gate adds to `start_commit_reserve_bytes` for each emulator of another instance than the asker's whose Start returned within `start_ramp_ms` and that no Stop has returned stopped since; `0` adds none | `6442450944` | yes |
 
 A value outside its range is `config_value_invalid` (`out_of_range`, with `range_min` and
 `range_max`) at start, in `check-config` and in `ConfigureSettings`; a value that is no integer is
@@ -1081,6 +1083,17 @@ rule refuses a value (the lesser of the two is taken). The keys are `hidden` in 
 tiers, as the gate's: a person sets them with `actingctl config set`, MCP `ac_config_set` or the
 configuration file. A file that names neither keeps its revision, and the defaults file's values
 apply.
+
+**The share of the emulators just started (#503 MEM-4, since 0.12.120; `actingd-config` revision
+41; [emulator-control.md](emulator-control.md), "Commit headroom and spacing").** An emulator
+takes its commit over minutes after its Start returns, so the start gate (an automatic start's and
+the ladder's rung's) requires `start_commit_reserve_bytes` plus `start_ramp_reserve_bytes` for
+each emulator of another instance than the asker's whose Start of any kind returned within
+`start_ramp_ms` and that no Stop has returned stopped since (a failed Stop leaves it counted),
+an emulator started again counted once from its latest Start. Either key `0`, or the reserve
+`0`, turns the share off. Both keys are settable and read at every ask of the gate; no
+per-instance form; no cross-key rule refuses a value; `hidden` in the console's tiers, as the
+gate's. A file that names neither keeps its revision, and the defaults file's values apply.
 
 ## The `emulator_host` section (Workflow #511 HOSTDESK-2)
 
