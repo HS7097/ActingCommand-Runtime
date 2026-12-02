@@ -2672,7 +2672,7 @@ impl RuntimeHost {
                 owner_epoch,
                 links: shared.events.system_links()?,
                 preparation_boundary: &preparation_boundary,
-                clock: shared.clock.as_ref(),
+                clock: &shared.clock,
                 startup_discovery: startup_discovery?,
             })?;
             installation::set_prepared(

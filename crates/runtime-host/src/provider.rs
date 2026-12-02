@@ -10,7 +10,7 @@ mod gate_hs4;
 mod gate_463_kb1;
 
 use crate::codes::{HostCode, HostLocation};
-use crate::{RuntimeHostError, RuntimeHostResult};
+use crate::{RuntimeClock, RuntimeHostError, RuntimeHostResult, SystemRuntimeClock};
 use actingcommand_contract::codes::{ContractLocation, SharedCode};
 use actingcommand_contract::outcome::Location;
 use actingcommand_contract::{
@@ -22,12 +22,12 @@ use actingcommand_contract::{
 use actingcommand_device::{
     AcibCaptureSource, Adb, AdbConfig, CaptureBackend, CaptureBackendChoice, CaptureBackendConfig,
     DeviceError, DeviceErrorCategory, DeviceErrorDiagnosticMessage, DeviceErrorSensitivity,
-    DeviceLocation, DeviceResult, DeviceTarget, InputBackend, MumuApplicationState,
-    MumuDiscoveryReport, MumuManagerReads, NemuAppIndex, NemuAppIndexProblem,
-    NemuApplicationTarget, NemuInputConfig, NemuIpcSession, NemuResolutionReason,
-    NemuSessionBackends, PreparedSegmentedSwipePlan, SystemMumuManagerReads, TouchBackendChoice,
-    TouchBackendConfig, create_touch_backend_for_fenced_input, discover_mumu_installation,
-    mumu_state_wait,
+    DeviceLocation, DeviceResult, DeviceTarget, InputBackend, ManagerVersionFailure,
+    MumuApplicationState, MumuDiscoveryReport, MumuManagerReads, MumuManagerVersion, NemuAppIndex,
+    NemuAppIndexProblem, NemuApplicationTarget, NemuInputConfig, NemuIpcSession,
+    NemuResolutionReason, NemuSessionBackends, PreparedSegmentedSwipePlan, SystemMumuManagerReads,
+    TouchBackendChoice, TouchBackendConfig, create_touch_backend_for_fenced_input,
+    discover_mumu_installation, mumu_state_wait,
 };
 use actingcommand_device::{AdbDeviceStateShell, DeviceStateShell};
 use actingcommand_device::{AdbTrackDevices, DeviceSerial, TrackDevicesEvent, TrackDevicesStopper};
@@ -63,6 +63,19 @@ type InstanceStateReader = Arc<dyn Fn(&Path, u16) -> DeviceResult<InstanceState>
 /// production (`MUMU_MANAGER_COMMAND_TIMEOUT`), a fake in the registry's tests.
 type ApplicationStateReader =
     Arc<dyn Fn(&Path, u16, &str) -> DeviceResult<MumuApplicationState> + Send + Sync>;
+
+/// #503 NEMU-VER: the bounded `MuMuManager version` read of the installation a paired Nemu open
+/// of the given capture resolves, bounded by the given timeout:
+/// `actingcommand_device::read_nemu_input_version` in production, a fake in the registry's tests.
+type ManagerVersionReader =
+    Arc<dyn Fn(&CaptureBackendConfig, Duration) -> DeviceResult<MumuManagerVersion> + Send + Sync>;
+
+/// #503 NEMU-VER: the waits between the reads of `MuMuManager version` a paired open makes when
+/// a read gives an answer the Nemu input cannot use, neither past its bound nor below the floor:
+/// three reads in all, one second after the first and two seconds after the second, on the
+/// Runtime clock (`RuntimeClock::pause`). Constants of this build, not configuration
+/// (`contracts/device-binding.md`, "Backends").
+const MANAGER_VERSION_READ_WAITS: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(2)];
 
 /// #402 HS-3: the paired Nemu open itself, `NemuIpcSession::open` in production; the registry's
 /// tests put a fake in its place, which opens no device.
@@ -479,6 +492,11 @@ struct EntryEndpoint {
     /// package and root, in memory only. Only a rebinding drops it (#402 HS-5b, HS3-4: the
     /// application stopping or starting keeps it); the next paired open then reads again.
     resolved_nemu_app_index: Option<NemuAppIndex>,
+    /// #503 NEMU-VER: the `MuMuManager version` a paired open of this binding read and the Nemu
+    /// input accepted, in memory only, as `resolved_nemu_app_index` is kept: the version is the
+    /// installation's, so a later paired open reads nothing. Only a rebinding drops it; the next
+    /// paired open then reads again.
+    nemu_manager_version: Option<MumuManagerVersion>,
 }
 
 /// #402 HS-3 (design HS-M §4.1 item 3): where a paired Nemu open reads its application's state.
@@ -631,10 +649,13 @@ impl NemuPortCheck {
 }
 
 /// What a paired Nemu open reads and opens through: the CAP-IDX `info -v <index>` read, the #402
-/// HS-3 `app info -pkg` read and the paired open itself (the registry's own, or its tests' fakes).
+/// HS-3 `app info -pkg` read, the #503 NEMU-VER `version` read and the clock its waits run on, and
+/// the paired open itself (the registry's own, or its tests' fakes).
 struct NemuOpenReads<'a> {
     instance_state: &'a InstanceStateReader,
     application_state: &'a ApplicationStateReader,
+    manager_version: &'a ManagerVersionReader,
+    clock: &'a dyn RuntimeClock,
     open: &'a NemuSessionOpener,
 }
 
@@ -732,6 +753,7 @@ impl ExecutionBackendEntry {
             configuration: registration.configuration,
             capabilities,
             resolved_nemu_app_index: None,
+            nemu_manager_version: None,
         };
         if endpoint.state.is_pending() {
             let host = endpoint.application_target.host.clone();
@@ -981,7 +1003,7 @@ impl ExecutionBackendEntry {
     ) -> DeviceResult<Option<actingcommand_device::OpenedBackend<NemuSessionBackends>>> {
         // Same pending guard as `open_input` / `open_capture`: a paired session is opened on
         // the bound target only, with the binding's index after the same CAP-IDX port check.
-        let (input, capture, port_check, source, resolved) = {
+        let (input, capture, port_check, source, resolved, version) = {
             let endpoint = self.endpoint();
             if endpoint.input.requested != TouchBackendChoice::NemuIpc {
                 return Ok(None);
@@ -993,6 +1015,7 @@ impl ExecutionBackendEntry {
                 endpoint.nemu_port_check(),
                 endpoint.application_state_source(),
                 endpoint.resolved_nemu_app_index,
+                endpoint.nemu_manager_version,
             )
         };
         if let Some(port_check) = port_check {
@@ -1024,6 +1047,16 @@ impl ExecutionBackendEntry {
             }
         };
         let application = NemuApplicationTarget::new(&self.application_id, app_index)?;
+        // #503 NEMU-VER: the version the Nemu input requires is the installation's, read once
+        // for the binding; a later paired open reads nothing until a rebinding.
+        if version.is_none() {
+            let version = self
+                .read_manager_version(&capture, input.adb_config.command_timeout, reads)
+                .map_err(|error| {
+                    actingcommand_device::observe_open_failure(nemu_pair_open_report(), error)
+                })?;
+            self.endpoint().nemu_manager_version = Some(version);
+        }
         (reads.open)(
             capture,
             application,
@@ -1098,6 +1131,54 @@ impl ExecutionBackendEntry {
             Err(error) => {
                 let problem = actingcommand_device::application_state_read_problem(&error);
                 Err(error.with_nemu_app_index_problem(problem))
+            }
+        }
+    }
+
+    /// #503 NEMU-VER (`contracts/device-binding.md`, "Backends"): the `MuMuManager version` of the
+    /// installation a paired open of `capture` resolves, read through `reads` and bounded by
+    /// `timeout` (the instance's adb command timeout), when the Nemu input accepts it. A read whose
+    /// answer it cannot use is read again, unless the read passed its bound or answered a version
+    /// below the floor: after the waits of [`MANAGER_VERSION_READ_WAITS`] on the Runtime clock,
+    /// three reads in all. The last failure names the step as before (`manager_version_failed`,
+    /// past its bound `manager_version_timeout`) with the time of all its reads, its problem, its
+    /// exit code and how many reads were made. A failure that is no read (a capture that resolves
+    /// no installation) is the open's as before: read once and named by no step.
+    fn read_manager_version(
+        &self,
+        capture: &CaptureBackendConfig,
+        timeout: Duration,
+        reads: &NemuOpenReads<'_>,
+    ) -> DeviceResult<MumuManagerVersion> {
+        let started = std::time::Instant::now();
+        let mut waits = MANAGER_VERSION_READ_WAITS.iter();
+        let mut attempts = 1_u32;
+        loop {
+            let error = match (reads.manager_version)(capture, timeout) {
+                Ok(version) => return Ok(version),
+                Err(error) => error,
+            };
+            let Some(failure) = error.manager_version_failure() else {
+                return Err(error);
+            };
+            match waits.next() {
+                Some(wait) if failure.problem.read_again() => {
+                    reads.clock.pause(*wait);
+                    attempts += 1;
+                }
+                _ => {
+                    return Err(error
+                        .with_manager_version_failure(ManagerVersionFailure {
+                            attempts,
+                            ..failure
+                        })
+                        .with_paired_open_step(
+                            actingcommand_device::PairedOpenStep::ManagerVersion,
+                            started.elapsed(),
+                            Some(self.application_id.clone()),
+                            capture.nemu.instance_id.map(i64::from),
+                        ));
+                }
             }
         }
     }
@@ -1389,6 +1470,11 @@ pub struct ExecutionBackendRegistry {
     instance_state_reader: InstanceStateReader,
     /// #402 HS-3: the bounded `app info -pkg` read of a paired open without a configured index.
     application_state_reader: ApplicationStateReader,
+    /// #503 NEMU-VER: the bounded `version` read of a paired open of a binding that read none.
+    manager_version_reader: ManagerVersionReader,
+    /// #503 NEMU-VER: the Runtime clock the waits between those reads run on (the system's until
+    /// the host's is handed over, `with_runtime_clock`).
+    clock: Arc<dyn RuntimeClock>,
     /// #402 HS-3: the paired Nemu open.
     nemu_session_opener: NemuSessionOpener,
 }
@@ -1401,6 +1487,11 @@ fn mumu_instance_state_reader() -> InstanceStateReader {
 /// #402 HS-3: the production `control -v <index> app info -pkg <package>` read.
 fn mumu_application_state_reader() -> ApplicationStateReader {
     Arc::new(actingcommand_device::read_application_state)
+}
+
+/// #503 NEMU-VER: the production `MuMuManager version` read of the Nemu input.
+fn nemu_manager_version_reader() -> ManagerVersionReader {
+    Arc::new(actingcommand_device::read_nemu_input_version)
 }
 
 /// #402 HS-3: the production paired Nemu open.
@@ -1419,6 +1510,8 @@ impl ExecutionBackendRegistry {
             discovery: None,
             instance_state_reader: mumu_instance_state_reader(),
             application_state_reader: mumu_application_state_reader(),
+            manager_version_reader: nemu_manager_version_reader(),
+            clock: Arc::new(SystemRuntimeClock::new()),
             nemu_session_opener: nemu_session_opener(),
         };
         for registration in registrations {
@@ -1450,6 +1543,8 @@ impl ExecutionBackendRegistry {
             discovery,
             instance_state_reader: mumu_instance_state_reader(),
             application_state_reader: mumu_application_state_reader(),
+            manager_version_reader: nemu_manager_version_reader(),
+            clock: Arc::new(SystemRuntimeClock::new()),
             nemu_session_opener: nemu_session_opener(),
         };
         for spec in instances {
@@ -1511,6 +1606,27 @@ impl ExecutionBackendRegistry {
         vision_provider: Arc<dyn RecognitionVisionProvider>,
     ) -> Self {
         self.vision_provider = Some(vision_provider);
+        self
+    }
+
+    /// #503 NEMU-VER: the Runtime clock the waits between a paired open's reads of `MuMuManager
+    /// version` run on: the host's own, handed over at the provider startup
+    /// (`ProviderStartup::runtime_clock`), or a test's.
+    pub fn with_runtime_clock(mut self, clock: Arc<dyn RuntimeClock>) -> Self {
+        self.clock = clock;
+        self
+    }
+
+    /// #503 NEMU-VER tests: replaces the `MuMuManager version` read with a fake.
+    #[cfg(test)]
+    pub(crate) fn with_manager_version_reader(
+        mut self,
+        reader: impl Fn(&CaptureBackendConfig, Duration) -> DeviceResult<MumuManagerVersion>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        self.manager_version_reader = Arc::new(reader);
         self
     }
 
@@ -1873,6 +1989,8 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
                 &NemuOpenReads {
                     instance_state: &self.instance_state_reader,
                     application_state: &self.application_state_reader,
+                    manager_version: &self.manager_version_reader,
+                    clock: self.clock.as_ref(),
                     open: &self.nemu_session_opener,
                 },
             ),
@@ -2154,8 +2272,10 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
         }
         endpoint.bind_capture_index();
         // #402 HS-3 (design HS-M §4.1): a rebinding drops the resolved Nemu application index;
-        // the next paired open (the start's preparation) reads it again.
+        // the next paired open (the start's preparation) reads it again. #503 NEMU-VER: so it
+        // does the `MuMuManager version` the binding's paired open read.
         endpoint.resolved_nemu_app_index = None;
+        endpoint.nemu_manager_version = None;
         Ok(())
     }
 

@@ -329,6 +329,7 @@ fn registry(
                 package,
             )
         })
+        .with_manager_version_reader(hs3::accepted_version)
         .with_nemu_session_opener(move |_, application, _, _| {
             Err(opener.open(application.app_index().index()))
         })
@@ -1559,6 +1560,7 @@ fn display_missing() -> DeviceError {
             application_id: Some(hs3::PACKAGE.to_owned()),
             instance_index: Some(i64::from(INDEX)),
             elapsed: None,
+            manager_version: None,
         },
     )
 }
@@ -1591,6 +1593,7 @@ fn hs5_resolution_kept_across_application_stop() {
                 package,
             )
         })
+        .with_manager_version_reader(hs3::accepted_version)
         .with_nemu_session_opener(hs3::opener(Arc::clone(&opens), display_missing));
 
     hs3::open_fails(&registry, hs3::ALIAS);

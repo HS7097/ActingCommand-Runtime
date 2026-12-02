@@ -116,6 +116,15 @@ pub(super) fn no_device() -> DeviceError {
     DeviceError::fatal("fixture paired open: no device in a test")
 }
 
+/// #503 NEMU-VER: a fake `MuMuManager version` read that answers a version the Nemu input
+/// accepts, so that a paired open goes on to its open (`gate_503_nemu_ver` scripts its own).
+pub(super) fn accepted_version(
+    _: &CaptureBackendConfig,
+    _: Duration,
+) -> DeviceResult<actingcommand_device::MumuManagerVersion> {
+    Ok(actingcommand_device::MumuManagerVersion::parse("6.5.7.0").expect("a four-part version"))
+}
+
 /// A registry of `registration` whose `MuMuManager` answers `document` and whose paired open
 /// fails with `failure()`.
 pub(super) fn answering_registry(
@@ -128,6 +137,7 @@ pub(super) fn answering_registry(
     let registry = ExecutionBackendRegistry::new([registration])
         .expect("the registry builds without nemu_app_index")
         .with_application_state_reader(answering(document, Arc::clone(&reads)))
+        .with_manager_version_reader(accepted_version)
         .with_nemu_session_opener(opener(Arc::clone(&opened), failure));
     (registry, reads, opened)
 }

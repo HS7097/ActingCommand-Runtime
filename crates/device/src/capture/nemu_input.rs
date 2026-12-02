@@ -233,7 +233,9 @@ impl NemuIpcSession {
     /// primes its first frame through the owner exactly like an explicit capture backend
     /// (Workflow #317 sc2): the report's `capture_check` and frame dimensions come from that
     /// frame and the first `capture()` returns it. Without one (an Input command's open, which
-    /// has no committed frame and fails afterwards) nothing is acquired.
+    /// has no committed frame and fails afterwards) nothing is acquired. #503 NEMU-VER: it reads
+    /// no `MuMuManager version`; its caller has read it for the binding
+    /// ([`read_nemu_input_version`]).
     pub fn open(
         capture: CaptureBackendConfig,
         application: NemuApplicationTarget,
@@ -253,21 +255,14 @@ impl NemuIpcSession {
         // Workflow #398 RD-1a (L1): the selection names the targets by their labels.
         let configured_serial = capture.target.configured_label();
         let capture = prepare_capture_backend_config(capture)?;
-        let root = capture
-            .nemu
-            .nemu_folder
-            .as_ref()
-            .ok_or_else(|| DeviceError::fatal("Nemu input installation identity is missing"))?;
-        // #503: a version read that fails names its step and how long it took.
-        let version_started = Instant::now();
-        require_input_version(root, input.command_timeout).map_err(|error| {
-            error.with_paired_open_step(
-                crate::PairedOpenStep::ManagerVersion,
-                version_started.elapsed(),
-                Some(application.application_id.to_string_lossy().into_owned()),
-                capture.nemu.instance_id.map(i64::from),
-            )
-        })?;
+        // #503 NEMU-VER: the `MuMuManager version` the Nemu input requires is read by the open's
+        // caller once per binding, before this open ([`read_nemu_input_version`]); the open still
+        // requires the installation it reads it in.
+        if capture.nemu.nemu_folder.is_none() {
+            return Err(DeviceError::fatal(
+                "Nemu input installation identity is missing",
+            ));
+        }
         let serial = capture.target.label();
         let selection = Arc::new(CaptureSelectionContext {
             requested: CaptureBackendChoice::NemuIpc,
@@ -783,6 +778,7 @@ impl NemuIpcWorkerState {
             }),
             instance_index: Some(i64::from(self.instance_id)),
             elapsed: None,
+            manager_version: None,
         }
     }
 
@@ -1551,45 +1547,125 @@ fn mumu_manager_in_root(root: &Path) -> DeviceResult<std::path::PathBuf> {
     }
 }
 
-fn require_input_version(root: &Path, timeout: Duration) -> DeviceResult<()> {
-    let manager = mumu_manager_in_root(root)?;
-    let manager = manager.as_path();
-    let output = crate::adb::run_text_in_directory_with_timeout(
-        manager
-            .to_str()
-            .ok_or_else(|| DeviceError::fatal("MuMuManager path is not valid Unicode"))?,
-        &["version"],
-        timeout,
-        manager.parent().ok_or_else(unsupported)?,
-    )?;
-    if output.stdout_lossy_decode || output.stdout.len() > 4096 {
-        return Err(
-            DeviceError::fatal("MuMuManager version output is invalid").input_parameter_failure()
-        );
+/// #503 NEMU-VER: the bound of the `MuMuManager version` output the Nemu input reads.
+const INPUT_VERSION_OUTPUT_BYTES: usize = 4096;
+/// #503 NEMU-VER: how much of that output a failure's text keeps, as a shape error of
+/// `mumu_manager` keeps of a document.
+const INPUT_VERSION_EXCERPT_BYTES: usize = 512;
+
+/// #503 NEMU-VER: one `MuMuManager version` read of the installation a paired Nemu open of
+/// `capture` resolves (as [`NemuIpcSession::open`] resolves it), bounded by `timeout` (the
+/// instance's adb command timeout): the version, when the Nemu input accepts it. A failure of the
+/// read names which way its answer could not be used
+/// ([`DeviceError::manager_version_failure`]); a configuration the paired open refuses, or an
+/// installation the capture does not resolve, fails as the open fails, naming none. Reads once:
+/// whether to read again, and when, is the caller's.
+pub fn read_nemu_input_version(
+    capture: &CaptureBackendConfig,
+    timeout: Duration,
+) -> DeviceResult<crate::MumuManagerVersion> {
+    if capture.requested != CaptureBackendChoice::NemuIpc || timeout.is_zero() {
+        return Err(DeviceError::fatal(
+            "Nemu paired session configuration is invalid",
+        ));
     }
-    let checked = (|| -> DeviceResult<()> {
-        let value: serde_json::Value = serde_json::from_str(&output.stdout).map_err(|error| {
-            DeviceError::fatal(format!("MuMuManager version JSON is invalid: {error}"))
+    let capture = prepare_capture_backend_config(capture.clone())?;
+    let root = capture
+        .nemu
+        .nemu_folder
+        .as_ref()
+        .ok_or_else(|| DeviceError::fatal("Nemu input installation identity is missing"))?;
+    require_input_version(root, timeout)
+}
+
+/// The output of a `MuMuManager version` read as a failure's text keeps it: at most
+/// [`INPUT_VERSION_EXCERPT_BYTES`], cut at a character, `...` after a cut.
+fn input_version_excerpt(output: &str) -> String {
+    if output.len() <= INPUT_VERSION_EXCERPT_BYTES {
+        return output.to_owned();
+    }
+    let mut end = INPUT_VERSION_EXCERPT_BYTES;
+    while !output.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}...", &output[..end])
+}
+
+/// One `MuMuManager version` read through the one `MuMuManager.exe` under `root`. #503 NEMU-VER:
+/// each way it can fail names its [`crate::ManagerVersionProblem`] (with the exit code of a
+/// program that exited with an error), and a failure of the answer keeps the output in its text.
+fn require_input_version(
+    root: &Path,
+    timeout: Duration,
+) -> DeviceResult<crate::MumuManagerVersion> {
+    use crate::ManagerVersionProblem as Problem;
+    let failed = |error: DeviceError, problem: Problem, exit_code: Option<i32>| {
+        error.with_manager_version_failure(crate::ManagerVersionFailure::once(problem, exit_code))
+    };
+    let manager =
+        mumu_manager_in_root(root).map_err(|error| failed(error, Problem::LaunchFailed, None))?;
+    let manager = manager.as_path();
+    let program = manager.to_str().ok_or_else(|| {
+        failed(
+            DeviceError::fatal("MuMuManager path is not valid Unicode"),
+            Problem::LaunchFailed,
+            None,
+        )
+    })?;
+    let directory = manager
+        .parent()
+        .ok_or_else(|| failed(unsupported(), Problem::LaunchFailed, None))?;
+    let output =
+        crate::adb::run_text_in_directory_with_timeout(program, &["version"], timeout, directory)
+            .map_err(|error| {
+            let (problem, exit_code) = match (error.wait_expired(), error.adb_command()) {
+                (Some(crate::DeviceWaitExpired::Command), _) => (Problem::Timeout, None),
+                (_, Some(command)) => (Problem::ExitNonzero, command.exit_code),
+                _ => (Problem::LaunchFailed, None),
+            };
+            failed(error, problem, exit_code)
         })?;
-        let version = value
-            .get("version")
-            .and_then(serde_json::Value::as_str)
-            .ok_or_else(unsupported)?;
-        let mut parts = version.split('.');
-        let mut parsed = [0_u32; 4];
-        for part in &mut parsed {
-            *part = parts
-                .next()
-                .ok_or_else(unsupported)?
-                .parse()
-                .map_err(|_| unsupported())?;
-        }
-        if parts.next().is_some() || parsed < [6, 3, 2, 0] {
-            return Err(DeviceError::fatal(
-                "Nemu input requires MuMuManager version 6.3.2.0 or later",
-            ));
-        }
-        Ok(())
-    })();
-    checked.map_err(DeviceError::input_parameter_failure)
+    let excerpt = input_version_excerpt(&output.stdout);
+    let refused = |error: DeviceError, problem: Problem| {
+        failed(error.input_parameter_failure(), problem, None)
+    };
+    if output.stdout_lossy_decode || output.stdout.len() > INPUT_VERSION_OUTPUT_BYTES {
+        return Err(refused(
+            DeviceError::fatal(format!(
+                "MuMuManager version output is invalid ({} bytes): {excerpt}",
+                output.stdout.len()
+            )),
+            Problem::OutputInvalid,
+        ));
+    }
+    let value: serde_json::Value = serde_json::from_str(&output.stdout).map_err(|error| {
+        refused(
+            DeviceError::fatal(format!(
+                "MuMuManager version JSON is invalid: {error}; output: {excerpt}"
+            )),
+            Problem::JsonInvalid,
+        )
+    })?;
+    let version = value
+        .get("version")
+        .and_then(serde_json::Value::as_str)
+        .and_then(crate::MumuManagerVersion::parse)
+        .ok_or_else(|| {
+            refused(
+                unsupported().with_message(format!(
+                    "MuMuManager version answered no four-part version; output: {excerpt}"
+                )),
+                Problem::VersionMissing,
+            )
+        })?;
+    if version < crate::MUMU_MANAGER_MINIMUM_VERSION {
+        return Err(refused(
+            DeviceError::fatal(format!(
+                "Nemu input requires MuMuManager version {} or later; it answered {version}",
+                crate::MUMU_MANAGER_MINIMUM_VERSION
+            )),
+            Problem::BelowMinimum,
+        ));
+    }
+    Ok(version)
 }

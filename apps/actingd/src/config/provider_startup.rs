@@ -81,6 +81,8 @@ impl ConfiguredProvider {
                 },
             )
         })?;
+        // #503 NEMU-VER: a paired open's reads of `MuMuManager version` wait on the Runtime clock.
+        let registry = registry.with_runtime_clock(startup.runtime_clock());
         if vision_configured {
             startup.record(ProviderBackend::Configured, Observation::Ready)?;
         }
