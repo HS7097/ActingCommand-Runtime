@@ -6557,7 +6557,7 @@ impl RuntimeHost {
                     capture_summary: None,
                     task_timing: None,
                     resource_readings: None,
-                    store_update_alias: None,
+                    update_clear_alias: None,
                 },
             )
             .map(|event| terminal(&event))
@@ -6647,7 +6647,7 @@ impl RuntimeHost {
                     capture_summary: None,
                     task_timing: None,
                     resource_readings: None,
-                    store_update_alias: None,
+                    update_clear_alias: None,
                 },
             )
             .map(|event| terminal(&event))

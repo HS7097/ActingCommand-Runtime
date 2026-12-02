@@ -1626,8 +1626,9 @@ default, no new key and no `actingd-config` revision): a scheduled run that met 
 update dialog ([package-reference.md](package-reference.md), `interrupts.json` `result`) ends by a
 condition, adds to no streak, is not rerun at once (R22), has its counts given back and owes its
 rerun, which the application update hold ([scheduling-blackout.md](scheduling-blackout.md),
-position 4a) keeps until a store update package's run has cleared
-`health.application.update_required`; the owed rerun then goes first. A sensitive task's run that
+position 4a) keeps until a store update package's run, or (#503 UPD-START) a run of the
+instance's own startup package, has cleared `health.application.update_required`; the owed rerun
+then goes first. A sensitive task's run that
 met the dialog stays an ordinary failure, as above. `contained_task_person_required` (#479 PERSON,
 a changed default as UPD-1's) is so too: a scheduled run that met a page only a person can deal
 with ends by a condition and owes its rerun, which the person's wait

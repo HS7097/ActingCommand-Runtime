@@ -892,7 +892,8 @@ data files beside its package directories, one directory per game below the conf
     `contained_task_interrupt_escalated`, and before its terminal the
     Runtime records the instance fact `health.application.update_required` true
     ([instance-fact-store.md](instance-fact-store.md), "Application update facts"), which holds
-    every other task of the instance until a store update package's run succeeds there
+    every other task of the instance until a store update package's run, or (#503 UPD-START) a
+    run of the instance's own startup package, succeeds there
     ([scheduling-blackout.md](scheduling-blackout.md), position 4a). The member is allowed only
     with `then: "end_run"`; on another `then` it is `interrupt_result_invalid` at
     `/interrupts/<i>/result`; another value or type is `malformed`. The shared parser refuses it

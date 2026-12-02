@@ -50,6 +50,14 @@
 //! finds no candidate and the claim waits queued, the key released. The wait is bounded: the
 //! lease sweep's pump grants it at the first tick after the blackout's end, before a policy
 //! dispatch could take the instance (an eligible waiting claim holds it).
+//!
+//! #503 UPD-START (`contracts/instance-fact-store.md`, "Application update facts"): a successful
+//! run of an instance's startup package, however it started (a direct run, a scheduled one, the
+//! switch before a run, a ladder rung, an emulator start), records the instance's
+//! `health.application.update_required` false before its terminal while it is true, as a store
+//! update package's own run does (`application_update`). The run is the startup package's when its
+//! package and the one the configuration registers for its instance are one location
+//! (`HostShared::runs_own_startup_package`).
 
 use super::contained_task::BusyEnd;
 use super::failure_scope::Contained;
@@ -174,6 +182,27 @@ fn startup_package_not_configured() -> RuntimeHostError {
         HostLocation::SwitchApplication,
         RuntimeErrorCode::PackageInvalid,
     )
+}
+
+/// #503 UPD-START: whether the package paths `configured` and `run` name one location. The host
+/// reads a package by its path alone (`prepare_contained_task`), so the location the path opens
+/// is the identity it loads both by: each path is resolved by the file system
+/// (`std::fs::canonicalize`: absolute, its links followed, in the form the file system keeps), and
+/// the two resolved paths are compared. Two spellings of one location are one (a client resolves
+/// its package path before it sends it, while the configuration joins its own to the file's
+/// directory); a path that does not resolve (nothing there any more) names no location. Two equal
+/// paths are one location without asking the file system.
+fn same_package_location(configured: &str, run: &str) -> bool {
+    if configured == run {
+        return true;
+    }
+    match (
+        std::fs::canonicalize(configured),
+        std::fs::canonicalize(run),
+    ) {
+        (Ok(configured), Ok(run)) => configured == run,
+        _ => false,
+    }
 }
 
 /// The host's synthesized connection of startup claims.
@@ -604,6 +633,22 @@ impl HostShared {
             ))));
         }
         Ok(Ok(()))
+    }
+
+    /// #503 UPD-START: whether `task_request`'s package is the startup package the configuration
+    /// registers for `instance_id` ([`same_package_location`]). An instance without one has none,
+    /// and a copy of the package at another location is not it.
+    pub(super) fn runs_own_startup_package(
+        &self,
+        instance_id: InstanceId,
+        task_request: &ContainedTaskRequest,
+    ) -> RuntimeHostResult<bool> {
+        Ok(self
+            .startup_packages()?
+            .get(&instance_id)
+            .is_some_and(|startup| {
+                same_package_location(startup.package_path(), task_request.package_path())
+            }))
     }
 
     /// Records the scheduling intent under `links` (a fresh causation id) and returns the

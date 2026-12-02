@@ -1932,7 +1932,11 @@ package included (register §1.215 UPD-16), meets the game's "client out of date
   (`policy_rerun_owed`, "Condition termination and owed reruns" of
   [policy-suspension.md](../policy-suspension.md)); the rest follow their own triggers. The path
   makes no startup claim. A failed store update run leaves the fact true and the instance held;
-  its task fails as any task does.
+  its task fails as any task does. A successful run of the instance's own startup package clears
+  the fact the same way (#503 UPD-START, since 0.12.122;
+  [instance-fact-store.md](../instance-fact-store.md), "Application update facts"), however it
+  started: for a game without a store update package, a person updates the client and runs the
+  instance's startup package directly.
 - **Explanation.** `actingctl schedule` and `ac_schedule` show `application_update_pending` as a
   held candidate's `why`; `ac_facts --instance` shows the fact and the run that wrote it. The idle
   plan counts a held decision neither due nor as a wake, so it does not wake the instance for it.

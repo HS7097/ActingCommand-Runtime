@@ -370,6 +370,14 @@ before the run as `runtime.failed` (category `startup_package`, stage
 admission are the ordinary contained task failures (`task.failed`, lease
 release, `runtime.failed` on the cleanup path).
 
+#503 UPD-START (since 0.12.122): a successful run of the instance's startup package, however it
+started (an emulator start or restart, a direct run of the package, the switch before a run, a
+ladder rung), records the instance's `health.application.update_required` false before its
+terminal when it is true, as a store update package's own run does
+([instance-fact-store.md](instance-fact-store.md), "Application update facts"). The run's
+package is the startup package when its path and the configured one resolve to one location; a
+copy elsewhere is not.
+
 (MAPP, not built yet; [device-group.md](device-group.md).) Every member of a device group of
 several declares a startup package (`device_group_config_invalid`, `startup_package_missing`,
 proposed). Each of its runs goes through the switch first: after an emulator start, after a player

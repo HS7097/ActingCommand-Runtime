@@ -734,6 +734,9 @@ mod gate_store_fg2;
 // UPD-1 (0.12.30), register §1.215: `health.application.update_required`, its seed, its reserved
 // key and the scheduling gate it holds (position 4a).
 mod gate_upd1;
+// #503 UPD-START (0.12.122): a success of the instance's own startup package clears
+// `health.application.update_required` as a store update package's does.
+mod gate_503_upd_start;
 // #479 PERSON (0.12.116): a shared interrupt page for a person ends its run with its own code, the
 // instance and the other members of its device wait, a restart keeps the wait, the ladder stops at
 // the page, and only a person's resume ends it.

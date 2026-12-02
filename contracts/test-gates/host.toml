@@ -5586,3 +5586,16 @@ tests = [
     "actingcommand-runtime-config::lib::gate_503_mem4::mem4_c_the_two_keys_default_from_the_defaults_file_are_bounded_and_settable",
 ]
 incident = ["#503 MEM-4"]
+
+# #503 UPD-START (0.12.122; brief rd-1123/brief-503-upd-start.md; contracts/instance-fact-store.md, "Application update facts"; contracts/application-lifecycle.md, "The startup package hook"): a successful run of the instance's own startup package, the one its configuration registers, records health.application.update_required false before its terminal, as a store update package's own run does (the same place after the run's readings, the same source application_update:run:<run_id>), however the run started; the run's package is the startup package when both paths resolve to one location. On the policy fixture's physical instance with the neutral package registered as its startup package, on the manual Runtime clock: with the fact true a direct run of it that succeeds clears the fact from the run before its terminal and position 4a (application_update::pending_instances of the projected evaluation facts) holds the instance no more, also when the run names the file by its resolved path; a failed run of it, a successful run of another package, of a byte-for-byte copy at another location, or of the package on an instance that registers no startup package, each leaves the fact true and writes nothing; with the fact false (the start's seed) its success appends nothing. The store update branch's gates (UPD-1a, upd1_a5 and upd1_a6) are unchanged.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_503_upd_start::upd_start_1_the_startup_package_s_success_clears_the_fact_from_its_run",
+    "actingcommand-runtime-host::lib::tests::gate_503_upd_start::upd_start_2_a_failed_startup_run_keeps_the_fact",
+    "actingcommand-runtime-host::lib::tests::gate_503_upd_start::upd_start_3_another_package_s_success_keeps_the_fact",
+    "actingcommand-runtime-host::lib::tests::gate_503_upd_start::upd_start_4_a_copy_elsewhere_keeps_the_fact",
+    "actingcommand-runtime-host::lib::tests::gate_503_upd_start::upd_start_5_with_the_fact_false_the_startup_success_appends_nothing",
+    "actingcommand-runtime-host::lib::tests::gate_503_upd_start::upd_start_6_an_instance_without_a_startup_package_keeps_the_fact",
+]
+incident = ["#503 UPD-START"]
