@@ -97,12 +97,13 @@
         "receipt_state": "optional",
         "request_id": "optional",
         "expected_bytes": "optional",
-        "actual_bytes": "optional"
+        "actual_bytes": "optional",
+        "actual_sha256": "optional"
       },
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports artifact hash mismatch.",
+      "description": "The artifact store reports artifact hash mismatch. #503 SEAL-KEEP (since 0.12.123): at seal_artifact_stream, where expected_bytes are the bytes the stream wrote and actual_bytes the bytes its staging file holds, actual_sha256 is that file's SHA-256, and the store keeps the file in its seal-quarantine folder (at most 8, the oldest removed first) instead of removing it; the record never holds its bytes.",
       "common_causes": "TBD",
       "handling": "TBD"
     },
@@ -185,6 +186,26 @@
       "description": "The artifact store reports artifact publish failed.",
       "common_causes": "TBD",
       "handling": "TBD"
+    },
+    "artifact_quarantine_failed": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "artifact-store",
+      "layer": "store",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.123",
+      "description": "#503 SEAL-KEEP: the store could not keep the staging file of a stream whose seal read back other bytes than it wrote; a secondary cause of that artifact_hash_mismatch, which stays non-fatal and fails only the stream's owner. At seal_artifact_quarantine the file was not moved into the store's seal-quarantine folder and was removed as before; at cleanup_artifact_quarantine it was kept and an older kept file could not be removed, so the folder holds more than its 8 files until a later seal removes them.",
+      "common_causes": "The seal-quarantine folder below the artifact store's root cannot be created, listed or written (access denied, a file of that name, a full volume), or another program holds the staging file or an old kept file open.",
+      "handling": "Nothing to do for the run, which failed with the mismatch. To keep the next mismatched staging file, let the Runtime write the seal-quarantine folder below the artifact store's root and close any program that holds a file in it."
     },
     "artifact_read_allocation_failed": {
       "category": "error",
@@ -1660,6 +1681,14 @@
       "since": "0.12.0",
       "description": "The artifact store's operation or stage: canonicalize evidence output directory."
     },
+    "cleanup_artifact_quarantine": {
+      "owner": "artifact-store",
+      "layer": "store",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.123",
+      "description": "#503 SEAL-KEEP: the removal of the oldest staging files the store's seal quarantine keeps beyond its 8."
+    },
     "cleanup_artifact_temp": {
       "owner": "artifact-store",
       "layer": "store",
@@ -2059,6 +2088,14 @@
       "status": "active",
       "since": "0.12.0",
       "description": "The artifact store's operation or stage: rollback evidence output."
+    },
+    "seal_artifact_quarantine": {
+      "owner": "artifact-store",
+      "layer": "store",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.123",
+      "description": "#503 SEAL-KEEP: the move of a stream's staging file, whose seal read back other bytes than it wrote, into the store's seal-quarantine folder."
     },
     "seal_artifact_stream": {
       "owner": "artifact-store",

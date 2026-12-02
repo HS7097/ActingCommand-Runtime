@@ -718,13 +718,21 @@ impl ArtifactStore {
         .map_err(|error| stream.fail(error))?;
         let written = std::mem::take(&mut stream.material).finish();
         if material.byte_count() != written.byte_count() || material.sha256() != written.sha256() {
-            // #411 A36b: nothing is published yet, so only the stream's owner fails.
-            return Err(stream.fail(ArtifactStoreError::seal_mismatch(
-                crate::ArtifactComparedBytes {
-                    written_bytes: written.byte_count(),
-                    staged_bytes: material.byte_count(),
-                },
-            )));
+            // #411 A36b: nothing is published yet, so only the stream's owner fails. #503
+            // SEAL-KEEP: the staging file is kept in the store's quarantine for a person to read,
+            // found by its size and SHA-256, which the failure carries; its bytes never.
+            let mismatch = ArtifactStoreError::seal_mismatch(crate::ArtifactComparedBytes {
+                written_bytes: written.byte_count(),
+                staged_bytes: material.byte_count(),
+                staged_sha256: material.sha256().to_owned(),
+            })
+            .with_capacity(stream.context.capacity.clone());
+            stream.file.take();
+            return Err(match self.quarantine_staging(&stream) {
+                Ok(None) => mismatch,
+                Ok(Some(left)) => mismatch.with_secondary(&left),
+                Err(unkept) => cleanup_temp(&stream.temp_path, mismatch.with_secondary(&unkept)),
+            });
         }
         let issued = self
             .artifacts
@@ -1072,6 +1080,118 @@ impl ArtifactStore {
             Ok(()) => error,
             Err(event_error) => error.with_secondary(&event_error),
         }
+    }
+
+    /// #503 SEAL-KEEP: moves the staging file of `stream`, whose seal read back other bytes than
+    /// it wrote, into the quarantine below the store's root ([`SEAL_QUARANTINE_DIRECTORY`]), named
+    /// after the next sequence and the staging file, then removes the oldest files the quarantine
+    /// keeps beyond [`SEAL_QUARANTINE_LIMIT`]. The quarantine is outside the object folder: no
+    /// verification, retention, cleanup or capacity decision of published artifacts reads it,
+    /// and nothing of it is recorded but the failure's size and digest. `Ok(None)`: kept within
+    /// the bound; `Ok(Some(_))`: kept, an older file not removed; `Err(_)`: not moved, the file
+    /// still at its staging path. Either failure is a non-fatal `artifact_quarantine_failed`.
+    fn quarantine_staging(
+        &self,
+        stream: &ArtifactStream,
+    ) -> ArtifactStoreResult<Option<ArtifactStoreError>> {
+        let unkept = |detail: String, error: Option<&std::io::Error>| {
+            quarantine_failed(StoreLocation::SealArtifactQuarantine, detail, error)
+        };
+        let _writer = self
+            .writer
+            .lock()
+            .map_err(|_| unkept("artifact writer lock is poisoned".to_owned(), None))?;
+        let directory = self.root.join(SEAL_QUARANTINE_DIRECTORY);
+        fs::create_dir_all(&directory).map_err(|error| unkept(error.to_string(), Some(&error)))?;
+        let mut kept = Vec::new();
+        for entry in
+            fs::read_dir(&directory).map_err(|error| unkept(error.to_string(), Some(&error)))?
+        {
+            let entry = entry.map_err(|error| unkept(error.to_string(), Some(&error)))?;
+            if let Some(sequence) = entry.file_name().to_str().and_then(quarantine_sequence) {
+                kept.push((sequence, entry.path()));
+            }
+        }
+        let sequence = kept
+            .iter()
+            .map(|(sequence, _)| *sequence)
+            .max()
+            .map_or(1, |last| last.saturating_add(1));
+        let staging = stream
+            .temp_path
+            .file_name()
+            .and_then(std::ffi::OsStr::to_str)
+            .ok_or_else(|| {
+                unkept(
+                    "artifact staging filename is not valid UTF-8".to_owned(),
+                    None,
+                )
+            })?;
+        let target = directory.join(format!(
+            "{sequence:020}{SEAL_QUARANTINE_MARK}{}.{}",
+            staging.trim_start_matches('.'),
+            stream.kind.extension()
+        ));
+        fs::rename(&stream.temp_path, &target)
+            .map_err(|error| unkept(error.to_string(), Some(&error)))?;
+        kept.push((sequence, target));
+        kept.sort();
+        let excess = kept.len().saturating_sub(SEAL_QUARANTINE_LIMIT);
+        let mut left = None;
+        for (_, path) in kept.iter().take(excess) {
+            match fs::remove_file(path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) if left.is_none() => {
+                    left = Some(quarantine_failed(
+                        StoreLocation::CleanupArtifactQuarantine,
+                        error.to_string(),
+                        Some(&error),
+                    ));
+                }
+                Err(_) => {}
+            }
+        }
+        Ok(left)
+    }
+}
+
+/// #503 SEAL-KEEP: the folder below the store's root where a stream whose seal read back other
+/// bytes than it wrote leaves its staging file, for a person to read.
+const SEAL_QUARANTINE_DIRECTORY: &str = "seal-quarantine";
+/// #503 SEAL-KEEP: how many staging files the quarantine keeps; a new one removes the oldest.
+const SEAL_QUARANTINE_LIMIT: usize = 8;
+/// #503 SEAL-KEEP: what follows the 20-digit sequence of a quarantined file's name, before the
+/// name of the staging file it was and its kind's extension.
+const SEAL_QUARANTINE_MARK: &str = ".quarantined.";
+
+/// #503 SEAL-KEEP: the sequence of a file the quarantine wrote, from its name; `None` for any
+/// other name, which the quarantine never counts or removes.
+fn quarantine_sequence(name: &str) -> Option<u64> {
+    let (digits, rest) = name.split_at_checked(20)?;
+    if !digits.bytes().all(|byte| byte.is_ascii_digit()) || !rest.starts_with(SEAL_QUARANTINE_MARK)
+    {
+        return None;
+    }
+    digits.parse().ok()
+}
+
+/// #503 SEAL-KEEP: a step of the quarantine that failed at `operation`, which leaves the seal's
+/// mismatch non-fatal.
+fn quarantine_failed(
+    operation: StoreLocation,
+    detail: String,
+    error: Option<&std::io::Error>,
+) -> ArtifactStoreError {
+    let failure = ArtifactStoreError::new(
+        StoreCode::ArtifactQuarantineFailed.code(),
+        operation.location(),
+        detail,
+    )
+    .non_fatal();
+    match error {
+        Some(error) => failure.with_io_error(error),
+        None => failure,
     }
 }
 
@@ -2390,7 +2510,8 @@ pub(crate) mod tests {
     // staging file, so the bytes its seal reads back are not the bytes its writes reported. The
     // seal fails with `artifact_hash_mismatch` at `seal_artifact_stream`, a failure that does not
     // stop the Runtime, with the two byte counts it compared. Nothing is published, no event is
-    // recorded and the staging file is discarded.
+    // recorded and the staging file leaves its path. #503 SEAL-KEEP: it is kept in the store's
+    // quarantine, the only file left (`seal_keep_*`).
     #[test]
     fn a36b_a_stream_whose_staging_file_changed_fails_its_seal_without_stopping_the_runtime() {
         let temp = tempfile::tempdir().expect("tempdir");
@@ -2430,16 +2551,180 @@ pub(crate) mod tests {
             StoreLocation::SealArtifactStream.as_str()
         );
         assert!(!error.is_fatal(), "{error}");
+        let compared = error.compared_bytes().expect("the compared bytes");
+        assert_eq!(compared.written_bytes, written.len() as u64);
         assert_eq!(
-            error.compared_bytes(),
-            Some(crate::ArtifactComparedBytes {
-                written_bytes: written.len() as u64,
-                staged_bytes: (written.len() + foreign.len()) as u64,
-            })
+            compared.staged_bytes,
+            (written.len() + foreign.len()) as u64
         );
         assert!(sink.event_types.is_empty());
         assert!(!staging.exists());
-        assert!(material_files(temp.path()).is_empty());
+        assert_eq!(material_files(store.root()), quarantined(&store));
+    }
+
+    // ---- #503 SEAL-KEEP (0.12.123; production 12-03 06:19): a stream's seal that read back 124
+    // bytes more than the stream wrote failed `artifact_hash_mismatch`, and the staging file that
+    // held them was removed, so nobody could read what they were. Required: the store keeps the
+    // staging file in its quarantine, at most eight of them, the oldest leaving first, found by
+    // the size and digest the failure carries; the run's result does not change, and a seal that
+    // matches leaves nothing there.
+
+    /// The files the store's quarantine holds, oldest first.
+    fn quarantined(store: &ArtifactStore) -> Vec<PathBuf> {
+        let directory = store.root().join(SEAL_QUARANTINE_DIRECTORY);
+        let Ok(entries) = fs::read_dir(&directory) else {
+            return Vec::new();
+        };
+        let mut files = entries
+            .map(|entry| entry.expect("quarantine entry").path())
+            .collect::<Vec<_>>();
+        files.sort();
+        files
+    }
+
+    /// A store with the fixture's capacity owner.
+    fn owned_store(temp: &tempfile::TempDir) -> ArtifactStore {
+        let store = ArtifactStore::open(temp.path()).expect("store");
+        store
+            .install_capacity_admission(Arc::new(RecordingSink {
+                capacity_root: Some(store.root().to_path_buf()),
+                ..RecordingSink::default()
+            }))
+            .expect("fixture capacity owner");
+        store
+    }
+
+    /// A diagnostic stream of `store` that wrote `written` and whose staging file then got
+    /// `extra` more bytes through the stream's own handle, past the stream's count (as a library
+    /// writing to a handle number the system gave the stream would); the stream's staging path.
+    fn grown_stream(
+        store: &ArtifactStore,
+        written: &[u8],
+        extra: &[u8],
+    ) -> (ArtifactStream, PathBuf) {
+        let request = request(b"stream context");
+        let mut stream = store
+            .begin_stream(
+                ArtifactKind::DiagnosticJson,
+                request.context,
+                request.policy,
+            )
+            .expect("begin stream");
+        stream.append(written).expect("the stream's own bytes");
+        stream
+            .file
+            .as_mut()
+            .expect("the stream's handle")
+            .write_all(extra)
+            .expect("bytes through the same handle");
+        let staging = stream.temp_path.clone();
+        (stream, staging)
+    }
+
+    // The staging file grew by bytes written through the stream's own handle: the seal fails
+    // `artifact_hash_mismatch` at `seal_artifact_stream`, not fatal, nothing published or
+    // recorded; the staging file is in the quarantine, named as quarantined after the staging
+    // file it was, holding every byte, and its size and SHA-256 are the failure's staged bytes
+    // and digest.
+    #[test]
+    fn seal_keep_a_staging_file_grown_through_its_handle_is_kept_with_its_size_and_digest() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let store = owned_store(&temp);
+        let written = b"{\"records\":[\n]}\n";
+        let extra = b"124 bytes or so of something else\n";
+        let (stream, staging) = grown_stream(&store, written, extra);
+        let staging_name = staging
+            .file_name()
+            .and_then(std::ffi::OsStr::to_str)
+            .expect("staging name")
+            .trim_start_matches('.')
+            .to_owned();
+        let mut sink = RecordingSink::default();
+
+        let error = store
+            .seal_stream(stream, &mut sink)
+            .expect_err("the seal finds the bytes the stream did not write");
+
+        assert_eq!(error.code(), StoreCode::ArtifactHashMismatch.as_str());
+        assert_eq!(
+            error.operation(),
+            StoreLocation::SealArtifactStream.as_str()
+        );
+        assert!(!error.is_fatal(), "{error}");
+        assert!(sink.event_types.is_empty());
+        assert!(!staging.exists());
+        let [kept]: [PathBuf; 1] = quarantined(&store)
+            .try_into()
+            .expect("one quarantined file");
+        let name = kept
+            .file_name()
+            .and_then(std::ffi::OsStr::to_str)
+            .expect("quarantined name");
+        assert!(
+            name.contains(SEAL_QUARANTINE_MARK) && name.contains(&staging_name),
+            "{name} says it is quarantined and which stream's"
+        );
+        assert_eq!(material_files(store.root()), [kept.clone()]);
+        let bytes = fs::read(&kept).expect("the kept bytes");
+        assert_eq!(bytes, [&written[..], &extra[..]].concat());
+        let compared = error.compared_bytes().expect("the compared bytes");
+        assert_eq!(compared.written_bytes, written.len() as u64);
+        assert_eq!(compared.staged_bytes, bytes.len() as u64);
+        assert_eq!(compared.staged_sha256, canonical_sha256(&bytes));
+    }
+
+    // Nine seals that mismatch: the quarantine keeps eight, the first one's file leaves when the
+    // ninth comes, and the other eight stay.
+    #[test]
+    fn seal_keep_the_ninth_kept_file_pushes_out_the_first() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let store = owned_store(&temp);
+        let mut kept = Vec::new();
+        for _ in 0..9 {
+            let (stream, _) = grown_stream(&store, b"{}", b"x");
+            let error = store
+                .seal_stream(stream, &mut RecordingSink::default())
+                .expect_err("a mismatch");
+            assert_eq!(error.code(), StoreCode::ArtifactHashMismatch.as_str());
+            assert!(!error.is_fatal(), "{error}");
+            let now = quarantined(&store);
+            let new = now
+                .iter()
+                .find(|path| !kept.contains(*path))
+                .cloned()
+                .expect("the new seal's file");
+            kept.push(new);
+            assert_eq!(now.len(), kept.len().min(SEAL_QUARANTINE_LIMIT));
+        }
+        assert_eq!(quarantined(&store), kept[1..].to_vec());
+        assert!(!kept[0].exists(), "the first kept file left");
+    }
+
+    // A seal that matches publishes as before and leaves nothing in the quarantine.
+    #[test]
+    fn seal_keep_a_seal_that_matches_keeps_nothing() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let store = owned_store(&temp);
+        let (stream, staging) = grown_stream(&store, b"{\"result\":\"complete\"}", b"");
+        let mut sink = RecordingSink::default();
+
+        let stored = store
+            .seal_stream(stream, &mut sink)
+            .expect("the seal publishes");
+
+        assert!(!staging.exists());
+        assert_eq!(
+            sink.event_types,
+            [EventType::ArtifactCreated, EventType::ArtifactVerified]
+        );
+        assert!(!store.root().join(SEAL_QUARANTINE_DIRECTORY).exists());
+        assert!(quarantined(&store).is_empty());
+        assert!(stored.path().exists());
+        assert_eq!(
+            material_files(store.root()).len(),
+            1,
+            "the published object alone"
+        );
     }
 
     // Workflow #407 PF-1 (`rd-1031/check-speed/model-check.md` §3, §7): a fake owner that keeps

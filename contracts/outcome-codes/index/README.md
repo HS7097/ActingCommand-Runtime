@@ -15,16 +15,16 @@ every code of its fragment, retired ones included, sorted by code, with its cate
 `since`, status (a retired code with the code that replaces it, where it names one), review, text
 (`written` when both texts are written, else `TBD`) and the first sentence of its description, cut
 at a space within 160 characters and then ending in `…`. The index holds codes only: the catalog's
-1781 locations are not in it, and 11 of the header's 41 owners have no fragment file and so no file
+1783 locations are not in it, and 11 of the header's 41 owners have no fragment file and so no file
 here.
 
 ## Codes by status
 
 | Status | Codes |
 |---|---:|
-| active | 4046 |
+| active | 4047 |
 | retired | 91 |
-| all | 4137 |
+| all | 4138 |
 
 ## Active codes by category
 
@@ -33,19 +33,19 @@ here.
 | success | 125 |
 | info | 255 |
 | warning | 212 |
-| error | 3439 |
+| error | 3440 |
 | fatal | 15 |
 
 ## Text and review of the active codes
 
 | Active codes | Codes |
 |---|---:|
-| `common_causes` and `handling` both written | 903 |
+| `common_causes` and `handling` both written | 904 |
 | one of the two written, the other `TBD` or empty | 4 |
 | neither written (`TBD` or empty) | 3139 |
 | `settled` | 154 |
-| `pending` | 3892 |
-| all active codes | 4046 |
+| `pending` | 3893 |
+| all active codes | 4047 |
 
 ## By owner
 
@@ -56,7 +56,7 @@ here.
 | [actinglab](actinglab.md) | 48 | 47 | 47 | 0 |
 | [actinglab-mcp](actinglab-mcp.md) | 3 | 2 | 2 | 0 |
 | [actingledger](actingledger.md) | 4 | 4 | 0 | 0 |
-| [artifact-store](artifact-store.md) | 77 | 77 | 2 | 0 |
+| [artifact-store](artifact-store.md) | 78 | 78 | 3 | 0 |
 | [contract](contract.md) | 930 | 906 | 166 | 32 |
 | [device](device.md) | 33 | 33 | 27 | 23 |
 | [display-adapter](display-adapter.md) | 2 | 2 | 1 | 0 |
@@ -81,4 +81,4 @@ here.
 | [scheduler](scheduler.md) | 14 | 14 | 0 | 0 |
 | [selection-policy](selection-policy.md) | 27 | 27 | 0 | 0 |
 | [vision-ffi](vision-ffi.md) | 4 | 4 | 1 | 0 |
-| all | 4137 | 4046 | 903 | 154 |
+| all | 4138 | 4047 | 904 | 154 |

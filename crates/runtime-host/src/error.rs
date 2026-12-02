@@ -452,12 +452,14 @@ impl RuntimeHostError {
             )
         };
         result = result.with_native_failure_detail(error.native_detail());
-        // #411 A36b: a failed seal names the byte counts it compared.
+        // #411 A36b: a failed seal names the byte counts it compared. #503 SEAL-KEEP: and the
+        // staged file's digest, by which the file the store kept is found.
         if let Some(compared) = error.compared_bytes() {
             result = result.with_outcome_values(|outcome| {
                 outcome
                     .expected_bytes(compared.written_bytes)
                     .actual_bytes(compared.staged_bytes)
+                    .actual_sha256(compared.staged_sha256)
             });
         }
         result.lifecycle.capacity = error.capacity().cloned();
