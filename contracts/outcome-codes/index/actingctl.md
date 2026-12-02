@@ -83,7 +83,7 @@ column means. 210 codes.
 | `material_query_invalid` | error | none | 0.12.0 | active | pending | TBD | ac_material could not form its event query. |
 | `material_ref_invalid` | error | none | 0.12.0 | active | pending | TBD | ac_material: ref is not a materials[].ref of ac_events. |
 | `material_ref_unknown` | error | none | 0.12.0 | active | pending | TBD | ac_material: the ledger holds no such event and material at this sequence. |
-| `material_too_large` | error | none | 0.12.0 | active | pending | TBD | ac_material: the material is larger than an export may be. |
+| `material_too_large` | error | none | 0.12.0 | active | pending | written | ac_material: the material is larger than an export may be. |
 | `material_unavailable` | error | none | 0.12.0 | active | pending | TBD | The Runtime answered a material read without the material: material_state is the read state and material_limit why it stopped short; the Runtime's typed failure… |
 | `mcp_batch_empty` | error | none | 0.12.0 | active | pending | TBD | JSON-RPC -32600: an MCP batch array was empty. |
 | `mcp_batch_unsupported` | error | none | 0.12.0 | active | pending | TBD | JSON-RPC -32600: a batch array arrived outside a session initialized with protocol 2025-03-26. |

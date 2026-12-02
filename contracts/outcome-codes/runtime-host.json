@@ -3000,9 +3000,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports catalog active source mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The active policy catalog generation the Runtime's State holds (its reserved policy.catalog.active document) is not the generation the ledger's catalog records project: the successful catalog.activated and catalog.rolled_back records and the legacy pointer's migration, replayed in ledger order (Workflow #361 A, contracts/scheduling/README.md \"Catalog Lineage\"; contracts/ledger-store.md \"Catalog SQL transactions\": the State must equal the latest effective source, and an older matching pointer is not enough). A Runtime start refuses it before it plans any catalog transition (operation load_active_catalog): the failure is fatal (runtime_code runtime_halted) and the Runtime does not start. actingd check-config's preview of the start's catalog plan refuses the state root the same way (operation preview_policy_catalog; the check fails at its stage policy_state, contracts/actingd-check-config.md). It carries no value of its own.",
+      "common_causes": "A state root whose database was changed apart from the ledger's catalog records: the active-catalog State document edited, or put back to an older revision, by hand or by a tool other than the Runtime (only the Runtime's catalog owner writes it, in one SQL transaction with the catalog record); or a Runtime defect. In actingd check-config, which reads beside a running daemon without its lock, also a catalog the daemon activated (in composer mode, a newly composed generation) after the preview read the ledger and before it read the State.",
+      "handling": "At a start: restore the state root from a backup or report it as a Runtime bug; do not edit the database by hand. In actingd check-config: run the check again; a refusal that repeats is the one a start of that state root would fail with."
     },
     "catalog_compile_failed": {
       "category": "error",
@@ -12735,9 +12735,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy budget exhausted.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A scheduled dispatch of a pair (task, instance) is refused, or its candidate deferred, because a budget the catalog writes is spent on that instance: the next admission would pass a limit of the task's loop_budget (daily_limit, window_iteration_limit, max_runtime_ms, counted over the task's accounting group, Workflow #372 K5) or of its activity profile (daily_budget, max_window_iterations, session_max_ms). A bound the catalog leaves out is no dimension and never refuses (SS-3, contracts/scheduling/README.md \"Optional run-count bounds\"). The host's admission refuses the intent (operation reserve_policy_budget, a request error, runtime_code invalid_request); the policy.dispatch_rejected record's rejection names the budget (dimension task_daily, task_window, task_runtime, activity_daily, activity_window or activity_runtime, with used, requested and limit) and next_eligible_unix_ms, the first day or window boundary at which the admission would pass. Every evaluation previews the same admission and defers the candidate with this reason until then, its detail naming the budget and next_eligible_unix_ms; a clock occurrence it holds back is recorded as clock_slot_refused with gate_code policy_budget_exhausted and budget_dimension. The intent check (operation validate_policy_dispatch) also refuses with it an intent that carries a budget item of 0, or an expected duration above the max_runtime_ms it carries. Not fatal; nothing ran.",
+      "common_causes": "The task already ran on the instance as often as its daily_limit or window_iteration_limit allows in the current activity day or window, or its runs reserved the window's max_runtime_ms; or the activity profile's daily_budget, max_window_iterations or session_max_ms is spent by the tasks that share the profile on that instance.",
+      "handling": "Nothing to repair: the candidate is eligible again at next_eligible_unix_ms, when a new activity day or window begins (ac_schedule shows its why; actingd suspended lists the clock occurrences it refused under clock_slots). If the task should run more often, raise the bound in the catalog (in composer mode the game's schedule.json) or leave it out."
     },
     "policy_budget_receipt_invalid": {
       "category": "error",
@@ -15226,9 +15226,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy task paused. Workflow #469 V0 (since 0.12.62): pause_cause, when present, says why the failure paused the task, and failure_code is that failure's code.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A scheduled dispatch of a pair (task, instance) is refused, or its candidate deferred, because a failure paused the pair and no lift check found a package it recorded changed (contracts/policy-suspension.md \"Lifting (R19)\"): the host's admission and every evaluation that finds the pair due run the lift check first (operation reserve_policy_budget, a request error, runtime_code invalid_request). Workflow #469 V0 (since 0.12.62): pause_cause, when present, says why the failure paused the task, and failure_code is that failure's code (left out for a spelling the catalog does not register; contracts/policy-suspension.md \"Why a pair is paused\"). A package the lift check could not measure keeps the pause and is linked as a lift_check_hash_unmeasured note. The deferral has no wake: no time lifts it. A clock occurrence it holds back is recorded as clock_slot_refused with gate_code policy_task_paused. A pair of the fact refresh is never held by it. Not fatal; nothing ran.",
+      "common_causes": "The pair's latest settled run paused it (pause_cause names which): a severe failure at its first occurrence (a run past its runtime budget, policy_runtime_budget_exceeded; a screen the package never recorded during its break-in), a sensitive task's failure, the same failure repeated up to the rule's escalation_threshold, retries used up under on_failure pause, or a second interrupted settlement of the pair in a row.",
+      "handling": "actingd suspended (and ac_diagnose's suspended rows) shows the pair's failure, its pause_cause, the package hashes at the pause and now, and lifts_when; ac_schedule shows the candidate's row. Fix the package and put it in place: a changed content hash of the main package, or of a prerequisite or return-home layer its failure identity recorded, lifts the pause at the pair's next due evaluation, without a restart. There is no manual lift; actingctl task-run is not gated by the pause and does not lift it."
     },
     "policy_task_request_invalid": {
       "category": "error",
@@ -19332,9 +19332,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports scheduling already paused.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A pause request (PauseScheduling: actingctl pause, ac_pause, the console, or a tool's hold such as a recording's or a rescue row's) names a scope that is already paused: the global pause while it holds, or an instance whose own pause holds, in any stage; the global pause does not count as an instance's own (contracts/scheduling-pause.md \"Revisions and refusals\"). The host denies it before anything is recorded (operation pause_scheduling, receipt Denied, runtime_code invalid_request): the standing pause, its revision, reason, mode and stage stay as they are, and no second pause is made. Not fatal.",
+      "common_causes": "A second pause of a scope that a person, an agent or a tool's hold already paused; a pause restored at a start (a pause has no expiry and survives a restart) or held at a first start (pause_reason instance.added); the same caller asking again after its own wait for the first pause's receipt ended while that pause stood and went on.",
+      "handling": "Nothing to repair: the scope is paused. actingctl status (ac_status) shows the standing pause: its pause_reason and since_unix_ms and, for an instance, its stage and pause_mode. Work that only needs the scope quiet can run under that pause, as a recording does; to replace the pause with another, resume the scope (actingctl resume, ac_resume) and pause it again."
     },
     "scheduling_not_paused": {
       "category": "error",

@@ -2283,8 +2283,8 @@
       "status": "active",
       "since": "0.12.0",
       "description": "A page-graph operation declared a stable observation window, and no destination of the operation passed on that many consecutive frames before the window (timeout_ms) ended; pack_operation_id names the operation. The input had been made; no further input was made.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The destination did not hold for frames consecutive frames within window_ms (the window's extra rounds, when the task's budget left room for them, included): a frame of no destination (another page of the package, no page, a transition or loading frame, or a destination that is not the step's final state), a frame whose sampling failed, or a frame of another destination starts the count again, so a page that settles slowly, an animation, toast or popup over it, or a destination whose recognition passes on some frames only ends the window first. A window too short for frames frames one confirmation interval apart, each frame's capture and recognition added, does the same.",
+      "handling": "Read the step's frames in the run's evidence (run evidence, ac_run_evidence) to see which frame broke the count. Make the destination pass on every frame of the state it settles in, lower frames, raise window_ms (at most 60,000) or, when only a late popup matters, declare until window_end. A scheduled run's failure starts the recovery ladder by the default pack_logic trigger (class pack_logic_mismatch)."
     },
     "page_confirmation_failed": {
       "category": "error",

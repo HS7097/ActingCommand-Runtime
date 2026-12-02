@@ -62,7 +62,7 @@ means. 135 codes.
 | `instance_asleep_below_trigger_line` | info | none | 0.12.101 | active | pending | written | Scheduling decision reason (#503 WAKE, register 1.549; contracts/scheduling/README.md "An asleep instance", "Below a pool's trigger line"): the instance… |
 | `instance_asleep_wake_due` | info | none | 0.12.77 | active | pending | written | Scheduling decision reason (#486 ASLEEP-1, register 1.497; contracts/scheduling/README.md "An asleep instance"): the candidate the round would have selected on… |
 | `instance_override_disabled` | info | none | 0.12.0 | active | pending | TBD | Scheduling decision reason: the task is disabled by its instance override. |
-| `instance_unavailable` | info | none | 0.12.0 | active | pending | TBD | Scheduling decision or planning-lane reason: the instance is unavailable. |
+| `instance_unavailable` | info | none | 0.12.0 | active | pending | written | Scheduling decision or planning-lane reason: the instance is unavailable. |
 | `list_reading_owed` | info | none | 0.12.104 | active | pending | written | Scheduling decision reason (#455 RR3e, register 1.560; contracts/scheduling/README.md "The list's reader"): the task whose scheduled run published the list… |
 | `loop_budget_missing` | error | none | 0.12.0 | active | pending | TBD | Catalog compile diagnostic: a task's loop budget or runtime bound is missing or zero. |
 | `malformed_rows` | error | none | 0.12.0 | active | pending | TBD | The stored resource target rows of an instance are malformed, so its policy is unreadable. |
