@@ -259,6 +259,27 @@ whether its entry names a `device_group` alone or none (`HostShared::switches_be
   renews its lease (step 4), and only then does the run take its own first frame. No startup
   package: `application_switch_failed` at `startup_package` (`startup_package_missing`), as for a
   member.
+- **Who starts the application, and before which frame** (the coordinator's check of 12-02, read
+  in the code; nothing added for it). On a phone whose application is not in front the screen
+  is the home screen, upright, and the frame gate refuses an upright frame for a landscape package
+  ([display-adapter.md](display-adapter.md) section 2.1): no run can recognise a page on it. The
+  startup run is a run the host starts itself, so a startup package that is an application entry
+  (its `entry_page` `"any"` and its first operation, or its first linear step, a `from: "any"`
+  application effect: the startup package's shape, [application-lifecycle.md](application-lifecycle.md),
+  "In a run the host starts itself") begins with that effect before any capture: its `restart`
+  is `acib stop` then `acib launch` of the handset's bundle (`control_ios_application`, the path
+  the ladder's application restart rung takes), and the run's first frame is taken only after
+  the launch, by the effect's arrival wait. So the switch needs no launch of its own on an iOS
+  handset, a member's or one alone. Two boundaries hold, each failing the switch at
+  `startup_package` with the startup run's own code: a startup package that is no application
+  entry (one that checks an entry page or names a prerequisite first) takes its first frame
+  before any effect, on the upright home screen (`display_map_unresolved`,
+  `orientation_mismatch`); and a frame the arrival wait takes while the phone still shows the home
+  screen or the launch's transition upright is refused at once, the frame gate waiting for no
+  later frame, as on any instance (`display_map_unresolved`, `orientation_mismatch`; such a frame
+  comes after the main package started, so it is not the portrait frame at the entry that
+  [device-binding.md](device-binding.md) turns into `contained_task_page_unknown`). Each is a
+  member's failed switch in every way below.
 - **A failed switch is a member's.** "When the switch fails", "How the run ends", "Never a ladder
   from a failed switch" and "The member's switch cooldown" apply as written: the run is settled
   failed before its request lifecycle, no ladder starts, and the handset's candidates are held for
@@ -614,7 +635,11 @@ on which the entry is switched off.
    - Its first step is its `application` effect, `restart`: a force-stop and then a `monkey` launch
      of the member's `application_id` (provider.rs:902-929). So the application is started by its
      package name through the one existing path, an application launch over ADB, and the run
-     succeeds only on the home page its package declares. Nothing on the launcher is tapped.
+     succeeds only on the home page its package declares. Nothing on the launcher is tapped. On
+     an iOS handset the restart is `acib stop` then `acib launch` of its bundle (Workflow #479
+     IOS-APP), and, the startup run being a run the host starts itself, it comes before the run's
+     first frame, which the upright home screen would fail ("A group of one is today", "An iOS
+     handset alone", "Who starts the application, and before which frame").
    - **The borrowed key.** The startup run never renews the key and never ends it: no release, no
      queued continuation, no new token (a renewal replaces the token, and the key goes back to the
      run with the token it lent). When the startup run ends, on success or on failure, the key is

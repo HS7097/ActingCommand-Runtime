@@ -2040,6 +2040,9 @@ pub(super) struct RuntimeContainedTask<'a> {
     /// Workflow #479 IOS-ENTRY (0.12.119): how many frames of the run (every layer's) reached its
     /// geometry, so that its end can tell a refusal of its first frame.
     frames_retained: u32,
+    /// Workflow #479 IOS-ENTRY: whether an application effect of the run came before its first
+    /// frame (an application entry's, which runs before any capture): the main package started.
+    effect_before_first_frame: bool,
     input_step_action_id: Option<ActionId>,
     post_input_action_id: Option<ActionId>,
     /// #398 R1 §5.2 (RD-3i): when the last input completed; the next capture's floor. Unlike
@@ -5992,6 +5995,11 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
         if !self.supports_application_effect() {
             return Ok(ApplicationEffectSupport::Unsupported);
         }
+        // Workflow #479 IOS-ENTRY: an application entry's effect runs before the run's first
+        // frame, which is then no frame from before the main package started.
+        if self.frames_retained == 0 {
+            self.effect_before_first_frame = true;
+        }
         let controlled = self.host.application_control(
             self.request,
             self.token,
@@ -9579,6 +9587,7 @@ impl HostShared {
             geometry_deadline: None,
             geometry_rechecked: false,
             frames_retained: 0,
+            effect_before_first_frame: false,
             input_step_action_id: None,
             post_input_action_id: None,
             pending_input_floor: None,
@@ -9796,9 +9805,11 @@ impl HostShared {
         // is not in front in its orientation: the run ends with `contained_task_page_unknown`,
         // the gate's refusal whole as its cause, so the entry's block and its recovery take it as
         // any screen the package does not know. Any other refusal, a later frame, a run whose main
-        // package started and every other instance end as before.
+        // package started (an entry fact that says so, or an application entry's effect before
+        // the frame, as a startup run's restart) and every other instance end as before.
         if let Err(ContainedTaskRunError::Task(error)) = &mut execution
             && runtime.frames_retained == 1
+            && !runtime.effect_before_first_frame
             && !control.run_entry().started
             && orientation_refusal(error)
             && self

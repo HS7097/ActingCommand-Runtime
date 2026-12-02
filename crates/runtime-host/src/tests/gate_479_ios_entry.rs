@@ -34,6 +34,10 @@
 // - h9: an `acib hid-probe` refused at the start's preparation records why
 //   (`input_backend_open_failed` caused by `input_ios_failed` with `acib`'s word), and nothing of
 //   `acib`'s error text, its errors or the salt.
+// - h10: the switch's startup run, an application entry, starts the application (its restart)
+//   before it takes any frame; a portrait frame after that start is no frame from before the main
+//   package started, so the startup run ends `display_map_unresolved` as before and the switch
+//   fails with it.
 
 use super::gate_369_s6c::{head, send};
 use super::gate_373_nav6::{GameRoot, script};
@@ -848,4 +852,29 @@ fn ios_entry_h9_a_refused_input_probe_records_why_and_nothing_of_acibs_text() {
     }
     assert!(host.fatal_error().expect("runtime health").is_none());
     host.close().expect("close host");
+}
+
+/// The coordinator's check on the work order's result 1 (R24, `contracts/application-lifecycle.md`,
+/// "In a run the host starts itself"): the switch's startup run, whose package is an application
+/// entry, starts the application (its restart, the device's one command) before it takes any frame.
+/// Its first frame comes after that start, so a portrait one is no frame from before the main
+/// package started: the startup run ends `display_map_unresolved` (`orientation_mismatch`) as
+/// before, and the switch fails at `startup_package` with that code, the refusal its cause's.
+#[test]
+fn ios_entry_h10_a_startup_runs_frame_after_its_own_start_ends_as_before() {
+    let lone = Lone::start(Device::Ios, true, None);
+    lone.front(None);
+    lone.extent(9, 16);
+    let receipt = lone.run(4998);
+    assert_switch_failed(&receipt, MAP_UNRESOLVED);
+    let refusal = caused_by(receipt.outcome(), MAP_UNRESOLVED)
+        .unwrap_or_else(|| panic!("the startup run's failure as the cause: {receipt:?}"));
+    assert_map_refusal(refusal, "orientation_mismatch", (9, 16));
+    assert_eq!(
+        lone.actions(),
+        [ApplicationLifecycleAction::Restart],
+        "the startup run started the application before its first frame"
+    );
+    assert_eq!(lone.cooldowns(), 1, "the handset's switch cooldown");
+    lone.close();
 }

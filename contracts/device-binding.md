@@ -795,7 +795,8 @@ preparation").
   gate refuses because it is of the other orientation than the run's package
   (`display_map_unresolved` with `display_problem` `orientation_mismatch` at stage
   `display_map_build`, [display-adapter.md](display-adapter.md) section 2.1), before the run's main
-  package started, shows no page of the game: on a phone that is the application not in front in
+  package started (no entry fact says it started, and no application entry's effect ran before
+  that frame, as a startup run's restart does), shows no page of the game: on a phone that is the application not in front in
   its orientation (the home screen, another application, the game still starting in portrait), as
   in the risk above. So on an iOS handset such a run ends with `contained_task_page_unknown`, the
   gate's refusal kept whole as its cause (`caused_by`: `display_map_unresolved` with its
@@ -808,7 +809,10 @@ preparation").
   0.12.118 such a run ended `display_map_unresolved` (class `declaration_error`), which no trigger
   takes, so each task only failed and the next one was dispatched. Only that refusal of a run's
   first frame on an iOS handset changes: another `display_problem`, a later frame, a run whose main
-  package started and every other instance end as before, their records unchanged; the frame's
+  package started (a frame after an application entry's own start included: a startup run whose
+  first frame after its restart is still portrait ends `display_map_unresolved`, and the switch
+  that ran it fails with that code) and every other instance end as before, their records
+  unchanged; the frame's
   geometry record (`task.geometry_observed`) is written as before and no recheck is added.
 - **The application in front** (Workflow #479 G3, 0.12.116; the coordinator's work order
   `rd-1123/brief-479-ios-group-g3g7.md`). Wherever the Runtime asks which application is in front
