@@ -9,6 +9,29 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.122
+
+本版是 v0.12.121 之后的 1 张 PR：#503 UPD-START #2031。
+接口：都不变（`actingd-config` [5, 41]、`ledger` [3, 12]、`runtime-client` [12, 19]、`package` [3, 41]）。可以退回 v0.12.121。没有新结果码、新操作、新配置键、新请求成员；三个结果码的说明文字改了。
+**使用中的安装会碰到的**：
+- 没有实例在等客户端更新的安装：行为不变，账本里也不多记录（平常的启动不写这条事实）。
+- 有实例被「要更新客户端」挡着、而那款游戏没有商店更新包的：现在有办法解了，见下。
+
+- **为什么**：游戏弹出「客户端过时」时，Runtime 把这台实例的 `health.application.update_required` 记成 true，排程在第 4a 位挡住它的全部候选（`application_update_pending`）。以前只有声明了 `store_update` 的包跑成功才写回 false。没有商店更新包的游戏，人把客户端更新好、启动包也到了主页，这条记录仍是 true，排程一直挡着，没有任何办法解。
+
+- **改了什么**：
+  - 实例自己登记的启动包一趟跑成功，在成功终局之前把这条记录写回 false，和商店更新包那一支同一处、同一个来源写法（`application_update:run:<run_id>`）。这一趟怎么起的都算：直接跑、排程、跑之前的切换、阶梯档、起模拟器时带的那一趟。
+  - 只在记录是 true 时写。记录是 false、或还没有记录时，什么都不追加，所以平常的启动不留记录。
+  - 「是不是这台的启动包」按位置认：登记的路径和这一趟的路径解析到同一处才算（同一处的两种写法算一处）；别处一份内容相同的拷贝不算；没登记启动包的实例没有这条路。
+  - 依据：启动包成功说明客户端起得来。判断错了也收得回来：下一趟再撞见更新弹窗，记录会重新变成 true。
+  - 读写这条记录出的错照商店更新包那一支处理：致命的才停 Runtime，其余只让这一趟以那个拒绝失败、记录不变。
+
+- **怎么用**：把客户端更新好以后，直接跑一趟这台实例的启动包（`run start`、`ac_run_start`），成功了排程自己放开。有商店更新包的游戏照旧由那个包解。
+
+- **已知的、留下的**：
+  - 被挡着的时候 Runtime 不会自己去试启动包，要有人或智能体跑这一趟。
+  - 客户端照旧不能写这个键（`application_update_key_reserved`）。
+
 ## v0.12.121
 
 本版是 v0.12.120 之后的 1 张 PR：#479 TPL-LIVE #2029。
