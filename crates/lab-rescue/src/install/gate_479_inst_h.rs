@@ -393,6 +393,23 @@ fn newest_journal(root: &Path) -> Option<(String, Value)> {
     Some((id, journal))
 }
 
+/// The journal of the operation the answer `line` committed its change by: the one its `swap` step
+/// names (`operation_id`), its id and its document. With a Runtime running the newest journal of
+/// the root is not that one: the hold handed back at the end is journalled as an operation of its
+/// own (`release_hold`). An answer whose `swap` step names none (nothing was released then) has
+/// the newest journal.
+fn change_journal(root: &Path, line: &Value) -> Option<(String, Value)> {
+    let Some(id) = step_result(line, "swap")["operation_id"].as_str() else {
+        return newest_journal(root);
+    };
+    let path = root
+        .join("install")
+        .join("operations")
+        .join(format!("{id}.json"));
+    let journal = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+    Some((id.to_owned(), journal))
+}
+
 /// The link of `outcome` (or of its causes, at any depth) whose `install_refusal` is `refusal`.
 fn refusal_in<'a>(outcome: &'a Value, refusal: &str) -> Option<&'a Value> {
     if outcome["values"]["install_refusal"] == refusal {
@@ -802,7 +819,7 @@ fn insth_l5_a_device_there_and_back_gives_the_files_bytes_again() {
         json!(["application_id", "device"]),
         "{line}"
     );
-    let (there, _) = newest_journal(&root).expect("the journal of the change");
+    let (there, _) = change_journal(&root, &line).expect("the journal of the change");
 
     // Fix round 1: a person resumes it; back to an emulator by `--restore`: the file's bytes of
     // before, its row taken out, and the instance paused again by the change, its hold's pause
@@ -1310,7 +1327,7 @@ fn insth_l10_an_emulators_answer_is_the_one_of_before() {
             ["file", "sha256"],
             "{name}: {line}"
         );
-        let (_, journal) = newest_journal(&root).expect("the journal");
+        let (_, journal) = change_journal(&root, &line).expect("the journal");
         assert_eq!(
             names_of(&journal["inputs"]["instance_add"]),
             expected,
@@ -1398,7 +1415,7 @@ fn insth_l11_the_explicit_form_writes_its_members_and_restore_needs_its_record()
         ]),
         "{line}"
     );
-    let (there, journal) = newest_journal(&root).expect("the journal of the change");
+    let (there, journal) = change_journal(&root, &line).expect("the journal of the change");
     let kept = journal["steps"]
         .as_array()
         .and_then(|steps| {

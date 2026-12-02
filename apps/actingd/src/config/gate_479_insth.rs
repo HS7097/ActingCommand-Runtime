@@ -491,8 +491,14 @@ fn insth_c3_check_config_restores_the_instructions_over_the_candidate() {
         .collect::<Vec<_>>();
     assert_eq!(listed, expected_rows, "{report}");
     assert_eq!(report["instructions"]["rows"], json!(2), "{report}");
-    assert!(!report.to_string().contains("stop_emulator"), "{report}");
-    assert!(!outcome.to_string().contains("stop_emulator"), "{outcome}");
+    // The value itself is nowhere: not a JSON string of the report (the configuration's own key
+    // names, such as `idle.stop_emulator_min_gap_ms`, stay in its manifest), not a value of the
+    // outcome or of one of its notes (`key=value` in its line).
+    assert!(
+        !report.to_string().contains("\"stop_emulator\""),
+        "{report}"
+    );
+    assert!(!outcome.to_string().contains("=stop_emulator"), "{outcome}");
 
     // A file not of the shape: `check_config_instructions_invalid` naming it.
     let shapeless = temp.path().join("shapeless.json");
