@@ -34,7 +34,9 @@ actingcommand_contract::outcome_vocabulary! {
         /// The mapped region or point lies wholly outside the frame.
         OutsideFrame => "outside_frame",
         /// A positional box crosses a third line, names no anchor, and the map is a
-        /// translation.
+        /// translation. Workflow #392 DA-2b-A (0.12.123; the owner's ruling of 2026-12-03): no
+        /// longer given; such a box moves whole with the zone of its centre. The word stays
+        /// registered for the records of builds before it.
         StraddlesZones => "straddles_zones",
         /// The frame disagrees with the package's orientation, and its display does too or no
         /// rotation says it is a turned frame of an agreeing display: the application is not in
@@ -42,7 +44,12 @@ actingcommand_contract::outcome_vocabulary! {
         OrientationMismatch => "orientation_mismatch",
         /// Workflow #392 DA-2a: the map moves regions (a translation, or a frame cropped from its
         /// display), which this Runtime does not map yet: translations and crops come with
-        /// DA-2b. The run ends with no input.
+        /// DA-2b. The run ends with no input. Workflow #392 DA-2b-A: the frame gate maps a
+        /// translation of an uncropped frame whose anchor area holds the base, so it names a
+        /// cropped frame there and (fix round 1) a translation whose anchor area is smaller than
+        /// the base along either axis; under a translation it names an input (the host's, and the
+        /// kernel's before it draws one) and a scan's or a list reading's viewports, which move the
+        /// list by input.
         TranslationUnsupported => "translation_unsupported",
         /// Workflow #392 DA-2a: the map is not the plain identity (a pure scale) and the input
         /// side does not map the input to the device frame: the step sends nothing and the run

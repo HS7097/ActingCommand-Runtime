@@ -407,6 +407,10 @@ mod display_gate;
 // test): the gate at the six capture entries.
 #[cfg(test)]
 mod gate_392_da2a;
+// Workflow #392 DA-2b-A: a translated frame recognised at its placed regions; its input and its
+// scans refused before they start.
+#[cfg(test)]
+mod gate_392_da2b_a;
 // #402 HS-5d (register §1.279): the arrival wait goes on across a display's change.
 #[cfg(test)]
 mod gate_hs5d;
@@ -4977,7 +4981,10 @@ impl PreparedContainedTask {
                 .with_ppocr_diagnostics(error.ppocr_diagnostics())
             })?;
         let matched = evaluation.matched;
-        let targets = scale.device_targets(recognized_targets(&self.evaluator, &evaluation)?)?;
+        // Workflow #392 DA-2b-A: a declared region of the evidence is the one the scene was read
+        // at, placed by its layout under a translation.
+        let placed = display_gate::placed_evaluator(&self.evaluator, &scene)?;
+        let targets = scale.device_targets(recognized_targets(&placed, &evaluation)?)?;
         let candidate_scores =
             recognition_candidate_scores(std::slice::from_ref(&evaluation), &candidate_pages);
         runtime
@@ -5051,8 +5058,10 @@ impl PreparedContainedTask {
             .into());
         }
         let page = matched_pages.into_iter().next();
+        // Workflow #392 DA-2b-A: declared regions as the scene was read at them.
+        let placed = display_gate::placed_evaluator(&self.evaluator, &scene)?;
         let targets = scale.device_targets(recognized_page_targets(
-            &self.evaluator,
+            &placed,
             &evaluations,
             page.as_deref(),
             &candidate_pages,
@@ -6379,6 +6388,18 @@ impl PreparedContainedTask {
                                             }
                                         },
                                     };
+                                // Workflow #392 DA-2b-A: no input is drawn on a translated frame:
+                                // the input side does not send there (the host's token, before
+                                // anything is drawn or recorded).
+                                display_gate::refuse_translated_input(
+                                    &selected
+                                        .as_ref()
+                                        .map_or_else(
+                                            || rechecked.as_ref().unwrap_or(observed),
+                                            |selected| &selected.frame,
+                                        )
+                                        .display_map,
+                                )?;
                                 // Workflow #308 SEL-L4b: a scan select drew the step's seed for
                                 // its moves; its tap reuses it. Workflow #406 T12: with the touch
                                 // keys the scan was handed.
@@ -8353,13 +8374,13 @@ impl PreparedContainedTask {
                 .resolution
                 .validate_frame(&frame, runtime.display_layout())?;
             // Workflow #392 DA-2a: the stability region is cut from the scale frame, in base
-            // pixels.
+            // pixels; Workflow #392 DA-2b-A: placed there as a positional box under a translation.
             let stability_sample = self
                 .control
                 .stability_termination
                 .as_ref()
                 .filter(|_| feeds_collectors)
-                .map(|declaration| stability_sample(&scale, declaration))
+                .map(|declaration| placed_stability_sample(&scale, declaration))
                 .transpose()?;
             runtime
                 .record(ContainedTaskTrace::CaptureCompleted {
@@ -8568,8 +8589,10 @@ impl PreparedContainedTask {
                 .into());
             }
             let page = matched_pages.into_iter().next();
+            // Workflow #392 DA-2b-A: declared regions as the scene was read at them.
+            let placed = display_gate::placed_evaluator(&self.evaluator, &scene)?;
             let targets = scale.device_targets(recognized_page_targets(
-                &self.evaluator,
+                &placed,
                 &evaluations,
                 page.as_deref(),
                 &candidate_pages,
@@ -9444,6 +9467,42 @@ fn stability_sample<'a>(
         pixel_format: frame.pixel_format,
         pixels,
     })
+}
+
+/// Workflow #392 DA-2b-A (`contracts/display-adapter.md` section 4): the stability sample of a
+/// frame through the gate. Under a translation the declared region is a positional box of the
+/// scale frame, moved whole with the zone of its centre by the frame's map, its size kept; under
+/// the identity and a pure scale it is cut where it is declared, as before.
+fn placed_stability_sample(
+    scale: &ScaleFrame<'_>,
+    declaration: &StabilityTerminationDeclaration,
+) -> Result<StabilityFrameSample, ContainedTaskError> {
+    if scale.map().kind() != actingcommand_contract::DisplayMapKind::Translate {
+        return stability_sample(scale, declaration);
+    }
+    let region = declaration.region;
+    let placed = display_gate::positional_region(
+        scale.map(),
+        actingcommand_display_adapter::Rect::new(
+            i64::from(region.x),
+            i64::from(region.y),
+            i64::from(region.width),
+            i64::from(region.height),
+        ),
+    )?;
+    let narrow = |value: i64| {
+        u32::try_from(value).map_err(|_| {
+            ContainedTaskError::new(ExecutionKernelCode::ContainedTaskFrameInvalid.code())
+        })
+    };
+    let mut placed_declaration = declaration.clone();
+    placed_declaration.region = StabilityRegion {
+        x: narrow(placed.x)?,
+        y: narrow(placed.y)?,
+        width: narrow(placed.width)?,
+        height: narrow(placed.height)?,
+    };
+    stability_sample(scale, &placed_declaration)
 }
 
 fn compare_stability_samples(

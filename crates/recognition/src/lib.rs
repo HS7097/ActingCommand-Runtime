@@ -287,6 +287,43 @@ pub struct ColorMatch {
 pub struct Scene {
     rgb: RgbImage,
     gray: GrayImage,
+    /// Workflow #392 DA-2b-A: where a package's base regions lie in this scene, when the display
+    /// adapter brought it from a translated frame; `None` for a scene whose pixels are the base's
+    /// (every scene built from pixels).
+    layout: Option<Arc<dyn SceneLayout>>,
+}
+
+/// Workflow #392 DA-2b-A (`contracts/display-adapter.md` sections 4 and 8): what a scene the
+/// display adapter brought from a translated frame (its scale frame, larger than the base) says
+/// of where a package's base regions lie in it. The adapter's map is the one implementation; a
+/// recognition evaluator asks it for every region it reads, and a scene without one is read in
+/// base pixels, as before.
+pub trait SceneLayout: fmt::Debug + Send + Sync {
+    /// Two layouts of one key place every region alike.
+    fn key(&self) -> SceneLayoutKey;
+
+    /// `region`, in the package's base pixels, in the scene's pixels; a refusal is the display
+    /// adapter's own outcome (`display_map_unresolved`).
+    fn place(
+        &self,
+        region: Rect,
+        class: SceneRegionClass,
+    ) -> Result<Rect, actingcommand_contract::outcome::Outcome>;
+}
+
+/// Workflow #392 DA-2b-A: the identity of a [`SceneLayout`]: the base's size, the anchor area and
+/// the frame area in the scale space, which are all a region's place depends on.
+pub type SceneLayoutKey = [i64; 10];
+
+/// Workflow #392 DA-2b-A (`contracts/display-adapter.md` section 4): how a region is placed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SceneRegionClass {
+    /// A search hint (a template's area, a text to locate, a scan's track, a band): corner by
+    /// corner, so it may stretch.
+    SearchHint,
+    /// A positional box (a plain text area, a colour probe, a slot, a still-frame region, an
+    /// input box): moved whole with the zone of its centre, its size kept.
+    Positional,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -302,6 +339,7 @@ impl Scene {
         Ok(Scene {
             rgb: image.to_rgb8(),
             gray: image.to_luma8(),
+            layout: None,
         })
     }
 
@@ -322,7 +360,11 @@ impl Scene {
         let rgb = RgbImage::from_raw(width, height, pixels.to_vec())
             .ok_or_else(|| RecognitionError::fatal("failed to build RGB8 scene from raw pixels"))?;
         let gray = DynamicImage::ImageRgb8(rgb.clone()).to_luma8();
-        Ok(Scene { rgb, gray })
+        Ok(Scene {
+            rgb,
+            gray,
+            layout: None,
+        })
     }
 
     pub fn from_rgba8(width: u32, height: u32, pixels: &[u8]) -> RecognitionResult<Scene> {
@@ -334,7 +376,21 @@ impl Scene {
         Ok(Scene {
             rgb: image.to_rgb8(),
             gray: image.to_luma8(),
+            layout: None,
         })
+    }
+
+    /// Workflow #392 DA-2b-A: this scene, brought by the display adapter from a translated
+    /// frame, with the layout that places a package's base regions in it.
+    pub fn with_layout(mut self, layout: Arc<dyn SceneLayout>) -> Self {
+        self.layout = Some(layout);
+        self
+    }
+
+    /// Workflow #392 DA-2b-A: where a package's base regions lie in this scene; `None` when its
+    /// pixels are the base's.
+    pub fn layout(&self) -> Option<&dyn SceneLayout> {
+        self.layout.as_deref()
     }
 
     pub fn width(&self) -> u32 {

@@ -1010,7 +1010,7 @@ impl SceneEvaluation<'_> {
         mut reads: Option<&mut Vec<CandidateNameRead>>,
         judged: &mut CandidatePoolJudgements,
     ) -> Result<(CandidateProjection, Vec<PackPoint>), CandidateProjectionFailure> {
-        let evaluator = self.evaluator;
+        let evaluator: &RecognitionEvaluator = &self.evaluator;
         let layout = evaluator.candidate_layout(layout_id).ok_or_else(|| {
             CandidateProjectionFailure::new(
                 CANDIDATE_LAYOUT_UNKNOWN,
@@ -1592,7 +1592,7 @@ impl SceneEvaluation<'_> {
                 "recognition sample deadline exceeded before target evaluation",
             ));
         }
-        let evaluator = self.evaluator;
+        let evaluator: &RecognitionEvaluator = &self.evaluator;
         evaluator.validate_coordinate_space(self.scene)?;
         let RecognitionTarget::Template(target) = evaluator.target(target_id)? else {
             return Err(RecognitionPackError::fatal(format!(
@@ -1792,7 +1792,7 @@ impl SceneEvaluation<'_> {
         origin: PackPoint,
         sample: CandidateSampleVariant,
     ) -> RecognitionPackResult<TargetEvaluation> {
-        let evaluator = self.evaluator;
+        let evaluator: &RecognitionEvaluator = &self.evaluator;
         let target = evaluator.target(target_id)?;
         let provider_ms = match target {
             RecognitionTarget::Ocr(target) => target.timeout_ms,
@@ -1840,7 +1840,7 @@ impl SceneEvaluation<'_> {
         region: PackRect,
         metric: Option<crate::RecognitionMatchMetric>,
     ) -> RecognitionPackResult<TargetEvaluation> {
-        let evaluator = self.evaluator;
+        let evaluator: &RecognitionEvaluator = &self.evaluator;
         let overridden;
         let evaluator = match metric {
             Some(metric) if metric != evaluator.pack.defaults.match_metric => {

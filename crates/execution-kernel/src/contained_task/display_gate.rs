@@ -14,9 +14,18 @@
 //! - **a pure scale** (a larger frame of the base's ratio): the frame is resampled once to the
 //!   base's size with the REC-5 primitive, and recognition, its regions and its lengths stay in
 //!   base pixels;
-//! - **anything else** (a translation, a frame cropped from its display, a frame turned upright)
-//!   waits for DA-2b: `display_map_unresolved` with `translation_unsupported` (a turned frame:
-//!   `orientation_mismatch`), and the run ends with no input;
+//! - **a translation** (Workflow #392 DA-2b-A; an uncropped frame, not turned, under a game's
+//!   declaration that gives it room beyond the base): the frame is resampled once to its scale
+//!   frame, `Wc` x `Hc`, by the same primitive, and its scene carries the map
+//!   (`TranslatedScene`), so that every region recognition reads on it is placed by the map
+//!   (`RecognitionEvaluator::on_scene`; search hints corner by corner, positional boxes whole with
+//!   the zone of their centre) while its lengths stay base pixels. Fix round 1: only while its
+//!   anchor area is at least the base along both axes (`anchors_hold_the_base`), where no
+//!   region's placement is refused;
+//! - **anything else** (a frame cropped from its display, a translation whose anchor area is
+//!   smaller than the base along either axis, a frame turned upright) waits for a later slice:
+//!   `display_map_unresolved` with `translation_unsupported` (a turned frame:
+//!   `orientation_mismatch`) at `display_map_build`, and the run ends with no input;
 //! - **a frame the map refuses**: `display_map_unresolved` with the map's own `display_problem`
 //!   (a frame whose geometry does not show its display: `contained_task_frame_invalid`).
 //!
@@ -30,8 +39,17 @@
 //! geometry, and the Lab reads no game declaration: [`lab_scene_on_base`] brings it to its
 //! package's base with this gate's own map and resample, and [`lab_display_map`] gives the map a
 //! Lab operation's input leaves under (`DisplayMap::send_input`, the run's exit).
+//!
+//! Workflow #392 DA-2b-A: the kernel's own regions are placed by the same map: a stability
+//! region and a still-frames region are positional boxes. What this slice does not do under a
+//! translation is refused before it starts, with the input side's token
+//! (`translation_unsupported`): an input the kernel would draw from what it recognised
+//! ([`refuse_translated_input`]) and a scan's or a list reading's viewports, which move the list
+//! by input ([`refuse_translated_scan`]).
 
 use super::{ContainedTaskError, ExecutionKernelCode, Resolution, scene_from_pixels};
+use actingcommand_contract::codes::SharedCode;
+use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
     CaptureExtent, CaptureGeometryObservation, CaptureGeometryUnknownReason, DisplayMapKind,
     RecognizedTarget, StandardPackDisplayLayout,
@@ -39,17 +57,19 @@ use actingcommand_contract::{
 use actingcommand_device::{Frame, PixelFormat};
 use actingcommand_display_adapter::{
     DisplayCode, DisplayLocation, DisplayMap, DisplayMapError, DisplayMapUnresolved,
-    DisplayObservation, DisplayProblem, DisplayRule, Rect,
+    DisplayObservation, DisplayProblem, DisplayRule, Rect, RegionClass,
 };
-use actingcommand_recognition::Scene;
 use actingcommand_recognition::resample::resample_pixels;
+use actingcommand_recognition::{Scene, SceneLayoutKey, SceneRegionClass};
+use actingcommand_recognition_pack::{PlacedEvaluator, RecognitionEvaluator};
+use std::sync::Arc;
 
 /// One delivered frame through the gate: its map M and the scale frame recognition sees.
 pub(super) struct ScaleFrame<'a> {
     frame: FramePixels<'a>,
     map: DisplayMap,
-    /// The frame resampled to the scale frame under a pure scale; `None` under the identity,
-    /// where the frame's own buffer is the scale frame.
+    /// The frame resampled to the scale frame under a pure scale (Workflow #392 DA-2b-A: and a
+    /// translation); `None` under the identity, where the frame's own buffer is the scale frame.
     resampled: Option<Vec<u8>>,
 }
 
@@ -127,8 +147,9 @@ impl Resolution {
     }
 
     /// The map M of a delivered frame of `width` x `height` with its producer's `geometry`, under
-    /// the game's declaration `layout`: the identity or a pure scale (see the module header); any
-    /// other map, and a frame the map refuses, is the frame's refusal.
+    /// the game's declaration `layout`: the identity, a pure scale or (Workflow #392 DA-2b-A) a
+    /// translation of an uncropped frame (see the module header); a cropped or a turned frame, and
+    /// a frame the map refuses, is the frame's refusal.
     fn frame_map(
         &self,
         width: u32,
@@ -157,11 +178,175 @@ impl Resolution {
         if map.turn().is_some() {
             return Err(waits(DisplayProblem::OrientationMismatch));
         }
-        if map.kind() == DisplayMapKind::Translate || map.crop().is_some() {
+        // Workflow #392 DA-2b-A: a translation of an uncropped frame passes; a cropped frame
+        // still waits, whatever its map. Fix round 1: so does a translation whose anchor area is
+        // smaller than the base along either axis (a display narrower than the base's ratio
+        // scaled by height, one wider scaled by width, or insets that leave the anchors less than
+        // the base), whose room is negative there: some regions would collapse when placed.
+        if map.crop().is_some() || !anchors_hold_the_base(&map) {
             return Err(waits(DisplayProblem::TranslationUnsupported));
         }
         Ok(map)
     }
+}
+
+/// Workflow #392 DA-2b-A, fix round 1 (`contracts/display-adapter.md` section 8, "Translations"):
+/// whether the anchor area of `map` is at least the base along both axes. The identity and a pure
+/// scale have the base itself as their anchor area. The invariant the gate keeps by refusing every
+/// other translation: on an uncropped frame whose anchor area holds the base, every region of
+/// positive size inside the base is placed inside the scale frame, a positional box with its own
+/// size and a search hint with at least its own (`DisplayMap::map_region`), so that no placement a
+/// frame through the gate meets is refused.
+fn anchors_hold_the_base(map: &DisplayMap) -> bool {
+    let anchors = map.anchor_area();
+    let base = map.base();
+    anchors.width >= i64::from(base.width()) && anchors.height >= i64::from(base.height())
+}
+
+/// Workflow #392 DA-2b-A (`contracts/display-adapter.md` sections 4 and 8): a translated frame's
+/// map as its scene carries it. Recognition asks it where each base region lies in the scale
+/// frame (`DisplayMap::map_region`: a search hint corner by corner, a positional box whole with
+/// the zone of its centre), so that the map stays the one implementation of the nine-grid.
+#[derive(Debug)]
+struct TranslatedScene(DisplayMap);
+
+impl actingcommand_recognition::SceneLayout for TranslatedScene {
+    fn key(&self) -> SceneLayoutKey {
+        let base = self.0.base();
+        let anchors = self.0.anchor_area();
+        let frame = self.0.frame_area();
+        [
+            i64::from(base.width()),
+            i64::from(base.height()),
+            anchors.x,
+            anchors.y,
+            anchors.width,
+            anchors.height,
+            frame.x,
+            frame.y,
+            frame.width,
+            frame.height,
+        ]
+    }
+
+    fn place(
+        &self,
+        region: actingcommand_recognition::Rect,
+        class: SceneRegionClass,
+    ) -> Result<actingcommand_recognition::Rect, Outcome> {
+        let class = match class {
+            SceneRegionClass::SearchHint => RegionClass::SearchHint,
+            SceneRegionClass::Positional => RegionClass::Positional,
+        };
+        let placed = self
+            .0
+            .map_region(
+                Rect::new(
+                    i64::from(region.x),
+                    i64::from(region.y),
+                    i64::from(region.width),
+                    i64::from(region.height),
+                ),
+                None,
+                class,
+            )
+            .map_err(|refused| refused.outcome())?;
+        let narrow = |value: i64| {
+            i32::try_from(value).map_err(|_| {
+                DisplayMapUnresolved {
+                    problem: DisplayProblem::OutsideFrame,
+                    stage: DisplayLocation::RegionMap,
+                    frame: self.0.frame(),
+                    base: self.0.base(),
+                }
+                .outcome()
+            })
+        };
+        Ok(actingcommand_recognition::Rect {
+            x: narrow(placed.x)?,
+            y: narrow(placed.y)?,
+            width: narrow(placed.width)?,
+            height: narrow(placed.height)?,
+        })
+    }
+}
+
+/// Workflow #392 DA-2b-A: a base region of the kernel's own (a stability region, a still-frames
+/// region) in the scale frame of a frame under `map`: a positional box, moved whole with the zone
+/// of its centre under a translation; itself under every other map the gate admits, whose scale
+/// frame is the base. A region the map refuses is `display_map_unresolved` with its
+/// `display_problem` at stage `display_region_map`.
+pub(super) fn positional_region(
+    map: &DisplayMap,
+    region: Rect,
+) -> Result<Rect, ContainedTaskError> {
+    if map.kind() != DisplayMapKind::Translate {
+        return Ok(region);
+    }
+    map.map_region(region, None, RegionClass::Positional)
+        .map_err(refused)
+}
+
+/// Workflow #392 DA-2b-A: a still-frames region of the kernel's own, in base pixels, on `scene`:
+/// itself on a scene of base pixels; on a translated frame's scene a positional box placed by the
+/// scene's layout (the frame's map) whole with the zone of its centre. A region the map refuses is
+/// `display_map_unresolved` with its `display_problem` at stage `display_region_map`.
+pub(super) fn positional_scene_region(
+    scene: &Scene,
+    region: actingcommand_recognition::Rect,
+) -> Result<actingcommand_recognition::Rect, ContainedTaskError> {
+    match scene.layout() {
+        None => Ok(region),
+        Some(layout) => layout
+            .place(region, SceneRegionClass::Positional)
+            .map_err(|refused| {
+                ContainedTaskError::new(DisplayCode::MapUnresolved.code()).with_values(refused)
+            }),
+    }
+}
+
+/// Workflow #392 DA-2b-A: `evaluator` as it reads `scene` (`RecognitionEvaluator::on_scene`), whose
+/// declared regions a recognition's evidence names: the evaluator itself for a scene of base
+/// pixels, its copy placed by the scene's layout for a translated frame's scene.
+pub(super) fn placed_evaluator<'e>(
+    evaluator: &'e RecognitionEvaluator,
+    scene: &Scene,
+) -> Result<PlacedEvaluator<'e>, ContainedTaskError> {
+    evaluator.on_scene(scene).map_err(|error| {
+        ContainedTaskError::with_detail(
+            SharedCode::ContainedTaskRecognitionFailed.code(),
+            error.to_string(),
+        )
+    })
+}
+
+/// Workflow #392 DA-2b-A: an input the kernel would draw on a frame under `map`. Under a
+/// translation the input side sends nothing (`DisplayMap::admit_input`, the host's refusal), and
+/// what the kernel recognised lies in the scale frame, not in the base it draws inputs in: the
+/// step is refused before its input is drawn, with the host's token, `display_map_unresolved`
+/// (`translation_unsupported`) at stage `display_input_map`, the frame's and the base's sizes.
+pub(super) fn refuse_translated_input(map: &DisplayMap) -> Result<(), ContainedTaskError> {
+    refuse_translated(map, DisplayLocation::InputMap)
+}
+
+/// Workflow #392 DA-2b-A: a scan's or a list reading's viewports on a frame under `map`. Under a
+/// translation they are refused before the session reads anything, `display_map_unresolved`
+/// (`translation_unsupported`) at stage `display_region_map`: the session moves the list by input,
+/// which the input side does not send there, and its track and band are not placed by this slice.
+pub(super) fn refuse_translated_scan(map: &DisplayMap) -> Result<(), ContainedTaskError> {
+    refuse_translated(map, DisplayLocation::RegionMap)
+}
+
+fn refuse_translated(map: &DisplayMap, stage: DisplayLocation) -> Result<(), ContainedTaskError> {
+    if map.kind() == DisplayMapKind::Translate {
+        return Err(refused(DisplayMapUnresolved {
+            problem: DisplayProblem::TranslationUnsupported,
+            stage,
+            frame: map.frame(),
+            base: map.base(),
+        }));
+    }
+    Ok(())
 }
 
 /// Workflow #392 DA-5ab: a Lab frame on its package's base (see [`lab_scene_on_base`]): the
@@ -236,15 +421,17 @@ impl ScaleFrame<'_> {
         &self.map
     }
 
-    /// The scene recognition runs on: the scale frame's.
+    /// The scene recognition runs on: the scale frame's. Workflow #392 DA-2b-A: under a
+    /// translation it carries the frame's map, which places every base region recognition reads
+    /// on it.
     pub(super) fn scene(&self) -> Result<Scene, ContainedTaskError> {
-        match &self.resampled {
+        let scene = match &self.resampled {
             None => scene_from_pixels(
                 self.frame.width,
                 self.frame.height,
                 self.frame.pixels,
                 self.frame.pixel_format,
-            ),
+            )?,
             Some(pixels) => {
                 let extent = self.map.scale_frame_extent();
                 scene_from_pixels(
@@ -252,9 +439,14 @@ impl ScaleFrame<'_> {
                     extent.height(),
                     pixels,
                     self.frame.pixel_format,
-                )
+                )?
             }
-        }
+        };
+        Ok(if self.map.kind() == DisplayMapKind::Translate {
+            scene.with_layout(Arc::new(TranslatedScene(self.map)))
+        } else {
+            scene
+        })
     }
 
     /// The scale frame's pixels: the frame's own buffer under the identity.
