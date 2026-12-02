@@ -130,7 +130,8 @@ pub(super) fn template_allowance_option(
 
 /// #479 TPL-OFFLINE: `answer` with [`TEMPLATE_ALLOWANCE_MEMBER`] when `--template-allowance-milli`
 /// `given` an allowance, unchanged otherwise. An answer the member cannot go into, one that is no
-/// JSON object, is refused, never answered without it.
+/// JSON object, is refused, never answered without it. #479 TPL-LIVE: the live forms that judge
+/// the Runtime's frames themselves give the instance's own allowance here when it is above 0.
 pub(super) fn with_template_allowance(
     answer: Value,
     given: Option<actingcommand_recognition_pack::TemplateAllowance>,

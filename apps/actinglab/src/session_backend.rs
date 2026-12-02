@@ -18,6 +18,9 @@
 //!   `input_frame_unavailable` by the Runtime.
 //! - The instance listing's `runtime_backends` column: the backends in effect as the Runtime
 //!   reports them (`config.parameters.instance`), never the Lab file's.
+//! - #479 TPL-LIVE: the template allowance in effect for an instance, read from the Runtime the
+//!   same way ([`instance_template_allowance`]), which the Lab's live forms that judge templates
+//!   on the Runtime's frames themselves judge under.
 
 use crate::state_roots::runtime_state_root;
 use crate::{CliError, CliOutcome, ErrorKind, FlagArgs, GlobalOptions, runtime_slice_cli};
@@ -236,6 +239,54 @@ fn refusal(alias: &str, error: RuntimeClientError) -> CliError {
         ErrorKind::DeviceInstance
     };
     CliError::new(class, code, message, &[]).with_details(Value::Object(details))
+}
+
+/// #479 TPL-LIVE (`contracts/runtime-config.md`, "Template allowance", "Live"): the template
+/// allowance in effect for the Runtime instance `alias`, which a Lab form that captures its frames
+/// through the Runtime and judges templates on them itself judges under: `Status` names the
+/// instance's registry id and `RuntimeFactSnapshot` its configuration in effect
+/// (`config.parameters.instance`), read by the configuration's own reading
+/// (`actingcommand_lab::instance_template_allowance`), so that it is the value the Runtime
+/// prepares the instance's runs and observations with. Two general reads on the Lab channel, which
+/// record nothing. It is never read as none when it cannot be read: a Runtime that does not answer
+/// is mapped as every Runtime-backed Lab command maps it, an alias the Runtime has not registered
+/// is `instance_not_found`, and a fact that does not read back or a value the key does not take is
+/// the reading's own refusal (`invalid_fact_snapshot_record`, `config_value_invalid` with the key,
+/// its problem and range in `details`).
+pub(super) fn instance_template_allowance(
+    alias: &str,
+) -> CliOutcome<actingcommand_recognition_pack::TemplateAllowance> {
+    let client = RuntimeClient::connect(crate::lab_client_config(runtime_state_root()?))
+        .map_err(runtime_slice_cli::map_runtime_error)?;
+    let status = client
+        .status()
+        .map_err(runtime_slice_cli::map_runtime_error)?;
+    let registered = status
+        .instances()
+        .iter()
+        .find(|instance| instance.instance_alias() == alias)
+        .ok_or_else(|| {
+            CliError::instance(format!(
+                "the Runtime has no registered instance {alias}, so the template allowance its \
+                 frames are judged under cannot be read"
+            ))
+        })?;
+    let instance_id = instance_id_text(&registered.instance_id())?;
+    let facts = client
+        .runtime_fact_snapshot()
+        .map_err(runtime_slice_cli::map_runtime_error)?;
+    actingcommand_lab::instance_template_allowance(&facts, &instance_id).map_err(|refused| {
+        CliError::new(
+            ErrorKind::DeviceInstance,
+            refused.code().as_str(),
+            format!(
+                "the template allowance in effect for {alias} does not read back from the \
+                 Runtime's configuration; nothing was captured or judged"
+            ),
+            &["instance"],
+        )
+        .with_details(Value::Object(refused.values().clone()))
+    })
 }
 
 /// The JSON text of a Runtime instance id, the `<instance id>` of its configuration keys.

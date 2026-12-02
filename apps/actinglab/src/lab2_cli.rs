@@ -665,7 +665,13 @@ fn run_runtime_do(
     guard_evaluable_target(&evaluator, target, "do")?;
     let session = begin_runtime_debug_session()?;
     start_runtime_debug_operation(&session, RuntimeDebugOperation::Do)?;
+    // #479 TPL-LIVE: the instance's template allowance the plan was judged under, above 0.
+    let mut live_allowance = None;
     let result = (|| -> CliOutcome<Value> {
+        // #479 TPL-LIVE: the Runtime's frames are judged under the instance's template allowance
+        // in effect, as its runs judge them; one that cannot be read refuses the plan.
+        let (evaluator, allowance) = under_instance_allowance(evaluator, instance)?;
+        live_allowance = allowance;
         // #411 Lab L5c: the frame set the package's target consensus needs, decided on as the
         // offline frames are; the click and the coordinates are the current frame's.
         let loaded_scene = load_runtime_lab2_frames(&session, instance, &evaluator)?;
@@ -750,6 +756,9 @@ fn run_runtime_do(
         attach_env_resolved(&mut payload, &Vec::<env_detection::ResolvedEnvValue>::new());
         Ok(payload)
     })();
+    // #479 TPL-LIVE: the answer names the allowance above 0 it was judged under.
+    let result = result
+        .and_then(|payload| super::readonly_cli::with_template_allowance(payload, live_allowance));
     finish_runtime_debug_result(&session, RuntimeDebugOperation::Do, flags, result)
 }
 
@@ -805,7 +814,14 @@ fn run_runtime_ensure(
     let graph = super::contained_resources::navigation_graph(&resources)?;
     let session = begin_runtime_debug_session()?;
     start_runtime_debug_operation(&session, RuntimeDebugOperation::Ensure)?;
+    // #479 TPL-LIVE: the instance's template allowance the route was judged under, above 0.
+    let mut live_allowance = None;
     let result = (|| -> CliOutcome<Value> {
+        // #479 TPL-LIVE: the Runtime's frames (the start, each guard and each arrival) are judged
+        // under the instance's template allowance in effect, as its runs judge them; one that
+        // cannot be read refuses the route before anything is captured or pressed.
+        let (evaluator, allowance) = under_instance_allowance(evaluator, instance)?;
+        live_allowance = allowance;
         let target_page = canonical_navigation_page(&graph, to);
         // #411 Lab L5c: the frame set the package's target consensus needs.
         let scene = load_runtime_lab2_frames(&session, instance, &evaluator)?;
@@ -897,6 +913,9 @@ fn run_runtime_ensure(
             "arbitration": runtime_scheduler_projection(true),
         }))
     })();
+    // #479 TPL-LIVE: the answer names the allowance above 0 it was judged under.
+    let result = result
+        .and_then(|payload| super::readonly_cli::with_template_allowance(payload, live_allowance));
     finish_runtime_debug_result(&session, RuntimeDebugOperation::Ensure, flags, result)
 }
 
@@ -907,7 +926,13 @@ fn run_runtime_wait(global: &GlobalOptions, flags: &FlagArgs) -> CliOutcome<Valu
     let (evaluator, detector) = super::contained_resources::recognition_pipeline(&resources)?;
     let session = begin_runtime_debug_session()?;
     start_runtime_debug_operation(&session, RuntimeDebugOperation::Wait)?;
+    // #479 TPL-LIVE: the instance's template allowance the wait was judged under, above 0.
+    let mut live_allowance = None;
     let result = (|| -> CliOutcome<Value> {
+        // #479 TPL-LIVE: every poll's frames are judged under the instance's template allowance
+        // in effect, as its runs judge them; one that cannot be read refuses the wait.
+        let (evaluator, allowance) = under_instance_allowance(evaluator, &instance)?;
+        live_allowance = allowance;
         let timeout = parse_optional_duration_ms(flags, "--timeout-ms", 5_000)?;
         let poll = parse_optional_duration_ms(flags, "--poll-ms", 200)?;
         if let Some(page) = wait_page_target(flags) {
@@ -924,11 +949,14 @@ fn run_runtime_wait(global: &GlobalOptions, flags: &FlagArgs) -> CliOutcome<Valu
             ))
         }
     })();
-    let result = result.map(|mut payload| {
-        payload["instance"] = json!(instance);
-        payload["arbitration"] = runtime_scheduler_projection(false);
-        payload
-    });
+    let result = result
+        .map(|mut payload| {
+            payload["instance"] = json!(instance);
+            payload["arbitration"] = runtime_scheduler_projection(false);
+            payload
+        })
+        // #479 TPL-LIVE: the answer names the allowance above 0 it was judged under.
+        .and_then(|payload| super::readonly_cli::with_template_allowance(payload, live_allowance));
     finish_runtime_debug_result(&session, RuntimeDebugOperation::Wait, flags, result)
 }
 
@@ -2146,6 +2174,27 @@ fn judged_under(
         Some(allowance) => evaluator.with_template_allowance(allowance),
         None => evaluator,
     }
+}
+
+/// #479 TPL-LIVE (`contracts/runtime-config.md`, "Template allowance", "Live"): `evaluator`
+/// judging every template comparison of the Runtime's frames of `instance` under the instance's
+/// template allowance in effect, read from the Runtime
+/// (`session_backend::instance_template_allowance`), by the evaluator's own
+/// `with_template_allowance`, the one the instance's runs judge by; and that allowance when it is
+/// above 0, which the answer then names. With none the evaluator judges as before. An allowance
+/// that cannot be read refuses the form before anything is captured.
+fn under_instance_allowance(
+    evaluator: RecognitionEvaluator,
+    instance: &str,
+) -> CliOutcome<(
+    RecognitionEvaluator,
+    Option<actingcommand_recognition_pack::TemplateAllowance>,
+)> {
+    let allowance = super::session_backend::instance_template_allowance(instance)?;
+    Ok((
+        evaluator.with_template_allowance(allowance),
+        (allowance.milli() > 0).then_some(allowance),
+    ))
 }
 
 fn reject_mixed_online_and_offline_scene(flags: &FlagArgs, command: &str) -> CliOutcome<()> {
