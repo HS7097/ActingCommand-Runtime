@@ -116,6 +116,16 @@ impl StillScreen {
         }
     }
 
+    /// Workflow #392 DA-2b-A, fix round 1: a `still_frames` region in base pixels at the
+    /// frame-change default, as a recheck declares it, for the gate tests outside this module.
+    #[cfg(test)]
+    pub(super) const fn region_for_test(region: Rect) -> Self {
+        Self {
+            region: Some(region),
+            max_milli: FRAME_CHANGE_MAX_MILLI,
+        }
+    }
+
     /// The frame-change digest of `scene`'s region; a region the frame does not hold (admission
     /// keeps it in the coordinate space) is `contained_task_recognition_failed`, caused by the
     /// digest's refusal. Workflow #392 DA-2b-A: on the scene of a translated frame the declared

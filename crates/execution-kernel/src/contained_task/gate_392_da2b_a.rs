@@ -22,18 +22,38 @@
 // the one resample mixes less than half of the column before into the first, so that each match
 // lies where it was drawn. Every expected device box is worked out by hand: a scale-frame box times
 // `s`, its left and top edges rounded down and its right and bottom edges up.
+//
+// Fix round 1 (the independent review of `8203a105`): a reading mark's frame goes to its
+// recognition thread with its map, so the mark is read at its placed region (a 60x30 number at
+// (1100, 500), in the last third, which an OCR provider reads as 42 where the number's colour is
+// and as no text elsewhere); a translation whose anchor area is smaller than the base along either
+// axis is refused at the gate as before DA-2b-A, with no recognition and no input; a linear step's
+// click on a translated frame is refused before it is drawn; a still-frames region is cut where its
+// centre's zone moves it.
 
+use super::observation_window::StillScreen;
+use super::readings::ReadingRelay;
 use super::tests::scripted::{ScriptedFrame, ScriptedRuntime};
 use super::unique_tests::encode_png;
 use super::*;
 use actingcommand_contract::page_projection::Rect as DeviceRect;
-use actingcommand_contract::{DisplayMapKind, TaskTimingBudgetOrigin};
+use actingcommand_contract::{
+    CaptureExtent, CaptureGeometry, CaptureGeometryObservation, CaptureGeometrySource,
+    CaptureInsets, CaptureRotation, CaptureRotationObservation, CaptureRotationSource,
+    CaptureWmSizeKind, DisplayMapKind, TaskTimingBudgetOrigin,
+};
 use actingcommand_device::CaptureBackendName;
 use actingcommand_recognition_pack::{
-    AssetResolver, PlacedEvaluator, RecognitionPackResult, load_pack_from_json_str,
+    AssetResolver, NnProviderRequest, NnProviderResult, OcrExecutionProviderKind,
+    OcrProviderObservation, OcrProviderRequest, OcrProviderResult, OcrProviderTextBlock,
+    PlacedEvaluator, RecognitionPackResult, RememberedOcrObservations, VisionProviderError,
+    VisionProviderErrorCode, load_pack_from_json_str,
 };
 use serde_json::json;
 use std::collections::BTreeMap;
+use std::io::{Cursor, Write};
+use std::sync::Mutex;
+use zip::{ZipWriter, write::FileOptions};
 
 const BASE: (u32, u32) = (1280, 720);
 const HOME_PAGE: &str = "neutral/home";
@@ -248,11 +268,17 @@ fn task(consensus: bool) -> PreparedContainedTask {
 
 /// The game's declaration: by height, on the screen.
 fn declaration() -> StandardPackDisplayLayout {
+    declaration_by("height", "screen")
+}
+
+/// A declaration of the game that scales by `scale_by` on the screen, its anchors on
+/// `anchor_area`.
+fn declaration_by(scale_by: &str, anchor_area: &str) -> StandardPackDisplayLayout {
     serde_json::from_value(json!({
         "schema_version": "actingcommand.display-layout.v1",
         "game": "neutral",
-        "scale": {"by": "height", "area": "screen"},
-        "anchor_area": "screen",
+        "scale": {"by": scale_by, "area": "screen"},
+        "anchor_area": anchor_area,
         "correction": {"radius_px": 16}
     }))
     .expect("display declaration")
@@ -650,4 +676,550 @@ fn da2b_a_the_identity_and_a_2560x1440_scale_read_the_pack_as_before() {
             );
         }
     }
+}
+
+/// Fix round 1: the reading mark's number, its colour and its 60x30 box at (1100, 500), in the
+/// last third.
+const NUMBER: [u8; 3] = [0, 128, 255];
+const NUMBER_X: u32 = 1100;
+const NUMBER_Y: u32 = 500;
+const NUMBER_SIZE: (u32, u32) = (60, 30);
+const MODEL_SHA256: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+/// An OCR provider that reads 42 where the request's frame shows the number's colour at the
+/// centre of the request's region and no text elsewhere, at confidence 0.99 and with execution
+/// evidence, as a reading asks; it keeps each request's region and frame size.
+#[derive(Debug, Default)]
+struct NumberOcr {
+    requests: Mutex<Vec<(PackRect, u32, u32)>>,
+}
+
+impl VisionProvider for NumberOcr {
+    fn require_ocr_model(
+        &self,
+        _model_ref: &str,
+        _model_sha256: &str,
+    ) -> Result<(), VisionProviderError> {
+        Ok(())
+    }
+
+    fn require_nn_model(
+        &self,
+        _model_ref: &str,
+        _model_sha256: &str,
+    ) -> Result<(), VisionProviderError> {
+        Err(VisionProviderError::new(
+            VisionProviderErrorCode::Unavailable,
+            "no NN model in this fixture",
+        ))
+    }
+
+    fn read_text(
+        &self,
+        _request: OcrProviderRequest<'_>,
+    ) -> Result<OcrProviderResult, VisionProviderError> {
+        Err(VisionProviderError::new(
+            VisionProviderErrorCode::Unavailable,
+            "readings request execution evidence",
+        ))
+    }
+
+    fn read_text_with_execution_evidence(
+        &self,
+        request: OcrProviderRequest<'_>,
+    ) -> Result<OcrProviderObservation, VisionProviderError> {
+        let frame = request.frame;
+        self.requests.lock().expect("OCR requests").push((
+            request.region,
+            frame.width,
+            frame.height,
+        ));
+        let index = |value: i32| usize::try_from(value).expect("a pixel of the frame");
+        let x = index(request.region.x + request.region.width / 2);
+        let y = index(request.region.y + request.region.height / 2);
+        let width = usize::try_from(frame.width).expect("the frame's width");
+        let start = (y * width + x) * 3;
+        let text = if frame.rgb8_pixels[start..start + 3] == NUMBER {
+            "42".to_owned()
+        } else {
+            String::new()
+        };
+        Ok(OcrProviderObservation {
+            result: OcrProviderResult {
+                ppocr_diagnostics: Vec::new(),
+                text: text.clone(),
+                blocks: vec![OcrProviderTextBlock {
+                    text,
+                    rect: request.region,
+                    confidence: Some(0.99),
+                }],
+                confidence: Some(0.99),
+                detection: None,
+            },
+            execution: Some(OcrProviderExecutionEvidence {
+                invocation_id: "number-ocr".to_owned(),
+                session_id: "number-session".to_owned(),
+                session_generation: 1,
+                requested_provider: OcrExecutionProviderKind::Cpu,
+                resolved_provider: OcrExecutionProviderKind::Cpu,
+                requested_cuda_ordinal: None,
+                requested_cuda_identity: None,
+                resolved_cuda_ordinal: None,
+                resolved_cuda_identity: None,
+                provider_implementation: "fixture-ocr".to_owned(),
+                provider_binary_sha256: "b".repeat(64),
+                runtime_version: "fixture-runtime".to_owned(),
+                model_ref: request.model_ref.to_owned(),
+                model_sha256: request.model_sha256.to_owned(),
+                cpu_ep_registered: true,
+                cpu_fallback_disabled: false,
+                fallback_forbidden: true,
+                fallback_observed: None,
+                complete: true,
+            }),
+        })
+    }
+
+    fn classify(
+        &self,
+        _request: NnProviderRequest<'_>,
+    ) -> Result<NnProviderResult, VisionProviderError> {
+        Err(VisionProviderError::new(
+            VisionProviderErrorCode::Unavailable,
+            "no NN model in this fixture",
+        ))
+    }
+}
+
+/// The reading's recognition pack: the home page's colour and the number's plain text area.
+fn reading_pack() -> actingcommand_recognition_pack::RecognitionPack {
+    let pack = json!({
+        "schema_version": "0.7",
+        "game": "neutral",
+        "server": "test",
+        "coordinate_space": {"width": BASE.0, "height": BASE.1},
+        "defaults": {"color_max_distance": 0.0},
+        "targets": [
+            {"type": "color", "id": "page/home",
+             "region": {"x": 0, "y": 0, "width": 4, "height": 4}, "expected": HOME},
+            {"type": "ocr", "id": "count/number",
+             "region": {"x": NUMBER_X, "y": NUMBER_Y,
+                        "width": NUMBER_SIZE.0, "height": NUMBER_SIZE.1},
+             "languages": ["en"], "timeout_ms": 1000, "match_mode": "exact",
+             "expected": ["42"], "case_sensitive": false, "minimum_confidence": 0.9,
+             "model_ref": "PP-OCRv6_medium", "model_sha256": MODEL_SHA256}
+        ]
+    });
+    load_pack_from_json_str(&pack.to_string()).expect("recognition pack")
+}
+
+/// The task of this file read by the reading pack, `provider` its OCR.
+fn reading_task(provider: Arc<NumberOcr>) -> PreparedContainedTask {
+    PreparedContainedTask {
+        evaluator: RecognitionEvaluator::with_vision_provider(
+            reading_pack(),
+            Arc::new(IconAsset(Vec::new())),
+            provider,
+        )
+        .expect("recognition evaluator"),
+        ..task(false)
+    }
+}
+
+/// The reading mark of the home page: the number, an integer of 0 to 99.
+fn number_mark() -> actingcommand_contract::ResourceReadingDeclaration {
+    serde_json::from_value(json!({
+        "id": "number", "fact_key": "resource.neutral_number", "page_id": "home",
+        "target_id": "count/number", "trim": "whitespace_v1",
+        "value": {"type": "unsigned_integer", "min": 0, "max": 99},
+        "minimum_confidence_milli": 900, "valid_for_ms": 60_000
+    }))
+    .expect("reading mark")
+}
+
+/// The pixel `(x, y)` of a scale frame `width` wide of the home page that shows the number where
+/// the nine-grid puts it on that width: in the last third, moved by the whole room.
+fn number_pixel(width: u32, x: u32, y: u32) -> [u8; 3] {
+    let left = NUMBER_X + (width - BASE.0);
+    if x < 8 && y < 8 {
+        HOME
+    } else if (left..left + NUMBER_SIZE.0).contains(&x)
+        && (NUMBER_Y..NUMBER_Y + NUMBER_SIZE.1).contains(&y)
+    {
+        NUMBER
+    } else {
+        [0, 0, 0]
+    }
+}
+
+/// A device frame of `device` showing the number's scale frame `scale` by nearest neighbour.
+fn number_frame((device, scale): ((u32, u32), (u32, u32))) -> Frame {
+    let pixels = (0..device.1)
+        .flat_map(|y| {
+            (0..device.0).flat_map(move |x| {
+                let across = u64::from(x) * u64::from(scale.0) / u64::from(device.0);
+                let down = u64::from(y) * u64::from(scale.1) / u64::from(device.1);
+                number_pixel(scale.0, across as u32, down as u32)
+            })
+        })
+        .collect::<Vec<u8>>();
+    Frame::from_pixels(
+        device.0,
+        device.1,
+        pixels,
+        PixelFormat::Rgb8,
+        CaptureBackendName::FixtureSimulation,
+    )
+    .expect("a device frame")
+}
+
+/// Asserts that `error` is `display_map_unresolved` (`translation_unsupported`) at `stage` with
+/// the sizes of a `frame` frame and of the base.
+fn assert_translation_unsupported(error: &ContainedTaskError, stage: &str, frame: (u32, u32)) {
+    assert_eq!(error.code().as_str(), "display_map_unresolved", "{frame:?}");
+    let outcome = error.outcome();
+    let values = outcome.values();
+    for (key, expected) in [
+        ("display_problem", json!("translation_unsupported")),
+        ("stage", json!(stage)),
+        ("frame_width", json!(frame.0)),
+        ("frame_height", json!(frame.1)),
+        ("base_width", json!(BASE.0)),
+        ("base_height", json!(BASE.1)),
+    ] {
+        assert_eq!(values.get(key), Some(&expected), "{frame:?} {key}");
+    }
+}
+
+/// Fix round 1, the review's first finding: a reading's frame goes to its recognition thread with
+/// its map, so the thread reads the mark at its placed region. Under the declaration the home
+/// page's mark is read at (1380, 500, 60, 30) of the 1560x720 scale frame (moved by the room 280)
+/// and at (1101, 500, 60, 30) of the 1281x720 scale frame of 1334x750 (moved by 1), as at its
+/// declared (1100, 500, 60, 30) on 1280x720: 42 each time, and no miss. (A thread that rebuilt the
+/// scene from its pixels without its map read it with the package's own regions and was refused,
+/// `provider_failed`.)
+#[test]
+fn da2b_a_a_reading_mark_on_a_translated_frame_reads_its_placed_region() {
+    let marks = [number_mark()];
+    for (size, (x, y)) in [
+        (WIDE, (1380, 500)),
+        (NEAR, (1101, 500)),
+        ((BASE, BASE), (1100, 500)),
+    ] {
+        let provider = Arc::new(NumberOcr::default());
+        let task = reading_task(Arc::clone(&provider));
+        let frame = number_frame(size);
+        let scale = task
+            .control
+            .resolution
+            .validate_frame(&frame, Some(&declaration()))
+            .unwrap_or_else(|error| panic!("{size:?} passes the gate: {error:?}"));
+        let scene = scale.scene().expect("the scale frame's scene");
+        let mut collector = PostAdmissionOcrCollector {
+            reading_relay: Some(ReadingRelay::new(&marks, &[], None)),
+            ..PostAdmissionOcrCollector::default()
+        };
+        let mut runtime = ScriptedRuntime::new(vec![vec![ScriptedFrame::rgb(1, 1, &[[0, 0, 0]])]]);
+        task.hand_off_reading_frame(
+            &mut runtime,
+            &mut collector,
+            HOME_PAGE,
+            &scene,
+            SystemTime::UNIX_EPOCH,
+            RememberedOcrObservations::default(),
+            PaceClock::UNPACED,
+        )
+        .unwrap_or_else(|error| panic!("the hand-off on {size:?}: {error:?}"));
+        let relay = collector
+            .reading_relay
+            .take()
+            .expect("the run's reading relay");
+        task.join_resource_readings(&mut runtime, relay, PaceClock::UNPACED)
+            .unwrap_or_else(|error| panic!("the join on {size:?}: {error:?}"));
+        let joined = runtime
+            .traces()
+            .iter()
+            .filter_map(|trace| match trace {
+                ContainedTaskTrace::ResourceReadings {
+                    readings,
+                    unresolved,
+                    ..
+                } => Some((
+                    readings
+                        .iter()
+                        .map(|reading| (reading.fact_key.clone(), reading.value))
+                        .collect::<Vec<_>>(),
+                    unresolved
+                        .iter()
+                        .map(|miss| miss.problem)
+                        .collect::<Vec<_>>(),
+                )),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            joined,
+            vec![(vec![("resource.neutral_number".to_owned(), 42)], Vec::new())],
+            "{size:?}"
+        );
+        assert_eq!(
+            *provider.requests.lock().expect("OCR requests"),
+            vec![(
+                PackRect {
+                    x,
+                    y,
+                    width: 60,
+                    height: 30
+                },
+                size.1.0,
+                size.1.1
+            )],
+            "{size:?}"
+        );
+    }
+}
+
+/// A frame of `width` x `height` all of the home page's colour.
+fn home_frame(width: u32, height: u32) -> Frame {
+    Frame::from_pixels(
+        width,
+        height,
+        HOME.repeat((width * height) as usize),
+        PixelFormat::Rgb8,
+        CaptureBackendName::FixtureSimulation,
+    )
+    .expect("a device frame")
+}
+
+/// The geometry a producer records with a `width` x `height` frame of its own display at rotation
+/// 0 whose top `top` rows lie outside its declared safe area (a neutral fake serial).
+fn inset_geometry(width: u32, height: u32, top: u32) -> CaptureGeometryObservation {
+    let display = CaptureExtent::new(width, height).expect("display extent");
+    CaptureGeometryObservation::Observed(CaptureGeometry {
+        backend: CaptureBackendName::Scrcpy,
+        source: CaptureGeometrySource::AdbDefaultDisplay {
+            serial: "TESTSERIAL0001".to_owned(),
+            wm_extent: display,
+            wm_size_kind: CaptureWmSizeKind::Physical,
+        },
+        logical_display_extent: display,
+        rotation: CaptureRotationObservation::Observed {
+            rotation: CaptureRotation::R0,
+            source: CaptureRotationSource::DumpsysDisplayOrientation,
+        },
+        sampled_at: SystemTime::UNIX_EPOCH,
+        frame_transform: None,
+        safe_insets: Some(CaptureInsets {
+            left: 0,
+            top,
+            right: 0,
+            bottom: 0,
+        }),
+    })
+}
+
+/// Fix round 1, the review's second finding: a translation whose anchor area is smaller than the
+/// base along either axis has a negative room there, where a box can collapse, so the gate refuses
+/// it as before DA-2b-A: `display_map_unresolved` (`translation_unsupported`) at
+/// `display_map_build` with the frame's and the base's sizes. Under the declaration by height a 4:3
+/// frame (1440x1080, its scale frame 960x720) and a 16:10 one (1920x1200, 1152x720); under one by
+/// width a frame wider than the base's ratio (2520x1080, 1280x549); and a 1280x720 frame whose top
+/// 40 rows lie outside the safe area under a declaration by width with the anchors on the safe area
+/// (the anchor area 1280x680, the scale frame the base's size). A run on the 4:3 and the 16:10
+/// frames ends there: no recognition, no effect intent and no input.
+#[test]
+fn da2b_a_a_translation_whose_anchor_area_is_smaller_than_the_base_is_refused_at_the_gate() {
+    let task = task(false);
+    let mut inset = home_frame(1280, 720);
+    inset.geometry = inset_geometry(1280, 720, 40);
+    for (frame, layout) in [
+        (home_frame(1440, 1080), declaration()),
+        (home_frame(1920, 1200), declaration()),
+        (home_frame(2520, 1080), declaration_by("width", "screen")),
+        (inset, declaration_by("width", "safe_area")),
+    ] {
+        let size = (frame.width, frame.height);
+        match task
+            .control
+            .resolution
+            .validate_frame(&frame, Some(&layout))
+        {
+            Err(error) => assert_translation_unsupported(&error, "display_map_build", size),
+            Ok(scale) => panic!("{size:?} is refused, not mapped as {:?}", scale.map()),
+        }
+    }
+    for size in [(1440, 1080), (1920, 1200)] {
+        let mut runtime = ScriptedRuntime::new(vec![vec![ScriptedFrame::rgb(
+            size.0,
+            size.1,
+            &vec![HOME; (size.0 * size.1) as usize],
+        )]])
+        .with_display_layout(declaration());
+        let error = run_failure(task.run(&mut runtime));
+        assert_translation_unsupported(&error, "display_map_build", size);
+        assert!(runtime.inputs().is_empty(), "{size:?}: no input");
+        assert!(
+            !runtime.traces().iter().any(|trace| matches!(
+                trace,
+                ContainedTaskTrace::RecognitionCompleted { .. }
+                    | ContainedTaskTrace::EffectIntent { .. }
+            )),
+            "{size:?}: no recognition and no effect intent"
+        );
+    }
+}
+
+/// A package of one `linear_steps` task of the 1280x720 base: `open`, a trusted tap at (430, 110)
+/// from home to terminal, expected within a second; its pages told by the colour of (0, 0, 4, 4).
+fn linear_package() -> Vec<u8> {
+    let space = json!({"width": BASE.0, "height": BASE.1});
+    let colour = |id: &str, expected: [u8; 3]| {
+        json!({"type": "color", "id": id,
+               "region": {"x": 0, "y": 0, "width": 4, "height": 4}, "expected": expected})
+    };
+    let page = |id: &str| {
+        json!({"id": format!("neutral/{id}"), "required": [format!("page/{id}")],
+               "optional": [], "forbidden": []})
+    };
+    let entries = [
+        (
+            "control.json",
+            json!({
+                "schema_version": "Lab-1y.control.v2",
+                "package_id": "neutral.translated.linear",
+                "execution_mode": "linear_steps",
+                "game": "neutral",
+                "server": "test",
+                "resolution": space,
+                "entry_task_id": "task",
+                "capture_interval_ms": 50,
+                "step_timeout_ms": 5_000,
+                "timeout_ms": 60_000,
+                "max_steps": 1
+            }),
+        ),
+        (
+            "resources/manifest.json",
+            json!({"schema_version": "0.3", "entry_task_id": "task"}),
+        ),
+        (
+            "resources/operations/task/task.json",
+            json!({
+                "schema_version": "0.9",
+                "task_id": "task",
+                "game": "neutral",
+                "server_scope": ["test"],
+                "coordinate_space": space,
+                "entry_page": "home",
+                "target_page": "terminal",
+                "max_steps": 1,
+                "operations": [{
+                    "id": "open", "from": "home", "to": "terminal",
+                    "click": {"kind": "point", "x": 430, "y": 110},
+                    "unguarded_trusted_coordinate": true,
+                    "expect_after": {"page_id": "terminal", "timeout_ms": 1_000}
+                }]
+            }),
+        ),
+        (
+            "resources/recognition/neutral.test.pack.json",
+            json!({
+                "schema_version": "0.7",
+                "game": "neutral",
+                "server": "test",
+                "coordinate_space": space,
+                "defaults": {"color_max_distance": 0.0},
+                "targets": [colour("page/home", HOME), colour("page/terminal", TERMINAL)]
+            }),
+        ),
+        (
+            "resources/recognition/neutral.test.pages.json",
+            json!({"schema_version": "0.3", "pages": [page("home"), page("terminal")]}),
+        ),
+    ];
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    let options = FileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for (path, value) in entries {
+        zip.start_file(path, options).expect("zip entry");
+        zip.write_all(&serde_json::to_vec(&value).expect("JSON bytes"))
+            .expect("zip bytes");
+    }
+    zip.finish().expect("finish zip").into_inner()
+}
+
+/// The review's added refusal on a step plan: a `linear_steps` run on the 1560x720 frame
+/// recognises its home page, and its step `open` is refused before its tap is drawn,
+/// `display_map_unresolved` (`translation_unsupported`) at `display_input_map` with the frame's
+/// and the base's sizes: no effect intent and no input. On 1280x720 and 2560x1440 the same run taps
+/// once and arrives, as before.
+#[test]
+fn da2b_a_a_linear_step_on_a_translated_frame_refuses_its_tap_before_it_is_drawn() {
+    let task = PreparedContainedTask::load("neutral.instance", &linear_package())
+        .unwrap_or_else(|error| panic!("the linear package is admitted: {error}"));
+    let mut runtime =
+        ScriptedRuntime::new(vec![vec![scripted(WIDE, HOME)]]).with_display_layout(declaration());
+    let error = run_failure(task.run(&mut runtime));
+    assert_translation_unsupported(&error, "display_input_map", WIDE.0);
+    assert!(runtime.inputs().is_empty(), "no input");
+    assert!(
+        !runtime
+            .traces()
+            .iter()
+            .any(|trace| matches!(trace, ContainedTaskTrace::EffectIntent { .. })),
+        "no effect intent"
+    );
+    assert!(runtime.traces().iter().any(|trace| matches!(
+        trace,
+        ContainedTaskTrace::RecognitionCompleted { page_label: Some(page), .. } if page == HOME_PAGE
+    )));
+
+    for size in [(BASE, BASE), ((2560, 1440), BASE)] {
+        let mut runtime = ScriptedRuntime::new(vec![
+            vec![scripted(size, HOME)],
+            vec![scripted(size, TERMINAL)],
+        ])
+        .with_display_layout(declaration());
+        task.run(&mut runtime)
+            .unwrap_or_else(|error| panic!("the linear run on {size:?} arrives: {error:?}"));
+        assert_eq!(runtime.inputs().len(), 1, "{size:?}");
+    }
+}
+
+/// The review's added check on a still sample: a `still_frames` recheck's region is a positional
+/// box, its digest cut where its centre's zone moves it. The probe's box (420, 100, 20, 20), across
+/// the first third line with its centre in the middle third, is cut at (560, 100, 20, 20) of the
+/// 1560x720 scale frame, where the probe is drawn, and not at its base place, where the ring is; on
+/// 1280x720 at its base place.
+#[test]
+fn da2b_a_a_still_frames_region_is_cut_where_its_centre_puts_it() {
+    let task = task(false);
+    let region = |x: i32| actingcommand_recognition::Rect {
+        x,
+        y: 100,
+        width: 20,
+        height: 20,
+    };
+    let still = StillScreen::region_for_test(region(420));
+    let digest_of = |size: ((u32, u32), (u32, u32))| {
+        let frame = frame_with(size, false);
+        let scale = task
+            .control
+            .resolution
+            .validate_frame(&frame, Some(&declaration()))
+            .unwrap_or_else(|error| panic!("{size:?} passes the gate: {error:?}"));
+        let scene = scale.scene().expect("the scale frame's scene");
+        let cut = |x: i32| {
+            frame_change_digest(&scene, Some(region(x))).expect("a region's frame-change digest")
+        };
+        (
+            still.digest(&scene).expect("the still-frames digest"),
+            cut(560),
+            cut(420),
+        )
+    };
+    let (wide, placed, base) = digest_of(WIDE);
+    assert_eq!(wide, placed, "cut at its placed box");
+    assert_ne!(wide, base, "not at its base place");
+    let (identity, _, base) = digest_of((BASE, BASE));
+    assert_eq!(identity, base, "cut at its declared box on the base");
 }

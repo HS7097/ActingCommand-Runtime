@@ -2689,6 +2689,25 @@ tests = [
 ]
 incident = ["#392 DA-2b-A"]
 
+# Workflow #392 DA-2b-A fix round 1 (0.12.123; contracts/display-adapter.md section 8, "Translations", the invariant): under a translation of an uncropped frame whose anchor area holds the base, every box of positive size inside a 12x6 base is placed inside the scale frame, a positional box with its own size and a search hint with at least its own, under room across (15x6 by height), room down (12x9 by width), an anchor area of the base's size moved by a left inset (14x6) and room moved by insets on both axes (16x8 by height on the safe area); under an anchor area narrower than the base (10x6 by height) the search hint (3, 0, 1, 1) collapses
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-display-adapter::lib::gate_392_da2b_a::da2b_a_an_anchor_area_at_least_the_base_places_every_box",
+]
+incident = ["#392 DA-2b-A"]
+
+# Workflow #392 DA-2b-A fix round 1 (0.12.123; the independent review of the slice; contracts/display-adapter.md section 8, "Translations"): under a declaration by height on the screen, a reading mark's frame goes to its recognition thread with its map, so a 60x30 plain text area at (1100, 500) is read at (1380, 500) of the 1560x720 scale frame and at (1101, 500) of the 1281x720 scale frame of 1334x750, and at its declared place on 1280x720, giving its value and no miss (1); a translation whose anchor area is smaller than the base along either axis, 1440x1080 and 1920x1200 by height, 2520x1080 by width and a 1280x720 frame with a top inset of 40 under anchors on the safe area, is refused display_map_unresolved translation_unsupported at display_map_build with the frame's and the base's sizes, and a run on the first two ends there with no recognition, no effect intent and no input (2); a linear_steps run on 1560x720 recognises its page and its tap is refused before it is drawn, translation_unsupported at display_input_map with no effect intent and no input, while 1280x720 and 2560x1440 tap once and arrive (3); a still_frames region across the first third line is cut where its centre's zone moves it, (560, 100, 20, 20) on 1560x720, and at its declared box on 1280x720 (4)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-execution-kernel::lib::contained_task::gate_392_da2b_a::da2b_a_a_reading_mark_on_a_translated_frame_reads_its_placed_region",
+    "actingcommand-execution-kernel::lib::contained_task::gate_392_da2b_a::da2b_a_a_translation_whose_anchor_area_is_smaller_than_the_base_is_refused_at_the_gate",
+    "actingcommand-execution-kernel::lib::contained_task::gate_392_da2b_a::da2b_a_a_linear_step_on_a_translated_frame_refuses_its_tap_before_it_is_drawn",
+    "actingcommand-execution-kernel::lib::contained_task::gate_392_da2b_a::da2b_a_a_still_frames_region_is_cut_where_its_centre_puts_it",
+]
+incident = ["#392 DA-2b-A"]
+
 # Workflow #392 DA-2a (model 392 v1.2 §13 row DA2-T6): on a 1920x1080 frame of a 1280x720 package a colour probe, the stability crop, a still-frames region and a plain text area read their base boxes of the scale frame, never widened
 [[gate]]
 coverage = "Y"

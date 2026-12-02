@@ -640,10 +640,16 @@ impl<'a> ReadingRelay<'a> {
             self.evaluator
                 .get_or_insert_with(|| Arc::new(evaluator.clone())),
         );
-        let scene =
+        // Workflow #392 DA-2b-A, fix round 1: a translated frame's scene goes whole, its map
+        // (shared) with it, so that the thread reads it with the evaluator placed for that map,
+        // never at the base place; a scene of base pixels is rebuilt from its pixels as before.
+        let scene = if scene.layout().is_some() {
+            scene.clone()
+        } else {
             Scene::from_rgb8(scene.width(), scene.height(), scene.rgb8_pixels()).map_err(|_| {
                 ContainedTaskError::new(ExecutionKernelCode::ContainedTaskFrameInvalid.code())
-            })?;
+            })?
+        };
         let job = Arc::new(ReadingJob {
             evaluator,
             scene,

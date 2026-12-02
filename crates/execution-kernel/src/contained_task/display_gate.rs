@@ -19,10 +19,13 @@
 //!   frame, `Wc` x `Hc`, by the same primitive, and its scene carries the map
 //!   (`TranslatedScene`), so that every region recognition reads on it is placed by the map
 //!   (`RecognitionEvaluator::on_scene`; search hints corner by corner, positional boxes whole with
-//!   the zone of their centre) while its lengths stay base pixels;
-//! - **anything else** (a frame cropped from its display, a frame turned upright) waits for a
-//!   later slice: `display_map_unresolved` with `translation_unsupported` (a turned frame:
-//!   `orientation_mismatch`), and the run ends with no input;
+//!   the zone of their centre) while its lengths stay base pixels. Fix round 1: only while its
+//!   anchor area is at least the base along both axes (`anchors_hold_the_base`), where no
+//!   region's placement is refused;
+//! - **anything else** (a frame cropped from its display, a translation whose anchor area is
+//!   smaller than the base along either axis, a frame turned upright) waits for a later slice:
+//!   `display_map_unresolved` with `translation_unsupported` (a turned frame:
+//!   `orientation_mismatch`) at `display_map_build`, and the run ends with no input;
 //! - **a frame the map refuses**: `display_map_unresolved` with the map's own `display_problem`
 //!   (a frame whose geometry does not show its display: `contained_task_frame_invalid`).
 //!
@@ -176,12 +179,28 @@ impl Resolution {
             return Err(waits(DisplayProblem::OrientationMismatch));
         }
         // Workflow #392 DA-2b-A: a translation of an uncropped frame passes; a cropped frame
-        // still waits, whatever its map.
-        if map.crop().is_some() {
+        // still waits, whatever its map. Fix round 1: so does a translation whose anchor area is
+        // smaller than the base along either axis (a display narrower than the base's ratio
+        // scaled by height, one wider scaled by width, or insets that leave the anchors less than
+        // the base), whose room is negative there: some regions would collapse when placed.
+        if map.crop().is_some() || !anchors_hold_the_base(&map) {
             return Err(waits(DisplayProblem::TranslationUnsupported));
         }
         Ok(map)
     }
+}
+
+/// Workflow #392 DA-2b-A, fix round 1 (`contracts/display-adapter.md` section 8, "Translations"):
+/// whether the anchor area of `map` is at least the base along both axes. The identity and a pure
+/// scale have the base itself as their anchor area. The invariant the gate keeps by refusing every
+/// other translation: on an uncropped frame whose anchor area holds the base, every region of
+/// positive size inside the base is placed inside the scale frame, a positional box with its own
+/// size and a search hint with at least its own (`DisplayMap::map_region`), so that no placement a
+/// frame through the gate meets is refused.
+fn anchors_hold_the_base(map: &DisplayMap) -> bool {
+    let anchors = map.anchor_area();
+    let base = map.base();
+    anchors.width >= i64::from(base.width()) && anchors.height >= i64::from(base.height())
 }
 
 /// Workflow #392 DA-2b-A (`contracts/display-adapter.md` sections 4 and 8): a translated frame's

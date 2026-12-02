@@ -45,9 +45,11 @@ actingcommand_contract::outcome_vocabulary! {
         /// Workflow #392 DA-2a: the map moves regions (a translation, or a frame cropped from its
         /// display), which this Runtime does not map yet: translations and crops come with
         /// DA-2b. The run ends with no input. Workflow #392 DA-2b-A: the frame gate maps a
-        /// translation of an uncropped frame, so it names a cropped frame there; under a
-        /// translation it names an input (the host's, and the kernel's before it draws one) and a
-        /// scan's or a list reading's viewports, which move the list by input.
+        /// translation of an uncropped frame whose anchor area holds the base, so it names a
+        /// cropped frame there and (fix round 1) a translation whose anchor area is smaller than
+        /// the base along either axis; under a translation it names an input (the host's, and the
+        /// kernel's before it draws one) and a scan's or a list reading's viewports, which move the
+        /// list by input.
         TranslationUnsupported => "translation_unsupported",
         /// Workflow #392 DA-2a: the map is not the plain identity (a pure scale) and the input
         /// side does not map the input to the device frame: the step sends nothing and the run
