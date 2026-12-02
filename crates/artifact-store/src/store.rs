@@ -2664,7 +2664,7 @@ pub(crate) mod tests {
             name.contains(SEAL_QUARANTINE_MARK) && name.contains(&staging_name),
             "{name} says it is quarantined and which stream's"
         );
-        assert_eq!(material_files(store.root()), [kept.clone()]);
+        assert_eq!(material_files(store.root()), std::slice::from_ref(&kept));
         let bytes = fs::read(&kept).expect("the kept bytes");
         assert_eq!(bytes, [&written[..], &extra[..]].concat());
         let compared = error.compared_bytes().expect("the compared bytes");
