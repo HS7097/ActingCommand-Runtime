@@ -41,6 +41,11 @@ struct Bench {
     _root: TempDir,
     host: RuntimeHost,
     state: Arc<FakeState>,
+    /// The manual Runtime clock. A record of the fact is observed at max(now, the previous
+    /// record's observation + 1), and one observed after now is refused
+    /// (`fact_observation_in_future`), so the bench moves the clock a millisecond around each
+    /// write of its own (`Bench::set_true`), as time passes between a dialog and a later run.
+    clock: Arc<ManualRuntimeClock>,
     /// The startup package, at the location the configuration registers.
     startup: PathBuf,
     /// The same bytes at another location.
@@ -74,9 +79,10 @@ impl Bench {
                     .expect("the startup package request"),
             );
         }
+        let clock = Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0));
         let host = RuntimeHost::start(
             config(&root)
-                .with_runtime_clock(Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0)))
+                .with_runtime_clock(clock.clone())
                 .with_startup_packages(startup_packages),
             Arc::new(FakeProvider::one(ALIAS, instance_id(), Arc::clone(&state))),
         )
@@ -85,6 +91,7 @@ impl Bench {
             _root: root,
             host,
             state,
+            clock,
             startup,
             copy,
             other,
@@ -114,11 +121,15 @@ impl Bench {
             }));
     }
 
-    /// The instance meets the update dialog: its fact true.
+    /// The instance meets the update dialog: its fact true. The clock moves a millisecond before
+    /// the write (past an earlier record of the bench) and a millisecond after it (a later run's
+    /// record is observed past this one, and not after now).
     fn set_true(&self) {
+        self.clock.advance(1);
         self.host
             .record_application_update_for_test(ALIAS, true)
             .expect("the dialog's fact");
+        self.clock.advance(1);
     }
 
     /// A direct run of the package at `path` on [`ALIAS`].
