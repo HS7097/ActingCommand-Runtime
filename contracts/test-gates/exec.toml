@@ -2555,7 +2555,7 @@ tests = [
 ]
 incident = ["#392 DA-1"]
 
-# Workflow #392 DA-1 (model 392 v1.2 section 13; contracts/display-adapter.md): each of the nine explicit anchors moves a box that crosses both third lines as one piece by its own share of the room and keeps its size (DA1-T5)
+# Workflow #392 DA-1 (model 392 v1.2 section 13; contracts/display-adapter.md): each of the nine explicit anchors moves a box that crosses both third lines as one piece by its own share of the room and keeps its size (DA1-T5); adapted by Workflow #392 DA-2b-A (0.12.123): without an anchor the same box, positional, moves whole with the zone of its centre, where it was refused straddles_zones
 [[gate]]
 coverage = "Y"
 tests = [
@@ -2563,7 +2563,7 @@ tests = [
 ]
 incident = ["#392 DA-1"]
 
-# Workflow #392 DA-1 (model 392 v1.2 section 13; contracts/display-adapter.md): a coordinate on a third line (3x = Wb, 3x = 2Wb) is in the middle; a box's right and bottom edges are judged at their open ends (DA1-T6)
+# Workflow #392 DA-1 (model 392 v1.2 section 13; contracts/display-adapter.md): a coordinate on a third line (3x = Wb, 3x = 2Wb) is in the middle; a box's right and bottom edges are judged at their open ends (DA1-T6); adapted by Workflow #392 DA-2b-A (0.12.123): a positional box across the first line, its centre in the start, is placed unmoved where it was refused straddles_zones
 [[gate]]
 coverage = "Y"
 tests = [
@@ -2635,7 +2635,7 @@ tests = [
 ]
 incident = ["#392 DA-1"]
 
-# Workflow #392 DA-1 (model 392 v1.2 section 13; contracts/display-adapter.md): each of the six display_problem tokens, reached through its own path, is display_map_unresolved (error, declaration_error) with that token, its stage and the frame's and the base's sizes (DA1-T16)
+# Workflow #392 DA-1 (model 392 v1.2 section 13; contracts/display-adapter.md): each of the six display_problem tokens, reached through its own path, is display_map_unresolved (error, declaration_error) with that token, its stage and the frame's and the base's sizes (DA1-T16); adapted by Workflow #392 DA-2b-A (0.12.123): five of them, straddles_zones counted among the tokens the map no longer gives
 [[gate]]
 coverage = "Y"
 tests = [
@@ -2659,13 +2659,35 @@ tests = [
 ]
 incident = ["#392 DA-2a"]
 
-# Workflow #392 DA-2a (model 392 v1.2 §13 row DA2-T3, as this slice requires it): a 2340x1080 frame of a 1280x720 package is layout_undeclared without a declaration and, under one, a translation refused translation_unsupported until DA-2b; a run on it ends with that refusal and no input
+# Workflow #392 DA-2a (model 392 v1.2 §13 row DA2-T3), as Workflow #392 DA-2b-A (0.12.123) leaves it: a 2340x1080 frame of a 1280x720 package is layout_undeclared without a declaration and, under one (by height, on the screen), a translation the gate passes, resampled once by 2/3 to its 1560x720 scale frame, whose scene carries the map
 [[gate]]
 coverage = "Y"
 tests = [
-    "actingcommand-execution-kernel::lib::contained_task::gate_392_da2a::da2a_t3_a_translation_waits_for_da_2b_and_sends_nothing",
+    "actingcommand-execution-kernel::lib::contained_task::gate_392_da2a::da2a_t3_a_translation_passes_the_gate_onto_its_scale_frame",
 ]
-incident = ["#392 DA-2a"]
+incident = ["#392 DA-2a", "#392 DA-2b-A"]
+
+# Workflow #392 DA-2b-A (0.12.123; the coordinator's work order, its tests; the owner's ruling of 2026-12-03; contracts/display-adapter.md sections 3, 4 and 8): under a declaration by height on the screen, a 1280x720 package on synthetic frames whose elements are drawn where the nine-grid moves them. 1560x720 (s = 1, room 280) and 1334x750 (scale frame 1281x720, room 1) pass the gate as translations onto their scale frames, whose scenes carry the map and are read by the pack's copy placed for it; at the entry page, a sampled page frame (two frames under one map), a navigation locate and a reading's agreement frame the home page is recognised, its two icons found in their placed search regions and its probe across the first third line read whole where its centre's zone moves it, and each recognition names the device frame's size and each region as the device box that covers it (1560x720: (760, 288, 48, 48), (1430, 288, 48, 48), (560, 100, 20, 20); 1334x750: (645, 300, 51, 50), (1198, 300, 51, 50), (437, 104, 22, 21)) (1); on 1560x720 the probe passes where it is drawn and fails on a frame that draws it at its base place, and the stability region of the same box is cut at the placed box (2); a run there recognises its page and passes its guard, and its tap is refused before it is drawn, display_map_unresolved translation_unsupported at display_input_map with the frame's and the base's sizes, no effect intent and no input, while 1280x720 and 2560x1440 send the tap and arrive (3); 1280x720 and 2560x1440, with or without the declaration, are read by the package's own evaluator on scenes without a map and every entry gives the declared regions, doubled on 2560x1440, as before (4)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-execution-kernel::lib::contained_task::gate_392_da2b_a::da2b_a_translated_frames_show_the_page_at_its_placed_regions_in_device_pixels",
+    "actingcommand-execution-kernel::lib::contained_task::gate_392_da2b_a::da2b_a_a_probe_across_a_third_line_is_read_where_its_centre_puts_it",
+    "actingcommand-execution-kernel::lib::contained_task::gate_392_da2b_a::da2b_a_a_run_on_a_translated_frame_refuses_its_input_before_it_is_drawn",
+    "actingcommand-execution-kernel::lib::contained_task::gate_392_da2b_a::da2b_a_the_identity_and_a_2560x1440_scale_read_the_pack_as_before",
+]
+incident = ["#392 DA-2b-A"]
+
+# Workflow #392 DA-2b-A (0.12.123; the owner's ruling of 2026-12-03; contracts/display-adapter.md sections 3 and 4): under a translation a positional box without an anchor moves whole with the zone of its centre, judged exactly: on 1560x720 by height (room 280) boxes across the first third line with their centres at 420, 426.5, 427 and 440 stay, stay, move 140 and move 140, one across the second with its centre at 860 moves 280, one across both its centre at 640 moves 140, a search hint still stretches and an explicit anchor still moves the box rigidly; on 1200x720 a centre on either third line is in the middle and half a pixel past the second in the end; down, by width, the same by rows (1, 2); on 2340x1080 click boxes across a line with centres in the left, middle and right zones land inward at (600, 900), (840, 900) and (1680, 900), 60x60, and the input side still refuses translation_unsupported (3); the identity and a pure scale place every box where it is, with or without a declaration (4)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-display-adapter::lib::gate_392_da2b_a::da2b_a_a_positional_box_moves_whole_with_the_zone_of_its_centre",
+    "actingcommand-display-adapter::lib::gate_392_da2b_a::da2b_a_a_centre_on_a_third_line_is_in_the_middle",
+    "actingcommand-display-adapter::lib::gate_392_da2b_a::da2b_a_an_input_box_across_a_third_line_maps_by_its_centre",
+    "actingcommand-display-adapter::lib::gate_392_da2b_a::da2b_a_the_identity_and_a_pure_scale_place_every_box_where_it_is",
+]
+incident = ["#392 DA-2b-A"]
 
 # Workflow #392 DA-2a (model 392 v1.2 §13 row DA2-T6): on a 1920x1080 frame of a 1280x720 package a colour probe, the stability crop, a still-frames region and a plain text area read their base boxes of the scale frame, never widened
 [[gate]]

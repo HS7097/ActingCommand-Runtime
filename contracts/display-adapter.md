@@ -9,7 +9,8 @@ onto whatever frame the device delivers. This document grows slice by slice:
 | DA-1 | the pure mapping crate `crates/display-adapter` (sections 1 to 7) | this document |
 | DA-4 | the game's declaration file `display-layout.json` (`actingcommand.display-layout.v1`), parsed by the contract crate | its own section, later |
 | DA-2a | the capture side for the identity and a pure scale: the frame gate, the scale frame, evidence out of the adapter, the run's declaration, rebuilds and the geometry records | section 8 |
-| DA-2b | translations and cropped frames (region mapping in recognition), the nearest correction window, the `anchor` member, the refusal of crossing positional boxes | later |
+| DA-2b-A | the kernel's frame gate on a translation of an uncropped, upright frame: recognition on its scale frame with every region placed by the map; a positional box moved whole with the zone of its centre (`straddles_zones` no longer given) | sections 3, 4 and 8, 0.12.123 |
+| DA-2b | cropped and turned frames, the input side under a translation, a scan's track and band, the nearest correction window, the `anchor` member | later |
 | DA-4b-D | the declared safe area: declaration files of device models, an instance's model setting, the live change (Alice's ruling 69; it replaces DA-4b, which read a device's cutout) | section 9 |
 | DA-3 | the input side: every click and drag kind, `display_map_stale`, the crop offset and the turn undone for input | section 10, built in 0.12.59 for the identity and the pure scales whose double is a whole number (3/2, 2, 5/2, 3, …); every other pure scale from DA-NEAREST |
 | DA-NEAREST | the input side under every pure scale: a point that rounds outside the device box of its own box goes to the box's nearest pixel, at most one device pixel along each axis | section 10, "Points", 0.12.111 |
@@ -113,6 +114,13 @@ frame–display check below.
 - A box maps corner by corner: its top-left corner by the zones of `(x, y)`, its bottom-right
   corner by the zones of its open ends `(x + width, y + height)`. With an explicit anchor the
   whole box moves with that anchor and keeps its size.
+- Workflow #392 DA-2b-A (the owner's ruling of 2026-12-03): under a translation a positional box
+  (section 4) without an anchor moves whole with the zones of its **centre**,
+  `(x + width / 2, y + height / 2)`, and keeps its size. The centre is judged exactly, a half pixel
+  not rounded: across, it is the start when `3 · (2x + width) < 2 · Wb`, the end when
+  `3 · (2x + width) > 4 · Wb`, the middle otherwise, both third lines in the middle as for a
+  coordinate (down likewise with `y`, `height` and `Hb`). On 1280 across the first third line lies
+  at 426 2/3: a centre of 426.5 is the start, one of 427 the middle.
 - A mapped box with no width or height left is `collapsed`; it is then cut to the scale frame
   (the frame area's offset subtracted), and a box with nothing left is `outside_frame`. A point
   outside the scale frame is `outside_frame` too.
@@ -122,9 +130,21 @@ frame–display check below.
 | Class | Examples | Under a translation, without an anchor, across a third line |
 |---|---|---|
 | search hint | a template's area, a text to locate, a scan's track | mapped corner by corner (it stretches; harmless) |
-| positional | a plain text area, a colour probe, a slot, a still-frame region, an input box | refused: `straddles_zones`, no input (coordinator ruling of 2026-10-13, item 1) |
+| positional | a plain text area, a colour probe, a slot, a still-frame region, an input box | moved whole with the zone of its centre, its size kept (section 3; the owner's ruling of 2026-12-03, which replaces the refusal `straddles_zones` of the coordinator's ruling of 2026-10-13, item 1) |
 
-The identity and a pure scale never refuse a crossing box.
+The identity and a pure scale never refuse a crossing box, and place every box where it is.
+Workflow #392 DA-2b-A: no box is refused for crossing a third line any more; `straddles_zones` is
+given by no build from 0.12.123 and stays registered for the records of the builds before it.
+
+What each region of a package is (DA-2b-A), as recognition reads it on a translated frame's scale
+frame. A recognition pack: a template's search region, the region of an OCR target that locates
+its text (`locate`), a candidate layout's `readable_band` and its shared read's region are search
+hints; a colour probe, a colour digest, a template's colour check given as a rectangle, a plain
+OCR text area, an NN target's region and a fixed slot's `rect` are positional. The kernel's own: a
+stability region and a still-frames region are positional. Kept as they are: lengths and offsets
+(a `template_relative` region, a feature's `offset` and picture `region`, an `instance_rect`, a
+sample's jitter, a template's `rect_move`), `full_frame` (the whole scale frame) and every input
+box (a target's, a slot's or a layout's `click`), which the input side maps (section 10).
 
 ## 5 Rounding table
 
@@ -165,8 +185,9 @@ The crate's registry is `crates/display-adapter/src/codes.rs`, its fragment
 | `display_map_stale` | warning | `stability_warning` | `stage` (optional); registered by DA-1, first emitted by DA-3 (section 10) |
 
 - Vocabulary `display_problem`: `layout_undeclared`, `scale_below_base`, `collapsed`,
-  `outside_frame`, `straddles_zones`, `orientation_mismatch` (only a cause under the run's own
-  end from DA-2b on); DA-2a adds `translation_unsupported`, `input_scale_unsupported` and
+  `outside_frame`, `straddles_zones` (no longer given from DA-2b-A, 0.12.123: a crossing
+  positional box moves with its centre, section 3), `orientation_mismatch` (only a cause under the
+  run's own end from DA-2b on); DA-2a adds `translation_unsupported`, `input_scale_unsupported` and
   `safe_area_unavailable` (section 8; DA-3 narrows `input_scale_unsupported` to a pure scale
   whose double is not a whole number, a vertical-brake drag under a scale, and a Lab declared
   operation's input on a frame of another size than its package; DA-3b takes the vertical-brake
@@ -213,7 +234,8 @@ DA-3.
   |---|---|---|
   | the identity, no crop | the frame itself, its own buffer | — |
   | a pure scale, no crop | the frame resampled once to the base's size (REC-5, area average) | — |
-  | a translation, or any map of a cropped frame | — | `display_map_unresolved` (`translation_unsupported`), until DA-2b |
+  | a translation, no crop (DA-2b-A) | the frame resampled once to `Wc` x `Hc` (REC-5, area average), its scene carrying the map | — |
+  | any map of a cropped frame | — | `display_map_unresolved` (`translation_unsupported`), until DA-2b |
   | a frame turned upright | — | `display_map_unresolved` (`orientation_mismatch`), until DA-2b |
   | a refusal of the map | — | `display_map_unresolved` with the map's problem; a frame whose geometry does not show its display is `contained_task_frame_invalid` |
 
@@ -255,6 +277,30 @@ DA-3.
   `display_map_unresolved` (`input_scale_unsupported`, stage `display_input_map`). DA-3 removes
   that refusal for the pure scales whose double is a whole number: their inputs are mapped
   (section 10). DA-NEAREST removes it for every other pure scale.
+- **Translations** (Workflow #392 DA-2b-A, 0.12.123; the owner's ruling of 2026-12-03: the special
+  resolutions first, no package's declaration changed). Under a game's declaration, a frame whose
+  map is a translation (the scale space or the anchor area is not the base: a display wider or
+  taller than the base's ratio, or insets that move the anchors) and that is neither cropped nor
+  turned passes the gate. It is resampled once to its scale frame, `Wc` x `Hc`, by the same
+  primitive, and recognised there; its scene carries the frame's map, and every region recognition
+  reads on it is placed by the map (section 4 for which region is which): the recognition pack is
+  read by a copy of it whose regions are placed for that map and whose coordinate space is the
+  scale frame's (`RecognitionEvaluator::on_scene`, kept per map), and the kernel places its own
+  stability and still-frames regions. Lengths stay base pixels. A scene of base pixels is never
+  read by a placed copy, and a translated frame's scene never by the package's own regions: such a
+  read is refused, never made at the base place. So the entry page, a page frame and its samples
+  (the frames of one observation keep one map), a navigation locate, a shared interrupt page, a
+  guard, a select step's projection, a reading's frames and a still sample read a translated frame.
+  The evidence names the device frame's size and each region as the device box that covers it, as
+  under a pure scale. What this slice does not do there is refused before it starts, with the
+  input side's token (section 10): an input the kernel would draw on a translated frame, a click's,
+  a select's or a step plan's, is `display_map_unresolved` (`translation_unsupported`) at stage
+  `display_input_map`, before anything is drawn or recorded, and nothing is sent; a scan's or a list
+  reading's viewports, which move the list by input and whose track and band this slice does not
+  place, are `display_map_unresolved` (`translation_unsupported`) at stage `display_region_map`
+  before the session reads anything. The Lab's dry runs map without a declaration and never meet a
+  translation. The identity and a pure scale read as before, byte for byte: their scenes carry no
+  map and the package's own evaluator reads them.
 - **The safe area.** No capture backend reads insets; a frame's insets are declared (section 9).
   A declaration that measures on the safe area on a frame without insets (a handset that declares
   no device model) ends the run with `contained_task_geometry_unavailable` (`display_problem`
@@ -374,9 +420,9 @@ at `r90` ([device-binding.md](device-binding.md), "An iOS handset", "The safe ar
 
 The insets are stamped on the frame's own geometry (`CaptureGeometry.safe_insets`, register §1.25
 X6), where the run's map (section 2) and the kernel's frame gate read them. A map they move is a
-translation, which waits for DA-2b; insets that leave the scale space and the anchor area as the
-base (for example a top inset under a scale by width on the safe area with the anchors on the
-screen) keep the identity.
+translation, which waited for DA-2b until DA-2b-A (section 8, "Translations") passes it; insets
+that leave the scale space and the anchor area as the base (for example a top inset under a scale
+by width on the safe area with the anchors on the screen) keep the identity.
 
 **Live effect.** The directory is read again at a frame once `display_safe_area.check_interval_ms`
 has passed since its last read; files of the same names and bytes as before (their SHA-256) keep
@@ -439,7 +485,9 @@ with no interface revision, no new code and no record gaining a member.
   `display_map_unresolved` at stage `display_input_map` with the frame's and the base's sizes: a
   translation or a cropped frame `translation_unsupported`, a turned frame
   `orientation_mismatch`. The capture side refuses such frames first, so no run reaches this
-  refusal before DA-2b. Until DA-NEAREST a pure scale whose double is not a whole number was
+  refusal before DA-2b; from DA-2b-A the capture side passes a translation, and the kernel refuses
+  an input it would draw on such a frame first, with the same refusal at the same stage, before
+  the input is drawn (section 8, "Translations"). Until DA-NEAREST a pure scale whose double is not a whole number was
   refused `input_scale_unsupported` at the run's first input, whatever its point, because a point
   on a box's edge could round outside the box's device box; DA-NEAREST moves such a point into its
   box instead ("Points"), and no input is refused with that token any more.
@@ -822,7 +870,8 @@ declare a rule for them. This is a fact about displays, not about a game.
   display is observed. `ledger` does not move.
 - **What is unchanged.** A declared rule decides first, as before: 1334×750 by width is the rule's
   pure scale with one factor, 667/640, on both axes; by height the rule's translation onto 1281
-  columns, `translation_unsupported`. An exactly proportional display maps as before, byte for
+  columns, `translation_unsupported` (from DA-2b-A recognised there, its room of one column at the
+  end, its input refused, section 8). An exactly proportional display maps as before, byte for
   byte. A display that meets neither test is `layout_undeclared`, a turned frame `orientation_mismatch`
   and a translation or a cropped frame `translation_unsupported`, as before. A run's
   `task.geometry_observed` names such a map's `display_map` as it names an exactly proportional
@@ -849,7 +898,8 @@ such a frame, somebody has to measure, per application and per page, what each e
 Lab's offline operation `layout probe` (MCP `ac_layout_probe`; the operation table's row, slice
 `392-DAL0`) measures it from one saved frame. It describes: it writes no declaration and decides
 nothing, and the run path is as before (a run on a frame wider than the base's ratio is still
-refused at its first frame, section 8).
+refused at its first frame, section 8; from DA-2b-A only without a game's declaration that maps it
+as a translation, section 8, "Translations").
 
 - **What it reads.** A saved frame (`scene`, a PNG) and a package (`package` or `zip`), read as the
   offline `recognize` reads them (section 12: the externally verified bundle, its recognition pack
@@ -956,7 +1006,8 @@ refused at its first frame, section 8).
   centre, end, other, missing, unknown}, dx_values[{dx, count}], reading}`.
 - **What is not changed.** The kernel's frame gate (section 8), the host's input and the adapter's
   admission (section 10) and every run: a run on a frame wider than the base's ratio is refused at
-  its first frame exactly as before. The recognition pack scores as before: fix round 1 made its
+  its first frame exactly as before (DA-2b-A: without a declaration that maps it as a translation,
+  section 8). The recognition pack scores as before: fix round 1 made its
   `scored_mask` and `searched_factors` public and wrote the order of a template's threshold once
   (`RecognitionPack::template_threshold`), which its own evaluations, the kernel's selection check
   and the probe call. No interface revision moves and no configuration key is added.

@@ -237,7 +237,8 @@ fn da1_t4_portrait_translation_moves_the_three_rows_by_0_140_and_280() {
 
 /// DA1-T5: each of the nine anchors moves a box that crosses both third lines as one piece,
 /// by its own share of the room, and keeps its size; without an anchor the same box stretches
-/// as a search hint and is refused as a positional box.
+/// as a search hint and (Workflow #392 DA-2b-A) moves whole with the zone of its centre as a
+/// positional box, where it was refused before.
 #[test]
 fn da1_t5_each_explicit_anchor_moves_a_crossing_box_rigidly() {
     // 2400×1200 for a 1280×720 package, by height on the safe area (120 inset at the top): s =
@@ -276,9 +277,10 @@ fn da1_t5_each_explicit_anchor_moves_a_crossing_box_rigidly() {
         map.map_region(crossing, None, RegionClass::SearchHint),
         Ok(rect(340, 160, 920, 480))
     );
+    // Its centre (640, 360) is in the middle both ways: moved by 160 and 40, as with `center`.
     assert_eq!(
-        problem(map.map_region(crossing, None, RegionClass::Positional)),
-        Some(DisplayProblem::StraddlesZones)
+        map.map_region(crossing, None, RegionClass::Positional),
+        Ok(rect(500, 200, 600, 400))
     );
 }
 
@@ -328,9 +330,11 @@ fn da1_t6_third_lines_belong_to_the_middle_and_open_ends_decide_the_far_corner()
         map.map_region(rect(0, 0, 399, 100), None, RegionClass::Positional),
         Ok(rect(0, 0, 399, 100))
     );
+    // Workflow #392 DA-2b-A: a positional box across the first third line is placed by its
+    // centre (200), in the start: not moved, where it was refused before.
     assert_eq!(
-        problem(map.map_region(rect(0, 0, 400, 100), None, RegionClass::Positional)),
-        Some(DisplayProblem::StraddlesZones)
+        map.map_region(rect(0, 0, 400, 100), None, RegionClass::Positional),
+        Ok(rect(0, 0, 400, 100))
     );
 }
 
@@ -796,12 +800,12 @@ fn da1_t15_a_cropped_frame_moves_regions_up_and_inputs_down_by_its_offset() {
     );
 }
 
-/// DA1-T16: each of the six `display_problem` tokens, reached through its own path, is the code
-/// `display_map_unresolved` (category error, ladder class `declaration_error`) with that token,
-/// its stage and the frame's and the base's sizes.
+/// DA1-T16: each of the `display_problem` tokens the map gives, reached through its own path, is
+/// the code `display_map_unresolved` (category error, ladder class `declaration_error`) with that
+/// token, its stage and the frame's and the base's sizes (Workflow #392 DA-2b-A: five of the six;
+/// `straddles_zones` is no longer given).
 #[test]
 fn da1_t16_every_display_problem_is_display_map_unresolved() {
-    let translated = map((1280, 720), plain(2340, 1080), Some(BY_HEIGHT));
     let narrow = map((1280, 720), plain(1440, 1080), Some(BY_HEIGHT));
     let cropped_map = map((1080, 2340), cropped(), None);
     let rows = [
@@ -813,9 +817,6 @@ fn da1_t16_every_display_problem_is_display_map_unresolved() {
         cropped_map
             .map_region(rect(0, 2338, 100, 2), None, RegionClass::Positional)
             .expect_err("outside the frame"),
-        translated
-            .map_region(rect(400, 300, 60, 40), None, RegionClass::Positional)
-            .expect_err("crosses a third line"),
         refusal(build((1280, 720), plain(720, 1280), None)),
     ];
     let expected = [
@@ -842,12 +843,6 @@ fn da1_t16_every_display_problem_is_display_map_unresolved() {
             DisplayLocation::RegionMap,
             (1080, 2336),
             (1080, 2340),
-        ),
-        (
-            DisplayProblem::StraddlesZones,
-            DisplayLocation::RegionMap,
-            (2340, 1080),
-            (1280, 720),
         ),
         (
             DisplayProblem::OrientationMismatch,
@@ -896,9 +891,11 @@ fn da1_t16_every_display_problem_is_display_map_unresolved() {
     // `translation_unsupported`, the input side's `input_scale_unsupported`, which no input is
     // refused with from Workflow #392 DA-NEAREST on, and the host's
     // `safe_area_unavailable`), Workflow #392 DA-4b-D four the host's safe-area declarations
-    // give, and Workflow #392 DA-L0 one the Lab's layout probe gives (`ratio_below_base`); every
-    // other token of the vocabulary has its row here.
+    // give, and Workflow #392 DA-L0 one the Lab's layout probe gives (`ratio_below_base`);
+    // Workflow #392 DA-2b-A retires `straddles_zones`, which nothing gives any more; every other
+    // token of the vocabulary has its row here.
     let outside_the_map = [
+        DisplayProblem::StraddlesZones,
         DisplayProblem::TranslationUnsupported,
         DisplayProblem::InputScaleUnsupported,
         DisplayProblem::SafeAreaUnavailable,

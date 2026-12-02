@@ -118,9 +118,16 @@ impl StillScreen {
 
     /// The frame-change digest of `scene`'s region; a region the frame does not hold (admission
     /// keeps it in the coordinate space) is `contained_task_recognition_failed`, caused by the
-    /// digest's refusal.
+    /// digest's refusal. Workflow #392 DA-2b-A: on the scene of a translated frame the declared
+    /// region is a positional box, placed by the scene's layout (the frame's map) whole with the
+    /// zone of its centre; a region the map refuses is the map's `display_map_unresolved`. The
+    /// whole frame is the whole scale frame.
     pub(super) fn digest(self, scene: &Scene) -> Result<ColorDigest, ContainedTaskError> {
-        frame_change_digest(scene, self.region).map_err(recognition_failed)
+        let region = self
+            .region
+            .map(|region| super::display_gate::positional_scene_region(scene, region))
+            .transpose()?;
+        frame_change_digest(scene, region).map_err(recognition_failed)
     }
 
     /// Whether `current` changed by more than the threshold since `previous`.

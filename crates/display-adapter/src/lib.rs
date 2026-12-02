@@ -46,6 +46,12 @@
 //! sends under every pure scale. A point inside its bound (the box it was drawn in, else the
 //! frame) whose nearest device pixel falls outside the bound's device box goes to that box's
 //! nearest pixel, along each axis on its own: at most one device pixel, since no factor is below 1.
+//!
+//! Workflow #392 DA-2b-A (`contracts/display-adapter.md` sections 4 and 8): the kernel's frame gate
+//! admits a translation of an uncropped, upright frame and recognises on its scale frame, every
+//! region placed by [`DisplayMap::map_region`]. Under a translation a positional box without an
+//! anchor moves whole with the zone of its centre ([`Zone::of_centre`]) and keeps its size;
+//! `straddles_zones` is no longer given.
 
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
@@ -75,6 +81,10 @@ mod gate_479_f3b;
 // pixel, under every pure scale.
 #[cfg(test)]
 mod gate_392_nearest;
+// Workflow #392 DA-2b-A: under a translation a positional box moves whole with the zone of its
+// centre.
+#[cfg(test)]
+mod gate_392_da2b_a;
 
 /// A point in one of the adapter's spaces, in pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -164,6 +174,22 @@ impl Zone {
         if tripled < base {
             Self::Start
         } else if tripled > base * 2 {
+            Self::End
+        } else {
+            Self::Middle
+        }
+    }
+
+    /// Workflow #392 DA-2b-A: the zone of the centre of the span `start .. start + length` on an
+    /// axis of `base` pixels, `start + length / 2`, judged exactly: a centre on a half pixel is
+    /// not rounded but compared as it is, by the rule of [`Self::of`] (doubled), so that both
+    /// third lines belong to the middle here too.
+    pub fn of_centre(start: i64, length: i64, base: u32) -> Self {
+        let doubled = (i128::from(start) * 2 + i128::from(length)) * 3;
+        let base = i128::from(base) * 2;
+        if doubled < base {
+            Self::Start
+        } else if doubled > base * 2 {
             Self::End
         } else {
             Self::Middle
@@ -437,9 +463,11 @@ pub enum RegionClass {
     /// A search hint (a template's area, a text to locate, a scan's track): each corner by its
     /// own anchor, so it may stretch, which is harmless.
     SearchHint,
-    /// A positional box (a plain text area, a colour probe, a slot, a still-frame region):
-    /// stretching would change what it means, so under a translation a box that crosses a
-    /// third line and names no anchor is refused (coordinator ruling 2026-10-13, item 1).
+    /// A positional box (a plain text area, a colour probe, a slot, a still-frame region, an
+    /// input box): stretching would change what it means. Workflow #392 DA-2b-A (the owner's
+    /// ruling of 2026-12-03, replacing the refusal of the coordinator's ruling of 2026-10-13,
+    /// item 1): under a translation a box that names no anchor moves whole with the zone of its
+    /// centre and keeps its size.
     Positional,
 }
 
@@ -858,11 +886,12 @@ impl DisplayMap {
     }
 
     /// A base region in the scale frame (model 392 §4.4, §5.2): each corner by the anchor of
-    /// its own zone, or the whole region with `anchor`, then cut to the frame.
+    /// its own zone, or the whole region with `anchor`, then cut to the frame. Workflow #392
+    /// DA-2b-A: under a translation a positional region without an anchor moves whole with the
+    /// zone of its centre ([`Zone::of_centre`]) and keeps its size.
     ///
-    /// Refused as `collapsed` when no width or height is left, as `outside_frame` when nothing
-    /// of it lies in the frame, and, for a positional region, as `straddles_zones` when it
-    /// crosses a third line under a translation and names no anchor.
+    /// Refused as `collapsed` when no width or height is left and as `outside_frame` when nothing
+    /// of it lies in the frame; `straddles_zones` is no longer given (DA-2b-A).
     pub fn map_region(
         &self,
         region: Rect,
@@ -1412,20 +1441,27 @@ impl DisplayMap {
     ) -> Result<Rect, DisplayMapUnresolved> {
         let (start, end) = match anchor {
             Some(anchor) => (anchor.zones(), anchor.zones()),
-            None => {
-                let start = (
+            // Workflow #392 DA-2b-A (the owner's ruling of 2026-12-03, replacing the coordinator's
+            // ruling of 2026-10-13, item 1): under a translation a positional box without an
+            // anchor moves whole with the zone of its centre and keeps its size, wherever its
+            // corners lie; it is no longer refused for crossing a third line.
+            None if positional && self.kind == DisplayMapKind::Translate => {
+                let centre = (
+                    Zone::of_centre(region.x, region.width, self.base.width()),
+                    Zone::of_centre(region.y, region.height, self.base.height()),
+                );
+                (centre, centre)
+            }
+            None => (
+                (
                     Zone::of(region.x, self.base.width()),
                     Zone::of(region.y, self.base.height()),
-                );
-                let end = (
+                ),
+                (
                     Zone::of(region.right(), self.base.width()),
                     Zone::of(region.bottom(), self.base.height()),
-                );
-                if positional && self.kind == DisplayMapKind::Translate && start != end {
-                    return Err(self.unresolved(DisplayProblem::StraddlesZones, stage));
-                }
-                (start, end)
-            }
+                ),
+            ),
         };
         let left = self.place_x(region.x, start.0);
         let top = self.place_y(region.y, start.1);
