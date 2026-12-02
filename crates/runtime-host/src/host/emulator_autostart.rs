@@ -144,6 +144,22 @@
 //! spacing holds one, telling nothing) and gives no other rung a pass; the pass itself stamps
 //! nothing.
 //!
+//! #503 MEM-4 (0.12.120; `contracts/emulator-control.md`, "Commit headroom and spacing";
+//! production 12-02: an emulator takes its commit over minutes after its Start returns, so the
+//! next start read the headroom from before it, and two emulators took theirs at once): the
+//! reserve the gate requires is `emulator_control.start_commit_reserve_bytes` plus
+//! `emulator_control.start_ramp_reserve_bytes` for each emulator whose Start of any kind returned
+//! within `emulator_control.start_ramp_ms` and whose Stop of any kind has not returned since
+//! (`StartGateMemory::ramping`: noted where every Start returns, `note_emulator_start_returned`,
+//! an emulator started again counted once, and forgotten where every Stop returns,
+//! `note_emulator_stop_returned`). Both keys are read in effect at every ask, as the other two;
+//! either `0`, or the reserve `0`, turns the share off. The rung asks the same function, so the
+//! share holds it too. Held by the reserve and the share, the gate's records keep the reserve
+//! alone in `commit_reserve_bytes` and add the share (`commit_ramp_reserve_bytes`) and the
+//! emulators counted (`commit_ramp_count`), as does the ready line of the start that passes, while
+//! the share is not 0; with no share they are what they were. Relief's line and the spacing are
+//! unchanged, and a person's, an agent's or the Lab's control still never asks.
+//!
 //! #503 MEM-R (0.12.105; register §1.561): relief below the gate (`emulator_relief`) reads the
 //! commit with the gate's own read (`read_commit`) and keeps its memory with the gate's
 //! (`relief_memory`); the emulator it stops is started again only by an automatic start, which this
@@ -280,13 +296,36 @@ type RungControlHook = (
 /// of any kind returned (on the Runtime's monotonic clock), when the open short episode began, and
 /// whether the commit reads are failing. #503 MEM-3 fix round 1 (register §1.573, ruling 1): and
 /// the instance whose emulator-restart rung passed the gate while its Start has not returned (set
-/// at the pass, cleared by that Start's return or by `RungStartMark`'s drop). Memory only.
+/// at the pass, cleared by that Start's return or by `RungStartMark`'s drop). #503 MEM-4: and,
+/// for each emulator whose Start of any kind returned and whose Stop of any kind has not returned
+/// since, when its latest Start returned (on the Runtime's monotonic clock). Memory only.
 #[derive(Default)]
 struct StartGateMemory {
     last_start_returned_ms: Option<u64>,
     short_since_ms: Option<u64>,
     reads_failing: bool,
     rung_starting: Option<InstanceId>,
+    ramping: BTreeMap<InstanceId, u64>,
+}
+
+/// #503 MEM-4: the share the gate adds to its reserve for the emulators just started: how many it
+/// counted and the bytes (`emulator_control.start_ramp_reserve_bytes` for each). Never 0: no
+/// emulator counted, or the share off, is no share.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct RampShare {
+    count: usize,
+    bytes: u64,
+}
+
+/// #503 MEM-4: `outcome` with the share the gate added to its reserve, when it added one
+/// (`commit_ramp_reserve_bytes`, `commit_ramp_count`); as it is otherwise.
+fn with_ramp_share(outcome: Outcome, ramp: Option<RampShare>) -> Outcome {
+    match ramp {
+        Some(share) => outcome
+            .commit_ramp_reserve_bytes(share.bytes)
+            .commit_ramp_count(share.count),
+        None => outcome,
+    }
 }
 
 /// #503 MEM: one read of the host's commit by the claim that holds the turn.
@@ -309,10 +348,12 @@ struct CommitReads {
 enum GateVerdict {
     /// The Start may go on.
     Open,
-    /// The host's available commit is below the reserve: the read that held it and the reserve.
+    /// The host's available commit is below the reserve: the read that held it and the reserve
+    /// (#503 MEM-4: and the share of the emulators just started the gate added to it, if any).
     Short {
         sample: CommitSample,
         reserve_bytes: u64,
+        ramp: Option<RampShare>,
     },
     /// The spacing since the latest emulator Start returned has not passed: what is left of it.
     Spacing { retry_after_ms: u64 },
@@ -392,15 +433,20 @@ pub(super) enum RungGate<'a> {
     Held(Outcome),
 }
 
-/// #503 MEM: what the start gate tells a person at one tick (at most one thing).
+/// #503 MEM: what the start gate tells a person at one tick (at most one thing). #503 MEM-4: with
+/// the share of the emulators just started the gate added to its reserve then, if any.
 enum GateNote {
     /// The episode's first short read.
-    Short(CommitSample),
+    Short {
+        sample: CommitSample,
+        ramp: Option<RampShare>,
+    },
     /// The start that ends the episode passes the gate with this read, `elapsed_ms` after the
     /// episode began.
     Ready {
         elapsed_ms: u64,
         sample: CommitSample,
+        ramp: Option<RampShare>,
     },
     /// The first failed read of a streak: its code.
     Unknown(Code),
@@ -412,7 +458,9 @@ impl StartGateMemory {
     /// the spacing), and what to tell a person. `read` is the asker's latest commit read (none while
     /// the reserve is 0), `fresh` whether it was taken at this tick. The headroom holds while the
     /// read is a sample below the reserve; a failed read holds nothing. The spacing holds until
-    /// `spacing_ms` after the latest Start returned.
+    /// `spacing_ms` after the latest Start returned. #503 MEM-4: the reserve the headroom holds
+    /// below is the reserve plus the share of the emulators just started at `now_ms`
+    /// (`ramp_share`).
     fn decide(
         &mut self,
         now_ms: u64,
@@ -431,10 +479,12 @@ impl StartGateMemory {
                 Some(CommitRead::Failed(_)) | None => {}
             }
         }
+        let ramp = self.ramp_share(now_ms, settings);
+        let required_bytes = settings
+            .commit_reserve_bytes
+            .saturating_add(ramp.map_or(0, |share| share.bytes));
         let short = match read {
-            Some(CommitRead::Sample(sample))
-                if sample.available_bytes < settings.commit_reserve_bytes =>
-            {
+            Some(CommitRead::Sample(sample)) if sample.available_bytes < required_bytes => {
                 Some(sample)
             }
             _ => None,
@@ -443,13 +493,14 @@ impl StartGateMemory {
             && self.short_since_ms.is_none()
         {
             self.short_since_ms = Some(now_ms);
-            note = Some(GateNote::Short(sample));
+            note = Some(GateNote::Short { sample, ramp });
         }
         if let Some(sample) = short {
             return (
                 GateVerdict::Short {
                     sample,
                     reserve_bytes: settings.commit_reserve_bytes,
+                    ramp,
                 },
                 note,
             );
@@ -480,9 +531,42 @@ impl StartGateMemory {
             note = Some(GateNote::Ready {
                 elapsed_ms: now_ms.saturating_sub(since),
                 sample,
+                ramp,
             });
         }
         (GateVerdict::Open, note)
+    }
+
+    /// #503 MEM-4: the share the gate adds to its reserve at `now_ms`: `start_ramp_reserve_bytes`
+    /// for each emulator whose latest Start returned less than `start_ramp_ms` before and whose
+    /// Stop has not returned since (`ramping`). None while the share is off
+    /// (`EmulatorStartGateConfig::ramp_in_effect`) or no emulator counts.
+    fn ramp_share(&self, now_ms: u64, settings: EmulatorStartGateConfig) -> Option<RampShare> {
+        let (ramp_ms, each_bytes) = settings.ramp_in_effect()?;
+        let count = self
+            .ramping
+            .values()
+            .filter(|returned_ms| now_ms < returned_ms.saturating_add(ramp_ms))
+            .count();
+        if count == 0 {
+            return None;
+        }
+        Some(RampShare {
+            count,
+            bytes: each_bytes.saturating_mul(u64::try_from(count).unwrap_or(u64::MAX)),
+        })
+    }
+
+    /// #503 MEM-4: the emulator of `instance_id` started at `now_ms` (its latest Start returned): it
+    /// counts from now, once however often it was started.
+    fn start_returned(&mut self, instance_id: InstanceId, now_ms: u64) {
+        self.last_start_returned_ms = Some(now_ms);
+        self.ramping.insert(instance_id, now_ms);
+    }
+
+    /// #503 MEM-4: the Stop of the emulator of `instance_id` returned: it counts no more.
+    fn stop_returned(&mut self, instance_id: InstanceId) {
+        self.ramping.remove(&instance_id);
     }
 }
 
@@ -1965,10 +2049,14 @@ impl HostShared {
             GateVerdict::Short {
                 sample,
                 reserve_bytes,
-            } => Outcome::new(HostCode::RecoveryEmulatorStartCommitShort)
-                .commit_available_bytes(sample.available_bytes)
-                .commit_limit_bytes(sample.limit_bytes)
-                .commit_reserve_bytes(reserve_bytes),
+                ramp,
+            } => with_ramp_share(
+                Outcome::new(HostCode::RecoveryEmulatorStartCommitShort)
+                    .commit_available_bytes(sample.available_bytes)
+                    .commit_limit_bytes(sample.limit_bytes)
+                    .commit_reserve_bytes(reserve_bytes),
+                ramp,
+            ),
             GateVerdict::Spacing { retry_after_ms } => {
                 Outcome::new(HostCode::RecoveryEmulatorStartBehindAnother)
                     .retry_after_ms(retry_after_ms)
@@ -1994,12 +2082,15 @@ impl HostShared {
         let alias = asker.alias;
         let reserve_bytes = settings.commit_reserve_bytes;
         let (severity, outcome) = match note {
-            GateNote::Short(sample) => {
-                let outcome = Outcome::new(HostCode::EmulatorAutostartCommitShort)
-                    .alias(alias)
-                    .commit_available_bytes(sample.available_bytes)
-                    .commit_limit_bytes(sample.limit_bytes)
-                    .commit_reserve_bytes(reserve_bytes);
+            GateNote::Short { sample, ramp } => {
+                let outcome = with_ramp_share(
+                    Outcome::new(HostCode::EmulatorAutostartCommitShort)
+                        .alias(alias)
+                        .commit_available_bytes(sample.available_bytes)
+                        .commit_limit_bytes(sample.limit_bytes)
+                        .commit_reserve_bytes(reserve_bytes),
+                    ramp,
+                );
                 let outcome = if asker.idle_wake {
                     outcome.idle_action(IdleAction::StopEmulator.as_str())
                 } else {
@@ -2007,14 +2098,21 @@ impl HostShared {
                 };
                 (EventSeverity::Warning, outcome)
             }
-            GateNote::Ready { elapsed_ms, sample } => (
+            GateNote::Ready {
+                elapsed_ms,
+                sample,
+                ramp,
+            } => (
                 EventSeverity::Info,
-                Outcome::new(HostCode::EmulatorAutostartCommitReady)
-                    .alias(alias)
-                    .elapsed_ms(elapsed_ms)
-                    .commit_available_bytes(sample.available_bytes)
-                    .commit_limit_bytes(sample.limit_bytes)
-                    .commit_reserve_bytes(reserve_bytes),
+                with_ramp_share(
+                    Outcome::new(HostCode::EmulatorAutostartCommitReady)
+                        .alias(alias)
+                        .elapsed_ms(elapsed_ms)
+                        .commit_available_bytes(sample.available_bytes)
+                        .commit_limit_bytes(sample.limit_bytes)
+                        .commit_reserve_bytes(reserve_bytes),
+                    ramp,
+                ),
             ),
             GateNote::Unknown(code) => (
                 EventSeverity::Warning,
@@ -2065,7 +2163,9 @@ impl HostShared {
     /// Start under way clears that mark here, under the same lock as the stamp, so that from this
     /// moment the spacing holds what the mark held. While the mark is set the rung holds the
     /// instance's admission guard, so no other Start of the instance can return meanwhile. A test
-    /// build without the commit seam stamps nothing (and sets no mark).
+    /// build without the commit seam stamps nothing (and sets no mark). #503 MEM-4: the emulator
+    /// of `instance_id` counts among those just started from here (`StartGateMemory::ramping`),
+    /// whatever the Start's result, as the spacing counts from it.
     pub(super) fn note_emulator_start_returned(
         &self,
         instance_id: InstanceId,
@@ -2076,11 +2176,27 @@ impl HostShared {
         }
         let now_ms = self.monotonic_ms()?;
         self.autostart_turn(|turn| {
-            turn.gate.last_start_returned_ms = Some(now_ms);
+            turn.gate.start_returned(instance_id, now_ms);
             if turn.gate.rung_starting == Some(instance_id) {
                 turn.gate.rung_starting = None;
             }
         })
+    }
+
+    /// #503 MEM-4: an emulator Stop of any kind of `instance_id` (a person's, an agent's or the
+    /// Lab's, a restart's Stop phase, the ladder's restart rung's, an idle action's or relief's)
+    /// returned from the provider now, whatever its result: the emulator counts no more among those
+    /// just started. Called where every Stop meets the provider (`perform_control_phase`), as the
+    /// Start's return is. A test build without the commit seam notes nothing.
+    pub(super) fn note_emulator_stop_returned(
+        &self,
+        instance_id: InstanceId,
+    ) -> RuntimeHostResult<()> {
+        #[cfg(test)]
+        if self.commit_sample_for_test.is_none() {
+            return Ok(());
+        }
+        self.autostart_turn(|turn| turn.gate.stop_returned(instance_id))
     }
 
     /// #503 MEM, test builds: when the latest emulator Start returned, as the spacing reads it.

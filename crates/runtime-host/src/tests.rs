@@ -316,6 +316,9 @@ mod gate_503_mem;
 // #503 MEM-3 (0.12.108; register §1.573): the ladder's emulator-restart rung asks the start gate;
 // held after its Stop the instance sleeps until its idle wake, held before it the rung is skipped.
 mod gate_503_mem3;
+// #503 MEM-4 (0.12.120): the start gate's reserve adds a share for each emulator whose Start
+// returned within the ramp and whose Stop has not returned since.
+mod gate_503_mem4;
 // #503 MEM-R (0.12.105; register §1.561): below the start gate's reserve, the Runtime stops an
 // emulator that runs nothing, one at a time, by the idle plan's stop, and says so.
 mod gate_503_memr;

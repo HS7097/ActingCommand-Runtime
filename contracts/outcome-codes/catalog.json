@@ -318,6 +318,14 @@
       "type": "integer",
       "description": "The relief line in effect, in bytes: the lesser of emulator_control.relief_commit_bytes and emulator_control.start_commit_reserve_bytes, below which for the confirm time the Runtime stops one emulator that runs nothing (#503 MEM-R)."
     },
+    "commit_ramp_reserve_bytes": {
+      "type": "integer",
+      "description": "The share, in bytes, the start gate adds to its reserve for the emulators just started: emulator_control.start_ramp_reserve_bytes for each of the commit_ramp_count emulators whose Start returned within emulator_control.start_ramp_ms and whose Stop has not returned since (#503 MEM-4). commit_reserve_bytes stays the reserve alone; the gate requires the two together."
+    },
+    "commit_ramp_count": {
+      "type": "integer",
+      "description": "How many emulators the start gate counted as just started: each one whose Start of any kind returned within emulator_control.start_ramp_ms and whose Stop of any kind has not returned since, an emulator started again counted once (#503 MEM-4)."
+    },
     "desktop": {
       "type": "name",
       "description": "A desktop of the Runtime's window station, by its name: where a running emulator's window is (a record of emulators), or the desktop a read of where the emulator host program runs could not open (Workflow #511 HOSTDESK-2, since 0.12.114); on a placement of the emulator host program, the desktop the setting names (Workflow #511 HOSTDESK-3)."

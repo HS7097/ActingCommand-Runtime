@@ -1465,8 +1465,12 @@ impl HostShared {
         // the automatic starts' spacing counts from it. Nothing waits here. #503 MEM-3 fix round
         // 1: a ladder rung's mark of this Start under way ends here with the stamp. Workflow #511
         // HOSTDESK-4 fix round 2: a Start whose renewal before its second launch was refused too.
+        // #503 MEM-4: every Stop of any kind returns here too, whatever its result; from it the
+        // emulator no longer counts among those just started.
         if action == EmulatorInstanceAction::Start {
             self.note_emulator_start_returned(instance_id)?;
+        } else if action == EmulatorInstanceAction::Stop {
+            self.note_emulator_stop_returned(instance_id)?;
         }
         again?;
         let outcome = match controlled {

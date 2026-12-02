@@ -1626,6 +1626,16 @@ configuration does not carry it (a host started without actingd's manifest).
   the failing streak, the rung's Start under way) is the Runtime's memory only; a restart begins
   with none. The network wait, the pauses, the claims and their order are unchanged, and with no
   rung under way so is everything a claim reads and records.
+- **The share of the emulators just started (#503 MEM-4, since 0.12.120).** An emulator takes its
+  commit over minutes after its Start returns, so the reserve the gate requires, of an automatic
+  start and of the ladder's rung alike, is `start_commit_reserve_bytes` plus
+  `emulator_control.start_ramp_reserve_bytes` (default 6 GiB) for each emulator whose Start of any
+  kind returned within `emulator_control.start_ramp_ms` (default 5 minutes) and whose Stop of any
+  kind has not returned since (both noted where every Start and every Stop meets the provider; an
+  emulator started again counts once). The gate's records keep the reserve alone in
+  `commit_reserve_bytes` and, while the share is not 0, add it (`commit_ramp_reserve_bytes`) and
+  the emulators counted (`commit_ramp_count`); either key `0`, or the reserve `0`, turns the share
+  off and leaves the gate as it was.
 - **Relief below the start gate (#503 MEM-R, since 0.12.105; [v012-register.md](v012-register.md)
   §1.561).** The gate looks at the commit only when an automatic start's turn has come; after the
   starts another program may grow while an emulator runs nothing (blocked at its entry after a

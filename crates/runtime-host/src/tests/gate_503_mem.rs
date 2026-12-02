@@ -14,6 +14,10 @@
 //! stamp of the latest Start (`emulator_start_returned_for_test`): a Start the gate let through too
 //! early would leave an earlier stamp. Every wait returns as soon as what it waits for is read,
 //! reported or recorded; `GATE_WAIT` only bounds a broken run. No clock is read in this file.
+//!
+//! #503 MEM-4 (0.12.120): every host here starts with a configuration (`manifest`, naming no
+//! instance unless a test names one) whose `start_ramp_reserve_bytes` is 0, so that the gate is
+//! this file's, the reserve alone; the share of the emulators just started is `gate_503_mem4`'s.
 
 use super::gate_369_s6c::{GATE_WAIT, connectivity, control, instance_scope, pause, send, stop};
 use super::gate_idle1p::{emulator_starts, stops, x_state};
@@ -111,7 +115,8 @@ fn available(read: CommitReadForTest) -> u64 {
 
 /// A started host of `instances` on `clock`, with the commit seam of `commit` and internet access;
 /// the instances `starting` name `start_emulator`, in this order; `configure` adds to the
-/// configuration.
+/// configuration. #503 MEM-4: its configuration is `manifest` of an empty file unless `configure`
+/// installs another.
 fn mem_host(
     root: &TempDir,
     instances: &[(&str, InstanceId, &Arc<FakeState>)],
@@ -131,7 +136,8 @@ fn mem_host(
                 .with_runtime_clock(clock.clone())
                 .with_emulator_autostart(starting.iter().map(|alias| (*alias).to_owned()).collect())
                 .with_network_connectivity_for_test(read)
-                .with_commit_sample_for_test(Arc::clone(&commit.seam)),
+                .with_commit_sample_for_test(Arc::clone(&commit.seam))
+                .with_config_manifest(manifest(&[], &json!({}))),
         ),
         Arc::new(FakeProvider::from_entries(entries)),
     )
@@ -139,9 +145,17 @@ fn mem_host(
 }
 
 /// The configuration actingd assembles over the defaults file from `file` for the instances `ids`.
+/// #503 MEM-4: the file's `emulator_control.start_ramp_reserve_bytes` is 0 unless it names it.
 fn manifest(ids: &[String], file: &Value) -> RuntimeConfigManifest {
+    let mut file = file.clone();
+    if file
+        .pointer("/emulator_control/start_ramp_reserve_bytes")
+        .is_none()
+    {
+        file["emulator_control"]["start_ramp_reserve_bytes"] = json!(0);
+    }
     let (_, defaults) = DefaultsFile::shipped().expect("the defaults file parses");
-    let mut parameters = render_parameters(&mechanism_rows(), ids, &defaults, file, &|_| None)
+    let mut parameters = render_parameters(&mechanism_rows(), ids, &defaults, &file, &|_| None)
         .expect("the sections resolve");
     annotate_settable(&mut parameters).expect("every key is in the key table");
     RuntimeConfigManifest {

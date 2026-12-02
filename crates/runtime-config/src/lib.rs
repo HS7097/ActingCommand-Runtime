@@ -22,7 +22,7 @@
 //!   `startup_discovery` (Workflow #390 DISC-1); `touch` (Workflow #406 T12);
 //!   `emulator_control` (#411 A50; emu-watch adds the emulator watch's keys, #503 MEM the
 //!   automatic starts' commit reserve and spacing, #503 MEM-R the relief line under it and its
-//!   confirm time); `emulator_host` (Workflow #511 HOSTDESK-2: the desktop the emulator host
+//!   confirm time, #503 MEM-4 the share of the emulators just started); `emulator_host` (Workflow #511 HOSTDESK-2: the desktop the emulator host
 //!   program's next start belongs on, the background desktop's name, and how long a second read
 //!   takes to confirm a service running twice); `watchdog` (#411
 //!   A66, read by the watchdog and `actingctl` from the configuration file,
@@ -252,6 +252,10 @@ mod gate_still1;
 // #479 TPL-ALLOW: the template allowance's key, per instance only, none by default.
 #[cfg(test)]
 mod gate_479_tpl_allow;
+
+// #503 MEM-4: the start gate's two keys of the share of the emulators just started.
+#[cfg(test)]
+mod gate_503_mem4;
 
 // ACT-1, ACT-2 (Workflow #407, register §1.250): the `execution.action_gap` keys.
 #[cfg(test)]

@@ -135,7 +135,9 @@ fn id_text(instance: InstanceId) -> String {
 /// The configuration actingd assembles over the defaults file: each instance of `entries` names
 /// `start_emulator` and its idle action; the `emulator_control` section names the watch off and
 /// the members of `section` (an object); every ladder starts at the third rung, the emulator
-/// restart, and respects no cool-down.
+/// restart, and respects no cool-down. #503 MEM-4 (0.12.120): the section's
+/// `start_ramp_reserve_bytes` is 0 unless `section` names it, so that the gate is this file's,
+/// the reserve alone; the share of the emulators just started is `gate_503_mem4`'s.
 fn mem3_manifest(entries: &[(InstanceId, &str)], section: Value) -> RuntimeConfigManifest {
     let ids = entries
         .iter()
@@ -153,6 +155,9 @@ fn mem3_manifest(entries: &[(InstanceId, &str)], section: Value) -> RuntimeConfi
         .collect::<Vec<_>>();
     let mut emulator_control = section;
     emulator_control["watch_enabled"] = json!(false);
+    if emulator_control.get("start_ramp_reserve_bytes").is_none() {
+        emulator_control["start_ramp_reserve_bytes"] = json!(0);
+    }
     let file = json!({
         "instances": instances,
         "emulator_control": emulator_control,
