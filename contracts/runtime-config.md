@@ -2370,7 +2370,13 @@ frame's size, and no package changes.
 - **Offline.** `actinglab detect-page` and `layout probe` (MCP `ac_detect_page`,
   `ac_layout_probe`) take `--template-allowance-milli <n>`, the same allowance, so a saved frame of
   the instance answers what its runs see; their answers mark a comparison made under it the same
-  way (`template.allowance`, a probed mark's `allowance`).
+  way (`template.allowance`, a probed mark's `allowance`). #479 TPL-OFFLINE (0.12.120): so do
+  `recognize`, `current-page`, `is-visible`, `tap-target` and `navigate`, and the `--scene` paths
+  of `observe`, `do`, `ensure` and `wait` (MCP members `template_allowance_milli`; a `--capture`
+  path refuses it, `conflicting`), each judging by the evaluator's own rule a run takes. The value
+  is held to this key's range (`validation_failed`, `out_of_range` with `range_min` and
+  `range_max`), and an answer given it carries `template_allowance_milli`; without it every answer
+  is as before.
 - **Older Runtimes** refuse a file that names it (the entry's `execution` member denies unknown
   members): remove the member before going back below 0.12.116.
 

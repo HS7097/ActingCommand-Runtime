@@ -27,9 +27,26 @@ pub struct ReadonlyRecognitionInput {
     pub fresh_delay: Duration,
     /// #479 TPL-ALLOW: the template allowance the reading judges every template comparison
     /// under, so that a saved frame of an instance answers what that instance's runs see
-    /// (`detect-page` and `layout probe` take it as `--template-allowance-milli`);
+    /// (`detect-page` and `layout probe` take it as `--template-allowance-milli`; #479
+    /// TPL-OFFLINE: `recognize`, `current-page`, `is-visible`, `tap-target` and `navigate` too);
     /// `TemplateAllowance::NONE` judges as before.
     pub template_allowance: actingcommand_recognition_pack::TemplateAllowance,
+}
+
+/// #479 TPL-OFFLINE (`contracts/runtime-config.md`, "Template allowance"): the bounds, in
+/// thousandths, of the template allowance an offline reading of a saved frame is given
+/// (`--template-allowance-milli`): those of the instance key it stands for,
+/// `instance.<instance id>.execution.template_allowance_milli`, read from the key table's one
+/// declaration of them (`execution::TEMPLATE_ALLOWANCE_RANGE`), so that the two never part.
+pub fn template_allowance_bounds() -> (u32, u32) {
+    match actingcommand_runtime_config::execution::TEMPLATE_ALLOWANCE_RANGE {
+        actingcommand_runtime_config::KeyRange::Integer { min, max } => (
+            u32::try_from(min).unwrap_or(0),
+            u32::try_from(max).unwrap_or(u32::MAX),
+        ),
+        actingcommand_runtime_config::KeyRange::Any
+        | actingcommand_runtime_config::KeyRange::Tokens(_) => (0, u32::MAX),
+    }
 }
 
 pub struct RecognizeRequest {

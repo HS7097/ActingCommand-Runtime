@@ -881,7 +881,7 @@ pub(crate) fn target_eval_json(evaluation: &TargetEvaluation) -> Value {
             height: template.height
         })),
         "template": evaluation.template.map(|template| {
-            json!({
+            let mut answer = json!({
                 "x": template.x,
                 "y": template.y,
                 "width": template.width,
@@ -889,7 +889,13 @@ pub(crate) fn target_eval_json(evaluation: &TargetEvaluation) -> Value {
                 "score": template.score,
                 "raw_score": template.raw_score,
                 "threshold": template.threshold
-            })
+            });
+            // #479 TPL-OFFLINE: a comparison made under a template allowance above 0 says so, as
+            // the readers' template evaluation does (`allowance`); none without one.
+            if let Some(allowance) = template.allowance {
+                answer["allowance"] = json!(allowance);
+            }
+            answer
         }),
         "color": evaluation.color.map(|color| {
             json!({

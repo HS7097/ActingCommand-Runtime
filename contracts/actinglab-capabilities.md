@@ -73,7 +73,9 @@ Workflow #392 DA-L0 (0.12.83; [display-adapter.md](display-adapter.md) section 1
 --scene <png> (--package <path> | --zip <file>) [--page <id>] [--tolerance-px <n>]
 [--template-allowance-milli <n>]` (#479 TPL-ALLOW, 0.12.116: the option, which `detect-page`
 takes too, is an instance's template allowance, [runtime-config.md](runtime-config.md), "Template
-allowance"; a mark found by it alone carries `allowance` `reached` `allowance`) (MCP
+allowance"; a mark found by it alone carries `allowance` `reached` `allowance`; #479 TPL-OFFLINE,
+0.12.120: every offline reading of a saved frame takes it, within the key's range, and its answer
+then carries `template_allowance_milli`) (MCP
 `ac_layout_probe`), a row of the authoring module, needs `offline` and `read_only`, is
 `available` and declares `no_effect`. It reads its package and its scene as `recognize` does and
 takes a frame of the base's orientation, at least its height and of its ratio or wider, brought to

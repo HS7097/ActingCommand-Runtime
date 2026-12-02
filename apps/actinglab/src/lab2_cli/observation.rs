@@ -15,10 +15,13 @@ use actingcommand_recognition_pack::RecognitionTarget;
 use sha2::{Digest, Sha256};
 
 /// The page offline `observe` detects, as `current-page` detects it. #411 Lab B-2: over the frame
-/// set `frames`, oldest first, the last the current frame.
+/// set `frames`, oldest first, the last the current frame. #479 TPL-OFFLINE: under the template
+/// allowance `--template-allowance-milli` gave, as `current-page` judges under it; none without
+/// the option.
 pub(super) fn detect(
     resources: std::sync::Arc<actingcommand_lab::ExternallyVerifiedBundle>,
     frames: &[&Scene],
+    template_allowance: Option<actingcommand_recognition_pack::TemplateAllowance>,
 ) -> CliOutcome<(PageDetectionOutcome, Option<RecoveryHintResponse>)> {
     let copy = |scene: &Scene| {
         Scene::from_rgb8(scene.width(), scene.height(), scene.rgb8_pixels())
@@ -40,8 +43,9 @@ pub(super) fn detect(
             capture_config: None,
             require_fresh: false,
             fresh_delay: Duration::ZERO,
-            // #479 TPL-ALLOW: the offline observe takes no allowance.
-            template_allowance: actingcommand_recognition_pack::TemplateAllowance::NONE,
+            // #479 TPL-OFFLINE: the allowance the command line gave; none without it.
+            template_allowance: template_allowance
+                .unwrap_or(actingcommand_recognition_pack::TemplateAllowance::NONE),
         },
     })?;
     let evaluations = response
