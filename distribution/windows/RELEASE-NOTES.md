@@ -9,6 +9,34 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.120
+
+本版是 v0.12.119 之后的 4 张 PR：#503 MEM-4 #2027、#479 TPL-OFFLINE #2026、#503 OUT-TBD #2025、#71 FLK-23 #2024（只改一条测试）。
+**写这段说明时（12-02 20:55 JST）生产上跑的是 v0.12.119（12-02 19:11 起）。**
+接口：`actingd-config` [5, 40] → [5, 41]（`emulator_control` 多两个键）；别的都不变（`ledger` [3, 12]、`runtime-client` [12, 19]、`package` [3, 41]）。可以退回 v0.12.119：没写这两个新键的配置文件两边都认；写了的要先去掉再退。状态回答的形状不变；没有新结果码，三个已有的码多两个可选的值。
+**使用中的安装会碰到的**：
+- **自动起模拟器会更谨慎**。启动闸要求的可用内存，从「基础余量」变成「基础余量，加上每台刚起的模拟器一份」。刚起指 Start 返回后 5 分钟内、之后没被成功停掉的；一份出厂 6 GiB。内存宽裕时感觉不到；内存紧的时候，一台刚起来，下一台自动起动会等到前一台吃满或窗口过去。不想要就把 `emulator_control.start_ramp_ms` 或 `start_ramp_reserve_bytes` 写成 0，运行中改、下一次问闸就生效。
+- 人、智能体、Lab 手动起停模拟器照旧不问闸、不会被挡；但手动起的那台会算进后面自动起动要留的余量里。
+- Lab 里拿存下来的帧认模板的操作多一个可选参数 `--template-allowance-milli`；不带时答案逐字节不变。原来就有这个参数的 `detect-page`、`layout probe` 现在把它限制在 0～80（实例那个键的范围），超出会被拒。
+
+- **启动闸给刚起的模拟器留余量（#503 MEM-4）**：
+  - 为什么：一台模拟器的 Start 返回以后，它占的已提交内存要几分钟才涨到头。原来的闸只看当下的可用量和 30 秒间隔，紧跟着的一次自动起动读到的还是没涨之前的余量，两台一起涨，把整机顶到离上限只剩几个 GiB（生产 12-02）。
+  - 规则：闸要求的余量 = `start_commit_reserve_bytes` + `start_ramp_reserve_bytes` × 台数。台数只数别的实例里 `start_ramp_ms` 之内 Start 返回过、之后没有 Stop 成功返回的；Start 是任何一种（自动、手动、重启的 Start 段、恢复阶梯的重启档）。停失败的那台照旧算到窗口结束。来问闸的那一台自己不算（它来问就是因为它的模拟器现在没在跑）。恢复阶梯的重启档问的是同一个闸。
+  - 记录：被这一份挡住和随后放行的记录里，基础余量照旧在 `commit_reserve_bytes`，另带 `commit_ramp_reserve_bytes`（这一份一共多少）和 `commit_ramp_count`（算了几台）；这一份是 0 时不带，记录和以前一样。
+  - 不变的：间隔的含义；减压用的线；读不到内存时放行。
+- **离线认帧能带模板容差（#479 TPL-OFFLINE）**：一台实例可以带模板容差（0.12.116），它的正式运行按放宽后的门槛判，可是拿它的帧离线核模板时只能按原门槛判，差一点的只能心算。现在这 11 个拿存帧的操作都收 `--template-allowance-milli <0～80>`（MCP 上 `template_allowance_milli`）：`observe`、`do`、`ensure`、`wait`（都只在 `--scene` 路径）、`recognize`、`current-page`、`is-visible`、`tap-target`、`navigate`、`detect-page`、`layout probe`。判法和运行时是同一个函数；带了参数答案里多一个 `template_allowance_milli`，靠容差才过的模板在证据里标 `allowance`。实时取帧的路径不收这个参数（拒为 `conflicting`）。
+- **九个结果码补了说明（#503 OUT-TBD）**：只改码表的文字，不改行为。`catalog_active_source_mismatch`、`policy_budget_exhausted`、`policy_task_paused`、`scheduling_already_paused`、`contained_task_observation_stability_unconfirmed`、`instance_unavailable`、`display_map_unresolved`、`input_backend_open_failed`、`material_too_large` 的说明、常见原因、处理办法现在都有内容。
+
+- **部署和退路**：
+  - 自动部署会照常装上。出厂默认里带着两个新键，不用配。
+  - 退回 v0.12.119：配置文件或指令里要是写了这两个新键，先去掉。
+
+- **已知的、留下的**：
+  - 每台留 6 GiB、算 5 分钟是按这台机器上看到的涨法定的初值，没有量过每一款的曲线；起得太慢或者还是挤，调这两个键。
+  - 实时取帧的 Lab 动词里有几条是取帧后在本地判的，还不认实例自己的模板容差（`ensure --capture`、`do --capture --dry-run`、`ensure --capture --dry-run`、`wait --capture`），在带容差的实例上会比它的正式运行更严。下一片改。
+  - `package list-check --frames`、`replay`、`package dry-run` 没有加这个参数。
+  - 码表里还有三千多个码的说明没写全，这次只补了日常最常碰到的九个。
+
 ## v0.12.119
 
 本版是 v0.12.118 之后的 1 张 PR：#479 IOS-ENTRY #2022。
