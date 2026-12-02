@@ -809,10 +809,10 @@ preparation").
   0.12.118 such a run ended `display_map_unresolved` (class `declaration_error`), which no trigger
   takes, so each task only failed and the next one was dispatched. Only that refusal of a run's
   first frame on an iOS handset changes: another `display_problem`, a later frame, a run whose main
-  package started (a frame after an application entry's own start included: a startup run whose
-  first frame after its restart is still portrait ends `display_map_unresolved`, and the switch
-  that ran it fails with that code) and every other instance end as before, their records
-  unchanged; the frame's
+  package started (a frame after an application entry's own start included, which the arrival
+  wait after a `launch` or a `restart` takes as a frame that did not confirm the step,
+  [display-adapter.md](display-adapter.md) section 8) and every other instance end as before,
+  their records unchanged; the frame's
   geometry record (`task.geometry_observed`) is written as before and no recheck is added.
 - **The application in front** (Workflow #479 G3, 0.12.116; the coordinator's work order
   `rd-1123/brief-479-ios-group-g3g7.md`). Wherever the Runtime asks which application is in front

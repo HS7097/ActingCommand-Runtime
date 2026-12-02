@@ -34,10 +34,11 @@
 // - h9: an `acib hid-probe` refused at the start's preparation records why
 //   (`input_backend_open_failed` caused by `input_ios_failed` with `acib`'s word), and nothing of
 //   `acib`'s error text, its errors or the salt.
-// - h10: the switch's startup run, an application entry, starts the application (its restart)
-//   before it takes any frame; a portrait frame after that start is no frame from before the main
-//   package started, so the startup run ends `display_map_unresolved` as before and the switch
-//   fails with it.
+// - h10, h11: the switch's startup run, an application entry, starts the application (its
+//   restart) before it takes any frame, and its arrival wait goes on across the upright frames the
+//   phone shows first (the fake turns its frames for a number of captures after an application
+//   command): two of them, then the home, and the switch succeeds; a whole window of them, and
+//   the switch fails with the wait's own `page_confirmation_failed`, never the frame gate's code.
 
 use super::gate_369_s6c::{head, send};
 use super::gate_373_nav6::{GameRoot, script};
@@ -854,26 +855,64 @@ fn ios_entry_h9_a_refused_input_probe_records_why_and_nothing_of_acibs_text() {
     host.close().expect("close host");
 }
 
-/// The coordinator's check on the work order's result 1 (R24, `contracts/application-lifecycle.md`,
-/// "In a run the host starts itself"): the switch's startup run, whose package is an application
-/// entry, starts the application (its restart, the device's one command) before it takes any frame.
-/// Its first frame comes after that start, so a portrait one is no frame from before the main
-/// package started: the startup run ends `display_map_unresolved` (`orientation_mismatch`) as
-/// before, and the switch fails at `startup_package` with that code, the refusal its cause's.
+/// Whether `outcome` is `code` or names it among its causes, at any depth.
+fn names_code(outcome: &actingcommand_contract::outcome::Outcome, code: &str) -> bool {
+    outcome.code().as_str() == code
+        || outcome
+            .causes()
+            .iter()
+            .any(|link| names_code(link.outcome(), code))
+}
+
+/// The coordinator's ruling of 12-02 (R24, `contracts/application-lifecycle.md`, "In a run the
+/// host starts itself"; `contracts/display-adapter.md` section 8): the switch's startup run, whose
+/// package is an application entry, starts the application (its restart, the device's one
+/// application command) before it takes any frame, and its arrival wait goes on across the frames
+/// of the other orientation the phone shows first (two, upright 9 x 16) to the application's own
+/// home: the switch succeeds and the run then runs on its home.
 #[test]
-fn ios_entry_h10_a_startup_runs_frame_after_its_own_start_ends_as_before() {
+fn ios_entry_h10_a_startup_run_waits_across_upright_frames_after_its_start() {
     let lone = Lone::start(Device::Ios, true, None);
-    lone.front(None);
-    lone.extent(9, 16);
+    lone.state.turn_after_application(2);
+    let reads = lone.front(None);
     let receipt = lone.run(4998);
-    assert_switch_failed(&receipt, MAP_UNRESOLVED);
-    let refusal = caused_by(receipt.outcome(), MAP_UNRESOLVED)
-        .unwrap_or_else(|| panic!("the startup run's failure as the cause: {receipt:?}"));
-    assert_map_refusal(refusal, "orientation_mismatch", (9, 16));
+    completed_run(&receipt);
+    assert_eq!(reads.load(Ordering::Acquire), 1, "the switch's one read");
     assert_eq!(
         lone.actions(),
         [ApplicationLifecycleAction::Restart],
-        "the startup run started the application before its first frame"
+        "one application effect, the startup run's restart, before its first frame"
+    );
+    assert!(
+        startup_scheduled(&lone.events()).is_some(),
+        "the startup package ran"
+    );
+    assert_eq!(lone.cooldowns(), 0, "the switch did not fail");
+    lone.close();
+}
+
+/// The same with every frame after the start upright: the startup run's arrival wait spends its
+/// window and ends with its own code (`page_confirmation_failed`), never the frame gate's; the
+/// switch fails at `startup_package` with that code, the cause's chain naming no
+/// `display_map_unresolved`, and the handset's switch cooldown runs.
+#[test]
+fn ios_entry_h11_a_window_of_upright_frames_fails_the_switch_with_the_waits_own_code() {
+    const PAGE_NOT_CONFIRMED: &str = "page_confirmation_failed";
+    let lone = Lone::start(Device::Ios, true, None);
+    lone.state.turn_after_application(1_000_000);
+    lone.front(None);
+    let receipt = lone.run(4999);
+    assert_switch_failed(&receipt, PAGE_NOT_CONFIRMED);
+    let cause = caused_by(receipt.outcome(), PAGE_NOT_CONFIRMED)
+        .unwrap_or_else(|| panic!("the startup run's failure as the cause: {receipt:?}"));
+    assert!(
+        !names_code(cause, MAP_UNRESOLVED),
+        "no cause of the frame gate's: {cause:?}"
+    );
+    assert_eq!(
+        lone.actions(),
+        [ApplicationLifecycleAction::Restart],
+        "the startup run's restart only"
     );
     assert_eq!(lone.cooldowns(), 1, "the handset's switch cooldown");
     lone.close();

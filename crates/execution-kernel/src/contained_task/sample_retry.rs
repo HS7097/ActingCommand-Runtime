@@ -169,6 +169,32 @@ pub(super) fn is_geometry_change<E>(failure: &ContainedTaskRunError<E>) -> bool 
     )
 }
 
+/// Workflow #479 IOS-ENTRY (0.12.119; `contracts/display-adapter.md` section 8): whether
+/// `failure` is the frame gate's refusal of a frame of the other orientation than the package's
+/// (`display_map_unresolved`, `display_problem` `orientation_mismatch`, stage
+/// `display_map_build`), as a phone shows while the application a `launch` or a `restart` started
+/// has not yet turned the screen to its own orientation (the upright home screen, the launch's
+/// passage). The arrival wait after such an application effect counts it as a frame that did not
+/// confirm the step, as [`is_geometry_change`]'s; every other wait keeps ending the run on it, and
+/// no other `display_problem` is taken so.
+pub(super) fn is_turned_frame<E>(failure: &ContainedTaskRunError<E>) -> bool {
+    use actingcommand_display_adapter::{DisplayCode, DisplayLocation, DisplayProblem};
+    let ContainedTaskRunError::Task(error) = failure else {
+        return false;
+    };
+    if error.code().as_str() != DisplayCode::MapUnresolved.as_str() {
+        return false;
+    }
+    let outcome = error.outcome();
+    let says = |key: &str, word: &str| {
+        outcome.value(key).and_then(serde_json::Value::as_str) == Some(word)
+    };
+    says(
+        "display_problem",
+        DisplayProblem::OrientationMismatch.as_str(),
+    ) && says("stage", DisplayLocation::MapBuild.as_str())
+}
+
 /// The sampling timeout `error` is, if it is one.
 fn timeout_code(error: &ContainedTaskError) -> Option<ExecutionKernelCode> {
     TIMEOUTS

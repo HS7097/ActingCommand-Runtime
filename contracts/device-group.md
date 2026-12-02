@@ -270,16 +270,18 @@ whether its entry names a `device_group` alone or none (`HostShared::switches_be
   is `acib stop` then `acib launch` of the handset's bundle (`control_ios_application`, the path
   the ladder's application restart rung takes), and the run's first frame is taken only after
   the launch, by the effect's arrival wait. So the switch needs no launch of its own on an iOS
-  handset, a member's or one alone. Two boundaries hold, each failing the switch at
-  `startup_package` with the startup run's own code: a startup package that is no application
-  entry (one that checks an entry page or names a prerequisite first) takes its first frame
-  before any effect, on the upright home screen (`display_map_unresolved`,
-  `orientation_mismatch`); and a frame the arrival wait takes while the phone still shows the home
-  screen or the launch's transition upright is refused at once, the frame gate waiting for no
-  later frame, as on any instance (`display_map_unresolved`, `orientation_mismatch`; such a frame
-  comes after the main package started, so it is not the portrait frame at the entry that
-  [device-binding.md](device-binding.md) turns into `contained_task_page_unknown`). Each is a
-  member's failed switch in every way below.
+  handset, a member's or one alone. The frames that wait takes while the phone still shows the
+  home screen, or the launch's passage, upright are no failure (the coordinator's ruling of
+  12-02, since 0.12.119): the arrival wait after a `launch` or a `restart` takes a frame the gate
+  refuses as turned upright as a frame that did not confirm the step and goes on in its window
+  ([display-adapter.md](display-adapter.md) section 8; [application-lifecycle.md](application-lifecycle.md));
+  a window spent so ends the startup run with the wait's own code (`page_confirmation_failed` for
+  a page graph's package, `contained_task_linear_application_unconfirmed` for a step plan's), and
+  the switch fails at `startup_package` with it. **A known limit:** a startup package that is no
+  application entry (one that checks an entry page or names a prerequisite first) takes its
+  first frame before any effect, on the upright home screen, and that frame still ends its run
+  (`display_map_unresolved`, `orientation_mismatch`), so the switch fails at `startup_package`
+  with that code. Either is a member's failed switch in every way below.
 - **A failed switch is a member's.** "When the switch fails", "How the run ends", "Never a ladder
   from a failed switch" and "The member's switch cooldown" apply as written: the run is settled
   failed before its request lifecycle, no ladder starts, and the handset's candidates are held for

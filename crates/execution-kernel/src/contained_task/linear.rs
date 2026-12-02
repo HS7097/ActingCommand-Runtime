@@ -130,8 +130,9 @@ use super::{
     PostAdmissionOcrCollector, PreparedContainedTask, RecheckedInput, SampleRetries,
     SharedInterruptShown, StepKey, StepPacing, TaskControl, TaskOperation, TaskProgram,
     UnrecordedScreenEnd, budget_elapsed_since, budget_now, budget_observation_now,
-    invariant_broken, is_geometry_change, pace_pause, paced_step, resolve_page_reference,
-    runtime_touch_choice, sample_budget_invalid, selection, step_point_draw,
+    invariant_broken, is_geometry_change, is_turned_frame, pace_pause, paced_step,
+    resolve_page_reference, runtime_touch_choice, sample_budget_invalid, selection,
+    step_point_draw,
 };
 use crate::codes::{ConfirmationProblem, ExecutionKernelCode, ExecutionKernelLocation};
 use crate::{InputFrameContext, RunOperationPolicy};
@@ -710,6 +711,11 @@ pub(super) struct LinearRun {
     /// the run made a `launch` or `restart` effect and no step after it arrived on the main
     /// interface yet; false at the run's start.
     pub(super) restart_segment: bool,
+    /// Workflow #479 IOS-ENTRY (0.12.119): the step in progress starts the application (a
+    /// `launch` or a `restart`), so its waits after the effect (`LinearWaitPurpose::AfterInput`)
+    /// take a frame of the other orientation as one on which no awaited page passed; false for
+    /// every other step and at the run's start.
+    pub(super) after_application: bool,
 }
 
 /// What a wait is for: its sleep boundary and the stage of a task timeout inside it.
@@ -1901,12 +1907,15 @@ impl PreparedContainedTask {
                 _ => None,
             };
             // Workflow #463 U1 (R25-1): a `launch` or a `restart` opens the restart segment.
-            if matches!(
+            // Workflow #479 IOS-ENTRY: and its arrival waits through frames of the other
+            // orientation; every other step's waits do not.
+            run.after_application = matches!(
                 step.effect,
                 LinearEffect::Application(
                     ApplicationLifecycleAction::Launch | ApplicationLifecycleAction::Restart
                 )
-            ) {
+            );
+            if run.after_application {
                 run.restart_segment = true;
             }
             let candidates = plan.candidates(current, &handled);
@@ -4047,10 +4056,15 @@ impl PreparedContainedTask {
                     // session's display that moved from the main display to the application's
                     // between them, HS-5a D3) ends as a frame on which no awaited page passed,
                     // and the wait goes on in its budget: its check and the pause before the next
-                    // observation, as after any such frame.
+                    // observation, as after any such frame. Workflow #479 IOS-ENTRY (0.12.119):
+                    // so does, after a `launch` or a `restart` (`run.after_application`), a frame
+                    // the frame gate refused for its other orientation (a phone's upright home
+                    // screen while the application has not turned it yet); after an input such a
+                    // frame still ends the run.
                     Err(failure)
                         if matches!(purpose, LinearWaitPurpose::AfterInput)
-                            && is_geometry_change(&failure) =>
+                            && (is_geometry_change(&failure)
+                                || (run.after_application && is_turned_frame(&failure))) =>
                     {
                         missed = true;
                         backoff.reset();
