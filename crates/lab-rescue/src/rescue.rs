@@ -46,7 +46,9 @@
 //!   (`install::launch::refuse_running`), the candidate's new entry declares `start_paused: true`
 //!   and the swap alone commits it; the Runtime's next start holds the instance with
 //!   `instance.added`. `config replace` and `config restore` apply the same rule when no Runtime
-//!   answers.
+//!   answers. Workflow #479 INST-H: `instance add --handset ios` adds an iOS handset bound by its
+//!   phone's key, and `instance device` (a running Runtime only) changes what device drives an
+//!   instance; each commits the private binding file with the configuration ([`commit`]).
 //! - **The binding** (Workflow #434 LAB-6S2-B1; §2.4, §4.3). A request the module sends to a
 //!   running Runtime keeps the CLI envelope `actingctl install`'s requests carry
 //!   (`crate::install::runtime`), and its connection binds the Lab channel with the module's word,
@@ -89,9 +91,9 @@ use crate::install::lock::WriterLock;
 use crate::install::manifest::Half;
 use crate::install::plan::{self, Loaded};
 use crate::install::programs::{self, Deadline};
-use crate::install::runtime::{Drained, PauseFailed};
+use crate::install::runtime::{Drained, PauseFailed, Resumed};
 use crate::install::state::{KindLocation, Paths};
-use crate::install::{self, Answer, Face, config_swap, instance_add, place};
+use crate::install::{self, Answer, Face, config_swap, instance_add, instance_device, place};
 use crate::rescue_reads;
 use crate::runtime_start::{self, Mode};
 use actingcommand_contract::SchedulingPauseReason;
@@ -102,6 +104,7 @@ use actingcommand_contract::outcome::{
 use actingcommand_lab_ops::core_reads::{
     Handed, Params, Part, ROOT_FLAG, STATE_ROOT_FLAG, Written,
 };
+use actingcommand_lab_ops::devices;
 use actingcommand_lab_ops::diagnose::same_directory;
 use actingcommand_lab_ops::initiator::{self, Initiator};
 use actingcommand_lab_ops::locate::Location;
@@ -121,7 +124,7 @@ const USAGE: &str = "usage: actinglab [--json] <rescue operation> [<positionals>
 /// `instance add`; Workflow #434 LAB-5G5b: and the three MCP rows; Workflow #453 S10: and
 /// `emulators`; Workflow #453 S7: and `vision manifest` and `vision check`; Workflow #453 S4: and
 /// `new`; Workflow #453 S9: and `vision place`; Workflow #453 S12: and `state-root claim`).
-pub const SERVED: [&str; 39] = [
+pub const SERVED: [&str; 40] = [
     "up",
     "restart",
     "down",
@@ -141,6 +144,7 @@ pub const SERVED: [&str; 39] = [
     "config replace",
     "config restore",
     "instance add",
+    "instance device",
     "place",
     "unlock",
     "state-root claim",
@@ -271,6 +275,7 @@ pub(crate) fn answer_with(
         "config replace" => config_swap(context, params, false),
         "config restore" => config_swap(context, params, true),
         "instance add" => instance_add(context, params),
+        "instance device" => instance_device(context, params),
         "place" => place(context, params),
         "unlock" => unlock(context),
         "state-root claim" => state_root_claim(context, params),
@@ -1441,10 +1446,141 @@ struct Commit<'a> {
 
 /// Workflow #421 INST-5: what `instance add` commits beyond a file: its candidate is already the
 /// swap's part (`part`, a file name in the root), and what it added (Workflow #453 S3: whether its
-/// entry starts paused, `added.start_paused`: the candidate composed while no Runtime answered).
+/// entry starts paused, `start_paused`: the candidate composed while no Runtime answered).
+/// Workflow #479 INST-H: and `instance device`'s: the journal's input and the answer's member that
+/// record it (`instance_add` and `added`, or `instance_device` and `changed`), the instance and its
+/// game, the reason it is paused with after the start, whether the Runtime registers it already
+/// (then the hold's own pause of it is handed over to that reason, [`pause_own`]), and the private
+/// binding file put in place with the configuration.
 struct Adding {
     part: String,
-    added: instance_add::Added,
+    command: InstallLocation,
+    input: &'static str,
+    member: &'static str,
+    record: Value,
+    alias: String,
+    game: String,
+    start_paused: bool,
+    reason: SchedulingPauseReason,
+    registered: bool,
+    binding: Option<BindingChange>,
+}
+
+/// Workflow #479 INST-H: the change of the private binding file a commit makes with the
+/// configuration.
+enum BindingChange {
+    /// The iOS handset `alias` of the candidate bound by its phone's key, listed under the salt
+    /// (none: the installation's own secret); the file is swapped in after the configuration.
+    Bind(instance_add::HandsetAsked),
+    /// The row of `alias` taken out; the file is swapped in before the configuration.
+    Unbind,
+}
+
+impl Adding {
+    /// What `instance add` composed, staged as `part`.
+    fn added(part: String, added: &instance_add::Added) -> Self {
+        let binding = match &added.asked.device {
+            instance_add::DeviceAsked::Handset(handset) => {
+                Some(BindingChange::Bind(handset.clone()))
+            }
+            instance_add::DeviceAsked::Emulator(_) => None,
+        };
+        Self {
+            part,
+            command: instance_add::ADD,
+            input: config_swap::ADDED_INPUT,
+            member: "added",
+            record: added.value(),
+            alias: added.asked.alias.clone(),
+            game: added.asked.game.clone(),
+            start_paused: added.start_paused,
+            reason: added.pause_reason.clone(),
+            registered: false,
+            binding,
+        }
+    }
+
+    /// Workflow #479 INST-H: what `instance device` composed, staged as `part`.
+    fn changed(part: String, changed: &instance_device::Changed) -> Self {
+        let binding = match &changed.asked.change {
+            instance_device::Change::To(instance_add::DeviceAsked::Handset(handset)) => {
+                BindingChange::Bind(handset.clone())
+            }
+            instance_device::Change::To(instance_add::DeviceAsked::Emulator(_))
+            | instance_device::Change::Restore => BindingChange::Unbind,
+        };
+        Self {
+            part,
+            command: instance_device::DEVICE,
+            input: config_swap::DEVICE_INPUT,
+            member: "changed",
+            record: changed.value(),
+            alias: changed.asked.alias.clone(),
+            game: changed.game.clone(),
+            start_paused: false,
+            reason: changed.pause_reason.clone(),
+            registered: true,
+            binding: Some(binding),
+        }
+    }
+
+    /// The step of its own pause after the start, and the `next` form's name when it fails:
+    /// `pause_added`, or (Workflow #479 INST-H) `pause_changed`.
+    fn pause_step(&self) -> &'static str {
+        if self.registered {
+            "pause_changed"
+        } else {
+            "pause_added"
+        }
+    }
+}
+
+/// Workflow #479 INST-H: the private binding file of the candidate `file` staged for `adding`, under
+/// the writer lock and before check-config: the iOS handset bound by `devices`' rules
+/// (`devices::stage_ios_binding`, the install root's `acib` and adb run through the host), or its
+/// row taken out (`devices::stage_unbinding`; nothing when the file holds none). Its refusals are
+/// `devices bind`'s; nothing live is written.
+fn stage_binding(
+    context: &Context<'_>,
+    paths: &Paths,
+    file: &Path,
+    adding: &Adding,
+) -> Result<Option<config_swap::BindingsSwap>, Outcome> {
+    let host = context.host;
+    let ms = host.now_unix_ms();
+    match &adding.binding {
+        None => Ok(None),
+        Some(BindingChange::Bind(handset)) => {
+            let salt = handset.salt()?;
+            // Fix round 1: none when the file binds the alias to that phone already.
+            let staged = devices::stage_ios_binding(
+                &devices::IosBinding {
+                    config: file,
+                    install_root: &paths.root,
+                    alias: &adding.alias,
+                    device_key: &handset.device_key,
+                    salt: salt.as_ref(),
+                    acib: &|program: &Path, call: &devices::AcibCall| host.run_acib(program, call),
+                    adb: &|program: &Path| host.run_adb(program),
+                },
+                ms,
+            )?;
+            Ok(staged.map(|staged| bindings_swap(staged, false)))
+        }
+        Some(BindingChange::Unbind) => Ok(devices::stage_unbinding(file, &adding.alias, ms)?
+            .map(|staged| bindings_swap(staged, true))),
+    }
+}
+
+/// Workflow #479 INST-H: the swap of the binding file `staged`, before the configuration's when
+/// `first`; fix round 1: held to the file as it was read when it was staged (`read_sha256`).
+fn bindings_swap(staged: devices::StagedBindings, first: bool) -> config_swap::BindingsSwap {
+    config_swap::BindingsSwap {
+        live: staged.live,
+        part: staged.part,
+        read_sha256: staged.read_sha256,
+        first,
+    }
 }
 
 /// The commit of `config replace`, `config restore` and `instance add`: the file checked with the
@@ -1457,12 +1593,17 @@ struct Adding {
 /// decide `processes_unreadable`), so no file is swapped under a Runtime that is starting.
 /// `instance add`'s candidate for a running Runtime needs one (it is refused `runtime_not_running`
 /// before anything changes, as before) and pauses the added instance after the start, before
-/// `alive` ([`pause_added`]); its candidate composed while none answered (`start_paused`) is
+/// `alive` ([`pause_own`]); its candidate composed while none answered (`start_paused`) is
 /// committed by the swap alone, judged by the stopped rule whatever answers now, and pauses
 /// nothing: the next start does. Workflow #421 INST-5b: the hold's pause step of `instance add`
 /// also sets one global pause of its own (unless one is in effect), kept across the restart and
 /// on every failure, which only the release, after the added instance's pause, hands back with the
-/// hold's other pauses.
+/// hold's other pauses. Workflow #479 INST-H: a commit with a private binding file to put in place
+/// (`instance add --handset`, `instance device`) takes the writer lock first, stages the binding
+/// file's part under it ([`stage_binding`]) and has check-config judge the candidate with that part
+/// (`--device-bindings`), before anything live changes; the one operation then swaps both files,
+/// in the order the change asks ([`config_swap::BindingsSwap`]), and the instance's own pause comes
+/// after the start ([`pause_own`]).
 fn commit(
     context: &Context<'_>,
     paths: &Paths,
@@ -1470,6 +1611,20 @@ fn commit(
     commit: &Commit<'_>,
 ) -> Result<Exit, Outcome> {
     let command = commit.command;
+    // Workflow #479 INST-H: with a binding file to change, the writer lock first: the file's part
+    // is written under it and checked with the configuration.
+    let changes_binding = commit.adding.is_some_and(|adding| adding.binding.is_some());
+    let early_lock = if changes_binding {
+        let lock = WriterLock::take(paths, loaded.settings.lock_wait_ms, command)?;
+        journal::refuse_unfinished(command, paths)?;
+        Some(lock)
+    } else {
+        None
+    };
+    let bindings = match commit.adding {
+        Some(adding) => stage_binding(context, paths, commit.file, adding)?,
+        None => None,
+    };
     let candidate = config_swap::candidate(
         context.host,
         paths,
@@ -1477,26 +1632,35 @@ fn commit(
         command,
         commit.file,
         commit.sha,
+        bindings.as_ref().map(|swap| swap.part.as_path()),
     )?;
+    let mut checked = json!({"file": files::plain(&candidate.path), "sha256": candidate.sha256});
+    if let Some(swap) = &bindings {
+        checked["device_bindings"] = json!(files::plain(&swap.part));
+    }
     let mut steps = vec![step(
         "check_config",
         &install::done(InstallLocation::CheckConfig),
-        json!({"file": files::plain(&candidate.path), "sha256": candidate.sha256}),
+        checked,
     )];
-    if candidate.sha256 == candidate.live_sha256 {
+    if candidate.sha256 == candidate.live_sha256 && bindings.is_none() {
         let done = install::done(command).installation_changed(false);
         let mut members = Map::new();
         members.insert("unchanged".to_owned(), Value::Bool(true));
         return Ok(composite_exit(context, steps, done, members));
     }
-    let _lock = WriterLock::take(paths, loaded.settings.lock_wait_ms, command)?;
-    journal::refuse_unfinished(command, paths)?;
+    let _lock = match early_lock {
+        Some(lock) => lock,
+        None => {
+            let lock = WriterLock::take(paths, loaded.settings.lock_wait_ms, command)?;
+            journal::refuse_unfinished(command, paths)?;
+            lock
+        }
+    };
     // Workflow #453 S3: a candidate whose new entry starts paused was composed while no Runtime
     // answered; it is committed on that path whatever answers now, and the stopped rule below
     // refuses a Runtime that came up since.
-    let starting_paused = commit
-        .adding
-        .is_some_and(|adding| adding.added.start_paused);
+    let starting_paused = commit.adding.is_some_and(|adding| adding.start_paused);
     let live = !starting_paused && running(context, loaded, command)?;
     // INST-5: the instance a candidate for a running Runtime adds is paused on the Runtime that
     // starts with it; with none running that candidate is not committed (its next start would run
@@ -1537,9 +1701,16 @@ fn commit(
     } else {
         None
     };
+    // Workflow #479 INST-H fix round 1: the live binding file must still be the version its part
+    // was staged against; another hand's change refuses before the operation opens.
+    if let Some(swap) = &bindings {
+        config_swap::bindings_as_staged(swap, command)?;
+    }
     let staged = commit.adding.map(|adding| config_swap::Staged {
         part: adding.part.clone(),
-        added: adding.added.value(),
+        input: adding.input,
+        added: adding.record.clone(),
+        bindings,
     });
     let operation = config_swap::open(
         context.host,
@@ -1551,6 +1722,9 @@ fn commit(
         staged.as_ref(),
     )?;
     let operation_id = operation.id().to_owned();
+    // Workflow #479 INST-H: the hold's reason, whose pause of a changed instance is handed over to
+    // the instance's own.
+    let held_by = begun.as_ref().map(|begun| &begun.hold.reason);
     let mut swapped = crate::install::update::run(operation, loaded)?;
     if stops(&swapped) {
         // INST-5: a stop after the swap may leave a Runtime running the added instance (Workflow
@@ -1559,16 +1733,16 @@ fn commit(
             let swapped_in = files::sha256_file(&paths.config())
                 .is_ok_and(|(sha256, _)| sha256 == candidate.sha256);
             if live && swapped_in {
-                let paused = pause_added(context, loaded, &adding.added.asked.alias);
-                steps.push(step("pause_added", &paused.outcome, paused.result));
+                let paused = pause_own(context, loaded, adding, held_by);
+                steps.push(step(adding.pause_step(), &paused.outcome, paused.result));
                 if let Some(refusal) = paused.refusal {
                     // #480 PG-2c fix round 2 (item 10): for a pause that stands, no pause by hand
                     // is named.
                     if !paused.stands {
                         add_next(
                             &mut swapped.members,
-                            "pause_added",
-                            pause_form(context, &adding.added.asked.alias),
+                            adding.pause_step(),
+                            pause_form(context, adding),
                         );
                     }
                     swapped.outcome = plan::with_notes(swapped.outcome, &[refusal]);
@@ -1576,16 +1750,15 @@ fn commit(
             }
             swapped
                 .members
-                .insert("added".to_owned(), adding.added.value());
+                .insert(adding.member.to_owned(), adding.record.clone());
         }
         return Ok(stopped(context, steps, swapped));
     }
     steps.push(answer_step(context, "swap", &swapped));
     // Workflow #453 S3: with no Runtime, no step `pause_added`: the next start holds the instance.
     if let Some(adding) = commit.adding.filter(|_| live) {
-        let alias = &adding.added.asked.alias;
-        let paused = pause_added(context, loaded, alias);
-        steps.push(step("pause_added", &paused.outcome, paused.result));
+        let paused = pause_own(context, loaded, adding, held_by);
+        steps.push(step(adding.pause_step(), &paused.outcome, paused.result));
         if let Some(refusal) = paused.refusal {
             // The added instance is not paused: the hold stays, its global pause too (INST-5b), and
             // `next` says how to pause it and, by `ways_out`, how to lift the global pause. #480
@@ -1598,9 +1771,13 @@ fn commit(
                 }
             }
             if !paused.stands {
-                add_next(&mut members, "pause_added", pause_form(context, alias));
+                add_next(
+                    &mut members,
+                    adding.pause_step(),
+                    pause_form(context, adding),
+                );
             }
-            members.insert("added".to_owned(), adding.added.value());
+            members.insert(adding.member.to_owned(), adding.record.clone());
             return Ok(composite_exit(context, steps, refusal, members));
         }
     }
@@ -1614,9 +1791,7 @@ fn commit(
         .install_operation_id(operation_id)
         .installation_changed(true);
     if let Some(adding) = commit.adding {
-        done = done
-            .alias(adding.added.asked.alias.clone())
-            .game(adding.added.asked.game.clone());
+        done = done.alias(adding.alias.clone()).game(adding.game.clone());
     }
     let done = done.link(CauseRelation::Related, swapped.outcome.clone());
     let mut members = Map::new();
@@ -1630,7 +1805,7 @@ fn commit(
     );
     members.insert("runtime_running".to_owned(), Value::Bool(live));
     if let Some(adding) = commit.adding {
-        members.insert("added".to_owned(), adding.added.value());
+        members.insert(adding.member.to_owned(), adding.record.clone());
     }
     Ok(composite_exit(context, steps, done, members))
 }
@@ -1660,16 +1835,65 @@ fn instance_add(context: &Context<'_>, params: Params<'_>) -> Exit {
         };
         let part = instance_add::stage(context.host, &paths, &composed.bytes)?;
         let file = paths.root.join(&part);
-        let adding = Adding {
-            part,
-            added: composed.added,
-        };
+        let adding = Adding::added(part, &composed.added);
         commit(
             context,
             &paths,
             &loaded,
             &Commit {
                 command: ADD,
+                file: &file,
+                sha: None,
+                word: "instance",
+                adding: Some(&adding),
+            },
+        )
+    };
+    run().unwrap_or_else(|outcome| cli_line::failure(&outcome, None))
+}
+
+/// `instance device <alias> (--handset ios --device-key <key> [--device-group <name>]
+/// [--key-salt-env <NAME>] | --mumu-index <n> --touch-backend <b> --capture-backend <b>)
+/// [--application-id <id>]`, or (fix round 1) `instance device <alias> --restore` (Workflow #479
+/// INST-H; `crate::install::instance_device`): what device
+/// drives an instance of the root's configuration, changed while the Runtime runs. No Runtime
+/// answering is `runtime_not_running` before anything is written: the run-time instructions it
+/// holds cannot be read, and one the new entry cannot carry would refuse its next start. Then the
+/// candidate (an instruction in the way `instance_instruction_conflict`), staged beside the live
+/// file and committed by [`commit`] with the private binding file: the handset's row written, or
+/// the emulator's taken out; after the start the instance is paused with its own reason.
+fn instance_device(context: &Context<'_>, params: Params<'_>) -> Exit {
+    const DEVICE: InstallLocation = instance_device::DEVICE;
+    let run = || -> Result<Exit, Outcome> {
+        let asked = instance_device::Asked::of(params)?;
+        let paths = context.paths(DEVICE)?;
+        journal::refuse_unfinished(DEVICE, &paths)?;
+        let loaded = plan::load(&paths, DEVICE)?;
+        if !running(context, &loaded, DEVICE)? {
+            return Err(install::refusal(DEVICE, InstallRefusal::RuntimeNotRunning)
+                .path(&loaded.state_root));
+        }
+        let instructions = context
+            .host
+            .runtime()
+            .config(&loaded.state_root)
+            .map_err(|cause| {
+                install::refusal(DEVICE, InstallRefusal::RuntimeNotRunning)
+                    .path(&loaded.state_root)
+                    .joined(CauseRelation::CausedBy, cause)
+            })?
+            .instructions;
+        let composed =
+            instance_device::compose(context.host, &paths, &loaded, &asked, &instructions)?;
+        let part = instance_add::stage(context.host, &paths, &composed.bytes)?;
+        let file = paths.root.join(&part);
+        let adding = Adding::changed(part, &composed.changed);
+        commit(
+            context,
+            &paths,
+            &loaded,
+            &Commit {
+                command: DEVICE,
                 file: &file,
                 sha: None,
                 word: "instance",
@@ -1714,6 +1938,10 @@ struct PauseAddedResult<'a> {
     /// not known.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     not_quiet: bool,
+    /// Workflow #479 INST-H: the hold's own pause of the changed instance was lifted first, while
+    /// the hold's global pause held it, so that its own pause takes its place.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    from_hold: bool,
 }
 
 impl<'a> PauseAddedResult<'a> {
@@ -1728,6 +1956,7 @@ impl<'a> PauseAddedResult<'a> {
             already_paused: false,
             drained: None,
             not_quiet: false,
+            from_hold: false,
         }
     }
 
@@ -1740,11 +1969,23 @@ impl<'a> PauseAddedResult<'a> {
 /// own reason (`instance.added`) on the Runtime that started with it, drained as every pause is,
 /// before the hold is handed back; one already paused (by anyone) is left as it is. Not
 /// registered by the running Runtime, no Runtime answering, or the pause refused: the refusal
-/// `post_check_failed` (`alias`, `count` 1), the failure as its cause.
-fn pause_added(context: &Context<'_>, loaded: &Loaded, alias: &str) -> PausedAdded {
-    const ADD: InstallLocation = instance_add::ADD;
+/// `post_check_failed` (`alias`, `count` 1), the failure as its cause. Workflow #479 INST-H: the
+/// instance `adding` names, paused with its reason as the command `adding.command`; an instance the
+/// Runtime registered before (`instance device`) that shows the hold's own pause (`held_by`, the
+/// hold's reason) has that pause lifted first, while the hold's global pause holds every instance,
+/// and is then paused with its own reason, so the release, which hands back only the hold's
+/// pauses, leaves it paused (`from_hold`; a lift the Runtime refuses fails the step as a refused
+/// pause does, and one it answers by holding the instance again leaves that pause).
+fn pause_own(
+    context: &Context<'_>,
+    loaded: &Loaded,
+    adding: &Adding,
+    held_by: Option<&SchedulingPauseReason>,
+) -> PausedAdded {
+    let command = adding.command;
+    let alias = adding.alias.as_str();
     let failed = |cause: Option<Outcome>, result: Value| {
-        let refusal = install::refusal(ADD, InstallRefusal::PostCheckFailed)
+        let refusal = install::refusal(command, InstallRefusal::PostCheckFailed)
             .alias(alias.to_owned())
             .count(1_u32);
         let refusal = match cause {
@@ -1758,13 +1999,8 @@ fn pause_added(context: &Context<'_>, loaded: &Loaded, alias: &str) -> PausedAdd
             stands: false,
         }
     };
-    let reason = match instance_add::pause_reason() {
-        Ok(reason) => reason,
-        Err(cause) => {
-            return failed(Some(cause), PauseAddedResult::unset(alias, None).value());
-        }
-    };
-    let unset = PauseAddedResult::unset(alias, Some(&reason));
+    let reason = &adding.reason;
+    let unset = PauseAddedResult::unset(alias, Some(reason));
     let runtime = context.host.runtime();
     let seen = match runtime.status(&loaded.state_root) {
         Ok(Some(seen)) => seen,
@@ -1790,32 +2026,52 @@ fn pause_added(context: &Context<'_>, loaded: &Loaded, alias: &str) -> PausedAdd
         };
         return failed(None, result.value());
     };
+    let mut from_hold = false;
     if let Some(pause) = &instance.pause {
-        let result = PauseAddedResult {
-            already_paused: true,
-            ..PauseAddedResult::unset(alias, Some(&pause.reason))
-        };
-        return PausedAdded {
-            outcome: install::done(ADD).alias(alias.to_owned()),
-            result: result.value(),
-            refusal: None,
-            stands: false,
-        };
+        // Workflow #479 INST-H: the hold's own pause of an instance registered before is handed
+        // over; any other pause is left as it is.
+        let hold_owned = adding.registered && held_by == Some(&pause.reason);
+        let lifted = hold_owned
+            && match runtime.resume(&loaded.state_root, alias, &seen.owner_epoch, pause.revision) {
+                Ok(Resumed::Lifted) => true,
+                Ok(Resumed::HeldAgain { .. }) => false,
+                Err(cause) => {
+                    let result = PauseAddedResult {
+                        from_hold: true,
+                        ..unset
+                    };
+                    return failed(Some(cause), result.value());
+                }
+            };
+        if !lifted {
+            let result = PauseAddedResult {
+                already_paused: true,
+                ..PauseAddedResult::unset(alias, Some(&pause.reason))
+            };
+            return PausedAdded {
+                outcome: install::done(command).alias(alias.to_owned()),
+                result: result.value(),
+                refusal: None,
+                stands: false,
+            };
+        }
+        from_hold = true;
     }
     match runtime.pause(
         &loaded.state_root,
         alias,
-        &reason,
+        reason,
         loaded.settings.stop_drain_timeout_ms,
     ) {
         Ok(drained) => {
             let result = PauseAddedResult {
                 set: true,
                 drained: Some(drained),
+                from_hold,
                 ..unset
             };
             PausedAdded {
-                outcome: install::done(ADD).alias(alias.to_owned()),
+                outcome: install::done(command).alias(alias.to_owned()),
                 result: result.value(),
                 refusal: None,
                 stands: false,
@@ -1829,6 +2085,7 @@ fn pause_added(context: &Context<'_>, loaded: &Loaded, alias: &str) -> PausedAdd
             let result = PauseAddedResult {
                 set: true,
                 not_quiet: true,
+                from_hold,
                 ..unset
             };
             PausedAdded {
@@ -1836,23 +2093,27 @@ fn pause_added(context: &Context<'_>, loaded: &Loaded, alias: &str) -> PausedAdd
                 ..failed(Some(cause), result.value())
             }
         }
-        Err(PauseFailed::Failed(cause)) => failed(Some(cause), unset.value()),
+        Err(PauseFailed::Failed(cause)) => {
+            let result = PauseAddedResult { from_hold, ..unset };
+            failed(Some(cause), result.value())
+        }
     }
 }
 
 /// Workflow #421 INST-5: a way to pause the added instance by hand: the core `pause` as actingctl
 /// runs it, on the CLI channel, with the instance's own reason (since LAB-6S1b the Runtime also
-/// takes the Lab's own `pause` on the Lab channel, which this form does not name).
-fn pause_form(context: &Context<'_>, alias: &str) -> Value {
+/// takes the Lab's own `pause` on the Lab channel, which this form does not name). Workflow #479
+/// INST-H: the instance and the reason of `adding`.
+fn pause_form(context: &Context<'_>, adding: &Adding) -> Value {
     json!([
         "actingctl",
         "pause",
         "--state-root",
         files::plain(&context.location.state_root),
         "--instance",
-        alias,
+        adding.alias,
         "--reason",
-        actingcommand_contract::INSTANCE_ADDED_PAUSE_REASON
+        adding.reason.as_str()
     ])
 }
 

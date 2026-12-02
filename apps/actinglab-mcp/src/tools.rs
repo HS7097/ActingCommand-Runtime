@@ -193,7 +193,7 @@ pub(crate) enum Supplied {
 /// a tool call's arguments stay in its client's transcript, so through MCP a device key is made
 /// with the installation's own secret alone. #398 DB-2 fix round 1: nor `devices bind`'s `root`,
 /// a parameter of its row now (`help devices bind` names it), which the tool did not take before.
-pub(crate) const SUPPLIED: [(&str, &str, Supplied); 11] = [
+pub(crate) const SUPPLIED: [(&str, &str, Supplied); 13] = [
     ("material", "out", Supplied::ExportDirectoryOnExport),
     ("frame", "out", Supplied::ExportDirectory),
     ("deploy", "detach", Supplied::True),
@@ -205,6 +205,10 @@ pub(crate) const SUPPLIED: [(&str, &str, Supplied); 11] = [
     ("devices bind", "key_salt", Supplied::Nothing),
     ("devices bind", "key_salt_env", Supplied::Nothing),
     ("devices bind", "root", Supplied::Nothing),
+    // Workflow #479 INST-H: a handset's key is listed and bound under the installation's own
+    // secret through MCP, as `devices bind`'s.
+    ("instance add", "key_salt_env", Supplied::Nothing),
+    ("instance device", "key_salt_env", Supplied::Nothing),
 ];
 /// Workflow #434 LAB-5G2b: the tool's own member of a row whose parameter is
 /// [`Supplied::ExportDirectoryOnExport`].

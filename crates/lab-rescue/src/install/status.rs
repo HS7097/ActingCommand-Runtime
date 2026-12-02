@@ -158,6 +158,21 @@ fn leftovers_of(paths: &Paths) -> Result<Vec<std::path::PathBuf>, Outcome> {
             }
         }
     }
+    // Workflow #479 INST-H fix round 1: the private folder of the configuration's state root, where
+    // `instance add --handset` and `instance device` keep the binding file's parts, the copies
+    // their swaps keep (`.prev-<ms>`) and those their undo sets aside; a state root the
+    // configuration does not name lists nothing there.
+    if let Ok(state_root) = actingcommand_lab_ops::locate::configured_state_root(&paths.config())
+        && let Ok(entries) =
+            fs::read_dir(actingcommand_lab_ops::devices::private_folder(&state_root))
+    {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if kept(&name) {
+                found.push(entry.path());
+            }
+        }
+    }
     found.sort();
     found.dedup();
     Ok(found)

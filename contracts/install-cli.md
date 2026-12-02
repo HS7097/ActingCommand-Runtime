@@ -1000,6 +1000,116 @@ actinglab new <new_root> --build <kept build dir or verified release dir> [--new
     the hold back. `bindings` judges the restored file (Workflow #454, 0.12.59; before, the file
     from before the restore, and the removed instance failed it too). `instance remove` (a later
     slice) is the clean way.
+  - **A handset** (Workflow #479 INST-H, since 0.12.117; the work order
+    `rd-1123/brief-479-inst-handset.md` and the coordinator's ruling on it, not the owner's
+    words). `instance add <alias> --game <g> --server <s> --handset ios --device-key <key>
+    [--like <alias>] [--application-id <id>] [--device-group <name>] [--key-salt-env <NAME>]`
+    adds an iOS handset in place of an emulator: `--handset` beside `--mumu-index`,
+    `--touch-backend` or `--capture-backend`, or `--like`, `--device-group`, `--device-key` or
+    `--key-salt-env` without it, is `actingctl_usage_invalid` `conflicting`; `--device-key` is
+    required (a handset is never added unbound: check-config refuses an unbound handset,
+    `device_binding_missing`), of the key's form (`unusable` otherwise). The entry is `{alias,
+    instance_id, application_id, device: {kind: "handset", system: "ios"}}`, then `device_group`
+    and `idle: {action: "none"}` when a group is given, then the `startup_package` and
+    `recognition_package` the `--like` entry names (an alias no entry of the same game has is
+    `instance_invalid` with `aliases` and `game`), then `start_paused` as an emulator's; no
+    discovery key, backend, `start_emulator` or member only a device reached through adb has. The
+    application id, when none is given, is the one the server declares on iOS (the `ios` row, else
+    `application_id`). The row of `policy.facts.instances` is an emulator's. **The binding**: under
+    the writer lock, before check-config, the private binding file with the handset's row is
+    staged beside the live one as `<file>.new-<ms>.part` by `devices bind`'s rules and refusals by
+    key (`bound_via` `cli`; `device_key_unknown`, `device_ios_list_failed`,
+    `device_binding_secret_missing`, `device_bindings_invalid` and the rest, nothing live
+    written); check-config judges the candidate with that part (`--device-bindings`); a refusal
+    leaves both live files as they were and opens no operation (both parts kept, as every
+    refused candidate's). The one `config_replace` operation then swaps the configuration and,
+    after it, the binding file (its own `stage_file` and `swap_file`, the path absolute, a file
+    there kept as `.prev-<ms>`), so a stop between the two leaves a handset the file does not
+    bind ([device-binding.md](device-binding.md), "The private binding file"). A failure of the
+    second swap (not a crash) puts the first back (its file renamed its part again, the kept file
+    renamed in, both checked) and records its step started again; one that cannot be put back is
+    `swap_not_reversed` with the `path` of the copy kept; either way the operation is unfinished
+    for `op resume` and `undo`. Through MCP `key_salt_env` is not offered: the key is the
+    installation's secret's. The answer's `check_config` step names the part as
+    `device_bindings`; `added` has `device` (and `device_group`, `like`) in place of the
+    emulator's three members. An emulator's candidate, journal input and answer are those of
+    before. Fix round 1: **the binding file's version**: the part records the live file's
+    SHA-256 as read before its rows; the live file must still hold it (be absent when it was)
+    when the operation opens, else `bindings_changed` naming it, nothing written, and again at its
+    swap, else `bindings_changed` as the cause of `install_operation_interrupted` with nothing of
+    it replaced and the configuration's swap put back; another hand's change (`devices bind`, a
+    person) is never overwritten. **No change**: a handset the live file binds to that phone
+    already (its row by alias, system and key; the time and the channel are not compared) stages
+    no part, and with the configuration unchanged too the answer is `unchanged: true` with nothing
+    paused, closed or started. **A put-back never empties a path**: the earlier swap is put back
+    by a copy of the operation's version kept as its part, then the kept file renamed over it in
+    one replacing rename; a half of the failed swap that cannot be put back does not keep the
+    earlier one from being put back; `swap_not_reversed` carries `files`, each file of the two
+    swaps against its version from before the operation and each copy kept. **Leftovers**: the
+    binding file's parts, its `.prev-<ms>` copies and the copies an undo sets aside lie in the
+    private folder of the configuration's state root, which `leftovers` (and the count `status`
+    gives) lists beside the root's. **A Lab newer than the live build**: the live build's
+    check-config is asked with `--device-bindings`, and one before 0.12.117 refuses its arguments
+    (`check_config_usage_invalid`); the command then ends `config_refused_by_target`, that code as
+    its cause, nothing written: deploy the build first.
+  - **What device drives an instance** (Workflow #479 INST-H, since 0.12.117). `instance device
+    <alias> (--handset ios --device-key <key> [--device-group <name>] [--key-salt-env <NAME>] |
+    --mumu-index <n> --touch-backend <b> --capture-backend <b>) [--application-id <id>]` changes
+    the entry of an instance and nothing else: to a handset its discovery keys, endpoint,
+    backends, `start_emulator` and adb members are taken out and `device` (and with a group
+    `device_group` and `idle: {action: "none"}`) put at the place of the first; back to an
+    emulator `device`, `device_group` and a group's `idle` are taken out and the index and the
+    backends put at the place of the first; the `application_id`, the one given or the one its
+    game declares for its server on the new system, in its place. Fix round 1: to a handset, the
+    entry's own `idle` whose action is `stop_emulator` (an emulator's alone) is taken out too, and
+    `changed` names the members taken out (`removed`) and those written (`written`), by name only.
+    The explicit emulator form writes only the index and the two backends (and the application
+    id): what else the emulator's entry had (`start_emulator`, adb members, another discovery key,
+    its own `idle`) is not written back. **`instance device <alias> --restore`** (alone; beside a
+    device parameter or `--application-id` `conflicting`) puts the emulator's entry back as it
+    was: the newest operation of the root's journals that made the instance a handset from an
+    emulator (a `config_replace` with the input `instance_device` of `to` `handset`, its
+    configuration swapped, not undone, whose kept copy `.prev-<ms>` holds an emulator's entry of
+    the alias) gives that entry; its members only an emulator has, `device`, `device_group`,
+    `idle` and `application_id` come back from it at their places, every other member of it as the
+    entry holds it now, then the members the entry gained since but `device`, `device_group` and a
+    group's `idle`; the binding row is taken out, and `changed` names `restored_from`, the
+    operation. No such operation is `device_change_unrecorded` (`alias`); a copy that cannot be read
+    or holds no entry of the alias `device_change_backup_unusable` (`alias`,
+    `install_operation_id`, the copy's `path`); each refused before anything is written. When the
+    entry was not changed between the two commands and the file was written by the module (its
+    encoding), a change there and back by this form gives the file's bytes again. It needs a
+    running Runtime: with none, `runtime_not_running` before
+    anything is written (the run-time instructions it holds cannot be read). A `start_emulator`
+    instruction of an instance made a handset is `instance_instruction_conflict` with `alias` and
+    its `config_key`, before anything is held. **The run-time instructions** (fix round 1; `instance
+    add` too, with a Runtime running): in the hold, after its pause and before the close, the
+    running Runtime's `host.config_overrides` rows, when it holds any, are written whole to the
+    private folder of the state root as `instructions.new-<ms>.part` and handed to the live build's
+    check-config with the candidate configuration and its binding file (`--instructions`,
+    [actingd-check-config.md](actingd-check-config.md)), which restores them over the candidate as
+    a start restores them. An instruction a start would not restore as it was (dropped, or
+    superseded by the new entry), the new instance's or any other instance's (a value that breaks
+    the `instance` section's whole check drops every instance's), ends the operation refused
+    `instance_instruction_conflict` (`alias`, `count`, one `caused_by` link per instruction with its
+    `config_key` and `config_override_dropped` or `config_override_superseded`; never a value),
+    the hold handed back, nothing closed and no live file changed; the parts are kept as every
+    refused candidate's. A check-config that does not answer is `check_config_unanswered`, one
+    that refuses or answers without `instructions` `config_refused_by_target`, each ending the same
+    way. What this check cannot see: which instances a start binds by discovery (hence the
+    `start_emulator` refusal above, by key); the command clears no instruction. An index another
+    entry binds is `instance_invalid` as for `instance add`. The commit is `instance add`'s, the
+    binding file's row written for a handset or taken out for an emulator (the file swapped first
+    then), journal input `instance_device`, answer member `changed` (`to` `handset` or
+    `emulator`), irreversible, the initiator recorded. After the start the hold's own pause of the
+    instance is lifted while the hold's global pause holds every instance and the instance is
+    paused `instance.device_changed` (step `pause_changed`, `from_hold`), so the release leaves it
+    paused until a person resumes it; a pause of another party stays as it is. **A known gap**
+    (not closed in this slice): the operation is recorded finished before the instance's own
+    pause is set; a process that ends between the two leaves the instance with the hold's pause
+    alone, which `release-hold` lifts, so the instance runs unpaused on its new device. `instance
+    add` has the same gap since INST-5 (its new instance then held by the hold's global pause
+    alone).
 - **Packs** (INST-4). Plan with the contract crate's own readers (`BundleIndex::validate`,
   `read_standard_pack_root`), the package interface edge, the delta per item and the
   Runtime-semantic rules (`pack_binding_broken`, `pack_maintenance_drift`, the caveat
@@ -2264,6 +2374,10 @@ state alone, so a step repeated after a crash is either already true or done aga
 | `create_vision_root` | Workflow #453 S4 fix round 1 (`new`): `<root>\vision` is there | create it | the folder → `vision.rolledback-<ms2>` |
 | `vision_file` | Workflow #453 S9: `<dst>` holds the pin's SHA-256; a file of before is kept as `<dst>.old-<ms>` | a part that is not the file set aside `.abandoned-<ms>` and written again; finish whichever half is missing | `<dst>` holding the pin → `.rolledback-<ms2>`; `.old-<ms>` → `<dst>`; a part → `.abandoned-<ms2>` |
 
+Workflow #479 INST-H: a `stage_file` or `swap_file` step whose `dst`, `part`, `source` or `old`
+is absolute (the private binding file of `instance add --handset` and `instance device`, outside
+the root) names that path as it is; a relative one is below the root, as before.
+
 `<ms2>` is the undo's own Unix milliseconds. Crash points: before the first swap the live tree is
 untouched (resume restages, undo abandons the parts); between swaps every file is old or new,
 never torn (a rename is atomic), and between the two renames of one swap the live file is its
@@ -2591,6 +2705,13 @@ the fragment registers, names the command.
   `plan_changed`, `rollback_gate_failed`, `guard_failed`, `runtime_start_failed`,
   `pack_invalid`, `pack_binding_broken`, `pack_maintenance_drift`, `instances_not_idle` (the
   instances stay paused), `instance_invalid`. Nothing changed, but what the reason says.
+- **Workflow #479 INST-H** (since 0.12.117; "A handset", "What device drives an instance"): the
+  location `install_instance_device`; `install_refusal` `instance_instruction_conflict`
+  (`alias`, `config_key`; nothing written) and `swap_not_reversed` (fix round 1: `files`, each
+  file of the two swaps and each copy kept; the cause of `install_operation_interrupted`); fix
+  round 1: `bindings_changed` (`path` the binding file), `device_change_unrecorded` (`alias`) and
+  `device_change_backup_unusable` (`alias`, `install_operation_id`, `path` the copy); no key is
+  new.
 - **`install_caveat`**: `release_unconfirmed`, `mcp_clients_on_previous_build`,
   `pack_declaration_unknown`, `post_check_mismatch`, `restart_required`,
   `config_overridden_by_instruction`, `pack_restart_needed`, `pack_full_check_skipped`,

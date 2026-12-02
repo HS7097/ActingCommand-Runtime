@@ -289,6 +289,10 @@ fn mcp_front_members_in_one_place() {
             // #398 DB-2 fix round 1 (adapted: the work order has `help devices bind` name the
             // row's `--root`, declared now; its tool still takes none).
             ("devices bind", "root", Supplied::Nothing),
+            // Workflow #479 INST-H (adapted: a handset's key through MCP is the installation's
+            // secret's alone, as `devices bind`'s).
+            ("instance add", "key_salt_env", Supplied::Nothing),
+            ("instance device", "key_salt_env", Supplied::Nothing),
         ],
         "the front's own members, in one place"
     );

@@ -595,6 +595,9 @@ actingcommand_contract::outcome_locations! {
         // build's `actingd claim-state-root` of the root's configuration while the Runtime is
         // stopped.
         StateRootClaim => "install_state_root_claim",
+        // Workflow #479 INST-H (since 0.12.117): the rescue module's `instance device`, which
+        // changes what device drives an instance of the root's configuration.
+        InstanceDevice => "install_instance_device",
     }
 }
 
@@ -689,6 +692,23 @@ actingcommand_contract::outcome_vocabulary! {
         PlaceAuthorizationMissing => "place_authorization_missing",
         PlaceEnablesMismatch => "place_enables_mismatch",
         PlaceEnablesUnknown => "place_enables_unknown",
+        // Workflow #479 INST-H (since 0.12.117): the rescue module's `instance device` meets a
+        // run-time instruction the running Runtime holds for the instance that its new entry
+        // cannot carry (`alias`, the instruction's `config_key`), before anything is written; the
+        // second of the two swaps of `instance add --handset` or `instance device` failed and the
+        // first could not be put back (`path` the copy kept), the cause of
+        // `install_operation_interrupted`.
+        InstanceInstructionConflict => "instance_instruction_conflict",
+        SwapNotReversed => "swap_not_reversed",
+        // Workflow #479 INST-H fix round 1 (since 0.12.117): the private binding file is no longer
+        // the version the command's part was staged against (`path` the file), before the
+        // operation opens or at its swap; `instance device --restore` finds no journal of the root
+        // that made the instance a handset from an emulator (`alias`), or the copy of the
+        // configuration that operation kept cannot be read or holds no emulator entry of it
+        // (`path` the copy, `install_operation_id` the operation).
+        BindingsChanged => "bindings_changed",
+        DeviceChangeUnrecorded => "device_change_unrecorded",
+        DeviceChangeBackupUnusable => "device_change_backup_unusable",
     }
 }
 

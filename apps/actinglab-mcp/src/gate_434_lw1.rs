@@ -96,7 +96,7 @@ const IDENTIFIERS: [(&str, &str); 6] = [
 /// every name outside the table that the command line of a row this server serves in its own
 /// process takes and its schema does not offer (`*`: every such row). A rescue row's only where the
 /// rescue module runs.
-const LEFT_OUT: [(&str, &str, &str); 12] = [
+const LEFT_OUT: [(&str, &str, &str); 14] = [
     (
         "material",
         "out",
@@ -154,6 +154,18 @@ const LEFT_OUT: [(&str, &str, &str); 12] = [
     ),
     (
         "devices bind",
+        "key_salt_env",
+        "a variable of the server's process is no caller's to name: through MCP a device key is found with the installation's own secret",
+    ),
+    // Workflow #479 INST-H (adapted: as `devices bind`, the two rows that bind by a device key
+    // leave the salt's variable out of their tools).
+    (
+        "instance add",
+        "key_salt_env",
+        "a variable of the server's process is no caller's to name: through MCP a device key is found with the installation's own secret",
+    ),
+    (
+        "instance device",
         "key_salt_env",
         "a variable of the server's process is no caller's to name: through MCP a device key is found with the installation's own secret",
     ),

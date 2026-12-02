@@ -34,6 +34,8 @@ pub(crate) mod hold;
 pub(crate) mod host;
 // Workflow #421 INST-5 (first slice): the rescue module's `instance add`, its candidate.
 pub(crate) mod instance_add;
+// Workflow #479 INST-H: the rescue module's `instance device`, its candidate.
+pub(crate) mod instance_device;
 pub(crate) mod journal;
 pub(crate) mod launch;
 pub(crate) mod lock;
@@ -101,6 +103,10 @@ mod gate_421_inst5;
 // instance again, and the start after a cold add.
 #[cfg(test)]
 mod gate_453_s3;
+// Test-only: Workflow #479 INST-H, the rescue module's `instance add --handset ios` and `instance
+// device` with the private binding file put in place beside the configuration.
+#[cfg(test)]
+mod gate_479_inst_h;
 // Test-only: Workflow #434 LAB-5G6, the register's named test of a running MCP server under a
 // deploy.
 #[cfg(test)]

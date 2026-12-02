@@ -15,6 +15,7 @@ use crate::watchdog::decide::LiveOwner;
 use crate::watchdog::start::{StartedProcess, StartedState, Target};
 use actingcommand_contract::SchedulingPauseReason;
 use actingcommand_contract::outcome::Outcome;
+use actingcommand_lab_ops::devices::{AcibCall, AcibRun, AdbRun};
 use actingcommand_lab_ops::initiator;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -333,7 +334,17 @@ pub(super) struct FakeHost {
     pub(super) on_step: RefCell<Option<Box<dyn Fn(usize)>>>,
     /// Every program run and every step, in order.
     pub(super) log: RefCell<Vec<String>>,
+    /// Workflow #479 INST-H: the line every `acib` run answers (none: it does not start), and the
+    /// arguments of each run, in order.
+    pub(super) acib_line: RefCell<Option<Value>>,
+    pub(super) acib_calls: RefCell<Vec<Vec<String>>>,
+    /// Workflow #479 INST-H fix round 1: the variables each `acib` run was given, by name and value,
+    /// and those it was given without, in order.
+    pub(super) acib_environments: RefCell<AcibEnvironments>,
 }
+
+/// Workflow #479 INST-H fix round 1: per `acib` run, its variables and the variables removed.
+pub(super) type AcibEnvironments = Vec<(Vec<(String, String)>, Vec<String>)>;
 
 /// How the fake programs answer.
 pub(super) struct Programs {
@@ -357,6 +368,12 @@ pub(super) struct Programs {
     /// members of their names in the `report` of that build's check-config when it passes, after
     /// `check_config_report`'s (none by default).
     pub(super) check_config_report_of: RefCell<BTreeMap<String, Value>>,
+    /// Workflow #479 INST-H fix round 1: by instruction key, the code a check-config given
+    /// `--instructions <file>` answers for that key's row when the file holds one, as the real one
+    /// answers an instruction a start would not restore (none by default); and each file it was
+    /// given, by path with its content.
+    pub(super) instruction_drops: RefCell<BTreeMap<String, String>>,
+    pub(super) instruction_files: RefCell<Vec<(String, Value)>>,
     /// The ledger head the head read and `events` read.
     pub(super) ledger_head: Cell<u64>,
     /// A build whose reader refuses a read that reaches this sequence (every read also reads
@@ -425,6 +442,8 @@ impl FakeHost {
                 check_config_causes_total: Cell::new(None),
                 check_config_report: RefCell::new(BTreeMap::new()),
                 check_config_report_of: RefCell::new(BTreeMap::new()),
+                instruction_drops: RefCell::new(BTreeMap::new()),
+                instruction_files: RefCell::new(Vec::new()),
                 ledger_head: Cell::new(100),
                 unreadable: RefCell::new(None),
                 verify_exit: Cell::new(0),
@@ -440,6 +459,9 @@ impl FakeHost {
             },
             on_step: RefCell::new(None),
             log: RefCell::new(Vec::new()),
+            acib_line: RefCell::new(None),
+            acib_calls: RefCell::new(Vec::new()),
+            acib_environments: RefCell::new(Vec::new()),
         }
     }
 }
@@ -635,6 +657,49 @@ impl Host for FakeHost {
                         for (name, member) in members {
                             report[name.as_str()] = member.clone();
                         }
+                    }
+                    // Workflow #479 INST-H fix round 1: `--instructions <file>`: the rows the file
+                    // holds whose key the test drops, by their keys in the report member and,
+                    // with the code why, as note links.
+                    if let Some(at) = words.iter().position(|word| word == "--instructions") {
+                        let file = words.get(at + 1).cloned().unwrap_or_default();
+                        let read = fs::read(&file)
+                            .ok()
+                            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+                            .unwrap_or(Value::Null);
+                        let drops = self.programs.instruction_drops.borrow();
+                        let rows = read["rows"].as_array().cloned().unwrap_or_default();
+                        let dropped = rows
+                            .iter()
+                            .filter_map(|row| {
+                                let key = row["config_key"]["value"].as_str()?;
+                                drops.get(key).map(|code| (json!(key), json!(code)))
+                            })
+                            .collect::<Vec<_>>();
+                        let links = dropped
+                            .iter()
+                            .map(|(key, code)| {
+                                json!({"code": code, "category": "warning",
+                                    "relation": "note",
+                                    "values": {"config_key": key}})
+                            })
+                            .collect::<Vec<_>>();
+                        let not_restored = dropped
+                            .iter()
+                            .map(|(key, _)| json!({"config_key": key}))
+                            .collect::<Vec<_>>();
+                        if !links.is_empty() {
+                            let mut causes =
+                                outcome["causes"].as_array().cloned().unwrap_or_default();
+                            causes.extend(links);
+                            outcome["causes"] = Value::Array(causes);
+                        }
+                        report["instructions"] =
+                            json!({"rows": rows.len(), "not_restored": not_restored});
+                        self.programs
+                            .instruction_files
+                            .borrow_mut()
+                            .push((file, read));
                     }
                     ran(
                         0,
@@ -920,6 +985,27 @@ impl Host for FakeHost {
         line.extend(arguments.iter().cloned());
         self.detached.borrow_mut().push(line);
         Ok(9_999)
+    }
+
+    /// Workflow #479 INST-H: `acib` answers the line the test set, or does not start.
+    fn run_acib(&self, _program: &Path, call: &AcibCall) -> AcibRun {
+        self.acib_calls.borrow_mut().push(call.arguments.clone());
+        self.acib_environments.borrow_mut().push((
+            call.environment
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), value.clone()))
+                .collect(),
+            call.removed.clone(),
+        ));
+        match self.acib_line.borrow().as_ref() {
+            Some(line) => AcibRun::Answered(serde_json::to_vec(line).expect("JSON")),
+            None => AcibRun::NotStarted(std::io::Error::from(std::io::ErrorKind::NotFound)),
+        }
+    }
+
+    /// Workflow #479 INST-H: adb lists no device.
+    fn run_adb(&self, _program: &Path) -> AdbRun {
+        AdbRun::Printed("List of devices attached\n".to_owned())
     }
 }
 
@@ -1302,10 +1388,24 @@ impl RuntimeLink for FakeRuntime {
                 }
                 row
             });
+        // Workflow #479 INST-H fix round 1: each instruction's row, its key and its value as fact
+        // scalars (the fake check-config reads the key alone).
+        let instruction_rows = self
+            .instructions
+            .borrow()
+            .iter()
+            .map(|(key, value)| {
+                json!({
+                    "config_key": {"type": "string", "value": key},
+                    "value_json": {"type": "string", "value": value},
+                })
+            })
+            .collect();
         Ok(ConfigSeen {
             instructions: self.instructions.borrow().clone(),
             sources: self.sources.borrow().clone(),
             start,
+            instruction_rows,
         })
     }
 

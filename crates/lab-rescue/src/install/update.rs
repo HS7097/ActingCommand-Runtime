@@ -894,19 +894,19 @@ pub(crate) fn run(mut operation: Operation<'_>, loaded: &Loaded) -> Result<Answe
                 let intent: StageIntent = operation
                     .intent(n)
                     .map_err(|cause| operation.interrupted(cause))?;
-                let part = paths.at(&intent.part);
-                let dst = paths.at(&intent.dst);
+                let part = paths.step(&intent.part);
+                let dst = paths.step(&intent.dst);
                 if !holds(&part, &intent.sha256) && !holds(&dst, &intent.sha256) {
                     operation
                         .start(n)
                         .map_err(|cause| operation.interrupted(cause))?;
-                    files::copy_file(&paths.at(&intent.source), &part)
+                    files::copy_file(&paths.step(&intent.source), &part)
                         .map_err(|cause| operation.interrupted(cause))?;
                     if !holds(&part, &intent.sha256) {
                         return Err(operation.interrupted(
                             super::refusal(command, InstallRefusal::BuildInvalid)
                                 .commit_sha(target.clone())
-                                .path(paths.at(&intent.source)),
+                                .path(paths.step(&intent.source)),
                         ));
                     }
                 }
@@ -915,26 +915,39 @@ pub(crate) fn run(mut operation: Operation<'_>, loaded: &Loaded) -> Result<Answe
                 let intent: SwapIntent = operation
                     .intent(n)
                     .map_err(|cause| operation.interrupted(cause))?;
-                let dst = paths.at(&intent.dst);
-                let part = paths.at(&intent.part);
+                let dst = paths.step(&intent.dst);
+                let part = paths.step(&intent.part);
                 if !holds(&dst, &intent.sha256) {
                     operation
                         .start(n)
                         .map_err(|cause| operation.interrupted(cause))?;
+                    // Workflow #479 INST-H fix round 1: the private binding file is replaced only
+                    // while it is the version its part was staged against.
+                    if let Some(cause) =
+                        super::config_swap::bindings_changed(&operation, &intent, command)
+                    {
+                        return Err(super::config_swap::swap_failed(&mut operation, n, cause));
+                    }
                     let host = operation.host();
                     let operation_id = operation.id().to_owned();
-                    swap(
+                    let swapped = swap(
                         command,
                         &dst,
                         &part,
-                        intent.old.as_deref().map(|old| paths.at(old)),
+                        intent.old.as_deref().map(|old| paths.step(old)),
                         || host.between_renames(&operation_id, n),
                     )
-                    .map_err(|cause| operation.interrupted(cause))?;
-                    if !holds(&dst, &intent.sha256) {
-                        return Err(operation.interrupted(
-                            super::refusal(command, InstallRefusal::BuildInvalid).path(&dst),
-                        ));
+                    .and_then(|()| {
+                        if holds(&dst, &intent.sha256) {
+                            Ok(())
+                        } else {
+                            Err(super::refusal(command, InstallRefusal::BuildInvalid).path(&dst))
+                        }
+                    });
+                    if let Err(cause) = swapped {
+                        // Workflow #479 INST-H: of a `config_replace` with two files, the first one
+                        // swapped is put back first.
+                        return Err(super::config_swap::swap_failed(&mut operation, n, cause));
                     }
                 }
             }

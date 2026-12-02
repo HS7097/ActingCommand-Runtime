@@ -56,6 +56,17 @@
 //!   true` ([`START_PAUSED`]), last; the Runtime's next start holds the instance with
 //!   `instance.added`. The candidate for a running Runtime ([`compose`]) is as before: no entry
 //!   gains the member, and the instance is paused after the start.
+//! - **A handset** (Workflow #479 INST-H; `contracts/install-cli.md`, "Instances, the first
+//!   slice", "A handset"): `--handset ios` in place of the emulator's three parameters (beside one
+//!   of them `actingctl_usage_invalid` `conflicting`), with `--device-key <key>` required and
+//!   `--like`, `--device-group` and `--key-salt-env` optional ([`DeviceAsked`]). Its entry is
+//!   `{alias, instance_id, application_id, device: {kind: "handset", system: "ios"}}`, then
+//!   `device_group` and `idle: {action: "none"}` when a group is given, then the `startup_package`
+//!   and `recognition_package` of the `--like` entry ([`like_members`]), then `start_paused` as for
+//!   an emulator; no discovery key, backend, `start_emulator` or member only a device reached
+//!   through adb has. Its application id, when none is given, is the one the server declares on
+//!   iOS. Its private binding row is the module's (`crate::rescue`, the commit with the binding
+//!   file). An emulator's candidate, record and answer are the bytes and members of before.
 
 use super::files;
 use super::host::Host;
@@ -66,14 +77,16 @@ use crate::cli_line;
 use crate::codes::{ArgumentProblem, InstallLocation, InstallRefusal};
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
-    BundleIndex, INSTANCE_ADDED_PAUSE_REASON, IdentifierIssuer, MAX_INSTANCE_ALIAS_BYTES,
-    STANDARD_PACK_BUNDLE_FILE, SchedulingPauseReason, validate_instance_alias,
+    BundleIndex, DeviceSystem, INSTANCE_ADDED_PAUSE_REASON, IdentifierIssuer,
+    MAX_INSTANCE_ALIAS_BYTES, STANDARD_PACK_BUNDLE_FILE, SchedulingPauseReason, device_key_valid,
+    validate_instance_alias,
 };
 use actingcommand_lab_ops::core_reads::Params;
+use actingcommand_lab_ops::devices::KeySalt;
 use actingcommand_policy::STANDARD_PACK_OPERATION_ID;
 use actingcommand_runtime_config::START_PAUSED;
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -82,9 +95,9 @@ pub(crate) const ADD: InstallLocation = InstallLocation::InstanceAdd;
 /// The configuration's standard-pack root (`contracts/runtime-config.md`).
 const ROOT_KEY: &str = "standard_packs.root";
 /// The configuration's instance list.
-const INSTANCES_KEY: &str = "instances";
+pub(crate) const INSTANCES_KEY: &str = "instances";
 /// The policy section's instance list, which INST-R will derive from the entries.
-const POLICY_INSTANCES_KEY: &str = "policy.facts.instances";
+pub(crate) const POLICY_INSTANCES_KEY: &str = "policy.facts.instances";
 /// Workflow #453 S1: the policy section, which a first row is written into.
 const POLICY_KEY: &str = "policy";
 /// Workflow #453 S1: the policy's declared hosts, whose one host a first row takes.
@@ -111,11 +124,225 @@ pub(crate) struct Asked {
     pub(crate) alias: String,
     pub(crate) game: String,
     pub(crate) server: String,
+    /// Workflow #479 INST-H: the emulator's three parameters, or the handset's form.
+    pub(crate) device: DeviceAsked,
+    /// Workflow #452: the application id the caller gave, if any.
+    pub(crate) application_id: Option<String>,
+    /// Workflow #479 INST-H: the entry of the same game whose two package members a handset takes
+    /// (`--like`), if any.
+    pub(crate) like: Option<String>,
+}
+
+/// Workflow #479 INST-H: what device the instance is driven by, as asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum DeviceAsked {
+    Emulator(EmulatorAsked),
+    Handset(HandsetAsked),
+}
+
+/// An emulator: its index and its two backends, each required, none with a default.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct EmulatorAsked {
     pub(crate) mumu_index: u16,
     pub(crate) touch_backend: String,
     pub(crate) capture_backend: String,
-    /// Workflow #452: the application id the caller gave, if any.
-    pub(crate) application_id: Option<String>,
+}
+
+/// Workflow #479 INST-H: an iOS handset (`--handset ios`): its device group, if any, and the
+/// phone's key from `devices` with the variable of the salt it was listed under, if any.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct HandsetAsked {
+    pub(crate) device_group: Option<String>,
+    pub(crate) device_key: String,
+    pub(crate) key_salt_env: Option<String>,
+}
+
+impl HandsetAsked {
+    /// The salt the key was listed under, read from its variable as `devices bind` reads
+    /// `--key-salt-env`; none: the installation's own secret.
+    pub(crate) fn salt(&self) -> Result<Option<KeySalt>, Outcome> {
+        self.key_salt_env
+            .as_deref()
+            .map(KeySalt::of_variable)
+            .transpose()
+    }
+}
+
+impl DeviceAsked {
+    /// The device system whose application id the server declares for the instance.
+    pub(crate) fn system(&self) -> DeviceSystem {
+        match self {
+            Self::Emulator(_) => DeviceSystem::Android,
+            Self::Handset(_) => DeviceSystem::Ios,
+        }
+    }
+
+    /// The device: the handset's form when `params` names `handset` (refusing an emulator
+    /// parameter beside it, `conflicting`), else the emulator's three (refusing each of
+    /// `handset_only` beside them, `conflicting`).
+    pub(crate) fn of(params: Params<'_>, handset_only: &[(&str, &str)]) -> Result<Self, Outcome> {
+        let conflicting =
+            |shown: &str| cli_line::usage_invalid(Some(shown), ArgumentProblem::Conflicting);
+        if params.get("handset").is_some() {
+            for (name, shown) in EMULATOR_PARAMETERS {
+                if params.get(name).is_some() {
+                    return Err(conflicting(shown));
+                }
+            }
+            return Ok(Self::Handset(handset_of(params)?));
+        }
+        for &(name, shown) in HANDSET_PARAMETERS.iter().chain(handset_only) {
+            if params.get(name).is_some() {
+                return Err(conflicting(shown));
+            }
+        }
+        Ok(Self::Emulator(emulator_of(params)?))
+    }
+}
+
+/// Workflow #479 INST-H: the emulator's parameters, by name and as the command line writes them.
+const EMULATOR_PARAMETERS: [(&str, &str); 3] = [
+    ("mumu_index", "--mumu-index"),
+    ("touch_backend", "--touch-backend"),
+    ("capture_backend", "--capture-backend"),
+];
+
+/// Workflow #479 INST-H: the parameters only a handset takes, beside `handset` itself.
+const HANDSET_PARAMETERS: [(&str, &str); 3] = [
+    ("device_group", "--device-group"),
+    ("device_key", "--device-key"),
+    ("key_salt_env", "--key-salt-env"),
+];
+
+/// Workflow #479 INST-H: the one device system `--handset` takes.
+const HANDSET_IOS: &str = "ios";
+/// Workflow #479 INST-H: the longest device group name (`contracts/device-group.md`, "The
+/// configuration form"), whose bytes follow the alias rules.
+const MAX_DEVICE_GROUP_BYTES: usize = 64;
+/// Workflow #479 INST-H: the `device.kind` of a handset.
+const HANDSET_KIND: &str = "handset";
+/// Workflow #479 INST-H: the members of an entry a handset takes from the `--like` entry.
+const LIKE_MEMBERS: [&str; 2] = ["startup_package", "recognition_package"];
+/// Workflow #479 INST-H: the member a group's member writes, and its value.
+const IDLE_MEMBER: &str = "idle";
+
+/// Workflow #479 INST-H: `{kind: "handset", system: "ios"}`, an iOS handset's `device`.
+pub(crate) fn ios_device() -> Value {
+    json!({"kind": HANDSET_KIND, "system": DeviceSystem::Ios.as_str()})
+}
+
+/// Workflow #479 INST-H: `{action: "none"}`, the `idle` a member of a device group is written with.
+pub(crate) fn idle_none() -> Value {
+    json!({"action": actingcommand_runtime_config::IdleAction::None.as_str()})
+}
+
+/// The text parameter `name` (shown as `shown`): absent `required`, of another type `wrong_type`,
+/// empty `unusable`.
+pub(crate) fn required_text(
+    params: Params<'_>,
+    name: &str,
+    shown: &str,
+) -> Result<String, Outcome> {
+    optional_text(params, name, shown)?
+        .ok_or_else(|| cli_line::usage_invalid(Some(shown), ArgumentProblem::Required))
+}
+
+/// The optional text parameter `name` (shown as `shown`): absent none, of another type
+/// `wrong_type`, empty `unusable`.
+fn optional_text(params: Params<'_>, name: &str, shown: &str) -> Result<Option<String>, Outcome> {
+    match params.get(name) {
+        None => Ok(None),
+        Some(Value::String(given)) if !given.is_empty() => Ok(Some(given.clone())),
+        Some(Value::String(_)) => Err(super::unusable(shown)),
+        Some(_) => Err(cli_line::usage_invalid(
+            Some(shown),
+            ArgumentProblem::WrongType,
+        )),
+    }
+}
+
+/// An emulator's index and backends: a missing one `required`, one of another type `wrong_type`,
+/// an empty one `unusable`, an index above 65535 `out_of_range`.
+pub(crate) fn emulator_of(params: Params<'_>) -> Result<EmulatorAsked, Outcome> {
+    let mumu_index = match params.get("mumu_index") {
+        None => {
+            return Err(cli_line::usage_invalid(
+                Some("--mumu-index"),
+                ArgumentProblem::Required,
+            ));
+        }
+        Some(value) => {
+            let index = value.as_u64().ok_or_else(|| {
+                cli_line::usage_invalid(Some("--mumu-index"), ArgumentProblem::WrongType)
+            })?;
+            u16::try_from(index).map_err(|_| {
+                cli_line::usage_invalid(Some("--mumu-index"), ArgumentProblem::OutOfRange)
+                    .range_min(0_u64)
+                    .range_max(u64::from(u16::MAX))
+            })?
+        }
+    };
+    Ok(EmulatorAsked {
+        mumu_index,
+        touch_backend: required_text(params, "touch_backend", "--touch-backend")?,
+        capture_backend: required_text(params, "capture_backend", "--capture-backend")?,
+    })
+}
+
+/// Workflow #479 INST-H: an iOS handset's form: `--handset` other than `ios` `not_recognised`;
+/// `--device-key` required, of the key's form (`sha256:` and 64 lowercase hexadecimal digits,
+/// `unusable` otherwise); `--device-group` a name of at most 64 bytes under the alias rules
+/// (`unusable` otherwise); `--key-salt-env` read now, refused as `devices bind` refuses it.
+pub(crate) fn handset_of(params: Params<'_>) -> Result<HandsetAsked, Outcome> {
+    match params.get("handset") {
+        Some(Value::String(system)) if system == HANDSET_IOS => {}
+        Some(Value::String(_)) => {
+            return Err(cli_line::usage_invalid(
+                Some("--handset"),
+                ArgumentProblem::NotRecognised,
+            ));
+        }
+        _ => {
+            return Err(cli_line::usage_invalid(
+                Some("--handset"),
+                ArgumentProblem::WrongType,
+            ));
+        }
+    }
+    let device_key = required_text(params, "device_key", "--device-key")?;
+    if !device_key_valid(&device_key) {
+        return Err(super::unusable("--device-key"));
+    }
+    let device_group = optional_text(params, "device_group", "--device-group")?;
+    if let Some(group) = &device_group
+        && (group.len() > MAX_DEVICE_GROUP_BYTES || validate_instance_alias(group).is_err())
+    {
+        return Err(super::unusable("--device-group"));
+    }
+    let key_salt_env = optional_text(params, "key_salt_env", "--key-salt-env")?;
+    let asked = HandsetAsked {
+        device_group,
+        device_key,
+        key_salt_env,
+    };
+    // Read once here, so that a variable that cannot give a salt refuses before anything is
+    // written; the commit reads it again when it binds.
+    asked.salt()?;
+    Ok(asked)
+}
+
+/// Workflow #452: the optional application id: absent none; of another type `wrong_type`; of a
+/// form the configuration's assembly refuses ([`application_id_form`]) `unusable`.
+pub(crate) fn application_id_of(params: Params<'_>) -> Result<Option<String>, Outcome> {
+    match params.get("application_id") {
+        None => Ok(None),
+        Some(Value::String(given)) if application_id_form(given) => Ok(Some(given.clone())),
+        Some(Value::String(_)) => Err(super::unusable("--application-id")),
+        Some(_) => Err(cli_line::usage_invalid(
+            Some("--application-id"),
+            ArgumentProblem::WrongType,
+        )),
+    }
 }
 
 /// Workflow #452: an application id the configuration's assembly takes for an entry, exactly its
@@ -160,71 +387,34 @@ impl Asked {
     /// `application_id` absent is none; given, of another type `wrong_type`, of a form the
     /// configuration's assembly refuses ([`application_id_form`]) `unusable`.
     pub(crate) fn of(params: Params<'_>) -> Result<Self, Outcome> {
-        let text = |name: &str, shown: &str| -> Result<String, Outcome> {
-            match params.get(name) {
-                None => Err(cli_line::usage_invalid(
-                    Some(shown),
-                    ArgumentProblem::Required,
-                )),
-                Some(Value::String(given)) if !given.is_empty() => Ok(given.clone()),
-                Some(Value::String(_)) => Err(super::unusable(shown)),
-                Some(_) => Err(cli_line::usage_invalid(
-                    Some(shown),
-                    ArgumentProblem::WrongType,
-                )),
-            }
-        };
-        let alias = text("alias", "<alias>")?;
+        let alias = required_text(params, "alias", "<alias>")?;
         if validate_instance_alias(&alias).is_err() {
             return Err(super::unusable("<alias>"));
         }
-        let game = text("game", "--game")?;
+        let game = required_text(params, "game", "--game")?;
         if !identifier(&game) {
             return Err(super::unusable("--game"));
         }
-        let server = text("server", "--server")?;
+        let server = required_text(params, "server", "--server")?;
         if !identifier(&server) {
             return Err(super::unusable("--server"));
         }
-        let mumu_index = match params.get("mumu_index") {
-            None => {
-                return Err(cli_line::usage_invalid(
-                    Some("--mumu-index"),
-                    ArgumentProblem::Required,
-                ));
-            }
-            Some(value) => {
-                let index = value.as_u64().ok_or_else(|| {
-                    cli_line::usage_invalid(Some("--mumu-index"), ArgumentProblem::WrongType)
-                })?;
-                u16::try_from(index).map_err(|_| {
-                    cli_line::usage_invalid(Some("--mumu-index"), ArgumentProblem::OutOfRange)
-                        .range_min(0_u64)
-                        .range_max(u64::from(u16::MAX))
-                })?
-            }
-        };
-        let touch_backend = text("touch_backend", "--touch-backend")?;
-        let capture_backend = text("capture_backend", "--capture-backend")?;
-        let application_id = match params.get("application_id") {
-            None => None,
-            Some(Value::String(given)) if application_id_form(given) => Some(given.clone()),
-            Some(Value::String(_)) => return Err(super::unusable("--application-id")),
-            Some(_) => {
-                return Err(cli_line::usage_invalid(
-                    Some("--application-id"),
-                    ArgumentProblem::WrongType,
-                ));
-            }
-        };
+        // Workflow #479 INST-H: `--like` is a handset's only.
+        let device = DeviceAsked::of(params, &[("like", "--like")])?;
+        let application_id = application_id_of(params)?;
+        let like = optional_text(params, "like", "--like")?;
+        if let Some(like) = &like
+            && validate_instance_alias(like).is_err()
+        {
+            return Err(super::unusable("--like"));
+        }
         Ok(Self {
             alias,
             game,
             server,
-            mumu_index,
-            touch_backend,
-            capture_backend,
+            device,
             application_id,
+            like,
         })
     }
 }
@@ -249,16 +439,27 @@ pub(crate) struct Added {
 /// from, two additive members. Workflow #453 S1: `capabilities_from` is `null` for a first row.
 /// Workflow #453 S3: `start_paused: true` when the entry carries the member (the candidate committed
 /// while no Runtime answers), absent otherwise, so the record of a candidate for a running Runtime
-/// is as before.
+/// is as before. Workflow #479 INST-H: an emulator's record is the one of before, member for member;
+/// a handset's has no `instance_index`, `touch_backend` or `capture_backend` and has `device` and,
+/// when given, `device_group` and `like` in their place.
 #[derive(Serialize)]
 struct AddedRecord<'a> {
     alias: &'a str,
     instance_id: &'a str,
     game: &'a str,
     server: &'a str,
-    instance_index: u16,
-    touch_backend: &'a str,
-    capture_backend: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    instance_index: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    touch_backend: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    capture_backend: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    device: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    device_group: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    like: Option<&'a str>,
     capabilities_from: Option<&'a str>,
     pause_reason: &'a SchedulingPauseReason,
     application_id: &'a str,
@@ -270,14 +471,21 @@ struct AddedRecord<'a> {
 impl Added {
     /// As the journal (`inputs.instance_add`) and the answer (`added`) record it.
     pub(crate) fn value(&self) -> Value {
+        let (emulator, handset) = match &self.asked.device {
+            DeviceAsked::Emulator(emulator) => (Some(emulator), None),
+            DeviceAsked::Handset(handset) => (None, Some(handset)),
+        };
         super::hold::record_value(AddedRecord {
             alias: &self.asked.alias,
             instance_id: &self.instance_id,
             game: &self.asked.game,
             server: &self.asked.server,
-            instance_index: self.asked.mumu_index,
-            touch_backend: &self.asked.touch_backend,
-            capture_backend: &self.asked.capture_backend,
+            instance_index: emulator.map(|emulator| emulator.mumu_index),
+            touch_backend: emulator.map(|emulator| emulator.touch_backend.as_str()),
+            capture_backend: emulator.map(|emulator| emulator.capture_backend.as_str()),
+            device: handset.map(|_| ios_device()),
+            device_group: handset.and_then(|handset| handset.device_group.as_deref()),
+            like: self.asked.like.as_deref(),
             capabilities_from: self.capabilities_from.as_deref(),
             pause_reason: &self.pause_reason,
             application_id: &self.application_id,
@@ -296,6 +504,41 @@ pub(crate) struct Composed {
 /// `instance_invalid` of `instance add`.
 fn invalid() -> Outcome {
     super::refusal(ADD, InstallRefusal::InstanceInvalid)
+}
+
+/// Workflow #479 INST-H: the members `--like <like>` gives a handset of `game`: the
+/// `startup_package` and `recognition_package` of the entry `like` of `instances`, those it names,
+/// in that order, and nothing else of it. An alias no entry has, or one whose row of `rows` is of
+/// another game (or that has none), is refused `instance_invalid` with `aliases` `[like]` and
+/// `game`.
+fn like_members(
+    instances: &[Value],
+    rows: &[Value],
+    like: &str,
+    game: &str,
+) -> Result<Vec<(String, Value)>, Outcome> {
+    let refused = || {
+        invalid()
+            .aliases(vec![like.to_owned()])
+            .game(game.to_owned())
+    };
+    let entry = instances
+        .iter()
+        .find(|entry| text_of(entry, "alias") == Some(like))
+        .ok_or_else(refused)?;
+    if !rows.iter().any(|row| {
+        text_of(row, "instance_id") == Some(like) && text_of(row, "game_id") == Some(game)
+    }) {
+        return Err(refused());
+    }
+    Ok(LIKE_MEMBERS
+        .iter()
+        .filter_map(|member| {
+            entry
+                .get(*member)
+                .map(|value| ((*member).to_owned(), value.clone()))
+        })
+        .collect())
 }
 
 /// The members of `config` at `pointer` as a list; a missing or other member refuses with `key`.
@@ -425,27 +668,35 @@ fn composed(
         return Err(invalid().alias(asked.alias.clone()));
     }
     // The emulator's index: no entry may bind it.
-    let holders = instances
-        .iter()
-        .filter(|entry| {
-            entry.get("instance_index").and_then(Value::as_u64) == Some(u64::from(asked.mumu_index))
-        })
-        .map(|entry| text_of(entry, "alias").unwrap_or_default().to_owned())
-        .collect::<Vec<_>>();
-    if !holders.is_empty() {
-        return Err(invalid()
-            .alias(asked.alias.clone())
-            .instance_index(asked.mumu_index)
-            .aliases(holders));
+    if let DeviceAsked::Emulator(emulator) = &asked.device {
+        let holders = index_holders(instances, emulator.mumu_index, None);
+        if !holders.is_empty() {
+            return Err(invalid()
+                .alias(asked.alias.clone())
+                .instance_index(emulator.mumu_index)
+                .aliases(holders));
+        }
     }
+    // Workflow #479 INST-H: the members a handset takes from the `--like` entry.
+    let copied = match &asked.like {
+        Some(like) => like_members(instances, rows, like, &asked.game)?,
+        None => Vec::new(),
+    };
     // The game and the server: the installation's packages must bind them.
-    let game_root = bound(paths, config, asked)?;
+    let game_root = bound(paths, config, &asked.game, &asked.server, ADD)?;
     // Workflow #452: the application id, the one given, else the one the game's root declares for
-    // the server; with neither the command refuses here, before anything is written.
+    // the server (Workflow #479 INST-H: on the device's system); with neither the command refuses
+    // here, before anything is written.
     let (application_id, application_id_from) = match &asked.application_id {
         Some(given) => (given.clone(), ApplicationIdFrom::Given),
         None => (
-            declared_application_id(&game_root, asked)?,
+            declared_application_id(
+                &game_root,
+                &asked.game,
+                &asked.server,
+                asked.device.system(),
+                ADD,
+            )?,
             ApplicationIdFrom::Declared,
         ),
     };
@@ -470,19 +721,27 @@ fn composed(
         pause_reason: pause_reason()?,
         start_paused,
     };
-    let mut entry = json!({
-        "alias": asked.alias,
-        "instance_id": added.instance_id,
-        "application_id": added.application_id,
-        "instance_index": asked.mumu_index,
-        "touch_backend": asked.touch_backend,
-        "capture_backend": asked.capture_backend,
-    });
+    let mut members = Map::new();
+    members.insert("alias".to_owned(), json!(asked.alias));
+    members.insert("instance_id".to_owned(), json!(added.instance_id));
+    members.insert("application_id".to_owned(), json!(added.application_id));
+    match &asked.device {
+        DeviceAsked::Emulator(emulator) => {
+            members.extend(emulator_members(emulator));
+        }
+        // Workflow #479 INST-H: the handset's device, its group's two members when it joins one,
+        // then the members of the `--like` entry.
+        DeviceAsked::Handset(handset) => {
+            members.extend(handset_members(handset));
+            members.extend(copied);
+        }
+    }
     // Workflow #453 S3: the entry of a candidate committed while no Runtime answers starts paused;
     // the member comes last, after the six members of before.
-    if start_paused && let Value::Object(members) = &mut entry {
+    if start_paused {
         members.insert(START_PAUSED.to_owned(), Value::Bool(true));
     }
+    let entry = Value::Object(members);
     let row = json!({
         "instance_id": asked.alias,
         "server_id": asked.server,
@@ -511,7 +770,7 @@ fn composed(
 
 /// The document as pretty JSON with a final line end, `\r\n` when the live file used it (a JSON
 /// text holds no line end inside a string, so every `\n` is one).
-fn encoded(document: &Value, crlf: bool) -> Result<Vec<u8>, Outcome> {
+pub(crate) fn encoded(document: &Value, crlf: bool) -> Result<Vec<u8>, Outcome> {
     let mut bytes =
         serde_json::to_vec_pretty(document).map_err(|error| files::json_failure(&error))?;
     bytes.push(b'\n');
@@ -540,26 +799,72 @@ fn packs_root(paths: &Paths, config: &Value) -> Option<PathBuf> {
     })
 }
 
+/// Workflow #479 INST-H: an emulator's three members, in the entry's order.
+pub(crate) fn emulator_members(emulator: &EmulatorAsked) -> Vec<(String, Value)> {
+    vec![
+        ("instance_index".to_owned(), json!(emulator.mumu_index)),
+        ("touch_backend".to_owned(), json!(emulator.touch_backend)),
+        (
+            "capture_backend".to_owned(),
+            json!(emulator.capture_backend),
+        ),
+    ]
+}
+
+/// Workflow #479 INST-H: an iOS handset's members, in the entry's order: `device`, then
+/// `device_group` and `idle: {action: "none"}` when it joins a group (`contracts/device-group.md`,
+/// "The configuration form": a member of a group of several turns no idle action on).
+pub(crate) fn handset_members(handset: &HandsetAsked) -> Vec<(String, Value)> {
+    let mut members = vec![("device".to_owned(), ios_device())];
+    if let Some(group) = &handset.device_group {
+        members.push((
+            actingcommand_runtime_config::DEVICE_GROUP.to_owned(),
+            json!(group),
+        ));
+        members.push((IDLE_MEMBER.to_owned(), idle_none()));
+    }
+    members
+}
+
+/// The aliases of the entries of `instances` that bind the emulator index `index`, but `except`.
+pub(crate) fn index_holders(instances: &[Value], index: u16, except: Option<&str>) -> Vec<String> {
+    instances
+        .iter()
+        .filter(|entry| {
+            entry.get("instance_index").and_then(Value::as_u64) == Some(u64::from(index))
+                && (except.is_none() || text_of(entry, "alias") != except)
+        })
+        .map(|entry| text_of(entry, "alias").unwrap_or_default().to_owned())
+        .collect()
+}
+
 /// The game is a game root of the configuration's standard-pack root whose `bundle.json` the
 /// contract crate reads (its `game` the directory's), and the server one a pack of it names; the
-/// game root.
-fn bound(paths: &Paths, config: &Value, asked: &Asked) -> Result<PathBuf, Outcome> {
-    let game = || invalid().game(asked.game.clone());
-    let root = packs_root(paths, config).ok_or_else(|| game().config_key(ROOT_KEY))?;
-    let game_root = root.join(&asked.game);
+/// game root. Workflow #479 INST-H: refused `instance_invalid` of `location`.
+pub(crate) fn bound(
+    paths: &Paths,
+    config: &Value,
+    game: &str,
+    server: &str,
+    location: InstallLocation,
+) -> Result<PathBuf, Outcome> {
+    let refused =
+        || super::refusal(location, InstallRefusal::InstanceInvalid).game(game.to_owned());
+    let root = packs_root(paths, config).ok_or_else(|| refused().config_key(ROOT_KEY))?;
+    let game_root = root.join(game);
     let bundle = game_root.join(STANDARD_PACK_BUNDLE_FILE);
-    let unbound = || game().path(&bundle);
+    let unbound = || refused().path(&bundle);
     let bytes = files::read_all(&bundle).map_err(|cause| unbound().caused_by(cause))?;
     let index: BundleIndex = serde_json::from_slice(files::without_bom(&bytes))
         .map_err(|error| unbound().caused_by(files::json_failure(&error)))?;
     index
         .validate()
         .map_err(|error| unbound().caused_by(Outcome::new(error.code())))?;
-    if index.game != asked.game {
+    if index.game != game {
         return Err(unbound());
     }
-    if !index.packs.iter().any(|pack| pack.server == asked.server) {
-        return Err(unbound().server(asked.server.clone()));
+    if !index.packs.iter().any(|pack| pack.server == server) {
+        return Err(unbound().server(server.to_owned()));
     }
     Ok(game_root)
 }
@@ -573,27 +878,30 @@ fn bound(paths: &Paths, config: &Value, asked: &Asked) -> Result<PathBuf, Outcom
 /// non-JSON one, no such member, a `system_application_ids` that breaks its rules, or an id not of
 /// the form the configuration's assembly takes ([`application_id_form`]) refuses
 /// `instance_invalid` with `game`, `server`, the file's `path` and the read's failure as the cause
-/// when there is one.
-fn declared_application_id(game_root: &Path, asked: &Asked) -> Result<String, Outcome> {
+/// when there is one. Workflow #479 INST-H: on the device system `system` (`ios`: the `ios` row,
+/// else `application_id`), refused as `location`.
+pub(crate) fn declared_application_id(
+    game_root: &Path,
+    game: &str,
+    server: &str,
+    system: DeviceSystem,
+    location: InstallLocation,
+) -> Result<String, Outcome> {
     let path = game_root.join(APPLICATIONS_FILE);
     let undeclared = || {
-        invalid()
-            .game(asked.game.clone())
-            .server(asked.server.clone())
+        super::refusal(location, InstallRefusal::InstanceInvalid)
+            .game(game.to_owned())
+            .server(server.to_owned())
             .path(&path)
     };
     let bytes = files::read_all(&path).map_err(|cause| undeclared().caused_by(cause))?;
     let table: Value = serde_json::from_slice(files::without_bom(&bytes))
         .map_err(|error| undeclared().caused_by(files::json_failure(&error)))?;
-    actingcommand_contract::server_application_id(
-        &table,
-        asked.server.as_str(),
-        actingcommand_contract::DeviceSystem::Android,
-    )
-    .ok()
-    .filter(|declared| application_id_form(declared))
-    .map(str::to_owned)
-    .ok_or_else(undeclared)
+    actingcommand_contract::server_application_id(&table, server, system)
+        .ok()
+        .filter(|declared| application_id_form(declared))
+        .map(str::to_owned)
+        .ok_or_else(undeclared)
 }
 
 /// Every instance id the live file names and every one a journal of the root recorded as added.

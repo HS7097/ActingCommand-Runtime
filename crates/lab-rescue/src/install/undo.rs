@@ -390,7 +390,7 @@ pub(crate) fn reverse_step(
     Ok(match step.kind {
         StepKind::SwapFile => {
             let intent: SwapIntent = operation.intent(step.n)?;
-            let dst = paths.at(&intent.dst);
+            let dst = paths.step(&intent.dst);
             let mut evidence = Vec::new();
             let swapped = files::sha256_file(&dst).is_ok_and(|(actual, _)| actual == intent.sha256)
                 || (!dst.exists() && intent.old.is_some());
@@ -399,20 +399,20 @@ pub(crate) fn reverse_step(
                     evidence.push(aside);
                 }
                 if let Some(old) = &intent.old {
-                    let old = paths.at(old);
+                    let old = paths.step(old);
                     if old.exists() && !dst.exists() {
                         files::rename(&old, &dst)?;
                     }
                 }
             }
             // The part, when the swap never took it in.
-            if let Some(aside) = set_aside(&paths.at(&intent.part), "abandoned", ms2)? {
+            if let Some(aside) = set_aside(&paths.step(&intent.part), "abandoned", ms2)? {
                 evidence.push(aside);
             }
             evidence
         }
         StepKind::StageFile | StepKind::Extract | StepKind::CopyBuild => {
-            let part = moved.part.as_deref().map(|part| paths.at(part));
+            let part = moved.part.as_deref().map(|part| paths.step(part));
             match part {
                 Some(part) => set_aside(&part, "abandoned", ms2)?.into_iter().collect(),
                 None => Vec::new(),

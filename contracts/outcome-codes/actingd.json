@@ -2233,6 +2233,22 @@
       "common_causes": "A typo in the root, or a root that was never installed.",
       "handling": "Name the root that holds runtime\\BUILD-MANIFEST.json."
     },
+    "check_config_instructions_invalid": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "actingd",
+      "layer": "process",
+      "uncertain": false,
+      "values": {
+        "path": "required"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.117",
+      "description": "actingd check-config --instructions (Workflow #479 INST-H fix round 1, contracts/actingd-check-config.md, Invocation) named a file that cannot be read (the read's failure as the cause), that is not {schema: actingcommand.actingd.check-config.instructions.v1, rows: [...]} with each row's fields as fact scalars, or that holds a row of host.config_overrides a start would refuse to restore (not the shape this build writes, or a key twice). path is the file. No value of the file is printed.",
+      "common_causes": "The Lab's instance add or instance device handed a file a build of another shape wrote, or the file was changed after it was written.",
+      "handling": "Run the Lab command again, which reads the running Runtime's instructions anew."
+    },
     "device_group_config_invalid": {
       "category": "error",
       "ladder_class": "none",

@@ -118,12 +118,16 @@ impl RuntimeSeen {
 /// value_json)` in key order, and where each parameter's value comes from (`explicit`,
 /// `default`, `discovered`, `instruction`), by key. Workflow #454 (register §1.348): and what its
 /// own start found, the `config.start` fact's row `{owner_epoch, first_start, tagged_state}`
-/// (`start_row`); `None` when the Runtime records none (a build before 0.12.59).
+/// (`start_row`); `None` when the Runtime records none (a build before 0.12.59). Workflow #479
+/// INST-H fix round 1: and the rows of `host.config_overrides` whole, each field as its fact scalar
+/// (`{type, value}`), as a start restores them (`instruction_rows`), which the Lab hands to
+/// check-config's `--instructions` and never prints.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct ConfigSeen {
     pub(crate) instructions: Vec<(String, String)>,
     pub(crate) sources: BTreeMap<String, String>,
     pub(crate) start: Option<Value>,
+    pub(crate) instruction_rows: Vec<Value>,
 }
 
 /// One instance of the latest policy evaluation: its earliest wake, its selected decision and
@@ -420,6 +424,11 @@ impl RuntimeLink for SystemRuntime {
                     ) {
                         seen.instructions.push((key, value));
                     }
+                    // Workflow #479 INST-H fix round 1: the row whole, as a start restores it.
+                    seen.instruction_rows.push(
+                        serde_json::to_value(row)
+                            .map_err(|error| super::files::json_failure(&error))?,
+                    );
                 }
             } else if record.key.starts_with(CONFIG_PARAMETERS_FACT_PREFIX) {
                 for row in rows {
