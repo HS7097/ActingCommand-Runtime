@@ -10,8 +10,9 @@
 //!   direct (`append_contained_task_terminal`), and (#503 UPD-START) of a run of the instance's
 //!   own startup package, however it started (direct, scheduled, the switch before a run, a
 //!   ladder rung, an emulator start), at the same place, after its readings, from the same source,
-//!   while the fact is true (`HostShared::startup_run_clears_update`; the package its
-//!   configuration registers, told by location);
+//!   only while the active record is true (`HostShared::runs_own_startup_package`: the package its
+//!   configuration registers, told by location; the record read in
+//!   `clear_application_update_before_terminal`);
 //! - false, at the start, for each configured instance that has no record yet (beside the
 //!   policy instance seeds); a record already there, `true` included, is kept.
 //!
@@ -63,17 +64,16 @@ impl HostShared {
         self.publish_application_update(alias, required, source_snapshot_id, observed_at_unix_ms)
     }
 
-    /// #503 UPD-START: whether a successful run of `task_request` on the instance (`instance_id`,
-    /// `alias`) clears its `health.application.update_required` before its terminal: the fact is
-    /// true now and the run's package is the instance's own startup package
-    /// (`HostShared::runs_own_startup_package`). An ordinary start (the fact false, or never
-    /// written) leaves no record.
-    pub(super) fn startup_run_clears_update(
+    /// #503 UPD-START: records the instance `alias`'s `health.application.update_required` false
+    /// from `source_snapshot_id`, as [`Self::record_application_update`] does, only while its
+    /// active record holds `true`: with the record `false`, or none yet, it appends nothing (an
+    /// ordinary start leaves no record). A refusal of the store is returned as it is; a fatal one
+    /// too.
+    fn clear_application_update_while_required(
         &self,
-        instance_id: InstanceId,
         alias: &str,
-        task_request: &ContainedTaskRequest,
-    ) -> RuntimeHostResult<bool> {
+        source_snapshot_id: String,
+    ) -> RuntimeHostResult<()> {
         let scope = FactScope::Instance {
             instance_id: alias.to_owned(),
         };
@@ -84,9 +84,9 @@ impl HostShared {
             .active_fact_revision(&scope, APPLICATION_UPDATE_FACT_KEY)?
             .is_some_and(|(record, _, _)| record.content == required)
         {
-            return Ok(false);
+            return Ok(());
         }
-        self.runs_own_startup_package(instance_id, task_request)
+        self.record_application_update(alias, false, source_snapshot_id)
     }
 
     /// Publishes one record of the instance `alias`'s `health.application.update_required`:
@@ -166,21 +166,28 @@ impl HostShared {
 
     /// Before a run's terminal (design §3.3): a `store_update` package's successful run clears
     /// its instance's fact, and so does (#503 UPD-START) a successful run of the instance's own
-    /// startup package (the draft's `update_clear_alias` names the instance of either). A store
-    /// refusal fails the run instead (its terminal carries the refusal; the fact stays as it
-    /// was); a fatal failure poisons it. Every other terminal writes nothing.
+    /// startup package, the latter only while the active record is `true` (the draft's
+    /// `update_clear_alias` names the instance and which of the two it is). A store refusal, of
+    /// the write or of the startup branch's read, fails the run instead (its terminal carries the
+    /// refusal; the fact stays as it was); a fatal failure poisons it. Every other terminal
+    /// writes nothing.
     pub(super) fn clear_application_update_before_terminal(
         &self,
         draft: &mut ContainedTaskTerminalDraft,
     ) -> Result<Option<RequestFailure>, RequestFailure> {
-        let Some(alias) = draft.update_clear_alias.take() else {
+        let Some(clear) = draft.update_clear_alias.take() else {
             return Ok(None);
         };
         if draft.outcome != TaskOutcome::Success {
             return Ok(None);
         }
         let source = application_update_run_snapshot(draft.run_id.transport());
-        match self.record_application_update(&alias, false, source) {
+        let cleared = if clear.startup {
+            self.clear_application_update_while_required(&clear.alias, source)
+        } else {
+            self.record_application_update(&clear.alias, false, source)
+        };
+        match cleared {
             Ok(()) => Ok(None),
             Err(error) if error.is_fatal() => Err(RequestFailure::poison_without_terminal(error)),
             Err(error) => {

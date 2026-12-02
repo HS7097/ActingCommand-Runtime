@@ -190,8 +190,12 @@ fn startup_package_not_configured() -> RuntimeHostError {
 /// (`std::fs::canonicalize`: absolute, its links followed, in the form the file system keeps), and
 /// the two resolved paths are compared. Two spellings of one location are one (a client resolves
 /// its package path before it sends it, while the configuration joins its own to the file's
-/// directory); a path that does not resolve (nothing there any more) names no location.
+/// directory); a path that does not resolve (nothing there any more) names no location. Two equal
+/// paths are one location without asking the file system.
 fn same_package_location(configured: &str, run: &str) -> bool {
+    if configured == run {
+        return true;
+    }
     match (
         std::fs::canonicalize(configured),
         std::fs::canonicalize(run),

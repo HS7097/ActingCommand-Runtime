@@ -313,11 +313,24 @@ pub(super) struct ContainedTaskTerminalDraft {
     pub(super) task_timing: Option<Box<actingcommand_contract::TaskTimingObservations>>,
     /// Readings a successful run took (Workflow #335 S5b, #384 D2-S2); in memory only.
     pub(super) resource_readings: Option<ContainedTaskResourceReadings>,
-    /// UPD-1 (design §3.3): the instance alias of a run whose successful terminal first records
-    /// the instance's `health.application.update_required` false: a `store_update` package's own
-    /// run, or (#503 UPD-START) a run of the instance's own startup package, however it started.
-    /// In memory only.
-    pub(super) update_clear_alias: Option<String>,
+    /// UPD-1 (design §3.3): the instance of a run whose successful terminal first records the
+    /// instance's `health.application.update_required` false: a `store_update` package's own run,
+    /// or (#503 UPD-START) a run of the instance's own startup package, however it started. In
+    /// memory only.
+    pub(super) update_clear_alias: Option<UpdateClearAlias>,
+}
+
+/// UPD-1 (design §3.3), #503 UPD-START: whose `health.application.update_required` a successful
+/// terminal first records false, and on what
+/// (`HostShared::clear_application_update_before_terminal`). In memory only.
+#[derive(Clone)]
+pub(super) struct UpdateClearAlias {
+    /// The run's registered instance alias, the fact's scope.
+    pub(super) alias: String,
+    /// #503 UPD-START: the run is one of the instance's own startup package, which writes only
+    /// while the active record is `true` (with `false`, or none yet, it appends nothing); a
+    /// `store_update` package's own run (`false` here) writes whatever the record.
+    pub(super) startup: bool,
 }
 
 /// The failure point's verdict that a failed run must pause its task: the terminal's
@@ -10512,13 +10525,12 @@ impl HostShared {
             ));
         }
         // #503 UPD-START (contracts/instance-fact-store.md, "Application update facts"): whether a
-        // successful run, one of the instance's own startup package (the one its configuration
-        // registers, told by location), finds its fact true and so clears it
-        // (`HostShared::startup_run_clears_update`).
-        let startup_clears = if outcome.outcome == TaskOutcome::Success {
-            match self.startup_run_clears_update(token.instance_id(), instance_alias, task_request)
-            {
-                Ok(clears) => clears,
+        // successful run is one of the instance's own startup package, the one its configuration
+        // registers, told by location (`HostShared::runs_own_startup_package`); the fact store is
+        // not read here. The only error is the startup packages' table not prepared, fatal.
+        let own_startup = if outcome.outcome == TaskOutcome::Success {
+            match self.runs_own_startup_package(token.instance_id(), task_request) {
+                Ok(own) => own,
                 Err(error) => {
                     return Err(self.cleanup_composite_failure_with_run_links(
                         request,
@@ -10623,9 +10635,14 @@ impl HostShared {
                     lists: taken_list_readings,
                 }),
                 // UPD-1 (design §3.3): a store update package's success clears the fact; #503
-                // UPD-START: so does a success of the instance's own startup package.
-                update_clear_alias: (prepared.declares_store_update() || startup_clears)
-                    .then(|| instance_alias.to_owned()),
+                // UPD-START: so does a success of the instance's own startup package, only while
+                // the fact is true (read where it is written).
+                update_clear_alias: (prepared.declares_store_update() || own_startup).then(|| {
+                    UpdateClearAlias {
+                        alias: instance_alias.to_owned(),
+                        startup: !prepared.declares_store_update(),
+                    }
+                }),
             },
         );
         // Workflow #457: a terminal step that failed (its terminal rewritten as failed) ends the
