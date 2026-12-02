@@ -777,18 +777,27 @@ fn ios_run_t6_the_gate_answers_each_word_of_acib_front() {
     }
 }
 
+/// Workflow #479 IOS-PROBE (0.12.118): one line `acib hid-probe` answered on a phone, whole as it
+/// was printed (it names no device: the number is `acib`'s own count, every product `withheld`).
+/// Whether the main touchscreen is listed is a member of its `hid_surfaces` part.
+const PROBE_LINE_OF_A_PHONE: &str = r#"{"command":"hid_probe","device":5,"wait_ms":4000,"media_support":{"outcome":"answered","shape":{"kind":"dictionary","count":3,"members":[{"name":"supportedFeaturesDescription","kind":"text"},{"name":"supportedFeatures","kind":"number"},{"name":"avcFrameworkVersion","kind":"text"}]}},"stream_status":{"outcome":"answered","shape":{"kind":"dictionary","count":3,"members":[{"name":"sessions","kind":"list","count":0},{"name":"running","kind":"boolean","value":false},{"name":"runDurationSeconds","kind":"number"}]}},"hid_surfaces":{"outcome":"answered","surfaces":[{"service_id":257,"usage_page":13,"usage":4,"product":"withheld"},{"service_id":512,"usage_page":0,"usage":0,"product":"withheld"},{"service_id":1026,"usage_page":11,"usage":1,"product":"withheld"},{"service_id":1280,"usage_page":65377,"usage":91,"product":"withheld"},{"service_id":1281,"usage_page":1,"usage":2,"product":"withheld"}],"touchscreen":true},"stage_ms":{"usbmuxd":4,"proxy_tunnel":62,"discovery_handshake":24,"display_connection":1,"media_support":16,"stream_status":3,"hid_connection":1,"hid_surfaces":30}}"#;
+
 /// The open runs one read-only `acib hid-probe`: a probe that found the touchscreen opens the
 /// backend, its report `acib_touch` with its status, connection and input check passed; one whose
 /// HID service lists no touchscreen fails the open `ios_touchscreen_not_listed`, its report failed.
+/// Workflow #479 IOS-PROBE (0.12.118): the first answer is a phone's own line
+/// ([`PROBE_LINE_OF_A_PHONE`]); the word is read in the line's `hid_surfaces` part, so a line that
+/// carries it at its top alone, a shape `acib` never writes, is `acib_answer_unreadable`.
 #[test]
 fn ios_run_t7_the_open_probes_the_touch_and_reports_acib_touch() {
     let launcher = ScriptedLauncher::with(vec![
+        Script::answering(PROBE_LINE_OF_A_PHONE, true),
         Script::answering(
-            "{\"command\":\"hid-probe\",\"device\":3,\"media_support\":{\"outcome\":\"answered\"},\"stream_status\":{\"outcome\":\"answered\"},\"hid_surfaces\":{\"outcome\":\"answered\"},\"touchscreen\":true}",
+            "{\"command\":\"hid_probe\",\"device\":3,\"media_support\":{\"outcome\":\"answered\"},\"stream_status\":{\"outcome\":\"answered\"},\"hid_surfaces\":{\"outcome\":\"answered\",\"surfaces\":[],\"touchscreen\":false}}",
             true,
         ),
         Script::answering(
-            "{\"command\":\"hid-probe\",\"device\":3,\"media_support\":{\"outcome\":\"answered\"},\"stream_status\":{\"outcome\":\"answered\"},\"hid_surfaces\":{\"outcome\":\"answered\"},\"touchscreen\":false}",
+            "{\"command\":\"hid_probe\",\"device\":3,\"media_support\":{\"outcome\":\"answered\"},\"stream_status\":{\"outcome\":\"answered\"},\"hid_surfaces\":{\"outcome\":\"answered\"},\"touchscreen\":true}",
             true,
         ),
     ]);
@@ -801,7 +810,7 @@ fn ios_run_t7_the_open_probes_the_touch_and_reports_acib_touch() {
     assert_eq!(report.connection, BackendObservationStatus::Passed);
     assert_eq!(report.input_check, BackendObservationStatus::Passed);
 
-    let Err(error) = open_acib_touch(&source(&launcher), KEY, touch) else {
+    let Err(error) = open_acib_touch(&source(&launcher), KEY, Arc::clone(&touch)) else {
         panic!("no touchscreen opens nothing");
     };
     assert_eq!(problem_of(&error), IosInputProblem::IosTouchscreenNotListed);
@@ -813,7 +822,14 @@ fn ios_run_t7_the_open_probes_the_touch_and_reports_acib_touch() {
             .collect::<Vec<_>>(),
         [BackendObservationStatus::Failed]
     );
-    assert_eq!(launcher.verbs(), ["hid-probe", "hid-probe"]);
+
+    // The word at the top of the line alone is not read: the list was not seen to hold the screen.
+    let Err(error) = open_acib_touch(&source(&launcher), KEY, touch) else {
+        panic!("a line without the list's word opens nothing");
+    };
+    assert_eq!(problem_of(&error), IosInputProblem::AcibAnswerUnreadable);
+
+    assert_eq!(launcher.verbs(), ["hid-probe", "hid-probe", "hid-probe"]);
     for arguments in launcher.arguments() {
         assert!(arguments.iter().all(|argument| !argument.contains(SALT)));
     }

@@ -377,10 +377,11 @@ pub(super) fn host_of(
 }
 
 /// Workflow #479 IOS-RUN: `acib hid-probe`'s answer: its three parts answered, the main
-/// touchscreen listed.
+/// touchscreen listed. Workflow #479 IOS-PROBE (0.12.118): in the shape `acib` prints, the word in
+/// the line's `hid_surfaces` part beside its surfaces.
 pub(super) fn probed() -> Child {
     Child::answering(
-        b"{\"command\":\"hid-probe\",\"device\":3,\"media_support\":{\"outcome\":\"answered\"},\"stream_status\":{\"outcome\":\"answered\"},\"hid_surfaces\":{\"outcome\":\"answered\"},\"touchscreen\":true}\n".to_vec(),
+        b"{\"command\":\"hid_probe\",\"device\":3,\"wait_ms\":4000,\"media_support\":{\"outcome\":\"answered\"},\"stream_status\":{\"outcome\":\"answered\"},\"hid_surfaces\":{\"outcome\":\"answered\",\"surfaces\":[{\"service_id\":257,\"usage_page\":13,\"usage\":4,\"product\":\"withheld\"}],\"touchscreen\":true}}\n".to_vec(),
         true,
     )
 }

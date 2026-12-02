@@ -567,9 +567,20 @@ fn one_line(output: &[u8], line_limit: usize) -> Result<&[u8], IosInputProblem> 
 }
 
 /// The members of `acib hid-probe`'s line the Runtime reads; every other member is left unread.
+/// Workflow #479 IOS-PROBE (0.12.118): whether the main touchscreen is listed is a member of the
+/// line's `hid_surfaces` part, beside its surfaces (`apps/acib/README.md`, "Touching the screen";
+/// `acib`'s `Surfaces`), not of the line itself: read there. Until 0.12.117 it was read at the top
+/// of the line, where `acib` never wrote it, so no open of a real phone passed.
 #[derive(Deserialize)]
 struct AcibProbeLine {
     problem: Option<String>,
+    hid_surfaces: Option<AcibProbeSurfaces>,
+}
+
+/// The `hid_surfaces` part of `acib hid-probe`'s line: whether the main touchscreen is among the
+/// surfaces the HID service lists (absent when the list was not read).
+#[derive(Deserialize)]
+struct AcibProbeSurfaces {
     touchscreen: Option<bool>,
 }
 
@@ -616,7 +627,8 @@ fn read_probe(ended: ChildEnded) -> Result<(), IosInputFailure> {
             touch_problem_of(word).unwrap_or_else(|| of(IosInputProblem::AcibAnswerUnreadable))
         );
     }
-    match (success, line.touchscreen) {
+    let touchscreen = line.hid_surfaces.and_then(|surfaces| surfaces.touchscreen);
+    match (success, touchscreen) {
         (true, Some(true)) => Ok(()),
         (_, Some(false)) => Err(of(IosInputProblem::IosTouchscreenNotListed)),
         (false, _) => Err(of(IosInputProblem::IosTouchServiceFailed)),
