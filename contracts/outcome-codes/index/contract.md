@@ -136,7 +136,7 @@ column means. 930 codes.
 | `incomplete_lab_operation_success` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: incomplete lab operation success. |
 | `incomplete_resource_close_context` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: incomplete resource close context. |
 | `inconsistent_fact_observation` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: inconsistent fact observation. |
-| `input_backend_open_failed` | error | environment_fault | 0.12.0 | active | pending | TBD | A device self-check failed: input backend open failed. |
+| `input_backend_open_failed` | error | environment_fault | 0.12.0 | active | pending | written | A device self-check failed: input backend open failed. |
 | `input_backend_operation_failed` | error | environment_fault | 0.12.0 | active | pending | written | An input action on an instance's open input backend session failed. |
 | `input_check_failed` | error | environment_fault | 0.12.0 | active | pending | TBD | A device self-check failed: input check failed. |
 | `input_failed` | error | environment_fault | 0.12.0 | active | pending | TBD | The diagnostic code of a ledger diagnostic record: input failed. |

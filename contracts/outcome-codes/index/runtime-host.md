@@ -106,7 +106,7 @@ hand. The [summary](README.md) says what each column means. 1239 codes.
 | `capture_summary_state_inconsistent` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports capture summary state inconsistent. |
 | `catalog_activation_not_newer` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog activation not newer. |
 | `catalog_active_generation_changed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog active generation changed. |
-| `catalog_active_source_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog active source mismatch. |
+| `catalog_active_source_mismatch` | error | none | 0.12.0 | active | pending | written | The active policy catalog generation the Runtime's State holds (its reserved policy.catalog.active document) is not the generation the ledger's catalog records… |
 | `catalog_compile_failed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog compile failed. |
 | `catalog_directory_sync_failed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog directory sync failed. |
 | `catalog_failure_fact_undurable` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog failure fact undurable. |
@@ -764,7 +764,7 @@ hand. The [summary](README.md) says what each column means. 1239 codes.
 | `policy_approval_fact_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy approval fact missing. |
 | `policy_break_in_unread` | warning | none | 0.12.63 | active | pending | written | Workflow #463 U1b fix rounds 2 and 3 (contracts/policy-suspension.md, "Only during a package's break-in"): the break-in of a scheduled run of a linear_steps… |
 | `policy_budget_counter_overflow` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy budget counter overflow. |
-| `policy_budget_exhausted` | error | budget_or_permission | 0.12.0 | active | pending | TBD | The Runtime host reports policy budget exhausted. |
+| `policy_budget_exhausted` | error | budget_or_permission | 0.12.0 | active | pending | written | A scheduled dispatch of a pair (task, instance) is refused, or its candidate deferred, because a budget the catalog writes is spent on that instance: the next… |
 | `policy_budget_receipt_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy budget receipt invalid. |
 | `policy_budget_receipt_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy budget receipt mismatch. |
 | `policy_catalog_approval_conflict` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy catalog approval conflict. |
@@ -904,7 +904,7 @@ hand. The [summary](README.md) says what each column means. 1239 codes.
 | `policy_settlement_release_recovered` | info | none | 0.11.6 | active | pending | written | A start found a scheduled run whose dispatch has no outcome and whose lease has no lease.released under its run links, wrote the missing release (effect… |
 | `policy_state_ledger_incomplete` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy state ledger incomplete. |
 | `policy_task_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy task missing. |
-| `policy_task_paused` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy task paused. |
+| `policy_task_paused` | error | none | 0.12.0 | active | pending | written | A scheduled dispatch of a pair (task, instance) is refused, or its candidate deferred, because a failure paused the pair and no lift check found a package it… |
 | `policy_task_request_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy task request invalid. |
 | `policy_task_request_origin_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy task request origin mismatch. |
 | `policy_time_overflow` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy time overflow. |
@@ -1154,7 +1154,7 @@ hand. The [summary](README.md) says what each column means. 1239 codes.
 | `saved_source_root_unavailable` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports saved source root unavailable. |
 | `saved_target_ledger_unavailable` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports saved target ledger unavailable. |
 | `scheduler_cleanup_state_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports scheduler cleanup state mismatch. |
-| `scheduling_already_paused` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports scheduling already paused. |
+| `scheduling_already_paused` | error | none | 0.12.0 | active | pending | written | A pause request (PauseScheduling: actingctl pause, ac_pause, the console, or a tool's hold such as a recording's or a rescue row's) names a scope that is… |
 | `scheduling_not_paused` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports scheduling not paused. |
 | `scheduling_pause_carry_on_spawn_failed` | error | none | 0.12.73 | active | pending | written | The thread that carries the rest of a standing instance pause's stages on after its request answered (#480 PG-2c, contracts/scheduling-pause.md "Two modes")… |
 | `scheduling_pause_drain_count_overflow` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports scheduling pause drain count overflow. |
