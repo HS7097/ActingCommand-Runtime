@@ -5,8 +5,10 @@
 //! the emulators that started a short while ago and have not taken all their commit yet. The
 //! reserve an automatic start and the ladder's emulator-restart rung require is
 //! `emulator_control.start_commit_reserve_bytes` plus `emulator_control.start_ramp_reserve_bytes`
-//! for each emulator whose Start of any kind returned within `emulator_control.start_ramp_ms` and
-//! whose Stop of any kind has not returned since. Held so, the gate's records keep the reserve
+//! for each emulator of another instance than the asker's whose Start of any kind returned within
+//! `emulator_control.start_ramp_ms` and that no Stop of any kind has returned stopped since (the
+//! coordinator's rulings of 12-02: a failed Stop leaves it counted; the asker's own is never
+//! counted, its emulator does not run). Held so, the gate's records keep the reserve
 //! alone in `commit_reserve_bytes` and carry the share in `commit_ramp_reserve_bytes` and the
 //! emulators counted in `commit_ramp_count`; so does the ready line of the start that passes. With
 //! either key 0 the gate and its records are what they were.
@@ -19,6 +21,9 @@
 //! wait returns as soon as what it waits for is read, reported or recorded; `GATE_WAIT` only
 //! bounds a broken run. No clock is read in this file.
 
+use super::emulator_controller::{
+    FAKE_EMULATOR_PORT, ScriptedControl, running_state, stopped_state,
+};
 use super::gate_369_s6c::{GATE_WAIT, connectivity, control, send, stop};
 use super::gate_idle1p::{emulator_starts, stops, x_state};
 use super::*;
@@ -28,6 +33,8 @@ use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
     ConfigSettingChange, EmulatorInstanceAction, RuntimeConfigManifest, RuntimePayload,
 };
+use actingcommand_device::DeviceProcessPresence;
+use actingcommand_device::codes::DeviceStage;
 use actingcommand_host_metrics::{CommitSample, NetworkConnectivity};
 use actingcommand_runtime_config::emulator_control::START_RAMP_RESERVE_BYTES;
 use actingcommand_runtime_config::{
@@ -469,8 +476,8 @@ fn mem4_3_two_emulators_just_started_count_two_shares() {
 
 // An emulator stopped since its start counts no more. A starts at 0; B reads 20 GiB, above the
 // reserve and below the reserve and A's share, and waits (its read at 10 s says it still waited at
-// 5 s). A person stops A at 10 s: once that Stop has returned B goes on on the read it has, its
-// ready line naming the reserve alone.
+// 5 s). A person stops A at 10 s: once that Stop has returned A stopped, B goes on on the read it
+// has, its ready line naming the reserve alone.
 #[test]
 fn mem4_4_an_emulator_stopped_since_its_start_counts_no_more() {
     let root = TempDir::new().expect("tempdir");
@@ -772,6 +779,171 @@ fn mem4_8_an_instruction_sets_the_share_at_the_next_tick() {
     );
     assert_share(&ready, 0);
     assert_eq!(emulator_starts(&a_state), 1);
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close host");
+}
+
+/// The next Stop of `state`'s emulator fails: the vendor's command line exits 1 (its process check
+/// unknown), and the one status read after it finds the emulator stopped or, `stopped` false,
+/// running on its port.
+fn fail_next_stop(state: &FakeState, stopped: bool) {
+    state.emulator.script_control(
+        EmulatorInstanceAction::Stop,
+        ScriptedControl::Failed {
+            stage: DeviceStage::MumuManagerControlExit.location(),
+            exit_code: Some(1),
+            last_state: None,
+            device_process_present: Some(DeviceProcessPresence::Unknown),
+        },
+    );
+    state.emulator.script_read(if stopped {
+        stopped_state()
+    } else {
+        running_state(FAKE_EMULATOR_PORT)
+    });
+}
+
+/// How many times the automatic start of `alias` was reported started among `lines`.
+fn started_count(lines: &[Outcome], alias: &str) -> usize {
+    lines
+        .iter()
+        .filter(|line| {
+            line.is(HostCode::EmulatorAutostartStarted)
+                && line.value("alias") == Some(&json!(alias))
+        })
+        .count()
+}
+
+// A failed Stop leaves its emulator counted to the window's end (the coordinator's ruling of
+// 12-02). A starts at 0; B reads 20 GiB, above the reserve and below the reserve and A's share, and
+// waits. A person's Stop of A at 5 s fails (the vendor's command line exits 1, the status read
+// after it finds A running): B still waits at 10 s, as its read at 15 s says. A's next Stop, at
+// 15 s, returns A stopped, and B goes on on the read it has, its ready line naming the reserve
+// alone.
+#[test]
+fn mem4_9_a_failed_stop_leaves_its_emulator_counted() {
+    let root = TempDir::new().expect("tempdir");
+    let (a, b) = (instance_id(), instance_id());
+    let (a_state, b_state) = (x_state(), x_state());
+    let clock = Arc::new(ManualRuntimeClock::new(1_000, 0));
+    let commit = scripted_commit(vec![32 * GIB], 20 * GIB);
+    let host = mem4_host(
+        &root,
+        &[(A, a, &a_state), (B, b, &b_state)],
+        &[A, B],
+        &clock,
+        &commit,
+        json!({}),
+    );
+    stop(&host, A, 8_901);
+    stop(&host, B, 8_902);
+
+    assert_eq!(host.enqueue_emulator_autostart().expect("enqueue"), 2);
+    assert_eq!(next_read(&commit), 32 * GIB, "A's read");
+    await_started(&host, A);
+    assert_eq!(next_read(&commit), 20 * GIB, "B's first read");
+    let lines = await_one(&host, HostCode::EmulatorAutostartCommitShort);
+    assert_share(&the_one(&lines, HostCode::EmulatorAutostartCommitShort), 1);
+    clock.advance(READ_MS);
+    assert_eq!(next_read(&commit), 20 * GIB, "B's read at 5 s");
+
+    fail_next_stop(&a_state, false);
+    let failed = control(&host, A, EmulatorInstanceAction::Stop, 8_903);
+    assert_eq!(failed.state(), RuntimeReceiptState::Failed, "{failed:?}");
+    clock.advance(READ_MS);
+    assert_eq!(next_read(&commit), 20 * GIB, "B's read at 10 s");
+    clock.advance(READ_MS);
+    assert_eq!(next_read(&commit), 20 * GIB, "B's read at 15 s");
+    assert_eq!(emulator_starts(&b_state), 0, "held after the failed Stop");
+
+    stop(&host, A, 8_904);
+    let lines = await_started(&host, B);
+    assert_eq!(
+        stamp(&host),
+        Some(3 * READ_MS),
+        "B's Start after A's Stop returned it stopped"
+    );
+    assert_eq!(
+        stops(&a_state),
+        3,
+        "A's Stop before the enqueue, the failed one and the last"
+    );
+    let ready = the_one(&lines, HostCode::EmulatorAutostartCommitReady);
+    assert_eq!(ready.value("alias"), Some(&json!(B)));
+    assert_share(&ready, 0);
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close host");
+}
+
+// The asker's own Start is never counted (the coordinator's ruling of 12-02): it asks because its
+// emulator does not run now. A starts at 0, the one emulator in the window. A person's Stop of A
+// at 1 s fails, though the status read after it finds A stopped: A stays counted for others, so
+// B's rung, reading 20 GiB, above the reserve and below the reserve and A's share, is held with one
+// emulator counted. A's automatic start again at 2 s, its own Start the only one in the window,
+// reads the same 20 GiB and goes on at its first read on the reserve alone, its ready line naming
+// no share.
+#[test]
+fn mem4_10_the_askers_own_start_within_the_window_is_not_counted() {
+    const LATER_MS: u64 = 1_000;
+    let root = TempDir::new().expect("tempdir");
+    let (a, b) = (instance_id(), instance_id());
+    let (a_state, b_state) = (x_state(), x_state());
+    let clock = Arc::new(ManualRuntimeClock::new(1_000, 0));
+    let commit = scripted_commit(vec![32 * GIB], 20 * GIB);
+    let host = mem4_host(
+        &root,
+        &[(A, a, &a_state), (B, b, &b_state)],
+        &[A],
+        &clock,
+        &commit,
+        json!({}),
+    );
+    stop(&host, A, 9_001);
+
+    assert_eq!(host.enqueue_emulator_autostart().expect("enqueue"), 1);
+    assert_eq!(next_read(&commit), 32 * GIB, "A's first read");
+    await_started(&host, A);
+    assert_eq!(stamp(&host), Some(0), "A's first Start at 0");
+
+    clock.advance(LATER_MS);
+    fail_next_stop(&a_state, true);
+    let failed = control(&host, A, EmulatorInstanceAction::Stop, 9_002);
+    assert_eq!(failed.state(), RuntimeReceiptState::Failed, "{failed:?}");
+    let held = host
+        .rung_start_held_for_test(B)
+        .expect("the rung's ask")
+        .expect("B's rung held by A's share");
+    assert_eq!(next_read(&commit), 20 * GIB, "B's rung's read");
+    assert!(
+        held.is(HostCode::RecoveryEmulatorStartCommitShort),
+        "{held:?}"
+    );
+    assert_share(&held, 1);
+
+    clock.advance(LATER_MS);
+    assert_eq!(
+        host.enqueue_emulator_autostart().expect("enqueue"),
+        1,
+        "A's endpoint pending again"
+    );
+    assert_eq!(next_read(&commit), 20 * GIB, "A's read at 2 s");
+    let lines = await_lines(&host, |lines| started_count(lines, A) == 2);
+    assert_eq!(
+        stamp(&host),
+        Some(2 * LATER_MS),
+        "A's second Start at 2 s, at its first read"
+    );
+    let ready = the_one(&lines, HostCode::EmulatorAutostartCommitReady);
+    assert_eq!(ready.value("alias"), Some(&json!(A)));
+    assert_eq!(
+        ready.value("commit_available_bytes"),
+        Some(&json!(20 * GIB))
+    );
+    assert_share(&ready, 0);
+    assert_eq!(
+        (emulator_starts(&a_state), emulator_starts(&b_state)),
+        (2, 0)
+    );
     assert!(host.fatal_error().expect("runtime health").is_none());
     host.close().expect("close host");
 }

@@ -320,11 +320,11 @@
     },
     "commit_ramp_reserve_bytes": {
       "type": "integer",
-      "description": "The share, in bytes, the start gate adds to its reserve for the emulators just started: emulator_control.start_ramp_reserve_bytes for each of the commit_ramp_count emulators whose Start returned within emulator_control.start_ramp_ms and whose Stop has not returned since (#503 MEM-4). commit_reserve_bytes stays the reserve alone; the gate requires the two together."
+      "description": "The share, in bytes, the start gate adds to its reserve for the emulators just started: emulator_control.start_ramp_reserve_bytes for each of the commit_ramp_count emulators (#503 MEM-4). commit_reserve_bytes stays the reserve alone; the gate requires the two together."
     },
     "commit_ramp_count": {
       "type": "integer",
-      "description": "How many emulators the start gate counted as just started: each one whose Start of any kind returned within emulator_control.start_ramp_ms and whose Stop of any kind has not returned since, an emulator started again counted once (#503 MEM-4)."
+      "description": "How many emulators the start gate counted as just started: each one of another instance than the asker's whose Start of any kind returned within emulator_control.start_ramp_ms and that no Stop has returned stopped since (a failed Stop leaves it counted), an emulator started again counted once from its latest Start (#503 MEM-4)."
     },
     "desktop": {
       "type": "name",

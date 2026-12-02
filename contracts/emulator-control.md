@@ -1630,9 +1630,13 @@ configuration does not carry it (a host started without actingd's manifest).
   commit over minutes after its Start returns, so the reserve the gate requires, of an automatic
   start and of the ladder's rung alike, is `start_commit_reserve_bytes` plus
   `emulator_control.start_ramp_reserve_bytes` (default 6 GiB) for each emulator whose Start of any
-  kind returned within `emulator_control.start_ramp_ms` (default 5 minutes) and whose Stop of any
-  kind has not returned since (both noted where every Start and every Stop meets the provider; an
-  emulator started again counts once). The gate's records keep the reserve alone in
+  kind returned within `emulator_control.start_ramp_ms` (default 5 minutes), counted from its
+  latest Start and once. Only a Stop of any kind that returns the emulator stopped ends its share;
+  after a Stop that failed the emulator most likely still runs, and it counts to the window's end.
+  The asker's own instance is never counted: an automatic start (the daemon start's, the watch's
+  restart, an idle wake) asks because its emulator does not run now, so the share its last Start
+  left has no process any more, and the ladder's rung asks for the emulator it stops itself. The
+  gate's records keep the reserve alone in
   `commit_reserve_bytes` and, while the share is not 0, add it (`commit_ramp_reserve_bytes`) and
   the emulators counted (`commit_ramp_count`); either key `0`, or the reserve `0`, turns the share
   off and leaves the gate as it was.

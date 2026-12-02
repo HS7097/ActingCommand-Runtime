@@ -51,9 +51,11 @@
 //! revision 41) adds the share of the emulators just started to the start gate's reserve:
 //!
 //! - `start_ramp_ms` (default 300 000; `0..=3600000`, `0` counts none): how long after an
-//!   emulator's Start of any kind returned the gate still counts it, unless its Stop has returned;
+//!   emulator's Start of any kind returned the gate still counts it, unless a Stop has returned it
+//!   stopped (a failed Stop leaves it counted);
 //! - `start_ramp_reserve_bytes` (default 6 442 450 944, 6 GiB; `0` adds none): what the gate adds
-//!   to `start_commit_reserve_bytes` for each emulator it counts.
+//!   to `start_commit_reserve_bytes` for each emulator it counts, of another instance than the
+//!   asker's.
 //!
 //! The gate reads both at every ask, as the other two; either `0`, or the reserve `0`, turns the
 //! share off. No per-instance form.
@@ -406,9 +408,10 @@ impl EmulatorStartGateConfig {
     }
 
     /// #503 MEM-4: the window and the share of each emulator the gate counts in it, in effect: the
-    /// gate requires `commit_reserve_bytes` plus `ramp_reserve_bytes` for each emulator whose Start
-    /// returned within `ramp_ms` and whose Stop has not returned since. None (the share off, the
-    /// gate the reserve alone) while either key or the reserve is `0`.
+    /// gate requires `commit_reserve_bytes` plus `ramp_reserve_bytes` for each emulator of another
+    /// instance than the asker's whose Start returned within `ramp_ms` and that no Stop has
+    /// returned stopped since. None (the share off, the gate the reserve alone) while either key
+    /// or the reserve is `0`.
     pub fn ramp_in_effect(&self) -> Option<(u64, u64)> {
         if self.ramp_ms == 0 || self.ramp_reserve_bytes == 0 || self.commit_reserve_bytes == 0 {
             None

@@ -148,11 +148,14 @@
 //! production 12-02: an emulator takes its commit over minutes after its Start returns, so the
 //! next start read the headroom from before it, and two emulators took theirs at once): the
 //! reserve the gate requires is `emulator_control.start_commit_reserve_bytes` plus
-//! `emulator_control.start_ramp_reserve_bytes` for each emulator whose Start of any kind returned
-//! within `emulator_control.start_ramp_ms` and whose Stop of any kind has not returned since
-//! (`StartGateMemory::ramping`: noted where every Start returns, `note_emulator_start_returned`,
-//! an emulator started again counted once, and forgotten where every Stop returns,
-//! `note_emulator_stop_returned`). Both keys are read in effect at every ask, as the other two;
+//! `emulator_control.start_ramp_reserve_bytes` for each emulator of another instance than the
+//! asker's whose Start of any kind returned within `emulator_control.start_ramp_ms` and that no
+//! Stop of any kind has returned stopped since (`StartGateMemory::ramping`: noted where every
+//! Start returns, `note_emulator_start_returned`, an emulator started again counted once from its
+//! latest Start, and forgotten where a Stop returns the emulator stopped,
+//! `note_emulator_stop_returned`; a failed Stop leaves it to the window's end, and the asker's own
+//! is not counted, since it asks because its emulator does not run: the coordinator's rulings of
+//! 12-02). Both keys are read in effect at every ask, as the other two;
 //! either `0`, or the reserve `0`, turns the share off. The rung asks the same function, so the
 //! share holds it too. Held by the reserve and the share, the gate's records keep the reserve
 //! alone in `commit_reserve_bytes` and add the share (`commit_ramp_reserve_bytes`) and the
@@ -297,8 +300,8 @@ type RungControlHook = (
 /// whether the commit reads are failing. #503 MEM-3 fix round 1 (register §1.573, ruling 1): and
 /// the instance whose emulator-restart rung passed the gate while its Start has not returned (set
 /// at the pass, cleared by that Start's return or by `RungStartMark`'s drop). #503 MEM-4: and,
-/// for each emulator whose Start of any kind returned and whose Stop of any kind has not returned
-/// since, when its latest Start returned (on the Runtime's monotonic clock). Memory only.
+/// for each emulator whose Start of any kind returned and that no Stop has returned stopped since,
+/// when its latest Start returned (on the Runtime's monotonic clock). Memory only.
 #[derive(Default)]
 struct StartGateMemory {
     last_start_returned_ms: Option<u64>,
@@ -459,12 +462,13 @@ impl StartGateMemory {
     /// the reserve is 0), `fresh` whether it was taken at this tick. The headroom holds while the
     /// read is a sample below the reserve; a failed read holds nothing. The spacing holds until
     /// `spacing_ms` after the latest Start returned. #503 MEM-4: the reserve the headroom holds
-    /// below is the reserve plus the share of the emulators just started at `now_ms`
-    /// (`ramp_share`).
+    /// below is the reserve plus the share of the emulators just started at `now_ms`, of instances
+    /// other than the asker's (`ramp_share`).
     fn decide(
         &mut self,
         now_ms: u64,
         settings: EmulatorStartGateConfig,
+        asker: InstanceId,
         read: Option<CommitRead>,
         fresh: bool,
     ) -> (GateVerdict, Option<GateNote>) {
@@ -479,7 +483,7 @@ impl StartGateMemory {
                 Some(CommitRead::Failed(_)) | None => {}
             }
         }
-        let ramp = self.ramp_share(now_ms, settings);
+        let ramp = self.ramp_share(now_ms, settings, asker);
         let required_bytes = settings
             .commit_reserve_bytes
             .saturating_add(ramp.map_or(0, |share| share.bytes));
@@ -538,15 +542,24 @@ impl StartGateMemory {
     }
 
     /// #503 MEM-4: the share the gate adds to its reserve at `now_ms`: `start_ramp_reserve_bytes`
-    /// for each emulator whose latest Start returned less than `start_ramp_ms` before and whose
-    /// Stop has not returned since (`ramping`). None while the share is off
+    /// for each emulator whose latest Start returned less than `start_ramp_ms` before and that no
+    /// Stop has returned stopped since (`ramping`), but the asker's own (the coordinator's ruling of
+    /// 12-02: the asker asks because its emulator does not run now, so the share its last Start
+    /// left has no process any more). None while the share is off
     /// (`EmulatorStartGateConfig::ramp_in_effect`) or no emulator counts.
-    fn ramp_share(&self, now_ms: u64, settings: EmulatorStartGateConfig) -> Option<RampShare> {
+    fn ramp_share(
+        &self,
+        now_ms: u64,
+        settings: EmulatorStartGateConfig,
+        asker: InstanceId,
+    ) -> Option<RampShare> {
         let (ramp_ms, each_bytes) = settings.ramp_in_effect()?;
         let count = self
             .ramping
-            .values()
-            .filter(|returned_ms| now_ms < returned_ms.saturating_add(ramp_ms))
+            .iter()
+            .filter(|(instance_id, returned_ms)| {
+                **instance_id != asker && now_ms < returned_ms.saturating_add(ramp_ms)
+            })
             .count();
         if count == 0 {
             return None;
@@ -564,7 +577,7 @@ impl StartGateMemory {
         self.ramping.insert(instance_id, now_ms);
     }
 
-    /// #503 MEM-4: the Stop of the emulator of `instance_id` returned: it counts no more.
+    /// #503 MEM-4: a Stop returned the emulator of `instance_id` stopped: it counts no more.
     fn stop_returned(&mut self, instance_id: InstanceId) {
         self.ramping.remove(&instance_id);
     }
@@ -1988,7 +2001,9 @@ impl HostShared {
             if rung && let Some(behind) = held.rung_behind() {
                 return (behind, None);
             }
-            let (verdict, note) = held.gate.decide(now_ms, settings, latest, fresh);
+            let (verdict, note) =
+                held.gate
+                    .decide(now_ms, settings, asker.instance_id, latest, fresh);
             if rung && verdict == GateVerdict::Open {
                 held.gate.rung_starting = Some(asker.instance_id);
             }
@@ -2185,9 +2200,10 @@ impl HostShared {
 
     /// #503 MEM-4: an emulator Stop of any kind of `instance_id` (a person's, an agent's or the
     /// Lab's, a restart's Stop phase, the ladder's restart rung's, an idle action's or relief's)
-    /// returned from the provider now, whatever its result: the emulator counts no more among those
-    /// just started. Called where every Stop meets the provider (`perform_control_phase`), as the
-    /// Start's return is. A test build without the commit seam notes nothing.
+    /// returned the emulator stopped now: it counts no more among those just started. Called where
+    /// every Stop returns from the provider (`perform_control_phase`), for a Stop that returned the
+    /// emulator stopped only (the coordinator's ruling of 12-02: a failed Stop leaves its emulator
+    /// counted to the window's end). A test build without the commit seam notes nothing.
     pub(super) fn note_emulator_stop_returned(
         &self,
         instance_id: InstanceId,
