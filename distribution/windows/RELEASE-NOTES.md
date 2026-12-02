@@ -9,6 +9,30 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.118
+
+本版是 v0.12.117 之后的 1 张 PR：#479 IOS-PROBE #2020。
+**写这段说明时（12-02 14:44 JST）生产上跑的是 v0.12.117（12-02 14:01 起）。**
+接口：都不变（`ledger` [3, 12]、`actingd-config` [5, 40]、`runtime-client` [12, 19]、`package` [3, 41]），可以退回 v0.12.117。状态回答的形状和 v0.12.117 一样。没有新结果码、新操作、新配置键。
+**使用中的安装会碰到的**：
+- 没有 iOS 手机实例的安装：什么都不变。
+- **有 iOS 手机实例的安装：v0.12.116 和 v0.12.117 上，手机实例的输入一定打不开**（`input_backend_open_failed`；实例显示 `instance_unavailable`，来源是自检），手机上一趟任务都派不出去。这一版修了。
+
+- **为什么**：Runtime 打开手机的输入之前，先跑一次只读的 `acib hid-probe`，看手机的 HID 服务有没有列出主触摸屏。`acib` 把这个结论写在答案的 `hid_surfaces` 一节里（`hid_surfaces.touchscreen`），Runtime 却到答案的最外层去找，永远找不到，于是每次都判成「答案读不懂」。测试里用的是手写的假答案，最外层带着这个成员，所以一直是绿的；第一台手机实例接进生产（v0.12.117 装上以后）当场撞上。
+
+- **改了什么**：
+  - 读 `hid_surfaces.touchscreen`。
+  - 测试里的假答案换成 `acib` 实际打印的样子，其中一条是真机上录下的原样一行（里面没有任何设备标识）；最外层带这个成员、而 `hid_surfaces` 里没有的那种写法，现在判「读不懂」。
+  - 别的 `acib` 命令（截图、读前台、起停应用、点按、拖动、释放）的答案读法，拿真机上录下的输出逐个对过，都对得上，没有改。
+
+- **部署和退路**：
+  - 接口不变，自动部署会照常装上；可以退回 v0.12.117，退回以后手机实例又会不可用。
+  - 没有要配的。
+
+- **已知的、留下的**：
+  - 手机的输入打开失败时，记录里只有 `input_backend_open_failed`，没有带上 `acib` 说的原因，这次是靠手动重跑同一条命令才查到的。下一片补上。
+  - 手机上整趟任务（起应用、认页面、点按）还没有在生产上跑通过，这一版装上以后才开始验。
+
 ## v0.12.117
 
 本版是 v0.12.116 之后的 1 张 PR：#479 INST-H #2018。
