@@ -518,9 +518,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "ac_material: the material is larger than an export may be.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "ac_material: the material is larger than an export may be. A whole read of a committed material refuses a material above its bound before reading it: ac_material's export and ac_observe's frame (the MCP server), the Lab's material read whole into a file and actingctl observe --export's frame, each bounded at 32 MiB (the export bound); report export's diagnostic stream (8 MiB) and frames (32 MiB each), where it is the cause of report_part_missing with report_part_reason too_large (contracts/problem-report.md); and the unresolved readings of run show and of a standard-pack trial (a diagnostic stream above 8 MiB), answered in unresolved_readings_unread and passed_over_unread. actual_bytes is the material's size and limit_bytes the bound it passed. Nothing is read or written, and the material stays in the ledger.",
+      "common_causes": "A long run whose task diagnostic stream grew past 8 MiB; a frame or another material past 32 MiB.",
+      "handling": "Nothing in the Runtime is wrong. A JSON or text material can still be read in ranges: ac_material's text mode (the Lab's material with an offset) reads at most 8192 bytes from offset and names next_offset. A report export goes on without that part; a run's end and records are unchanged by readings left unread."
     },
     "material_export_failed": {
       "category": "error",
