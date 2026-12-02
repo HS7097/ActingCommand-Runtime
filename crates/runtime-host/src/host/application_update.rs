@@ -7,7 +7,11 @@
 //!   rung's) that a shared interrupt page with `result: application_update_required` ended
 //!   (`standard_pack.rs`, `handle_shared_interrupt`);
 //! - false, before the successful terminal of a `store_update` package's own run, scheduled or
-//!   direct (`append_contained_task_terminal`);
+//!   direct (`append_contained_task_terminal`), and (#503 UPD-START) of a run of the instance's
+//!   own startup package, however it started (direct, scheduled, the switch before a run, a
+//!   ladder rung, an emulator start), at the same place, after its readings, from the same source,
+//!   while the fact is true (`HostShared::startup_run_clears_update`; the package its
+//!   configuration registers, told by location);
 //! - false, at the start, for each configured instance that has no record yet (beside the
 //!   policy instance seeds); a record already there, `true` included, is kept.
 //!
@@ -57,6 +61,32 @@ impl HostShared {
             now_unix_ms.max(record.observed_at_unix_ms.saturating_add(1))
         });
         self.publish_application_update(alias, required, source_snapshot_id, observed_at_unix_ms)
+    }
+
+    /// #503 UPD-START: whether a successful run of `task_request` on the instance (`instance_id`,
+    /// `alias`) clears its `health.application.update_required` before its terminal: the fact is
+    /// true now and the run's package is the instance's own startup package
+    /// (`HostShared::runs_own_startup_package`). An ordinary start (the fact false, or never
+    /// written) leaves no record.
+    pub(super) fn startup_run_clears_update(
+        &self,
+        instance_id: InstanceId,
+        alias: &str,
+        task_request: &ContainedTaskRequest,
+    ) -> RuntimeHostResult<bool> {
+        let scope = FactScope::Instance {
+            instance_id: alias.to_owned(),
+        };
+        let required = FactContent::Inline {
+            value: ContractFactValue::Boolean(true),
+        };
+        if !self
+            .active_fact_revision(&scope, APPLICATION_UPDATE_FACT_KEY)?
+            .is_some_and(|(record, _, _)| record.content == required)
+        {
+            return Ok(false);
+        }
+        self.runs_own_startup_package(instance_id, task_request)
     }
 
     /// Publishes one record of the instance `alias`'s `health.application.update_required`:
@@ -135,14 +165,15 @@ impl HostShared {
     }
 
     /// Before a run's terminal (design §3.3): a `store_update` package's successful run clears
-    /// its instance's fact. A store refusal fails the run instead (its terminal carries the
-    /// refusal; the fact stays as it was); a fatal failure poisons it. Every other terminal
-    /// writes nothing.
+    /// its instance's fact, and so does (#503 UPD-START) a successful run of the instance's own
+    /// startup package (the draft's `update_clear_alias` names the instance of either). A store
+    /// refusal fails the run instead (its terminal carries the refusal; the fact stays as it
+    /// was); a fatal failure poisons it. Every other terminal writes nothing.
     pub(super) fn clear_application_update_before_terminal(
         &self,
         draft: &mut ContainedTaskTerminalDraft,
     ) -> Result<Option<RequestFailure>, RequestFailure> {
-        let Some(alias) = draft.store_update_alias.take() else {
+        let Some(alias) = draft.update_clear_alias.take() else {
             return Ok(None);
         };
         if draft.outcome != TaskOutcome::Success {

@@ -313,10 +313,11 @@ pub(super) struct ContainedTaskTerminalDraft {
     pub(super) task_timing: Option<Box<actingcommand_contract::TaskTimingObservations>>,
     /// Readings a successful run took (Workflow #335 S5b, #384 D2-S2); in memory only.
     pub(super) resource_readings: Option<ContainedTaskResourceReadings>,
-    /// UPD-1 (design §3.3): the instance alias of a `store_update` package's own run; its
-    /// successful terminal first records the instance's `health.application.update_required`
-    /// false. In memory only.
-    pub(super) store_update_alias: Option<String>,
+    /// UPD-1 (design §3.3): the instance alias of a run whose successful terminal first records
+    /// the instance's `health.application.update_required` false: a `store_update` package's own
+    /// run, or (#503 UPD-START) a run of the instance's own startup package, however it started.
+    /// In memory only.
+    pub(super) update_clear_alias: Option<String>,
 }
 
 /// The failure point's verdict that a failed run must pause its task: the terminal's
@@ -10102,7 +10103,7 @@ impl HostShared {
                             capture_summary,
                             task_timing: Some(task_timing.clone()),
                             resource_readings: None,
-                            store_update_alias: None,
+                            update_clear_alias: None,
                         },
                     );
                     let task_terminal = task_terminal.map_err(|refused| {
@@ -10253,7 +10254,7 @@ impl HostShared {
                             capture_summary,
                             task_timing: Some(task_timing.clone()),
                             resource_readings: None,
-                            store_update_alias: None,
+                            update_clear_alias: None,
                         },
                     );
                     let event = event.map_err(|refused| {
@@ -10401,7 +10402,7 @@ impl HostShared {
                         capture_summary,
                         task_timing: Some(task_timing.clone()),
                         resource_readings: None,
-                        store_update_alias: None,
+                        update_clear_alias: None,
                     },
                 );
                 let event = event.map_err(|refused| {
@@ -10510,6 +10511,27 @@ impl HostShared {
                 )),
             ));
         }
+        // #503 UPD-START (contracts/instance-fact-store.md, "Application update facts"): whether a
+        // successful run, one of the instance's own startup package (the one its configuration
+        // registers, told by location), finds its fact true and so clears it
+        // (`HostShared::startup_run_clears_update`).
+        let startup_clears = if outcome.outcome == TaskOutcome::Success {
+            match self.startup_run_clears_update(token.instance_id(), instance_alias, task_request)
+            {
+                Ok(clears) => clears,
+                Err(error) => {
+                    return Err(self.cleanup_composite_failure_with_run_links(
+                        request,
+                        token,
+                        connection_id,
+                        run_links,
+                        RequestFailure::poison_without_terminal(error),
+                    ));
+                }
+            }
+        } else {
+            false
+        };
         let capture_summary =
             match summary_unless_capacity_refused(capture_evidence.finalize(outcome.outcome, self))
             {
@@ -10536,7 +10558,7 @@ impl HostShared {
                             capture_summary: None,
                             task_timing: Some(task_timing),
                             resource_readings: None,
-                            store_update_alias: None,
+                            update_clear_alias: None,
                         },
                     );
                     let event = event.map_err(|refused| {
@@ -10600,9 +10622,9 @@ impl HostShared {
                     adjustments: adjustment_plan,
                     lists: taken_list_readings,
                 }),
-                // UPD-1 (design §3.3): a store update package's success clears the fact.
-                store_update_alias: prepared
-                    .declares_store_update()
+                // UPD-1 (design §3.3): a store update package's success clears the fact; #503
+                // UPD-START: so does a success of the instance's own startup package.
+                update_clear_alias: (prepared.declares_store_update() || startup_clears)
                     .then(|| instance_alias.to_owned()),
             },
         );
@@ -12534,7 +12556,8 @@ impl HostShared {
             };
             // UPD-1 (design §3.3): a store update package's successful run (its readings, if
             // any, published) clears its instance's `health.application.update_required` before
-            // its terminal; a store refusal fails the run instead.
+            // its terminal, and so does (#503 UPD-START) a successful run of the instance's own
+            // startup package; a store refusal fails the run instead.
             let reading_failure = match reading_failure {
                 Some(failure) => Some(failure),
                 None => self.clear_application_update_before_terminal(&mut draft)?,

@@ -1467,7 +1467,8 @@ store, the game's update dialog invokes the store update package automatically; 
 §1.215). Whether the instance's game client waits for its update: a run met the page that
 `interrupts.json` declares with `result: "application_update_required"`
 ([package-reference.md](package-reference.md), "Standard package root"), and no store update
-package's run has succeeded there since.
+package's run, nor (#503 UPD-START, since 0.12.122) a run of the instance's own startup package,
+has succeeded there since.
 
 | Key | Value | Scope |
 | --- | --- | --- |
@@ -1489,6 +1490,19 @@ package's run has succeeded there since.
     declares `store_update`, scheduled or direct (`application_update:run:<run_id>`), after its
     readings are published. A refusal of the store fails the run instead (its terminal carries
     the refusal; the fact stays as it was). A failed store update run writes nothing.
+  - `false` (#503 UPD-START, since 0.12.122), the same way, before the successful terminal of a
+    run of the instance's own startup package while the active record is `true`: the package its
+    configuration registers (`startup_package`,
+    [application-lifecycle.md](application-lifecycle.md)), however the run started (a direct run,
+    a scheduled one, the switch before a run, a ladder rung, an emulator start or restart), after
+    its readings, `application_update:run:<run_id>`.
+    The run's package is the startup package when its path and the registered one resolve to one
+    location (each path resolved by the file system, so two spellings of one file are one, as a
+    client that resolves its path sends it); a copy elsewhere, even byte for byte, is not, and an
+    instance that registers none has no such run. An ordinary start (the record `false`, or none
+    yet) writes nothing. A refusal of the store fails the run as above; a failed run writes
+    nothing. A startup package that succeeds shows that the client starts; written wrongly, the
+    fact turns true again at the next run that meets the update dialog.
   - `false`, at the start, beside the policy instance seeds ("Seeding at startup"), for each
     configured policy instance that has no record of the key (`application_update:seed`), so a
     store update rule's trigger is never Unknown. A record already there (`true` included) is
@@ -1505,7 +1519,10 @@ package's run has succeeded there since.
   publication path of the Runtime, is refused before the fact write gate as the non-fatal request
   error `application_update_key_reserved` (`fact_key`), with nothing appended. To lift the gate by
   hand, run the instance's store update package directly (`ac_run_pack`): its success clears the
-  fact, also when no update was needed.
+  fact, also when no update was needed. For a game without a store update package (#503
+  UPD-START), update the client and run the instance's startup package directly: its success
+  clears the fact, since it shows that the client starts, and a client still out of date meets
+  the dialog again and keeps the fact true.
 - **Lifetime.** The record never expires. A restart (it is an ordinary tagged record, loaded with
   the store), a takeover, and an emulator stop or restart leave it as it is: the client is still
   the old one. A timeline event whose `invalidates_fact_prefixes` covers the key (the key or any

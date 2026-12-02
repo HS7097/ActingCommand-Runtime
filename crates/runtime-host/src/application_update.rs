@@ -7,7 +7,8 @@
 //!   instance-scoped boolean of the `health.` family that only the Runtime writes
 //!   (`application_update_key_reserved` refuses it from a client). True before the terminal of
 //!   a run that a shared interrupt page with `result: application_update_required` ended; false
-//!   before the successful terminal of a `store_update` package's own run; false as a start's seed
+//!   before the successful terminal of a `store_update` package's own run, or (#503 UPD-START) of
+//!   a run of the instance's own startup package; false as a start's seed
 //!   of a configured instance with no record, observed at the earliest valid time
 //!   ([`APPLICATION_UPDATE_SEED_OBSERVED_AT_UNIX_MS`], fix round 2), never at the start's own
 //!   time. It never expires and carries no `invalidate_on`; a
