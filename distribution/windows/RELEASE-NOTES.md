@@ -9,6 +9,30 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.121
+
+本版是 v0.12.120 之后的 1 张 PR：#479 TPL-LIVE #2029。
+**写这段说明时（12-02 21:55 JST）生产上跑的是 v0.12.119（12-02 19:11 起）。v0.12.120 发布后没有装上生产（发布时正有人在设备上操作，暂缓了自动部署），这一版带着它的全部内容一起上：从 v0.12.119 直接装到这一版的，把 v0.12.120 的说明也读一遍。**
+接口：和 v0.12.120 一样，都不变（`actingd-config` [5, 41]、`ledger` [3, 12]、`runtime-client` [12, 19]、`package` [3, 41]）。可以退回 v0.12.120、v0.12.119（退回 v0.12.119 的条件见 v0.12.120 的说明）。状态回答的形状不变；没有新结果码、新操作、新配置键。
+**使用中的安装会碰到的**：
+- 没有带模板容差的实例的安装：Lab 的答案逐字节不变。只有两处拒绝的写法变了：给 `ensure --capture`、`do --capture --dry-run`、`wait --capture`、`recover --capture` 一个 Runtime 没注册的实例别名，现在在取帧之前就拒（`instance_not_found`）；没有 Runtime 时 `recover --capture` 报 `runtime_not_running`（原来是 `device_error`）。
+- **有带模板容差的实例的安装（比如真手机）**：下面这几条实时路径以前比这台实例的正式运行更严，同一帧一边过一边不过；现在一致了。
+
+- **为什么**：一台实例可以带模板容差（`instance.<id>.execution.template_allowance_milli`，v0.12.116），它的正式运行、以及在 Runtime 这边判的 Lab 动词（`observe --capture`、`do --capture`、`do --operation`）都按放宽后的门槛判。可是另外几条实时路径是经 Runtime 取帧、在 Lab 这边自己判的，用的是不带容差的门槛。
+
+- **改了什么**：
+  - `do --capture --dry-run`、`ensure --capture`（只规划的和真按的）、`wait --capture`（等页面和等目标稳定）、`recover --capture` 在取帧之前先向 Runtime 读一次这台实例现在生效的模板容差，再按它判。读的是 Runtime 自己记下的生效配置，用配置库同一个读法，所以和这台实例正式运行准备时用的是同一个值；用指令改了容差，下一次就跟着变。
+  - 容差大于 0 时答案里带 `template_allowance_milli`，靠容差才过的模板在证据里标 `allowance`；容差是 0 的实例答案不变。
+  - 读不到就拒掉这次操作，不退回去按不带容差判：别名没注册是 `instance_not_found`，生效配置读不回是 `invalid_fact_snapshot_record`，值不合键的类型或范围是 `config_value_invalid`。
+  - 这些实时路径上显式给 `--template-allowance-milli` 照旧拒（`conflicting`）：实时路径只认实例自己的。
+
+- **部署和退路**：
+  - 接口不变，自动部署会照常装上。没有要配的。
+
+- **已知的、留下的**：
+  - `locate --capture` 只报分数、不拿门槛判，没有改。
+  - `package list-check --frames`、`replay`、`package dry-run` 仍然不带容差。
+
 ## v0.12.120
 
 本版是 v0.12.119 之后的 4 张 PR：#503 MEM-4 #2027、#479 TPL-OFFLINE #2026、#503 OUT-TBD #2025、#71 FLK-23 #2024（只改一条测试）。
