@@ -69,6 +69,14 @@ and `display_map_unresolved` for a Runtime capture. A frame of the base's size a
 Every `--record` form judges the recording and the frame it took before anything is sent or
 written ([lab-recording.md](lab-recording.md), "A recording's size").
 
+#479 TPL-LIVE (0.12.121; [runtime-config.md](runtime-config.md), "Template allowance", "Live"):
+the client forms that judge templates on Runtime captures themselves, `do --capture --dry-run`,
+`ensure --capture` (planned or pressed), `wait --capture` and `recover --capture`, judge under the
+instance's template allowance in effect, read from the Runtime (`Status`, `RuntimeFactSnapshot`)
+before anything is captured, as its runs are judged; an answer judged under one above 0 carries
+`template_allowance_milli`. One that cannot be read refuses the form (`instance_not_found`,
+`invalid_fact_snapshot_record`, `config_value_invalid`), never judging without it.
+
 Workflow #392 DA-L0 (0.12.83; [display-adapter.md](display-adapter.md) section 14): `layout probe
 --scene <png> (--package <path> | --zip <file>) [--page <id>] [--tolerance-px <n>]
 [--template-allowance-milli <n>]` (#479 TPL-ALLOW, 0.12.116: the option, which `detect-page`

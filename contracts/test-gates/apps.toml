@@ -3370,3 +3370,15 @@ tests = [
     "actingcommand-actinglab::bin:actinglab::tests::gate_479_tpl_offline::tpl_offline_t5_the_mcp_face_takes_the_member",
 ]
 incident = ["#479 TPL-OFFLINE"]
+
+# #479 TPL-LIVE (0.12.121; brief rd-1123/brief-479-tpl-live.md; contracts/runtime-config.md, "Template allowance", "Live"; contracts/actinglab-capabilities.md; contracts/lab-operations.json, the capture switch of do, ensure, wait and recover), actinglab against a Runtime host in the test over one fake instance, a synthetic neutral package and its loose files: the forms that judge templates on Runtime captures on the Lab's side (do --capture --dry-run, ensure --capture planned and pressed, wait --capture for a page and for a stable target, recover --capture) judge under the instance's template allowance in effect, read from the Runtime (Status, RuntimeFactSnapshot, config.parameters.instance) by the configuration's own reading. One frame and one template whose threshold is 0.024 above its score there: on an instance without an allowance every form fails as before (target_not_visible, no route from the page that forbids the template, wait_timeout, stable_target_not_visible, recovery_route_missing), on one whose configuration names 30 every form passes, the template reached allowance and the answer naming template_allowance_milli 30, the route pressed once; an instance whose configuration names 0 fails with the same codes and texts and answers the same members, nothing named; the reading takes a fact without the row as none and refuses a section that is no record list, a row that does not read back (invalid_fact_snapshot_record), a word and 81 (config_value_invalid, wrong_type, out_of_range); every form for an alias the Runtime has not registered is instance_not_found before anything is captured; --template-allowance-milli beside --capture is refused conflicting before anything is captured; an instruction of 30 makes wait arrive and do plan, naming 30, and clearing it gives the file's 0 back.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actinglab::bin:actinglab::tests::gate_479_tpl_live::tpl_live_t1_each_live_form_fails_without_and_passes_on_an_instance_of_thirty",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_479_tpl_live::tpl_live_t2_an_instance_of_zero_answers_as_one_without",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_479_tpl_live::tpl_live_t3_an_allowance_that_cannot_be_read_refuses_the_form",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_479_tpl_live::tpl_live_t4_a_capture_form_refuses_an_explicit_allowance",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_479_tpl_live::tpl_live_t5_the_forms_follow_the_instruction_in_effect",
+]
+incident = ["#479 TPL-LIVE"]

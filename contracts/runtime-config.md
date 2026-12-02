@@ -2390,6 +2390,21 @@ frame's size, and no package changes.
   is held to this key's range (`validation_failed`, `out_of_range` with `range_min` and
   `range_max`), and an answer given it carries `template_allowance_milli`; without it every answer
   is as before.
+- **Live.** #479 TPL-LIVE (0.12.121): the Lab's forms that take an instance's frames through the
+  Runtime and judge its templates on the Lab's side, `do --capture --dry-run`, `ensure --capture`
+  (planned or pressed), `wait --capture` and `recover --capture`, and their MCP tools, judge under
+  the instance's allowance in effect, the value its runs are prepared with: read from the Runtime
+  (`Status` for the instance's id, `RuntimeFactSnapshot` for its row of this key in
+  `config.parameters.instance`, an instruction's value included) by the configuration's own
+  reading, and taken by the evaluator's own rule. An answer judged under an
+  allowance above 0 carries `template_allowance_milli`, and its template evaluations `allowance`;
+  with none every answer is as before. An allowance that cannot be read refuses the form before
+  anything is captured, never judging without it: `instance_not_found` for an alias the Runtime
+  has not registered, `invalid_fact_snapshot_record` for a fact that does not read back,
+  `config_value_invalid` for a value the key does not take, a Runtime that does not answer as for
+  every Runtime-backed Lab command. `--template-allowance-milli` beside `--capture` stays refused
+  (`conflicting`): a live form takes only the instance's own. `observe --capture`, `do --capture`
+  and `do --operation` are judged by the Runtime itself, under the same allowance.
 - **Older Runtimes** refuse a file that names it (the entry's `execution` member denies unknown
   members): remove the member before going back below 0.12.116.
 

@@ -409,6 +409,10 @@ mod gate_479_app_sys;
 // is as before.
 #[path = "gate_479_tpl_offline.rs"]
 mod gate_479_tpl_offline;
+// #479 TPL-LIVE: the forms that judge templates on the Runtime's frames themselves judge under the
+// instance's template allowance in effect, read from the Runtime, and name it above 0.
+#[path = "gate_479_tpl_live.rs"]
+mod gate_479_tpl_live;
 use actingcommand_contract::{IdentifierIssuer, InstanceId};
 use actingcommand_device::{CaptureBackend, DeviceError, DeviceResult, InputBackend};
 use actingcommand_runtime_host::{

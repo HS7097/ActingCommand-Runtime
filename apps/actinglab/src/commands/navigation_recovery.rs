@@ -194,97 +194,137 @@ pub(crate) fn run_session_recover(global: &GlobalOptions, args: &[String]) -> Cl
     let config = read_user_config()?;
     let (evaluator, detector) = load_semantic_detector(global, &config, &flags)?;
     let graph = load_navigation_graph(global, &config, &flags)?;
-    let scene = load_scene_from_flags(global, &flags)?;
-    let start = detect_current_page(&evaluator, &detector, &scene)?;
-    let target_page = canonical_navigation_page(
-        &graph,
-        &flags
-            .optional("--to")
-            .filter(|value| value != "true")
-            .unwrap_or_else(|| "home".to_string()),
-    );
-    let max_actions = parse_optional_usize(&flags, "--max-actions", 3)?;
-    let step_timeout = parse_optional_duration_ms(&flags, "--step-timeout-ms", 5_000)?;
-    let poll = parse_optional_duration_ms(&flags, "--poll-ms", 500)?;
-    if flags.bool("--startup-login") {
-        let startup_max_rounds = parse_optional_usize(&flags, "--startup-max-rounds", 25)?;
-        let startup_interval = parse_optional_duration_ms(&flags, "--startup-interval-ms", 2_000)?;
-        return run_session_startup_login_recover(StartupLoginRecovery {
-            global,
-            config: &config,
-            flags: &flags,
-            evaluator: &evaluator,
-            detector: &detector,
-            start,
-            target_page,
-            dry_run,
-            max_rounds: startup_max_rounds,
-            interval: startup_interval,
-            destructive_clicks: &graph.destructive_clicks,
-        });
-    }
+    // #479 TPL-LIVE (`contracts/runtime-config.md`, "Template allowance", "Live"): the frames the
+    // Runtime captures for the instance (`--capture` without `--scene`, as
+    // `load_scene_from_flags` takes them) are judged under the instance's template allowance in
+    // effect, as its runs judge them, and the answer names it when it is above 0; one that cannot
+    // be read refuses the recovery before anything is captured. A saved scene is judged as before.
+    let live_allowance = if flags.optional_path("--scene").is_none() && flags.bool("--capture") {
+        crate::session_backend::instance_template_allowance(&crate::resolve_instance_id(
+            global, &config,
+        )?)?
+    } else {
+        actingcommand_recognition_pack::TemplateAllowance::NONE
+    };
+    let evaluator = evaluator.with_template_allowance(live_allowance);
+    let answer = (|| -> CliOutcome<Value> {
+        let scene = load_scene_from_flags(global, &flags)?;
+        let start = detect_current_page(&evaluator, &detector, &scene)?;
+        let target_page = canonical_navigation_page(
+            &graph,
+            &flags
+                .optional("--to")
+                .filter(|value| value != "true")
+                .unwrap_or_else(|| "home".to_string()),
+        );
+        let max_actions = parse_optional_usize(&flags, "--max-actions", 3)?;
+        let step_timeout = parse_optional_duration_ms(&flags, "--step-timeout-ms", 5_000)?;
+        let poll = parse_optional_duration_ms(&flags, "--poll-ms", 500)?;
+        if flags.bool("--startup-login") {
+            let startup_max_rounds = parse_optional_usize(&flags, "--startup-max-rounds", 25)?;
+            let startup_interval =
+                parse_optional_duration_ms(&flags, "--startup-interval-ms", 2_000)?;
+            return run_session_startup_login_recover(StartupLoginRecovery {
+                global,
+                config: &config,
+                flags: &flags,
+                evaluator: &evaluator,
+                detector: &detector,
+                start,
+                target_page,
+                dry_run,
+                max_rounds: startup_max_rounds,
+                interval: startup_interval,
+                destructive_clicks: &graph.destructive_clicks,
+            });
+        }
 
-    if start.matched && start.page == target_page {
-        return Ok(json!({
-            "status": "already_at_target",
-            "mode": "maintenance_recovery",
-            "executed": false,
-            "from": start.page,
-            "to": target_page,
-            "steps": []
-        }));
-    }
+        if start.matched && start.page == target_page {
+            return Ok(json!({
+                "status": "already_at_target",
+                "mode": "maintenance_recovery",
+                "executed": false,
+                "from": start.page,
+                "to": target_page,
+                "steps": []
+            }));
+        }
 
-    if start.standby {
-        let wake = graph.control_points.get("wake").ok_or_else(|| {
+        if start.standby {
+            let wake = graph.control_points.get("wake").ok_or_else(|| {
             CliError::safety_blocked(
                 "wake_control_point_missing",
                 "session recover detected standby but navigation resources do not define control_points.wake",
                 &["control_point"],
             )
         })?;
-        if max_actions == 0 {
-            return Err(CliError::safety_blocked(
-                "recovery_action_limit_exceeded",
-                "session recover requires one wake action but --max-actions is 0",
-                &["maintenance_recovery"],
-            ));
-        }
-        if dry_run {
-            return Ok(json!({
-                "status": "planned",
-                "mode": "maintenance_recovery",
-                "executed": false,
-                "from": "standby",
-                "to": target_page,
-                "steps": [{
-                    "type": "wake",
-                    "control_point": control_point_json(wake)
-                }],
-                "next": "rerun after wake to detect the current page and route to the target if needed"
-            }));
-        }
+            if max_actions == 0 {
+                return Err(CliError::safety_blocked(
+                    "recovery_action_limit_exceeded",
+                    "session recover requires one wake action but --max-actions is 0",
+                    &["maintenance_recovery"],
+                ));
+            }
+            if dry_run {
+                return Ok(json!({
+                    "status": "planned",
+                    "mode": "maintenance_recovery",
+                    "executed": false,
+                    "from": "standby",
+                    "to": target_page,
+                    "steps": [{
+                        "type": "wake",
+                        "control_point": control_point_json(wake)
+                    }],
+                    "next": "rerun after wake to detect the current page and route to the target if needed"
+                }));
+            }
 
-        let device = send_semantic_input(global, &config, &wake.input)?;
-        let after_wake =
-            poll_for_matched_page(global, &flags, &evaluator, &detector, step_timeout, poll)?;
-        if !after_wake.matched {
-            return Err(CliError::safety_blocked(
-                "recovery_wake_failed",
-                format!(
-                    "wake control point did not produce a known page; last page '{}'",
-                    after_wake.page
-                ),
-                &["maintenance_recovery"],
-            ));
-        }
-        let mut steps = vec![json!({
-            "type": "wake",
-            "control_point": control_point_json(wake),
-            "device": device,
-            "arrived": page_detection_json(&after_wake)
-        })];
-        if after_wake.page == target_page {
+            let device = send_semantic_input(global, &config, &wake.input)?;
+            let after_wake =
+                poll_for_matched_page(global, &flags, &evaluator, &detector, step_timeout, poll)?;
+            if !after_wake.matched {
+                return Err(CliError::safety_blocked(
+                    "recovery_wake_failed",
+                    format!(
+                        "wake control point did not produce a known page; last page '{}'",
+                        after_wake.page
+                    ),
+                    &["maintenance_recovery"],
+                ));
+            }
+            let mut steps = vec![json!({
+                "type": "wake",
+                "control_point": control_point_json(wake),
+                "device": device,
+                "arrived": page_detection_json(&after_wake)
+            })];
+            if after_wake.page == target_page {
+                return Ok(json!({
+                    "status": "recovered",
+                    "mode": "maintenance_recovery",
+                    "executed": true,
+                    "from": "standby",
+                    "to": target_page,
+                    "steps": steps
+                }));
+            }
+            let route = safe_recovery_route(&graph, &after_wake.page, &target_page)?;
+            ensure_recovery_action_limit(1 + route.len(), max_actions)?;
+            let execution = NavigationExecutionContext {
+                global,
+                flags: &flags,
+                config: &config,
+                evaluator: &evaluator,
+                detector: &detector,
+                destructive_clicks: &graph.destructive_clicks,
+                step_timeout,
+                poll,
+                draw,
+            };
+            let (mut route_steps, _) =
+                execute_navigation_route(&execution, after_wake.page, route)?;
+            steps.append(&mut route_steps);
             return Ok(json!({
                 "status": "recovered",
                 "mode": "maintenance_recovery",
@@ -294,8 +334,22 @@ pub(crate) fn run_session_recover(global: &GlobalOptions, args: &[String]) -> Cl
                 "steps": steps
             }));
         }
-        let route = safe_recovery_route(&graph, &after_wake.page, &target_page)?;
-        ensure_recovery_action_limit(1 + route.len(), max_actions)?;
+
+        let route = safe_recovery_route(&graph, &start.page, &target_page)?;
+        ensure_recovery_action_limit(route.len(), max_actions)?;
+        let route_json = route.iter().map(navigation_edge_json).collect::<Vec<_>>();
+        if dry_run {
+            return Ok(json!({
+                "status": "planned",
+                "mode": "maintenance_recovery",
+                "executed": false,
+                "from": start.page,
+                "to": target_page,
+                "route": route_json,
+                "safety_gate": "maintenance_navigation_only"
+            }));
+        }
+
         let execution = NavigationExecutionContext {
             global,
             flags: &flags,
@@ -307,53 +361,21 @@ pub(crate) fn run_session_recover(global: &GlobalOptions, args: &[String]) -> Cl
             poll,
             draw,
         };
-        let (mut route_steps, _) = execute_navigation_route(&execution, after_wake.page, route)?;
-        steps.append(&mut route_steps);
-        return Ok(json!({
+        let (steps, _) = execute_navigation_route(&execution, start.page, route)?;
+        Ok(json!({
             "status": "recovered",
             "mode": "maintenance_recovery",
             "executed": true,
-            "from": "standby",
             "to": target_page,
-            "steps": steps
-        }));
-    }
-
-    let route = safe_recovery_route(&graph, &start.page, &target_page)?;
-    ensure_recovery_action_limit(route.len(), max_actions)?;
-    let route_json = route.iter().map(navigation_edge_json).collect::<Vec<_>>();
-    if dry_run {
-        return Ok(json!({
-            "status": "planned",
-            "mode": "maintenance_recovery",
-            "executed": false,
-            "from": start.page,
-            "to": target_page,
-            "route": route_json,
+            "steps": steps,
             "safety_gate": "maintenance_navigation_only"
-        }));
-    }
-
-    let execution = NavigationExecutionContext {
-        global,
-        flags: &flags,
-        config: &config,
-        evaluator: &evaluator,
-        detector: &detector,
-        destructive_clicks: &graph.destructive_clicks,
-        step_timeout,
-        poll,
-        draw,
-    };
-    let (steps, _) = execute_navigation_route(&execution, start.page, route)?;
-    Ok(json!({
-        "status": "recovered",
-        "mode": "maintenance_recovery",
-        "executed": true,
-        "to": target_page,
-        "steps": steps,
-        "safety_gate": "maintenance_navigation_only"
-    }))
+        }))
+    })()?;
+    // #479 TPL-LIVE: the answer names the allowance above 0 its live frames were judged under.
+    readonly_cli::with_template_allowance(
+        answer,
+        (live_allowance.milli() > 0).then_some(live_allowance),
+    )
 }
 
 fn run_session_stale_capture_recover(

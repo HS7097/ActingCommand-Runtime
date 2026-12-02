@@ -49,6 +49,66 @@ pub fn template_allowance_bounds() -> (u32, u32) {
     }
 }
 
+/// #479 TPL-LIVE (`contracts/runtime-config.md`, "Template allowance", "Live"): the template
+/// allowance in effect for the Runtime instance whose registry id is `instance_id`, as `facts`, a
+/// snapshot of the Runtime's facts, holds it: the row of
+/// `instance.<instance id>.execution.template_allowance_milli` in `config.parameters.instance`, the
+/// configuration in effect, which the Runtime records at its start and again at each instruction,
+/// read by the configuration's own reading (`EffectiveConfig::template_allowance_milli`, the one the
+/// Runtime prepares the instance's runs and observations with), so that the two never part. None
+/// (0) where the fact holds no such row, as the instance then has none. Refused, never read as
+/// none: a `config.parameters.instance` that is no record list, or a row of the key that does not
+/// read back as a parameter row, is `invalid_fact_snapshot_record`; a value of another type or
+/// outside the key's range is `config_value_invalid` naming the key, with its problem and range.
+pub fn instance_template_allowance(
+    facts: &actingcommand_contract::RuntimeFactSnapshot,
+    instance_id: &str,
+) -> Result<
+    actingcommand_recognition_pack::TemplateAllowance,
+    actingcommand_contract::outcome::Outcome,
+> {
+    fn unreadable() -> actingcommand_contract::outcome::Outcome {
+        actingcommand_contract::outcome::Outcome::new(
+            actingcommand_contract::codes::SanitizationCode::InvalidFactSnapshotRecord,
+        )
+    }
+    let section = actingcommand_contract::config_parameters_fact_key(
+        actingcommand_runtime_config::INSTANCE_SECTION,
+    );
+    let key = actingcommand_runtime_config::instance_key(
+        instance_id,
+        actingcommand_runtime_config::execution::TEMPLATE_ALLOWANCE_MILLI,
+    );
+    let mut parameters = Vec::new();
+    if let Some(record) = facts.records.iter().find(|record| {
+        record.scope == actingcommand_contract::RuntimeFactScope::Runtime && record.key == section
+    }) {
+        let actingcommand_contract::FactValue::RecordList(rows) = &record.value else {
+            return Err(unreadable());
+        };
+        for row in rows {
+            if matches!(
+                row.get("key"),
+                Some(actingcommand_contract::FactScalar::String(named)) if *named == key
+            ) {
+                parameters.push(
+                    actingcommand_runtime_config::performance::presets::parameter_of_row(row)
+                        .ok_or_else(unreadable)?,
+                );
+            }
+        }
+    }
+    actingcommand_runtime_config::EffectiveConfig::from_manifest(
+        &actingcommand_contract::RuntimeConfigManifest {
+            subsystems: Vec::new(),
+            parameters,
+        },
+    )
+    .and_then(|config| config.template_allowance_milli(instance_id))
+    .map(actingcommand_recognition_pack::TemplateAllowance::from_milli)
+    .map_err(|failure| failure.outcome())
+}
+
 pub struct RecognizeRequest {
     pub input: ReadonlyRecognitionInput,
     pub target: String,
