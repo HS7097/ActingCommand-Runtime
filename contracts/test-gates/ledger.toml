@@ -1029,3 +1029,13 @@ tests = [
     "actingcommand-ledger::lib::global::sqlite::frame_query::tests::fr1_t_plan_statement_c_passes_the_rule_and_reads_only_ranges_above_its_head",
 ]
 incident = ["#503 FR-1"]
+
+# #503 SEAL-KEEP (0.12.123; contracts/README.md, "Rust mainline boundary"; contracts/outcome-codes, artifact_hash_mismatch and artifact_quarantine_failed): a stream's seal that reads back other bytes than the stream wrote keeps the staging file in the store's seal-quarantine folder instead of removing it, at most 8 there, the oldest leaving first, and the failure carries its size and SHA-256, never its bytes; the result is unchanged. On a real store with the fixture's capacity owner, nothing sleeping: bytes written through the stream's own handle past its count make the seal fail artifact_hash_mismatch at seal_artifact_stream, not fatal, nothing published or recorded, the staging path empty and the one quarantined file, named as quarantined after the staging file, holding every byte, its size and digest the failure's staged bytes and digest (1); the ninth such seal removes the first kept file and keeps the other eight (2); a seal that matches publishes as before and leaves no quarantine folder (3). Adapted: the store's a36b_a_stream_whose_staging_file_changed_fails_its_seal_without_stopping_the_runtime (the kept file the only one left, the compared bytes read member by member), and gate_411_a36b's host run (its quarantined file's size and SHA-256 those of the terminal's actual_bytes and actual_sha256)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-artifact-store::lib::store::tests::seal_keep_a_staging_file_grown_through_its_handle_is_kept_with_its_size_and_digest",
+    "actingcommand-artifact-store::lib::store::tests::seal_keep_the_ninth_kept_file_pushes_out_the_first",
+    "actingcommand-artifact-store::lib::store::tests::seal_keep_a_seal_that_matches_keeps_nothing",
+]
+incident = ["#503 SEAL-KEEP"]

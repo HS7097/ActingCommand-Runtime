@@ -85,7 +85,7 @@ fn value(outcome: &Outcome, key: &str) -> Option<Value> {
 /// whatever the open acquired; a self-check writes its record of a failed open only for an open
 /// that left resources to dispose of, and neither the port check nor the version read acquires
 /// any. Only that capture fails; the Runtime keeps running.
-fn recorded(error: DeviceError) -> Outcome {
+pub(super) fn recorded(error: DeviceError) -> Outcome {
     let root = TempDir::new().expect("tempdir");
     let state = Arc::new(FakeState::default());
     let host = RuntimeHost::start(
@@ -303,6 +303,7 @@ fn connection_refused() -> DeviceError {
             application_id: Some(PACKAGE.to_owned()),
             instance_index: Some(i64::from(INDEX)),
             elapsed: None,
+            manager_version: None,
         })
 }
 

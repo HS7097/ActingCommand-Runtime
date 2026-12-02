@@ -103,6 +103,18 @@ built: Nemu touch without `nemu_app_index` passes check-config and a start.
 - **A handset never reads MuMuManager**: its kinds of backends have no Nemu, and the registry
   refuses a paired open on a handset before any read (`info_unavailable`).
 
+#503 NEMU-VER (since 0.12.123). The `MuMuManager version` the Nemu input requires (at least
+6.3.2.0) is the installation's: the registry reads it once per binding, right before the binding's
+first paired open, bounded by the instance's adb command timeout, and keeps the version beside the
+resolved index, in memory, until a rebinding (`rebind_discovered_endpoint`); a later paired open
+reads nothing. A read whose answer the input cannot use, neither past its bound nor below the
+floor, is read again: three reads in all, one second and then two seconds apart on the Runtime
+clock (constants of the build, not configuration). The last failure is
+`paired_backend_open_failed` as before (`capture_open_cause` `manager_version_failed`, past its
+bound `manager_version_timeout`), with `manager_version_problem` (`launch_failed`,
+`exit_nonzero` with `exit_code`, `output_invalid`, `json_invalid`, `version_missing`,
+`below_minimum`, `timeout`) and `attempts`; nothing is kept, so the next paired open reads again.
+
 #402 HS-2 ([v012-register.md](v012-register.md) §1.270; since 0.12.39). A switch replaces the
 registration's two backends under the registration's own checks (both explicit, one target, Nemu
 touch only beside Nemu capture) and recomputes its capability table from them, merged with the

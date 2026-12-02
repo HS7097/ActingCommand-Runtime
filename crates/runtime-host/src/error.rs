@@ -452,12 +452,14 @@ impl RuntimeHostError {
             )
         };
         result = result.with_native_failure_detail(error.native_detail());
-        // #411 A36b: a failed seal names the byte counts it compared.
+        // #411 A36b: a failed seal names the byte counts it compared. #503 SEAL-KEEP: and the
+        // staged file's digest, by which the file the store kept is found.
         if let Some(compared) = error.compared_bytes() {
             result = result.with_outcome_values(|outcome| {
                 outcome
                     .expected_bytes(compared.written_bytes)
                     .actual_bytes(compared.staged_bytes)
+                    .actual_sha256(compared.staged_sha256)
             });
         }
         result.lifecycle.capacity = error.capacity().cloned();
@@ -1357,9 +1359,44 @@ fn capture_open_values(
         Some(instance_index) => outcome.instance_index(instance_index),
         None => outcome,
     };
-    match failure.elapsed {
+    let outcome = match failure.elapsed {
         Some(elapsed) => outcome.elapsed_ms(elapsed),
         None => outcome,
+    };
+    // #503 NEMU-VER: a version read that gave no version the Nemu input accepts says which way
+    // (`manager_version_problem`), the exit code of a program that exited with an error, and how
+    // many reads the open made (`attempts`).
+    let Some(version) = failure.manager_version else {
+        return outcome;
+    };
+    let outcome = outcome
+        .manager_version_problem(ManagerVersionProblemToken(version.problem))
+        .attempts(version.attempts);
+    match version.exit_code {
+        Some(exit_code) => outcome.exit_code(exit_code),
+        None => outcome,
+    }
+}
+
+/// #503 NEMU-VER: which way a paired open's `MuMuManager version` read gave no version the Nemu
+/// input accepts, as a token of the catalog vocabulary `manager_version_problem`.
+#[derive(Clone, Copy)]
+struct ManagerVersionProblemToken(actingcommand_device::ManagerVersionProblem);
+
+impl VocabularyToken for ManagerVersionProblemToken {
+    const VOCABULARY: &'static str = "manager_version_problem";
+
+    fn token(self) -> &'static str {
+        use actingcommand_device::ManagerVersionProblem as Problem;
+        match self.0 {
+            Problem::LaunchFailed => "launch_failed",
+            Problem::ExitNonzero => "exit_nonzero",
+            Problem::OutputInvalid => "output_invalid",
+            Problem::JsonInvalid => "json_invalid",
+            Problem::VersionMissing => "version_missing",
+            Problem::BelowMinimum => "below_minimum",
+            Problem::Timeout => "timeout",
+        }
     }
 }
 

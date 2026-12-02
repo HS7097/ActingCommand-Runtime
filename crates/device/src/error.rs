@@ -529,6 +529,59 @@ pub struct CaptureOpenFailure {
     /// #503: how long the step of a paired open that failed took, from its start to its failure
     /// ([`DeviceError::with_paired_open_step`]).
     pub elapsed: Option<std::time::Duration>,
+    /// #503 NEMU-VER: which way the paired open's `MuMuManager version` read gave no version the
+    /// Nemu input accepts, and after how many reads, when that step failed.
+    pub manager_version: Option<ManagerVersionFailure>,
+}
+
+/// #503 NEMU-VER: which way a paired open's `MuMuManager version` read gave no version the Nemu
+/// input accepts (the vocabulary `manager_version_problem`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ManagerVersionProblem {
+    /// The read did not run: no single `MuMuManager.exe` under the installation's root, a path
+    /// that is not Unicode, or a start, pipe or wait of the program that failed.
+    LaunchFailed,
+    /// The program exited with an error.
+    ExitNonzero,
+    /// Its output was not UTF-8 or was over 4096 bytes.
+    OutputInvalid,
+    /// Its output was not JSON.
+    JsonInvalid,
+    /// Its JSON held no `version` string of four dot-separated numbers.
+    VersionMissing,
+    /// The version is below the Runtime's floor (`MUMU_MANAGER_MINIMUM_VERSION`).
+    BelowMinimum,
+    /// The read did not end within its bound.
+    Timeout,
+}
+
+impl ManagerVersionProblem {
+    /// Whether another read may answer otherwise: every problem but a read past its bound and a
+    /// version below the floor.
+    pub const fn read_again(self) -> bool {
+        !matches!(self, Self::Timeout | Self::BelowMinimum)
+    }
+}
+
+/// #503 NEMU-VER: a `MuMuManager version` read of a paired open that gave no version the Nemu
+/// input accepts: its problem, the exit code of a program that exited with an error when the
+/// system gave one, and how many reads the open made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ManagerVersionFailure {
+    pub problem: ManagerVersionProblem,
+    pub exit_code: Option<i32>,
+    pub attempts: u32,
+}
+
+impl ManagerVersionFailure {
+    /// One read's failure for `problem`.
+    pub const fn once(problem: ManagerVersionProblem, exit_code: Option<i32>) -> Self {
+        Self {
+            problem,
+            exit_code,
+            attempts: 1,
+        }
+    }
 }
 
 /// #503: a step of a paired Nemu open before the session writes its own open report; the step
@@ -692,6 +745,8 @@ struct StoredDeviceEvidence {
     capture_open: Option<CaptureOpenFailure>,
     /// #503: the bounded wait that expired without an answer and ended the operation.
     wait_expired: Option<DeviceWaitExpired>,
+    /// #503 NEMU-VER: why a `MuMuManager version` read gave no version the Nemu input accepts.
+    manager_version: Option<ManagerVersionFailure>,
     /// ISO-2b (#419 R1, ISO-M row E08): why the input's operation check stopped it.
     input_check_stop: Option<crate::InputCheckStop>,
     /// #402 HS-3: why a paired Nemu open found no application index.
@@ -967,9 +1022,27 @@ impl DeviceError {
                 application_id,
                 instance_index,
                 elapsed: Some(elapsed),
+                manager_version: self.manager_version_failure(),
             },
         };
         self.with_capture_open_failure(failure)
+    }
+
+    /// #503 NEMU-VER: this error as a `MuMuManager version` read that gave no version the Nemu
+    /// input accepts, for `failure`.
+    pub fn with_manager_version_failure(mut self, failure: ManagerVersionFailure) -> Self {
+        self.evidence
+            .get_or_insert_with(Default::default)
+            .manager_version = Some(failure);
+        self
+    }
+
+    /// #503 NEMU-VER: why the `MuMuManager version` read this error ended gave no version the
+    /// Nemu input accepts, when it was one ([`Self::with_manager_version_failure`]).
+    pub fn manager_version_failure(&self) -> Option<ManagerVersionFailure> {
+        self.evidence
+            .as_deref()
+            .and_then(|evidence| evidence.manager_version)
     }
 
     /// #503: this error as one that the bounded wait `wait` ended without an answer.
