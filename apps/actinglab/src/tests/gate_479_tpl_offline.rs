@@ -59,20 +59,29 @@ const BADGE_ASSET: &str = "operations/task/assets/badge.png";
 const ENTRY_PAGE: &str = "neutral/entry_page";
 /// The page that has the entry marker and forbids the badge.
 const PLAIN_PAGE: &str = "neutral/plain_page";
-/// The threshold the badge reaches with no allowance.
-const LOW_THRESHOLD: f64 = 0.5;
+/// The threshold the badge reaches with no allowance: above the template's flat-field floor
+/// (about 0.57, below) and below the score its dimmed copy reaches on the frame (about 0.88).
+const LOW_THRESHOLD: f64 = 0.75;
 
-/// The badge's pixels: a pattern with no black pixel; `dimmed` takes its right half to three
-/// tenths of its brightness.
+/// The badge's pixels: one bright pixel in four on a nearly black ground (never black), a sparse
+/// pattern whose flat-field score is about 0.52, so that a package may declare its template with
+/// a threshold from about 0.57 up (REC-7: a `ccorr_normed` threshold lies at least 0.05 above the
+/// template's flat-field score; a smooth pattern's is above 0.9, which leaves no threshold this
+/// gate could use). Each half holds one bright pixel a row, so the halves weigh the same.
+/// `dimmed` takes its right half to three tenths of its brightness.
 fn badge(dimmed: bool) -> Vec<u8> {
     let mut pixels = Vec::new();
     for y in 0..BADGE_HEIGHT {
         for x in 0..BADGE_WIDTH {
-            let pixel = [
-                ((x * 17 + y * 7) % 251 + 1) as u8,
-                ((x * 11 + y * 19 + 23) % 239 + 1) as u8,
-                ((x * 5 + y * 29 + 41) % 227 + 1) as u8,
-            ];
+            let pixel = if (x + 3 * y) % 4 == 0 {
+                [
+                    (200 + (x * 7 + y * 5) % 50) as u8,
+                    (180 + (x * 3 + y * 11) % 60) as u8,
+                    (160 + (x * 13 + y * 2) % 80) as u8,
+                ]
+            } else {
+                [3, 3, 3]
+            };
             if dimmed && x >= BADGE_WIDTH / 2 {
                 pixels.extend(pixel.map(|value| (u16::from(value) * 3 / 10) as u8));
             } else {
