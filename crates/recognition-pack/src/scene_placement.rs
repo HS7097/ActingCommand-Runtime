@@ -10,10 +10,13 @@
 //! place:
 //!
 //! - **search hints**, corner by corner: a template's search region, the region of an OCR target
-//!   that locates its text, a candidate layout's readable band and the region of its shared read;
+//!   that locates its text and the region of a candidate layout's shared read;
 //! - **positional boxes**, moved whole with the zone of their centre: a colour probe, a colour
 //!   digest, a template's colour check given as a rectangle, a plain OCR text area, an NN
-//!   target's region and a fixed slot's rectangle.
+//!   target's region, a fixed slot's rectangle and (Workflow #392 DA-2b-S fix round 1, the
+//!   coordinator's ruling of 2026-12-03) a candidate layout's readable band, which a scan measures
+//!   its rows' spacing by, so it moves with the list it measures and keeps its size, in a
+//!   projection of one frame as in a scan.
 //!
 //! Everything else keeps its value: lengths and offsets (a relative region, a feature's offset or
 //! picture region, an instance rectangle, a sample's jitter), the keyword `full_frame` (the whole
@@ -112,7 +115,7 @@ fn place_candidate_layout(
     if let Some(band) = &mut candidates.readable_band {
         place_rect(
             band,
-            SceneRegionClass::SearchHint,
+            SceneRegionClass::Positional,
             layout,
             &owner,
             "readable_band",
