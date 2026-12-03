@@ -9,6 +9,34 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.124
+
+本版是 v0.12.123 之后的 2 张 PR：#392 DA-2b-S #2036、#392 DA-2b-R #2038。
+接口：都不变（`actingd-config` [5, 42]、`ledger` [3, 12]、`runtime-client` [12, 19]、`package` [3, 41]）。可以退回 v0.12.123。
+没有新结果码，没有新配置键。`display_map_unresolved`（`translation_unsupported`）在 stage `display_input_map` 多一种给出的情形（见第一条）；`ledger-forensics` 多一个公开函数 `input_as_sent`。
+**使用中的安装会碰到的**：
+- 画面是基准大小的实例：识别、输入、记录逐字节不变。
+- 没写布局规则、画面不是基准大小的实例（纯缩放）：识别和输入不变；OCR 观察件和字段报告里区域的证据从这一版起写设备帧的像素（以前是 scale frame 的）。在这种画面上手动跑带字段的包并等结果，以前运行成功、读数也记了，但等结果的那一步会多报 `runtime_official_ocr_projection_failed_after_terminal`（`runtime_official_ocr_region_frame_mismatch`），现在不报。
+- 写了布局规则的实例：带扫描的挑选步和列表读取做得了，见第一条。
+
+- **#392 特殊分辨率：比基准更宽的画面上，带扫描的挑选步和列表读取做得了（#2036）**
+  - **为什么**：0.12.123 放行了平移的画面，但带扫描的挑选步（在滚动的列表里找一项）和列表读取在这种画面上一开头就拒（`display_map_unresolved`／`translation_unsupported`，stage `display_region_map`）。
+  - **改了什么**：
+    - 扫描会话读这一帧的 scale frame。它自己的几何，跟踪区（`track.area`）和候选布局的 `readable_band`，按派发那一帧的映射摆一次，整场扫描用同一张映射。两者都是量东西的尺子，所以是定位框：整块跟着自己中心所在的九宫格区走，大小不变。不带扫描的挑选步（单帧投影）里的 `readable_band` 改成同一种摆法；0.12.123 里它是逐角映射的搜索提示。
+    - 长度照旧是基准像素：步长、容差、边距、间距、一张卡的范围。
+    - 滚动（拖动、带停顿和刹车的拖动、翻页）和选中以后的那一下点按在基准坐标里画，经这一帧的映射发出去；选中的点按照「找到的框」的规矩先换回基准。
+    - 拖动的两个框（`from`、`to`）和跟踪区是分开声明的。会话用得到的每个拖动只在「映射挪得和跟踪区相差不超过 `track.position_tolerance_px` 的那一部分基准」里取点：框本来就在这一部分里的不动（同一个种子画出和基准上同样的点）；伸出去的裁到这一部分里；不为刹车裁。没有余量、或余量不超过容差的轴上什么都不裁（1334×750 按高缩放，横向余量 1，拖动照声明画）。
+    - 会话用得到的某个拖动，有一个框整个落在映射挪得不一样的区里时，会话一开始、发任何输入之前就拒：`display_map_unresolved`（`translation_unsupported`），stage `display_input_map`，失败细节里写是哪个声明的拖动、哪个框（`advance.from`、`advance.to`、`reposition.from`、`reposition.to`）。处理：把这个拖动的框录在跟踪区中心所在的那个区里。会话用不到的拖动不裁也不判。
+  - **不变的**：基准大小和纯缩放的画面上，扫描和列表读取逐字节不变；离线入口（存好的序列的 dry run、Lab 的列表检查）不读规则，遇不到平移。
+  - **已知的、留下的**：Lab 仍不读布局规则（和 0.12.123 一样）；裁切帧、转正帧、锚定区小于基准的平移仍在帧门拒；上面那种被拒的拖动要等包能声明拖动跟着哪个锚点。
+
+- **#392 特殊分辨率：不是基准大小的画面上，OCR 的区域证据写设备帧的像素；取证公开「这一下输入实际发到了哪」（#2038）**
+  - **为什么**：一趟运行的 OCR 观察件和字段报告里，区域的证据以前写的是 scale frame 的像素，而同一帧的识别记录写的是设备帧的大小。客户端把两者绑在一起核对，在任何不是基准大小的帧上都对不上（`runtime_official_ocr_region_frame_mismatch`），于是手动运行等结果的那一步多报一个投影失败。调度派的运行不走这一步，所以平时看不到。
+  - **改了什么**：
+    - 映射不是恒等时，区域的证据在入账之前换成设备帧的：帧的大小写设备帧的；锚点的匹配和读的区域写成覆盖它们的设备框（向外取整，限在帧里）；偏移和大小是设备框的。恒等的画面逐字节不变。
+    - `ledger-forensics` 公开 `input_as_sent`：给一条效果意图的输入、它的取样证据、设备帧的大小、这一趟在起作用的几何记录，答产品实际发出的是什么：`AsAsked`（照原样）、`Converted`（设备的显示坐标）、`Refused`（什么都没发）。取证的输入配对改成调它，结果逐字节不变；要在帧上画输入落点的界面用同一个函数换算。
+  - **读记录的人要知道的**：不是基准大小的帧上，0.12.124 之前的 OCR 观察件和字段报告里区域是 scale frame 的像素，从这一版起是设备帧的。记录自己带着帧的大小，可以凭它分辨。没有抬 `ledger`。
+
 ## v0.12.123
 
 本版是 v0.12.122 之后的 3 张 PR：#392 DA-2b-A #2033、#392 DA-2b-B #2035、#503 NEMU-VER 和 SEAL-KEEP #2034。
