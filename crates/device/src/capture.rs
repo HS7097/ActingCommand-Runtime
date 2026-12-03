@@ -47,7 +47,7 @@ pub use acib::{
     ACIB_SCREENSHOT_DEADLINE_MS, ACIB_SCREENSHOT_WAIT_MS, ACIB_STOP_WAY, ACIB_TOUCH_RESERVE_MS,
     ACIB_TOUCH_SETUP_MS, ACIB_TOUCH_WAIT_MARGIN_MS, AcibBounds, AcibCaptureSource, AcibCommand,
     AcibInputBackend, AcibKeySalt, AcibLauncher, AcibProcess, AcibScreenCaptureBackend,
-    AcibTouchState, IosFront, IosFrontUnknown, IosOrientation, SystemAcibLauncher,
+    AcibTouchState, AcibWarnings, IosFront, IosFrontUnknown, IosOrientation, SystemAcibLauncher,
     acib_screen_geometry, acib_touch_deadline_ms, acib_touch_wait_ms, control_acib_application,
     observe_acib_application_front, observe_acib_front, open_acib_screen_capture, open_acib_touch,
 };

@@ -817,21 +817,24 @@ impl IosApplicationFailure {
 /// Workflow #479 F-3a (`contracts/device-binding.md`, "An iOS handset"): why an iOS handset's
 /// capture through `acib` took no frame: the one cause (`ios_capture_problem`), and `acib`'s own
 /// word and stage where it answered them. Never `acib`'s error text, its standard error or a
-/// session number.
+/// session number. Workflow #503 IOS-SHOT-RETRY: how many `acib screenshot` children the capture
+/// asked (`attempts`), when it asked more than one; `None` after one ask.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IosCaptureFailure {
     pub problem: crate::IosCaptureProblem,
     pub acib_problem: Option<crate::AcibProblem>,
     pub acib_stage: Option<crate::AcibStage>,
+    pub attempts: Option<u32>,
 }
 
 impl IosCaptureFailure {
-    /// The cause `problem` alone, with no word of `acib`'s.
+    /// The cause `problem` alone, with no word of `acib`'s, after one ask.
     pub const fn of(problem: crate::IosCaptureProblem) -> Self {
         Self {
             problem,
             acib_problem: None,
             acib_stage: None,
+            attempts: None,
         }
     }
 }

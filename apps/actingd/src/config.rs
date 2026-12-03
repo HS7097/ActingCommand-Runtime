@@ -2079,10 +2079,17 @@ impl ActingdConfigFile {
             .collect::<Vec<_>>();
         for instance in &mut instances {
             if ios_handsets.contains(&instance.alias) {
-                instance.ios_capture = Some(AcibCaptureSource::new(
-                    acib.clone(),
-                    AcibKeySalt::new(self.secret_fingerprint_salt.clone()),
-                ));
+                // Workflow #503 IOS-SHOT-RETRY: each ask again of a capture is one warning line of
+                // the daemon's log (`capture_ios_retried`), as a skipped background step's is.
+                instance.ios_capture = Some(
+                    AcibCaptureSource::new(
+                        acib.clone(),
+                        AcibKeySalt::new(self.secret_fingerprint_salt.clone()),
+                    )
+                    .with_warnings(Arc::new(|warning: &Outcome| {
+                        crate::write_stderr(&crate::developer_line(warning, None));
+                    })),
+                );
             }
         }
         let acib_missing =

@@ -1278,14 +1278,19 @@ impl VocabularyToken for CaptureOpenCauseToken {
 
 /// Workflow #479 F-3a: the cause of an iOS handset's capture through `acib` that took no frame:
 /// `capture_ios_failed` with its one cause, `acib`'s word and its stage where it answered them.
+/// Workflow #503 IOS-SHOT-RETRY: and how many children it asked (`attempts`) when more than one.
 fn ios_capture_cause(failure: actingcommand_device::IosCaptureFailure) -> Outcome {
     let cause = Outcome::new(HostCode::CaptureIosFailed).ios_capture_problem(failure.problem);
     let cause = match failure.acib_problem {
         Some(word) => cause.acib_problem(word),
         None => cause,
     };
-    match failure.acib_stage {
+    let cause = match failure.acib_stage {
         Some(stage) => cause.acib_stage(stage),
+        None => cause,
+    };
+    match failure.attempts {
+        Some(attempts) => cause.attempts(attempts),
         None => cause,
     }
 }
