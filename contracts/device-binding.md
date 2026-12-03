@@ -685,6 +685,14 @@ preparation").
     `acib_answer_unreadable`, standard error that cannot be read `acib_errors_unreadable` (the
     answer is not taken), and readers the system did not start `acib_readers_not_started`, the
     child ended at each.
+  - **A refused picture request is asked again** (Workflow #503 IOS-SHOT-RETRY, since 0.12.125).
+    A child that ends with its answer `screenshot_failed`, and only that word, is asked again by a
+    new child, three asks in one capture at most, 200 ms and then 400 ms apart (constants of the
+    build, not configuration), and not once the capture has used more than 3 s; each ask again is
+    one warning line of the daemon's log, `capture_ios_retried` with `attempts` (the ask it
+    starts) and `acib_problem`, naming no device. A capture that still takes no frame ends as
+    above with `attempts` beside its cause when it asked more than once (3 when every ask answered
+    `screenshot_failed`), and with none after one ask.
   - **The frame.** The picture is decoded and becomes an **8-bit sRGB** frame (RGB, 3 bytes a pixel),
     and no original is kept, so the store writes the 8-bit picture and the Lab and a run read the
     same bytes. Its colour space is read from the picture, never guessed: a `cICP` chunk decides

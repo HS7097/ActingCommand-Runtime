@@ -484,6 +484,21 @@ actingcommand_contract::outcome_codes! {
 }
 // Workflow #411 A36a (end).
 
+// Workflow #503 IOS-SHOT-RETRY: an iOS handset's refused picture request asked again (begin).
+actingcommand_contract::outcome_codes! {
+    /// Workflow #503 IOS-SHOT-RETRY (`contracts/device-binding.md`, "An iOS handset", "The
+    /// causes"): the warning of an iOS handset's capture that asks `acib screenshot` again. Every
+    /// entry is pending.
+    pub enum IosCaptureCode {
+        /// A child of the capture ended with its answer `screenshot_failed` and the capture asks
+        /// a new one (values `attempts`, the number of the ask it starts, 2 or 3, and
+        /// `acib_problem`, the word). A warning given where the source's warnings go (the
+        /// daemon's log); nothing is recorded and nothing failed.
+        CaptureIosRetried => "capture_ios_retried": warning / none,
+    }
+}
+// Workflow #503 IOS-SHOT-RETRY (end).
+
 actingcommand_contract::outcome_locations! {
     /// The device layer's own operations and steps that a device error's diagnostic context or
     /// developer text names: the adb shell input backend's connect steps, the Nemu capture
