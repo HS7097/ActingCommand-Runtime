@@ -890,6 +890,18 @@ translation", below).
   --dry-run`, `ensure --capture` with its guard frames and its polls, `wait --capture --page` and
   `--stable`). A plain `capture`, `ac_frame` and a device command's frame (`tap`, `swipe`,
   `long-tap`, `key` and their `--record`) are the device's own frame and take device pixels.
+  Workflow #392 DA-2b-C1b (0.12.126; the coordinator's ruling): a client form reads its instance's
+  own rule in effect from the Runtime's facts (`instance.<id>.display_layout.*` in
+  `config.parameters.instance`, by the configuration's own reading, from the `Status` and
+  `RuntimeFactSnapshot` it reads the template allowance from) and judges every frame set under it
+  by the frame gate (`lab_display_map_under`, with no insets) before anything is decided. Under the
+  identity and a pure scale it evaluates as before, byte for byte. Where the rule maps the frame by
+  a translation the form is refused, `display_map_unresolved` (`translation_unsupported`) at
+  `display_map_build` with the frame's and the base's sizes, nothing decided or sent; its text
+  names `observe --capture` and `do --capture` with an element id, which the Runtime evaluates
+  under the rule. A rule that measures on the safe area is refused the same way
+  (`safe_area_unavailable`): the client reads no insets. A rule that does not read back refuses the
+  form with the reading's code (`invalid_fact_snapshot_record`, `config_value_invalid`).
 - **The projection's frame.** On a mapped display the projection's frame identity is the device
   frame's artifact hash at the size of the projection frame, the map's scale frame (the base under
   a pure scale; on a translation the scale frame, `Wc × Hc`), and the observation's `frame` (the
@@ -959,14 +971,37 @@ translation", below).
   server's `ac_lab_observe` and `ac_lab_do` (actingctl) say the same in their descriptions (fix
   round 1). The train: `FrameCoordinates` (the kernel's) builds both forms, for these answers and
   for the answers about a stored scene (section 12), which name the same base form when the scene
-  was reduced.
+  was reduced. Workflow #392 DA-2b-C1b (0.12.126): on a translation the projection's frame is the
+  scale frame, and `frame_coordinates` is a third form, `{space: "scale_frame",
+  scale_frame_pixels: [Wc, Hc], base_pixels: [width, height], reduced_from: [device width, device
+  height], orientation, applies_to: ["target", "operation"]}` (`FrameCoordinates::projected`):
+  every rectangle and point of the projection is the scale frame's, `orientation` is the scale
+  frame's, and `applies_to` names the `do` arguments that act on it, an element and a declared
+  operation; a coordinate press is refused there ("On a translation"). The client tells it by the
+  projection's frame against the package's base: under the identity and a pure scale they are one
+  size; on a translation they are not (a frame read back from its picture has no insets and no
+  crop, so its scale frame is the base exactly when its map is no translation). On 1334×750 by
+  height it is `scale_frame_pixels` [1281, 720] and `reduced_from` [1334, 750]; on 1560×720 both
+  are [1560, 720]. The frame files and previews handed out are the device frame resampled once to
+  the scale frame (section 8's one resample, the frame whose RGB8 hash the projection's frame
+  identity is), the device frame's own PNG where the two are one size. A declared operation's
+  answer (`do --operation`), whose attempts keep the base, states the form of its after
+  projection's frame when it has one and the base's form without one, as before (the
+  coordinator's ruling). Under the identity and a pure scale every answer is as before, byte for
+  byte. The MCP front's instructions say the scale frame's form and name the device commands for
+  a press by coordinates (`ac_tap`, `ac_swipe`, `ac_long_tap`).
 - **Not in this section.** The stored scenes, which take the same function since the train
   (section 12); the recording on such a display, which stays refused (section 12); the run
   evidence's recognised boxes, which stay in device-frame pixels (section 10, "Records").
-  Workflow #392 DA-2b-C1 leaves to the next slice: the client's own evaluating forms (`do
-  --capture --dry-run`, `ensure --capture`, `wait --capture`), the stored scenes and the layout
-  probe (section 14), which still read no rule; the frame files and `frame_coordinates`, still
-  written as above; the MCP front's descriptions; the recording's refusals.
+  Workflow #392 DA-2b-C1 left to the next slice the client's own evaluating forms (`do --capture
+  --dry-run`, `ensure --capture`, `wait --capture`), the frame files, `frame_coordinates` and the
+  MCP front's descriptions, which Workflow #392 DA-2b-C1b does (above). Still left: the stored
+  scenes and the layout probe (section 14), which read no rule; the recording's refusals. A game
+  root that declares its own layout while its instance declares no rule: the three client forms
+  still evaluate as with no rule (the client reads its instance's rule alone, and where both
+  declare one it judges by the instance's), until the Runtime answers the rule in effect, which it
+  settles with its own function (the coordinator's ruling: a later slice, with an interface
+  revision).
 
 ## 12 The Lab's offline scenes and the recording's size (DA-5cd)
 

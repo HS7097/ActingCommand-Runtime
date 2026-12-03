@@ -22,6 +22,11 @@
 //! size and the device size the frame was reduced from ([`observed_coordinates`]), and the frame
 //! files and previews an operation hands out are the frames brought to the base
 //! ([`handed_out_png`]). On a display of the base's size nothing changes.
+//!
+//! Workflow #392 DA-2b-C1b (section 11, "On a translation"): on a display whose map is a
+//! translation the Runtime projects on the scale frame, and the answers say so: `frame_coordinates`
+//! is the scale frame's form, its size, the base's and the device size ([`ProjectionSpace`]), and
+//! the frames handed out are the device frame resampled to the scale frame.
 
 use super::*;
 use actingcommand_artifact_store::read_projected_verified;
@@ -66,29 +71,85 @@ pub(super) fn observed_coordinates(base: (u32, u32), device: (u32, u32)) -> Valu
     json!(actingcommand_lab::FrameCoordinates::observed(base, device))
 }
 
+/// Workflow #392 DA-2b-C1b (`contracts/display-adapter.md` section 11, "On a translation" and "The
+/// answers"): the space an answer about a frame the Runtime projected speaks, the package's base
+/// and the projection's frame. Under the identity and a pure scale the projection's frame is the
+/// base. On a translation it is the scale frame, `Wc` x `Hc`, which is not the base: a frame the
+/// Lab reads back from its picture carries no insets and no crop, so its scale frame is the base
+/// exactly when its map is no translation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct ProjectionSpace {
+    /// The package's base (width, height).
+    base: (u32, u32),
+    /// The projection's frame (width, height).
+    frame: (u32, u32),
+}
+
+impl ProjectionSpace {
+    /// The space of a projection on a frame of `frame` size for a package of base `base`.
+    pub(super) fn new(base: (u32, u32), frame: (u32, u32)) -> Self {
+        Self { base, frame }
+    }
+
+    /// Whether the projection's frame is a translation's scale frame.
+    fn translated(self) -> bool {
+        self.frame != self.base
+    }
+
+    /// `frame_coordinates` of a frame of `device` size projected in this space
+    /// (`FrameCoordinates::projected`): [`observed_coordinates`] of the base under the identity
+    /// and a pure scale, byte for byte; on a translation the scale frame's form, `{space:
+    /// "scale_frame", scale_frame_pixels, base_pixels, reduced_from, orientation, applies_to}`.
+    pub(super) fn coordinates(self, device: (u32, u32)) -> Value {
+        json!(actingcommand_lab::FrameCoordinates::projected(
+            self.base, self.frame, device
+        ))
+    }
+}
+
 /// Workflow #392 DA-5ab: the frame the Lab hands out for the Runtime frame `png` of `observation`,
-/// observed for a package of base `base`: the PNG itself on a display of the base's size or when
-/// the base is not known, byte for byte; otherwise the frame brought to the base by the frame
-/// gate's own map and resample (`lab_scene_on_base`), as a PNG. Why it could not be made, else.
+/// observed in `space`: the PNG itself on a display of the base's size or when the space is not
+/// known, byte for byte; otherwise the frame brought to the base by the frame gate's own map and
+/// resample (`lab_scene_on_base`), as a PNG. Workflow #392 DA-2b-C1b: on a translation the frame
+/// resampled once to the projection's frame, the scale frame, by section 8's one resample (area
+/// average, `resample_pixels`), the frame whose RGB8 hash the projection's frame identity is; the
+/// PNG itself where the scale frame is the device frame (`s` = 1). Why it could not be made, else.
 pub(super) fn handed_out_png<'a>(
     observation: &ReadonlyObservation,
     png: &'a [u8],
-    base: Option<(u32, u32)>,
+    space: Option<ProjectionSpace>,
 ) -> Result<Cow<'a, [u8]>, String> {
     let device = (observation.width(), observation.height());
-    let Some(base) = base.filter(|base| *base != device) else {
+    let Some(space) = space.filter(|space| space.frame != device) else {
         return Ok(Cow::Borrowed(png));
     };
     let scene = Scene::from_png(png).map_err(|error| error.to_string())?;
-    let reduced = actingcommand_lab::lab_scene_on_base(base, &scene)
-        .map_err(|error| error.code().to_string())?;
-    let Some(reduced) = reduced else {
-        return Ok(Cow::Borrowed(png));
+    let (width, height, pixels) = if space.translated() {
+        let (width, height) = space.frame;
+        let pixels = actingcommand_recognition::resample::resample_pixels(
+            scene.rgb8_pixels(),
+            (scene.width(), scene.height()),
+            3,
+            (width, height),
+        )
+        .map_err(|error| error.to_string())?;
+        (width, height, pixels)
+    } else {
+        let reduced = actingcommand_lab::lab_scene_on_base(space.base, &scene)
+            .map_err(|error| error.code().to_string())?;
+        let Some(reduced) = reduced else {
+            return Ok(Cow::Borrowed(png));
+        };
+        (
+            reduced.scene.width(),
+            reduced.scene.height(),
+            reduced.scene.rgb8_pixels().to_vec(),
+        )
     };
     Frame::from_pixels(
-        reduced.scene.width(),
-        reduced.scene.height(),
-        reduced.scene.rgb8_pixels().to_vec(),
+        width,
+        height,
+        pixels,
         PixelFormat::Rgb8,
         crate::runtime_capture_backend::device_backend_name(observation.capture_backend()),
     )
@@ -263,10 +324,13 @@ fn after_projection(mut projection: PageProjection, min: bool) -> CliOutcome<Val
 ///
 /// Workflow #392 DA-5ab: with the package's base `base` known, the frame, its preview and its
 /// `frame_coordinates` are those of the after frame brought to the base ([`handed_out_png`],
-/// [`observed_coordinates`]); on a display of the base's size they are as before.
+/// [`observed_coordinates`]); on a display of the base's size they are as before. Workflow #392
+/// DA-2b-C1b: the base and the projection's frame are `space`; on a translation the frame and its
+/// preview are the after frame resampled to the scale frame, and `frame_coordinates` the scale
+/// frame's form ([`ProjectionSpace::coordinates`]).
 pub(super) fn after_attachment(
     record: &LabOperationRecord,
-    base: Option<(u32, u32)>,
+    space: Option<ProjectionSpace>,
     preview_requested: bool,
     min: bool,
 ) -> CliOutcome<Option<Value>> {
@@ -279,7 +343,7 @@ pub(super) fn after_attachment(
         .filter(|observed| observed.status == PageObservationStatus::Recognized);
     let device = (frame.observation.width(), frame.observation.height());
     let handed_out = |png: Vec<u8>| -> Result<Vec<u8>, ExportFailure> {
-        let reduced = match handed_out_png(&frame.observation, &png, base) {
+        let reduced = match handed_out_png(&frame.observation, &png, space) {
             Ok(Cow::Owned(reduced)) => Some(reduced),
             Ok(Cow::Borrowed(_)) => None,
             Err(text) => return Err(ExportFailure::text(text)),
@@ -299,8 +363,8 @@ pub(super) fn after_attachment(
         }
         return Ok(Some(attachment));
     }
-    let statement = match base {
-        Some(base) => observed_coordinates(base, device),
+    let statement = match space {
+        Some(space) => space.coordinates(device),
         None => coordinates(device.0, device.1),
     };
     let mut attachment = json!({
@@ -381,6 +445,59 @@ mod tests {
         assert_eq!(
             observed_coordinates((1280, 720), (3840, 2160)).to_string(),
             r#"{"space":"base","base_pixels":[1280,720],"reduced_from":[3840,2160],"orientation":"landscape","applies_to":["tap","tap_rect","swipe"]}"#
+        );
+    }
+
+    // Workflow #392 DA-2b-C1b (`contracts/display-adapter.md` section 11, "On a translation" and
+    // "The answers"; the coordinator's work order, test "frame_coordinates"): a projection on a
+    // translation's scale frame names the scale frame's space, its size, the base's, the device
+    // size and its orientation, and `applies_to` names an element and a declared operation, no
+    // coordinate; under the identity and a pure scale the statement is the one of
+    // `da5ab_frame_coordinates_name_the_base_and_the_device_size_it_was_reduced_from`, byte for byte.
+    #[test]
+    fn da2b_c1b_frame_coordinates_on_a_translation_name_the_scale_frame_the_base_and_the_device() {
+        let base = (1280, 720);
+        assert_eq!(
+            ProjectionSpace::new(base, (1281, 720))
+                .coordinates((1334, 750))
+                .to_string(),
+            r#"{"space":"scale_frame","scale_frame_pixels":[1281,720],"base_pixels":[1280,720],"reduced_from":[1334,750],"orientation":"landscape","applies_to":["target","operation"]}"#
+        );
+        // By height with `s` 1 the scale frame is the device frame.
+        assert_eq!(
+            ProjectionSpace::new(base, (1560, 720))
+                .coordinates((1560, 720))
+                .to_string(),
+            r#"{"space":"scale_frame","scale_frame_pixels":[1560,720],"base_pixels":[1280,720],"reduced_from":[1560,720],"orientation":"landscape","applies_to":["target","operation"]}"#
+        );
+        // A portrait package by width on a longer display: the scale frame is longer down.
+        assert_eq!(
+            ProjectionSpace::new((720, 1280), (720, 1560))
+                .coordinates((1080, 2340))
+                .to_string(),
+            r#"{"space":"scale_frame","scale_frame_pixels":[720,1560],"base_pixels":[720,1280],"reduced_from":[1080,2340],"orientation":"portrait","applies_to":["target","operation"]}"#
+        );
+        // The identity and a pure scale: the two forms as before, byte for byte.
+        for device in [(1280, 720), (1920, 1080), (3840, 2160), (1334, 750)] {
+            assert_eq!(
+                ProjectionSpace::new(base, base)
+                    .coordinates(device)
+                    .to_string(),
+                observed_coordinates(base, device).to_string(),
+                "{device:?}"
+            );
+        }
+        assert_eq!(
+            ProjectionSpace::new(base, base)
+                .coordinates((1280, 720))
+                .to_string(),
+            r#"{"device_pixels":[1280,720],"orientation":"landscape","applies_to":["tap","tap_rect","swipe"]}"#
+        );
+        assert_eq!(
+            ProjectionSpace::new(base, base)
+                .coordinates((1920, 1080))
+                .to_string(),
+            r#"{"space":"base","base_pixels":[1280,720],"reduced_from":[1920,1080],"orientation":"landscape","applies_to":["tap","tap_rect","swipe"]}"#
         );
     }
 

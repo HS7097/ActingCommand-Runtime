@@ -29,13 +29,20 @@ use crate::codes::LabCode;
 use crate::recording::model::{LabRecording, RecordSize};
 use actingcommand_contract::outcome::{Detail, Outcome, VocabularyToken};
 use actingcommand_contract::{
-    CaptureExtent, DisplayMapKind, LabError, LabErrorClass, LabResult, STANDARD_PACK_BASE_SIZE,
+    CaptureExtent, DisplayLayoutCorrection, DisplayLayoutScale, DisplayMapKind, LabError,
+    LabErrorClass, LabResult, STANDARD_PACK_BASE_SIZE, StandardPackDisplayLayout,
+    StandardPackDisplayLayoutVersion,
 };
 use actingcommand_device::{CaptureBackendName, Frame, PixelFormat};
-use actingcommand_display_adapter::{DisplayMap, DisplayObservation, DisplayProblem};
-use actingcommand_execution_kernel::{ContainedTaskError, lab_scene_on_base};
+use actingcommand_display_adapter::{
+    DisplayLocation, DisplayMap, DisplayMapUnresolved, DisplayObservation, DisplayProblem,
+};
+use actingcommand_execution_kernel::{
+    ContainedTaskError, lab_display_map_under, lab_scene_on_base,
+};
 use actingcommand_recognition::Scene;
 use actingcommand_recognition_pack::RecognitionEvaluator;
+use actingcommand_runtime_config::InstanceDisplayRule;
 use serde_json::json;
 
 /// The base (width, height) `evaluator`'s package declares, its `coordinate_space`, which a scene
@@ -81,6 +88,48 @@ pub fn frames_in_base(
         reduced.push(scene);
     }
     Ok((reduced, coordinates))
+}
+
+/// Workflow #392 DA-2b-C1b (`contracts/display-adapter.md` section 11, "On a translation"):
+/// whether a client form of the Lab that evaluates a Runtime frame itself (`do --capture
+/// --dry-run`, `ensure --capture`, `wait --capture`) may take a frame of `frame` size (width,
+/// height) for a package of base `base` under `rule`, the instance's own display layout rule in
+/// effect. The frame is judged by the kernel's frame gate under that rule
+/// (`lab_display_map_under`), as a frame read back from its picture with no insets: under the
+/// identity and a pure scale it may, and the form evaluates it as before. Otherwise the outcome it
+/// is refused with, before anything is decided or sent: a translation `display_map_unresolved`
+/// (`translation_unsupported`) at `display_map_build`, since the form neither places regions nor
+/// sends input as a run does there; a rule that measures on the safe area `display_map_unresolved`
+/// (`safe_area_unavailable`) at `display_map_build`, whose insets the form cannot read; any other
+/// map the gate refuses, the gate's own refusal. The map reads the rule's `scale` and
+/// `anchor_area` alone, so the declaration it is handed names no game.
+pub fn client_frame_under_rule(
+    base: (u32, u32),
+    frame: (u32, u32),
+    rule: &InstanceDisplayRule,
+) -> Result<(), Outcome> {
+    let layout = StandardPackDisplayLayout {
+        schema_version: StandardPackDisplayLayoutVersion::V1,
+        game: String::new(),
+        scale: DisplayLayoutScale {
+            by: rule.scale_by,
+            area: rule.scale_area,
+        },
+        anchor_area: rule.anchor_area,
+        correction: DisplayLayoutCorrection { radius_px: 0 },
+    };
+    let map = lab_display_map_under(base, frame, Some(&layout), None)
+        .map_err(|refusal| refusal.outcome())?;
+    if map.kind() != DisplayMapKind::Translate {
+        return Ok(());
+    }
+    Err(DisplayMapUnresolved {
+        problem: DisplayProblem::TranslationUnsupported,
+        stage: DisplayLocation::MapBuild,
+        frame: map.frame(),
+        base: map.base(),
+    }
+    .outcome())
 }
 
 /// The PNG of a reduced scene, the frame an answer about it writes or previews.

@@ -465,13 +465,15 @@ fn run_runtime_observe(global: &GlobalOptions, flags: &FlagArgs) -> CliOutcome<V
     };
     let reader = super::contained_resources::PackageInput::open(flags)?;
     // #411 Lab L5: the frames the package's target consensus makes the Runtime take; #411 Lab
-    // L5b: with its pages' candidate layout series.
-    let frames = match super::contained_resources::online_series_plan(&instance, reader.path()) {
-        Ok(frames) => frames,
-        Err(error) => {
-            return super::contained_resources::finish_package_use(Err(error), reader.close());
-        }
-    };
+    // L5b: with its pages' candidate layout series. Workflow #392 DA-2b-C1b: and the package's
+    // base, which tells a projection of a translation's scale frame from one of the base.
+    let (frames, package_base) =
+        match super::contained_resources::online_series_plan(&instance, reader.path()) {
+            Ok(admitted) => admitted,
+            Err(error) => {
+                return super::contained_resources::finish_package_use(Err(error), reader.close());
+            }
+        };
     // Workflow #392 DA-5ab fix round 1: the observation speaks its package's base. The train of
     // DA-5 (R4): before anything is captured, the one judgement `record stop` makes of the
     // recording; a recording whose frames are not the base size is refused
@@ -580,16 +582,20 @@ fn run_runtime_observe(global: &GlobalOptions, flags: &FlagArgs) -> CliOutcome<V
         // Workflow #410 item 1: the captured frame's coordinate system, and its preview when
         // asked. Workflow #392 DA-5ab: on a display of another size than the package's base (its
         // projection's frame), the base space the frame was reduced to, and the reduced frame for
-        // the frame file and the preview.
-        let base = (
-            observed.projection.frame.width,
-            observed.projection.frame.height,
+        // the frame file and the preview. Workflow #392 DA-2b-C1b: on a translation, whose
+        // projection's frame is the scale frame, that frame's space and the frame resampled to it.
+        let space = frame::ProjectionSpace::new(
+            package_base,
+            (
+                observed.projection.frame.width,
+                observed.projection.frame.height,
+            ),
         );
         payload["frame_coordinates"] =
-            frame::observed_coordinates(base, (observed.frame.width(), observed.frame.height()));
+            space.coordinates((observed.frame.width(), observed.frame.height()));
         let handed_out = if frame_file.is_some() || flags.bool("--preview") {
             Some(
-                frame::handed_out_png(&observed.frame, verified.png(), Some(base))
+                frame::handed_out_png(&observed.frame, verified.png(), Some(space))
                     .map_err(CliError::device)?,
             )
         } else {
@@ -669,12 +675,13 @@ fn run_runtime_do(
     let mut live_allowance = None;
     let result = (|| -> CliOutcome<Value> {
         // #479 TPL-LIVE: the Runtime's frames are judged under the instance's template allowance
-        // in effect, as its runs judge them; one that cannot be read refuses the plan.
-        let (evaluator, allowance) = under_instance_allowance(evaluator, instance)?;
+        // in effect, as its runs judge them; one that cannot be read refuses the plan. Workflow
+        // #392 DA-2b-C1b: and under its own display layout rule.
+        let (evaluator, allowance, rule) = under_instance_settings(evaluator, instance)?;
         live_allowance = allowance;
         // #411 Lab L5c: the frame set the package's target consensus needs, decided on as the
         // offline frames are; the click and the coordinates are the current frame's.
-        let loaded_scene = load_runtime_lab2_frames(&session, instance, &evaluator)?;
+        let loaded_scene = load_runtime_lab2_frames(&session, instance, &evaluator, rule)?;
         let frames = loaded_scene.frames();
         let before = detect_current_page_over(&evaluator, &detector, &frames)?;
         let evaluation = evaluate_target_over(&evaluator, &frames, target)?;
@@ -819,12 +826,13 @@ fn run_runtime_ensure(
     let result = (|| -> CliOutcome<Value> {
         // #479 TPL-LIVE: the Runtime's frames (the start, each guard and each arrival) are judged
         // under the instance's template allowance in effect, as its runs judge them; one that
-        // cannot be read refuses the route before anything is captured or pressed.
-        let (evaluator, allowance) = under_instance_allowance(evaluator, instance)?;
+        // cannot be read refuses the route before anything is captured or pressed. Workflow #392
+        // DA-2b-C1b: and under its own display layout rule, the start and every later frame set.
+        let (evaluator, allowance, rule) = under_instance_settings(evaluator, instance)?;
         live_allowance = allowance;
         let target_page = canonical_navigation_page(&graph, to);
         // #411 Lab L5c: the frame set the package's target consensus needs.
-        let scene = load_runtime_lab2_frames(&session, instance, &evaluator)?;
+        let scene = load_runtime_lab2_frames(&session, instance, &evaluator, rule)?;
         let start = detect_current_page_over(&evaluator, &detector, &scene.frames())?;
         if start.matched && start.page == target_page {
             let mut payload = json!({
@@ -897,6 +905,7 @@ fn run_runtime_ensure(
             step_timeout,
             poll,
             draw,
+            rule,
         };
         let (steps, arrived) =
             execute_runtime_navigation_route(&execution, start.page.clone(), route)?;
@@ -930,8 +939,9 @@ fn run_runtime_wait(global: &GlobalOptions, flags: &FlagArgs) -> CliOutcome<Valu
     let mut live_allowance = None;
     let result = (|| -> CliOutcome<Value> {
         // #479 TPL-LIVE: every poll's frames are judged under the instance's template allowance
-        // in effect, as its runs judge them; one that cannot be read refuses the wait.
-        let (evaluator, allowance) = under_instance_allowance(evaluator, &instance)?;
+        // in effect, as its runs judge them; one that cannot be read refuses the wait. Workflow
+        // #392 DA-2b-C1b: and under its own display layout rule.
+        let (evaluator, allowance, rule) = under_instance_settings(evaluator, &instance)?;
         live_allowance = allowance;
         let timeout = parse_optional_duration_ms(flags, "--timeout-ms", 5_000)?;
         let poll = parse_optional_duration_ms(flags, "--poll-ms", 200)?;
@@ -939,10 +949,18 @@ fn run_runtime_wait(global: &GlobalOptions, flags: &FlagArgs) -> CliOutcome<Valu
             let graph = super::contained_resources::navigation_graph(&resources)?;
             let page = canonical_navigation_page(&graph, &page);
             runtime_wait_for_page(
-                &session, &instance, &evaluator, &detector, &page, timeout, poll,
+                &session,
+                &instance,
+                &evaluator,
+                &detector,
+                &page,
+                WaitTiming { timeout, poll },
+                rule,
             )
         } else if let Some(target) = flags.optional("--stable").filter(|value| value != "true") {
-            runtime_wait_for_stable_target(&session, &instance, &evaluator, &target, timeout, poll)
+            runtime_wait_for_stable_target(
+                &session, &instance, &evaluator, &target, timeout, poll, rule,
+            )
         } else {
             Err(CliError::usage(
                 "wait requires --page <page> or --stable <target>",
@@ -971,6 +989,9 @@ struct RuntimeNavigationContext<'a> {
     poll: Duration,
     /// Workflow #406 T4: how each pressed box's point is drawn; `None` presses its centre.
     draw: Option<DriveDraw>,
+    /// Workflow #392 DA-2b-C1b: the instance's own display layout rule every frame set of the route
+    /// is judged under ([`on_package_base`]); `None` without one.
+    rule: Option<actingcommand_lab::InstanceDisplayRule>,
 }
 
 fn execute_runtime_navigation_route(
@@ -993,7 +1014,8 @@ fn execute_runtime_navigation_route(
         }
         // #411 Lab L5c: the guard is decided on the frame set the package's target consensus
         // needs; the input names its current frame.
-        let guard_scene = load_runtime_lab2_frames(ctx.session, ctx.instance, ctx.evaluator)?;
+        let guard_scene =
+            load_runtime_lab2_frames(ctx.session, ctx.instance, ctx.evaluator, ctx.rule)?;
         let guard_frames = guard_scene.frames();
         let guard_page = detect_current_page_over(ctx.evaluator, ctx.detector, &guard_frames)?;
         if !guard_page.matched || guard_page.page != edge.from_page {
@@ -1054,8 +1076,11 @@ fn execute_runtime_navigation_route(
             ctx.evaluator,
             ctx.detector,
             &edge.to_page,
-            ctx.step_timeout,
-            ctx.poll,
+            WaitTiming {
+                timeout: ctx.step_timeout,
+                poll: ctx.poll,
+            },
+            ctx.rule,
         )?;
         if !arrived.matched {
             return Err(CliError::safety_blocked(
@@ -1172,8 +1197,8 @@ fn poll_for_runtime_page(
     evaluator: &RecognitionEvaluator,
     detector: &PageDetector,
     page_id: &str,
-    timeout: Duration,
-    poll: Duration,
+    WaitTiming { timeout, poll }: WaitTiming,
+    rule: Option<actingcommand_lab::InstanceDisplayRule>,
 ) -> CliOutcome<PageDetectionOutcome> {
     let started = Instant::now();
     loop {
@@ -1181,7 +1206,7 @@ fn poll_for_runtime_page(
             thread::sleep(poll.min(timeout.saturating_sub(started.elapsed())));
         }
         // #411 Lab L5c: each poll takes one frame set.
-        let scene = load_runtime_lab2_frames(session, instance, evaluator)?;
+        let scene = load_runtime_lab2_frames(session, instance, evaluator, rule)?;
         let outcome = detect_current_page_over(evaluator, detector, &scene.frames())?;
         if outcome.matched && outcome.page == page_id {
             return Ok(outcome);
@@ -1198,13 +1223,13 @@ fn runtime_wait_for_page(
     evaluator: &RecognitionEvaluator,
     detector: &PageDetector,
     page: &str,
-    timeout: Duration,
-    poll: Duration,
+    WaitTiming { timeout, poll }: WaitTiming,
+    rule: Option<actingcommand_lab::InstanceDisplayRule>,
 ) -> CliOutcome<Value> {
     let started = Instant::now();
     loop {
         // #411 Lab L5c: each poll takes one frame set.
-        let scene = load_runtime_lab2_frames(session, instance, evaluator)?;
+        let scene = load_runtime_lab2_frames(session, instance, evaluator, rule)?;
         let outcome = detect_current_page_over(evaluator, detector, &scene.frames())?;
         if outcome.matched && outcome.page == page {
             let mut payload = json!({
@@ -1243,11 +1268,12 @@ fn runtime_wait_for_stable_target(
     target: &str,
     timeout: Duration,
     poll: Duration,
+    rule: Option<actingcommand_lab::InstanceDisplayRule>,
 ) -> CliOutcome<Value> {
     guard_stable_target(evaluator, target)?;
     let started = Instant::now();
     // #411 Lab L5c: the baseline and each poll take one frame set.
-    let first = load_runtime_lab2_frames(session, instance, evaluator)?;
+    let first = load_runtime_lab2_frames(session, instance, evaluator, rule)?;
     let mut previous = evaluate_target_over(evaluator, &first.frames(), target)?;
     if !previous.passed {
         return Err(CliError::safety_blocked(
@@ -1263,7 +1289,7 @@ fn runtime_wait_for_stable_target(
         })));
     }
     loop {
-        let next_scene = load_runtime_lab2_frames(session, instance, evaluator)?;
+        let next_scene = load_runtime_lab2_frames(session, instance, evaluator, rule)?;
         let current = evaluate_target_over(evaluator, &next_scene.frames(), target)?;
         if actingcommand_lab::target_evaluations_stable_for_wait(&previous, &current) {
             let mut payload = json!({
@@ -1307,11 +1333,13 @@ fn begin_runtime_debug_session() -> CliOutcome<RuntimeDebugSession> {
 /// the offline frame set of #411 Lab B-2: the frames the package's target consensus needs
 /// (`target_sample_frames()`, as the kernel's `observation_frame_plan` takes them; one frame
 /// without target consensus), raw Runtime captures `target_sample_interval_ms()` apart
-/// (unscaled, coordinator decision Q2), oldest first, the last the current frame.
+/// (unscaled, coordinator decision Q2), oldest first, the last the current frame. Workflow #392
+/// DA-2b-C1b: judged under `rule`, the instance's own display layout rule ([`on_package_base`]).
 fn load_runtime_lab2_frames(
     session: &RuntimeDebugSession,
     instance: &str,
     evaluator: &RecognitionEvaluator,
+    rule: Option<actingcommand_lab::InstanceDisplayRule>,
 ) -> CliOutcome<Lab2Scene> {
     let plan = ObservationFramePlan::new(
         evaluator.target_sample_frames(),
@@ -1319,7 +1347,7 @@ fn load_runtime_lab2_frames(
     )
     .ok_or_else(|| CliError::package_invalid("target consensus frame count out of range"))?;
     let captured = capture_runtime_frame_set(session, instance, plan, &mut thread::sleep)?;
-    on_package_base(captured, evaluator)
+    on_package_base(captured, evaluator, rule)
 }
 
 /// Workflow #392 DA-5ab (`contracts/display-adapter.md` section 11): a `--capture` client form's
@@ -1328,15 +1356,25 @@ fn load_runtime_lab2_frames(
 /// base's size the set is as it was; otherwise every frame is reduced and the device size is kept
 /// (`reduced_from`) for the form's input ([`sent_on_scene`]). A display the map cannot take is
 /// refused with the run's code for it and its values in `details`, before anything is decided.
+/// Workflow #392 DA-2b-C1b ("On a translation"): with `rule`, the instance's own display layout
+/// rule in effect, the frame is first judged under it (`actingcommand_lab::client_frame_under_rule`):
+/// under the identity and a pure scale the set is taken as above; a translation, a rule on the safe
+/// area or a frame the rule's map refuses is refused before anything is decided or sent
+/// ([`refused_under_rule`]).
 fn on_package_base(
     mut loaded: Lab2Scene,
     evaluator: &RecognitionEvaluator,
+    rule: Option<actingcommand_lab::InstanceDisplayRule>,
 ) -> CliOutcome<Lab2Scene> {
     let Some(space) = evaluator.pack().coordinate_space else {
         return Ok(loaded);
     };
     let base = (space.width, space.height);
     let device = (loaded.scene.width(), loaded.scene.height());
+    if let Some(rule) = rule {
+        actingcommand_lab::client_frame_under_rule(base, device, &rule)
+            .map_err(|refused| refused_under_rule(&refused, base, device))?;
+    }
     if device == base {
         return Ok(loaded);
     }
@@ -1364,6 +1402,33 @@ fn on_package_base(
         .collect::<CliOutcome<Vec<_>>>()?;
     loaded.reduced_from = Some(device);
     Ok(loaded)
+}
+
+/// Workflow #392 DA-2b-C1b (`contracts/display-adapter.md` section 11, "On a translation"): the
+/// refusal of a `--capture` client form whose Runtime frame of `device` size the instance's own
+/// display layout rule does not let it evaluate on the package's base `base` itself: the outcome's
+/// code (`display_map_unresolved`) with its values in `details` (`display_problem`
+/// `translation_unsupported` on a translation, `safe_area_unavailable` for a rule on the safe area,
+/// else the gate's own word, the stage and both sizes); the text names the forms the Runtime
+/// evaluates under the rule. Nothing was decided or sent.
+fn refused_under_rule(
+    refused: &actingcommand_contract::outcome::Outcome,
+    base: (u32, u32),
+    device: (u32, u32),
+) -> CliError {
+    CliError::new(
+        ErrorKind::DeviceInstance,
+        refused.code().as_str(),
+        format!(
+            "the instance's display layout rule does not let this form evaluate the Runtime's frame \
+             of {}x{} on the package's base of {}x{} on the Lab's side (its display_problem is in \
+             details); nothing was decided or sent. observe --capture and do --capture with an \
+             element id are evaluated in the Runtime, under the rule",
+            device.0, device.1, base.0, base.1
+        ),
+        &["device"],
+    )
+    .with_details(Value::Object(refused.values().clone()))
 }
 
 /// Workflow #392 DA-5ab: `frame_coordinates` of a `--capture` client form's frame set: its
@@ -2182,18 +2247,23 @@ fn judged_under(
 /// (`session_backend::instance_template_allowance`), by the evaluator's own
 /// `with_template_allowance`, the one the instance's runs judge by; and that allowance when it is
 /// above 0, which the answer then names. With none the evaluator judges as before. An allowance
-/// that cannot be read refuses the form before anything is captured.
-fn under_instance_allowance(
+/// that cannot be read refuses the form before anything is captured. Workflow #392 DA-2b-C1b: and,
+/// from the same reads (`session_backend::instance_live_settings`), the instance's own display
+/// layout rule in effect, which every frame set of the form is judged under ([`on_package_base`]);
+/// one that cannot be read refuses the form the same way.
+fn under_instance_settings(
     evaluator: RecognitionEvaluator,
     instance: &str,
 ) -> CliOutcome<(
     RecognitionEvaluator,
     Option<actingcommand_recognition_pack::TemplateAllowance>,
+    Option<actingcommand_lab::InstanceDisplayRule>,
 )> {
-    let allowance = super::session_backend::instance_template_allowance(instance)?;
+    let (allowance, rule) = super::session_backend::instance_live_settings(instance)?;
     Ok((
         evaluator.with_template_allowance(allowance),
         (allowance.milli() > 0).then_some(allowance),
+        rule,
     ))
 }
 

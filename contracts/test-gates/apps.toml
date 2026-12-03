@@ -3382,3 +3382,16 @@ tests = [
     "actingcommand-actinglab::bin:actinglab::tests::gate_479_tpl_live::tpl_live_t5_the_forms_follow_the_instruction_in_effect",
 ]
 incident = ["#479 TPL-LIVE"]
+
+# Workflow #392 DA-2b-C1b (0.12.126; the coordinator's work order and ruling; contracts/display-adapter.md section 11, "Every live observation", "The answers" and "Not in this section"; contracts/lab-operations.json, the row ensure), actinglab against a Runtime host in the test over one fake instance of one-colour frames and a synthetic neutral 1280x720 package, the instance's display layout rule set and cleared by an instruction, and the MCP front over a made-up child: frame_coordinates of a projection on a translation's scale frame is its third form, every member (1334x750 to 1281x720, 1560x720, a portrait base by width), and under the identity and a pure scale the two forms as before, byte for byte; observe --capture --with-frame under the instance's rule by height writes the frame at the projection's size, 1560x720 on 1560x720 and 1281x720 on 1334x750, with the scale frame's statement, and once the rule is cleared 1280x720 with the base's, as before; do --capture --dry-run, ensure --capture (pressed) and wait --capture --page on 1334x750 under the rule are refused display_map_unresolved (translation_unsupported) at display_map_build with both sizes, their text naming observe --capture and do --capture with an element id, nothing pressed, do also under a rule on the safe area (safe_area_unavailable), and each answers as before once the rule is cleared (planned, arrived after one press, arrived); ac_lab_observe and ac_do answer the child's scale-frame statement member for member and the instructions say the scale frame's form, its applies_to and the device commands for a press by coordinates, the base form's sentence as it was
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actinglab::bin:actinglab::lab2_cli::frame::tests::da2b_c1b_frame_coordinates_on_a_translation_name_the_scale_frame_the_base_and_the_device",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_392_da2b_c1b::da2b_c1b_observe_hands_out_its_frame_at_the_size_of_its_projection",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_392_da2b_c1b::da2b_c1b_do_dry_run_on_a_translation_is_refused_and_plans_once_the_rule_is_cleared",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_392_da2b_c1b::da2b_c1b_ensure_on_a_translation_is_refused_before_any_input_and_arrives_once_the_rule_is_cleared",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_392_da2b_c1b::da2b_c1b_wait_on_a_translation_is_refused_and_arrives_once_the_rule_is_cleared",
+    "actingcommand-actinglab-mcp::serve_calls::da2b_c1b_the_mcp_front_answers_the_scale_frame_on_a_translation",
+]
+incident = ["#392 DA-2b-C1b"]

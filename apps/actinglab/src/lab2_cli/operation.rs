@@ -106,8 +106,10 @@ pub(super) fn run_contained_lab_do(global: &GlobalOptions, flags: &FlagArgs) -> 
             .validate()
             .map_err(|error| CliError::usage(error.code().as_str()))?;
         // #411 Lab L5: the frames the package's target consensus makes each of the operation's
-        // observations take.
-        let frames = super::super::contained_resources::online_frame_plan(&instance, path)?;
+        // observations take. Workflow #392 DA-2b-C1b: and the package's base, which tells a
+        // projection of a translation's scale frame from one of the base.
+        let (frames, package_base) =
+            super::super::contained_resources::online_frame_plan(&instance, path)?;
         // Workflow #392 DA-5ab: the recorded press is planned in the recording's coordinates and
         // the Lab operation takes its package's base. The train of DA-5 (R4): nothing is sent
         // before the recording is known to take it: the recording's own judgement, then the
@@ -134,6 +136,7 @@ pub(super) fn run_contained_lab_do(global: &GlobalOptions, flags: &FlagArgs) -> 
                 session: &session,
                 request: Some(request),
                 frames: Some(frames),
+                package_base,
                 next_frame_device,
                 answer: None,
                 next_frame: None,
@@ -144,7 +147,7 @@ pub(super) fn run_contained_lab_do(global: &GlobalOptions, flags: &FlagArgs) -> 
         let verified = session
             .run_contained_lab_operation(&instance, request, frames)
             .map_err(lab_operation_call_error)?;
-        let answered = operation_answer(global, flags, &instance, &verified)?;
+        let answered = operation_answer(global, flags, &instance, &verified, package_base)?;
         if let Some(failure) = &verified.operation().record.failure {
             return Err(operation_failure_error(
                 failure,
@@ -167,12 +170,13 @@ struct OperationAnswer {
 }
 
 /// [`OperationAnswer`] of `verified` (#463 L1: one function for the recorded and the plain
-/// `do --capture`, as the one body before).
+/// `do --capture`, as the one body before), an operation on a package of base `package_base`.
 fn operation_answer(
     global: &GlobalOptions,
     flags: &FlagArgs,
     instance: &str,
     verified: &actingcommand_runtime_client::VerifiedLabOperation,
+    package_base: (u32, u32),
 ) -> CliOutcome<OperationAnswer> {
     let operation = verified.operation();
     let record = &operation.record;
@@ -214,17 +218,21 @@ fn operation_answer(
     }
     // Workflow #410 item 1: the coordinate system of the frame the action's coordinates were
     // chosen on (the before frame). Workflow #392 DA-5ab: the package's base, its before
-    // projection's frame, on a display of another size.
-    let base = prepared.before_projection.as_ref().map(|observed| {
-        (
-            observed.projection.frame.width,
-            observed.projection.frame.height,
+    // projection's frame, on a display of another size. Workflow #392 DA-2b-C1b: on a
+    // translation, whose before projection's frame is the scale frame, that frame's space.
+    let space = prepared.before_projection.as_ref().map(|observed| {
+        super::frame::ProjectionSpace::new(
+            package_base,
+            (
+                observed.projection.frame.width,
+                observed.projection.frame.height,
+            ),
         )
     });
     if let Some(before) = &prepared.before_frame {
         let device = (before.observation.width(), before.observation.height());
-        payload["frame_coordinates"] = match base {
-            Some(base) => super::frame::observed_coordinates(base, device),
+        payload["frame_coordinates"] = match space {
+            Some(space) => space.coordinates(device),
             None => super::frame::coordinates(device.0, device.1),
         };
     }
@@ -256,7 +264,7 @@ fn operation_answer(
     // is in the details of a failure too.
     if let Some(attachment) = super::frame::after_attachment(
         record,
-        base,
+        space,
         flags.bool("--preview"),
         projection_request.verbosity == ProjectionVerbosity::Min,
     )? {
@@ -280,6 +288,8 @@ struct RuntimeStep<'a> {
     /// The request and its frames, sent once.
     request: Option<ContainedLabOperationRequest>,
     frames: Option<actingcommand_contract::ObservationFramePlan>,
+    /// Workflow #392 DA-2b-C1b: the package's base, which the answer's frame statements read.
+    package_base: (u32, u32),
     /// The next frame's device configuration, resolved for the lock's instance before anything
     /// was written or pressed (fix round 1); `None` without `--next-frame-after-ms`.
     next_frame_device: Option<crate::DeviceRuntimeConfig>,
@@ -304,7 +314,13 @@ impl RecordStepPorts for RuntimeStep<'_> {
             .session
             .run_contained_lab_operation(self.instance, request, frames)
             .map_err(lab_operation_call_error)?;
-        let answered = operation_answer(self.global, self.flags, self.instance, &verified)?;
+        let answered = operation_answer(
+            self.global,
+            self.flags,
+            self.instance,
+            &verified,
+            self.package_base,
+        )?;
         let record = &verified.operation().record;
         if !matches!(record.effect, EffectDisposition::NotPerformed) {
             let commit = commit_request(record, &answered.payload)?;
@@ -566,7 +582,7 @@ fn run_declared_operation(global: &GlobalOptions, flags: &FlagArgs) -> CliOutcom
         let (task_timeout, base) = declared_operation_admission(&instance, path, &operation_id)?;
         // #411 Lab L5: the frames the package's target consensus makes an observation take; the
         // after projection's transaction is part of the receipt wait.
-        let frames = super::super::contained_resources::online_frame_plan(&instance, path)?;
+        let (frames, _) = super::super::contained_resources::online_frame_plan(&instance, path)?;
         let session = begin_runtime_debug_session()?;
         let verified = session
             .run_contained_lab_declared_operation(&instance, request, frames, task_timeout)
@@ -612,16 +628,25 @@ fn run_declared_operation(global: &GlobalOptions, flags: &FlagArgs) -> CliOutcom
         });
         // Workflow #410 item 1: the coordinate system of the frame attempt 1 pressed on, else of
         // the frame the operation took last. Workflow #392 DA-5ab: the package's base, on a
-        // display of another size.
+        // display of another size. Workflow #392 DA-2b-C1b (the coordinator's ruling): the after
+        // projection's frame, when the operation has one, says which form (on a translation the
+        // scale frame's); without one the form is the base's, as before.
+        let space = super::frame::ProjectionSpace::new(
+            base,
+            record.after_projection.as_ref().map_or(base, |observed| {
+                (
+                    observed.projection.frame.width,
+                    observed.projection.frame.height,
+                )
+            }),
+        );
         if let Some(frame) = prepared
             .before_frame
             .as_ref()
             .or(record.after_frame.as_ref())
         {
-            payload["frame_coordinates"] = super::frame::observed_coordinates(
-                base,
-                (frame.observation.width(), frame.observation.height()),
-            );
+            payload["frame_coordinates"] =
+                space.coordinates((frame.observation.width(), frame.observation.height()));
         }
         if global.verbose || flags.bool("--verbose") || flags.bool("--pretty") {
             payload["operation_record"] = json!(operation);
@@ -643,7 +668,7 @@ fn run_declared_operation(global: &GlobalOptions, flags: &FlagArgs) -> CliOutcom
         // after frame's path and preview path; in the details of a failure too.
         if let Some(attachment) = super::frame::after_attachment(
             record,
-            Some(base),
+            Some(space),
             flags.bool("--preview"),
             projection_request.verbosity == ProjectionVerbosity::Min,
         )? {
