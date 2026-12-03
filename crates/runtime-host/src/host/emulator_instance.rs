@@ -86,6 +86,20 @@
 //! bound, the restart fails `emulator_restart_previous_instance_running` and launches nothing.
 //! This holds for the operator's restart and the ladder's emulator-restart rung alike, whose
 //! Stop goes through the same drive; the key is renewed to the wait's bound first.
+//!
+//! #503 EMU-UNSTOP (0.12.128; the owner on 2026-12-03: a hung emulator may be recovered by the
+//! Runtime itself; `contracts/emulator-control.md`, "Restart"). While
+//! `emulator_control.end_unstoppable_instance` is true (the default), every Stop of any kind first
+//! reads the instance's own processes through the provider, ending nothing
+//! (`emulator_instance_processes_read`, a record under the instance and a daemon line), and keeps
+//! the time the Stop is sent. A restart whose old emulator still runs at its bound then ends the
+//! instance's one own emulator process (the provider reads again and ends exactly one with nothing
+//! in doubt, by its id and creation time; `emulator_instance_process_ended`), renews the key to the
+//! bound again and reads the status again for at most the same bound; it launches only once it
+//! reads stopped, its Stop's failure carrying `ended_process_count`. Nothing ended, or still
+//! running after the end, it fails `emulator_restart_previous_instance_running` as before, with
+//! `instance_process_problem`. The virtual machine is never ended; a single `stop`, any other Stop
+//! failure and a `start` end nothing. With the key false nothing of this is read or recorded.
 
 use super::emulator_autostart::{AutomaticStartHold, KeyedStart};
 use super::failure_scope::Contained;
@@ -98,6 +112,7 @@ use super::startup_package::PendingStartupPackage;
 use super::*;
 use crate::codes::HostCode;
 use crate::codes::HostLocation;
+use crate::codes::InstanceProcessProblem;
 use crate::{DeviceProcessPresence, EmulatorControlFailure, EmulatorControlOutcome, InstanceState};
 use actingcommand_contract::codes::{ContractLocation, RuntimeErrorCode};
 use actingcommand_contract::outcome::{Location, Outcome, VocabularyToken};
@@ -105,6 +120,7 @@ use actingcommand_contract::{
     CONNECTION_PREPARATION_WAIT_MS, EmulatorInstanceAction, EmulatorRunningState, FactValue,
     StartupPackageWithheld,
 };
+use actingcommand_device::InstanceProcessEnd;
 use actingcommand_device::codes::DeviceStage;
 use actingcommand_execution_kernel::ExecutionKernelLocation;
 
@@ -430,6 +446,28 @@ struct UnrecordedControl {
 struct ProviderControlFailure {
     failure: Box<EmulatorControlFailure>,
     observed: Option<InstanceState>,
+    /// #503 EMU-UNSTOP: how many of the instance's own emulator processes a restart's Stop ended
+    /// before its old emulator read stopped (0 or 1).
+    ended_processes: u32,
+}
+
+/// #503 EMU-UNSTOP: what the end of an instance's own emulator process did.
+enum ProcessEndStep {
+    /// The one process was ended.
+    Ended,
+    /// Nothing was ended: why, and the system's error when it refused the end.
+    Untouched {
+        problem: InstanceProcessProblem,
+        os_error: Option<u32>,
+    },
+}
+
+/// #503 EMU-UNSTOP: why a restart still running at its bound fails after its end step: the
+/// problem, the system's error and how many processes it ended.
+struct Unstopped {
+    problem: InstanceProcessProblem,
+    os_error: Option<u32>,
+    ended: u32,
 }
 
 /// A restart phase whose provider control failed with one of the two codes an operator
@@ -521,6 +559,8 @@ struct RestartReport<'a> {
     start_ms: Option<u64>,
     state: Option<ObservedState>,
     device_process_present: DeviceProcessPresence,
+    /// #503 EMU-UNSTOP: how many of the instance's own emulator processes the Stop ended.
+    ended_processes: u32,
     /// The failing phase: its control code is the `cause`, its device failure the detail.
     failure: &'a WrappedFailure,
     effect: EffectDisposition,
@@ -1156,6 +1196,7 @@ impl HostShared {
                             .outcome
                             .device_process_present
                             .unwrap_or(DeviceProcessPresence::Unknown),
+                        ended_processes: 0,
                         failure: &wrapped,
                         effect: EffectDisposition::Indeterminate,
                     };
@@ -1450,6 +1491,13 @@ impl HostShared {
         let instance_id = resolved.instance_id();
         let event_action = action.event_action();
         let record_action = mode.record_action(action);
+        // #503 EMU-UNSTOP: every Stop reads the instance's own processes first, ending nothing,
+        // and keeps the time it is sent for the end a restart may make at its bound.
+        let stop_sent_unix_ms = if action == EmulatorInstanceAction::Stop {
+            self.read_processes_before_stop(resolved)?
+        } else {
+            None
+        };
         // Outside the fact write gate and outside any device session, on the control's key; the
         // per-instance admission guard stays held so no keyless observe meets the changing
         // emulator.
@@ -1485,7 +1533,7 @@ impl HostShared {
                 // carrying the read.
                 let timed_out =
                     failure_stage(&failure) == DeviceStage::MumuManagerTimeout.location();
-                let (error, state, effect) = emulator_control_error(
+                let (mut error, state, effect) = emulator_control_error(
                     &failure,
                     instance_id,
                     observed.as_ref().filter(|_| timed_out),
@@ -1519,11 +1567,14 @@ impl HostShared {
                     }
                     // #411 A50: a restart starts after a Stop whose readiness wait expired only
                     // once the old VM has exited; still running at the bound, it fails here.
+                    // #503 EMU-UNSTOP: unless the end of the instance's own emulator process at
+                    // the bound let it read stopped, which the Stop's failure then says.
+                    let mut ended_processes = 0;
                     if action == EmulatorInstanceAction::Stop
                         && mode.restarts()
                         && error.code() == EMULATOR_CONTROL_WAIT_TIMEOUT
                     {
-                        self.await_previous_instance_exit(
+                        ended_processes = self.await_previous_instance_exit(
                             resolved,
                             mode,
                             &links,
@@ -1531,7 +1582,13 @@ impl HostShared {
                             observed.as_ref().or(failure.last_state.as_ref()),
                             &error,
                             effect,
+                            stop_sent_unix_ms,
                         )?;
+                        if ended_processes > 0 {
+                            error = error.with_more_outcome_values(|outcome| {
+                                outcome.ended_process_count(ended_processes)
+                            });
+                        }
                     }
                     return Err(self.control_failed(
                         mode,
@@ -1540,7 +1597,11 @@ impl HostShared {
                         error,
                         state,
                         effect,
-                        Some(ProviderControlFailure { failure, observed }),
+                        Some(ProviderControlFailure {
+                            failure,
+                            observed,
+                            ended_processes,
+                        }),
                     ));
                 }
             }
@@ -1754,6 +1815,15 @@ impl HostShared {
     /// at a shutdown request), the step fails `emulator_restart_previous_instance_running` with
     /// the last read, the time waited and the bound, the Stop's failure as its cause; nothing is
     /// launched.
+    ///
+    /// #503 EMU-UNSTOP: still running at the bound, no shutdown requested and
+    /// `emulator_control.end_unstoppable_instance` true, the instance's one own emulator process
+    /// is ended first (`end_unstoppable_process`, its creation held against
+    /// `stop_sent_unix_ms`); ended, the key is renewed to the bound again and the status read
+    /// again the same way for at most the same bound, and `Ok(1)` once it reads stopped. Nothing
+    /// ended, or still running after the end, the failure carries `instance_process_problem` (and
+    /// `os_error`, `ended_process_count`), its `elapsed_ms` both waits and the end. `Ok(0)`: the old
+    /// VM exited without an end.
     #[allow(clippy::too_many_arguments)]
     fn await_previous_instance_exit(
         &self,
@@ -1764,9 +1834,10 @@ impl HostShared {
         first: Option<&InstanceState>,
         stop_failure: &RuntimeHostError,
         effect: EffectDisposition,
-    ) -> Result<(), ControlFailure> {
+        stop_sent_unix_ms: Option<u64>,
+    ) -> Result<u32, ControlFailure> {
         if first.is_some_and(|state| !state.process_started) {
-            return Ok(());
+            return Ok(0);
         }
         let instance_id = resolved.instance_id();
         let bound_ms = self.restart_exit_wait_ms()?;
@@ -1781,23 +1852,46 @@ impl HostShared {
             ));
         }
         let started_ms = self.monotonic_ms()?;
-        let deadline_ms = started_ms.saturating_add(bound_ms);
         let mut last = first.cloned();
-        loop {
-            let now_ms = self.monotonic_ms()?;
-            if now_ms >= deadline_ms || self.fatal.is_shutdown_requested() {
-                break;
-            }
-            self.clock
-                .pause(ADB_BASELINE_POLL_INTERVAL.min(Duration::from_millis(deadline_ms - now_ms)));
-            if let Ok(state) = self
-                .execution()?
-                .read_emulator_instance_state(&resolved.instance_alias)
-            {
-                if !state.process_started {
-                    return Ok(());
+        if self.read_until_stopped(resolved, started_ms.saturating_add(bound_ms), &mut last)? {
+            return Ok(0);
+        }
+        // #503 EMU-UNSTOP: the end of the instance's own emulator process, then the same wait.
+        let mut unstopped = None;
+        if !self.fatal.is_shutdown_requested() && self.end_unstoppable_instance()? {
+            match self.end_unstoppable_process(resolved, stop_sent_unix_ms)? {
+                ProcessEndStep::Ended => {
+                    if let Err(refused) = mode.renew_for_exit_wait(self, bound_ms) {
+                        return Err(self.renewal_refused(
+                            mode,
+                            links.clone(),
+                            record_action,
+                            instance_id,
+                            refused,
+                            effect,
+                        ));
+                    }
+                    let again_ms = self.monotonic_ms()?;
+                    if self.read_until_stopped(
+                        resolved,
+                        again_ms.saturating_add(bound_ms),
+                        &mut last,
+                    )? {
+                        return Ok(1);
+                    }
+                    unstopped = Some(Unstopped {
+                        problem: InstanceProcessProblem::StillRunning,
+                        os_error: None,
+                        ended: 1,
+                    });
                 }
-                last = Some(state);
+                ProcessEndStep::Untouched { problem, os_error } => {
+                    unstopped = Some(Unstopped {
+                        problem,
+                        os_error,
+                        ended: 0,
+                    });
+                }
             }
         }
         let waited_ms = self.monotonic_ms()?.saturating_sub(started_ms);
@@ -1812,12 +1906,26 @@ impl HostShared {
                 .elapsed_ms(waited_ms)
                 .timeout_ms(bound_ms)
                 .config_key(actingcommand_runtime_config::EMULATOR_RESTART_EXIT_WAIT_MS);
-            match &last {
+            let outcome = match &last {
                 Some(state) => outcome
                     .process_started(state.process_started)
                     .android_started(state.android_started)
                     .adb_port_present(state.adb_port.is_some()),
                 None => outcome,
+            };
+            // #503 EMU-UNSTOP: why nothing was ended, or why the end did not let it stop.
+            let Some(unstopped) = unstopped else {
+                return outcome;
+            };
+            let outcome = outcome.instance_process_problem(unstopped.problem);
+            let outcome = match unstopped.os_error {
+                Some(os_error) => outcome.os_error(os_error),
+                None => outcome,
+            };
+            if unstopped.ended > 0 {
+                outcome.ended_process_count(unstopped.ended)
+            } else {
+                outcome
             }
         })
         .with_caused_by(stop_failure.record_outcome());
@@ -1831,6 +1939,147 @@ impl HostShared {
             effect,
             None,
         ))
+    }
+
+    /// #411 A50: reads the emulator status of `resolved` every `ADB_BASELINE_POLL_INTERVAL` on
+    /// the Runtime clock until one reads the process stopped (`true`), or `deadline_ms` passes or
+    /// a shutdown is requested (`false`); a failed read is no observation, and `last` keeps the
+    /// last read that answered.
+    fn read_until_stopped(
+        &self,
+        resolved: &RegisteredInstance,
+        deadline_ms: u64,
+        last: &mut Option<InstanceState>,
+    ) -> RuntimeHostResult<bool> {
+        loop {
+            let now_ms = self.monotonic_ms()?;
+            if now_ms >= deadline_ms || self.fatal.is_shutdown_requested() {
+                return Ok(false);
+            }
+            self.clock
+                .pause(ADB_BASELINE_POLL_INTERVAL.min(Duration::from_millis(deadline_ms - now_ms)));
+            if let Ok(state) = self
+                .execution()?
+                .read_emulator_instance_state(&resolved.instance_alias)
+            {
+                if !state.process_started {
+                    return Ok(true);
+                }
+                *last = Some(state);
+            }
+        }
+    }
+
+    /// #503 EMU-UNSTOP: just before a Stop of any kind of `resolved` is sent, while
+    /// `emulator_control.end_unstoppable_instance` is true, one read of the instance's own
+    /// processes through the provider, ending nothing: `emulator_instance_processes_read` (a
+    /// record under the instance and a daemon line). Then the time the Stop is sent, on the
+    /// Runtime clock, against which the end a restart may make at its bound holds the processes'
+    /// creation. `None` (nothing read, recorded or sampled) while the key is false or the provider
+    /// has no processes to read for the instance.
+    fn read_processes_before_stop(
+        &self,
+        resolved: &RegisteredInstance,
+    ) -> RuntimeHostResult<Option<u64>> {
+        if !self.end_unstoppable_instance()? {
+            return Ok(None);
+        }
+        let Some(read) = self
+            .execution()?
+            .read_instance_processes(&resolved.instance_alias, None)
+        else {
+            return Ok(None);
+        };
+        let outcome = Outcome::new(HostCode::EmulatorInstanceProcessesRead)
+            .alias(resolved.instance_alias.as_str())
+            .count(read.own.len())
+            .virtual_machine_found(read.virtual_machine);
+        let outcome = match read.problem {
+            Some(problem) => outcome.instance_process_problem(problem_token(problem)),
+            None => outcome,
+        };
+        self.record_instance_processes(resolved.instance_id(), EventSeverity::Info, outcome)?;
+        Ok(Some(self.clock.sample()?.unix_ms))
+    }
+
+    /// #503 EMU-UNSTOP: the end of `resolved`'s one own emulator process, its Stop sent at
+    /// `stop_sent_unix_ms`, through the provider, which reads again first and ends exactly one
+    /// with nothing in doubt, by its id and creation time, never the virtual machine. Ended:
+    /// `emulator_instance_process_ended` (a warning under the instance and a daemon line). Ended
+    /// nothing: why (`unread` when the processes were not read before the Stop or the provider
+    /// has none to read), with the system's error when it refused.
+    fn end_unstoppable_process(
+        &self,
+        resolved: &RegisteredInstance,
+        stop_sent_unix_ms: Option<u64>,
+    ) -> RuntimeHostResult<ProcessEndStep> {
+        let unread = ProcessEndStep::Untouched {
+            problem: InstanceProcessProblem::Unread,
+            os_error: None,
+        };
+        let Some(stop_sent_unix_ms) = stop_sent_unix_ms else {
+            return Ok(unread);
+        };
+        let Some(end) = self
+            .execution()?
+            .end_instance_process(&resolved.instance_alias, stop_sent_unix_ms)
+        else {
+            return Ok(unread);
+        };
+        Ok(match end {
+            InstanceProcessEnd::Untouched(read) => ProcessEndStep::Untouched {
+                problem: read
+                    .problem
+                    .map_or(InstanceProcessProblem::NotFound, problem_token),
+                os_error: None,
+            },
+            InstanceProcessEnd::EndFailed { os_error, .. } => ProcessEndStep::Untouched {
+                problem: InstanceProcessProblem::EndFailed,
+                os_error,
+            },
+            InstanceProcessEnd::Ended { process, .. } => {
+                self.record_instance_processes(
+                    resolved.instance_id(),
+                    EventSeverity::Warning,
+                    Outcome::new(HostCode::EmulatorInstanceProcessEnded)
+                        .alias(resolved.instance_alias.as_str())
+                        .count(1_u32)
+                        .pid(process.process_id),
+                )?;
+                ProcessEndStep::Ended
+            }
+        })
+    }
+
+    /// #503 EMU-UNSTOP: what the read or the end of an instance's own processes tells a person: a
+    /// `runtime.failed` record under the instance (fresh system links: it is no record of the
+    /// control), its severity `severity`, and the same outcome as a daemon line.
+    fn record_instance_processes(
+        &self,
+        instance_id: InstanceId,
+        severity: EventSeverity,
+        outcome: Outcome,
+    ) -> RuntimeHostResult<()> {
+        let at = HostLocation::EmulatorInstanceProcesses;
+        let links = self
+            .events
+            .system_links()?
+            .with_instance_id(self.events.issuer().issue_registered_instance(instance_id));
+        self.append_event_raw(
+            severity,
+            EventSource::Runtime,
+            OriginModule::Runtime,
+            EventActor::Runtime,
+            links,
+            RuntimePayloadDraft::failed(
+                DiagnosticCode::RuntimeDiagnostic,
+                EffectDisposition::NotPerformed,
+                outcome.clone(),
+                DiagnosticDetailDraft::new("emulator_control", at, "runtime_host", at.as_str()),
+                AuditInput::new(),
+            ),
+        )?;
+        self.report_emulator_autostart(outcome)
     }
 
     /// Workflow #511 HOSTDESK-4 fix round 2: after the launch of `resolved`'s `action`, answered
@@ -1991,6 +2240,7 @@ impl HostShared {
                 .failure
                 .device_process_present
                 .unwrap_or(DeviceProcessPresence::Unknown),
+            ended_processes: stop.provider.ended_processes,
             failure: stop,
             effect,
         };
@@ -2659,12 +2909,32 @@ fn restart_report_outcome(outcome: Outcome, report: &RestartReport<'_>) -> Outco
         Some(start_ms) => outcome.start_elapsed_ms(start_ms),
         None => outcome,
     };
+    // #503 EMU-UNSTOP: the Stop ended the instance's own emulator process before its Start.
+    let outcome = if report.ended_processes > 0 {
+        outcome.ended_process_count(report.ended_processes)
+    } else {
+        outcome
+    };
     match report.state {
         Some(state) => outcome
             .process_started(state.process_started)
             .android_started(state.android_started)
             .adb_port_present(state.adb_port_present),
         None => outcome,
+    }
+}
+
+/// #503 EMU-UNSTOP: why the device crate's read gives no one process to end, as the token of the
+/// vocabulary `instance_process_problem`.
+fn problem_token(problem: actingcommand_device::InstanceProcessProblem) -> InstanceProcessProblem {
+    use actingcommand_device::InstanceProcessProblem as Read;
+    match problem {
+        Read::ProcessesUnlisted => InstanceProcessProblem::ProcessesUnlisted,
+        Read::RootUnknown => InstanceProcessProblem::RootUnknown,
+        Read::CommandLineUnreadable => InstanceProcessProblem::CommandLineUnreadable,
+        Read::CreatedUnreadable => InstanceProcessProblem::CreatedUnreadable,
+        Read::NotFound => InstanceProcessProblem::NotFound,
+        Read::SeveralFound => InstanceProcessProblem::SeveralFound,
     }
 }
 

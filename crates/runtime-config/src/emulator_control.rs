@@ -59,6 +59,16 @@
 //!
 //! The gate reads both at every ask, as the other two; either `0`, or the reserve `0`, turns the
 //! share off. No per-instance form.
+//!
+//! #503 EMU-UNSTOP (`contracts/emulator-control.md`, "Restart"; `actingd-config` revision 43) adds
+//! the end of an instance's own emulator process that the vendor's stop could not stop:
+//!
+//! - `end_unstoppable_instance` (default `true`): a restart whose old emulator still runs at
+//!   `restart_exit_wait_ms` ends the instance's one own emulator process and waits again, and every
+//!   Stop reads the instance's own processes first; `false` leaves both out, as before 0.12.128.
+//!
+//! Read at every Stop and at every such restart, so an instruction changes it while the Runtime
+//! runs. No per-instance form.
 
 use crate::codes::ConfigValueProblem;
 use crate::effective::ConfigFailure;
@@ -98,11 +108,14 @@ pub const START_RAMP_MS: &str = "emulator_control.start_ramp_ms";
 /// #503 MEM-4: the share, in bytes, the start gate adds to the reserve for each emulator it counts;
 /// `0` adds none.
 pub const START_RAMP_RESERVE_BYTES: &str = "emulator_control.start_ramp_reserve_bytes";
+/// #503 EMU-UNSTOP: whether a restart whose old emulator still runs at `restart_exit_wait_ms` ends
+/// the instance's one own emulator process, and every Stop reads the instance's processes first.
+pub const END_UNSTOPPABLE_INSTANCE: &str = "emulator_control.end_unstoppable_instance";
 
 /// The smallest `restart_exit_wait_ms`: one second.
 pub const RESTART_EXIT_WAIT_MIN_MS: i64 = 1_000;
 /// The largest `restart_exit_wait_ms`: five minutes. The client's receipt wait of a restart
-/// adds it (`runtime-client`, `EMULATOR_RESTART_RESPONSE_TIMEOUT`).
+/// adds it, twice since #503 EMU-UNSTOP (`runtime-client`, `EMULATOR_RESTART_RESPONSE_TIMEOUT`).
 pub const RESTART_EXIT_WAIT_MAX_MS: i64 = 300_000;
 /// The bounds of `restart_exit_wait_ms`. Schema.
 pub const RESTART_EXIT_WAIT_RANGE: KeyRange = KeyRange::Integer {
@@ -199,6 +212,11 @@ pub struct EmulatorControlFile {
     start_ramp_ms: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     start_ramp_reserve_bytes: Option<Value>,
+    // Interface anchor `actingd-config` revision 43 (contracts/component-interfaces.md; #503
+    // EMU-UNSTOP): a Runtime before #503 EMU-UNSTOP refuses a file that names the member, because
+    // the section denies unknown members; a file that does not name it keeps its revision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    end_unstoppable_instance: Option<Value>,
 }
 
 /// emu-watch: a key of the watch, read at every tick of the watch, so an instruction takes
@@ -304,6 +322,18 @@ pub(crate) static ROWS: &[KeyRow] = &[
         ValueType::Integer,
         START_RAMP_RESERVE_RANGE,
     ),
+    KeyRow {
+        name: KeyName::Exact(END_UNSTOPPABLE_INSTANCE),
+        file_path: FilePath::Key,
+        value_type: ValueType::Boolean,
+        range: KeyRange::Any,
+        default: DefaultSource::File,
+        // Read at every Stop and at every restart whose old emulator still runs at its bound, so
+        // an instruction takes effect at the next one.
+        settable: Settable::Yes,
+        reader: "EMU-UNSTOP",
+        since: "0.12.128",
+    },
 ];
 
 /// `restart_exit_wait_ms` in effect, within its range; `config_value_invalid` otherwise.
@@ -325,6 +355,20 @@ pub(crate) fn restart_exit_wait_ms(
         return Err(invalid(ConfigValueProblem::OutOfRange));
     }
     u64::try_from(number).map_err(|_| invalid(ConfigValueProblem::OutOfRange))
+}
+
+/// #503 EMU-UNSTOP: `end_unstoppable_instance` in effect; `config_value_invalid` (`wrong_type`)
+/// when it is no boolean.
+pub(crate) fn end_unstoppable_instance(
+    value: &dyn Fn(&str) -> Option<FactScalar>,
+) -> Result<bool, ConfigFailure> {
+    match value(END_UNSTOPPABLE_INSTANCE) {
+        Some(FactScalar::Boolean(end)) => Ok(end),
+        _ => Err(ConfigFailure::invalid_value(
+            END_UNSTOPPABLE_INSTANCE,
+            ConfigValueProblem::WrongType,
+        )),
+    }
 }
 
 /// emu-watch: the emulator watch's keys of the section in effect.

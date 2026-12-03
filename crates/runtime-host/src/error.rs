@@ -418,6 +418,20 @@ impl RuntimeHostError {
         self
     }
 
+    /// #503 EMU-UNSTOP: `values` added to the values its producer attached
+    /// ([`Self::with_outcome_values`]), or to its code's own outcome when it attached none.
+    pub(crate) fn with_more_outcome_values(
+        mut self,
+        values: impl FnOnce(Outcome) -> Outcome,
+    ) -> Self {
+        let outcome = match self.lifecycle.outcome_values.take() {
+            Some(outcome) => outcome,
+            None => self.code_outcome(),
+        };
+        self.lifecycle.outcome_values = Some(values(outcome));
+        self
+    }
+
     /// Whether the error's producer attached values to its outcome
     /// ([`Self::with_outcome_values`]): the outcome is then more than its code and operation, and
     /// a record that carries only those does not carry the failure (ledger revision 3).

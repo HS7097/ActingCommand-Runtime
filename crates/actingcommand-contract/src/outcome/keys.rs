@@ -1014,4 +1014,10 @@ outcome_keys! {
     slot_index: integer,
     passed_over_slots: records(slot_index; selection_blocking),
     passed_over_positions: records(viewport_index, position_index; selection_blocking),
+    // ---- #503 EMU-UNSTOP (contracts/emulator-control.md "Restart"): why no process of an
+    // instance whose old emulator still ran was ended, how many were ended, and whether a virtual
+    // machine names the instance (only noted). ----
+    instance_process_problem: vocab(instance_process_problem),
+    ended_process_count: integer,
+    virtual_machine_found: boolean,
 }

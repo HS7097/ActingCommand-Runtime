@@ -540,6 +540,7 @@
         "start_elapsed_ms": "optional",
         "stop_elapsed_ms": "required",
         "stop_result": "optional",
+        "ended_process_count": "optional",
         "operation": "optional",
         "runtime_code": "optional",
         "host_halted": "optional",
@@ -549,7 +550,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operator emulator restart (a Stop phase and then a Start phase under one instance admission guard) whose Stop was not confirmed: the provider's shutdown failed (stop_result names the device stage) or its readiness wait expired (stop_result wait_timeout). After an expired wait the Start phase still runs (start_dispatched true); after any other Stop failure it does not. The restart fails whatever its Start did, and the record carries the last observed state; it is the request's one failure record and its receipt terminal, written after the Start phase when one ran. The control failure behind it (emulator_control_wait_timeout or emulator_control_failed) is the outcome's caused_by link (ledger revision 3); stop_result is left out when the host's stop-result table gives the stage no token.",
+      "description": "An operator emulator restart (a Stop phase and then a Start phase under one instance admission guard) whose Stop was not confirmed: the provider's shutdown failed (stop_result names the device stage) or its readiness wait expired (stop_result wait_timeout). After an expired wait the Start phase still runs (start_dispatched true); after any other Stop failure it does not. The restart fails whatever its Start did, and the record carries the last observed state; it is the request's one failure record and its receipt terminal, written after the Start phase when one ran. The control failure behind it (emulator_control_wait_timeout or emulator_control_failed) is the outcome's caused_by link (ledger revision 3); stop_result is left out when the host's stop-result table gives the stage no token. #503 EMU-UNSTOP (since 0.12.128): when the old emulator still ran at emulator_control.restart_exit_wait_ms after the expired wait and the Runtime ended the instance's one own emulator process before the Start phase, ended_process_count says so.",
       "common_causes": "The vendor's shutdown of the instance hung, for example its device process stayed after Android stopped (device_process_present true), or MuMuManager refused the shutdown.",
       "handling": "TBD"
     },
@@ -6757,6 +6758,7 @@
         "elapsed_ms": "optional",
         "exit_code": "optional",
         "process_started": "optional",
+        "ended_process_count": "optional",
         "operation": "optional",
         "runtime_code": "optional",
         "host_halted": "optional",
@@ -6766,7 +6768,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports emulator control wait timeout.",
+      "description": "The Runtime host reports emulator control wait timeout. #503 EMU-UNSTOP (since 0.12.128): a restart's Stop (an operator's restart or the stuck-recovery ladder's emulator-restart rung) whose old emulator still ran at emulator_control.restart_exit_wait_ms, whose one own emulator process the Runtime then ended (emulator_instance_process_ended) and whose status then read stopped, carries ended_process_count.",
       "common_causes": "TBD",
       "handling": "TBD"
     },
@@ -24379,6 +24381,9 @@
         "process_started": "optional",
         "android_started": "optional",
         "adb_port_present": "optional",
+        "instance_process_problem": "optional",
+        "ended_process_count": "optional",
+        "os_error": "optional",
         "operation": "optional",
         "runtime_code": "optional",
         "host_halted": "optional",
@@ -24388,9 +24393,56 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.9",
-      "description": "A restart (an operator's emulator restart, or the stuck-recovery ladder's emulator-restart rung) launches only after the old VM has exited (#411 A50). Its Stop's readiness wait had expired, so it read the emulator status as a self-check does (MuMuManager info: the bounded read after the Stop's failure, then one read every 500 ms on the Runtime clock) for at most emulator_control.restart_exit_wait_ms, and every read that answered still showed the emulator process running. The restart fails and launches nothing, so the new instance never comes up on another ADB port beside the old one. elapsed_ms is the time waited, timeout_ms the bound in effect, config_key the bound's key; process_started, android_started and adb_port_present are the last read that answered. The Stop's failure (emulator_control_wait_timeout) is the caused_by link. Recorded as the request's command.rejected and runtime.failed under the restart's links (the ladder's rung fails with this code).",
+      "description": "A restart (an operator's emulator restart, or the stuck-recovery ladder's emulator-restart rung) launches only after the old VM has exited (#411 A50). Its Stop's readiness wait had expired, so it read the emulator status as a self-check does (MuMuManager info: the bounded read after the Stop's failure, then one read every 500 ms on the Runtime clock) for at most emulator_control.restart_exit_wait_ms, and every read that answered still showed the emulator process running. The restart fails and launches nothing, so the new instance never comes up on another ADB port beside the old one. elapsed_ms is the time waited, timeout_ms the bound in effect, config_key the bound's key; process_started, android_started and adb_port_present are the last read that answered. The Stop's failure (emulator_control_wait_timeout) is the caused_by link. Recorded as the request's command.rejected and runtime.failed under the restart's links (the ladder's rung fails with this code). #503 EMU-UNSTOP (since 0.12.128): with emulator_control.end_unstoppable_instance true (the default), still running at the bound the restart first ends the instance's one own emulator process and reads the status again, for at most the same bound, and launches once it reads stopped; it fails with this code only when it ended nothing or the status still read running after the end: instance_process_problem says which (unread, processes_unlisted, root_unknown, command_line_unreadable, created_unreadable, not_found, several_found, end_failed with os_error, or still_running with ended_process_count), and elapsed_ms covers both waits and the end. The emulator's virtual machine is never ended. With the key false the code is recorded as before 0.12.128, without these values.",
       "common_causes": "The emulator's VM process stays alive after its shutdown (it is still stopping, or its manager lost track of it) and keeps the instance's ADB port.",
-      "handling": "Wait until the old emulator process has exited, or end it, then restart again; raise emulator_control.restart_exit_wait_ms when the emulator needs longer to stop."
+      "handling": "Look at instance_process_problem. Wait until the old emulator process has exited, or end it, then restart again; raise emulator_control.restart_exit_wait_ms when the emulator needs longer to stop. With still_running, the emulator's virtual machine of the instance may still run: a person ends it."
+    },
+    "emulator_instance_processes_read": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "count": "required",
+        "virtual_machine_found": "required",
+        "instance_process_problem": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.128",
+      "description": "Just before a Stop of any kind of the emulator instance alias was sent (an operator's stop, a restart's Stop, the stuck-recovery ladder's emulator-restart rung, an idle stop), the Runtime read the instance's own processes and ended nothing (#503 EMU-UNSTOP; contracts/emulator-control.md, \"Restart\"): count is how many emulator processes are its own (the emulator's image, a command line that names the instance's number and no other, a program under the installation's root), virtual_machine_found whether a virtual machine names it, and instance_process_problem why no one of them would be ended when that is so. Recorded only while emulator_control.end_unstoppable_instance is true and the provider can read the processes; a runtime.failed record under the instance and a daemon line.",
+      "common_causes": "Every Stop of an emulator instance while emulator_control.end_unstoppable_instance is true.",
+      "handling": "Nothing to do. A running instance should read count 1 and virtual_machine_found true; any other reading of a running instance says the Runtime would not end its emulator process should the vendor's stop not stop it."
+    },
+    "emulator_instance_process_ended": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "count": "required",
+        "pid": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.128",
+      "description": "A restart of the emulator instance alias (an operator's, or the stuck-recovery ladder's emulator-restart rung) whose Stop's readiness wait expired still read the old emulator running at emulator_control.restart_exit_wait_ms, so the Runtime ended the instance's own emulator process pid (count 1), by its id and creation time (#503 EMU-UNSTOP; contracts/emulator-control.md, \"Restart\"): the one process of the emulator's image whose command line names the instance's number and no other, whose program lies under the installation's root and that was created before the Stop was sent. Its virtual machine, the host program, the services and every other instance's processes are never ended. The restart then reads the status again, for at most the same bound, and launches only once it reads stopped. A runtime.failed record under the instance and a daemon line.",
+      "common_causes": "The vendor's stop did not stop the instance's emulator: it stopped answering (a hung guest, a display that no longer moves) and its process stayed.",
+      "handling": "Nothing to do when the restart that follows succeeds. When it fails emulator_restart_previous_instance_running with still_running, end the instance's virtual machine by hand. emulator_control.end_unstoppable_instance false turns the end off."
     },
     "emulator_watch_state_changed": {
       "category": "info",
@@ -29074,6 +29126,14 @@
       "status": "active",
       "since": "0.12.115",
       "description": "A Runtime host operation or stage: the placement of the emulator host program on the desktop emulator_host.next_start names that a decision to start an emulator makes, and its spacing (Workflow #511 HOSTDESK-3)."
+    },
+    "emulator_instance_processes": {
+      "owner": "runtime-host",
+      "layer": "host",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.128",
+      "description": "A Runtime host operation or stage: the read of an emulator instance's own processes just before its Stop is sent, and the end of its one emulator process that a restart makes when the old emulator still runs at emulator_control.restart_exit_wait_ms (#503 EMU-UNSTOP)."
     },
     "read_execution_close_result": {
       "owner": "runtime-host",

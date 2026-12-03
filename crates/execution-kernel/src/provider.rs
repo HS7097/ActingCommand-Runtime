@@ -2160,6 +2160,34 @@ pub trait ExecutionBackendProvider: Send + Sync + 'static {
         None
     }
 
+    /// #503 EMU-UNSTOP (since 0.12.128): one read of the emulator processes of the discovery-bound
+    /// instance `instance_alias` (the device crate's `read_instance_processes`): which of them are
+    /// its own (an emulator process whose command line names its number, whose program lies under
+    /// its installation's root and, given `stop_sent_unix_ms`, created before its Stop was sent),
+    /// and whether a virtual machine names it. Reads only. `None`: the provider has no emulator
+    /// processes to read for the instance (no discovery binding) or the platform has no process
+    /// table of its own. Providers without emulators keep this `None`.
+    fn read_instance_processes(
+        &self,
+        _instance_alias: &str,
+        _stop_sent_unix_ms: Option<u64>,
+    ) -> Option<actingcommand_device::InstanceProcessRead> {
+        None
+    }
+
+    /// #503 EMU-UNSTOP (since 0.12.128): a fresh read as [`Self::read_instance_processes`] and,
+    /// when it finds exactly one of the instance's own emulator processes with nothing in doubt,
+    /// the end of that one by its id and creation time; never a virtual machine, the host program,
+    /// a service or another instance's process. `None` as for the read. Providers without
+    /// emulators keep this `None`: they end nothing.
+    fn end_instance_process(
+        &self,
+        _instance_alias: &str,
+        _stop_sent_unix_ms: u64,
+    ) -> Option<actingcommand_device::InstanceProcessEnd> {
+        None
+    }
+
     /// Workflow #398 RD-2 (model-398 v1.1 §4.1): opens the device-link watch of the provider's
     /// bound handsets, one `adb track-devices` process. `None` when the provider registers no
     /// bound handset: then no watch process runs (§12 RD-2-T9). Providers without handsets keep

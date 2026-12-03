@@ -22,7 +22,8 @@
 //!   `startup_discovery` (Workflow #390 DISC-1); `touch` (Workflow #406 T12);
 //!   `emulator_control` (#411 A50; emu-watch adds the emulator watch's keys, #503 MEM the
 //!   automatic starts' commit reserve and spacing, #503 MEM-R the relief line under it and its
-//!   confirm time, #503 MEM-4 the share of the emulators just started); `emulator_host` (Workflow #511 HOSTDESK-2: the desktop the emulator host
+//!   confirm time, #503 MEM-4 the share of the emulators just started, #503 EMU-UNSTOP the switch
+//!   of the end of an instance's own emulator process); `emulator_host` (Workflow #511 HOSTDESK-2: the desktop the emulator host
 //!   program's next start belongs on, the background desktop's name, and how long a second read
 //!   takes to confirm a service running twice); `watchdog` (#411
 //!   A66, read by the watchdog and `actingctl` from the configuration file,
@@ -133,7 +134,8 @@ pub use effective::{
     OVERRIDE_VALUE_JSON, OverridesInvalid, RestoreNote,
 };
 pub use emulator_control::{
-    EmulatorControlFile, EmulatorStartGateConfig, EmulatorWatchConfig,
+    END_UNSTOPPABLE_INSTANCE as EMULATOR_END_UNSTOPPABLE_INSTANCE, EmulatorControlFile,
+    EmulatorStartGateConfig, EmulatorWatchConfig,
     RESTART_EXIT_WAIT_MAX_MS as EMULATOR_RESTART_EXIT_WAIT_MAX_MS,
     RESTART_EXIT_WAIT_MS as EMULATOR_RESTART_EXIT_WAIT_MS,
 };
@@ -261,6 +263,10 @@ mod gate_479_tpl_allow;
 // #503 MEM-4: the start gate's two keys of the share of the emulators just started.
 #[cfg(test)]
 mod gate_503_mem4;
+
+// #503 EMU-UNSTOP: the switch of the end of an instance's own emulator process.
+#[cfg(test)]
+mod gate_503_emu_unstop;
 
 // Workflow #392 DA-2b-B: an instance's display layout rule, per instance only, none by default.
 #[cfg(test)]

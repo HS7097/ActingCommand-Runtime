@@ -99,6 +99,10 @@ pub(super) struct FakeState {
     fail_emulator_start: AtomicBool,
     emulator_actions: std::sync::Mutex<Vec<actingcommand_contract::EmulatorInstanceAction>>,
     emulator: emulator_controller::FakeEmulatorController,
+    // #503 EMU-UNSTOP: the process table the provider's read and end of the instance's processes
+    // go through (`FakeInstanceProcesses`); without it the provider has no processes to read, as
+    // a provider without emulators.
+    instance_processes: std::sync::Mutex<Option<Arc<FakeInstanceProcesses>>>,
     // Workflow #369 (verify-666 L6): opens report a passed native open, so a preparation's
     // self-check passes (`fake_opened_backend`).
     observed_open: AtomicBool,
@@ -821,6 +825,165 @@ pub(super) const FAKE_HOST_PROGRAM: u32 = 10;
 
 /// Workflow #511 HOSTDESK-3: a fake provider's placements, shared with the test.
 pub(super) type FakeHostPlacementScript = Arc<std::sync::Mutex<FakeHostPlacements>>;
+
+/// #503 EMU-UNSTOP: one process of a fake process table, as the system's process table and its
+/// reads give it (`None`: what cannot be read).
+#[derive(Debug, Clone)]
+pub(super) struct FakeProcess {
+    pub(super) process_id: u32,
+    pub(super) parent_process_id: u32,
+    pub(super) image_name: &'static str,
+    pub(super) image_path: Option<String>,
+    pub(super) command_line: Option<String>,
+    pub(super) created: Option<u64>,
+}
+
+/// #503 EMU-UNSTOP: the process table behind a fake provider's read and end of an instance's
+/// processes (`FakeState::instance_processes`), which go through the device crate's own MuMu read
+/// and end (`read_mumu_instance_processes`, `end_mumu_instance_process`) over it: the vendor
+/// command line `manager` of the installation, the instance's number `instance_index`, the
+/// processes, the ids ended (an end removes the process), how many reads the provider made, and
+/// whether an end stops the emulator (the scripted controller's next status read answers stopped).
+pub(super) struct FakeInstanceProcesses {
+    pub(super) manager: PathBuf,
+    pub(super) instance_index: u16,
+    pub(super) processes: std::sync::Mutex<Vec<FakeProcess>>,
+    pub(super) ended: std::sync::Mutex<Vec<u32>>,
+    pub(super) reads: AtomicUsize,
+    pub(super) end_stops_emulator: bool,
+}
+
+impl FakeInstanceProcesses {
+    fn process(&self, process_id: u32) -> Option<FakeProcess> {
+        self.processes
+            .lock()
+            .expect("the fake process table")
+            .iter()
+            .find(|process| process.process_id == process_id)
+            .cloned()
+    }
+
+    /// The ids ended so far, in order.
+    pub(super) fn ended(&self) -> Vec<u32> {
+        self.ended.lock().expect("the fake ends").clone()
+    }
+
+    /// The ids still in the table, in order.
+    pub(super) fn left(&self) -> Vec<u32> {
+        self.processes
+            .lock()
+            .expect("the fake process table")
+            .iter()
+            .map(|process| process.process_id)
+            .collect()
+    }
+}
+
+impl actingcommand_device::DesktopSystem for FakeInstanceProcesses {
+    fn window_station_name(&self) -> Result<String, actingcommand_device::DesktopSystemError> {
+        Ok(actingcommand_device::INTERACTIVE_WINDOW_STATION.to_owned())
+    }
+
+    fn thread_desktop_name(&self) -> Result<String, actingcommand_device::DesktopSystemError> {
+        Ok(actingcommand_device::DEFAULT_DESKTOP.to_owned())
+    }
+
+    fn desktop_names(&self) -> Result<Vec<String>, actingcommand_device::DesktopSystemError> {
+        Ok(vec![actingcommand_device::DEFAULT_DESKTOP.to_owned()])
+    }
+
+    fn desktop_window_processes(
+        &self,
+        _desktop: &str,
+        _time_left: Duration,
+    ) -> Result<Vec<u32>, actingcommand_device::DesktopSystemError> {
+        Ok(Vec::new())
+    }
+
+    fn processes_named(
+        &self,
+        image_names: &[&str],
+    ) -> Result<
+        Vec<actingcommand_device::ProcessSnapshotEntry>,
+        actingcommand_device::DesktopSystemError,
+    > {
+        Ok(self
+            .processes
+            .lock()
+            .expect("the fake process table")
+            .iter()
+            .filter(|process| {
+                image_names
+                    .iter()
+                    .any(|name| name.eq_ignore_ascii_case(process.image_name))
+            })
+            .map(|process| actingcommand_device::ProcessSnapshotEntry {
+                process_id: process.process_id,
+                parent_process_id: process.parent_process_id,
+                image_name: process.image_name.to_owned(),
+                created: process.created,
+            })
+            .collect())
+    }
+
+    fn process_created(&self, process_id: u32) -> Option<u64> {
+        self.process(process_id)?.created
+    }
+
+    fn process_command_line(&self, process_id: u32) -> Option<String> {
+        self.process(process_id)?.command_line
+    }
+
+    fn process_image_path(&self, process_id: u32) -> Option<String> {
+        self.process(process_id)?.image_path
+    }
+
+    fn now(&self) -> Duration {
+        Duration::ZERO
+    }
+}
+
+impl actingcommand_device::DesktopControl for FakeInstanceProcesses {
+    fn executable_exists(&self, _path: &Path) -> bool {
+        false
+    }
+
+    fn open_desktop(&self, _name: &str) -> Result<(), actingcommand_device::DesktopSystemError> {
+        Err(actingcommand_device::DesktopSystemError::Unsupported)
+    }
+
+    fn breakaway_allowed(&self) -> Result<bool, actingcommand_device::DesktopSystemError> {
+        Ok(false)
+    }
+
+    fn start_process(
+        &self,
+        _start: &actingcommand_device::ProcessStart<'_>,
+    ) -> Result<actingcommand_device::StartedProcess, actingcommand_device::StartError> {
+        Err(actingcommand_device::StartError::Unsupported)
+    }
+
+    /// Ends the process only while its id names the process of `created`: it leaves the table
+    /// and its id is kept in `ended`.
+    fn end_process(
+        &self,
+        process_id: u32,
+        created: u64,
+        _wait: Duration,
+    ) -> Result<actingcommand_device::ProcessEnd, actingcommand_device::DesktopSystemError> {
+        let mut processes = self.processes.lock().expect("the fake process table");
+        let Some(position) = processes.iter().position(|process| {
+            process.process_id == process_id && process.created == Some(created)
+        }) else {
+            return Ok(actingcommand_device::ProcessEnd::IdentityChanged);
+        };
+        processes.remove(position);
+        self.ended.lock().expect("the fake ends").push(process_id);
+        Ok(actingcommand_device::ProcessEnd::Exited)
+    }
+
+    fn pause(&self, _duration: Duration) {}
+}
 
 pub(super) struct FakeProvider {
     entries: BTreeMap<String, FakeEntry>,
@@ -1913,6 +2076,63 @@ impl ExecutionBackendProvider for FakeProvider {
             script.withdrawn.push(answer.clone());
         }
         Some(answer)
+    }
+
+    /// #503 EMU-UNSTOP: the device crate's MuMu read of the instance's processes over the fake's
+    /// process table (`FakeState::instance_processes`), each read counted; `None` without one.
+    fn read_instance_processes(
+        &self,
+        instance_alias: &str,
+        stop_sent_unix_ms: Option<u64>,
+    ) -> Option<actingcommand_device::InstanceProcessRead> {
+        let table = self
+            .entries
+            .get(instance_alias)?
+            .state
+            .instance_processes
+            .lock()
+            .expect("the fake process table slot")
+            .clone()?;
+        table.reads.fetch_add(1, Ordering::AcqRel);
+        actingcommand_device::read_mumu_instance_processes(
+            &*table,
+            &table.manager,
+            table.instance_index,
+            stop_sent_unix_ms,
+        )
+    }
+
+    /// #503 EMU-UNSTOP: the device crate's MuMu end of the instance's own emulator process over
+    /// the fake's process table; an end that ended it stops the scripted emulator when the table
+    /// says so (its next status read answers stopped). `None` without a table.
+    fn end_instance_process(
+        &self,
+        instance_alias: &str,
+        stop_sent_unix_ms: u64,
+    ) -> Option<actingcommand_device::InstanceProcessEnd> {
+        let entry = self.entries.get(instance_alias)?;
+        let table = entry
+            .state
+            .instance_processes
+            .lock()
+            .expect("the fake process table slot")
+            .clone()?;
+        let end = actingcommand_device::end_mumu_instance_process(
+            &*table,
+            &*table,
+            &table.manager,
+            table.instance_index,
+            stop_sent_unix_ms,
+        )?;
+        if table.end_stops_emulator
+            && matches!(end, actingcommand_device::InstanceProcessEnd::Ended { .. })
+        {
+            entry
+                .state
+                .emulator
+                .script_read(emulator_controller::stopped_state());
+        }
+        Some(end)
     }
 
     /// Workflow #369 review C-2: `Some(port)` binds the fake's discovered endpoint again,

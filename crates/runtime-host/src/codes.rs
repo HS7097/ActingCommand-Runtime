@@ -1906,6 +1906,19 @@ actingcommand_contract::outcome_codes! {
         /// Stop's failure is its `caused_by` link.
         EmulatorRestartPreviousInstanceRunning => "emulator_restart_previous_instance_running": error / environment_fault,
         // ---- #411 A50: end
+        // ---- #503 EMU-UNSTOP (0.12.128): the instance's own emulator process that the vendor's
+        // Stop could not stop: begin
+        /// Info. Just before a Stop of any kind was sent, the Runtime read the instance's own
+        /// processes, ending nothing (keys `alias`, `count` of its own emulator processes,
+        /// `virtual_machine_found`, `instance_process_problem` when no one of them would be
+        /// ended). A `runtime.failed` record under the instance and a daemon line.
+        EmulatorInstanceProcessesRead => "emulator_instance_processes_read": info / none,
+        /// Warning. A restart whose old emulator still ran at
+        /// `emulator_control.restart_exit_wait_ms` ended the instance's one own emulator process
+        /// (keys `alias`, `count`, `pid`). A `runtime.failed` record under the instance and a
+        /// daemon line.
+        EmulatorInstanceProcessEnded => "emulator_instance_process_ended": warning / none,
+        // ---- #503 EMU-UNSTOP: end
         // ---- Workflow #437 MAPP-1b (`contracts/device-group.md`, "Device-level actions"): begin
         /// Error. A device-level action on a member of a device group of several, refused before
         /// any device step: an operator's emulator control (start, stop, restart) of the member,
@@ -2578,6 +2591,10 @@ actingcommand_contract::outcome_locations! {
         /// Workflow #511 HOSTDESK-3: the placement of the emulator host program on the setting's
         /// desktop that a start decision makes, and its spacing.
         EmulatorHostPlacement => "emulator_host_placement",
+        /// #503 EMU-UNSTOP: the read of an instance's own processes before its Stop is sent, and
+        /// the end of its one emulator process that a restart makes when the old emulator still
+        /// runs at its bound.
+        EmulatorInstanceProcesses => "emulator_instance_processes",
         ReadExecutionCloseResult => "read_execution_close_result",
         ReadFactSnapshot => "read_fact_snapshot",
         ReadFactSource => "read_fact_source",
@@ -4299,3 +4316,33 @@ actingcommand_contract::outcome_vocabulary! {
     }
 }
 // ---- #503 MEM-R: end ----
+
+// ---- #503 EMU-UNSTOP (0.12.128): begin ----
+actingcommand_contract::outcome_vocabulary! {
+    /// Why a restart whose old emulator still ran at its bound ended no process of the instance,
+    /// or why it still failed after ending one (vocabulary `instance_process_problem`, since
+    /// 0.12.128); also why the read before a Stop would end none.
+    pub enum InstanceProcessProblem: "instance_process_problem" {
+        /// The instance's processes were not read before its Stop was sent: the provider has no
+        /// processes to read for it, or `emulator_control.end_unstoppable_instance` was false then.
+        Unread => "unread",
+        /// The processes could not be listed.
+        ProcessesUnlisted => "processes_unlisted",
+        /// The installation's root has no plain form in Unicode.
+        RootUnknown => "root_unknown",
+        /// The command line of a process of the emulator's image could not be read.
+        CommandLineUnreadable => "command_line_unreadable",
+        /// A process of the emulator's image names the instance under the root, but its creation
+        /// time could not be read.
+        CreatedUnreadable => "created_unreadable",
+        /// No process of the emulator's image is the instance's own.
+        NotFound => "not_found",
+        /// More than one is.
+        SeveralFound => "several_found",
+        /// The system did not let the one process end.
+        EndFailed => "end_failed",
+        /// The one process was ended, and the emulator status still read it running at the bound.
+        StillRunning => "still_running",
+    }
+}
+// ---- #503 EMU-UNSTOP: end ----

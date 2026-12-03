@@ -870,6 +870,21 @@ impl HostShared {
             })
     }
 
+    /// #503 EMU-UNSTOP: `emulator_control.end_unstoppable_instance` in effect, read at every Stop
+    /// and at every restart whose old emulator still runs at its bound.
+    pub(super) fn end_unstoppable_instance(&self) -> RuntimeHostResult<bool> {
+        lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?
+            .end_unstoppable_instance()
+            .map_err(|failure| {
+                RuntimeHostError::fatal(
+                    failure.failure_code(),
+                    ConfigHostLocation::ReadRuntimeConfig,
+                    RuntimeErrorCode::RuntimeHalted,
+                )
+                .with_outcome_values(|outcome| failure.with_values(outcome))
+            })
+    }
+
     /// emu-watch: the emulator watch's keys of the `emulator_control` section in effect
     /// (`watch_enabled`, `watch_interval_ms`, `restart_attempts`, `restart_window_ms`), read at
     /// every tick of the watch.
