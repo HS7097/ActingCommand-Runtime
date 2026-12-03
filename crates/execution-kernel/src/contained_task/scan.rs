@@ -54,6 +54,19 @@
 //! frame on any one page, flips straight toward the sought page, each frame judged by its page
 //! checks alone, and reads that page as its one coverage viewport (`ScanSession::run_seek`). A scan
 //! without `seek` runs exactly as before.
+//!
+//! Workflow #392 DA-2b-S (`contracts/display-adapter.md` sections 4 and 8): on a translated frame a
+//! session reads the frame's scale frame, where recognition finds the anchors, and its geometry is
+//! placed there once, by the step's dispatched frame's map (`ScanSession::place_on`). Fix round 1
+//! (the coordinator's ruling of 2026-12-03): the tracking area and the layout's readable band are
+//! the rulers the session measures by, so each moves whole with the zone of its centre and keeps
+//! its size. Viewports are measured, paired, joined and judged at the end at those places; every
+//! length (a step, the tolerance, a margin, a gap, a card's extent) stays in base pixels, the scale
+//! frame's. Its moves are drawn in base pixels and leave through the frame's map as every input
+//! does. Fix round 2 (the coordinator's ruling of 2026-12-03): a drag the session can make is drawn
+//! only in the part of the base the map moves within the position tolerance of the tracking area
+//! (its boxes cut to it, never to the tracking area, and nothing cut for a brake; a drag with a box
+//! that keeps nothing there is refused before the scan sends anything).
 
 mod admission;
 mod online;
@@ -73,6 +86,7 @@ pub(super) use select::{
     record_bound, result_blocked,
 };
 
+use super::display_gate::ScanDrawPart;
 use super::list_reading::{
     ListDryRunPosition, ListPositionAnswer, ListPositionRead, ListUnreadCause,
 };
@@ -80,11 +94,12 @@ use super::{ClickRect, ContainedTaskError, ContainedTaskRunError};
 use crate::codes::{ExecutionKernelCode, ExecutionKernelLocation};
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
-    CandidateFeature, CandidateFeatureMap, CandidateRect, CandidateUnknownReason, FrameId,
-    ORDERED_VARIABLE_KEY_COLUMN, ORDERED_VARIABLE_RANK_COLUMN, ScanAxis, ScanCoverageState,
-    ScanStartEvidence, ScanUnknownCause, ScanViewportMotion, TaskSelectionUnknownCheck,
-    VARIABLE_FACT_KEY_PREFIX, page_holding,
+    CandidateFeature, CandidateFeatureMap, CandidateRect, CandidateUnknownReason, DisplayMapKind,
+    FrameId, ORDERED_VARIABLE_KEY_COLUMN, ORDERED_VARIABLE_RANK_COLUMN, ScanAxis,
+    ScanCoverageState, ScanStartEvidence, ScanUnknownCause, ScanViewportMotion,
+    TaskSelectionUnknownCheck, VARIABLE_FACT_KEY_PREFIX, page_holding,
 };
+use actingcommand_display_adapter::DisplayMap;
 use actingcommand_recognition::color_digest::{self, ColorDigest};
 use actingcommand_recognition_pack::{
     CandidateLayout, CandidateNameMark, CandidateNameReading, CandidatePictureReading,
@@ -454,6 +469,74 @@ pub(super) enum ScanInput {
     },
     /// A tap at a random point of `rect`: a page flip (Workflow #308 SEL-L3b).
     Tap { rect: ClickRect },
+}
+
+/// Workflow #392 DA-2b-S fix round 2: which box of a drag keeps nothing in the part of the base a
+/// scan's drags are drawn in: its press box (`from`) or its end box (`to`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DragBox {
+    From,
+    To,
+}
+
+impl ScanInput {
+    /// Workflow #392 DA-2b-S fix round 2 (the coordinator's ruling of 2026-12-03, which replaces
+    /// fix round 1's part of the tracking area; `contracts/display-adapter.md` section 8, "Scans"):
+    /// this move drawn only in `part`, the part of the base a translated frame's map moves within the
+    /// scan's position tolerance of its tracking area: a drag's two boxes cut to it along both axes.
+    /// A box inside the part already is kept as it is, so its points are drawn as before for the
+    /// same seed. Nothing is cut for a brake: its end follows from the drag's end by a length, which
+    /// the host keeps a length. A tap (a page flip) is drawn in its own box, as every tap. `Err`
+    /// names the box that keeps nothing, the press box first.
+    fn drawn_in(self, part: ScanDrawPart) -> Result<Self, DragBox> {
+        let cut = |rect: ClickRect, which: DragBox| cut_to(rect, part).ok_or(which);
+        Ok(match self {
+            Self::Drag {
+                from,
+                to,
+                duration_ms,
+            } => Self::Drag {
+                from: cut(from, DragBox::From)?,
+                to: cut(to, DragBox::To)?,
+                duration_ms,
+            },
+            Self::HeldDrag {
+                from,
+                to,
+                duration_ms,
+                pause_ms,
+                brake,
+            } => Self::HeldDrag {
+                from: cut(from, DragBox::From)?,
+                to: cut(to, DragBox::To)?,
+                duration_ms,
+                pause_ms,
+                brake,
+            },
+            Self::Tap { .. } => self,
+        })
+    }
+}
+
+/// Workflow #392 DA-2b-S fix round 2: `rect` cut, along each axis, to `part`; `None` when nothing
+/// is left along either axis.
+fn cut_to(rect: ClickRect, part: ScanDrawPart) -> Option<ClickRect> {
+    let span = |start: i32, length: i32, (low, high): (i64, i64)| {
+        let first = i64::from(start).max(low);
+        let end = (i64::from(start) + i64::from(length)).min(high);
+        if end <= first {
+            return None;
+        }
+        Some((i32::try_from(first).ok()?, i32::try_from(end - first).ok()?))
+    };
+    let (x, width) = span(rect.x, rect.width, part.across)?;
+    let (y, height) = span(rect.y, rect.height, part.down)?;
+    Some(ClickRect {
+        x,
+        y,
+        width,
+        height,
+    })
 }
 
 /// One move of the attempt; `index` counts the moves of the attempt and varies the action seed.
@@ -1346,6 +1429,87 @@ impl<'a> ScanSession<'a> {
         session.consensus_features = Vec::new();
         session.identity_features = Vec::new();
         Ok(session)
+    }
+
+    /// Workflow #392 DA-2b-S (`contracts/display-adapter.md` sections 4 and 8): the session's
+    /// geometry on the scale frame of the step's dispatched frame, whose map is `map`, for the whole
+    /// scan. Fix round 1 (the coordinator's ruling of 2026-12-03): under a translation the tracking
+    /// area (`track.area`) and the layout's `readable_band` are the rulers the session measures by,
+    /// so each is a positional box, moved whole with the zone of its centre and its size kept, and
+    /// the session measures, pairs, joins and ends its viewports at those places; the band of a
+    /// layout that declares none is the whole scale frame already (`frame` is the scene's size).
+    /// The margins, the tolerance, the steps, the gaps and a card's extent stay in base pixels,
+    /// which are the scale frame's. Fix round 2 (the coordinator's ruling of 2026-12-03, which
+    /// replaces fix round 1's part of the tracking area): every drag the session can make is then
+    /// drawn only in the part of the base the map moves within the scan's position tolerance of the
+    /// tracking area (`display_gate::scan_draw_part`, not cut to the tracking area): each of its
+    /// boxes is cut to that part along both axes, a box inside it kept as it is and nothing cut for
+    /// a brake, so both ends move alike within the tolerance. The drags it can make: a select
+    /// step's every one (its return takes the reposition either way); a list reading's advance and
+    /// its reverse, and its rewind only when its start declares `rewind`, never the reposition
+    /// forward. A drag it can make with a box that keeps nothing there is `display_map_unresolved`
+    /// (`translation_unsupported`) at stage `display_input_map`, its detail naming the declared
+    /// drag and box, before the scan sends anything. A page flip's tap is drawn in its own box, as
+    /// every tap. Under the identity and a pure scale, whose scale frame is the base, nothing
+    /// changes. A box the map refuses is `display_map_unresolved` at stage `display_region_map`;
+    /// admission keeps both boxes inside the base, which the frame gate's maps place inside the
+    /// scale frame.
+    pub(super) fn place_on(&mut self, map: &DisplayMap) -> Result<(), ContainedTaskError> {
+        if map.kind() != DisplayMapKind::Translate {
+            return Ok(());
+        }
+        let axis = self.scan.axis;
+        let track = self.scan.track.area.candidate();
+        let area = AxisRect::of(axis, super::display_gate::scan_geometry_rect(map, track)?);
+        let margin = i64::from(self.scan.track.edge_margin_px);
+        self.geometry.area = area;
+        self.geometry.core = (area.axis + margin, area.axis_end() - margin);
+        if let Some(band) = self.layout.readable_band {
+            let band = CandidateRect {
+                x: band.x,
+                y: band.y,
+                width: band.width,
+                height: band.height,
+            };
+            self.geometry.band =
+                AxisRect::of(axis, super::display_gate::scan_geometry_rect(map, band)?);
+        }
+        let part = super::display_gate::scan_draw_part(map, track, self.geometry.tolerance)?;
+        let select = self.policy.is_some();
+        let rewinds = select || self.scan.start.rewind;
+        let layout_id = self.layout_id;
+        let moves = &mut self.moves;
+        // Each move, whether the session can make it, and the declared boxes it is drawn from and
+        // to: the corrective is the advance reversed, the rewind the reposition reversed.
+        for (input, used, (from, to)) in [
+            (&mut moves.advance, true, ("advance.from", "advance.to")),
+            (&mut moves.corrective, true, ("advance.to", "advance.from")),
+            (
+                &mut moves.rewind,
+                rewinds,
+                ("reposition.to", "reposition.from"),
+            ),
+            (
+                &mut moves.reposition_forward,
+                select,
+                ("reposition.from", "reposition.to"),
+            ),
+        ] {
+            if !used {
+                continue;
+            }
+            *input = input.drawn_in(part).map_err(|which| {
+                let declared = match which {
+                    DragBox::From => from,
+                    DragBox::To => to,
+                };
+                super::display_gate::scan_draw_refused(
+                    map,
+                    format!("layout={layout_id} scan {declared}=moved_unlike_track_area"),
+                )
+            })?;
+        }
+        Ok(())
     }
 
     /// Workflow #428 S168-4: every position read at least once, in first-seen order: the
@@ -3161,6 +3325,16 @@ impl ScanDeclaration {
 
 #[cfg(test)]
 impl ScanSession<'_> {
+    /// Workflow #392 DA-2b-S: the tracking area and the readable band the session measures its
+    /// viewports by, each as `[x, y, width, height]` in frame pixels, for the gate tests.
+    pub(super) fn geometry_for_test(&self) -> ([i64; 4], [i64; 4]) {
+        let back = |rect: AxisRect| match self.scan.axis {
+            ScanAxis::Vertical => [rect.cross, rect.axis, rect.cross_extent, rect.axis_extent],
+            ScanAxis::Horizontal => [rect.axis, rect.cross, rect.axis_extent, rect.cross_extent],
+        };
+        (back(self.geometry.area), back(self.geometry.band))
+    }
+
     /// SEL-L4b's alignment of a return frame against the content map, for the gate tests.
     pub(super) fn align_return_for_test(
         &self,
