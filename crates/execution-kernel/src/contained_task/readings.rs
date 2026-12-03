@@ -817,10 +817,11 @@ impl PreparedContainedTask {
                 .map_err(ContainedTaskRunError::operation::<R>)?;
             // Workflow #450 FL-1b: the frame captured last, until the next capture.
             self.note_capture(frame.captured_at);
-            let scale = self
-                .control
-                .resolution
-                .validate_frame(&frame, runtime.display_layout())?;
+            let scale = self.control.resolution.validate_frame_with(
+                &frame,
+                runtime.display_layout(),
+                runtime.read_back_safe_insets(),
+            )?;
             runtime
                 .record(ContainedTaskTrace::CaptureCompleted {
                     width: frame.width,

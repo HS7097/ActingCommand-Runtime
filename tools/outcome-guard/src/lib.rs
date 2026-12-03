@@ -436,7 +436,9 @@ pub const ALLOW_LIST: &[AllowEntry] = &[
     ),
     bridge(
         "crates/actingcommand-contract/src/page_projection.rs",
-        "project_observation",
+        // Workflow #392 DA-2b-C1: `project_observation`'s body, which both it and
+        // `project_observation_on_scale_frame` call.
+        "project_observation_in",
         &[Check::G3],
         "B4: the Lab page projection's json keys blocked_reason and reason hold registered PageProjectionCode spellings; B4 converts the Lab sites",
     ),
