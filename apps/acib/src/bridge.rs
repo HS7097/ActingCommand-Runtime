@@ -4217,8 +4217,9 @@ mod tests {
         );
         assert!(!line.answered());
 
-        assert!(NO_ARGUMENTS.is_empty());
-        assert!(!START_STOPPED);
+        // Both are constants: held where they are compiled.
+        const { assert!(NO_ARGUMENTS.is_empty()) };
+        const { assert!(!START_STOPPED) };
         // The source read without its blanks, a list of arguments ended by `)` or `,)` as rustfmt
         // writes it on one line or on several.
         let source: String = include_str!("bridge.rs").split_whitespace().collect();
