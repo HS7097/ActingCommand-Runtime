@@ -945,7 +945,7 @@ async fn touched<S: Screen>(
             Some(false) => Err(Some((Problem::StreamNotOn, None))),
             Some(true) => tokio::time::timeout_at(deadlines.gesture, screen.touchscreen())
                 .await
-                .unwrap_or_else(|_| Err((Problem::NoTimeLeft, None)))
+                .unwrap_or(Err((Problem::NoTimeLeft, None)))
                 .map_err(Some),
         }
     } else {
