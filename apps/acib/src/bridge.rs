@@ -33,10 +33,19 @@
 //! ([`kill_answers`]), and a wait for one that failed names why, as far as the library's error
 //! value tells ([`reply_failure`]).
 //!
+//! (ACIB-APPSVC) `launch` and `stop` given `--via appservice` ask CoreDevice's application service
+//! in place of the instruments server's process control: `launch` its launch (the library's
+//! `launch_application`: [`launch_by_service`]), `stop` its signal to each of the application's own
+//! processes (the library's `send_signal`: [`stop_by_signal`]), after the same lookup and, of
+//! `stop`, around the same looks at the instruments server's list. Their steps once the service is
+//! connected ask it through [`ApplicationService`], which the tests answer with a service of their
+//! own ([`launched_by`], [`signalled`]).
+//!
 //! Everything here only reads, but for `launch`, which launches one application, and `stop`,
 //! which ends one application's own processes (ACIB-3); the library's process control client is
 //! made only by them ([`launched`], [`kill_by_library`]), and (ACIB-3d) the process control
-//! channel only by them ([`stopped`]). Of the installation proxy's record and of the
+//! channel only by them ([`stopped`]); (ACIB-APPSVC) so are the application service's launch and
+//! signal ([`ApplicationService`]). Of the installation proxy's record and of the
 //! instruments server's list of processes nothing leaves this module but whether the one bundle
 //! asked for is installed and the pids of its own processes, the application's and its
 //! extensions' (`matching.rs`), (fix round 1) of the list a count and a word ([`Look`]), and of
@@ -58,7 +67,7 @@ use crate::answer::{
     Failure, ImageQuery, ImageQueryName, Images, Info, KillAnswer, KillReply, Launch, Line, Link,
     ListedImage, Mounted, Orientation, Orientations, Probe, ProbeOutcome, ProbeResult, ProbeWay,
     Problem, Reached, Reader, Reading, ReplyFailure, Running, Screenshot, ServiceDetail,
-    ServiceEntry, ServiceLine, Services, SignalError, Signals, Stage, Stop, StopWay, Way,
+    ServiceEntry, ServiceLine, Services, Signal, SignalError, Signals, Stage, Stop, StopWay, Way,
     whole_milliseconds,
 };
 use crate::args::{KeyVariables, Out, Request, Target};
@@ -76,8 +85,8 @@ use crate::tap::{self, PhoneSent, Seen, Tapped};
 use idevice::pairing_file::PairingFile;
 use idevice::provider::{IdeviceProvider, RsdProvider, UsbmuxdProvider};
 use idevice::services::core_device::{
-    AppServiceClient, CoreDeviceError, CoreDeviceServiceClient, ImageFormat,
-    ScreenCaptureServiceClient,
+    AppServiceClient, CoreDeviceError, CoreDeviceServiceClient, ImageFormat, LaunchResponse,
+    ScreenCaptureServiceClient, SignalResponse,
 };
 use idevice::services::core_device_proxy::CoreDeviceProxy;
 use idevice::services::dvt::errors::DvtError;
@@ -147,6 +156,13 @@ const KILL_PID: &str = "killPid:";
 /// request's number (the library pairs every answer it waits for by it: `remote_server.rs`
 /// 1138-1161), so [`kill_answers`] pairs each answer with its request by it.
 const FIRST_KILL_NUMBER: u32 = 4;
+/// (ACIB-APPSVC) The arguments `launch --via appservice` gives the application: none (the library
+/// sends them as `options.arguments`, idevice 0.1.68, `services/core_device/app_service.rs` 251).
+const NO_ARGUMENTS: &[&str] = &[];
+/// (ACIB-APPSVC) Whether `launch --via appservice` asks for the application to be started stopped
+/// (the library's `start_suspended`, sent as `options.startStopped`, 254, which would leave it
+/// stopped until a debugger lets it go on): no.
+const START_STOPPED: bool = false;
 
 /// The client of CoreDevice's application service inside the tunnel.
 type AppService = AppServiceClient<Box<dyn ReadWrite>>;
@@ -307,8 +323,9 @@ impl Context {
 pub async fn answer(request: Request, context: &Context) -> Printed {
     let (command, given, via) = (request.name(), request.device(), request.via());
     // (ACIB-3d) Every line of `stop`, its answer and its refusal alike, names the way of its kill
-    // requests.
+    // requests; (ACIB-APPSVC) every line of `launch` and `stop` given `--via appservice` that way.
     let stop_way = request.stop_way();
+    let service_way = request.service_way();
     let started = context.started;
     let answered = match request {
         Request::Devices(variables) => devices(variables.as_ref()).await.map(Printed::line),
@@ -360,6 +377,27 @@ pub async fn answer(request: Request, context: &Context) -> Printed {
         )
         .await
         .map(|line| Printed::line(context.timed(line).on_stop_way(Some(way)))),
+        Request::LaunchByService {
+            device: target,
+            bundle,
+            relaunch,
+        } => launch_by_service(&target, &bundle, relaunch, context)
+            .await
+            .map(|line| Printed::line(context.timed(line).on_service_way(service_way))),
+        Request::StopBySignal {
+            device: target,
+            bundle,
+            signal,
+            wait_ms,
+        } => {
+            let signalling = Signalling {
+                signal,
+                wait: Duration::from_millis(wait_ms),
+            };
+            stop_by_signal(&target, &bundle, signalling, context)
+                .await
+                .map(|line| Printed::line(context.timed(line).on_service_way(service_way)))
+        }
         Request::ServiceByName {
             device: target,
             name,
@@ -410,7 +448,11 @@ pub async fn answer(request: Request, context: &Context) -> Printed {
     };
     answered.unwrap_or_else(|failure| {
         let device = given.or(context.device.get());
-        Printed::line(Line::refused_on(Some(command), device, via, failure).on_stop_way(stop_way))
+        Printed::line(
+            Line::refused_on(Some(command), device, via, failure)
+                .on_stop_way(stop_way)
+                .on_service_way(service_way),
+        )
     })
 }
 
@@ -1178,7 +1220,7 @@ async fn stopped(
     // Each line from here on names the answers, (fix round 2) the count of those given to no
     // request, and the stages reached when it is made.
     let done = |stop: Stop| {
-        let reached = reached_after(context, way);
+        let reached = reached_after(context, way.asks_answers());
         Line::Stop(
             stop.with_replies(replies.clone())
                 .with_unpaired_replies(unpaired)
@@ -1191,7 +1233,24 @@ async fn stopped(
         Err((problem, kind)) => return done(asked.failed_after_kills(signals, problem, kind)),
     };
     context.enter(Stage::LooksAfterKills);
-    let mut channel = match device_info(&mut again).await {
+    looked_after(&mut again, asked, signals, directories, context, done).await
+}
+
+/// The looks after `stop`'s kills (ACIB-APPSVC: or its signals) on the connection `again`, made
+/// at `looks_after_kills`: the list of processes is read at once, on a device information channel
+/// of its own, and again every [`LOOK_INTERVAL`] while it lists a process of `signals` and the next
+/// look starts before the command's deadline (`stopping.rs` decides; a look the deadline cuts
+/// leaves the verdict of the one before it); the line `done` makes of what they tell. A look that
+/// fails answers `process_list_failed` with its kind and no verdict.
+async fn looked_after(
+    again: &mut Instruments,
+    asked: Stop,
+    signals: Signals,
+    directories: &[String],
+    context: &Context,
+    done: impl Fn(Stop) -> Line,
+) -> Line {
+    let mut channel = match device_info(again).await {
         Ok(channel) => channel,
         Err(kind) => return done(asked.look_failed(signals, kind)),
     };
@@ -1219,6 +1278,380 @@ async fn stopped(
         }
     };
     done(asked.looked(signals, last, verdict))
+}
+
+/// (ACIB-APPSVC) What `launch --via appservice` and `stop --via appservice` ask of CoreDevice's
+/// application service once it is connected, one request at a time, each answered as the library
+/// answers it: the launch of one application, and a signal to one process. The library's client
+/// asks the phone ([`AppService`]); the tests have a service of their own, which records each
+/// request and answers in the library's own types, so that what each way asks and how its answers
+/// are read is held without a phone.
+trait ApplicationService {
+    /// The application `bundle` launched, ended first when `relaunch` says so: the library's answer
+    /// (its `LaunchResponse`, of which only the pid is read).
+    async fn launch_bundle(
+        &mut self,
+        bundle: &str,
+        relaunch: bool,
+    ) -> Result<LaunchResponse, IdeviceError>;
+
+    /// The signal `signal` sent to the process `pid`, its answer waited for until `by` (with no
+    /// `by`, until it comes): the library's answer, or `None` when `by` came first.
+    async fn signal_process(
+        &mut self,
+        pid: u32,
+        signal: Signal,
+        by: Option<tokio::time::Instant>,
+    ) -> Option<Result<SignalResponse, IdeviceError>>;
+}
+
+impl ApplicationService for AppService {
+    /// The library's `launch_application` (idevice 0.1.68, `services/core_device/app_service.rs`
+    /// 232-300), unchanged: the feature `com.apple.coredevice.feature.launchapplication` through its
+    /// CoreDevice client's `invoke` (`services/core_device/mod.rs` 101-107, 161-230: protocol
+    /// version 0, the answer read on the reply channel, the service's error in place of an output
+    /// its `DeviceError`), the input `applicationSpecifier.bundleIdentifier._0` the bundle and
+    /// `options` of these members, each of the library's request: `arguments` an empty list
+    /// ([`NO_ARGUMENTS`]: `acib` passes none), `environmentVariables` an empty dictionary (`acib`
+    /// passes none), `startStopped` false ([`START_STOPPED`]: `acib` chooses), `terminateExisting`
+    /// `relaunch` (`acib` chooses), `platformSpecificOptions` the property list of an empty
+    /// dictionary as data (`acib` passes none), and two the library fixes, which `acib` neither
+    /// chooses nor can leave out: `standardIOUsesPseudoterminals` true (253) and `user`
+    /// `{active: true}` (256-258); the owner's ruling of 2026-12-03 takes the library's request as
+    /// it is. Beside the options, `standardIOIdentifiers` an empty dictionary (265-278): `acib`
+    /// passes no identifier of a standard input, output or error (the library names one for all
+    /// three only when given one), so none of the application's is connected to anything `acib`
+    /// holds. The answer's `processToken` is read by the library (285-297).
+    async fn launch_bundle(
+        &mut self,
+        bundle: &str,
+        relaunch: bool,
+    ) -> Result<LaunchResponse, IdeviceError> {
+        self.launch_application(
+            bundle,
+            NO_ARGUMENTS,
+            relaunch,
+            START_STOPPED,
+            None,
+            None,
+            None,
+        )
+        .await
+    }
+
+    /// The library's `send_signal` (343-372), unchanged: the feature
+    /// `com.apple.coredevice.feature.sendsignaltoprocess` through `invoke`, the input `process`
+    /// `{processIdentifier: <pid>}` and `signal` the signal's number ([`Signal::number`]), its answer
+    /// read as the process, a time on the device and the signal (78-84). A wait `by` cuts leaves the
+    /// request as it went.
+    async fn signal_process(
+        &mut self,
+        pid: u32,
+        signal: Signal,
+        by: Option<tokio::time::Instant>,
+    ) -> Option<Result<SignalResponse, IdeviceError>> {
+        let answered = self.send_signal(pid, signal.number());
+        match by {
+            Some(by) => tokio::time::timeout_at(by, answered).await.ok(),
+            None => Some(answered.await),
+        }
+    }
+}
+
+/// (ACIB-APPSVC) `launch --via appservice`: the installation proxy looks the one bundle up first,
+/// as for `launch` ([`launch_after_lookup`]: a bundle it does not hold answers `not_installed`, and
+/// nothing more is asked); then, in the tunnel, the application service is connected
+/// ([`application_service`]) and launches `bundle` ([`launched_by`]). The instruments server is
+/// not asked.
+async fn launch_by_service(
+    target: &Target,
+    bundle: &str,
+    relaunch: bool,
+    context: &Context,
+) -> Result<Line, Failure> {
+    let LookedUp {
+        device,
+        record,
+        installation,
+    } = looked_up(target, bundle, context).await?;
+    let asked = Launch::asked(device.device_id, bundle, relaunch);
+    let asked = match launch_after_lookup(asked, installation) {
+        Then::Answer(line) => return Ok(*line),
+        Then::GoOn(asked) => asked,
+    };
+    let (_tunnel, service) = application_service(&device, &record, context).await?;
+    Ok(Line::Launch(
+        launched_by(service, asked, bundle, relaunch, context).await,
+    ))
+}
+
+/// (ACIB-APPSVC) The tunnel to `device` and, inside it, CoreDevice's application service
+/// (`com.apple.coredevice.appservice`, as the discovery handshake lists it) with its RemoteXPC
+/// handshake made (the library's `from_stream`, idevice 0.1.68, `services/core_device/mod.rs`
+/// 52-56), or the kind of the error that handshake failed with. A step before it fails as every
+/// command's does (`service_not_listed`, `service_unreachable` among them). Each step enters its
+/// stage first: `proxy_tunnel`, `discovery_handshake`, `service_connection`.
+async fn application_service(
+    device: &UsbmuxdDevice,
+    record: &PairingFile,
+    context: &Context,
+) -> Result<(AdapterHandle, Result<AppService, ErrorKind>), Failure> {
+    context.enter(Stage::ProxyTunnel);
+    let proxy = proxy_service(device, record).await?;
+    let (mut tunnel, handshake) =
+        open_tunnel(proxy, || context.enter(Stage::DiscoveryHandshake)).await?;
+    context.enter(Stage::ServiceConnection);
+    let stream = remote_service(
+        &mut tunnel,
+        &handshake,
+        &<AppService as RsdService>::rsd_service_name(),
+    )
+    .await?;
+    let client = <AppService as RsdService>::from_stream(stream)
+        .await
+        .map_err(|error| service_error_kind(&error));
+    Ok((tunnel, client))
+}
+
+/// (ACIB-APPSVC) `launch --via appservice` once the application service is connected (`service`,
+/// or the kind of the error its handshake failed with: `service_handshake_failed`): its launch of
+/// `bundle`, ended first when `relaunch` says so, at `launch_request`; the pid its answer names, or
+/// `launch_failed` with the error's kind (`device_refused`, the service's error; `answer_unreadable`,
+/// an answer the library does not read as a process; or the exchange's).
+async fn launched_by<S: ApplicationService>(
+    service: Result<S, ErrorKind>,
+    asked: Launch,
+    bundle: &str,
+    relaunch: bool,
+    context: &Context,
+) -> Launch {
+    let mut service = match service {
+        Ok(service) => service,
+        Err(kind) => return asked.failed(Problem::ServiceHandshakeFailed, Some(kind)),
+    };
+    context.enter(Stage::LaunchRequest);
+    match service.launch_bundle(bundle, relaunch).await {
+        Ok(launched) => asked.launched(launched.pid),
+        Err(error) => asked.failed(Problem::LaunchFailed, Some(service_error_kind(&error))),
+    }
+}
+
+/// (ACIB-APPSVC) What `stop --via appservice` sends: the signal, and how long it waits for the
+/// answers to its signal requests, in all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Signalling {
+    signal: Signal,
+    wait: Duration,
+}
+
+/// (ACIB-APPSVC) `stop --via appservice`: the installation proxy looks the one bundle up first, as
+/// for `stop` ([`stop_after_lookup`]); then, in the tunnel, the instruments server's first message
+/// is read and its port and the application service's are kept ([`instruments_and_service`]: the
+/// application service not listed answers `service_not_listed`, nothing looked at), and
+/// [`signalled`] takes the steps from the first look on, the application service connected only
+/// once there is a process to signal and the looks after the signals made on another connection to
+/// the instruments server, as of every way ([`InTunnel`]). Every line of it names the signal.
+async fn stop_by_signal(
+    target: &Target,
+    bundle: &str,
+    signalling: Signalling,
+    context: &Context,
+) -> Result<Line, Failure> {
+    let LookedUp {
+        device,
+        record,
+        installation,
+    } = looked_up(target, bundle, context).await?;
+    let asked = Stop::asked(device.device_id, bundle).with_signal(signalling.signal);
+    let (asked, directories) = match stop_after_lookup(asked, installation) {
+        Then::Answer(line) => return Ok(*line),
+        Then::GoOn(going_on) => going_on,
+    };
+    let ((mut tunnel, instruments, server), service) =
+        instruments_and_service(&device, &record, context).await?;
+    let client = match server {
+        Ok(client) => client,
+        Err(kind) => {
+            let failed = asked.failed(Problem::ServiceHandshakeFailed, Some(kind));
+            return Ok(Line::Stop(failed));
+        }
+    };
+    let mut afterwards = InTunnel {
+        tunnel: &mut tunnel,
+        instruments,
+        service,
+    };
+    Ok(signalled(
+        client,
+        &mut afterwards,
+        asked,
+        &directories,
+        signalling,
+        context,
+    )
+    .await)
+}
+
+/// (ACIB-APPSVC) As [`instruments_server`], for `stop --via appservice`, and beside it the port
+/// the discovery handshake names for the application service, looked up before the instruments
+/// server is connected to (`service_not_listed` when it names none: nothing is looked at or sent).
+/// Each step enters its stage first: `proxy_tunnel`, `discovery_handshake`, `service_connection`,
+/// `server_first_message`.
+async fn instruments_and_service(
+    device: &UsbmuxdDevice,
+    record: &PairingFile,
+    context: &Context,
+) -> Result<(ServerConnection, u16), Failure> {
+    context.enter(Stage::ProxyTunnel);
+    let proxy = proxy_service(device, record).await?;
+    let (mut tunnel, handshake) =
+        open_tunnel(proxy, || context.enter(Stage::DiscoveryHandshake)).await?;
+    context.enter(Stage::ServiceConnection);
+    let port = port_of(&handshake, &<Instruments as RsdService>::rsd_service_name())?;
+    let service = port_of(&handshake, &<AppService as RsdService>::rsd_service_name())?;
+    let stream = tunnel
+        .connect_to_service_port(port)
+        .await
+        .map_err(|error| Failure::library(Problem::ServiceUnreachable, &error))?;
+    let client = <Instruments as RsdService>::from_stream(stream).await;
+    context.enter(Stage::ServerFirstMessage);
+    Ok(((tunnel, port, first_message(client).await), service))
+}
+
+/// (ACIB-APPSVC) The connections `stop --via appservice` makes after its first look, each only once
+/// its step is reached: to the application service, for the signals, and to the instruments server
+/// again, for the looks after them (as every way of `stop` makes it). [`InTunnel`] makes them in
+/// the tunnel; the tests make their own.
+trait Afterwards {
+    /// The application service's client.
+    type Service: ApplicationService;
+
+    /// The application service connected and its handshake made, or the kind of the error.
+    async fn service(&mut self) -> Result<Self::Service, ErrorKind>;
+
+    /// Another connection to the instruments server, its first message read ([`Reconnected`]).
+    async fn looks(&mut self) -> Reconnected;
+}
+
+/// (ACIB-APPSVC) The connections of [`Afterwards`] inside `tunnel`, to the ports the discovery
+/// handshake named for the instruments server and for the application service.
+struct InTunnel<'a> {
+    tunnel: &'a mut AdapterHandle,
+    instruments: u16,
+    service: u16,
+}
+
+impl Afterwards for InTunnel<'_> {
+    type Service = AppService;
+
+    /// A new connection of the library's TCP stack to the application service's port
+    /// (`connect_to_service_port`), and the library's `from_stream` on it (its RemoteXPC
+    /// handshake); either failing is its error's kind.
+    async fn service(&mut self) -> Result<AppService, ErrorKind> {
+        let stream = self
+            .tunnel
+            .connect_to_service_port(self.service)
+            .await
+            .map_err(|error| service_error_kind(&error))?;
+        <AppService as RsdService>::from_stream(stream)
+            .await
+            .map_err(|error| service_error_kind(&error))
+    }
+
+    async fn looks(&mut self) -> Reconnected {
+        instruments_again(self.tunnel, self.instruments).await
+    }
+}
+
+/// (ACIB-APPSVC) `stop --via appservice` from its first look on, on the instruments server's
+/// connection `client`: the first look and what it decides, as of every way (`process_list`,
+/// [`stop_after_first_look`]: nothing is sent to an application that does not run, or whose list
+/// does not tell which entry is the application itself). Then, at `kill_requests`, the application
+/// service is connected ([`Afterwards::service`]; it failing fails the signal of every pid with
+/// its kind) and each of the application's own processes the first look lists is sent the signal
+/// in turn, its answer waited for ([`send_signals`]); its extensions' processes are sent nothing.
+/// Then the looks after the signals, on another connection to the instruments server
+/// ([`Afterwards::looks`]), as of every way ([`looked_after`]): the verdict comes from them. The
+/// line names, of each pid, its answer (`replies`) or its failure (`signal_errors`), and which
+/// stages after the first look were reached (no `kill_replies`: the answers are waited for in
+/// `kill_requests`). `client` and the application service's connection are held, unused, until the
+/// command ends.
+async fn signalled<A: Afterwards>(
+    mut client: Instruments,
+    afterwards: &mut A,
+    asked: Stop,
+    directories: &[String],
+    signalling: Signalling,
+    context: &Context,
+) -> Line {
+    context.enter(Stage::ProcessList);
+    let first = match look(&mut client, directories).await {
+        Ok(first) => first,
+        Err(kind) => return Line::Stop(asked.failed(Problem::ProcessListFailed, Some(kind))),
+    };
+    let (asked, application) = match stop_after_first_look(asked, first) {
+        Then::Answer(line) => return *line,
+        Then::GoOn(going_on) => going_on,
+    };
+    context.enter(Stage::KillRequests);
+    let (_service, errors, replies) = match afterwards.service().await {
+        Ok(mut service) => {
+            let (errors, replies) = send_signals(&mut service, &application, signalling).await;
+            (Some(service), errors, replies)
+        }
+        Err(kind) => (None, every_pid_failed(&application, kind), Vec::new()),
+    };
+    let signals = Signals {
+        signalled: application,
+        errors,
+    };
+    let done = |stop: Stop| {
+        let reached = reached_after(context, false);
+        Line::Stop(stop.with_replies(replies.clone()).with_reached(reached))
+    };
+    context.enter(Stage::LookConnection);
+    let mut again = match afterwards.looks().await {
+        Ok(again) => again,
+        Err((problem, kind)) => return done(asked.failed_after_kills(signals, problem, kind)),
+    };
+    context.enter(Stage::LooksAfterKills);
+    looked_after(&mut again, asked, signals, directories, context, done).await
+}
+
+/// (ACIB-APPSVC) The application service's signal `signalling.signal` to each of `pids` in turn on
+/// `service`, each answer waited for before the next is sent, all of them within
+/// `signalling.wait` from the first. In the order of `pids`, each pid's answer (`answered`) or the
+/// failure of its request (by its kind, in the errors); a pid whose answer the wait passed before
+/// is `not_in_time`, and no request is sent after it on that connection (a late answer would be read
+/// as the next one's): each pid after it is `not_sent`.
+async fn send_signals<S: ApplicationService>(
+    service: &mut S,
+    pids: &[u32],
+    signalling: Signalling,
+) -> (Vec<SignalError>, Vec<KillReply>) {
+    let by = tokio::time::Instant::now().checked_add(signalling.wait);
+    let (mut errors, mut replies) = (Vec::new(), Vec::with_capacity(pids.len()));
+    let mut waited_out = false;
+    for &pid in pids {
+        let reply = |answer| KillReply {
+            pid,
+            reply: answer,
+            message_type: None,
+        };
+        if waited_out {
+            replies.push(reply(KillAnswer::NotSent));
+            continue;
+        }
+        match service.signal_process(pid, signalling.signal, by).await {
+            Some(Ok(_)) => replies.push(reply(KillAnswer::Answered)),
+            Some(Err(error)) => errors.push(SignalError::request(pid, service_error_kind(&error))),
+            None => {
+                waited_out = true;
+                replies.push(reply(KillAnswer::NotInTime));
+            }
+        }
+    }
+    (errors, replies)
 }
 
 /// (ACIB-3c) `running` after the installation proxy's lookup: the line answered at once (the
@@ -1743,14 +2176,13 @@ fn kill_reply(pid: u32, answer: &Message) -> KillReply {
 }
 
 /// (ACIB-3d) Of each stage of `stop` after its first look, whether the command has entered it so
-/// far (`kill_replies` only of a way that asks for answers).
-fn reached_after(context: &Context, way: StopWay) -> Reached {
+/// far (`kill_replies` only of a way that asks for answers, `asks_answers`; ACIB-APPSVC: not of the
+/// application service's signals, whose answers are waited for in `kill_requests`).
+fn reached_after(context: &Context, asks_answers: bool) -> Reached {
     let steps = context.steps.borrow();
     Reached {
         kill_requests: steps.reached(Stage::KillRequests),
-        kill_replies: way
-            .asks_answers()
-            .then(|| steps.reached(Stage::KillReplies)),
+        kill_replies: asks_answers.then(|| steps.reached(Stage::KillReplies)),
         look_connection: steps.reached(Stage::LookConnection),
         looks_after_kills: steps.reached(Stage::LooksAfterKills),
     }
@@ -2244,11 +2676,14 @@ fn refused_with(error: &IdeviceError) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::answer::ServiceWay;
     use crate::key::tests::{VECTOR_IDENTIFIER, VECTOR_KEY, VECTOR_SALT, salt};
     use crate::matching::Pids;
     use crate::stopping::Verdict;
+    use idevice::services::core_device::{ExecutableUrl, ProcessToken};
     use idevice::services::dvt::message::{MessageHeader, PayloadHeader};
     use std::net::{IpAddr, Ipv4Addr};
+    use std::rc::Rc;
 
     /// The identifier of another phone than the test vector's.
     const OTHER_IDENTIFIER: &str = "TESTSERIAL0002";
@@ -3476,6 +3911,503 @@ mod tests {
             );
             assert!(!line.answered(), "{way:?}");
         }
+    }
+
+    /// (ACIB-APPSVC) A request the tests' application service was asked, in its order: a launch of
+    /// the bundle, ended first or not, or a signal by its number to a pid.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    enum ServiceAsked {
+        Launch { bundle: String, relaunch: bool },
+        Signal { pid: u32, signal: u32 },
+    }
+
+    /// (ACIB-APPSVC) How the tests' application service answers a launch, and a signal to a pid by
+    /// its number (`None`: the wait passed first), each in the library's own types.
+    type LaunchAnswer = fn() -> Result<LaunchResponse, IdeviceError>;
+    type SignalAnswer = fn(u32, u32) -> Option<Result<SignalResponse, IdeviceError>>;
+
+    /// (ACIB-APPSVC) An application service of the tests: each request it is asked is recorded in
+    /// `asked` (kept beside it, to be read once the service is gone), and answered as `launch` and
+    /// `signal` say.
+    struct TestService {
+        asked: Rc<RefCell<Vec<ServiceAsked>>>,
+        launch: LaunchAnswer,
+        signal: SignalAnswer,
+    }
+
+    impl ApplicationService for TestService {
+        async fn launch_bundle(
+            &mut self,
+            bundle: &str,
+            relaunch: bool,
+        ) -> Result<LaunchResponse, IdeviceError> {
+            self.asked.borrow_mut().push(ServiceAsked::Launch {
+                bundle: bundle.to_owned(),
+                relaunch,
+            });
+            (self.launch)()
+        }
+
+        async fn signal_process(
+            &mut self,
+            pid: u32,
+            signal: Signal,
+            _by: Option<tokio::time::Instant>,
+        ) -> Option<Result<SignalResponse, IdeviceError>> {
+            let number = signal.number();
+            self.asked.borrow_mut().push(ServiceAsked::Signal {
+                pid,
+                signal: number,
+            });
+            (self.signal)(pid, number)
+        }
+    }
+
+    /// The URL the library reads of the tests' application's executable, as the phone names an
+    /// executable's location in an answer of the application service (`executableURL.relative`).
+    fn executable_url() -> ExecutableUrl {
+        ExecutableUrl {
+            relative: format!("file://{BUNDLE_DIRECTORY}/Example"),
+        }
+    }
+
+    /// The library's answer to a launch, as it reads the phone's `processToken` (idevice 0.1.68,
+    /// `services/core_device/app_service.rs` 53-63): the pid 412, the version of that pid, the
+    /// executable's URL and the audit token.
+    fn launched_412() -> Result<LaunchResponse, IdeviceError> {
+        Ok(LaunchResponse {
+            process_identifier_version: 1,
+            pid: 412,
+            executable_url: executable_url(),
+            audit_token: vec![0; 8],
+        })
+    }
+
+    /// The library's error of a launch the service refused: the debug text of the phone's error
+    /// dictionary, in place of an output (`services/core_device/mod.rs` 215-226).
+    fn launch_refused() -> Result<LaunchResponse, IdeviceError> {
+        Err(IdeviceError::CoreDevice(CoreDeviceError::DeviceError(
+            REFUSAL_TEXT.to_owned(),
+        )))
+    }
+
+    /// The library's error of an output without a `processToken` it reads (`app_service.rs`
+    /// 285-297, its own words).
+    fn launch_unreadable() -> Result<LaunchResponse, IdeviceError> {
+        Err(IdeviceError::UnexpectedResponse(
+            "missing or unparsable processToken in launch response".to_owned(),
+        ))
+    }
+
+    /// The library's error of a connection reset under the launch.
+    fn launch_reset() -> Result<LaunchResponse, IdeviceError> {
+        Err(IdeviceError::Socket(std::io::Error::from(
+            std::io::ErrorKind::ConnectionReset,
+        )))
+    }
+
+    /// The library's answer to a signal, as it reads the service's output (`app_service.rs`
+    /// 78-84, 361-369): the process signalled, a time on the device and the signal's number.
+    fn signal_answered(pid: u32, signal: u32) -> Option<Result<SignalResponse, IdeviceError>> {
+        Some(Ok(SignalResponse {
+            process: ProcessToken {
+                pid,
+                executable_url: Some(executable_url()),
+            },
+            device_timestamp: std::time::SystemTime::UNIX_EPOCH.into(),
+            signal,
+        }))
+    }
+
+    /// The library's error of a signal the service refused (as [`launch_refused`]).
+    fn signal_refused(_: u32, _: u32) -> Option<Result<SignalResponse, IdeviceError>> {
+        Some(Err(IdeviceError::CoreDevice(CoreDeviceError::DeviceError(
+            REFUSAL_TEXT.to_owned(),
+        ))))
+    }
+
+    /// The library's error of an output it does not read as a signal's answer (`app_service.rs`
+    /// 361-369, its own words).
+    fn signal_unreadable(_: u32, _: u32) -> Option<Result<SignalResponse, IdeviceError>> {
+        Some(Err(IdeviceError::UnexpectedResponse(
+            "failed to parse signal response".to_owned(),
+        )))
+    }
+
+    /// No answer before the wait passed.
+    fn signal_late(_: u32, _: u32) -> Option<Result<SignalResponse, IdeviceError>> {
+        None
+    }
+
+    /// (ACIB-APPSVC) The connections of [`signalled`] after the first look, of the tests: the
+    /// application service (`Err`: its connection failed with that kind) and the looks' scripted
+    /// instruments server, each taken when it is asked for.
+    struct TestAfterwards {
+        service: Option<Result<TestService, ErrorKind>>,
+        looks: Option<Reconnected>,
+    }
+
+    impl Afterwards for TestAfterwards {
+        type Service = TestService;
+
+        async fn service(&mut self) -> Result<TestService, ErrorKind> {
+            self.service.take().unwrap_or(Err(ErrorKind::Other))
+        }
+
+        async fn looks(&mut self) -> Reconnected {
+            self.looks
+                .take()
+                .unwrap_or(Err((Problem::ServiceUnreachable, ErrorKind::Other)))
+        }
+    }
+
+    /// (ACIB-APPSVC) What a run of [`signalled`] against the tests' servers left: the line (with
+    /// the way `--via appservice` names, as it is printed), the requests the first connection's and
+    /// the looks' instruments servers read, what the application service was asked, whether its
+    /// connection was asked for, and the stages the command reached.
+    struct Signalled {
+        line: Line,
+        first: Vec<Sent>,
+        again: Vec<Sent>,
+        asked: Vec<ServiceAsked>,
+        service_asked: bool,
+        reached: Vec<Stage>,
+    }
+
+    /// (ACIB-APPSVC) `stop --via appservice` from its first look on ([`signalled`]), the signal
+    /// `signal`: the first connection to the scripted instruments server `first`, the application
+    /// service answering each signal as `answer` says (`Err`: its connection failed with that kind),
+    /// the looks after the signals on the scripted server `looks`; with `deadline_now`, the command's
+    /// deadline is already there, so that the looks end at their first.
+    fn signalled_on(
+        first: fn(&Sent) -> Act,
+        answer: Result<SignalAnswer, ErrorKind>,
+        looks: fn(&Sent) -> Act,
+        signal: Signal,
+        deadline_now: bool,
+    ) -> Signalled {
+        on_a_runtime(async move {
+            let asked = Rc::new(RefCell::new(Vec::new()));
+            let (client, first) = scripted(first);
+            let (looking, again) = scripted(looks);
+            let mut afterwards = TestAfterwards {
+                service: Some(answer.map(|answer| TestService {
+                    asked: Rc::clone(&asked),
+                    launch: launched_412,
+                    signal: answer,
+                })),
+                looks: Some(Ok(looking)),
+            };
+            let context =
+                Context::new(deadline_now.then(tokio::time::Instant::now), Instant::now());
+            let line = signalled(
+                client,
+                &mut afterwards,
+                Stop::asked(3, BUNDLE).installed().with_signal(signal),
+                &[BUNDLE_DIRECTORY.to_owned()],
+                Signalling {
+                    signal,
+                    wait: Duration::from_secs(5),
+                },
+                &context,
+            )
+            .await;
+            let service_asked = afterwards.service.is_none();
+            // The looks' connection, when it was not taken, is let go, so that its server ends.
+            drop(afterwards);
+            let reached = [
+                Stage::ProcessList,
+                Stage::KillRequests,
+                Stage::KillReplies,
+                Stage::LookConnection,
+                Stage::LooksAfterKills,
+            ]
+            .into_iter()
+            .filter(|stage| context.steps.borrow().reached(*stage))
+            .collect();
+            let asked = asked.borrow().clone();
+            Signalled {
+                line: line.on_service_way(Some(ServiceWay::AppService)),
+                first: first.await.expect("the first connection's server ends"),
+                again: again.await.expect("the looks' server ends"),
+                asked,
+                service_asked,
+                reached,
+            }
+        })
+    }
+
+    /// (ACIB-APPSVC) `launch --via appservice` once the application service is connected, against
+    /// a service of the tests answering in the library's own types. It asks the one launch, of the
+    /// bundle, `relaunch` as the command line gave it, at `launch_request`, and answers the pid the
+    /// answer names (status 0; printed, the line names `via` `appservice` after the bundle). The
+    /// service's error in place of an output is `launch_failed` with `device_refused`, an output
+    /// without a process the library reads `answer_unreadable`, a reset connection
+    /// `connection_failed`, none with any of the error's text (status 1). A handshake that failed
+    /// is `service_handshake_failed` with its kind, nothing asked and `launch_request` not reached.
+    /// The library's one launch call is written with no argument, no environment, no platform
+    /// options and no identifier of a standard input, output or error, and does not ask for the
+    /// application to be started stopped; the one signal call with the pid and the signal's number.
+    #[test]
+    fn launch_by_the_application_service_answers_the_pid_its_answer_names() {
+        let launched_on = |answer: LaunchAnswer, connected: bool, relaunch: bool| {
+            let asked = Rc::new(RefCell::new(Vec::new()));
+            let service = if connected {
+                Ok(TestService {
+                    asked: Rc::clone(&asked),
+                    launch: answer,
+                    signal: signal_answered,
+                })
+            } else {
+                Err(ErrorKind::XpcFailed)
+            };
+            let context = Context::new(None, Instant::now());
+            let asked_for = Launch::asked(3, BUNDLE, relaunch).installed();
+            let line = on_a_runtime(launched_by(service, asked_for, BUNDLE, relaunch, &context));
+            let at_launch = context.steps.borrow().reached(Stage::LaunchRequest);
+            let line = Line::Launch(line).on_service_way(Some(ServiceWay::AppService));
+            let text = serde_json::to_string(&line).expect("a line serializes");
+            let asked = asked.borrow().clone();
+            (line, text, asked, at_launch)
+        };
+
+        for relaunch in [false, true] {
+            let (line, text, asked, at_launch) = launched_on(launched_412, true, relaunch);
+            assert_eq!(
+                asked,
+                [ServiceAsked::Launch {
+                    bundle: BUNDLE.to_owned(),
+                    relaunch
+                }]
+            );
+            assert!(at_launch);
+            assert_eq!(
+                text,
+                format!(
+                    r#"{{"command":"launch","device":3,"bundle":"com.example.app","via":"appservice","relaunch":{relaunch},"installed":true,"pid":412}}"#
+                )
+            );
+            assert!(line.answered());
+        }
+        let failures: [(LaunchAnswer, &str); 3] = [
+            (launch_refused, "device_refused"),
+            (launch_unreadable, "answer_unreadable"),
+            (launch_reset, "connection_failed"),
+        ];
+        for (answer, kind) in failures {
+            let (line, text, asked, _) = launched_on(answer, true, false);
+            assert_eq!(asked.len(), 1, "{kind}");
+            assert_eq!(
+                text,
+                format!(
+                    r#"{{"command":"launch","device":3,"bundle":"com.example.app","via":"appservice","relaunch":false,"installed":true,"problem":"launch_failed","error_kind":"{kind}"}}"#
+                )
+            );
+            assert!(!line.answered(), "{kind}");
+            for piece in REFUSAL_PIECES {
+                assert!(!text.contains(piece), "{piece} in {text}");
+            }
+        }
+        let (line, text, asked, at_launch) = launched_on(launched_412, false, false);
+        assert!(asked.is_empty());
+        assert!(!at_launch);
+        assert_eq!(
+            text,
+            r#"{"command":"launch","device":3,"bundle":"com.example.app","via":"appservice","relaunch":false,"installed":true,"problem":"service_handshake_failed","error_kind":"xpc_failed"}"#
+        );
+        assert!(!line.answered());
+
+        assert!(NO_ARGUMENTS.is_empty());
+        assert!(!START_STOPPED);
+        // The source read without its blanks, a list of arguments ended by `)` or `,)` as rustfmt
+        // writes it on one line or on several.
+        let source: String = include_str!("bridge.rs").split_whitespace().collect();
+        for (call, written) in [
+            (
+                ["launch_", "application("].concat(),
+                "bundle,NO_ARGUMENTS,relaunch,START_STOPPED,None,None,None",
+            ),
+            (["send_", "signal("].concat(), "pid,signal.number()"),
+        ] {
+            let calls: Vec<&str> = source
+                .match_indices(call.as_str())
+                .map(|(at, _)| &source[at + call.len()..])
+                .collect();
+            assert_eq!(calls.len(), 1, "{call} is written once");
+            let rest = calls[0]
+                .strip_prefix(written)
+                .unwrap_or_else(|| panic!("{call}{written}"));
+            assert!(
+                rest.starts_with(')') || rest.starts_with(",)"),
+                "{call}{written}"
+            );
+        }
+    }
+
+    /// (ACIB-APPSVC) `stop --via appservice` from its first look on, against scripted instruments
+    /// servers and an application service of the tests answering in the library's own types. The
+    /// first connection reads the first look alone (its device information channel and the list),
+    /// no process control channel and no `killPid:`; the application service is connected at
+    /// `kill_requests` and asked the signal of the application's pid (412) by its number, `kill`
+    /// 9 or `term` 15, and nothing else (not the extension's); the looks after it are made on a
+    /// connection of their own (its channel and its list). Answered and the looks listing no
+    /// process of the application: stopped (status 0), the line naming `via` `appservice`, the
+    /// signal, the reply `answered` and `reached` without `kill_replies`. The service's error, and
+    /// an answer the library does not read, are the pid's failed request (`device_refused`,
+    /// `answer_unreadable`; no text, no reply) beside the verdict of the looks. Of two processes,
+    /// the wait passing on the first one's answer leaves it `not_in_time` and the second
+    /// `not_sent`, only the first asked. The service not connected fails each pid with its kind,
+    /// and the looks are made all the same. The looks still listing the pid at the deadline:
+    /// `still_running` (status 1). An application that does not run is answered at the first look:
+    /// the service is not connected and nothing is sent, the line naming the signal asked for.
+    #[test]
+    fn stop_by_the_application_service_signals_each_process_and_looks_again() {
+        let first_look = [channel_request(1, DEVICE_INFO_CHANNEL), list_request(1)];
+        let shown = |line: &Line| serde_json::to_string(line).expect("a line serializes");
+        let all_reached = [
+            Stage::ProcessList,
+            Stage::KillRequests,
+            Stage::LookConnection,
+            Stage::LooksAfterKills,
+        ];
+        let opening = |signal: &str| {
+            format!(
+                r#"{{"command":"stop","device":3,"bundle":"com.example.app","via":"appservice","signal":"{signal}","installed":true,"was_running":true,"#
+            )
+        };
+        let closing = r#""remaining":[],"running":false,"extension_pids":[530],"located":2,"reached":{"kill_requests":true,"look_connection":true,"looks_after_kills":true}}"#;
+
+        for signal in Signal::ALL {
+            let run = signalled_on(
+                answers_and_lists_the_application,
+                Ok(signal_answered),
+                lists_no_application,
+                signal,
+                false,
+            );
+            assert_eq!(run.first, first_look, "{signal:?}");
+            assert_eq!(run.again, first_look, "{signal:?}");
+            assert!(run.service_asked);
+            assert_eq!(
+                run.asked,
+                [ServiceAsked::Signal {
+                    pid: 412,
+                    signal: signal.number()
+                }]
+            );
+            assert_eq!(run.reached, all_reached);
+            assert_eq!(
+                shown(&run.line),
+                format!(
+                    r#"{}"signalled":[412],"replies":[{{"pid":412,"reply":"answered"}}],{closing}"#,
+                    opening(signal.word())
+                )
+            );
+            assert!(run.line.answered(), "{signal:?}");
+        }
+
+        let failures: [(SignalAnswer, &str); 2] = [
+            (signal_refused, "device_refused"),
+            (signal_unreadable, "answer_unreadable"),
+        ];
+        for (answer, kind) in failures {
+            let run = signalled_on(
+                answers_and_lists_the_application,
+                Ok(answer),
+                lists_no_application,
+                Signal::Kill,
+                false,
+            );
+            assert_eq!(run.asked.len(), 1, "{kind}");
+            let text = shown(&run.line);
+            assert_eq!(
+                text,
+                format!(
+                    r#"{}"signalled":[412],"signal_errors":[{{"pid":412,"error_kind":"{kind}"}}],{closing}"#,
+                    opening("kill")
+                )
+            );
+            assert!(run.line.answered(), "{kind}");
+            for piece in REFUSAL_PIECES {
+                assert!(!text.contains(piece), "{piece} in {text}");
+            }
+        }
+
+        let run = signalled_on(
+            lists_two_processes,
+            Ok(signal_late),
+            lists_no_application,
+            Signal::Term,
+            false,
+        );
+        assert_eq!(run.first, first_look);
+        assert_eq!(
+            run.asked,
+            [ServiceAsked::Signal {
+                pid: 412,
+                signal: 15
+            }]
+        );
+        assert_eq!(
+            shown(&run.line),
+            format!(
+                r#"{}"signalled":[412,414],"replies":[{{"pid":412,"reply":"not_in_time"}},{{"pid":414,"reply":"not_sent"}}],{closing}"#,
+                opening("term")
+            )
+        );
+
+        let run = signalled_on(
+            answers_and_lists_the_application,
+            Err(ErrorKind::ConnectionFailed),
+            lists_no_application,
+            Signal::Kill,
+            false,
+        );
+        assert!(run.service_asked);
+        assert!(run.asked.is_empty());
+        assert_eq!(run.again, first_look);
+        assert_eq!(
+            shown(&run.line),
+            format!(
+                r#"{}"signalled":[412],"signal_errors":[{{"pid":412,"error_kind":"connection_failed"}}],{closing}"#,
+                opening("kill")
+            )
+        );
+
+        let run = signalled_on(
+            answers_and_lists_the_application,
+            Ok(signal_answered),
+            answers_and_lists_the_application,
+            Signal::Kill,
+            true,
+        );
+        assert_eq!(run.again, first_look);
+        assert_eq!(
+            shown(&run.line),
+            format!(
+                r#"{}"signalled":[412],"replies":[{{"pid":412,"reply":"answered"}}],"remaining":[412],"running":true,"extension_pids":[530],"located":3,"application_located":"directly_inside","reached":{{"kill_requests":true,"look_connection":true,"looks_after_kills":true}},"problem":"still_running"}}"#,
+                opening("kill")
+            )
+        );
+        assert!(!run.line.answered());
+
+        let run = signalled_on(
+            lists_no_application,
+            Ok(signal_answered),
+            lists_no_application,
+            Signal::Term,
+            false,
+        );
+        assert_eq!(run.first, first_look);
+        assert!(run.again.is_empty());
+        assert!(!run.service_asked);
+        assert!(run.asked.is_empty());
+        assert_eq!(run.reached, [Stage::ProcessList]);
+        assert_eq!(
+            shown(&run.line),
+            r#"{"command":"stop","device":3,"bundle":"com.example.app","via":"appservice","signal":"term","installed":true,"was_running":false,"signalled":[],"remaining":[],"running":false,"extension_pids":[530],"located":2}"#
+        );
+        assert!(run.line.answered());
     }
 
     /// (ACIB-3c, fix round 1) The README's item on `running` opens with what a person sees when
