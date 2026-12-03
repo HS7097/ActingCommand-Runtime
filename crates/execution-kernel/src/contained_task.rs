@@ -35,6 +35,8 @@ use actingcommand_contract::StandardPackDisplayLayout;
 use display_gate::{FramePixels, ScaleFrame};
 // Workflow #392 DA-5ab: the Lab's frames and inputs take the frame gate's own map and resample.
 pub use display_gate::{LabBaseScene, lab_display_map, lab_scene_on_base};
+// Workflow #392 DA-2b-C1: and, in the Runtime, under the rule a run of their instance takes.
+pub use display_gate::{lab_display_map_under, lab_found_box_on_base, lab_scene_under};
 // #411 A44: each candidate page's verdict (ledger revision 4, register §1.153 LR-8).
 use actingcommand_contract::{
     RecognitionCandidateScore, RecognitionCandidateScores, TASK_RECOGNITION_CANDIDATE_SCORE_LIMIT,

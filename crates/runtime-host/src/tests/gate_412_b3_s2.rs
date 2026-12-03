@@ -161,6 +161,25 @@ pub(super) fn start(root: &TempDir, provider: FakeProvider) -> RuntimeHost {
     .expect("runtime host")
 }
 
+/// Workflow #392 DA-2b-C1: [`start`] whose configuration is assembled over `manifest` (the
+/// configuration manifest actingd builds, an instance's display layout rule included) and which
+/// reads the standard packs of `packs` when given.
+pub(super) fn start_with(
+    root: &TempDir,
+    provider: FakeProvider,
+    manifest: actingcommand_contract::RuntimeConfigManifest,
+    packs: Option<PathBuf>,
+) -> RuntimeHost {
+    RuntimeHost::start(
+        config(root)
+            .with_runtime_clock(Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0)))
+            .with_standard_packs_root(packs)
+            .with_config_manifest(manifest),
+        Arc::new(provider),
+    )
+    .expect("runtime host")
+}
+
 pub(super) fn lab_client(root: &TempDir) -> RuntimeClient {
     RuntimeClient::connect(RuntimeClientConfig::new(
         root.path(),

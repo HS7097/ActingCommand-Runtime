@@ -704,6 +704,9 @@ mod gate_392_da5ab;
 mod gate_392_da2b_b;
 // Workflow #392 DA-2b-R: a reading off the base keeps its OCR observation bound to its frame.
 mod gate_392_da2b_r;
+// Workflow #392 DA-2b-C1: the Lab's observation and presses under the rule a run of the instance
+// takes, in the scale frame on a translation.
+mod gate_392_da2b_c1;
 mod gate_398_rd1a;
 mod gate_398_rd1b;
 // Workflow #398 RD-2: a handset's wired device link through the host.

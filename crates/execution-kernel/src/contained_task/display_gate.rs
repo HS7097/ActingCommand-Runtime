@@ -38,7 +38,12 @@
 //! same gate. A frame a Lab operation observes, read back from its picture, carries no producer
 //! geometry, and the Lab reads no game declaration: [`lab_scene_on_base`] brings it to its
 //! package's base with this gate's own map and resample, and [`lab_display_map`] gives the map a
-//! Lab operation's input leaves under (`DisplayMap::send_input`, the run's exit).
+//! Lab operation's input leaves under (`DisplayMap::send_input`, the run's exit). Workflow #392
+//! DA-2b-C1: the Lab's requests the Runtime serves take the rule a run of their instance takes:
+//! [`lab_scene_under`] and [`lab_display_map_under`] are the same two with that rule (without one,
+//! the two themselves, which the Lab's offline scenes and its client keep), and
+//! [`lab_found_box_on_base`] brings a box an element names on a translated frame's scale frame
+//! back to the base as a run brings back the box a click follows.
 //!
 //! Workflow #392 DA-2b-A: the kernel's own regions are placed by the same map: a stability
 //! region and a still-frames region are positional boxes. What that slice did not do under a
@@ -598,6 +603,93 @@ pub fn lab_display_map(
         height: base.1,
     }
     .frame_map(frame.0, frame.1, &read_back_geometry(), None)
+}
+
+/// Workflow #392 DA-2b-C1 (`contracts/display-adapter.md` section 11): [`lab_scene_on_base`]
+/// under `layout`, the display layout rule a run of the instance whose frame it is maps under (the
+/// game's declaration, else the instance's rule), for the Lab's requests the Runtime serves. Without
+/// a rule it is [`lab_scene_on_base`] itself, byte for byte. With one the frame takes the frame
+/// gate's own code for a run's frame, its map built with the rule and its one resample, a frame of
+/// the base's size included: the frame's map and the scene of its scale frame, which under a
+/// translation carries the map, so that recognition places every region it reads as a run's does.
+/// The frame still carries no producer geometry: a rule that measures on the safe area finds no
+/// insets and is refused as the gate refuses it, `display_map_unresolved` (`safe_area_unavailable`)
+/// at `display_map_build`; every other refusal is a run's.
+pub fn lab_scene_under(
+    base: (u32, u32),
+    scene: &Scene,
+    layout: Option<&StandardPackDisplayLayout>,
+) -> Result<Option<LabBaseScene>, ContainedTaskError> {
+    let Some(layout) = layout else {
+        return lab_scene_on_base(base, scene);
+    };
+    let scale = Resolution {
+        width: base.0,
+        height: base.1,
+    }
+    .validate_pixels(
+        FramePixels {
+            width: scene.width(),
+            height: scene.height(),
+            pixel_format: PixelFormat::Rgb8,
+            pixels: scene.rgb8_pixels(),
+        },
+        &read_back_geometry(),
+        Some(layout),
+    )?;
+    let reduced = scale.scene()?;
+    Ok(Some(LabBaseScene {
+        map: scale.map,
+        scene: reduced,
+    }))
+}
+
+/// Workflow #392 DA-2b-C1: [`lab_display_map`] under `layout`, as [`lab_scene_under`] builds the
+/// map, or the same refusal: the map a Lab operation's input on that frame leaves under, from the
+/// same rule its frame was read under. Without a rule it is [`lab_display_map`] itself.
+pub fn lab_display_map_under(
+    base: (u32, u32),
+    frame: (u32, u32),
+    layout: Option<&StandardPackDisplayLayout>,
+) -> Result<DisplayMap, ContainedTaskError> {
+    Resolution {
+        width: base.0,
+        height: base.1,
+    }
+    .frame_map(frame.0, frame.1, &read_back_geometry(), layout)
+}
+
+/// Workflow #392 DA-2b-C1 (`contracts/display-adapter.md` sections 10 and 11): a box a Lab
+/// operation's element names on the scale frame of a frame under `map` (an element of a projection
+/// of a translated frame), brought back to the base as a run brings back the box a click follows:
+/// the base box the map places there ([`base_click_box`]; a box no part of which has one is
+/// `display_map_unresolved` (`between_zones`) at `display_input_map`) and the tap at the centre of
+/// the box that base box is placed at ([`base_centre_tap`]). Under every other map the box itself
+/// and its centre.
+pub fn lab_found_box_on_base(
+    map: &DisplayMap,
+    found: Rect,
+) -> Result<(Rect, (i32, i32)), ContainedTaskError> {
+    let narrow = |value: i64| i32::try_from(value).map_err(|_| outside_frame(map));
+    let base = base_click_box(
+        map,
+        ClickRect {
+            x: narrow(found.x)?,
+            y: narrow(found.y)?,
+            width: narrow(found.width)?,
+            height: narrow(found.height)?,
+        },
+    )?;
+    let tap = base_centre_tap(map, base)?;
+    Ok((
+        Rect::new(
+            i64::from(base.x),
+            i64::from(base.y),
+            i64::from(base.width),
+            i64::from(base.height),
+        ),
+        tap,
+    ))
 }
 
 /// What a frame read back from its picture says of its display: nothing, so it shows itself

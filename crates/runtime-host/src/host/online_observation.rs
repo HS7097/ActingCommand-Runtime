@@ -162,7 +162,7 @@ impl HostShared {
                 })?;
             // #479 TPL-ALLOW: the instance's template allowance, as its runs judge.
             let allowance = self.template_allowance(instance_alias)?;
-            PreparedPageObservation::load_path(
+            let observer = PreparedPageObservation::load_path(
                 instance_alias,
                 path,
                 input.targets(),
@@ -170,7 +170,12 @@ impl HostShared {
                 deadline,
             )
             .map(|observer| observer.with_template_allowance(allowance))
-            .map_err(observation_kernel_error)
+            .map_err(observation_kernel_error)?;
+            // Workflow #392 DA-2b-C1 (`contracts/display-adapter.md` section 11): the display
+            // layout rule a run of the instance maps its frames under, settled now as a run's
+            // preparation settles it, and nothing recorded.
+            let layout = self.lab_display_layout(instance_alias, observer.game())?;
+            Ok(observer.with_display_layout(layout))
         })()
         .map_err(|error| {
             self.observation_failure(

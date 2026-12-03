@@ -251,13 +251,18 @@ impl RootFailure {
     /// The refusal of a run whose game root is broken: in preparation, before any lease and any
     /// task record (§7).
     fn refusal(&self, game: &str) -> RequestFailure {
-        let error = RuntimeHostError::request(
+        RequestFailure::request(self.request_error(game), RuntimeReceiptState::Denied, None)
+    }
+
+    /// The error of a request whose game root is broken (Workflow #392 DA-2b-C1: a Lab request
+    /// refuses with it at its admission, as a run's preparation does).
+    fn request_error(&self, game: &str) -> RuntimeHostError {
+        RuntimeHostError::request(
             self.code(),
             HostLocation::StandardPackRead,
             RuntimeErrorCode::PackageInvalid,
         )
-        .with_outcome_values(|outcome| self.values(Some(game), outcome));
-        RequestFailure::request(error, RuntimeReceiptState::Denied, None)
+        .with_outcome_values(|outcome| self.values(Some(game), outcome))
     }
 }
 
@@ -755,6 +760,9 @@ impl HostShared {
     /// is settled, for every way a run of the instance `instance_alias` is prepared (a direct run,
     /// a scheduled run, a host-started package, a ladder's comparison of a frame with its entry):
     /// the game root's own, else the instance's rule in effect ([`Self::run_display_layout`]).
+    /// Workflow #392 DA-2b-C1: the game root is read by [`Self::marked_game_root`] and the rule
+    /// settled by [`Self::run_display_layout`], the two pieces a Lab request settles its rule by
+    /// too ([`Self::lab_display_layout`]).
     pub(super) fn prepare_run_interrupts(
         &self,
         instance_alias: &str,
@@ -769,16 +777,37 @@ impl HostShared {
         Ok(standard_pack)
     }
 
-    /// What [`Self::prepare_run_interrupts`] reads of the game's standard-pack root, before the
-    /// instance's display rule is settled.
-    fn read_run_interrupts(
+    /// Workflow #392 DA-2b-C1 (`contracts/display-adapter.md` section 11): the display declaration
+    /// a run of `game` on the instance `instance_alias` maps its frames under, settled now for one of
+    /// the Lab's requests the Runtime serves (an `observe --capture`, a Lab operation): its game
+    /// root read as a run's preparation reads it ([`Self::marked_game_root`]) and the rule settled
+    /// as a run's is ([`Self::run_display_layout`]: the game's own declaration, else the
+    /// instance's rule in effect, else none). It records nothing: no `standard_pack_registered`,
+    /// whatever the root's registry, and reads neither the root's interrupts nor its navigation
+    /// for any use. A broken game root refuses the request with the root's code, as it refuses a
+    /// run.
+    pub(super) fn lab_display_layout(
         &self,
-        prepared: &PreparedContainedTask,
-    ) -> Result<RunStandardPack, RequestFailure> {
+        instance_alias: &str,
+        game: &str,
+    ) -> RuntimeHostResult<Option<StandardPackDisplayLayout>> {
+        let game_layout = self
+            .marked_game_root(game)
+            .map_err(|failure| failure.request_error(game))?
+            .and_then(|read| read.display_layout);
+        self.run_display_layout(instance_alias, game, game_layout)
+    }
+
+    /// What a run's preparation reads of the standard-pack root of `game`, and nothing recorded:
+    /// none without a root, when the game's directory holds none of `interrupts.json`,
+    /// `navigation.json` and `display-layout.json`, or when it holds no root file; the root's
+    /// failure when it is broken (Workflow #392 DA-2b-C1: split from
+    /// [`Self::read_run_interrupts`], which records a changed registry, so a Lab request reads the
+    /// same root, [`Self::lab_display_layout`]).
+    fn marked_game_root(&self, game: &str) -> Result<Option<GameRoot>, RootFailure> {
         let Some(root) = &self.standard_packs.root else {
-            return Ok(RunStandardPack::default());
+            return Ok(None);
         };
-        let game = prepared.game();
         let directory = root.join(game);
         let mut marked = false;
         for file in [
@@ -795,15 +824,24 @@ impl HostShared {
                         path: marker,
                         error,
                         op: IoOp::Metadata,
-                    }
-                    .refusal(game));
+                    });
                 }
             }
         }
         if !marked {
-            return Ok(RunStandardPack::default());
+            return Ok(None);
         }
-        let read = match read_game_root(&directory, game) {
+        read_game_root(&directory, game)
+    }
+
+    /// What [`Self::prepare_run_interrupts`] reads of the game's standard-pack root, before the
+    /// instance's display rule is settled.
+    fn read_run_interrupts(
+        &self,
+        prepared: &PreparedContainedTask,
+    ) -> Result<RunStandardPack, RequestFailure> {
+        let game = prepared.game();
+        let read = match self.marked_game_root(game) {
             Ok(Some(read)) => read,
             Ok(None) => return Ok(RunStandardPack::default()),
             Err(failure) => return Err(failure.refusal(game)),
@@ -900,7 +938,8 @@ impl HostShared {
     /// run's declaration: its `scale` and `anchor_area` as written, the game the run's, and no
     /// nearest correction (`radius_px` 0), which no map reads. Neither: none, as before. Fix round
     /// 1 (review item 1): called only from [`Self::prepare_run_interrupts`], so every run entry of an
-    /// instance takes the same declaration.
+    /// instance takes the same declaration; Workflow #392 DA-2b-C1: and from
+    /// [`Self::lab_display_layout`], so the Lab's requests take the declaration a run takes.
     fn run_display_layout(
         &self,
         instance_alias: &str,

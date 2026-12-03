@@ -12,7 +12,8 @@ onto whatever frame the device delivers. This document grows slice by slice:
 | DA-2b-A | the kernel's frame gate on a translation of an uncropped, upright frame whose anchor area holds the base: recognition on its scale frame with every region of the recognition pack placed by the map, a candidate layout's `readable_band` included; a positional box moved whole with the zone of its centre (`straddles_zones` no longer given) | sections 3, 4 and 8, 0.12.123 |
 | DA-2b-B | the input side under the translations DA-2b-A admits: every tap and drag of a run leaves through the frame's map, a point drawn in a box moving with the box's zones, and a box or a point recognition found goes back to the base box or point placed there (`between_zones` where none is); an instance's own display layout rule, for a game that declares none; fix round 1 (the coordinator's rulings of 2026-12-03): an input box with no whole device pixel takes the pixel holding its centre under every map (it replaces DA-NEAREST's `collapsed`), a found box with no base box of its size is clicked in its longest part that has one, a click's offset is added where the box was found | sections 2, 5, 7, 8, 10 and 11, 0.12.123 |
 | DA-2b-S | a select step's scan and a list reading under the translations DA-2b-A admits: the session reads the scale frame, its tracking area and its layout's readable band placed once by the dispatched frame's map, its lengths in base pixels, its moves and the selecting tap leaving through the frame's map; fix round 1 (the coordinator's rulings of 2026-12-03): the tracking area and the readable band (in a projection of one frame too) move whole with the zone of their centre; fix round 2 (the coordinator's ruling of 2026-12-03, replacing fix round 1's part of the tracking area): a scan's drags are cut only to the part of the base the map moves within the scan's position tolerance of its tracking area, never to the tracking area nor for a brake, and a drag the session makes with a box wholly outside that part is refused before any input (`translation_unsupported`) | sections 4, 8 and 10, 0.12.124 |
-| DA-2b | cropped and turned frames, a translation whose anchor area is smaller than the base, the Lab's observations and presses on a translated frame, the nearest correction window, the `anchor` member | later |
+| DA-2b-C1 | the Lab's requests the Runtime serves (`observe --capture`, a Lab operation) under the rule a run of their instance takes: the frame gate with the rule; on a translation the Lab speaks the scale frame (its projection, an element's press brought back to the base as a found box, the records), and a coordinate selection is refused | section 11, 0.12.125 |
+| DA-2b | cropped and turned frames, a translation whose anchor area is smaller than the base, the rest of the Lab on a translated frame (section 11, "Not in this section"), the nearest correction window, the `anchor` member | later |
 | DA-4b-D | the declared safe area: declaration files of device models, an instance's model setting, the live change (Alice's ruling 69; it replaces DA-4b, which read a device's cutout) | section 9 |
 | DA-3 | the input side: every click and drag kind, `display_map_stale`, the crop offset and the turn undone for input | section 10, built in 0.12.59 for the identity and the pure scales whose double is a whole number (3/2, 2, 5/2, 3, …); every other pure scale from DA-NEAREST |
 | DA-NEAREST | the input side under every pure scale: a point that rounds outside the device box of its own box goes to the box's nearest pixel, at most one device pixel along each axis | section 10, "Points", 0.12.111 |
@@ -119,7 +120,7 @@ frame–display check below.
 - A box maps corner by corner: its top-left corner by the zones of `(x, y)`, its bottom-right
   corner by the zones of its open ends `(x + width, y + height)`. With an explicit anchor the
   whole box moves with that anchor and keeps its size.
-- Workflow #392 DA-2b-A (the owner's ruling of 2026-12-03): under a translation a positional box
+- Workflow #392 DA-2b-A (the coordinator's ruling of 2026-12-03): under a translation a positional box
   (section 4) without an anchor moves whole with the zones of its **centre**,
   `(x + width / 2, y + height / 2)`, and keeps its size. The centre is judged exactly, a half pixel
   not rounded: across, it is the start when `3 · (2x + width) < 2 · Wb`, the end when
@@ -135,7 +136,7 @@ frame–display check below.
 | Class | Examples | Under a translation, without an anchor, across a third line |
 |---|---|---|
 | search hint | a template's area, a text to locate, a shared read's region | mapped corner by corner (it stretches; harmless) |
-| positional | a plain text area, a colour probe, a slot, a still-frame region, an input box, a candidate layout's readable band, a scan's tracking area | moved whole with the zone of its centre, its size kept (section 3; the owner's ruling of 2026-12-03, which replaces the refusal `straddles_zones` of the coordinator's ruling of 2026-10-13, item 1) |
+| positional | a plain text area, a colour probe, a slot, a still-frame region, an input box, a candidate layout's readable band, a scan's tracking area | moved whole with the zone of its centre, its size kept (section 3; the coordinator's ruling of 2026-12-03, which replaces the refusal `straddles_zones` of the coordinator's ruling of 2026-10-13, item 1) |
 
 The identity and a pure scale never refuse a crossing box, and place every box where it is.
 Workflow #392 DA-2b-A: no box is refused for crossing a third line any more; `straddles_zones` is
@@ -822,14 +823,54 @@ Workflow #392 DA-5ab (0.12.67; register §1.436). The owner decided for screen a
 packages at the base size and a converter (board #392, decision 203); what the decision left
 unwritten follows the default, and the coordinator ruled under it: **on a display that maps to the
 package's base, the Lab speaks the base coordinates to an agent.** On a display of the base's size
-nothing changes, byte for byte.
+nothing changes, byte for byte. Workflow #392 DA-2b-C1 (the coordinator's ruling): on a display
+whose map is a translation, the Lab's requests the Runtime serves speak the scale frame ("On a
+translation", below).
 
 - **The one implementation.** A frame the Lab observes is read back from its picture, so it
-  carries no producer geometry, and the Lab reads no game declaration: its map is the frame
-  gate's map of section 8 built without either (the frame shows itself), so only the identity and
-  a pure scale map. The kernel's `lab_scene_on_base` brings such a frame to the base with the frame
-  gate's own code (its map and its one resample, area average); `lab_display_map` gives the same
-  map for an input. Neither is a copy: the frame gate itself is built on them.
+  carries no producer geometry: its map is the frame gate's map of section 8 built without it (the
+  frame shows itself). The kernel's `lab_scene_on_base` brings such a frame to the base with the
+  frame gate's own code (its map and its one resample, area average); `lab_display_map` gives the
+  same map for an input. Neither is a copy: the frame gate itself is built on them. Workflow #392
+  DA-2b-C1 (0.12.125): the Lab's requests the Runtime serves, `observe --capture` and a Lab
+  operation (`do --capture` with an element, a coordinate selection or a declared operation), take
+  the rule a run of their instance takes, settled for each request as a run's preparation settles
+  it and read as it is then: the game root's own `display-layout.json`, else the instance's rule
+  (`instance.<id>.display_layout.*`, section 2), else none. Settling it records nothing (no
+  `standard_pack_registered`). `lab_scene_under` and `lab_display_map_under` are the two above with
+  that rule, the frame gate's own code with it, a frame of the base's size included (without a
+  rule they are the two themselves); a declared operation's frames take the kernel's frame gate
+  under it as a run's, and its input leaves under the same rule. The Lab reads no insets: under a
+  rule that measures on the safe area every such request ends `display_map_unresolved`
+  (`safe_area_unavailable`) at `display_map_build`. An instance whose game declares no layout and
+  which declares no rule is answered as before, byte for byte.
+- **On a translation** (Workflow #392 DA-2b-C1). Where the rule maps the frame by a translation,
+  the Lab speaks the scale frame, `Wc × Hc`; under the identity and a pure scale it speaks as the
+  rest of this section says. Evaluation is on the scale frame, every region of the recognition
+  pack placed as a run's (section 8). The projection's frame is the scale frame (the kernel hands
+  `project_observation_on_scale_frame` the size of the map's scale frame; any other size than it
+  and the base is still refused), and every rectangle and point of the projection is a scale-frame
+  pixel: a template's match as it was found; a declared box (a non-template target's `click`, a
+  navigation edge's, page operation's or control point's own box) moved whole with the zone of its
+  centre, its size kept and its point with it, as an input box is placed (section 3). No projection
+  mixes the two spaces. Its RGB8 hash is the scale frame's. On 1560×720 by height the scale frame
+  is the device frame (`s` = 1); on 1334×750 it is 1281×720, not 1280×720.
+  `ContainedPageObservation::validate` takes such a frame (it is the device frame or of its shape),
+  so no interface revision moves. An element's press: its rectangle and point go back to the base
+  as a run brings back the box a click follows (section 10, "Found boxes": the base box placed
+  there, `base_input_box`, its longest part with one when the whole has none, and the tap at the
+  centre of the box it is placed at, `base_point_in`; a box wholly between two zones' stretches is
+  `display_map_unresolved` (`between_zones`) at `display_input_map` with nothing sent), then leave
+  through the run's exit under the same map, drawn in those base boxes. A declared operation's
+  input is the kernel's, in the base, and leaves under the same map. The map a request reads under
+  and the map its input leaves under come from the one rule. A coordinate selection (`--tap`,
+  `--swipe`, a recorded click) is refused before anything is sent, `display_map_unresolved`
+  (`translation_unsupported`) at `display_input_map`; its detail names the device commands (`tap`,
+  `swipe`, `long-tap`), which press in device pixels. The records: an element's or a coordinate
+  operation's prepared `action` and `geometry` are scale-frame pixels (resolved from the before
+  projection, as the client's evidence check resolves them again); a declared operation's attempts
+  keep their `action` and sampling in the base; the input intent records what was sent, in device
+  pixels.
 - **Every live observation.** The frames of these observations go through it, and are evaluated
   and projected on the base: `observe --capture` (its transaction and every further transaction of
   a candidate layout's series); a Lab operation's before observation, its after observation and
@@ -860,7 +901,8 @@ nothing changes, byte for byte.
   `display_map_unresolved` at `display_map_build` with the frame's and the base's sizes: another
   ratio `layout_undeclared`, a frame smaller than the base `scale_below_base`, the other
   orientation `orientation_mismatch`. It is never `observation_projection_failed`.
-- **Presses.** Every point, rectangle and swipe a Lab operation takes is in the base: a
+- **Presses.** Every point, rectangle and swipe a Lab operation takes is in the base (on a
+  translation, "On a translation" above): a
   coordinate selection (`--tap`, `--swipe`, a recorded click), an element's press (its
   projection's rectangle and point) and a declared operation's input (the kernel's, its draw's
   boxes). On a frame of the base's size the input leaves as it was taken, byte for byte; on any
@@ -876,7 +918,7 @@ nothing changes, byte for byte.
   was refused `collapsed` at `display_input_map` with nothing sent; from it (the coordinator's
   ruling of 2026-12-03) the press takes the run's own exit unchanged and is sent at the device
   pixel holding its box's centre (section 10, "Points"): at 5/4 the base point (1, 2) is sent as
-  (1, 3) and (641, 362) as (801, 453). An element's or a declared operation's box keeps a pixel. The records keep the base input (the prepared
+  (1, 3) and (641, 362) as (801, 453). An element's or a declared operation's box keeps a pixel. The records keep the base input (but on a translation, above; the prepared
   record's `action` and `geometry`, an attempt's `action`); the input intent records what was sent,
   in device pixels, as a run's does. The client's `ensure --capture` sends its route's inputs the
   same way. A recorded click (`do --capture --record`) is planned in the recording's coordinates.
@@ -909,6 +951,10 @@ nothing changes, byte for byte.
 - **Not in this section.** The stored scenes, which take the same function since the train
   (section 12); the recording on such a display, which stays refused (section 12); the run
   evidence's recognised boxes, which stay in device-frame pixels (section 10, "Records").
+  Workflow #392 DA-2b-C1 leaves to the next slice: the client's own evaluating forms (`do
+  --capture --dry-run`, `ensure --capture`, `wait --capture`), the stored scenes and the layout
+  probe (section 14), which still read no rule; the frame files and `frame_coordinates`, still
+  written as above; the MCP front's descriptions; the recording's refusals.
 
 ## 12 The Lab's offline scenes and the recording's size (DA-5cd)
 
