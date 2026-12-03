@@ -3812,7 +3812,7 @@
         {"name": "capture_backend", "form": "option", "type": "string", "required": false, "note": "an emulator's or (#479 INST-HA) an Android handset's; required with mumu_index and beside handset android"},
         {"name": "restore", "form": "switch", "type": "boolean", "required": false, "note": "#479 INST-H fix round 1, alone: the emulator's entry put back as the copy of the configuration kept by the newest instance device that made it a handset holds it, members and places; device_change_unrecorded when the journals record none, device_change_backup_unusable when that copy cannot be read"}
       ],
-      "help": "Changes what drives an instance of this root's configuration, an iOS or Android handset bound by its key or an emulator, under a hold; the instance then starts paused.",
+      "help": "Changes what drives an instance of this root's configuration, an iOS or Android handset bound by its key or an emulator, under a hold; it then starts paused.",
       "output": "the operation id, the instance changed, the backup kept and each step's result; never the file's content",
       "writes": true,
       "irreversible": true,
