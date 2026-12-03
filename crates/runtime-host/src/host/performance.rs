@@ -812,6 +812,7 @@ pub(super) fn performance_monitor_loop(
             }
             shared.fatal.report_warning(&error.outcome());
         }
+        // Workflow #513 A1: `false` only in a test that holds the frame cleaner.
         let retention_enabled = shared.maintain_frame_retention()?;
         // Sealed at most once per RUNTIME_FACT_SNAPSHOT_INTERVAL_MS, whatever the sample interval.
         since_runtime_fact_snapshot = since_runtime_fact_snapshot.saturating_add(sample_interval);

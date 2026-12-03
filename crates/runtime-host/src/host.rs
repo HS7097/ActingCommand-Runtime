@@ -560,7 +560,6 @@ pub struct RuntimeHostConfig {
     /// Runtime runs from; `None` for a Runtime not started from one, which reads, mints and
     /// records nothing of the state root's installation.
     installation_root: Option<PathBuf>,
-    device_diagnostic_mode: actingcommand_contract::DeviceDiagnosticMode,
     bind_address: SocketAddr,
     scheduler: SchedulerConfig,
     policy_cadence: PolicyCadence,
@@ -568,7 +567,9 @@ pub struct RuntimeHostConfig {
     io_timeout: Duration,
     performance_monitor: Option<PerformanceMonitorConfig>,
     capacity_thresholds: actingcommand_contract::CapacityThresholds,
-    frame_retention_enabled: bool,
+    /// Workflow #513 A1, tests only: see [`RuntimeHostConfig::with_frame_cleaner_held_for_test`].
+    #[cfg(any(test, feature = "test-hooks"))]
+    frame_cleaner_held_for_test: bool,
     /// Workflow #375 R5c: whether the error windows and the Lab output lose their interior
     /// near-duplicates (`frame_retention_dedup_error`, `frame_retention_dedup_lab`).
     frame_retention_dedup_error: bool,
@@ -748,7 +749,6 @@ impl RuntimeHostConfig {
         Self {
             state_root: state_root.into(),
             installation_root: None,
-            device_diagnostic_mode: actingcommand_contract::DeviceDiagnosticMode::default(),
             bind_address: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0),
             scheduler: SchedulerConfig::default(),
             policy_cadence: PolicyCadence::default(),
@@ -756,7 +756,8 @@ impl RuntimeHostConfig {
             io_timeout: DEFAULT_RUNTIME_IO_TIMEOUT,
             performance_monitor: None,
             capacity_thresholds: actingcommand_contract::CapacityThresholds::default(),
-            frame_retention_enabled: true,
+            #[cfg(any(test, feature = "test-hooks"))]
+            frame_cleaner_held_for_test: false,
             frame_retention_dedup_error: true,
             frame_retention_dedup_lab: false,
             performance_control: PerformanceControlConfig::default(),
@@ -1031,14 +1032,6 @@ impl RuntimeHostConfig {
         self
     }
 
-    pub fn with_device_diagnostic_mode(
-        mut self,
-        mode: actingcommand_contract::DeviceDiagnosticMode,
-    ) -> Self {
-        self.device_diagnostic_mode = mode;
-        self
-    }
-
     pub fn with_scheduler(mut self, scheduler: SchedulerConfig) -> Self {
         self.scheduler = scheduler;
         self
@@ -1085,9 +1078,25 @@ impl RuntimeHostConfig {
         self
     }
 
-    pub fn with_frame_retention_enabled(mut self, enabled: bool) -> Self {
-        self.frame_retention_enabled = enabled;
+    /// Workflow #513 A1, tests: the frame cleaner does not run, and a host without a performance
+    /// monitor starts no performance loop for it, so a test keeps its frames and runs its own
+    /// ticks. The Runtime itself always runs the cleaner; the configuration has no switch for it.
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn with_frame_cleaner_held_for_test(mut self) -> Self {
+        self.frame_cleaner_held_for_test = true;
         self
+    }
+
+    /// Workflow #513 A1: whether the frame cleaner runs: always, but in a test that holds it.
+    #[cfg(any(test, feature = "test-hooks"))]
+    const fn frame_cleaner_runs(&self) -> bool {
+        !self.frame_cleaner_held_for_test
+    }
+
+    /// Workflow #513 A1: whether the frame cleaner runs: always.
+    #[cfg(not(any(test, feature = "test-hooks")))]
+    const fn frame_cleaner_runs(&self) -> bool {
+        true
     }
 
     /// Workflow #375 R5c: the dedup switches of the frame classes; ordinary frames are always
@@ -1408,10 +1417,6 @@ impl RuntimeHostConfig {
 
     /// The effective values below are what the host applies; the configuration manifest
     /// (Workflow #318) reads them back here instead of repeating the library defaults.
-    pub const fn device_diagnostic_mode(&self) -> actingcommand_contract::DeviceDiagnosticMode {
-        self.device_diagnostic_mode
-    }
-
     pub const fn scheduler(&self) -> SchedulerConfig {
         self.scheduler
     }
@@ -1431,10 +1436,6 @@ impl RuntimeHostConfig {
 
     pub const fn capacity_thresholds(&self) -> actingcommand_contract::CapacityThresholds {
         self.capacity_thresholds
-    }
-
-    pub const fn frame_retention_enabled(&self) -> bool {
-        self.frame_retention_enabled
     }
 
     pub const fn frame_retention_dedup_error(&self) -> bool {
@@ -1533,14 +1534,12 @@ impl std::fmt::Debug for RuntimeHostConfig {
                 &self.installation_root.as_ref().map(|_| "<redacted>"),
             )
             .field("bind_address", &self.bind_address)
-            .field("device_diagnostic_mode", &self.device_diagnostic_mode)
             .field("scheduler", &self.scheduler)
             .field("policy_cadence", &self.policy_cadence)
             .field("maximum_frame_bytes", &self.maximum_frame_bytes)
             .field("io_timeout", &self.io_timeout)
             .field("performance_monitor", &self.performance_monitor)
             .field("capacity_thresholds", &self.capacity_thresholds)
-            .field("frame_retention_enabled", &self.frame_retention_enabled)
             .field(
                 "frame_retention_dedup_error",
                 &self.frame_retention_dedup_error,
@@ -2141,15 +2140,15 @@ impl RuntimeHost {
         let mut startup_recovery = StartupRecoveryTiming::default();
         ledger.take_writer_peak();
         database.take_connection_wait_peak();
+        // Workflow #513 A1: the frame cleaner always runs (only a test holds it).
+        let frame_cleaner_runs = config.frame_cleaner_runs();
         let prepared = (|| {
             let facts = timed(&mut startup_recovery.fact_store_ms, || {
                 InstanceFactStore::recover(&ledger, Arc::clone(&state))
             })?;
-            let performance_interval = performance.sample_interval().or_else(|| {
-                config
-                    .frame_retention_enabled
-                    .then_some(Duration::from_secs(2))
-            });
+            let performance_interval = performance
+                .sample_interval()
+                .or_else(|| frame_cleaner_runs.then_some(Duration::from_secs(2)));
             let performance_control =
                 PerformanceBalanceController::new(config.performance_control.clone())?;
             let info = RuntimeInfo::new(
@@ -2192,7 +2191,7 @@ impl RuntimeHost {
                         owner_epoch,
                         actingcommand_contract::DeviceDiagnosticBudgetRecord::new(
                             owner_epoch,
-                            config.device_diagnostic_mode,
+                            actingcommand_contract::DeviceDiagnosticMode::Shadow,
                         ),
                     )
                     .and_then(|()| {
@@ -2219,10 +2218,6 @@ impl RuntimeHost {
             ledger.history_page_events(),
         )?;
         stages.end(StartStage::Facts);
-        // Workflow #375 R5d: with the frame cleaner off, the developer log says so once.
-        if !config.frame_retention_enabled {
-            println!("actingd frame_retention disabled");
-        }
         // #411 A51 (R4): the first latched fatal goes to the daemon's log at once.
         let fatal = FatalState::reporting_to(config.daemon_reporter.clone());
         // Workflow #384 D2-S4 (D2 model §3.1, §3.2): L, the instant the instance facts finished
@@ -2263,7 +2258,7 @@ impl RuntimeHost {
             policy: OnceLock::new(),
             performance: Mutex::new(performance),
             performance_control: Mutex::new(performance_control),
-            frame_retention: Mutex::new(config.frame_retention_enabled.then(|| {
+            frame_retention: Mutex::new(frame_cleaner_runs.then(|| {
                 frame_retention::FrameRetention::new(
                     started_at_unix_ms,
                     actingcommand_ledger::FrameRetentionSwitches {
@@ -2288,9 +2283,10 @@ impl RuntimeHost {
             fact_write_gate: Mutex::new(()),
             backend_selfcheck_availability_gate: Mutex::new(()),
             signature_write_gate: Mutex::new(()),
+            // Workflow #513 A1: `shadow` is the one device diagnostic mode; no key chooses it.
             device_diagnostics: Mutex::new(device_diagnostic::DeviceDiagnosticBudget::new(
                 owner_epoch,
-                config.device_diagnostic_mode,
+                actingcommand_contract::DeviceDiagnosticMode::Shadow,
             )),
             detection_write_gate: Mutex::new(()),
             state_write_gate: Mutex::new(()),
@@ -2938,7 +2934,7 @@ impl RuntimeHost {
                 &shared.events,
                 &config.state_root,
                 takeover,
-                config.device_diagnostic_mode,
+                actingcommand_contract::DeviceDiagnosticMode::Shadow,
             )?;
             append_instance_binding_events(&shared.ledger, &shared.events, &registered_instances)?;
             stages.end(StartStage::StartEvent);
@@ -7502,6 +7498,7 @@ struct HostShared {
     policy: OnceLock<Mutex<PolicyHost>>,
     performance: Mutex<PerformanceMonitor>,
     performance_control: Mutex<PerformanceBalanceController>,
+    /// The frame cleaner; `None` only in a test that holds it (Workflow #513 A1).
     frame_retention: Mutex<Option<frame_retention::FrameRetention>>,
     /// #411 A67-R: the floor watch of every capture frame store's budget; the start's
     /// preparation and the sweep record the warnings of the budgets that entered the floor

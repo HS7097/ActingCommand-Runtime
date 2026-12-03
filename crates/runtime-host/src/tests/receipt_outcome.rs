@@ -221,7 +221,7 @@ fn a4_a_failed_material_read_carries_the_host_failure_on_top() {
     fs::remove_file(root.path().join(object_key)).expect("remove monitor evidence");
 
     let restarted = RuntimeHost::start(
-        config(&root).with_frame_retention_enabled(false),
+        config(&root).with_frame_cleaner_held_for_test(),
         Arc::new(FakeProvider::one("node.a", instance_id, state)),
     )
     .expect("restarted runtime host");

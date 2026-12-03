@@ -678,7 +678,7 @@ fn ln_ws_f_t3_a_settlement_read_not_answered_in_time_skips_only_its_settlement_t
     let (host, _state, context, request, _policy_time, _clock) =
         admitted_mapped_run_fixture_configured(&root, "settlement-read-held", |config| {
             config
-                .with_frame_retention_enabled(false)
+                .with_frame_cleaner_held_for_test()
                 .with_ledger_reply_timeout(REPLY_TIMEOUT)
         });
     host.run_scheduled_contained_task(&context, &request)
@@ -761,7 +761,7 @@ fn ln_ws_f_t4_a_proposal_read_not_answered_in_time_fails_only_that_request() {
     let root = TempDir::new().expect("tempdir");
     let host = RuntimeHost::start(
         config(&root)
-            .with_frame_retention_enabled(false)
+            .with_frame_cleaner_held_for_test()
             .with_ledger_reply_timeout(REPLY_TIMEOUT),
         Arc::new(FakeProvider::one(
             POLICY_INSTANCE_ALIAS,
@@ -878,7 +878,7 @@ fn ln_ws_f_t5_a_damaged_record_on_a_settlement_read_still_stops_the_runtime() {
     let root = TempDir::new().expect("tempdir");
     let (host, _state, context, request, _policy_time, _clock) =
         admitted_mapped_run_fixture_configured(&root, "settlement-read-damaged", |config| {
-            config.with_frame_retention_enabled(false)
+            config.with_frame_cleaner_held_for_test()
         });
     host.run_scheduled_contained_task(&context, &request)
         .expect("one mapped contained run");
@@ -924,7 +924,7 @@ fn ln_ws_f_t6_a_completion_read_not_answered_after_the_execution_commit_stops_th
     let (host, _state, context, request, _policy_time, _clock) =
         admitted_mapped_run_fixture_configured(&root, "completion-read-held", |config| {
             config
-                .with_frame_retention_enabled(false)
+                .with_frame_cleaner_held_for_test()
                 .with_ledger_reply_timeout(REPLY_TIMEOUT)
         });
     let receipt = host
@@ -1075,7 +1075,7 @@ fn two_pending_settlements(
                 &package,
                 vec!["after_observation".to_owned()],
             ))
-            .with_frame_retention_enabled(false)
+            .with_frame_cleaner_held_for_test()
             .with_ledger_reply_timeout(REPLY_TIMEOUT)
             .with_daemon_reporter(log.clone()),
         Arc::new(

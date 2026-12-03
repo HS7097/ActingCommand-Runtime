@@ -27,7 +27,7 @@ const T8_PAGES: u64 = 3;
 fn host(root: &TempDir) -> RuntimeHost {
     RuntimeHost::start(
         config(root)
-            .with_frame_retention_enabled(false)
+            .with_frame_cleaner_held_for_test()
             .with_ledger_reply_timeout(REPLY_TIMEOUT),
         Arc::new(FakeProvider::one(
             "node.a",

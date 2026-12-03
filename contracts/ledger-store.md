@@ -1055,7 +1055,8 @@ persisted structure.
 
 ### Frame cleaner (Workflow #375 R5d; #422 LN-7c Q)
 
-The cleaner runs in actingd while `frame_retention_enabled` is on. It writes nothing to
+The cleaner always runs in actingd (Workflow #513 A1 retired its switch
+`frame_retention_enabled`, `actingd-config` revision 44). It writes nothing to
 the ledger: no eviction intent or outcome, no proof. It no longer calls eviction
 admission, so the K/T policy, the unlinked-warning latch and the seals gate nothing;
 replay of eviction records already in a ledger, and startup recovery of an intent left
@@ -1245,9 +1246,8 @@ writer keeps no frame facts and answers no frame view.
   and kept; `removed_expired` the kept frames removed at their maximum age;
   `kept_unknown` as above, each kept file at the one look the process gives it;
   `query_steps` the steps of the pass's statements. A pass
-  without a complete frame index prints the `skipped` line above instead. With the
-  cleaner off, actingd prints `actingd frame_retention disabled` once at start and runs
-  no pass. A failed removal or move appends one Warning `runtime.failed` with system
+  without a complete frame index prints the `skipped` line above instead. A failed
+  removal or move appends one Warning `runtime.failed` with system
   links, once per object per process, whose detail carries `host_code=`
   `frame_retention_remove_failed` (`artifact_id`, `io_kind`, `os_error`; for a kept frame,
   or its folder that could not be removed, `entry` too) or
@@ -1318,7 +1318,9 @@ between the two is found by the walk, and a frame found in both places counts
   run's frames. `--error-sequence` keeps the frames of that error point's window; a
   sequence that names no error point is refused.
 - **Output** (`{"command":"frames","data":{…}}`, one JSON object): `through_sequence`,
-  `evaluated_at_unix_ms`, `switches` (`dedup_error`, `dedup_lab`, `retention_enabled`);
+  `evaluated_at_unix_ms`, `switches` (`dedup_error`, `dedup_lab`; Workflow #513 A1 took out
+  `retention_enabled` with the retired switch, and the listing reads past that switch's row in a
+  fact an earlier actingd wrote);
   `totals` per class (`lab`, `error`, `resource`, `duplicate`, `default`): `frames`,
   `bytes`, and `due_now` (what the next sweep deletes), `to_move` (a Lab or error frame
   still at its object key), `in_folder` (found in `kept\` by the walk, whatever its class
@@ -1353,7 +1355,7 @@ between the two is found by the walk, and a frame found in both places counts
   source, surface, client, at_unix_ms, sequence}`: the first confirmation at or after its
   ingestion time, `client` being the identity card declared in its correlation (absent
   when none was).
-- **Refusals.** Usage errors are `invalid_arguments`. A ledger without the three
+- **Refusals.** Usage errors are `invalid_arguments`. A ledger without the two dedup
   switches in its latest `config.parameters.top_level` fact is
   `frame_switches_unavailable`; a frame file that cannot be stat'ed for a reason other
   than its absence is `frame_stat_failed`; a `host.kept_folder_cleared` fact that is not

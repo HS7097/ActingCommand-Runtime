@@ -137,7 +137,7 @@ fn start(section: Value, answers: Vec<DiscoveryAnswer>) -> Start {
         .expect("the configuration assembles");
     let clock = Arc::new(ManualClock::default());
     let host = RuntimeHostConfig::new(&state_root, b"0123456789abcdef")
-        .with_frame_retention_enabled(false)
+        .with_frame_cleaner_held_for_test()
         .with_runtime_clock(Arc::clone(&clock) as Arc<dyn RuntimeClock>)
         .with_config_manifest(assembly.manifest);
     let mut answers = VecDeque::from(answers);

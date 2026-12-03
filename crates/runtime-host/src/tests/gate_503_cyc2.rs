@@ -316,7 +316,7 @@ fn cyc2_h3_a_summary_or_stutter_that_changes_no_input_wakes_no_cycle_a_change_wa
     let clock = Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0));
     let host = RuntimeHost::start(
         config(&root)
-            .with_frame_retention_enabled(false)
+            .with_frame_cleaner_held_for_test()
             .with_runtime_clock(clock.clone()),
         Arc::new(FakeProvider::one(
             POLICY_INSTANCE_ALIAS,

@@ -13,8 +13,8 @@ use crate::codes::ActingdCode;
 use crate::monitor_retry::PolicyMonitorSettings;
 use actingcommand_contract::outcome::{CauseRelation, Code, Outcome};
 use actingcommand_contract::{
-    ConfigParameter, ConfigParameterSource, ConfigSubsystem, DeviceDiagnosticMode, FactScalar,
-    InstanceId, RuntimeConfigManifest,
+    ConfigParameter, ConfigParameterSource, ConfigSubsystem, FactScalar, InstanceId,
+    RuntimeConfigManifest,
 };
 use actingcommand_device::{
     MUMU_MANAGER_CONTROL_TIMEOUT, MUMU_MANAGER_STATE_WAIT_START, MUMU_MANAGER_STATE_WAIT_STOP,
@@ -32,9 +32,6 @@ use std::time::Duration;
 pub(super) struct ManifestInputs<'a> {
     pub(super) host: &'a RuntimeHostConfig,
     pub(super) bind_port_explicit: bool,
-    pub(super) device_diagnostic_mode_explicit: bool,
-    /// The file's `frame_retention_enabled` as declared; the subsystem outcome names it.
-    pub(super) frame_retention_enabled: Option<bool>,
     /// Whether the file named `frame_retention_dedup_error` / `frame_retention_dedup_lab`.
     pub(super) dedup_error_explicit: bool,
     pub(super) dedup_lab_explicit: bool,
@@ -80,8 +77,6 @@ pub(super) struct PolicyMonitorParameters {
 pub(super) fn build(inputs: &ManifestInputs<'_>) -> Result<RuntimeConfigManifest, Code> {
     let host = inputs.host;
     let bind_address = host.bind_address();
-    let device_diagnostic_mode = host.device_diagnostic_mode();
-    let frame_retention_enabled = host.frame_retention_enabled();
     let capacity_thresholds = host.capacity_thresholds();
     let scheduler = host.scheduler();
     let policy_cadence = host.policy_cadence();
@@ -110,10 +105,11 @@ pub(super) fn build(inputs: &ManifestInputs<'_>) -> Result<RuntimeConfigManifest
         }
     };
     let subsystems = vec![
+        // Workflow #513 A1: the frame cleaner always runs; `frame_retention_enabled` is retired.
         subsystem(
             "frame_retention",
-            frame_retention_enabled,
-            Outcome::new(flag_state(inputs.frame_retention_enabled)),
+            true,
+            Outcome::new(ActingdCode::ConfigSubsystemAlwaysOn),
         ),
         subsystem(
             "agent_dispatcher",
@@ -361,20 +357,6 @@ pub(super) fn build(inputs: &ManifestInputs<'_>) -> Result<RuntimeConfigManifest
             key: "bind_port".to_owned(),
             value: FactScalar::Integer(i64::from(bind_address.port())),
             source: explicit_or_default(inputs.bind_port_explicit),
-            settable: false,
-        },
-        ConfigParameter {
-            key: "device_diagnostic_mode".to_owned(),
-            value: FactScalar::String(
-                device_diagnostic_mode_name(device_diagnostic_mode).to_owned(),
-            ),
-            source: explicit_or_default(inputs.device_diagnostic_mode_explicit),
-            settable: false,
-        },
-        ConfigParameter {
-            key: "frame_retention_enabled".to_owned(),
-            value: FactScalar::Boolean(frame_retention_enabled),
-            source: explicit_or_default(inputs.frame_retention_enabled.is_some()),
             settable: false,
         },
         ConfigParameter {
@@ -756,12 +738,4 @@ fn duration_ms(value: Duration) -> Result<FactScalar, Code> {
     u64::try_from(value.as_millis())
         .map(FactScalar::DurationMs)
         .map_err(|_| ActingdCode::ConfigManifestValueOutOfRange.code())
-}
-
-/// The wire spelling of the mode (`serde` snake case); a closed match so a new mode
-/// cannot be reported under a stale name.
-const fn device_diagnostic_mode_name(mode: DeviceDiagnosticMode) -> &'static str {
-    match mode {
-        DeviceDiagnosticMode::Shadow => "shadow",
-    }
 }

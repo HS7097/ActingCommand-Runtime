@@ -46,7 +46,7 @@ fn start(
 ) -> RuntimeHost {
     let mut host_config = config(root)
         .with_runtime_clock(Arc::new(ManualRuntimeClock::new(1_000, 0)))
-        .with_frame_retention_enabled(false);
+        .with_frame_cleaner_held_for_test();
     if let Some(timeout) = reply_timeout {
         host_config = host_config.with_ledger_reply_timeout(timeout);
     }

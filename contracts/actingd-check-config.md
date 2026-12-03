@@ -203,25 +203,22 @@ prints.
 carries every key listed below):
 
 ```json
-{"subsystems":[{"name":"frame_retention","enabled":true,"outcome":{"code":"config_subsystem_flag_absent","category":"info","values":{}}},{"name":"agent_dispatcher","enabled":false,"outcome":{"code":"config_subsystem_section_absent","category":"info","values":{}}},{"name":"governance","enabled":true,"outcome":{"code":"config_subsystem_always_on","category":"info","values":{}}},{"name":"policy_driver","enabled":false,"outcome":{"code":"config_subsystem_section_absent","category":"info","values":{}}},{"name":"vision_provider","enabled":false,"outcome":{"code":"config_subsystem_section_absent","category":"info","values":{}}},{"name":"device_diagnostic","enabled":true,"outcome":{"code":"config_subsystem_always_on","category":"info","values":{}}},{"name":"performance_monitor","enabled":true,"outcome":{"code":"config_subsystem_always_on","category":"info","values":{}}},{"name":"mumu_discovery","enabled":false,"outcome":{"code":"config_subsystem_discovery_unbound","category":"info","values":{}}},{"name":"emulator_control","enabled":false,"outcome":{"code":"config_subsystem_discovery_unbound","category":"info","values":{}}},{"name":"runtime_fact_snapshot","enabled":true,"outcome":{"code":"config_subsystem_always_on","category":"info","values":{}}},{"name":"env_overrides","enabled":false,"outcome":{"code":"config_subsystem_flag_absent","category":"info","values":{}}}],"parameters":[{"key":"bind_host","value":{"type":"string","value":"127.0.0.1"},"source":"explicit","settable":false},{"key":"bind_port","value":{"type":"integer","value":0},"source":"explicit","settable":false},{"key":"device_diagnostic_mode","value":{"type":"string","value":"shadow"},"source":"default","settable":false},{"key":"frame_retention_enabled","value":{"type":"boolean","value":true},"source":"default","settable":false},{"key":"secret_fingerprint_salt_bytes","value":{"type":"integer","value":64},"source":"explicit","settable":false},{"key":"allow_env_overrides","value":{"type":"boolean","value":false},"source":"default","settable":false},{"key":"governance.allowed_clients","value":{"type":"string","value":"any"},"source":"default","settable":false},{"key":"instances_count","value":{"type":"integer","value":0},"source":"explicit","settable":false},{"key":"instances_deferred_count","value":{"type":"integer","value":0},"source":"explicit","settable":false},{"key":"instances_startup_package_count","value":{"type":"integer","value":0},"source":"explicit","settable":false},{"key":"scheduler.lease_ttl_ms","value":{"type":"duration_ms","value":120000},"source":"default","settable":false},{"key":"policy_cadence.debounce_ms","value":{"type":"duration_ms","value":250},"source":"default","settable":false},{"key":"io_timeout_ms","value":{"type":"duration_ms","value":5000},"source":"default","settable":false},{"key":"maximum_frame_bytes","value":{"type":"integer","value":1048576},"source":"default","settable":false},{"key":"performance_control.escalation_samples","value":{"type":"integer","value":2},"source":"default","settable":false},{"key":"performance.monitor.sample_interval_ms","value":{"type":"duration_ms","value":2000},"source":"default","settable":false},{"key":"capacity_thresholds.hard_bytes","value":{"type":"integer","value":536870912},"source":"default","settable":false},{"key":"mumu_manager.control_timeout_ms","value":{"type":"duration_ms","value":60000},"source":"default","settable":false}]}
+{"subsystems":[{"name":"frame_retention","enabled":true,"outcome":{"code":"config_subsystem_always_on","category":"info","values":{}}},{"name":"agent_dispatcher","enabled":false,"outcome":{"code":"config_subsystem_section_absent","category":"info","values":{}}},{"name":"governance","enabled":true,"outcome":{"code":"config_subsystem_always_on","category":"info","values":{}}},{"name":"policy_driver","enabled":false,"outcome":{"code":"config_subsystem_section_absent","category":"info","values":{}}},{"name":"vision_provider","enabled":false,"outcome":{"code":"config_subsystem_section_absent","category":"info","values":{}}},{"name":"device_diagnostic","enabled":true,"outcome":{"code":"config_subsystem_always_on","category":"info","values":{}}},{"name":"performance_monitor","enabled":true,"outcome":{"code":"config_subsystem_always_on","category":"info","values":{}}},{"name":"mumu_discovery","enabled":false,"outcome":{"code":"config_subsystem_discovery_unbound","category":"info","values":{}}},{"name":"emulator_control","enabled":false,"outcome":{"code":"config_subsystem_discovery_unbound","category":"info","values":{}}},{"name":"runtime_fact_snapshot","enabled":true,"outcome":{"code":"config_subsystem_always_on","category":"info","values":{}}},{"name":"env_overrides","enabled":false,"outcome":{"code":"config_subsystem_flag_absent","category":"info","values":{}}}],"parameters":[{"key":"bind_host","value":{"type":"string","value":"127.0.0.1"},"source":"explicit","settable":false},{"key":"bind_port","value":{"type":"integer","value":0},"source":"explicit","settable":false},{"key":"secret_fingerprint_salt_bytes","value":{"type":"integer","value":64},"source":"explicit","settable":false},{"key":"allow_env_overrides","value":{"type":"boolean","value":false},"source":"default","settable":false},{"key":"governance.allowed_clients","value":{"type":"string","value":"any"},"source":"default","settable":false},{"key":"instances_count","value":{"type":"integer","value":0},"source":"explicit","settable":false},{"key":"instances_deferred_count","value":{"type":"integer","value":0},"source":"explicit","settable":false},{"key":"instances_startup_package_count","value":{"type":"integer","value":0},"source":"explicit","settable":false},{"key":"scheduler.lease_ttl_ms","value":{"type":"duration_ms","value":120000},"source":"default","settable":false},{"key":"policy_cadence.debounce_ms","value":{"type":"duration_ms","value":250},"source":"default","settable":false},{"key":"io_timeout_ms","value":{"type":"duration_ms","value":5000},"source":"default","settable":false},{"key":"maximum_frame_bytes","value":{"type":"integer","value":1048576},"source":"default","settable":false},{"key":"performance_control.escalation_samples","value":{"type":"integer","value":2},"source":"default","settable":false},{"key":"performance.monitor.sample_interval_ms","value":{"type":"duration_ms","value":2000},"source":"default","settable":false},{"key":"capacity_thresholds.hard_bytes","value":{"type":"integer","value":536870912},"source":"default","settable":false},{"key":"mumu_manager.control_timeout_ms","value":{"type":"duration_ms","value":60000},"source":"default","settable":false}]}
 ```
 
-`frame_retention_enabled` defaults to `true` in host construction and daemon
-configuration. Omission reports an enabled subsystem with the outcome
-`config_subsystem_flag_absent` and a `true` parameter from `default`. Explicit
-`false` reports a disabled subsystem with `config_subsystem_configured_off` and
-a `false` parameter from `explicit`. Explicit `true` reports
-`config_subsystem_configured`.
-When enabled, the frame cleaner (Workflow #375 R5d, `contracts/ledger-store.md`,
+The frame cleaner always runs (Workflow #513 A1, `actingd-config` revision 44,
+retired the switch `frame_retention_enabled` and, with it,
+`device_diagnostic_mode`, whose one value was `shadow`; a file that names either
+is refused as an unknown member, `config_decode_failed`). The `frame_retention`
+subsystem is reported `config_subsystem_always_on`, and neither key is a
+parameter. The frame cleaner (Workflow #375 R5d, `contracts/ledger-store.md`,
 "Frame cleaner") removes due frames and moves error and Lab frames into
 `<state root>\kept\` within 2 s of the start: its first sweep covers every
 historical frame that is due, and it does not wait for low disk capacity. It
 records nothing in the ledger, so the first removal or move makes the state root
-one-way: an earlier Runtime refuses to start on it. Explicit `false` runs no
-sweep, and actingd prints `actingd frame_retention disabled` once at start;
-startup still completes previously committed pending `EvictionIntent` records.
-The manifest reports effective configuration, not evidence that a sweep or
-deletion has occurred.
+one-way: an earlier Runtime refuses to start on it. Startup also completes
+previously committed pending `EvictionIntent` records. The manifest reports
+effective configuration, not evidence that a sweep or deletion has occurred.
 
 The failed-run keys `frame_retention_failed_run_successes` (K) and
 `frame_retention_failed_run_days` (T) are retired (Workflow #382 L-5b), with the
@@ -336,9 +333,8 @@ The members of `report`:
     - `config_subsystem_discovery_unbound`: no instance is bound that way.
 
     The subsystems, in this order:
-    - `frame_retention`: the `frame_retention_enabled` flag
-      (`config_subsystem_configured`, `config_subsystem_configured_off` or
-      `config_subsystem_flag_absent`).
+    - `frame_retention`: always on (`config_subsystem_always_on`; Workflow
+      #513 A1 retired its flag `frame_retention_enabled`).
     - `agent_dispatcher`: its section (`config_subsystem_configured` or
       `config_subsystem_section_absent`).
     - `agent_wake` (Workflow #432 AGT-1a): this row is there only with an
@@ -353,9 +349,9 @@ The members of `report`:
       `vision` section): `config_subsystem_configured` or
       `config_subsystem_section_absent`.
     - `device_diagnostic` and `performance_monitor`: always on
-      (`config_subsystem_always_on`). The mode and the sample interval are the
-      parameters `device_diagnostic_mode` and
-      `performance.monitor.sample_interval_ms`.
+      (`config_subsystem_always_on`). The device diagnostic mode is always
+      `shadow` and is no parameter (Workflow #513 A1); the sample interval is
+      the parameter `performance.monitor.sample_interval_ms`.
     - `mumu_discovery` and `emulator_control`: on only when at least one
       instance is bound by `instance_index` or `instance_name`
       (`config_subsystem_discovery_bound` with `count`, else
@@ -542,8 +538,7 @@ The members of `report`:
     under `ignored_variables`, comma-separated in link order, so an ignored
     variable is never silent.
   - `parameters` (`key`, `value`, `source`): the effective values of
-    `bind_host`, `bind_port`, `device_diagnostic_mode`,
-    `frame_retention_enabled`, `frame_retention_dedup_error`,
+    `bind_host`, `bind_port`, `frame_retention_dedup_error`,
     `frame_retention_dedup_lab`, `secret_fingerprint_salt_bytes` (the byte
     length only; the salt itself is never printed), `allow_env_overrides`
     (boolean, default `false`), `governance.allowed_clients` (string: the

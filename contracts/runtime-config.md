@@ -126,6 +126,10 @@ whole-instance check is part of the per-instance section's (see "Backends" below
 #428 SCHED-C1e's row ([v012-register.md](v012-register.md) §1.299 SC1-12; since 0.12.54): the
 per-instance `scheduling.pool_lines` (object, default `none`, settable; "Pool lines for one
 instance" below), reported only for an instance whose entry names it or an instruction sets it.
+Workflow #513 A1 (since 0.12.129, `actingd-config` revision 44) retires two of D1b's rows, the
+top-level `frame_retention_enabled` and `device_diagnostic_mode`: the frame cleaner always runs and
+the device diagnostic mode is always `shadow`. Neither has a row or a parameter, and a file that
+names either is refused as an unknown member (`config_decode_failed`).
 A manifest key the table does not have fails
 the start (`config_key_unknown`). The manifest lists the exact keys in row order
 (`recovery_ladder`, `host_claims`, `standard_packs`, `performance`, `scheduling`,
@@ -879,7 +883,8 @@ cleaner's statements take; it is settable, and the cleaner reads the value in ef
 each statement. `frame_query_chunk_frames` is the frames of one statement L or K, read at
 start (not settable). A value outside its range is `config_value_invalid` (`out_of_range`).
 The top-level key `frame_retention_evidence_max_age_days` (integer `1..=3650`, default `15`,
-settable; beside the three frame retention switches of revision 4) is the age, by a frame's
+settable; beside the two dedup switches of revision 4, and once beside `frame_retention_enabled`,
+which Workflow #513 A1 retired) is the age, by a frame's
 ingestion time, at which the cleaner removes an evidence frame in `kept\` that no agent or
 person confirmed reading; a confirmed one goes at its next pass, whatever its age. The
 cleaner takes it at each pass start, so an instruction takes effect at the next pass; a value

@@ -124,7 +124,7 @@ impl VisionProvider for AccountedVision {
 fn start_host(root: &TempDir, sampler: Sampler) -> RuntimeHost {
     RuntimeHost::start(
         config(root)
-            .with_frame_retention_enabled(false)
+            .with_frame_cleaner_held_for_test()
             .with_capture_memory_sample_for_test(FRAME_MEMORY)
             .with_process_memory_for_test(sampler),
         Arc::new(
