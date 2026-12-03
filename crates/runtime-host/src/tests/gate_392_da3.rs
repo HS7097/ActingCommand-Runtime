@@ -276,11 +276,9 @@ pub(super) fn run(host: &RuntimeHost, temp: &TempDir, name: &str, package: &[u8]
         })
         .expect("run events");
     let (effects, inputs, geometry) = input_records(&events);
-    let first_sequence = events
-        .iter()
-        .map(PersistedEvent::sequence)
-        .min()
-        .expect("the run's records");
+    let Some(first_sequence) = events.iter().map(PersistedEvent::sequence).min() else {
+        panic!("the run's records: none under its correlation, {receipt:?}");
+    };
     InputRun {
         receipt,
         effects,

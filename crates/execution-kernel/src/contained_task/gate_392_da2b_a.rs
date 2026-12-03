@@ -1433,16 +1433,16 @@ fn da2b_b_fix1_an_offset_click_lands_at_the_found_position_plus_its_offset() {
     }
 }
 
-/// Section 2 (fix round 1, the coordinator's ruling): on 1334x750 (the scale frame 1281x720, room
-/// 1) a target found with its centre at 853.5 (849, 300, 9, 20) or 854.0 (849, 300, 10, 20) has no
-/// base box of its size and is no longer refused: a `target` click takes the base box of the
-/// longest part that has one, (849, 300, 8, 20) (cut from the end, the middle's) or
-/// (849, 300, 9, 20) (cut from the start, the end's, moved by 1), the seeded sampling region; its
-/// unseeded tap (853, 310) leaves at (889, 323) or (890, 323), inside the found box's device range
-/// (884.38 .. 894.79 across). A `target_center` click on (851, 300, 7, 20), whose placed centre 854
-/// has no base point, taps (853, 310), the nearest that has one, and leaves at (889, 323). On
-/// 1560x720 a target found wholly in the room between two zones' stretches, (480, 100, 20, 20), is
-/// `between_zones` before anything is drawn.
+/// Section 2 (fix round 1, the coordinator's ruling): on 1334x750 (the scale frame 1281x720,
+/// room 1) a target found with its centre at 853.5 (849, 300, 9, 20) or 854.0
+/// (849, 300, 10, 20) has no base box of its size and is no longer refused: a `target` click
+/// takes the base box of the longest part that has one, (849, 300, 8, 20) (cut from the end, the
+/// middle's) or (849, 300, 9, 20) (cut from the start, the end's, moved by 1), the seeded sampling
+/// region; its unseeded tap (853, 310) leaves at (889, 323) or (890, 323), inside the found box's
+/// device range (884.38 .. 894.79 across). A `target_center` click on (851, 300, 7, 20), whose
+/// placed centre 854 has no base point, taps (853, 310), the nearest that has one, and leaves at
+/// (889, 323). On 1560x720 a target found wholly in the room between two zones' stretches,
+/// (480, 100, 20, 20), is `between_zones` before anything is drawn.
 #[test]
 fn da2b_b_fix1_a_found_box_between_the_stretches_is_clicked_in_its_longest_part() {
     let (near, _) = gate_of(NEAR);
@@ -1506,6 +1506,8 @@ fn da2b_b_fix1_a_found_box_between_the_stretches_is_clicked_in_its_longest_part(
 fn da2b_b_fix1_a_repeated_anchor_candidates_click_goes_back_to_its_base_box() {
     use super::selection::SelectedCandidate;
     use actingcommand_contract::CandidateLayoutKind;
+    let started =
+        ScriptedRuntime::new(vec![vec![ScriptedFrame::rgb(1, 1, &[[0, 0, 0]])]]).monotonic_now();
     let observation = || {
         let (map, scene) = gate_of(WIDE);
         PageObservation {
@@ -1514,7 +1516,7 @@ fn da2b_b_fix1_a_repeated_anchor_candidates_click_goes_back_to_its_base_box() {
             stability_sample: None,
             input_context: None,
             captured_at: SystemTime::UNIX_EPOCH,
-            frame_started: Instant::now(),
+            frame_started: started,
             sample_scenes: Vec::new(),
             sampling: None,
             display_map: map,
