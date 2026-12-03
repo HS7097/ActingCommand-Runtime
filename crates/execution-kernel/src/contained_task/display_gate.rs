@@ -38,7 +38,12 @@
 //! same gate. A frame a Lab operation observes, read back from its picture, carries no producer
 //! geometry, and the Lab reads no game declaration: [`lab_scene_on_base`] brings it to its
 //! package's base with this gate's own map and resample, and [`lab_display_map`] gives the map a
-//! Lab operation's input leaves under (`DisplayMap::send_input`, the run's exit).
+//! Lab operation's input leaves under (`DisplayMap::send_input`, the run's exit). Workflow #392
+//! DA-2b-C1: the Lab's requests the Runtime serves take the rule a run of their instance takes:
+//! [`lab_scene_under`] and [`lab_display_map_under`] are the same two with that rule (without one,
+//! the two themselves, which the Lab's offline scenes and its client keep), and
+//! [`lab_found_box_on_base`] brings a box an element names on a translated frame's scale frame
+//! back to the base as a run brings back the box a click follows.
 //!
 //! Workflow #392 DA-2b-A: the kernel's own regions are placed by the same map: a stability
 //! region and a still-frames region are positional boxes. What that slice did not do under a
@@ -70,7 +75,7 @@ use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
     CandidateRect, CaptureExtent, CaptureGeometryObservation, CaptureGeometryUnknownReason,
-    DisplayMapKind, RecognizedTarget, StandardPackDisplayLayout,
+    CaptureInsets, DisplayMapKind, RecognizedTarget, StandardPackDisplayLayout,
 };
 use actingcommand_device::{Frame, PixelFormat};
 use actingcommand_display_adapter::{
@@ -125,7 +130,25 @@ impl Resolution {
         frame: &'a Frame,
         layout: Option<&StandardPackDisplayLayout>,
     ) -> Result<ScaleFrame<'a>, ContainedTaskError> {
-        self.validate_pixels(FramePixels::from(frame), &frame.geometry, layout)
+        self.validate_frame_with(frame, layout, None)
+    }
+
+    /// Workflow #392 DA-2b-C1 fix round 1 (`contracts/display-adapter.md` section 11): the gate of
+    /// [`Self::validate_frame`] for a frame a runtime captured, with `read_back_insets`, the safe
+    /// area's insets the runtime gives a frame whose producer recorded no geometry
+    /// (`ContainedTaskRuntime::read_back_safe_insets`; `None`, the gate itself).
+    pub(super) fn validate_frame_with<'a>(
+        &self,
+        frame: &'a Frame,
+        layout: Option<&StandardPackDisplayLayout>,
+        read_back_insets: Option<CaptureInsets>,
+    ) -> Result<ScaleFrame<'a>, ContainedTaskError> {
+        self.validate_pixels(
+            FramePixels::from(frame),
+            &frame.geometry,
+            layout,
+            read_back_insets,
+        )
     }
 
     /// The gate over a frame's pixels and the geometry its producer recorded with it
@@ -136,8 +159,15 @@ impl Resolution {
         frame: FramePixels<'a>,
         geometry: &CaptureGeometryObservation,
         layout: Option<&StandardPackDisplayLayout>,
+        read_back_insets: Option<CaptureInsets>,
     ) -> Result<ScaleFrame<'a>, ContainedTaskError> {
-        let map = self.frame_map(frame.width, frame.height, geometry, layout)?;
+        let map = self.frame_map(
+            frame.width,
+            frame.height,
+            geometry,
+            layout,
+            read_back_insets,
+        )?;
         let resampled = match map.kind() {
             DisplayMapKind::Identity => None,
             DisplayMapKind::Scale | DisplayMapKind::Translate => {
@@ -167,24 +197,27 @@ impl Resolution {
     /// The map M of a delivered frame of `width` x `height` with its producer's `geometry`, under
     /// the game's declaration `layout`: the identity, a pure scale or (Workflow #392 DA-2b-A) a
     /// translation of an uncropped frame (see the module header); a cropped or a turned frame, and
-    /// a frame the map refuses, is the frame's refusal.
+    /// a frame the map refuses, is the frame's refusal. Workflow #392 DA-2b-C1 fix round 1: a frame
+    /// whose producer recorded no geometry shows itself with `read_back_insets` as its insets in
+    /// use (`None`: none, as before).
     fn frame_map(
         &self,
         width: u32,
         height: u32,
         geometry: &CaptureGeometryObservation,
         layout: Option<&StandardPackDisplayLayout>,
+        read_back_insets: Option<CaptureInsets>,
     ) -> Result<DisplayMap, ContainedTaskError> {
         let base = CaptureExtent::new(self.width, self.height).ok_or_else(|| {
             ContainedTaskError::new(ExecutionKernelCode::ContainedTaskResolutionInvalid.code())
         })?;
         let delivered = CaptureExtent::new(width, height).ok_or_else(frame_invalid)?;
-        let map = DisplayMap::build(
-            base,
-            DisplayObservation::of_frame(delivered, geometry),
-            layout.map(DisplayRule::from),
-        )
-        .map_err(|error| refusal(error, delivered, base))?;
+        let mut observation = DisplayObservation::of_frame(delivered, geometry);
+        if !matches!(geometry, CaptureGeometryObservation::Observed(_)) {
+            observation.insets = read_back_insets;
+        }
+        let map = DisplayMap::build(base, observation, layout.map(DisplayRule::from))
+            .map_err(|error| refusal(error, delivered, base))?;
         let waits = |problem| {
             refused(DisplayMapUnresolved {
                 problem,
@@ -578,6 +611,7 @@ pub fn lab_scene_on_base(
         },
         &read_back_geometry(),
         None,
+        None,
     )?;
     let reduced = scale.scene()?;
     Ok(Some(LabBaseScene {
@@ -597,7 +631,104 @@ pub fn lab_display_map(
         width: base.0,
         height: base.1,
     }
-    .frame_map(frame.0, frame.1, &read_back_geometry(), None)
+    .frame_map(frame.0, frame.1, &read_back_geometry(), None, None)
+}
+
+/// Workflow #392 DA-2b-C1 (`contracts/display-adapter.md` section 11): [`lab_scene_on_base`]
+/// under `layout`, the display layout rule a run of the instance whose frame it is maps under (the
+/// game's declaration, else the instance's rule), for the Lab's requests the Runtime serves. Without
+/// a rule it is [`lab_scene_on_base`] itself, byte for byte. With one the frame takes the frame
+/// gate's own code for a run's frame, its map built with the rule and its one resample, a frame of
+/// the base's size included: the frame's map and the scene of its scale frame, which under a
+/// translation carries the map, so that recognition places every region it reads as a run's does.
+/// The frame still carries no producer geometry. Fix round 1 (review item 2): a rule that measures
+/// on the safe area reads `safe_insets`, the insets the Runtime gives the instance's frames from the
+/// source a run's frames take theirs from (an emulator that declares no device model: 0); without
+/// them (a handset that declares none, an instance that declares a model, whose forms a frame with
+/// no rotation matches none) it is refused as the gate refuses it, `display_map_unresolved`
+/// (`safe_area_unavailable`) at `display_map_build`; every other refusal is a run's.
+pub fn lab_scene_under(
+    base: (u32, u32),
+    scene: &Scene,
+    layout: Option<&StandardPackDisplayLayout>,
+    safe_insets: Option<CaptureInsets>,
+) -> Result<Option<LabBaseScene>, ContainedTaskError> {
+    let Some(layout) = layout else {
+        return lab_scene_on_base(base, scene);
+    };
+    let scale = Resolution {
+        width: base.0,
+        height: base.1,
+    }
+    .validate_pixels(
+        FramePixels {
+            width: scene.width(),
+            height: scene.height(),
+            pixel_format: PixelFormat::Rgb8,
+            pixels: scene.rgb8_pixels(),
+        },
+        &read_back_geometry(),
+        Some(layout),
+        safe_insets,
+    )?;
+    let reduced = scale.scene()?;
+    Ok(Some(LabBaseScene {
+        map: scale.map,
+        scene: reduced,
+    }))
+}
+
+/// Workflow #392 DA-2b-C1: [`lab_display_map`] under `layout` with `safe_insets`, as
+/// [`lab_scene_under`] builds the map, or the same refusal: the map a Lab operation's input on that
+/// frame leaves under, from the same rule its frame was read under. Without a rule it is
+/// [`lab_display_map`] itself.
+pub fn lab_display_map_under(
+    base: (u32, u32),
+    frame: (u32, u32),
+    layout: Option<&StandardPackDisplayLayout>,
+    safe_insets: Option<CaptureInsets>,
+) -> Result<DisplayMap, ContainedTaskError> {
+    if layout.is_none() {
+        return lab_display_map(base, frame);
+    }
+    Resolution {
+        width: base.0,
+        height: base.1,
+    }
+    .frame_map(frame.0, frame.1, &read_back_geometry(), layout, safe_insets)
+}
+
+/// Workflow #392 DA-2b-C1 (`contracts/display-adapter.md` sections 10 and 11): a box a Lab
+/// operation's element names on the scale frame of a frame under `map` (an element of a projection
+/// of a translated frame), brought back to the base as a run brings back the box a click follows:
+/// the base box the map places there ([`base_click_box`]; a box no part of which has one is
+/// `display_map_unresolved` (`between_zones`) at `display_input_map`) and the tap at the centre of
+/// the box that base box is placed at ([`base_centre_tap`]). Under every other map the box itself
+/// and its centre.
+pub fn lab_found_box_on_base(
+    map: &DisplayMap,
+    found: Rect,
+) -> Result<(Rect, (i32, i32)), ContainedTaskError> {
+    let narrow = |value: i64| i32::try_from(value).map_err(|_| outside_frame(map));
+    let base = base_click_box(
+        map,
+        ClickRect {
+            x: narrow(found.x)?,
+            y: narrow(found.y)?,
+            width: narrow(found.width)?,
+            height: narrow(found.height)?,
+        },
+    )?;
+    let tap = base_centre_tap(map, base)?;
+    Ok((
+        Rect::new(
+            i64::from(base.x),
+            i64::from(base.y),
+            i64::from(base.width),
+            i64::from(base.height),
+        ),
+        tap,
+    ))
 }
 
 /// What a frame read back from its picture says of its display: nothing, so it shows itself

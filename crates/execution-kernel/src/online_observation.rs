@@ -5,7 +5,7 @@
 use crate::codes::{ExecutionKernelCode, ExecutionKernelLocation};
 use crate::{
     ContainedTaskCode, ContainedTaskError, DriveNavigationClick, DriveSemanticInput,
-    ExternallyVerifiedBundle, drive_rect_center, lab_scene_on_base,
+    ExternallyVerifiedBundle, drive_rect_center, lab_scene_on_base, lab_scene_under,
 };
 use actingcommand_contract::codes::{ContractLocation, PageProjectionCode};
 use actingcommand_contract::outcome::{Code, Location, Outcome};
@@ -15,8 +15,12 @@ use actingcommand_contract::page_projection::{
     ProjectionInput,
 };
 use actingcommand_contract::{
-    MAX_OBSERVATION_FRAMES, MAX_OBSERVATION_SERIES_FRAMES, ObservationFacts, ObservationFramePlan,
-    ObservationSeriesPlan, PageObservationStatus, PpocrDiagnostics, RuntimeContractResult,
+    CaptureInsets, DisplayMapKind, MAX_OBSERVATION_FRAMES, MAX_OBSERVATION_SERIES_FRAMES,
+    ObservationFacts, ObservationFramePlan, ObservationSeriesPlan, PageObservationStatus,
+    PpocrDiagnostics, RuntimeContractResult, StandardPackDisplayLayout,
+};
+use actingcommand_display_adapter::{
+    DisplayCode, DisplayMap, DisplayMapUnresolved, Rect as DisplayRect, RegionClass,
 };
 use actingcommand_page_detector::{PageDetector, PageTargetEvaluation, PageTargetRole};
 use actingcommand_recognition::Scene;
@@ -72,6 +76,19 @@ impl OnlineObservationError {
         refused
     }
 
+    /// Workflow #392 DA-2b-C1: a declared box of the projection (a non-template target's `click`,
+    /// an element's own box) that the frame's map refuses to place on its scale frame:
+    /// `display_map_unresolved` with the map's values, at the projection.
+    fn declared_box_refused(refused: DisplayMapUnresolved) -> Self {
+        let mut error = Self::new(
+            DisplayCode::MapUnresolved.code(),
+            ExecutionKernelLocation::ProjectObservation.location(),
+            "a declared box does not map onto the scale frame",
+        );
+        error.values = Some(Box::new(refused.outcome()));
+        error
+    }
+
     pub const fn code(&self) -> Code {
         self.code
     }
@@ -119,6 +136,15 @@ pub struct PreparedPageObservation {
     /// #479 TPL-ALLOW: the template allowance of the instance whose frames the observation reads
     /// ([`Self::with_template_allowance`]); none by default.
     template_allowance: TemplateAllowance,
+    /// Workflow #392 DA-2b-C1: the game the package's control names, whose standard-pack root a
+    /// run's preparation reads its display declaration from.
+    game: String,
+    /// Workflow #392 DA-2b-C1: the display layout rule a run of the instance whose frames the
+    /// observation reads maps them under ([`Self::with_display_layout`]); none by default.
+    display_layout: Option<StandardPackDisplayLayout>,
+    /// Workflow #392 DA-2b-C1 fix round 1: the safe area's insets its frames, read back from their
+    /// pictures, take under that rule ([`Self::with_display_layout`]); none by default.
+    safe_insets: Option<CaptureInsets>,
 }
 
 /// #411 Lab L5: what an online observation is for. `observe` inspects the page and projects the
@@ -344,6 +370,14 @@ impl PreparedPageObservation {
         let navigation = loaded
             .navigation()
             .ok_or_else(|| invalid("navigation missing"))?;
+        // Workflow #392 DA-2b-C1: an observation's package names its game in its control (the
+        // Lab layout requires it).
+        let game = loaded
+            .control()
+            .and_then(|control| control.get("game"))
+            .and_then(Value::as_str)
+            .ok_or_else(|| invalid("control names no game"))?
+            .to_owned();
         let mut elements = Vec::new();
         for action in &metadata.catalog().actions {
             let (array, id) = match action.role {
@@ -442,6 +476,9 @@ impl PreparedPageObservation {
             frame_plan,
             series_plan,
             template_allowance: TemplateAllowance::NONE,
+            game,
+            display_layout: None,
+            safe_insets: None,
         })
     }
 
@@ -450,6 +487,38 @@ impl PreparedPageObservation {
     pub fn with_template_allowance(mut self, allowance: TemplateAllowance) -> Self {
         self.template_allowance = allowance;
         self
+    }
+
+    /// Workflow #392 DA-2b-C1 (`contracts/display-adapter.md` section 11): the same observation
+    /// mapping every frame it reads under `layout`, the display layout rule a run of the instance
+    /// whose frames they are maps under (its game's declaration, else the instance's rule; `None`
+    /// without one, as before). Fix round 1 (review item 2): with `safe_insets`, the insets the
+    /// Runtime gives the instance's frames under that rule, from the source a run's frames take
+    /// theirs from (`None` when there are none: such a rule on the safe area refuses the frame).
+    pub fn with_display_layout(
+        mut self,
+        layout: Option<StandardPackDisplayLayout>,
+        safe_insets: Option<CaptureInsets>,
+    ) -> Self {
+        self.display_layout = layout;
+        self.safe_insets = safe_insets;
+        self
+    }
+
+    /// Workflow #392 DA-2b-C1: the rule [`Self::with_display_layout`] gave; `None` without one.
+    pub fn display_layout(&self) -> Option<&StandardPackDisplayLayout> {
+        self.display_layout.as_ref()
+    }
+
+    /// Workflow #392 DA-2b-C1 fix round 1: the insets [`Self::with_display_layout`] gave; `None`
+    /// without them.
+    pub fn safe_insets(&self) -> Option<CaptureInsets> {
+        self.safe_insets
+    }
+
+    /// Workflow #392 DA-2b-C1: the game the package's control names.
+    pub fn game(&self) -> &str {
+        &self.game
     }
 
     /// #479 TPL-ALLOW: the package's evaluator under the observation's allowance: the admitted
@@ -671,12 +740,18 @@ impl PreparedPageObservation {
         // Workflow #392 DA-5ab (`contracts/display-adapter.md` section 11): every frame is brought
         // to the package's base as a run's frame is, and evaluated and projected there; a frame of
         // the base's size is used as it is. The projection's frame is the device frame's artifact
-        // at the base's size.
+        // at the base's size. Workflow #392 DA-2b-C1: under the rule a run of the instance takes;
+        // under a translation every frame is brought to its scale frame instead, recognition
+        // places the regions it reads as a run's does, and the projection is of that scale frame
+        // (`translation`, the current frame's map, places its declared boxes).
         let base = (metadata.catalog().width, metadata.catalog().height);
-        let scenes = decoded
-            .into_iter()
-            .map(|scene| on_base(base, scene))
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut translation = None;
+        let mut scenes = Vec::with_capacity(decoded.len());
+        for scene in decoded {
+            let (scene, map) = self.scene_on_base(base, scene)?;
+            translation = map;
+            scenes.push(scene);
+        }
         let scene = scenes.last().expect("one frame at least");
         let frame = if device == base {
             frame
@@ -952,8 +1027,8 @@ impl PreparedPageObservation {
                             }
                             let mut mapped = Vec::with_capacity(transaction.len());
                             for sample in transaction {
-                                match on_base(base, sample) {
-                                    Ok(based) => mapped.push(based),
+                                match self.scene_on_base(base, sample) {
+                                    Ok((based, _)) => mapped.push(based),
                                     Err(error) => {
                                         return Err(error
                                             .with_ppocr_diagnostics(ppocr_diagnostics)
@@ -1145,7 +1220,7 @@ impl PreparedPageObservation {
                                     DriveSemanticInput::TargetOffset { offset, .. } => {
                                         offset_target_geometry(value, *offset)
                                     }
-                                    _ => target_geometry(value, evaluator),
+                                    _ => target_geometry(value, evaluator, translation.as_ref()),
                                 };
                                 ElementResolution::Target {
                                     target_id: target_id.clone(),
@@ -1164,9 +1239,14 @@ impl PreparedPageObservation {
                             },
                         }
                     }
-                    input => ElementResolution::Declared(geometry(input).map_err(|error| {
-                        error.with_ppocr_diagnostics(ppocr_diagnostics.clone())
-                    })?),
+                    // Workflow #392 DA-2b-C1: a declared box placed on a translation's scale frame.
+                    input => ElementResolution::Declared(
+                        geometry(input)
+                            .and_then(|declared| placed_geometry(declared, translation.as_ref()))
+                            .map_err(|error| {
+                                error.with_ppocr_diagnostics(ppocr_diagnostics.clone())
+                            })?,
+                    ),
                 },
             };
             elements.push(ElementInput {
@@ -1199,18 +1279,28 @@ impl PreparedPageObservation {
             }
         }
         let fields = observation_fields(metadata, &actual, |_| true);
-        let projection = projection::project_observation(
-            ProjectionInput {
-                frame,
-                matched_pages,
-                elements,
-                missing,
-                fields,
-            },
-            metadata,
-            complete,
-        )
-        .map_err(|error| {
+        let input = ProjectionInput {
+            frame,
+            matched_pages,
+            elements,
+            missing,
+            fields,
+        };
+        // Workflow #392 DA-2b-C1: under a translation the projection is of the scale frame the
+        // observation was evaluated on, the size of the current frame's map.
+        let projected = match translation {
+            Some(map) => {
+                let extent = map.scale_frame_extent();
+                projection::project_observation_on_scale_frame(
+                    input,
+                    metadata,
+                    complete,
+                    (extent.width(), extent.height()),
+                )
+            }
+            None => projection::project_observation(input, metadata, complete),
+        };
+        let projection = projected.map_err(|error| {
             OnlineObservationError::new(
                 ExecutionKernelCode::ObservationProjectionFailed.code(),
                 ExecutionKernelLocation::ProjectObservation.location(),
@@ -1287,6 +1377,105 @@ fn on_base(base: (u32, u32), scene: Scene) -> Result<Scene, OnlineObservationErr
         Ok(Some(mapped)) => Ok(mapped.scene),
         Err(error) => Err(OnlineObservationError::frame_refused(&error)),
     }
+}
+
+impl PreparedPageObservation {
+    /// Workflow #392 DA-2b-C1 (`contracts/display-adapter.md` section 11): an observation's frame
+    /// on its package's base `base` (width, height) under the observation's display layout rule
+    /// ([`Self::with_display_layout`]). Without one it is [`on_base`], as before. With one the frame
+    /// takes the frame gate's code with the rule ([`lab_scene_under`]): the identity's frame, a pure
+    /// scale's or a translation's scale frame; under a translation the frame's map comes with it,
+    /// which places the projection's declared boxes. A frame the map refuses fails the observation
+    /// with the run's code for it and its values. Fix round 1: with the observation's safe insets.
+    fn scene_on_base(
+        &self,
+        base: (u32, u32),
+        scene: Scene,
+    ) -> Result<(Scene, Option<DisplayMap>), OnlineObservationError> {
+        let Some(layout) = self.display_layout.as_ref() else {
+            return on_base(base, scene).map(|scene| (scene, None));
+        };
+        match lab_scene_under(base, &scene, Some(layout), self.safe_insets) {
+            Ok(None) => Ok((scene, None)),
+            Ok(Some(mapped)) => {
+                let translation =
+                    (mapped.map.kind() == DisplayMapKind::Translate).then_some(mapped.map);
+                Ok((mapped.scene, translation))
+            }
+            Err(error) => Err(OnlineObservationError::frame_refused(&error)),
+        }
+    }
+}
+
+/// Workflow #392 DA-2b-C1 (`contracts/display-adapter.md` section 11): a declared box of the
+/// projection (a non-template target's `click`, a navigation edge's, page operation's or control
+/// point's own box), in base pixels, on the scale frame of a translation `translation` as an input
+/// box is placed there: moved whole with the zone of its centre, its size kept
+/// (`DisplayMap::map_region`, positional), the point drawn in it moved with it. Without a
+/// translation the geometry itself, in base pixels as before. A box the map refuses is
+/// `display_map_unresolved` with its values.
+fn placed_geometry(
+    geometry: Geometry,
+    translation: Option<&DisplayMap>,
+) -> Result<Geometry, OnlineObservationError> {
+    let Some(map) = translation else {
+        return Ok(geometry);
+    };
+    let place = |rect: projection::Rect,
+                 point: projection::Point|
+     -> Result<(projection::Rect, projection::Point), OnlineObservationError> {
+        let placed = map
+            .map_region(
+                DisplayRect::new(
+                    i64::from(rect.x),
+                    i64::from(rect.y),
+                    i64::from(rect.width),
+                    i64::from(rect.height),
+                ),
+                None,
+                RegionClass::Positional,
+            )
+            .map_err(OnlineObservationError::declared_box_refused)?;
+        let (across, down) = (placed.x - i64::from(rect.x), placed.y - i64::from(rect.y));
+        let integer = |value: i64| {
+            u32::try_from(value).map_err(|_| fact_error("placed geometry outside the frame"))
+        };
+        Ok((
+            projection::Rect {
+                x: integer(placed.x)?,
+                y: integer(placed.y)?,
+                width: integer(placed.width)?,
+                height: integer(placed.height)?,
+            },
+            projection::Point {
+                x: integer(i64::from(point.x) + across)?,
+                y: integer(i64::from(point.y) + down)?,
+            },
+        ))
+    };
+    Ok(match geometry {
+        Geometry::Tap { rect, point } => {
+            let (rect, point) = place(rect, point)?;
+            Geometry::Tap { rect, point }
+        }
+        Geometry::Drag {
+            from_rect,
+            to_rect,
+            from,
+            to,
+            duration_ms,
+        } => {
+            let (from_rect, from) = place(from_rect, from)?;
+            let (to_rect, to) = place(to_rect, to)?;
+            Geometry::Drag {
+                from_rect,
+                to_rect,
+                from,
+                to,
+                duration_ms,
+            }
+        }
+    })
 }
 
 fn fact_error(error: impl ToString) -> OnlineObservationError {
@@ -1558,20 +1747,27 @@ fn offset_target_geometry(
     })
     .map(Some)
 }
+
+/// A passed target's box on this frame and the point at its centre: the box its template matched,
+/// as found (Workflow #392 DA-2b-C1: on a translation's scale frame, in its pixels); else the
+/// target's declared `click`, in base pixels, placed on a translation's scale frame as a declared
+/// box is ([`placed_geometry`]). A target that did not pass, or declares no click, gives none.
 fn target_geometry(
     value: &TargetEvaluation,
     evaluator: &RecognitionEvaluator,
+    translation: Option<&DisplayMap>,
 ) -> Result<Option<Geometry>, OnlineObservationError> {
     if !value.passed {
         return Ok(None);
     }
-    let rect = if let Some(template) = value.template {
-        PackRect {
+    let (rect, declared) = if let Some(template) = value.template {
+        let found = PackRect {
             x: template.x,
             y: template.y,
             width: template.width,
             height: template.height,
-        }
+        };
+        (found, false)
     } else {
         let declared = evaluator
             .pack()
@@ -1596,13 +1792,17 @@ fn target_geometry(
         let Some(rect) = declared else {
             return Ok(None);
         };
-        rect
+        (rect, true)
     };
-    geometry(&DriveSemanticInput::Tap {
+    let tap = geometry(&DriveSemanticInput::Tap {
         rect,
         point: drive_rect_center(rect).map_err(fact_error)?,
-    })
-    .map(Some)
+    })?;
+    if declared {
+        placed_geometry(tap, translation).map(Some)
+    } else {
+        Ok(Some(tap))
+    }
 }
 
 fn redact_row(mut value: Value, metadata: &projection::VerifiedProjectionMetadata) -> Value {

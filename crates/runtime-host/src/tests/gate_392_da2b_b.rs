@@ -65,7 +65,7 @@ fn icon_pixel(across: usize, down: usize) -> [u8; 3] {
 }
 
 /// The instance's rule as its `instances[]` entry writes it: by height, on the screen.
-fn by_height() -> Value {
+pub(super) fn by_height() -> Value {
     json!({"scale": {"by": "height", "area": "screen"}, "anchor_area": "screen"})
 }
 
@@ -78,11 +78,24 @@ fn instance_text(instance: InstanceId) -> String {
 
 /// The configuration manifest actingd assembles over the defaults file for the one instance
 /// `instance`, whose entry writes `rule` as its `display_layout` when given.
-fn manifest(instance: InstanceId, rule: Option<Value>) -> RuntimeConfigManifest {
+pub(super) fn manifest(instance: InstanceId, rule: Option<Value>) -> RuntimeConfigManifest {
+    manifest_with_model(instance, rule, None)
+}
+
+/// Workflow #392 DA-2b-C1 fix round 1: [`manifest`] whose entry also declares the device model
+/// `model` (`display_safe_area.model`) when given.
+pub(super) fn manifest_with_model(
+    instance: InstanceId,
+    rule: Option<Value>,
+    model: Option<&str>,
+) -> RuntimeConfigManifest {
     let id = instance_text(instance);
     let mut entry = json!({ "instance_id": id.clone() });
     if let Some(rule) = rule {
         entry["display_layout"] = rule;
+    }
+    if let Some(model) = model {
+        entry["display_safe_area"] = json!({ "model": model });
     }
     let file = json!({
         "device_state": {"sample_interval_ms": QUIET_MS, "fact_ttl_ms": QUIET_MS},
@@ -118,7 +131,7 @@ fn device_host(
 /// endpoint is withheld from the scheduler until the start's backend self-check passes
 /// (`instance_unavailable`, `self_check`), and a frame's size and map do not depend on the
 /// endpoint.
-fn device_host_with(
+pub(super) fn device_host_with(
     temp: &TempDir,
     (width, height): (u32, u32),
     root: Option<&Path>,
@@ -259,7 +272,7 @@ fn package_first(first: (i32, i32, i32, i32)) -> Vec<u8> {
 /// The standard-pack root `<temporary>/packs/` with the game root `neutral/`: a `bundle.json`
 /// listing one package no run here uses, and `display-layout.json` scaling by `scale_by` on the
 /// screen.
-fn game_root(temp: &TempDir, scale_by: &str) -> PathBuf {
+pub(super) fn game_root(temp: &TempDir, scale_by: &str) -> PathBuf {
     super::gate_392_da2a::pack_root(
         temp,
         &json!({
@@ -396,7 +409,7 @@ fn drawn(run: &InputRun) -> Vec<Drawn> {
 
 /// The display map a record of the instance's rule by height on the screen names for a scale of
 /// `num / den` whose scale space is `width` x 720.
-fn by_height_record(num: u32, den: u32, width: u32) -> TaskGeometryDisplayMap {
+pub(super) fn by_height_record(num: u32, den: u32, width: u32) -> TaskGeometryDisplayMap {
     TaskGeometryDisplayMap {
         kind: DisplayMapKind::Translate,
         scale_num: num,

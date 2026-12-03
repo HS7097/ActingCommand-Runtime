@@ -203,6 +203,15 @@ pub(super) struct GameRoot {
     display_layout: Option<StandardPackDisplayLayout>,
 }
 
+/// Workflow #392 DA-2b-C1 (`contracts/display-adapter.md` section 11): what a Lab request the
+/// Runtime serves maps its frames by ([`HostShared::lab_display_layout`]): the display layout rule
+/// a run of its instance takes, and (fix round 1, review item 2) the safe area's insets its frames,
+/// read back from their pictures, take under it.
+pub(super) struct LabDisplay {
+    pub(super) layout: Option<StandardPackDisplayLayout>,
+    pub(super) safe_insets: Option<actingcommand_contract::CaptureInsets>,
+}
+
 /// Why a game root (or the root itself) cannot be used.
 pub(super) enum RootFailure {
     Invalid {
@@ -251,13 +260,18 @@ impl RootFailure {
     /// The refusal of a run whose game root is broken: in preparation, before any lease and any
     /// task record (§7).
     fn refusal(&self, game: &str) -> RequestFailure {
-        let error = RuntimeHostError::request(
+        RequestFailure::request(self.request_error(game), RuntimeReceiptState::Denied, None)
+    }
+
+    /// The error of a request whose game root is broken (Workflow #392 DA-2b-C1: a Lab request
+    /// refuses with it at its admission, as a run's preparation does).
+    fn request_error(&self, game: &str) -> RuntimeHostError {
+        RuntimeHostError::request(
             self.code(),
             HostLocation::StandardPackRead,
             RuntimeErrorCode::PackageInvalid,
         )
-        .with_outcome_values(|outcome| self.values(Some(game), outcome));
-        RequestFailure::request(error, RuntimeReceiptState::Denied, None)
+        .with_outcome_values(|outcome| self.values(Some(game), outcome))
     }
 }
 
@@ -755,6 +769,8 @@ impl HostShared {
     /// is settled, for every way a run of the instance `instance_alias` is prepared (a direct run,
     /// a scheduled run, a host-started package, a ladder's comparison of a frame with its entry):
     /// the game root's own, else the instance's rule in effect ([`Self::run_display_layout`]).
+    /// Workflow #392 DA-2b-C1: the rule is settled by [`Self::run_display_layout`], which a Lab
+    /// request settles its rule by too ([`Self::lab_display_layout`]).
     pub(super) fn prepare_run_interrupts(
         &self,
         instance_alias: &str,
@@ -767,6 +783,96 @@ impl HostShared {
             standard_pack.display_layout.take(),
         )?;
         Ok(standard_pack)
+    }
+
+    /// Workflow #392 DA-2b-C1 (`contracts/display-adapter.md` section 11): what one of the Lab's
+    /// requests the Runtime serves (an `observe --capture`, a Lab operation) of a package of `game`
+    /// on the instance `instance_alias` maps its frames by, settled now: the rule a run's is
+    /// ([`Self::run_display_layout`]: the game's own declaration, else the instance's rule in
+    /// effect, else none) and, fix round 1 (review item 2), the safe insets its frames take under it
+    /// ([`Self::lab_safe_insets`]). Fix round 1 (review item 3): of the game root it reads only the
+    /// declaration ([`Self::game_display_layout`]), so the root's other files, broken or not, change
+    /// nothing, and it records nothing (no `standard_pack_registered`, whatever the root's
+    /// registry). A declaration that cannot be read or is not one refuses the request with the
+    /// root's code for it, as it refuses a run.
+    pub(super) fn lab_display_layout(
+        &self,
+        instance_alias: &str,
+        game: &str,
+    ) -> RuntimeHostResult<LabDisplay> {
+        let game_layout = self
+            .game_display_layout(game)
+            .map_err(|failure| failure.request_error(game))?;
+        let layout = self.run_display_layout(instance_alias, game, game_layout)?;
+        let safe_insets = self.lab_safe_insets(instance_alias, layout.as_ref())?;
+        Ok(LabDisplay {
+            layout,
+            safe_insets,
+        })
+    }
+
+    /// Workflow #392 DA-2b-C1 fix round 1 (review item 3): the game root's own display declaration
+    /// alone, `<root>/<game>/display-layout.json`, checked as the root reader checks it
+    /// (`parse_standard_pack_display_layout`): none without a root or without the file (the game
+    /// declares none); the file's failure when it cannot be read (`standard_pack_root_unreadable`)
+    /// or is not a declaration of the game (`standard_pack_root_invalid`). No other file of the
+    /// root is read.
+    fn game_display_layout(
+        &self,
+        game: &str,
+    ) -> Result<Option<StandardPackDisplayLayout>, RootFailure> {
+        let Some(root) = &self.standard_packs.root else {
+            return Ok(None);
+        };
+        let path = root.join(game).join(STANDARD_PACK_DISPLAY_LAYOUT_FILE);
+        let Some(bytes) = read_root_file(&path)? else {
+            return Ok(None);
+        };
+        actingcommand_contract::parse_standard_pack_display_layout(&bytes, Some(game))
+            .map(Some)
+            .map_err(|issue| RootFailure::Invalid { path, issue })
+    }
+
+    /// Workflow #392 DA-2b-C1 fix round 1 (review item 2; `contracts/display-adapter.md` sections 9
+    /// and 11): the safe area's insets a Lab request's frames, read back from their pictures, take
+    /// under `layout`, from the source a run's frames of the instance `instance_alias` take theirs
+    /// from (`RuntimeContainedTask::declare_safe_area`): none unless `layout` measures its scale or
+    /// its anchors on the safe area. Under such a rule an instance that declares no device model
+    /// (`instance.<id>.display_safe_area.model`) takes an emulator's 0, and a handset none; one that
+    /// declares a model takes none: its declaration gives insets by the display's size and
+    /// rotation, and a frame read back from its picture records no rotation, so no form of it
+    /// matches. Without insets the frame gate refuses such a rule, `display_map_unresolved`
+    /// (`safe_area_unavailable`).
+    fn lab_safe_insets(
+        &self,
+        instance_alias: &str,
+        layout: Option<&StandardPackDisplayLayout>,
+    ) -> RuntimeHostResult<Option<actingcommand_contract::CaptureInsets>> {
+        let safe_area = actingcommand_contract::DisplayArea::SafeArea;
+        if !layout
+            .is_some_and(|layout| layout.scale.area == safe_area || layout.anchor_area == safe_area)
+        {
+            return Ok(None);
+        }
+        let registered = lock(
+            &self.registered_instances,
+            HostLocation::ReadPreparationInstance,
+        )?
+        .values()
+        .find(|instance| instance.instance_alias == instance_alias)
+        .map(|instance| {
+            let handset = instance
+                .bound_adb_endpoint()
+                .and_then(actingcommand_execution_kernel::ResolvedAdbEndpoint::handset)
+                .is_some();
+            (instance.instance_id, handset)
+        });
+        let Some((instance_id, handset)) = registered else {
+            return Ok(None);
+        };
+        let settings = self.display_safe_area_settings(instance_id)?;
+        Ok((settings.model.is_none() && !handset)
+            .then_some(crate::display_safe_area::EMULATOR_INSETS))
     }
 
     /// What [`Self::prepare_run_interrupts`] reads of the game's standard-pack root, before the
@@ -900,7 +1006,8 @@ impl HostShared {
     /// run's declaration: its `scale` and `anchor_area` as written, the game the run's, and no
     /// nearest correction (`radius_px` 0), which no map reads. Neither: none, as before. Fix round
     /// 1 (review item 1): called only from [`Self::prepare_run_interrupts`], so every run entry of an
-    /// instance takes the same declaration.
+    /// instance takes the same declaration; Workflow #392 DA-2b-C1: and from
+    /// [`Self::lab_display_layout`], so the Lab's requests take the declaration a run takes.
     fn run_display_layout(
         &self,
         instance_alias: &str,
