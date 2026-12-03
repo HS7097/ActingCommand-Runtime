@@ -150,7 +150,7 @@ fn lab_host_declaring(
 /// the cells' row and column sum is even: as the package's template draws it across and down a
 /// pixel of its own.
 fn checker(across: usize, down: usize) -> [u8; 3] {
-    if (across / CELL + down / CELL) % 2 == 0 {
+    if (across / CELL + down / CELL).is_multiple_of(2) {
         DARK
     } else {
         BRIGHT
