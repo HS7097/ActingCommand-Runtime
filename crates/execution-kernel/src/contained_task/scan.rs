@@ -54,6 +54,14 @@
 //! frame on any one page, flips straight toward the sought page, each frame judged by its page
 //! checks alone, and reads that page as its one coverage viewport (`ScanSession::run_seek`). A scan
 //! without `seek` runs exactly as before.
+//!
+//! Workflow #392 DA-2b-S (`contracts/display-adapter.md` sections 4 and 8): on a translated frame a
+//! session reads the frame's scale frame, where recognition finds the anchors, and its geometry is
+//! placed there once, by the step's dispatched frame's map (`ScanSession::place_on`): the tracking
+//! area and the layout's readable band are search hints, each corner placed by the anchor of its own
+//! zone. Viewports are measured, paired, joined and judged at the end at those places; every length
+//! (a step, the tolerance, a margin, a gap, a card's extent) stays in base pixels, the scale frame's.
+//! Its moves are drawn in base pixels and leave through the frame's map as every input does.
 
 mod admission;
 mod online;
@@ -80,11 +88,12 @@ use super::{ClickRect, ContainedTaskError, ContainedTaskRunError};
 use crate::codes::{ExecutionKernelCode, ExecutionKernelLocation};
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
-    CandidateFeature, CandidateFeatureMap, CandidateRect, CandidateUnknownReason, FrameId,
-    ORDERED_VARIABLE_KEY_COLUMN, ORDERED_VARIABLE_RANK_COLUMN, ScanAxis, ScanCoverageState,
-    ScanStartEvidence, ScanUnknownCause, ScanViewportMotion, TaskSelectionUnknownCheck,
-    VARIABLE_FACT_KEY_PREFIX, page_holding,
+    CandidateFeature, CandidateFeatureMap, CandidateRect, CandidateUnknownReason, DisplayMapKind,
+    FrameId, ORDERED_VARIABLE_KEY_COLUMN, ORDERED_VARIABLE_RANK_COLUMN, ScanAxis,
+    ScanCoverageState, ScanStartEvidence, ScanUnknownCause, ScanViewportMotion,
+    TaskSelectionUnknownCheck, VARIABLE_FACT_KEY_PREFIX, page_holding,
 };
+use actingcommand_display_adapter::DisplayMap;
 use actingcommand_recognition::color_digest::{self, ColorDigest};
 use actingcommand_recognition_pack::{
     CandidateLayout, CandidateNameMark, CandidateNameReading, CandidatePictureReading,
@@ -1346,6 +1355,42 @@ impl<'a> ScanSession<'a> {
         session.consensus_features = Vec::new();
         session.identity_features = Vec::new();
         Ok(session)
+    }
+
+    /// Workflow #392 DA-2b-S (`contracts/display-adapter.md` sections 4 and 8): the session's
+    /// geometry on the scale frame of the step's dispatched frame, whose map is `map`, for the whole
+    /// scan. Under a translation the tracking area (`track.area`) and the layout's `readable_band`
+    /// are search hints, each corner placed by the anchor of its own zone (so either may stretch),
+    /// and the session measures, pairs, joins and ends its viewports at those places; the band of a
+    /// layout that declares none is the whole scale frame already (`frame` is the scene's size).
+    /// The margins, the tolerance, the steps, the gaps and a card's extent stay in base pixels,
+    /// which are the scale frame's. Under the identity and a pure scale, whose scale frame is the
+    /// base, nothing changes. A box the map refuses is `display_map_unresolved` at stage
+    /// `display_region_map`; admission keeps both boxes inside the base, which the frame gate's
+    /// maps place inside the scale frame.
+    pub(super) fn place_on(&mut self, map: &DisplayMap) -> Result<(), ContainedTaskError> {
+        if map.kind() != DisplayMapKind::Translate {
+            return Ok(());
+        }
+        let axis = self.scan.axis;
+        let area = AxisRect::of(
+            axis,
+            super::display_gate::search_hint_rect(map, self.scan.track.area.candidate())?,
+        );
+        let margin = i64::from(self.scan.track.edge_margin_px);
+        self.geometry.area = area;
+        self.geometry.core = (area.axis + margin, area.axis_end() - margin);
+        if let Some(band) = self.layout.readable_band {
+            let band = CandidateRect {
+                x: band.x,
+                y: band.y,
+                width: band.width,
+                height: band.height,
+            };
+            self.geometry.band =
+                AxisRect::of(axis, super::display_gate::search_hint_rect(map, band)?);
+        }
+        Ok(())
     }
 
     /// Workflow #428 S168-4: every position read at least once, in first-seen order: the
@@ -3161,6 +3206,16 @@ impl ScanDeclaration {
 
 #[cfg(test)]
 impl ScanSession<'_> {
+    /// Workflow #392 DA-2b-S: the tracking area and the readable band the session measures its
+    /// viewports by, each as `[x, y, width, height]` in frame pixels, for the gate tests.
+    pub(super) fn geometry_for_test(&self) -> ([i64; 4], [i64; 4]) {
+        let back = |rect: AxisRect| match self.scan.axis {
+            ScanAxis::Vertical => [rect.cross, rect.axis, rect.cross_extent, rect.axis_extent],
+            ScanAxis::Horizontal => [rect.axis, rect.cross, rect.axis_extent, rect.cross_extent],
+        };
+        (back(self.geometry.area), back(self.geometry.band))
+    }
+
     /// SEL-L4b's alignment of a return frame against the content map, for the gate tests.
     pub(super) fn align_return_for_test(
         &self,

@@ -5160,3 +5160,15 @@ tests = [
     "actingcommand-execution-kernel::lib::contained_task::gate_479_turned_arrival::turned_a_turned_frame_after_an_input_still_ends_the_run",
 ]
 incident = ["#479 IOS-ENTRY"]
+
+# Workflow #392 DA-2b-S (0.12.124; the owner's ruling of 2026-12-03, the special resolutions first; contracts/display-adapter.md sections 4, 8 and 10): under a declaration by height on the screen, synthetic step plans of a 1280x720 base whose twelve-card list scrolls 288 px a screen in the middle third, its tracking area (580, 96, 200, 624) and readable band (600, 96, 160, 576) there, each drag from the one-pixel box (640, 580) to (640, 220) and each card's click its one-pixel box (36, 12) from its anchor, on a device that gives every step an action seed. A select step's scan wanting card 10, on the third screen only, scrolls twice and taps it on 1560x720 and 1334x750 as on 1280x720: the same record (coverage complete over 0, 288 and 576 px, seven, seven and six cards tracked, six read on each, card 10 confirmed at 576), the same base inputs and boxes, and the frame's map sends the drags from (780, 580) to (780, 220) and the tap at (796, 516) on 1560x720, from (667, 604) to (667, 229) and at (683, 538) on 1334x750 (1); a read_list step reads the twelve rows across the three screens, row by row the rows of 1280x720 (2); a list whose end never shows ends selection_scan_end_unconfirmed at select_scan_end, viewport 4, after four drags, an empty list and a list without the wanted member selection_not_selected empty:card_empty after no input and two drags, code, values and detail as on 1280x720 (3); 1280x720 and 2560x1440 give the same records, rows, ends and base inputs, sent doubled on 2560x1440 (4); the tracking area and the band are placed once by the dispatched frame's map, each corner by the anchor of its own zone: (400, 96, 500, 624) across both third lines is (400, 96, 780, 624) on 1560x720 and (400, 96, 501, 624) on 1334x750, the band (740, 96, 160, 576) and (600, 96, 160, 576), both unmoved on 1280x720 and 2560x1440 (5)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-execution-kernel::lib::contained_task::gate_392_da2b_s::da2b_s_a_scan_select_scrolls_twice_and_taps_its_card_at_the_worked_device_points",
+    "actingcommand-execution-kernel::lib::contained_task::gate_392_da2b_s::da2b_s_a_list_reading_across_three_screens_reads_the_rows_of_1280x720",
+    "actingcommand-execution-kernel::lib::contained_task::gate_392_da2b_s::da2b_s_the_end_an_empty_list_and_an_absent_member_end_as_on_1280x720",
+    "actingcommand-execution-kernel::lib::contained_task::gate_392_da2b_s::da2b_s_the_identity_and_a_2560x1440_scale_run_the_same_packages_as_before",
+    "actingcommand-execution-kernel::lib::contained_task::gate_392_da2b_s::da2b_s_a_scans_track_and_band_are_placed_corner_by_corner",
+]
+incident = ["#392 DA-2b-S"]

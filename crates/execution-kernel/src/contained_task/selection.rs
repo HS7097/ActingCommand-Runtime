@@ -2530,9 +2530,6 @@ impl PreparedContainedTask {
         (prepared, scan): (&PreparedSelect, &ScanDeclaration),
         round_readings: Option<&RoundReadings>,
     ) -> Result<SelectAttempt, ContainedTaskRunError<R::Error>> {
-        // Workflow #392 DA-2b-A: a scan moves its list by input, which a translated frame does not
-        // take; it is refused before it pins or reads anything.
-        super::display_gate::refuse_translated_scan(&first.display_map)?;
         let layout = self
             .evaluator
             .candidate_layout(&prepared.layout_id)
@@ -2565,6 +2562,9 @@ impl PreparedContainedTask {
             (first.scene.width(), first.scene.height()),
             remaining,
         )?;
+        // Workflow #392 DA-2b-S: on a translated frame its tracking area and readable band lie
+        // where the dispatched frame's map places them, for the whole scan.
+        session.place_on(&first.display_map)?;
         session.pin_seek(&self.control.package_id)?;
         // Workflow #482 K1-S1: a step that passes over marks each viewport's names and judges
         // its positions by those marks.
@@ -2630,9 +2630,9 @@ impl PreparedContainedTask {
                             frame,
                             identity: Some(identity),
                             draw: Some(draw),
-                            // A scan is refused under a translation before it reads anything
-                            // (`refuse_translated_scan`); its click is the found one as a
-                            // projection's of the same layout.
+                            // Workflow #392 DA-2b-S: the click is placed from the anchor F2 found,
+                            // on its scale frame, as a projection's of the same layout, so on a
+                            // translated frame it goes back to its base box before it is drawn.
                             found: SelectedCandidate::found_by(layout.kind),
                         }))
                     })

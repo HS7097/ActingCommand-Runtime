@@ -1123,6 +1123,9 @@ fn scan_session<R: ContainedTaskRuntime, T>(
         frame,
         budget,
     )?;
+    // Workflow #392 DA-2b-S: placed by the dispatched frame's map, as a run's session is (a saved
+    // sequence maps without a declaration, so nothing moves offline).
+    session.place_on(&first.display_map)?;
     session.pin_seek(&task.control.package_id)?;
     // Workflow #482 K1-S1: a step that passes over passes over here as in a run.
     if prepared.passes_over() {

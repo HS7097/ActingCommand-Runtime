@@ -44,8 +44,12 @@
 //! region and a still-frames region are positional boxes. What that slice did not do under a
 //! translation was refused before it started, with the input side's token
 //! (`translation_unsupported`): an input the kernel would draw from what it recognised and a
-//! scan's or a list reading's viewports, which move the list by input
-//! ([`refuse_translated_scan`], still refused).
+//! scan's or a list reading's viewports, which move the list by input.
+//!
+//! Workflow #392 DA-2b-S (`contracts/display-adapter.md` sections 4 and 8): a scan's session (a
+//! select step's scan, a list reading) runs on a translated frame, its tracking area and its
+//! layout's readable band placed once, by the dispatched frame's map, as search hints
+//! ([`search_hint_rect`]); its moves leave as every input does.
 //!
 //! Workflow #392 DA-2b-B (`contracts/display-adapter.md` section 10): the kernel draws every input
 //! of a translated frame in base pixels as on any other frame, and the host maps it. A box an
@@ -59,8 +63,8 @@ use super::{ClickRect, ContainedTaskError, ExecutionKernelCode, Resolution, scen
 use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
-    CaptureExtent, CaptureGeometryObservation, CaptureGeometryUnknownReason, DisplayMapKind,
-    RecognizedTarget, StandardPackDisplayLayout,
+    CandidateRect, CaptureExtent, CaptureGeometryObservation, CaptureGeometryUnknownReason,
+    DisplayMapKind, RecognizedTarget, StandardPackDisplayLayout,
 };
 use actingcommand_device::{Frame, PixelFormat};
 use actingcommand_display_adapter::{
@@ -317,21 +321,47 @@ pub(super) fn placed_evaluator<'e>(
     })
 }
 
-/// Workflow #392 DA-2b-A: a scan's or a list reading's viewports on a frame under `map`. Under a
-/// translation they are refused before the session reads anything, `display_map_unresolved`
-/// (`translation_unsupported`) at stage `display_region_map`: the session moves the list by input,
-/// and its track and band, by which it measures its viewports, are not placed (Workflow #392
-/// DA-2b-B leaves them so).
-pub(super) fn refuse_translated_scan(map: &DisplayMap) -> Result<(), ContainedTaskError> {
-    if map.kind() == DisplayMapKind::Translate {
-        return Err(refused(DisplayMapUnresolved {
-            problem: DisplayProblem::TranslationUnsupported,
-            stage: DisplayLocation::RegionMap,
-            frame: map.frame(),
-            base: map.base(),
-        }));
+/// Workflow #392 DA-2b-S (`contracts/display-adapter.md` sections 4 and 8): a search hint of a
+/// scan's geometry (its tracking area, its layout's readable band), `rect` in base pixels, in the
+/// scale frame of a frame under `map`: under a translation each corner is placed by the anchor of
+/// its own zone (`DisplayMap::map_region`, as recognition places a readable band), so it may
+/// stretch; under every other map the gate admits, whose scale frame is the base, itself. A box the
+/// map refuses is `display_map_unresolved` with its `display_problem` at stage `display_region_map`.
+pub(super) fn search_hint_rect(
+    map: &DisplayMap,
+    rect: CandidateRect,
+) -> Result<CandidateRect, ContainedTaskError> {
+    if map.kind() != DisplayMapKind::Translate {
+        return Ok(rect);
     }
-    Ok(())
+    let placed = map
+        .map_region(
+            Rect::new(
+                i64::from(rect.x),
+                i64::from(rect.y),
+                i64::from(rect.width),
+                i64::from(rect.height),
+            ),
+            None,
+            RegionClass::SearchHint,
+        )
+        .map_err(refused)?;
+    let narrow = |value: i64| {
+        i32::try_from(value).map_err(|_| {
+            refused(DisplayMapUnresolved {
+                problem: DisplayProblem::OutsideFrame,
+                stage: DisplayLocation::RegionMap,
+                frame: map.frame(),
+                base: map.base(),
+            })
+        })
+    };
+    Ok(CandidateRect {
+        x: narrow(placed.x)?,
+        y: narrow(placed.y)?,
+        width: narrow(placed.width)?,
+        height: narrow(placed.height)?,
+    })
 }
 
 /// Workflow #392 DA-2b-B (`contracts/display-adapter.md` section 10, "Found boxes"): a click box

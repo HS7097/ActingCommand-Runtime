@@ -407,11 +407,15 @@ mod display_gate;
 // test): the gate at the six capture entries.
 #[cfg(test)]
 mod gate_392_da2a;
-// Workflow #392 DA-2b-A: a translated frame recognised at its placed regions; its scans refused
-// before they start. Workflow #392 DA-2b-B: its inputs drawn in base pixels, a found box's first
-// brought back to its base box.
+// Workflow #392 DA-2b-A: a translated frame recognised at its placed regions (its scans were
+// refused before they started until DA-2b-S). Workflow #392 DA-2b-B: its inputs drawn in base
+// pixels, a found box's first brought back to its base box.
 #[cfg(test)]
 mod gate_392_da2b_a;
+// Workflow #392 DA-2b-S: a select step's scan and a list reading on a translated frame, their
+// tracking area and readable band placed by the dispatched frame's map.
+#[cfg(test)]
+mod gate_392_da2b_s;
 // #402 HS-5d (register §1.279): the arrival wait goes on across a display's change.
 #[cfg(test)]
 mod gate_hs5d;

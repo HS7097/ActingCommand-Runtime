@@ -1049,9 +1049,6 @@ impl PreparedContainedTask {
         (step_index, timing): (u32, ContainedTaskTimingContext),
         replay: bool,
     ) -> Result<ScannedList, ContainedTaskRunError<R::Error>> {
-        // Workflow #392 DA-2b-A: a list reading's scan moves the list by input, which a translated
-        // frame does not take; it is refused before it reads anything, at the map's own stage.
-        super::display_gate::refuse_translated_scan(&first.display_map)?;
         let layout = self
             .evaluator
             .candidate_layout(&prepared.layout_id)
@@ -1071,6 +1068,10 @@ impl PreparedContainedTask {
             remaining,
         )
         .map_err(|error| at_read_list(error.into()))?;
+        // Workflow #392 DA-2b-S: on a translated frame its tracking area and readable band lie where
+        // the dispatched frame's map places them, for the whole scan; a box the map refuses keeps
+        // the map's own stage.
+        session.place_on(&first.display_map)?;
         // Workflow #503 LIST-A: a reading that declares `others: pass_over` passes over what the
         // identity mapping marks none of the wanted keys.
         if prepared.pass_over {

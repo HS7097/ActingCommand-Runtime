@@ -11,7 +11,8 @@ onto whatever frame the device delivers. This document grows slice by slice:
 | DA-2a | the capture side for the identity and a pure scale: the frame gate, the scale frame, evidence out of the adapter, the run's declaration, rebuilds and the geometry records | section 8 |
 | DA-2b-A | the kernel's frame gate on a translation of an uncropped, upright frame whose anchor area holds the base: recognition on its scale frame with every region of the recognition pack placed by the map, a candidate layout's `readable_band` included; a positional box moved whole with the zone of its centre (`straddles_zones` no longer given) | sections 3, 4 and 8, 0.12.123 |
 | DA-2b-B | the input side under the translations DA-2b-A admits: every tap and drag of a run leaves through the frame's map, a point drawn in a box moving with the box's zones, and a box or a point recognition found goes back to the base box or point placed there (`between_zones` where none is); an instance's own display layout rule, for a game that declares none; fix round 1 (the coordinator's rulings of 2026-12-03): an input box with no whole device pixel takes the pixel holding its centre under every map (it replaces DA-NEAREST's `collapsed`), a found box with no base box of its size is clicked in its longest part that has one, a click's offset is added where the box was found | sections 2, 5, 7, 8, 10 and 11, 0.12.123 |
-| DA-2b | cropped and turned frames, a translation whose anchor area is smaller than the base, a scan's geometry (its track, and the readable band as a scan measures its viewports by it), the Lab's observations and presses on a translated frame, the nearest correction window, the `anchor` member | later |
+| DA-2b-S | a select step's scan and a list reading under the translations DA-2b-A admits: the session reads the scale frame, its tracking area and its layout's readable band placed once by the dispatched frame's map, each corner by the anchor of its own zone, its lengths in base pixels, its moves and the selecting tap leaving through the frame's map | sections 4, 8 and 10, 0.12.124 |
+| DA-2b | cropped and turned frames, a translation whose anchor area is smaller than the base, the Lab's observations and presses on a translated frame, the nearest correction window, the `anchor` member | later |
 | DA-4b-D | the declared safe area: declaration files of device models, an instance's model setting, the live change (Alice's ruling 69; it replaces DA-4b, which read a device's cutout) | section 9 |
 | DA-3 | the input side: every click and drag kind, `display_map_stale`, the crop offset and the turn undone for input | section 10, built in 0.12.59 for the identity and the pure scales whose double is a whole number (3/2, 2, 5/2, 3, …); every other pure scale from DA-NEAREST |
 | DA-NEAREST | the input side under every pure scale: a point that rounds outside the device box of its own box goes to the box's nearest pixel, at most one device pixel along each axis | section 10, "Points", 0.12.111 |
@@ -150,9 +151,10 @@ stability region and a still-frames region are positional. Kept as they are: len
 sample's jitter, a template's `rect_move`), `full_frame` (the whole scale frame) and every input
 box (a target's, a slot's or a layout's `click`), which the input side maps (section 10). So
 DA-2b-A places a candidate layout's `readable_band` wherever recognition reads it on a scale frame
-(a select step's projection of one frame); what it leaves to DA-2b is a scan's geometry, its track
-and the band as a scan measures its viewports by it, since a scan and a list reading are refused
-under a translation before they read anything (section 8, "Translations").
+(a select step's projection of one frame). Workflow #392 DA-2b-S (0.12.124) places a scan's
+geometry the same way: its tracking area (`track.area`) and its layout's `readable_band`, as the
+session measures its viewports by them, are search hints, placed once by the map of the step's
+dispatched frame, each corner by the anchor of its own zone (section 8, "Scans").
 
 ## 5 Rounding table
 
@@ -327,13 +329,32 @@ DA-3.
   frame was refused before it was drawn (`translation_unsupported` at `display_input_map`); from
   DA-2b-B (0.12.123) the kernel draws every click's, select's and step plan's input in base pixels
   as on the base, a box recognition found going back to its base box first, and the host sends it
-  under the frame's map (section 10). What is still not done there is refused before it starts: a
-  scan's or a list reading's viewports, which move the list by input and whose geometry (the
-  track, and the band as the scan measures its viewports by it) is not placed, are
-  `display_map_unresolved` (`translation_unsupported`) at stage `display_region_map`
-  before the session reads anything. The Lab's dry runs map without a declaration and never meet a
+  under the frame's map (section 10). Until Workflow #392 DA-2b-S a scan's and a list reading's
+  viewports were refused there before the session read anything (`display_map_unresolved`,
+  `translation_unsupported`, at stage `display_region_map`); from 0.12.124 they run ("Scans"
+  below). The Lab's dry runs map without a declaration and never meet a
   translation. The identity and a pure scale read as before, byte for byte: their scenes carry no
   map and the package's own evaluator reads them.
+- **Scans** (Workflow #392 DA-2b-S, 0.12.124; the owner's ruling of 2026-12-03). A select step's
+  scan and a `read_list` step's scan (one session) run on a translated frame through the gate as on
+  the base. The session reads the scale frame, where recognition finds the anchors, reads the
+  cards and judges the start, end and page checks at their placed regions. Its own geometry is
+  placed once, by the map of the step's dispatched frame, for the whole scan: its tracking area
+  (`track.area`) and its layout's `readable_band` are search hints (section 4), each corner placed
+  by the anchor of its own zone, so either may stretch; a layout that declares no band has the
+  whole scale frame. The session measures its viewports, pairs their anchors, joins them and
+  judges the list's end at those places, and every length stays base pixels, the scale frame's:
+  the steps, the tolerance, the edge margin, the spacing gaps and a card's extent. The content
+  offsets and rectangles it records are the scale frame's (on a display with no room along the
+  scan's axis its offsets are the base's). Its moves (a drag, a drag with a pause and a brake, a
+  page flip) and the selecting tap are drawn in base pixels and leave through the frame's map as
+  every input does (section 10), the tap's box, placed from the anchor the confirmation frame
+  found, going back to its base box first ("Found boxes"); each point of a drag moves with the
+  zone of its own box's centre, so a drag whose two boxes lie in different zones along an axis with
+  room moves the finger further or less far than on the base, by the room or half of it. Every
+  frame of a scan keeps the dispatched frame's page and geometry, as before. The identity and a
+  pure scale scan as before, byte for byte; the offline entries (a saved sequence's dry runs, the
+  Lab's list check) map without a declaration and never meet a translation.
 - **The safe area.** No capture backend reads insets; a frame's insets are declared (section 9).
   A declaration that measures on the safe area on a frame without insets (a handset that declares
   no device model) ends the run with `contained_task_geometry_unavailable` (`display_problem`
@@ -728,10 +749,10 @@ with no interface revision, no new code and no record gaining a member.
   frame, and the Lab's own inputs (DA-5ab, section 11). Still not done after Workflow #392 DA-2b-B,
   each refused as before rather than done another way: the Lab's observations and presses on a
   translated frame (the Lab reads no declaration, so its frames never map to a translation); a
-  scan's moves and a list reading's viewports on a translated frame (`translation_unsupported` at
-  `display_region_map`, section 8); a cropped frame and a turned frame (`translation_unsupported`,
-  `orientation_mismatch`); a box found in the room between two zones' stretches (`between_zones`,
-  "Found boxes"). A run's records name the rule its map was built by but not whether it was the
+  cropped frame and a turned frame (`translation_unsupported`, `orientation_mismatch`); a box found
+  in the room between two zones' stretches (`between_zones`, "Found boxes"). A scan's moves and a
+  list reading's viewports on a translated frame, refused at `display_region_map` until then, leave
+  from Workflow #392 DA-2b-S (0.12.124) as every input does (section 8, "Scans"). A run's records name the rule its map was built by but not whether it was the
   game's or the instance's. Fix round 1: on a display wider (or taller) than the base's ratio, of
   room `R` beyond the base, the room between two zones' stretches is two strips of centres, after
   the start's third `⌊R / 2⌋` wide and before the end's `R − ⌊R / 2⌋` wide: on 1560x720 by height two strips
