@@ -196,7 +196,9 @@ requested dimensions and resolved ROI or unresolved reason. The Host commits thi
 the existing DiagnosticJson lifecycle with the exact Task/Run/FrameId and original frame
 artifact reference/hash before client projection. The client checks the native frame and
 artifact lifecycle and the report/observation ROI binding. Online page projections expose
-these actual ROI facts. Anchor, OCR target and field annotations contribute to the existing
+these actual ROI facts. Workflow #392 DA-2b-R: on a frame of another size than the package's
+base this evidence is in the device frame's pixels ([display-adapter.md](display-adapter.md),
+section 8, "Evidence"), the size its frame's recognition record names. Anchor, OCR target and field annotations contribute to the existing
 personal-data union; public output redacts personal text, values and detail. GlobalLedger
 schema and provider/backend identities are unchanged. Actual icons/layouts and real-device
 calibration remain resource-authoring and Final Audit work.

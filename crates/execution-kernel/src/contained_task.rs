@@ -423,6 +423,8 @@ mod gate_479_turned_arrival;
 // prepared with.
 #[cfg(test)]
 mod gate_479_tpl_allow;
+// Workflow #392 DA-2b-R: an OCR observation's region evidence in device-frame pixels.
+mod ocr_region_device;
 pub use actingcommand_selection_policy::LoadedTable;
 use actingcommand_selection_policy::SelectionPolicy;
 pub use capture_cadence::CaptureCadence;
@@ -1468,18 +1470,25 @@ impl<'a> PostAdmissionOcrCollector<'a> {
         context: &actingcommand_recognition_pack::SceneEvaluation<'_>,
         page_label: &str,
     ) -> Result<Option<(u32, PostAdmissionOcrObservation)>, ContainedTaskError> {
-        self.observe_in_context_recorded(game, context, page_label, &mut |_, _| Ok(()))
+        let scene = context.scene();
+        let identity = display_gate::identity_for_test(scene.width(), scene.height());
+        self.observe_in_context_recorded(game, context, page_label, &identity, &mut |_, _| Ok(()))
     }
 
+    /// The OCR observation of one frame. Workflow #392 DA-2b-R: `map` is the frame's map, whose
+    /// device frame the observation's and its field records' region evidence names
+    /// ([`ocr_region_device::device_ocr_region`]); the observer sees each evaluation as
+    /// recognition made it on the scale frame.
     fn observe_in_context_recorded(
         &mut self,
         game: &str,
         context: &actingcommand_recognition_pack::SceneEvaluation<'_>,
         page_label: &str,
+        map: &actingcommand_display_adapter::DisplayMap,
         observer: &mut OcrEvaluationObserver<'_>,
     ) -> Result<Option<(u32, PostAdmissionOcrObservation)>, ContainedTaskError> {
         if self.fields.is_some() {
-            return self.observe_fields(game, context, page_label, observer);
+            return self.observe_fields(game, context, page_label, map, observer);
         }
         let Some(prepared) = self.prepared else {
             return Ok(None);
@@ -1727,7 +1736,10 @@ impl<'a> PostAdmissionOcrCollector<'a> {
                     ExecutionKernelCode::ContainedTaskPostAdmissionOcrEvidenceMismatch.code(),
                 )
             })?;
-            regions.insert(evaluated.target_id.clone(), evaluated.region.clone());
+            regions.insert(
+                evaluated.target_id.clone(),
+                ocr_region_device::device_ocr_region(map, &evaluated.region),
+            );
             target_observations.push(PostAdmissionOcrTargetObservation {
                 target_id: evaluated.target_id,
                 text: evaluated.text,
@@ -1802,11 +1814,16 @@ impl<'a> PostAdmissionOcrCollector<'a> {
         game: &str,
         context: &actingcommand_recognition_pack::SceneEvaluation<'_>,
         page_label: &str,
+        map: &actingcommand_display_adapter::DisplayMap,
         observer: &mut OcrEvaluationObserver<'_>,
     ) -> Result<Option<(u32, PostAdmissionOcrObservation)>, ContainedTaskError> {
         let prepared = self
             .fields
             .ok_or_else(|| ContainedTaskError::new(ExecutionKernelCode::OcrFieldsMissing.code()))?;
+        // Workflow #392 DA-2b-R: the region evidence the observation and the records keep.
+        let device = |region: &actingcommand_contract::OcrRegionEvidence| {
+            ocr_region_device::device_ocr_region(map, region)
+        };
         let declaration = &prepared.declaration;
         if !declaration
             .page_ids
@@ -1846,8 +1863,9 @@ impl<'a> PostAdmissionOcrCollector<'a> {
                     observer(&field.target_id, &evaluation)?;
                     match evaluation {
                         Ok(mut evaluated) => {
-                            result.region = Some(evaluated.region.clone());
-                            regions.insert(field.target_id.clone(), evaluated.region.clone());
+                            let region = device(&evaluated.region);
+                            result.region = Some(region.clone());
+                            regions.insert(field.target_id.clone(), region);
                             if lists_read {
                                 confidences.insert(field.id.as_str(), evaluated.confidence);
                             }
@@ -1949,14 +1967,15 @@ impl<'a> PostAdmissionOcrCollector<'a> {
                         }
                         Err(error) if error.code() == actingcommand_recognition_pack::RecognitionPackErrorCode::RegionUnresolved => {
                             result.reason = OcrFieldReason::RegionUnresolved;
-                            let region = error.region().ok_or_else(|| ContainedTaskError::new(ExecutionKernelCode::ContainedTaskPostAdmissionOcrEvidenceMismatch.code()))?.clone();
+                            let region = device(error.region().ok_or_else(|| ContainedTaskError::new(ExecutionKernelCode::ContainedTaskPostAdmissionOcrEvidenceMismatch.code()))?);
                             result.region = Some(region.clone());
                             regions.insert(field.target_id.clone(), region);
                         }
                         Err(error) => {
                             if let Some(region) = error.region() {
+                                let region = device(region);
                                 result.region = Some(region.clone());
-                                regions.insert(field.target_id.clone(),region.clone());
+                                regions.insert(field.target_id.clone(),region);
                             }
                             result.reason = OcrFieldReason::ProviderFailed;
                             let mut detail = error.to_string();
@@ -8663,6 +8682,7 @@ impl PreparedContainedTask {
                 &self.control.game,
                 &context,
                 &page_label,
+                scale.map(),
                 &mut |target, result| {
                     runtime
                         .record_ocr_evaluation(target, result)

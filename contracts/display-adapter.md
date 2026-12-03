@@ -282,7 +282,14 @@ DA-3.
   launcher is the same case.
 - **Evidence.** A recognition record's frame size is the device frame's; each recognised target's
   region is the device box that covers it (outward, section 5). The task diagnostic stream's rows
-  keep scale-frame pixels in this slice.
+  keep scale-frame pixels in this slice. Workflow #392 DA-2b-R: so do a run's OCR observations and
+  its fields report ([ocr-fields.md](ocr-fields.md)) under every map but the plain identity: a
+  region's evidence names the device frame's size, its anchor's match and the area read as the
+  device boxes that cover them (held to the frame when they lay in the scale frame), and its
+  offset and size the device box's, so the client binds the observation to the frame's
+  recognition record under every map. Before it they kept scale-frame pixels and the client's
+  projection of a run's fields on any frame but the base's size failed
+  (`runtime_official_ocr_region_frame_mismatch`).
 - **Geometry records and rebuilds.** The host builds the same map from the same frame for the
   run's task geometry. A passed observation names `display_map` (register §1.25 X7) when the map
   is not the plain identity; the identity leaves the record as it was. A frame whose size, or
@@ -705,7 +712,11 @@ with no interface revision, no new code and no record gaining a member.
   builds the map under that rule (`scale_by`, `scale_area`, `anchor_area`), with the insets the
   record's frame carried (`frame.producer.safe_insets`) when it measures on the safe area, so a
   translated run's inputs pair, each point moved with its box; a record without one builds the map
-  as before.
+  as before. Workflow #392 DA-2b-R: the conversion is `ledger-forensics`' public `input_as_sent`,
+  what the product sent for an effect intent's input by its run's records (`AsAsked`,
+  `Converted` with the input in the device's display coordinates, or `Refused`); the pairing
+  compares the input sent with it, byte for byte as before, and an interface that draws where an
+  input landed converts by the same function.
 - **The Lab's declared operations.** Until DA-5ab a Lab declared operation sent an input only on
   a frame of its package's size and refused any other, `display_map_unresolved`
   (`input_scale_unsupported`). DA-5ab replaces that refusal: its input leaves under the frame's

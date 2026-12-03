@@ -2879,6 +2879,14 @@ tests = [
 ]
 incident = ["#392 DA-2b-B"]
 
+# Workflow #392 DA-2b-R (0.12.124; contracts/display-adapter.md section 8, "Evidence"; contracts/ocr-fields.md): a 1280x720 package of schema 0.8 that reads two fields on home and makes no input, its plain text areas (1100, 500, 60, 30) and (1220, 20, 60, 25), on 1280x720 and 2560x1440 without a rule and on 1560x720 and 1334x750 under the instance's rule by height on the screen: each run completes with no input and the official client's projection of its fields (what a waiting run start reads) succeeds, both fields resolving home as on 1280x720; each field's region evidence, which the client holds equal to the OCR observation's, names the device frame's size and the device box of the area read by the hand rule: the declared areas on 1280x720, twice them on 2560x1440, moved by 280 on 1560x720, and on 1334x750 (1146, 520, 64, 33) and (1271, 20, 63, 27), the latter held to the frame's right edge; before, every frame but the base's failed the projection with runtime_official_ocr_region_frame_mismatch
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_392_da2b_r::da2b_r_a_reading_off_the_base_projects_its_fields_with_device_evidence",
+]
+incident = ["#392 DA-2b-R"]
+
 # Workflow #392 DA-2b-B fix round 1 (0.12.123; the independent review's item 3; contracts/display-adapter.md sections 8 and 9): test 2's file on the package's own 720x1280 device, rewritten to top 40 inside the first capture after the run's input, leaves the anchors on the safe area below the base: the frame gate refuses that frame at once, display_map_unresolved (translation_unsupported) at display_map_build, and the run ends with it after at most 4 captures
 [[gate]]
 coverage = "Y"

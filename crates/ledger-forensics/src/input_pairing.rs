@@ -25,6 +25,11 @@
 //! rule that measures on the safe area, the insets the record's frame carried
 //! (`frame.producer.safe_insets`), so a translated run pairs as a scaled one does. A record without
 //! a declared rule builds the map as before, byte for byte.
+//!
+//! Workflow #392 DA-2b-R: the conversion is public, [`input_as_sent`]: what the product sent for
+//! an effect intent's input by the records of its run (as asked, converted, or refused), so that
+//! an interface drawing where an input landed converts it as the pairing does. The pairing
+//! compares the input intent's input with it, byte for byte as before.
 
 use actingcommand_contract::{
     CaptureExtent, CaptureGeometryObservation, CaptureInsets, DisplayArea, EventPayload,
@@ -113,23 +118,47 @@ fn last_display_map<'a>(
         })
 }
 
-/// Workflow #392 DA-2b-B: [`sent_under`] with the map and the frame's insets of `recorded`, the
-/// geometry record in effect ([`RunDisplayMaps::in_effect`]).
-pub(crate) fn sent_as_recorded(
-    sent: &InputAction,
+/// Workflow #392 DA-2b-R: what the product sent for an effect intent's input, converted as this
+/// run's records say it was ([`input_as_sent`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SentInput {
+    /// The input itself, as asked: no map is in effect, the frame's size is not recorded, or the
+    /// map is the plain identity.
+    AsAsked,
+    /// The input in the device frame's display coordinates, as the product sends it under the
+    /// map of the record in effect.
+    Converted(InputAction),
+    /// An input the product sends nothing for: a record whose map does not build, a map it does
+    /// not send under, or a point outside its box.
+    Refused,
+}
+
+/// Workflow #392 DA-2b-R: `asked`, the input an effect intent records (base pixels), as the
+/// product sent it, by the records of its run: the effect intent's sampling evidence (`sampling`,
+/// whose source regions are the boxes its points were drawn in) and its device frame's size
+/// (`frame_extent`), and `recorded`, the run's geometry record in effect for it (the task
+/// evidence's `RunDisplayMaps::in_effect`). The map is built again as the product
+/// built it: the record's base on the effect intent's frame; under a declared rule (`declared`, the
+/// game's or the instance's) with its `scale_by`, `scale_area` and `anchor_area`, and, for a rule
+/// that measures on the safe area, the insets the record's frame carried
+/// (`frame.producer.safe_insets`). The input then goes through the product's own conversion
+/// (`DisplayMap::admit_input` and `device_input`, the host's one exit, for a backend that takes
+/// display coordinates): a point drawn in a box moves with the box's zones, and a box with no
+/// whole device pixel takes the pixel holding its centre. The task evidence pairs an input intent
+/// with its effect intent by it, and an interface draws where an input landed by it.
+pub fn input_as_sent(
     asked: &InputAction,
     sampling: Option<&InputSamplingEvidence>,
     frame_extent: Option<CaptureExtent>,
     recorded: Option<&TaskGeometryObservation>,
-) -> bool {
+) -> SentInput {
     let insets = recorded
         .and_then(|record| record.frame.as_ref())
         .and_then(|frame| match &frame.producer {
             CaptureGeometryObservation::Observed(geometry) => geometry.safe_insets,
             _ => None,
         });
-    sent_under(
-        sent,
+    input_under(
         asked,
         sampling,
         frame_extent,
@@ -138,7 +167,27 @@ pub(crate) fn sent_as_recorded(
     )
 }
 
-/// Tests only: [`sent_under`] with no insets recorded.
+/// Workflow #392 DA-2b-B: whether `sent`, the input an input intent records, is `asked`, the
+/// input of the effect intent it came from, as the product sent it under the records of its run
+/// (`sampling`, `frame_extent` and `recorded`, the geometry record in effect,
+/// [`RunDisplayMaps::in_effect`]). Workflow #392 DA-2b-R: by [`input_as_sent`]; `sent` must be
+/// `asked` byte for byte when it is sent as asked, the conversion when it is converted, and
+/// nothing pairs with an input the product refuses.
+pub(crate) fn sent_as_recorded(
+    sent: &InputAction,
+    asked: &InputAction,
+    sampling: Option<&InputSamplingEvidence>,
+    frame_extent: Option<CaptureExtent>,
+    recorded: Option<&TaskGeometryObservation>,
+) -> bool {
+    pairs(
+        sent,
+        asked,
+        input_as_sent(asked, sampling, frame_extent, recorded),
+    )
+}
+
+/// Tests only: [`sent_as_recorded`] on a record that names `display_map` and no insets.
 #[cfg(test)]
 pub(crate) fn sent_as_asked(
     sent: &InputAction,
@@ -147,30 +196,41 @@ pub(crate) fn sent_as_asked(
     frame_extent: Option<CaptureExtent>,
     display_map: Option<&TaskGeometryDisplayMap>,
 ) -> bool {
-    sent_under(sent, asked, sampling, frame_extent, display_map, None)
+    pairs(
+        sent,
+        asked,
+        input_under(asked, sampling, frame_extent, display_map, None),
+    )
 }
 
-/// Whether `sent`, the input an input intent records, is `asked`, the input of the effect intent
-/// it came from, as the Runtime sends it. With the run's map in effect (`display_map`) and the
-/// effect intent's device frame (`frame_extent`), `asked` goes through the product's conversion
-/// on the map of that base and frame, the effect intent's sampling regions its boxes, for a
-/// backend that takes display coordinates (the host's one exit): an input the product refuses
-/// (a map it does not send under, a point outside its box) pairs with nothing, and a point the
-/// product moves into its device box (Workflow #392 DA-NEAREST) pairs where it was moved. Without
-/// a map, or without the frame's size, `sent` must be `asked` byte for byte. Workflow #392
-/// DA-2b-B: a record of a declared rule (`declared`, the game's or the instance's) builds the map
-/// under that rule, with `insets` (the record's frame's) when the rule measures on the safe area,
-/// so a translated run's inputs pair; a record without one builds it as before.
-fn sent_under(
-    sent: &InputAction,
+/// Whether `sent` is what the product sent for `asked`, `as_sent`.
+fn pairs(sent: &InputAction, asked: &InputAction, as_sent: SentInput) -> bool {
+    match as_sent {
+        SentInput::AsAsked => sent == asked,
+        SentInput::Converted(device) => device == *sent,
+        SentInput::Refused => false,
+    }
+}
+
+/// What the product sent for `asked`, the input of an effect intent. With the run's map in effect
+/// (`display_map`) and the effect intent's device frame (`frame_extent`), `asked` goes through the
+/// product's conversion on the map of that base and frame, the effect intent's sampling regions
+/// its boxes, for a backend that takes display coordinates (the host's one exit): an input the
+/// product refuses (a map it does not send under, a point outside its box) is refused, and a point
+/// the product moves into its device box (Workflow #392 DA-NEAREST) is converted where it was
+/// moved. Without a map, or without the frame's size, it is sent as asked. Workflow #392 DA-2b-B:
+/// a record of a declared rule (`declared`, the game's or the instance's) builds the map under that
+/// rule, with `insets` (the record's frame's) when the rule measures on the safe area, so a
+/// translated run's inputs convert; a record without one builds it as before.
+fn input_under(
     asked: &InputAction,
     sampling: Option<&InputSamplingEvidence>,
     frame_extent: Option<CaptureExtent>,
     display_map: Option<&TaskGeometryDisplayMap>,
     insets: Option<CaptureInsets>,
-) -> bool {
+) -> SentInput {
     let (Some(frame), Some(recorded)) = (frame_extent, display_map) else {
-        return sent == asked;
+        return SentInput::AsAsked;
     };
     let rule = recorded.declared.then_some(DisplayRule {
         scale_by: recorded.scale_by,
@@ -196,10 +256,10 @@ fn sent_under(
             .ok()
         })
     else {
-        return false;
+        return SentInput::Refused;
     };
     if map.is_plain_identity() {
-        return sent == asked;
+        return SentInput::AsAsked;
     }
     let boxes = sampling.map_or_else(Vec::new, |sampling| {
         sampling
@@ -215,10 +275,11 @@ fn sent_under(
             })
             .collect()
     });
-    map.admit_input(asked).is_ok()
-        && map
-            .device_input(asked, &boxes, InputCoordinates::Display)
-            .is_ok_and(|device| device == *sent)
+    if map.admit_input(asked).is_err() {
+        return SentInput::Refused;
+    }
+    map.device_input(asked, &boxes, InputCoordinates::Display)
+        .map_or(SentInput::Refused, SentInput::Converted)
 }
 
 #[cfg(test)]
@@ -230,6 +291,7 @@ mod tests {
     use super::*;
     use actingcommand_contract::{
         DisplayArea, DisplayMapKind, DisplayScaleBy, InputPathPoint, InputSamplingRegion,
+        TaskGeometryConclusion, TaskGeometryPhase,
     };
 
     fn extent(width: u32, height: u32) -> CaptureExtent {
@@ -606,5 +668,147 @@ mod tests {
                 None
             ));
         }
+    }
+
+    /// Workflow #392 DA-2b-R: a run's geometry record that names `display_map`, as the task
+    /// evidence finds it in effect for an effect intent.
+    fn recorded(display_map: TaskGeometryDisplayMap) -> TaskGeometryObservation {
+        TaskGeometryObservation {
+            phase: TaskGeometryPhase::Initial,
+            frame: None,
+            observation: None,
+            conclusion: TaskGeometryConclusion::Pass,
+            trigger: None,
+            original_failure: None,
+            unavailable: None,
+            display_map: Some(display_map),
+        }
+    }
+
+    /// The `display_map` a geometry record names for a 1280x720 package under a declared rule by
+    /// height on the screen: the scale `num / den`, the scale space `width` x 720.
+    fn by_height(num: u32, den: u32, width: u32) -> TaskGeometryDisplayMap {
+        TaskGeometryDisplayMap {
+            kind: DisplayMapKind::Translate,
+            scale_num: num,
+            scale_den: den,
+            scale_width: width,
+            scale_height: 720,
+            base_width: 1280,
+            base_height: 720,
+            scale_by: DisplayScaleBy::Height,
+            scale_area: DisplayArea::Screen,
+            anchor_area: DisplayArea::Screen,
+            insets_source: None,
+            declared: true,
+        }
+    }
+
+    /// Workflow #392 DA-2b-R (the work order's values, recorded on a 1334x750 device): with no
+    /// rule (each axis its own factor, 667/640 across and 25/24 down) the tap (22, 234) drawn in
+    /// the one-pixel box (22, 234, 1, 1), which keeps no whole device pixel inward, was sent at the
+    /// pixel holding the box's centre, (23, 244). Under the rule by height on the screen (25/24,
+    /// the scale frame 1281x720, room 1 across): the same tap at (23, 244); (466, 283) in
+    /// (466, 283, 1, 1), its box in the middle third (moved by half the room, 0), at (485, 295);
+    /// (1229, 24) in (1220, 20, 20, 25), its box in the last third (moved by 1), at (1281, 25),
+    /// 1230 · 25/24 = 1281.25. The pairing pairs each with that input, not with the input asked.
+    #[test]
+    fn da2b_r_input_as_sent_gives_the_inputs_recorded_on_1334x750() {
+        let device = Some(extent(1334, 750));
+        let unruled = recorded(scale_record((1280, 720), 667, 640));
+        let ruled = recorded(by_height(25, 24, 1281));
+        for (record, asked, drawn, sent) in [
+            (&unruled, tap(22, 234), (22, 234, 1, 1), tap(23, 244)),
+            (&ruled, tap(22, 234), (22, 234, 1, 1), tap(23, 244)),
+            (&ruled, tap(466, 283), (466, 283, 1, 1), tap(485, 295)),
+            (&ruled, tap(1229, 24), (1220, 20, 20, 25), tap(1281, 25)),
+        ] {
+            let sampling = sampling(&[drawn]);
+            assert_eq!(
+                input_as_sent(&asked, Some(&sampling), device, Some(record)),
+                SentInput::Converted(sent.clone()),
+                "{asked:?} in {drawn:?}"
+            );
+            assert!(sent_as_recorded(
+                &sent,
+                &asked,
+                Some(&sampling),
+                device,
+                Some(record)
+            ));
+            assert!(!sent_as_recorded(
+                &asked,
+                &asked,
+                Some(&sampling),
+                device,
+                Some(record)
+            ));
+        }
+    }
+
+    /// Workflow #392 DA-2b-R: on 1560x720 under the rule by height on the screen (scale 1, room
+    /// 280 across) a point drawn in a box moves with the third of the box's centre: (120, 320) in
+    /// (100, 300, 40, 40), the first third, at (120, 320); (440, 320) in (420, 300, 40, 40),
+    /// across the first third line with its centre 440 in the middle third, at (580, 320), moved
+    /// by 140; (1200, 320) in (1180, 300, 40, 40), the last third, at (1480, 320), moved by 280.
+    #[test]
+    fn da2b_r_input_as_sent_moves_each_point_with_its_box_on_1560x720() {
+        let device = Some(extent(1560, 720));
+        let record = recorded(by_height(1, 1, 1560));
+        for (asked, drawn, sent) in [
+            (tap(120, 320), (100, 300, 40, 40), tap(120, 320)),
+            (tap(440, 320), (420, 300, 40, 40), tap(580, 320)),
+            (tap(1200, 320), (1180, 300, 40, 40), tap(1480, 320)),
+        ] {
+            assert_eq!(
+                input_as_sent(&asked, Some(&sampling(&[drawn])), device, Some(&record)),
+                SentInput::Converted(sent),
+                "{asked:?} in {drawn:?}"
+            );
+        }
+    }
+
+    /// Workflow #392 DA-2b-R: an input on a frame of the base's size is sent as asked, with no
+    /// record in effect (the plain identity names no map) and under a record whose rule maps
+    /// 1280x720 to itself; so is one whose effect intent recorded no frame size. An input the
+    /// product sends nothing for is refused: under the rule by height a 1440x1080 frame (its scale
+    /// frame 960x720, narrower than the base) is a translation the input side does not send under,
+    /// and on 1560x720 the tap (500, 320) lies outside the box (100, 300, 40, 40) it was drawn in.
+    #[test]
+    fn da2b_r_input_as_sent_is_as_asked_on_the_base_and_refused_where_nothing_is_sent() {
+        let asked = tap(22, 234);
+        let drawn = sampling(&[(22, 234, 1, 1)]);
+        let base = Some(extent(1280, 720));
+        let identity = recorded(by_height(1, 1, 1280));
+        for (frame_extent, record) in [
+            (base, None),
+            (base, Some(&identity)),
+            (None, Some(&identity)),
+        ] {
+            assert_eq!(
+                input_as_sent(&asked, Some(&drawn), frame_extent, record),
+                SentInput::AsAsked
+            );
+        }
+        let narrow = recorded(by_height(3, 2, 960));
+        assert_eq!(
+            input_as_sent(
+                &asked,
+                Some(&drawn),
+                Some(extent(1440, 1080)),
+                Some(&narrow)
+            ),
+            SentInput::Refused
+        );
+        let wide = recorded(by_height(1, 1, 1560));
+        assert_eq!(
+            input_as_sent(
+                &tap(500, 320),
+                Some(&sampling(&[(100, 300, 40, 40)])),
+                Some(extent(1560, 720)),
+                Some(&wide)
+            ),
+            SentInput::Refused
+        );
     }
 }
