@@ -36,7 +36,9 @@
 //! The line of `front` holds of those notifications ([`AppState`]) the one bundle's own state, its
 //! pid, its time and how it was told, and of every application a count alone.
 
-use crate::gesture::{FrameOrientation, FrameSize, Normalized, Performed};
+use crate::gesture::{
+    Clearing, FrameOrientation, FrameSize, Normalized, Performed, StreamWay, Streams,
+};
 use crate::key::DeviceKey;
 use crate::matching::Look;
 use crate::redact;
@@ -279,6 +281,11 @@ pub enum Problem {
     /// than `Running` and `Suspended` (its text, cut as a service's name is, in `state`; none when
     /// it held none).
     StateUnrecognized,
+    /// (ACIB-WAYS) A gesture given `--stream kept`: the display service's status of its media
+    /// stream server, read before anything else is asked, does not say a stream is on (it holds no
+    /// `streamConfig` that is not empty; the line's `stream_status` shows its shape). The HID
+    /// service was not connected and no report was sent; no stream was started or stopped.
+    StreamNotOn,
 }
 
 /// How a request failed, by this program's own words: what the library's error tells apart, and
@@ -1047,7 +1054,8 @@ pub enum Stage {
     /// (ACIB-TOUCH) `hid-probe`: the display service's media support information.
     MediaSupport,
     /// (ACIB-TOUCH) `hid-probe` and `stream` (with the stream on): the display service's status of
-    /// its media stream server.
+    /// its media stream server; (ACIB-WAYS) a gesture given `--stream kept`, in place of the
+    /// stream's start and settle.
     StreamStatus,
     /// (ACIB-TOUCH) `stream` and the gestures: the stream's two sockets inside the tunnel, then the
     /// start of the audio stream and of the video stream, each answered.
@@ -2026,12 +2034,18 @@ pub struct StreamFacts {
 /// (ACIB-TOUCH) `acib stream --device <n> [--hold-ms <ms>]`: the stream started, held (`held_ms`,
 /// at most `hold_ms`), the display service's status read while it is on (`status`), the stream
 /// stopped and the status read again (`stopped_status`). A problem of the start or the stop is the
-/// line's (status 1); the two reads are parts.
+/// line's (status 1); the two reads are parts. (ACIB-WAYS) `streams` names `video` when the video
+/// stream alone was asked for, and `leave_on` is true when `--leave-on` was given (each absent
+/// otherwise); a stream started whole is then left on: `stopped` false, no `stopped_status`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct StreamLine {
     pub command: CommandName,
     pub device: u32,
     pub hold_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub streams: Option<Streams>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub leave_on: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub held_ms: Option<u64>,
     pub stream: StreamFacts,
@@ -2051,7 +2065,13 @@ pub struct StreamLine {
 /// gesture's points in the normalized space as sent (its press, then where each move ends), its
 /// planned length, what the runner did (`gesture`: named once the clearing was tried; `released`
 /// says whether the lift was sent), what was done with the stream, and the problem with its
-/// error's kind.
+/// error's kind. (ACIB-WAYS) `streams`, `clearing` and `stream_way` name the way asked for when it
+/// is not the default (`video`, `off`, `kept`), each absent otherwise; of `kept`, `stream_status`
+/// is the display service's status read in place of the stream's start (a part, as `stream`'s
+/// `status` is). A status that could not be read names why there alone (`failed` with its
+/// `error_kind`, `no_answer`, `not_asked`), with no `problem`, status 1. Of `tap --repeat` above
+/// one press, `repeat` is the number of presses asked for (absent otherwise), `planned_ms` the
+/// length from the first press to the last lift, and the gesture's `reports` the presses sent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Touch {
     pub command: CommandName,
@@ -2060,6 +2080,16 @@ pub struct Touch {
     pub orientation: FrameOrientation,
     pub points: Vec<Normalized>,
     pub planned_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repeat: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub streams: Option<Streams>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clearing: Option<Clearing>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stream_way: Option<StreamWay>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stream_status: Option<Part>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gesture: Option<Performed>,
     pub stream: StreamFacts,
@@ -2075,11 +2105,14 @@ pub struct Touch {
 /// (every contact identity, 0 to 4, lifted) was sent (`cleared`, and the kind of its error), what
 /// was done with the stream (`stream`: `release` starts one of its own, as a gesture does, and
 /// stops every stream, its own and one an earlier run left), the display service's status once
-/// the stream is stopped (`stopped_status`), and the problem with its error's kind.
+/// the stream is stopped (`stopped_status`), and the problem with its error's kind. (ACIB-WAYS)
+/// `streams` names `video` when its own stream was the video stream alone (absent otherwise).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ReleaseLine {
     pub command: CommandName,
     pub device: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub streams: Option<Streams>,
     pub cleared: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clear_error_kind: Option<ErrorKind>,
@@ -2567,7 +2600,14 @@ impl Line {
                     && probe.hid_surfaces.outcome == answered
             }
             Self::Stream(stream) => stream.problem.is_none(),
-            Self::Touch(touch) => touch.problem.is_none(),
+            // (ACIB-WAYS) Of `--stream kept`, a status not read is no answer either.
+            Self::Touch(touch) => {
+                touch.problem.is_none()
+                    && touch
+                        .stream_status
+                        .as_ref()
+                        .is_none_or(|status| status.outcome == PartOutcome::Answered)
+            }
             Self::Front(front) => front.problem.is_none(),
             Self::Release(release) => release.problem.is_none(),
             Self::AppStateProbe(probe) => probe.problem.is_none(),

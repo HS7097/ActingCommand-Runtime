@@ -4,9 +4,12 @@
 //! pixel of a frame lands in the touchscreen's normalized space ([`normalize`]), what a command
 //! line of `tap`, `long-tap`, `swipe` and `drag` asks ([`touch_request`]), the schedule of a
 //! gesture's reports ([`Gesture::plan`]), and the runner that sends them through a [`Pad`]
-//! ([`perform`]), which lifts the contact however the gesture ends; (ACIB-FRONT) and `release`'s
-//! clearing alone ([`release_all`]). Nothing here reaches the phone: `hid.rs` gives the runner the
-//! phone's HID service as its pad, the tests a pad of their own with a clock of their own.
+//! ([`perform_with`]), which lifts the contact however the gesture ends; (ACIB-FRONT) and
+//! `release`'s clearing alone ([`release_all`]); (ACIB-WAYS) and the ways a touch command may be
+//! asked to go about its stream and its clearing ([`Streams`], [`Clearing`], [`StreamWay`]), none
+//! of which changes a command line that does not name them. Nothing here reaches the phone:
+//! `hid.rs` gives the runner the phone's HID service as its pad, the tests a pad of their own with
+//! a clock of their own.
 
 use crate::answer::{CommandName, ErrorKind, Problem};
 use crate::args::number;
@@ -55,6 +58,16 @@ pub const DEFAULT_LONG_TAP_MS: u64 = 1_000;
 pub const DEFAULT_SWIPE_MS: u64 = 300;
 /// How long `stream` holds the stream when `--hold-ms` does not say.
 pub const DEFAULT_STREAM_HOLD_MS: u64 = 3_000;
+/// (ACIB-WAYS) The most presses `tap --repeat` takes.
+pub const MAX_REPEAT: u32 = 20;
+/// (ACIB-WAYS) How long from one press of `tap --repeat` to the next when `--every-ms` does not
+/// say.
+pub const DEFAULT_EVERY_MS: u64 = 700;
+/// (ACIB-WAYS) The shortest `--every-ms`: a tap's hold, so that each press is lifted before the
+/// next is pressed.
+pub const MIN_EVERY_MS: u64 = TAP_HOLD_MS;
+/// (ACIB-WAYS) The longest `--every-ms`.
+pub const MAX_EVERY_MS: u64 = 60_000;
 /// The largest side of a frame `--frame` takes.
 const LARGEST_SIDE: u32 = 16_384;
 
@@ -352,8 +365,9 @@ fn between(from: Normalized, to: Normalized, part: u64, whole: u64) -> Normalize
 }
 
 /// The raw values of the options of the touch commands, as the command line gave them (`args.rs`
-/// reads them; [`touch_request`] and [`stream_hold`] judge them). `--hold-ms` and `--duration-ms`
-/// are read as numbers already.
+/// reads them; [`touch_request`], [`stream_hold`], [`stream_ways`] and [`release_streams`] judge
+/// them). `--hold-ms` and `--duration-ms` are read as numbers already; (ACIB-WAYS) `--leave-on` is
+/// a flag without a value.
 #[derive(Debug, Default)]
 pub struct TouchOptions {
     pub frame: Option<String>,
@@ -366,6 +380,18 @@ pub struct TouchOptions {
     pub duration_ms: Option<u64>,
     pub segment_ms: Option<String>,
     pub pauses_ms: Option<String>,
+    /// (ACIB-WAYS) `--streams`, of `stream`, the gestures and `release`.
+    pub streams: Option<String>,
+    /// (ACIB-WAYS) `--clearing`, of the gestures.
+    pub clearing: Option<String>,
+    /// (ACIB-WAYS) `--stream`, of the gestures.
+    pub stream: Option<String>,
+    /// (ACIB-WAYS) `--leave-on`, of `stream`.
+    pub leave_on: bool,
+    /// (ACIB-WAYS) `--repeat`, of `tap`, read as a number.
+    pub repeat: Option<u64>,
+    /// (ACIB-WAYS) `--every-ms`, of `tap` beside `--repeat`, read as a number.
+    pub every_ms: Option<u64>,
 }
 
 impl TouchOptions {
@@ -382,6 +408,12 @@ impl TouchOptions {
             duration_ms,
             segment_ms,
             pauses_ms,
+            streams,
+            clearing,
+            stream,
+            leave_on,
+            repeat,
+            every_ms,
         } = self;
         [
             frame,
@@ -392,22 +424,302 @@ impl TouchOptions {
             points,
             segment_ms,
             pauses_ms,
+            streams,
+            clearing,
+            stream,
         ]
         .iter()
         .all(|text| text.is_none())
             && hold_ms.is_none()
             && duration_ms.is_none()
+            && !*leave_on
+            && repeat.is_none()
+            && every_ms.is_none()
     }
 }
 
-/// What `tap`, `long-tap`, `swipe` or `drag` asks: the command, the frame and how it is read, and
-/// the gesture, its points already in the normalized space.
+/// (ACIB-WAYS) How many times `tap` presses at its point in one run (`--repeat`, 1 to
+/// [`MAX_REPEAT`], default 1) and how long from one press to the next (`--every-ms`,
+/// [`MIN_EVERY_MS`] to [`MAX_EVERY_MS`], default [`DEFAULT_EVERY_MS`], given only beside a
+/// `--repeat` above 1). Each press is the tap's own (held [`TAP_HOLD_MS`]) and is lifted before the
+/// next; the default is one press, the tap of before.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Repeat {
+    pub count: u32,
+    pub every_ms: u64,
+}
+
+impl Default for Repeat {
+    fn default() -> Self {
+        Self {
+            count: 1,
+            every_ms: DEFAULT_EVERY_MS,
+        }
+    }
+}
+
+impl Repeat {
+    /// From the first press to the press `press` (counted from 0).
+    fn offset(self, press: u32) -> Duration {
+        Duration::from_millis(self.every_ms * u64::from(press))
+    }
+
+    /// From the first press of `gesture`, pressed so, to its last lift, in milliseconds: the last
+    /// press's offset and the gesture's own length (of one press, [`Gesture::duration_ms`]).
+    pub fn span_ms(self, gesture: &Gesture) -> u64 {
+        self.every_ms * u64::from(self.count.saturating_sub(1)) + gesture.duration_ms()
+    }
+}
+
+/// (ACIB-WAYS) The presses the touch command `command` asks with `options`: `--repeat` and
+/// `--every-ms`, `tap`'s alone; the default (one press) when neither is given; `None` for either on
+/// another command, a count or an interval out of its bounds, and `--every-ms` without a
+/// `--repeat` above 1.
+fn repeat_of(command: &str, options: &TouchOptions) -> Option<Repeat> {
+    match (options.repeat, options.every_ms) {
+        (None, None) => Some(Repeat::default()),
+        (Some(count), every_ms) if command == "tap" => {
+            let count = u32::try_from(count)
+                .ok()
+                .filter(|count| (1..=MAX_REPEAT).contains(count))?;
+            match every_ms {
+                None => Some(Repeat {
+                    count,
+                    ..Repeat::default()
+                }),
+                Some(ms) if count > 1 && (MIN_EVERY_MS..=MAX_EVERY_MS).contains(&ms) => {
+                    Some(Repeat {
+                        count,
+                        every_ms: ms,
+                    })
+                }
+                Some(_) => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// (ACIB-WAYS) A leg of the screen's media stream: its audio stream or its video stream, each
+/// started by a request of its own on the command's one session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Leg {
+    Audio,
+    Video,
+}
+
+/// (ACIB-WAYS) Which legs of the screen's media stream a command starts (`--streams`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Streams {
+    /// The audio stream, then the video stream (the way of every command before ACIB-WAYS).
+    #[default]
+    AudioVideo,
+    /// The video stream alone: one socket, one start, no audio stream.
+    Video,
+}
+
+impl Streams {
+    /// Every word `--streams` takes, in the order the README names them.
+    const ALL: [Self; 2] = [Self::AudioVideo, Self::Video];
+
+    /// The word, as `--streams` takes it and the line names it.
+    const fn word(self) -> &'static str {
+        match self {
+            Self::AudioVideo => "audio_video",
+            Self::Video => "video",
+        }
+    }
+
+    /// The way `word` names, if it names one (exactly, case included).
+    fn from_word(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|way| way.word() == word)
+    }
+
+    /// The legs started, in the order their sockets are made and their starts sent.
+    pub const fn legs(self) -> &'static [Leg] {
+        match self {
+            Self::AudioVideo => &[Leg::Audio, Leg::Video],
+            Self::Video => &[Leg::Video],
+        }
+    }
+}
+
+/// (ACIB-WAYS) Whether a gesture sends the clearing before its press (`--clearing`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Clearing {
+    /// The clearing, every identity lifted, before the press.
+    #[default]
+    On,
+    /// No clearing: the press is the first report; the gesture's own lift is sent as ever.
+    Off,
+}
+
+impl Clearing {
+    /// Every word `--clearing` takes, in the order the README names them.
+    const ALL: [Self; 2] = [Self::On, Self::Off];
+
+    /// The word, as `--clearing` takes it and the line names it.
+    const fn word(self) -> &'static str {
+        match self {
+            Self::On => "on",
+            Self::Off => "off",
+        }
+    }
+
+    /// The way `word` names, if it names one (exactly, case included).
+    fn from_word(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|way| way.word() == word)
+    }
+}
+
+/// (ACIB-WAYS) Under whose stream a gesture touches (`--stream`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StreamWay {
+    /// A stream of its own, started before and stopped after.
+    #[default]
+    Own,
+    /// A stream already on (`stream --leave-on` left it): none started, none stopped.
+    Kept,
+}
+
+impl StreamWay {
+    /// Every word `--stream` takes, in the order the README names them.
+    const ALL: [Self; 2] = [Self::Own, Self::Kept];
+
+    /// The word, as `--stream` takes it and the line names it.
+    const fn word(self) -> &'static str {
+        match self {
+            Self::Own => "own",
+            Self::Kept => "kept",
+        }
+    }
+
+    /// The way `word` names, if it names one (exactly, case included).
+    fn from_word(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|way| way.word() == word)
+    }
+}
+
+/// (ACIB-WAYS) How a gesture goes about its stream and its clearing; the default is the way of
+/// every gesture before ACIB-WAYS.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TouchWays {
+    pub streams: Streams,
+    pub clearing: Clearing,
+    pub stream: StreamWay,
+}
+
+/// (ACIB-WAYS) Which legs `stream` starts, and whether it leaves them on (`--leave-on`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct StreamWays {
+    pub streams: Streams,
+    pub leave_on: bool,
+}
+
+/// (ACIB-WAYS) `value`, when it is not its type's default: what a line names of a way, which it
+/// names only when the command line asked for another than the default.
+pub fn unless_default<T: Default + PartialEq>(value: T) -> Option<T> {
+    (value != T::default()).then_some(value)
+}
+
+/// (ACIB-WAYS) The way the word `given` names, read by `from_word`; the default when none is
+/// given; `None` for a word that names none.
+fn chosen<T: Default>(given: Option<&str>, from_word: fn(&str) -> Option<T>) -> Option<T> {
+    match given {
+        None => Some(T::default()),
+        Some(word) => from_word(word),
+    }
+}
+
+/// (ACIB-WAYS) The ways a gesture's command line names: `--streams`, `--clearing` and `--stream`,
+/// each its default when not given; `None` for a word of none of them, for `--leave-on`, which is
+/// `stream`'s alone, and for `--stream kept` beside any `--streams` (a kept stream is started by
+/// none).
+fn touch_ways(options: &TouchOptions) -> Option<TouchWays> {
+    if options.leave_on {
+        return None;
+    }
+    let stream = chosen(options.stream.as_deref(), StreamWay::from_word)?;
+    if stream == StreamWay::Kept && options.streams.is_some() {
+        return None;
+    }
+    Some(TouchWays {
+        streams: chosen(options.streams.as_deref(), Streams::from_word)?,
+        clearing: chosen(options.clearing.as_deref(), Clearing::from_word)?,
+        stream,
+    })
+}
+
+/// (ACIB-WAYS) The ways `stream`'s command line names: `--streams` (its default when not given)
+/// and `--leave-on`; `None` for a word of no way. The options `stream` does not take are
+/// [`stream_hold`]'s to refuse.
+pub fn stream_ways(options: &TouchOptions) -> Option<StreamWays> {
+    Some(StreamWays {
+        streams: chosen(options.streams.as_deref(), Streams::from_word)?,
+        leave_on: options.leave_on,
+    })
+}
+
+/// (ACIB-WAYS) The legs `release`'s command line names (`--streams`, its default when not given);
+/// `None` for a word of no way, and for any other option of the touch commands.
+pub fn release_streams(options: &TouchOptions) -> Option<Streams> {
+    let TouchOptions {
+        frame,
+        orientation,
+        at,
+        from,
+        to,
+        points,
+        hold_ms,
+        duration_ms,
+        segment_ms,
+        pauses_ms,
+        streams,
+        clearing,
+        stream,
+        leave_on,
+        repeat,
+        every_ms,
+    } = options;
+    let others = [
+        frame,
+        orientation,
+        at,
+        from,
+        to,
+        points,
+        segment_ms,
+        pauses_ms,
+        clearing,
+        stream,
+    ]
+    .iter()
+    .all(|text| text.is_none())
+        && hold_ms.is_none()
+        && duration_ms.is_none()
+        && !*leave_on
+        && repeat.is_none()
+        && every_ms.is_none();
+    if !others {
+        return None;
+    }
+    chosen(streams.as_deref(), Streams::from_word)
+}
+
+/// What `tap`, `long-tap`, `swipe` or `drag` asks: the command, the frame and how it is read, the
+/// gesture, its points already in the normalized space, (ACIB-WAYS) how many times it is pressed
+/// (`tap --repeat`; once of every other) and how it goes about its stream and its clearing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TouchRequest {
     pub command: CommandName,
     pub frame: FrameSize,
     pub orientation: FrameOrientation,
     pub gesture: Gesture,
+    pub repeat: Repeat,
+    pub ways: TouchWays,
 }
 
 /// The gesture the touch command `command` (`tap`, `long-tap`, `swipe` or `drag`) asks with
@@ -419,11 +731,16 @@ pub struct TouchRequest {
 /// duration 1 to [`MAX_GESTURE_MS`] (a pause 0 to it), the whole gesture at most
 /// [`MAX_GESTURE_MS`], and with [`RESERVE_MS`] no longer than `timeout_ms`: else `None`, which the
 /// command line answers `command_line_invalid`. Any option of another touch command is refused.
+/// (ACIB-WAYS) `--streams`, `--clearing` and `--stream` are read by [`touch_ways`]; `tap`'s
+/// `--repeat` and `--every-ms` by [`repeat_of`], and the whole gesture's length is then from its
+/// first press to its last lift ([`Repeat::span_ms`]).
 pub fn touch_request(
     command: &str,
     options: &TouchOptions,
     timeout_ms: u64,
 ) -> Option<TouchRequest> {
+    let ways = touch_ways(options)?;
+    let repeat = repeat_of(command, options)?;
     let frame = FrameSize::from_text(options.frame.as_deref()?)?;
     let orientation = FrameOrientation::from_word(options.orientation.as_deref()?)?;
     if !orientation.fits(frame) {
@@ -491,13 +808,15 @@ pub fn touch_request(
         }
         _ => return None,
     };
-    let planned = gesture.duration_ms();
+    let planned = repeat.span_ms(&gesture);
     (planned <= MAX_GESTURE_MS && planned.checked_add(RESERVE_MS)? <= timeout_ms).then_some(
         TouchRequest {
             command,
             frame,
             orientation,
             gesture,
+            repeat,
+            ways,
         },
     )
 }
@@ -505,6 +824,8 @@ pub fn touch_request(
 /// How long `stream` holds the stream, from `options` (`--hold-ms` alone, 0 to
 /// [`MAX_GESTURE_MS`], default [`DEFAULT_STREAM_HOLD_MS`]) under a command whose deadline is
 /// `timeout_ms` (the hold and [`RESERVE_MS`] no longer than it); `None` for any other option.
+/// (ACIB-WAYS) `--streams` and `--leave-on` are `stream`'s too, read by [`stream_ways`];
+/// `--clearing`, `--stream`, `--repeat` and `--every-ms` are not.
 pub fn stream_hold(options: &TouchOptions, timeout_ms: u64) -> Option<u64> {
     let TouchOptions {
         frame,
@@ -517,6 +838,12 @@ pub fn stream_hold(options: &TouchOptions, timeout_ms: u64) -> Option<u64> {
         duration_ms,
         segment_ms,
         pauses_ms,
+        streams: _,
+        clearing,
+        stream,
+        leave_on: _,
+        repeat,
+        every_ms,
     } = options;
     let others = [
         frame,
@@ -527,10 +854,14 @@ pub fn stream_hold(options: &TouchOptions, timeout_ms: u64) -> Option<u64> {
         points,
         segment_ms,
         pauses_ms,
+        clearing,
+        stream,
     ]
     .iter()
     .all(|text| text.is_none())
-        && duration_ms.is_none();
+        && duration_ms.is_none()
+        && repeat.is_none()
+        && every_ms.is_none();
     let hold = hold_ms.unwrap_or(DEFAULT_STREAM_HOLD_MS);
     (others && hold <= MAX_GESTURE_MS && hold.checked_add(RESERVE_MS)? <= timeout_ms)
         .then_some(hold)
@@ -629,9 +960,14 @@ pub enum Ended {
 /// error), whether the press was sent, how many touch reports were sent (the press among them),
 /// how the touches ended (and the kind of a failed one's error), whether the lift was sent (and
 /// the kind of its error). `ended` and `released` are named only once a touch was tried, and then
-/// always: whatever ended the touches, the lift is sent.
+/// always: whatever ended the touches, the lift is sent. (ACIB-WAYS) Whether the clearing was asked
+/// for (`clearing`) is not a member of its own here: the line names `clearing` beside the gesture
+/// when it was not. Of `tap --repeat`, `reports` is the number of presses sent (the lifts between
+/// them are not counted); the line names the presses asked for beside it (`repeat`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Performed {
+    #[serde(skip)]
+    pub clearing: Clearing,
     pub cleared: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clear_error_kind: Option<ErrorKind>,
@@ -652,9 +988,10 @@ impl Performed {
     /// (`release_all_failed`), or no time was left for the clearing or the gesture (`no_time_left`;
     /// nothing was pressed); the lift not sent (`release_failed`, before any other: the phone may
     /// hold the press); a touch failed (`touch_send_failed`); the deadline came first
-    /// (`gesture_deadline_reached`); none when every report and the lift were sent.
+    /// (`gesture_deadline_reached`); none when every report and the lift were sent. (ACIB-WAYS) A
+    /// clearing not asked for (`--clearing off`) is no problem: it was not sent.
     pub fn problem(&self) -> Option<(Problem, Option<ErrorKind>)> {
-        if !self.cleared {
+        if !self.cleared && self.clearing == Clearing::On {
             return Some(match self.clear_error_kind {
                 Some(kind) => (Problem::ReleaseAllFailed, Some(kind)),
                 None => (Problem::NoTimeLeft, None),
@@ -675,19 +1012,62 @@ impl Performed {
     }
 }
 
-/// Sends `gesture` through `pad`: first the clearing ([`Report::LiftAll`], by `gesture_by`;
-/// failed or late, nothing is pressed); then, when the whole schedule ([`Gesture::plan`]) still
-/// ends by `gesture_by`, each touch at its time, each by `gesture_by`, until the last is sent, one
-/// fails, or `gesture_by` comes; then, however the touches ended, the lift of [`IDENTITY`] where
-/// the last touch was tried, by `release_by` (of a completed gesture, at its planned time).
+/// [`perform_with`] with the clearing sent, as every gesture sends it unless `--clearing off`
+/// says not to: the runner the tests of ACIB-TOUCH drive.
+#[cfg(test)]
 pub(crate) async fn perform<P: Pad>(
     pad: &mut P,
     gesture: &Gesture,
     gesture_by: Duration,
     release_by: Duration,
 ) -> Performed {
+    perform_with(
+        pad,
+        gesture,
+        gesture_by,
+        release_by,
+        Clearing::On,
+        Repeat::default(),
+    )
+    .await
+}
+
+/// How the touches end when one of their reports (ACIB-WAYS: a lift between two presses among
+/// them) was not sent: the library failed it (`send_error_kind`), or its deadline came first.
+fn cut_short(unsent: Unsent, performed: &mut Performed) -> Ended {
+    match unsent {
+        Unsent::Failed(kind) => {
+            performed.send_error_kind = Some(kind);
+            Ended::SendFailed
+        }
+        Unsent::Late => Ended::DeadlineReached,
+    }
+}
+
+/// Sends `gesture` through `pad`: first the clearing ([`Report::LiftAll`], by `gesture_by`;
+/// failed or late, nothing is pressed); then, when the whole schedule ([`Gesture::plan`]) still
+/// ends by `gesture_by`, each touch at its time, each by `gesture_by`, until the last is sent, one
+/// fails, or `gesture_by` comes; then, however the touches ended, the lift of [`IDENTITY`] where
+/// the last touch was tried, by `release_by` (of a completed gesture, at its planned time).
+/// (ACIB-WAYS) With `clearing` [`Clearing::Off`] the clearing is not sent (`cleared` false, no
+/// problem of its own): the press is the first report. With `repeat` above one press the schedule
+/// is pressed that many times at its offsets ([`Repeat`]), each press but the last lifted at its
+/// planned time, by `gesture_by`, inside the stage `gesture`; the whole schedule, from the first
+/// press to the last lift ([`Repeat::span_ms`]), is what must end by `gesture_by`; a press or a
+/// lift between two not sent ends the touches as a touch not sent does, and the last lift follows.
+pub(crate) async fn perform_with<P: Pad>(
+    pad: &mut P,
+    gesture: &Gesture,
+    gesture_by: Duration,
+    release_by: Duration,
+    clearing: Clearing,
+    repeat: Repeat,
+) -> Performed {
     let plan = gesture.plan();
+    // From the first press to the last lift: of one press, the schedule's own lift.
+    let span = plan.lift.at + repeat.offset(repeat.count.saturating_sub(1));
     let mut performed = Performed {
+        clearing,
         cleared: false,
         clear_error_kind: None,
         pressed: false,
@@ -697,41 +1077,46 @@ pub(crate) async fn perform<P: Pad>(
         released: None,
         release_error_kind: None,
     };
-    pad.enter(Phase::Clearing);
-    match pad.send(Report::LiftAll, gesture_by).await {
-        Ok(()) => performed.cleared = true,
-        Err(unsent) => {
-            performed.clear_error_kind = unsent.kind();
-            return performed;
+    if clearing == Clearing::On {
+        pad.enter(Phase::Clearing);
+        match pad.send(Report::LiftAll, gesture_by).await {
+            Ok(()) => performed.cleared = true,
+            Err(unsent) => {
+                performed.clear_error_kind = unsent.kind();
+                return performed;
+            }
         }
     }
     let start = pad.now();
-    if start + plan.lift.at > gesture_by {
+    if start + span > gesture_by {
         return performed;
     }
     pad.enter(Phase::Pressing);
     let mut ended = Ended::Completed;
     let mut last = gesture.press;
-    for touch in &plan.touches {
-        pad.wait_until(start + touch.at).await;
-        last = touch.point;
-        match pad.send(Report::Touch(touch.point), gesture_by).await {
-            Ok(()) => performed.reports += 1,
-            Err(Unsent::Failed(kind)) => {
-                ended = Ended::SendFailed;
-                performed.send_error_kind = Some(kind);
-                break;
+    'presses: for press in 0..repeat.count {
+        let from = start + repeat.offset(press);
+        for touch in &plan.touches {
+            pad.wait_until(from + touch.at).await;
+            last = touch.point;
+            if let Err(unsent) = pad.send(Report::Touch(touch.point), gesture_by).await {
+                ended = cut_short(unsent, &mut performed);
+                break 'presses;
             }
-            Err(Unsent::Late) => {
-                ended = Ended::DeadlineReached;
-                break;
+            performed.reports += 1;
+        }
+        if press + 1 < repeat.count {
+            pad.wait_until(from + plan.lift.at).await;
+            if let Err(unsent) = pad.send(Report::Lift(last), gesture_by).await {
+                ended = cut_short(unsent, &mut performed);
+                break 'presses;
             }
         }
     }
     performed.pressed = performed.reports > 0;
     performed.ended = Some(ended);
     if ended == Ended::Completed {
-        pad.wait_until(start + plan.lift.at).await;
+        pad.wait_until(start + span).await;
     }
     pad.enter(Phase::Lifting);
     match pad.send(Report::Lift(last), release_by).await {
@@ -1204,7 +1589,8 @@ mod tests {
         assert_eq!(
             request(&["release", "--device", "4"]),
             Some(Request::Release {
-                device: Target::Number(4)
+                device: Target::Number(4),
+                streams: Streams::AudioVideo,
             })
         );
         let over_reserve = (RESERVE_MS + 1).to_string();
@@ -1247,6 +1633,7 @@ mod tests {
         let line = Line::Release(ReleaseLine {
             command: CommandName::Release,
             device: 4,
+            streams: None,
             cleared: cleared.cleared,
             clear_error_kind: cleared.error_kind,
             stream: StreamFacts {
