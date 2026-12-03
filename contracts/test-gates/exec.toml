@@ -5195,3 +5195,16 @@ tests = [
     "actingcommand-execution-kernel::lib::contained_task::gate_392_da2b_s::da2b_s_fix2_a_list_reading_does_not_judge_a_reposition_it_never_makes",
 ]
 incident = ["#392 DA-2b-S"]
+
+# Workflow #503 IOS-SHOT-RETRY (0.12.125; brief rd-1123/brief-503-ios-shot-retry.md; contracts/device-binding.md, "An iOS handset"; contracts/outcome-codes, capture_ios_failed and capture_ios_retried): an iOS handset's capture whose acib screenshot child ends with its answer screenshot_failed asks a new child, three asks at most, 200 ms and then 400 ms apart on the launcher's time, and not once the capture has used more than 3 s; nothing else is asked again. On the device crate's backend, acib scripted behind a launcher that keeps its own time (a child moves it on by what it takes, a pause by its span; nothing sleeps), the source's warnings kept by the test. screenshot_failed and then a picture: the frame, two children, one wait of 200 ms, one warning capture_ios_retried with attempts 2 and acib_problem screenshot_failed alone, naming no key, salt or standard error (1); three screenshot_failed: ios_screen_capture_failed with acib's word, the same text, attempts 3, nothing unconfirmed, three children, waits of 200 and 400 ms, two warnings (2); screenshot_failed and then tunnel_failed: ios_tunnel_failed with attempts 2, no third child, one wait (3); deadline_passed with its stage: one child, no wait, no warning, the cause as before with no attempts (4); screenshot_failed once the capture has used 3.1 s: one child, no wait, no warning, no attempts (5); a first picture: one child, no wait, no warning, the frame as before (6). Adapted, a screenshot_failed asked three times: the F-3a gate's word table and its salt test script three such children, its launcher's pause moves nothing (gate_479_f3a)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-device::lib::capture::acib::gate_503_ios_shot::ios_shot_1_a_refused_ask_then_a_picture_gives_the_frame_after_one_wait_and_one_line",
+    "actingcommand-device::lib::capture::acib::gate_503_ios_shot::ios_shot_2_three_refused_asks_end_in_the_cause_with_attempts_3",
+    "actingcommand-device::lib::capture::acib::gate_503_ios_shot::ios_shot_3_another_word_at_the_second_ask_ends_the_capture_with_attempts_2",
+    "actingcommand-device::lib::capture::acib::gate_503_ios_shot::ios_shot_4_acibs_own_deadline_is_not_asked_again",
+    "actingcommand-device::lib::capture::acib::gate_503_ios_shot::ios_shot_5_a_capture_past_three_seconds_does_not_ask_again",
+    "actingcommand-device::lib::capture::acib::gate_503_ios_shot::ios_shot_6_a_first_picture_is_the_frame_as_before",
+]
+incident = ["#503 IOS-SHOT-RETRY"]

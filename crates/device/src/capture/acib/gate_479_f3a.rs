@@ -14,6 +14,11 @@
 // capture service's cause; standard error that cannot be read is a cause of its own; 16-bit
 // samples whose two bytes differ are read with their high byte first; a picture with an alpha
 // channel or a palette is unreadable, as a grey one is.
+//
+// Workflow #503 IOS-SHOT-RETRY: a capture whose child answers `screenshot_failed` asks up to
+// three children, so tests 3 and 5 script three such children where they script that word; the
+// launcher's pause between two asks moves nothing here and nothing sleeps. The answer helpers
+// serve that slice's gate too.
 
 use super::picture::{self, PictureProblem};
 use super::*;
@@ -217,6 +222,9 @@ impl AcibLauncher for ScriptedLauncher {
             ends: Arc::clone(&self.ends),
         }))
     }
+
+    /// Workflow #503 IOS-SHOT-RETRY: the wait before an ask again moves nothing; nothing sleeps.
+    fn pause(&self, _span: Duration) {}
 }
 
 struct ScriptedProcess {
@@ -314,7 +322,7 @@ fn backend(launcher: &Arc<ScriptedLauncher>) -> Box<dyn CaptureBackend> {
 }
 
 /// The answer of a screenshot of `picture` on the standard output.
-fn answer(picture: &[u8]) -> Vec<u8> {
+pub(super) fn answer(picture: &[u8]) -> Vec<u8> {
     answer_as(picture, "png", "-")
 }
 
@@ -330,7 +338,7 @@ fn answer_as(picture: &[u8], format: &str, out: &str) -> Vec<u8> {
 }
 
 /// A refused screenshot's line with `word` (and `stage`).
-fn refused(word: &str, stage: Option<&str>) -> Vec<u8> {
+pub(super) fn refused(word: &str, stage: Option<&str>) -> Vec<u8> {
     let stage = stage.map_or(String::new(), |stage| format!(",\"stage\":\"{stage}\""));
     format!(
         "{{\"command\":\"screenshot\",\"device\":3,\"via\":\"screen_capture\",\"problem\":\"{word}\"{stage}}}\n"
@@ -339,7 +347,7 @@ fn refused(word: &str, stage: Option<&str>) -> Vec<u8> {
 }
 
 /// A 2 x 1 8-bit sRGB picture that is not black.
-fn small_picture() -> Vec<u8> {
+pub(super) fn small_picture() -> Vec<u8> {
     png(2, 1, 8, &[10, 20, 30, 40, 50, 60], Space::SrgbChunk)
 }
 
@@ -625,8 +633,13 @@ fn f3a_t3_each_word_of_acib_maps_to_its_one_cause() {
     assert_eq!(table.len(), AcibProblem::ALL.len(), "every word of acib's");
     for (word, wanted) in table {
         let stage = (word == "deadline_passed").then_some("tunnel");
-        let launcher =
-            ScriptedLauncher::with(vec![Ok(Script::answering(refused(word, stage), false))]);
+        // Workflow #503 IOS-SHOT-RETRY: `screenshot_failed` is asked three times.
+        let asks = if word == "screenshot_failed" { 3 } else { 1 };
+        let launcher = ScriptedLauncher::with(
+            (0..asks)
+                .map(|_| Ok(Script::answering(refused(word, stage), false)))
+                .collect(),
+        );
         let error = backend(&launcher).capture().expect_err(word);
         let failure = cause(&error);
         assert_eq!(failure.problem, wanted, "{word}");
@@ -829,11 +842,17 @@ fn f3a_t4_the_caps_catch_an_oversized_answer() {
 /// child's errors (a marker) reach no error text.
 #[test]
 fn f3a_t5_the_salt_is_in_no_argument_and_the_errors_reach_no_text() {
-    let mut failing = Script::answering(refused("screenshot_failed", None), false);
-    failing.errors = format!("{STDERR_MARKER} {SALT}").into_bytes();
+    let failing = || -> io::Result<Script> {
+        let mut failing = Script::answering(refused("screenshot_failed", None), false);
+        failing.errors = format!("{STDERR_MARKER} {SALT}").into_bytes();
+        Ok(failing)
+    };
+    // Workflow #503 IOS-SHOT-RETRY: the refusal is asked three times.
     let launcher = ScriptedLauncher::with(vec![
         Ok(Script::answering(answer(&small_picture()), true)),
-        Ok(failing),
+        failing(),
+        failing(),
+        failing(),
     ]);
     let mut backend = backend(&launcher);
     backend.capture().expect("a frame");

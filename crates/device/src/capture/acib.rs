@@ -23,13 +23,23 @@
 //! its standard error, its session number or the command line. The picture becomes an 8-bit sRGB
 //! frame ([`picture`]) and no original is kept; a picture whose every byte is then zero is no
 //! frame (`capture_frame_all_black`, [`FrameRefusal::AllBlack`]), which closes nothing.
+//!
+//! Workflow #503 IOS-SHOT-RETRY (since 0.12.125): a child that ends with its answer
+//! `screenshot_failed` (the device's picture request failed) is asked again by a new child, up to
+//! three asks in one capture, 200 ms and then 400 ms apart on the launcher's time
+//! ([`AcibLauncher::pause`]), and not once the capture has used more than 3 s; every other answer
+//! and every way of the child ends the capture as before. Each ask again is one warning outcome
+//! (`capture_ios_retried`, [`AcibCaptureSource::with_warnings`]); a capture that still takes no
+//! frame after more than one ask says how many it made (`attempts`).
 
 use super::{CaptureBackend, CaptureBackendName, Frame, PixelFormat};
+use crate::codes::IosCaptureCode;
 use crate::{
     AcibProblem, AcibStage, DeviceCloseAuthority, DeviceError, DeviceResourceCloseOutcome,
     DeviceResourceClosePhase, DeviceResourceKind, DeviceResourceQuiescence, DeviceResult,
     FrameRefusal, IosCaptureFailure, IosCaptureProblem,
 };
+use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
     BackendObservationStatus, BackendOpenEntry, BackendOpenReport, BackendOpenSource,
 };
@@ -75,6 +85,10 @@ pub use input::{
 // Workflow #479 F-3a: the device crate's gate of this slice (exec gate map row "#479 F-3a").
 #[cfg(test)]
 mod gate_479_f3a;
+// Workflow #503 IOS-SHOT-RETRY: a refused picture request asked again (exec gate map row "#503
+// IOS-SHOT-RETRY").
+#[cfg(test)]
+mod gate_503_ios_shot;
 
 /// The environment variable the Runtime gives `acib` the salt of the handset's key under (the
 /// installation's own `secret_fingerprint_salt`), in that one child's environment alone: the name
@@ -102,6 +116,14 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const STANDARD_OUTPUT: &str = "-";
 /// The one picture format the conversion reads.
 const PNG_FORMAT: &str = "png";
+/// Workflow #503 IOS-SHOT-RETRY: the waits before the second and the third ask of one capture
+/// whose child ended with its answer `screenshot_failed`, on the launcher's time
+/// ([`AcibLauncher::pause`]): three asks at most. Constants of this build, not configuration.
+const ACIB_SCREENSHOT_ASK_WAITS: [Duration; 2] =
+    [Duration::from_millis(200), Duration::from_millis(400)];
+/// Workflow #503 IOS-SHOT-RETRY: a capture that has used more than this when its child answers
+/// `screenshot_failed` asks no more, so that one frame is not drawn past its caller's wait.
+const ACIB_SCREENSHOT_ASK_AGAIN_WITHIN: Duration = Duration::from_secs(3);
 
 /// The salt a handset's key was made with: the installation's own secret. Its `Debug` withholds
 /// it; it reaches `acib` only as a variable of the child's environment.
@@ -179,7 +201,23 @@ pub trait AcibLauncher: Send + Sync {
     /// Starts `command`: standard input from nowhere, its output and errors through pipes, no
     /// console window, and `command.environment` beside the Runtime's own environment.
     fn launch(&self, command: &AcibCommand) -> io::Result<Box<dyn AcibProcess>>;
+
+    /// Workflow #503 IOS-SHOT-RETRY: the time a capture's asks are measured on: the system's
+    /// monotonic clock, or a test's.
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+
+    /// Workflow #503 IOS-SHOT-RETRY: waits `span` before a capture asks `acib` again: the
+    /// system's sleep, or a test's time moved on.
+    fn pause(&self, span: Duration) {
+        thread::sleep(span);
+    }
 }
+
+/// Workflow #503 IOS-SHOT-RETRY: where a capture's warnings go, one outcome each: the daemon's
+/// log (actingd's writer), or a test's record.
+pub type AcibWarnings = Arc<dyn Fn(&Outcome) + Send + Sync>;
 
 /// One started `acib` as the runner follows it. Its time is its own: how long since it started
 /// ([`Self::elapsed`]) and a wait for its end ([`Self::pause`]).
@@ -264,13 +302,15 @@ impl AcibProcess for SystemAcibProcess {
 }
 
 /// Where and how an iOS handset's frames are taken: the install root's `acib` (`None` when the
-/// Runtime runs from no install root), the salt of the handset's key, the bounds and the launcher.
+/// Runtime runs from no install root), the salt of the handset's key, the bounds and the launcher;
+/// Workflow #503 IOS-SHOT-RETRY: and where its warnings go (`None`: nowhere).
 #[derive(Clone)]
 pub struct AcibCaptureSource {
     program: Option<PathBuf>,
     key_salt: AcibKeySalt,
     bounds: AcibBounds,
     launcher: Arc<dyn AcibLauncher>,
+    warnings: Option<AcibWarnings>,
 }
 
 impl AcibCaptureSource {
@@ -282,6 +322,7 @@ impl AcibCaptureSource {
             key_salt,
             bounds: AcibBounds::runtime(),
             launcher: Arc::new(SystemAcibLauncher),
+            warnings: None,
         }
     }
 
@@ -289,6 +330,21 @@ impl AcibCaptureSource {
     pub fn with_launcher(mut self, launcher: Arc<dyn AcibLauncher>) -> Self {
         self.launcher = launcher;
         self
+    }
+
+    /// Workflow #503 IOS-SHOT-RETRY: the same source giving its warnings to `warnings`: one
+    /// `capture_ios_retried` per ask again, with the ask's number and `acib`'s word, never a key,
+    /// `acib`'s error text, its standard error, the command line or the salt.
+    pub fn with_warnings(mut self, warnings: AcibWarnings) -> Self {
+        self.warnings = Some(warnings);
+        self
+    }
+
+    /// Workflow #503 IOS-SHOT-RETRY: gives `warning` to where this source's warnings go.
+    fn warn(&self, warning: &Outcome) {
+        if let Some(warnings) = &self.warnings {
+            warnings(warning);
+        }
     }
 
     /// The same source within `bounds`.
@@ -403,12 +459,15 @@ impl CaptureBackend for AcibScreenCaptureBackend {
     }
 
     fn capture(&mut self) -> DeviceResult<Frame> {
-        let png = take_picture(&self.source, &self.device_key)?;
-        let mut frame = frame_of(&png)?;
+        let (png, asks) = take_picture(&self.source, &self.device_key)?;
+        let mut frame = frame_of(&png, asks)?;
         // Workflow #479 IOS-RUN: the frame carries its geometry, where the host stamps a declared
         // safe area (`contracts/display-adapter.md` section 9) and a run's map reads it.
-        let extent = CaptureExtent::new(frame.width, frame.height)
-            .ok_or_else(|| Refused::of(IosCaptureProblem::IosPictureUnreadable).into_error())?;
+        let extent = CaptureExtent::new(frame.width, frame.height).ok_or_else(|| {
+            Refused::of(IosCaptureProblem::IosPictureUnreadable)
+                .after(asks)
+                .into_error()
+        })?;
         let geometry = acib_screen_geometry(extent, frame.captured_at);
         frame.geometry = CaptureGeometryObservation::Observed(geometry.clone());
         self.last = Some(geometry);
@@ -440,8 +499,9 @@ impl CaptureBackend for AcibScreenCaptureBackend {
 }
 
 /// The frame of the picture `png`: its 8-bit sRGB pixels, no original kept; a picture the
-/// conversion does not read, or one whose every byte is zero, is no frame.
-fn frame_of(png: &[u8]) -> DeviceResult<Frame> {
+/// conversion does not read, or one whose every byte is zero, is no frame. Workflow #503
+/// IOS-SHOT-RETRY: a picture the conversion does not read, taken at the `asks`-th ask, says so.
+fn frame_of(png: &[u8], asks: u32) -> DeviceResult<Frame> {
     let converted = picture::to_srgb8(png).map_err(|problem| {
         Refused::of(match problem {
             picture::PictureProblem::Unreadable => IosCaptureProblem::IosPictureUnreadable,
@@ -449,6 +509,7 @@ fn frame_of(png: &[u8]) -> DeviceResult<Frame> {
                 IosCaptureProblem::IosPictureColorSpaceUnsupported
             }
         })
+        .after(asks)
         .into_error()
     })?;
     if converted.pixels.iter().all(|byte| *byte == 0) {
@@ -469,10 +530,11 @@ fn frame_of(png: &[u8]) -> DeviceResult<Frame> {
 }
 
 /// Why one `acib screenshot` gave no picture: its one cause, and the end of the child or of a
-/// stream that could not be confirmed (`None` when everything ended).
+/// stream that could not be confirmed (`None` when everything ended). Workflow #503
+/// IOS-SHOT-RETRY: boxed, so that one ask's result (`ask_picture`) keeps a small error.
 struct Refused {
     failure: IosCaptureFailure,
-    unconfirmed: Option<DeviceError>,
+    unconfirmed: Option<Box<DeviceError>>,
 }
 
 impl From<IosCaptureFailure> for Refused {
@@ -495,8 +557,27 @@ impl Refused {
     fn seen(refused: ChildRefused) -> Self {
         Self {
             failure: IosCaptureFailure::of(capture_cause_of(refused.problem)),
-            unconfirmed: refused.unconfirmed.map(|cleanup| *cleanup),
+            unconfirmed: refused.unconfirmed,
         }
+    }
+
+    /// Workflow #503 IOS-SHOT-RETRY: whether the capture asks again after this refusal: its
+    /// child ended with its answer `screenshot_failed`, and nothing of it is left unconfirmed.
+    fn asks_again(&self) -> bool {
+        matches!(
+            self.failure.acib_problem,
+            Some(AcibProblem::ScreenshotFailed)
+        ) && self.unconfirmed.is_none()
+    }
+
+    /// Workflow #503 IOS-SHOT-RETRY: this refusal as the end of a capture that made `asks` asks:
+    /// beside its cause how many (`attempts`) when it made more than one; after one ask the
+    /// cause is as it was.
+    fn after(mut self, asks: u32) -> Self {
+        if asks > 1 {
+            self.failure.attempts = Some(asks);
+        }
+        self
     }
 
     /// The device error: a fixed text naming the cause and `acib`'s word, never its error text,
@@ -515,7 +596,7 @@ impl Refused {
         };
         let error = DeviceError::fatal(message).with_ios_capture_failure(self.failure);
         match self.unconfirmed {
-            Some(cleanup) => error.merge_resource_cleanup(cleanup),
+            Some(cleanup) => error.merge_resource_cleanup(*cleanup),
             None => error,
         }
     }
@@ -527,6 +608,7 @@ const fn answered(problem: AcibProblem, stage: Option<AcibStage>) -> IosCaptureF
         problem: cause_of(problem),
         acib_problem: Some(problem),
         acib_stage: stage,
+        attempts: None,
     }
 }
 
@@ -866,13 +948,47 @@ fn run_child(
     }
 }
 
-/// One `acib screenshot` of the phone whose key is `device_key`: the picture's bytes, or the
-/// device error of its one cause.
-fn take_picture(source: &AcibCaptureSource, device_key: &str) -> DeviceResult<Vec<u8>> {
+/// The picture of the phone whose key is `device_key`, with how many `acib screenshot` children
+/// were asked for it, or the device error of its one cause. Workflow #503 IOS-SHOT-RETRY: a child
+/// that ended with its answer `screenshot_failed` is asked again by a new one, after the waits of
+/// [`ACIB_SCREENSHOT_ASK_WAITS`] on the launcher's time, three asks at most, unless the capture
+/// has by then used more than [`ACIB_SCREENSHOT_ASK_AGAIN_WITHIN`]; each ask again is one warning
+/// (`capture_ios_retried`). Any other end of an ask ends the capture; after more than one ask its
+/// cause says how many (`attempts`).
+fn take_picture(source: &AcibCaptureSource, device_key: &str) -> DeviceResult<(Vec<u8>, u32)> {
     let Some(program) = source.program().filter(|program| program.is_file()) else {
         return Err(Refused::of(IosCaptureProblem::AcibMissing).into_error());
     };
     let command = source.command(program, device_key);
+    let launcher = &*source.launcher;
+    let started = launcher.now();
+    let mut waits = ACIB_SCREENSHOT_ASK_WAITS.iter();
+    let mut asks = 1_u32;
+    loop {
+        let refused = match ask_picture(source, &command) {
+            Ok(picture) => return Ok((picture, asks)),
+            Err(refused) => refused,
+        };
+        let again = refused.asks_again()
+            && launcher.now().saturating_duration_since(started)
+                <= ACIB_SCREENSHOT_ASK_AGAIN_WITHIN;
+        match waits.next() {
+            Some(wait) if again => {
+                asks += 1;
+                source.warn(
+                    &Outcome::new(IosCaptureCode::CaptureIosRetried)
+                        .attempts(asks)
+                        .acib_problem(AcibProblem::ScreenshotFailed),
+                );
+                launcher.pause(*wait);
+            }
+            _ => return Err(refused.after(asks).into_error()),
+        }
+    }
+}
+
+/// One `acib screenshot` child of `command`: the picture's bytes, or why it gave none.
+fn ask_picture(source: &AcibCaptureSource, command: &AcibCommand) -> Result<Vec<u8>, Refused> {
     let bounds = source.bounds;
     let output_limit = bounds
         .line_limit
@@ -880,14 +996,13 @@ fn take_picture(source: &AcibCaptureSource, device_key: &str) -> DeviceResult<Ve
         .saturating_add(bounds.picture_limit);
     let ended = run_child(
         &*source.launcher,
-        &command,
+        command,
         bounds.wait,
         bounds.poll,
         output_limit,
     )
-    .map_err(|refused| Refused::seen(refused).into_error())?;
-    read_answer(ended.output, ended.success, &bounds)
-        .map_err(|failure| Refused::from(failure).into_error())
+    .map_err(Refused::seen)?;
+    read_answer(ended.output, ended.success, &bounds).map_err(Refused::from)
 }
 
 /// The members of `acib screenshot`'s line the Runtime reads (`apps/acib/README.md`); every other

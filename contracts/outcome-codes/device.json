@@ -848,6 +848,28 @@
       "description": "Workflow #411 A36a: a vendor library call (the Nemu capture library's load, connect, capture, input or disconnect) waited for the process's stdio redirect longer than its bounded wait (3 s) while another call held it. At most one vendor stdio redirect is active in the process; this call redirects nothing and is not made, except the release calls (disconnect, finger up), which are made anyway and report this failure. Until B5 types the device layer, the device error carries the spelling as its message.",
       "common_causes": "TBD",
       "handling": "TBD"
+    },
+    "capture_ios_retried": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "device",
+      "layer": "device",
+      "uncertain": false,
+      "values": {
+        "attempts": "required",
+        "acib_problem": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.125",
+      "description": "Workflow #503 IOS-SHOT-RETRY (contracts/device-binding.md \"An iOS handset\"): an acib screenshot child of an iOS handset's capture ended with its answer screenshot_failed (the phone's picture request failed), and the capture asks a new child, after 200 ms before its second ask and 400 ms before its third, three asks in all; attempts is the number of the ask it starts (2 or 3), acib_problem the word. It is one warning line of the daemon's log per ask again, with no device identifier, no acib error text, standard error, command line or salt; nothing is recorded in the ledger and nothing failed. A capture that has used more than 3 s asks no more. When an ask again gives the picture the frame is returned as usual; when the capture still takes no frame it ends with capture_ios_failed as before, its attempts beside the cause.",
+      "common_causes": "The phone's screen capture service refused one picture request now and then while it otherwise answers.",
+      "handling": "None for a line now and then. If capture_ios_failed with ios_screen_capture_failed and attempts 3 follows often, unplug and plug the phone in again, or restart it."
     }
   },
   "locations": {
