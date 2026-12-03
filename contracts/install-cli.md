@@ -1005,8 +1005,9 @@ actinglab new <new_root> --build <kept build dir or verified release dir> [--new
     words). `instance add <alias> --game <g> --server <s> --handset ios --device-key <key>
     [--like <alias>] [--application-id <id>] [--device-group <name>] [--key-salt-env <NAME>]`
     adds an iOS handset in place of an emulator: `--handset` beside `--mumu-index`,
-    `--touch-backend` or `--capture-backend`, or `--like`, `--device-group`, `--device-key` or
-    `--key-salt-env` without it, is `actingctl_usage_invalid` `conflicting`; `--device-key` is
+    `--touch-backend` or `--capture-backend`, or `--device-group`, `--device-key` or
+    `--key-salt-env` without it, is `actingctl_usage_invalid` `conflicting` (so was `--like`
+    before 0.12.129: "An emulator like another", below); `--device-key` is
     required (a handset is never added unbound: check-config refuses an unbound handset,
     `device_binding_missing`), of the key's form (`unusable` otherwise). The entry is `{alias,
     instance_id, application_id, device: {kind: "handset", system: "ios"}}`, then `device_group`
@@ -1069,6 +1070,17 @@ actinglab new <new_root> --build <kept build dir or verified release dir> [--new
     device group of several handsets only on one iOS device ([device-group.md](device-group.md),
     "The configuration form"), and an Android handset's device state and device link are kept per
     instance. The iOS form and an emulator's are those of before.
+  - **An emulator like another** (Workflow #513 B0, since 0.12.129). `instance add <alias> --game
+    <g> --server <s> --mumu-index <n> --touch-backend <b> --capture-backend <b> --like <alias>`
+    names an emulator's entry (no `device`, or `device.kind` `emulator`) whose row of
+    `policy.facts.instances` is of the same game and server; the new entry takes its
+    `startup_package`, `recognition_package`, `resource_package` and `start_emulator`, each only
+    when that entry names it, in that order after the emulator's three members (before
+    `start_paused`), and nothing else of it. Any other alias (no entry, another game or server, a
+    handset's entry) is `instance_invalid` with `aliases` and `game`, before anything is written.
+    `added` and the journal input then name `like` and `copied` (the members taken, by name).
+    Without `--like` an emulator's candidate, journal input and answer are those of before; a
+    handset's `--like` is unchanged (its two members, from an entry of the same game).
   - **What device drives an instance** (Workflow #479 INST-H, since 0.12.117). `instance device
     <alias> (--handset ios --device-key <key> [--device-group <name>] [--key-salt-env <NAME>] |
     --mumu-index <n> --touch-backend <b> --capture-backend <b>) [--application-id <id>]` changes

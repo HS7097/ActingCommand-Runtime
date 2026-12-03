@@ -77,6 +77,15 @@
 //!   application id, when none is given, the one the server declares on Android. Beside
 //!   `--device-group` it is refused `device_group_unsupported` ([`refuse_android_group`]): this
 //!   build drives a device group of handsets on one iOS device alone.
+//! - **An emulator like another** (Workflow #513 B0; `contracts/install-cli.md`, "An emulator like
+//!   another"): `--like <alias>` beside the emulator's three parameters names an emulator's entry
+//!   ([`emulator_entry`]) whose row is of the asked game and server; the new entry takes its
+//!   `startup_package`, `recognition_package`, `resource_package` and `start_emulator`, those it
+//!   names, in that order, after the emulator's three members and before `start_paused`, and
+//!   nothing else of it ([`like_members`]); any other alias is `instance_invalid` with `aliases` and
+//!   `game`, before anything is written. The record and the answer name `like` and `copied`, the
+//!   members taken, by name. Without `--like` an emulator's candidate, record and answer are the
+//!   bytes and members of before; a handset's `--like` is as before.
 
 use super::files;
 use super::host::Host;
@@ -139,7 +148,8 @@ pub(crate) struct Asked {
     /// Workflow #452: the application id the caller gave, if any.
     pub(crate) application_id: Option<String>,
     /// Workflow #479 INST-H: the entry of the same game whose two package members a handset takes
-    /// (`--like`), if any.
+    /// (`--like`), if any. Workflow #513 B0: or the emulator's entry of the same game and server
+    /// whose four members an emulator takes.
     pub(crate) like: Option<String>,
 }
 
@@ -279,6 +289,17 @@ const MAX_DEVICE_GROUP_BYTES: usize = 64;
 const HANDSET_KIND: &str = "handset";
 /// Workflow #479 INST-H: the members of an entry a handset takes from the `--like` entry.
 const LIKE_MEMBERS: [&str; 2] = ["startup_package", "recognition_package"];
+/// Workflow #513 B0: the members of an entry an emulator takes from the `--like` entry, in the
+/// order it writes them.
+const EMULATOR_LIKE_MEMBERS: [&str; 4] = [
+    "startup_package",
+    "recognition_package",
+    "resource_package",
+    "start_emulator",
+];
+/// Workflow #513 B0: the `device.kind` of an emulator (`contracts/device-binding.md`, "Device
+/// kind"), which an entry without `device` is too.
+const EMULATOR_KIND: &str = "emulator";
 /// Workflow #479 INST-H: the member a group's member writes, and its value.
 const IDLE_MEMBER: &str = "idle";
 
@@ -509,8 +530,8 @@ impl Asked {
         if !identifier(&server) {
             return Err(super::unusable("--server"));
         }
-        // Workflow #479 INST-H: `--like` is a handset's only.
-        let device = DeviceAsked::of(params, &[("like", "--like")])?;
+        // Workflow #479 INST-H: `--like` was a handset's only; Workflow #513 B0: an emulator's too.
+        let device = DeviceAsked::of(params, &[])?;
         // Workflow #479 INST-HA: an Android handset joins no device group in this build.
         refuse_android_group(&device, &alias, ADD)?;
         let application_id = application_id_of(params)?;
@@ -534,7 +555,8 @@ impl Asked {
 /// What the command added: what was asked, the minted id, the application id written and where it
 /// came from (Workflow #452), the alias whose policy row gave the host and the capabilities (none
 /// for a first row, Workflow #453 S1), the reason the instance is paused with ([`pause_reason`]),
-/// and (Workflow #453 S3) whether its entry starts paused.
+/// and (Workflow #453 S3) whether its entry starts paused. Workflow #513 B0: and, for an emulator
+/// added `--like` another, the members its entry took from that entry, by name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Added {
     pub(crate) asked: Asked,
@@ -544,6 +566,7 @@ pub(crate) struct Added {
     pub(crate) capabilities_from: Option<String>,
     pub(crate) pause_reason: SchedulingPauseReason,
     pub(crate) start_paused: bool,
+    pub(crate) copied: Option<Vec<String>>,
 }
 
 /// Workflow #421 INST-5 fix 1: [`Added`] as a record, its pause reason the name type as the hold's
@@ -553,7 +576,9 @@ pub(crate) struct Added {
 /// while no Runtime answers), absent otherwise, so the record of a candidate for a running Runtime
 /// is as before. Workflow #479 INST-H: an emulator's record is the one of before, member for member;
 /// a handset's has no `instance_index`, `touch_backend` or `capture_backend` and has `device` and,
-/// when given, `device_group` and `like` in their place.
+/// when given, `device_group` and `like` in their place. Workflow #513 B0: an emulator's added
+/// `--like` another has `like` and `copied` (the members taken from that entry, by name, in the
+/// order written) after its three members; without it, and a handset's, the one of before.
 #[derive(Serialize)]
 struct AddedRecord<'a> {
     alias: &'a str,
@@ -572,6 +597,8 @@ struct AddedRecord<'a> {
     device_group: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     like: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    copied: Option<&'a [String]>,
     capabilities_from: Option<&'a str>,
     pause_reason: &'a SchedulingPauseReason,
     application_id: &'a str,
@@ -604,6 +631,7 @@ impl Added {
             device: handset.map(handset_device),
             device_group: handset.and_then(|handset| handset.device_group.as_deref()),
             like: self.asked.like.as_deref(),
+            copied: self.copied.as_deref(),
             capabilities_from: self.capabilities_from.as_deref(),
             pause_reason: &self.pause_reason,
             application_id: &self.application_id,
@@ -624,32 +652,43 @@ fn invalid() -> Outcome {
     super::refusal(ADD, InstallRefusal::InstanceInvalid)
 }
 
-/// Workflow #479 INST-H: the members `--like <like>` gives a handset of `game`: the
+/// Workflow #479 INST-H: the members `--like <like>` gives a handset of the asked game: the
 /// `startup_package` and `recognition_package` of the entry `like` of `instances`, those it names,
 /// in that order, and nothing else of it. An alias no entry has, or one whose row of `rows` is of
 /// another game (or that has none), is refused `instance_invalid` with `aliases` `[like]` and
-/// `game`.
+/// `game`. Workflow #513 B0: for an emulator, the `startup_package`, `recognition_package`,
+/// `resource_package` and `start_emulator` of the entry `like`, those it names, in that order,
+/// and nothing else of it; refused alike when that entry is no emulator's ([`emulator_entry`]) or
+/// its row is not of the asked game and server.
 fn like_members(
     instances: &[Value],
     rows: &[Value],
     like: &str,
-    game: &str,
+    asked: &Asked,
 ) -> Result<Vec<(String, Value)>, Outcome> {
     let refused = || {
         invalid()
             .aliases(vec![like.to_owned()])
-            .game(game.to_owned())
+            .game(asked.game.clone())
     };
     let entry = instances
         .iter()
         .find(|entry| text_of(entry, "alias") == Some(like))
         .ok_or_else(refused)?;
+    // Workflow #513 B0: an emulator takes its four from an emulator's entry of its server alone.
+    let (members, server): (&[&str], Option<&str>) = match &asked.device {
+        DeviceAsked::Emulator(_) if !emulator_entry(entry) => return Err(refused()),
+        DeviceAsked::Emulator(_) => (&EMULATOR_LIKE_MEMBERS[..], Some(asked.server.as_str())),
+        DeviceAsked::Handset(_) => (&LIKE_MEMBERS[..], None),
+    };
     if !rows.iter().any(|row| {
-        text_of(row, "instance_id") == Some(like) && text_of(row, "game_id") == Some(game)
+        text_of(row, "instance_id") == Some(like)
+            && text_of(row, "game_id") == Some(asked.game.as_str())
+            && server.is_none_or(|server| text_of(row, "server_id") == Some(server))
     }) {
         return Err(refused());
     }
-    Ok(LIKE_MEMBERS
+    Ok(members
         .iter()
         .filter_map(|member| {
             entry
@@ -657,6 +696,15 @@ fn like_members(
                 .map(|value| ((*member).to_owned(), value.clone()))
         })
         .collect())
+}
+
+/// Workflow #513 B0: whether `entry` is an emulator's (`contracts/device-binding.md`, "Device
+/// kind"): one without `device` (or with `device` `null`), or whose `device.kind` is `emulator`.
+fn emulator_entry(entry: &Value) -> bool {
+    entry
+        .get("device")
+        .filter(|device| !device.is_null())
+        .is_none_or(|device| text_of(device, "kind") == Some(EMULATOR_KIND))
 }
 
 /// The members of `config` at `pointer` as a list; a missing or other member refuses with `key`.
@@ -795,9 +843,10 @@ fn composed(
                 .aliases(holders));
         }
     }
-    // Workflow #479 INST-H: the members a handset takes from the `--like` entry.
+    // Workflow #479 INST-H: the members a handset takes from the `--like` entry. Workflow #513 B0:
+    // or an emulator.
     let copied = match &asked.like {
-        Some(like) => like_members(instances, rows, like, &asked.game)?,
+        Some(like) => like_members(instances, rows, like, asked)?,
         None => Vec::new(),
     };
     // The game and the server: the installation's packages must bind them.
@@ -838,22 +887,23 @@ fn composed(
         capabilities_from,
         pause_reason: pause_reason()?,
         start_paused,
+        // Workflow #513 B0: an emulator added `--like` another names what it took, by name; a
+        // handset's record is the one of before.
+        copied: (asked.like.is_some() && matches!(asked.device, DeviceAsked::Emulator(_)))
+            .then(|| copied.iter().map(|(name, _)| name.clone()).collect()),
     };
     let mut members = Map::new();
     members.insert("alias".to_owned(), json!(asked.alias));
     members.insert("instance_id".to_owned(), json!(added.instance_id));
     members.insert("application_id".to_owned(), json!(added.application_id));
-    match &asked.device {
-        DeviceAsked::Emulator(emulator) => {
-            members.extend(emulator_members(emulator));
-        }
-        // Workflow #479 INST-H: the handset's device, its group's two members when it joins one,
-        // then the members of the `--like` entry.
-        DeviceAsked::Handset(handset) => {
-            members.extend(handset_members(handset));
-            members.extend(copied);
-        }
-    }
+    // Workflow #479 INST-H: the emulator's three members, or the handset's device and its group's
+    // two members when it joins one; then the members of the `--like` entry (Workflow #513 B0: an
+    // emulator's too; none without `--like`).
+    members.extend(match &asked.device {
+        DeviceAsked::Emulator(emulator) => emulator_members(emulator),
+        DeviceAsked::Handset(handset) => handset_members(handset),
+    });
+    members.extend(copied);
     // Workflow #453 S3: the entry of a candidate committed while no Runtime answers starts paused;
     // the member comes last, after the six members of before.
     if start_paused {
