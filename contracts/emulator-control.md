@@ -179,6 +179,23 @@ of its shell was lost when that shell's own shutdown hung, and the instance stay
   comes up on another ADB port beside the old one. The key is renewed to the wait's bound first.
   A confirmed Stop needs no wait (the device's own `info` read showed it stopped). The ladder's
   emulator-restart rung drives its Stop through the same path and waits the same way.
+- #503 EMU-UNSTOP (since 0.12.128; the owner on 2026-12-03: a hung emulator may be recovered by
+  the Runtime itself): while `emulator_control.end_unstoppable_instance` is true (the default;
+  [runtime-config.md](runtime-config.md)), still running at that bound (and no shutdown
+  requested) the restart first ends the instance's own emulator process ("An instance's own
+  processes" below), and only when it ended nothing does it fail as above. Ended, the key is
+  renewed to the bound again and the status read again the same way for at most the same bound;
+  read stopped, the Start follows as after any expired Stop, and the Stop's failure
+  (`emulator_control_wait_timeout`, an operator restart's `emulator_restart_stop_failed`, the
+  rung's Stop record) carries `ended_process_count` 1. Still running then (its virtual machine,
+  which is never ended, may hold it), the restart fails `emulator_restart_previous_instance_running`
+  with `instance_process_problem` `still_running` and `ended_process_count` 1, `elapsed_ms` both
+  waits, and dispatches no Start, so the new instance still never comes up beside the old one.
+  Nothing ended, the failure says why in `instance_process_problem` (`unread`,
+  `processes_unlisted`, `root_unknown`, `command_line_unreadable`, `created_unreadable`,
+  `not_found`, `several_found`, or `end_failed` with the system's `os_error`). Only here does the
+  Runtime end a process of an emulator: a single `stop`, any other Stop failure and a `start` end
+  nothing. With the key false nothing of this is read, recorded or ended, as before 0.12.128.
 - A restart succeeds only when both phases are confirmed; it then ends exactly as a successful
   start does (connection preparation, startup package scheduling; #411 A50: the package is
   queued whether or not the preparation passed; #411 A71: also while a pause holds the
@@ -193,8 +210,56 @@ of its shell was lost when that shell's own shutdown hung, and the instance stay
   the ADB baseline) fails the restart with its own code, as for `start` and `stop`.
 - Bounds: a Stop phase takes at most 200 s, 210 s when it fails (the state read below); a Start
   phase at most 220 s on success (with the 30 s ADB baseline), 200 s on failure. The client
-  waits 745 s for a restart's receipt ("Client and CLI"; 445 s before #411 A50 added the wait
-  for the old VM, at most `emulator_control.restart_exit_wait_ms`, whose maximum is 300 s).
+  waits 1050 s for a restart's receipt ("Client and CLI"; 445 s before #411 A50 added the wait
+  for the old VM, at most `emulator_control.restart_exit_wait_ms`, whose maximum is 300 s; 745 s
+  before #503 EMU-UNSTOP added the end, 5 s allowed, and the second wait of the same bound).
+
+### An instance's own processes (#503 EMU-UNSTOP, since 0.12.128)
+
+What a running instance is made of, as the coordinator's read of the production host's process
+list found it on 2026-12-03 (observations, not vendor guarantees): two processes of its own, and
+processes every instance shares.
+
+- Its emulator process, `MuMuNxDevice.exe`, under the installation root's
+  `nx_device\<version>\shell`, a child of the host program, which shows its window. Its command
+  line is the program, unquoted (a doubled separator seen in it), then `--vm
+  MuMuPlayer-<version>-<index>`; the one a person ended on 12-01 read `MuMuNxDevice.exe -v
+  <index>`. Both shapes are read.
+- Its virtual machine, `MuMuVMMHeadless.exe`, in the vendor's hypervisor directory (not under the
+  installation root), a child of the hypervisor service, its command line `"<program>" --comment
+  MuMuPlayer-<version>-<index> --startvm <id> --vrde config`.
+- Shared, no instance's: the host program `MuMuNxMain.exe` and its helpers, the hypervisor
+  services (`MuMuVMMSVC.exe`, `MuMuNxSVC.exe`), the vendor's command line.
+
+A process is the instance's own only when all of this holds: it is of the emulator process's
+image; its command line could be read and names the instance's number and no other (`-v <index>`,
+or `--vm MuMuPlayer-<version>-<index>` whose part after the last `-` is the number), the number
+compared whole, so `-v 8` is not `-v 80` nor `MuMuPlayer-12.0-0` `MuMuPlayer-12.0-10`, and any
+other value after either option is doubt; the program it runs lies under the installation root
+(the parent of the directory of the vendor command line the instance's discovery binding names):
+its image path, or, when that cannot be read, the program its command line starts with (up to the
+closing quote, or without quotes up to the image name), compared without regard to ASCII case,
+`/` as `\`, a verbatim prefix as its plain form and a run of separators as one; its creation time
+could be read and is before the time its Stop was sent (the Runtime clock, read once just before
+the Stop's `control`). Exactly one such process, with no process of that image whose command line
+could not be read and none whose creation time could not be, is ended, by its id and only while
+its id names the process of that creation time (one that has exited by then counts as ended),
+waited for at most 1 s; the provider reads afresh for the end. Anything else ends nothing. The
+virtual machine is never ended: on 12-01 ending the emulator process alone let the next restart
+come up, and nothing yet says the virtual machine needs ending; a virtual machine whose command
+line names the instance in `--comment` is only noted. The host program, its helpers, the services
+and every other instance's processes are never read as the instance's own.
+
+Records. Every Stop of any kind (an operator's `stop`, either restart's Stop, an idle stop) reads
+the instance's own processes just before its `control`, ending nothing, while the key is true and
+the provider can read them: `emulator_instance_processes_read` (info; `alias`, `count` of its own
+emulator processes, `virtual_machine_found`, and `instance_process_problem` when no one of them
+would be ended), so a person sees on every Stop whether the read finds a running instance's
+process. The end is `emulator_instance_process_ended` (warning; `alias`, `count` 1, `pid`). Each is
+a `runtime.failed` record under the instance and a daemon line, and carries no path, command line
+or other detail of the machine. A provider without a discovery binding for the instance, or a
+platform without a process table, reads nothing and records nothing, and the restart's failure then
+says `unread`.
 
 ### Observed on MuMuManager 6.5.7.0 (acceptance run of #437; observations, not vendor guarantees)
 
@@ -1984,11 +2049,13 @@ explicit receipt wait (`emulator_control_response_timeout(action)`) and returns 
   = 220 s; a stop 60 + 120 + 10 s + one 10 s process listing that may straddle the deadline,
   + the 10 s state read after a failure = 210 s; plus the IO margin (230 s), plus at most 5 s
   for the emulator-control claim's turn in the instance's queue (Workflow #369 Q-2, W-3, S5).
-- restart: 745 s (`EMULATOR_RESTART_RESPONSE_TIMEOUT`, Workflow #381 B, coordinator answer D3):
+- restart: 1050 s (`EMULATOR_RESTART_RESPONSE_TIMEOUT`, Workflow #381 B, coordinator answer D3):
   a Stop phase of at most 210 s and a Start phase of at most 220 s, plus the 10 s IO margin
   (440 s), plus the claim's 5 s wait for its turn once, since a restart is one emulator-control
   claim (Workflow #369 S5, D1): 445 s; #411 A50 adds the wait for the old VM between the phases,
-  at most `emulator_control.restart_exit_wait_ms`, whose largest value is 300 s. MCP `ac_emulator` states both figures.
+  at most `emulator_control.restart_exit_wait_ms`, whose largest value is 300 s (745 s); #503
+  EMU-UNSTOP adds the end of the instance's emulator process, 5 s allowed, and a second wait of
+  the same bound. MCP `ac_emulator` states both figures.
 
 ```
 actingctl emulator status  --state-root <state-root> --instance <alias>

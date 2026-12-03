@@ -11,8 +11,9 @@ use std::time::Duration;
 #[test]
 fn gate_the_emulator_control_receipt_wait_is_440_s_for_a_restart_and_230_s_otherwise() {
     for (action, seconds) in [
-        // #411 A50: a restart may also wait for its old VM to exit, at most 300 s.
-        (EmulatorInstanceAction::Restart, 745),
+        // #411 A50: a restart may also wait for its old VM to exit, at most 300 s; #503
+        // EMU-UNSTOP: then end its emulator process (5 s) and wait at most 300 s once more.
+        (EmulatorInstanceAction::Restart, 1050),
         (EmulatorInstanceAction::Start, 235),
         (EmulatorInstanceAction::Stop, 235),
     ] {

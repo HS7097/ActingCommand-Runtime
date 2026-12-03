@@ -1691,6 +1691,20 @@ impl ExecutionBackendRegistry {
             .get(instance_alias)
             .ok_or_else(|| DeviceError::fatal("execution backend instance is not registered"))
     }
+
+    /// #503 EMU-UNSTOP: the discovery binding of a real entry, which names its MuMu index and its
+    /// installation's vendor command line; `None` for an entry without one (an explicit entry, a
+    /// fixture, an alias not registered).
+    fn emulator_binding(
+        &self,
+        instance_alias: &str,
+    ) -> Option<actingcommand_execution_kernel::DiscoveredInstanceBinding> {
+        match self.entries.get(instance_alias)? {
+            RegistryEntry::Real(entry) => entry.endpoint().state.discovered_binding().cloned(),
+            #[cfg(feature = "fixture-backends")]
+            RegistryEntry::Fixture(_) => None,
+        }
+    }
 }
 
 /// The capability table of an entry with these backends: the registry's own rows of `input`
@@ -2409,6 +2423,40 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
             return None;
         }
         actingcommand_device::withdraw_mumu_host()
+    }
+
+    /// #503 EMU-UNSTOP: one read of the processes of a discovery-bound entry's MuMu instance, by
+    /// the index and the installation (its vendor command line) its binding names; `None` for an
+    /// entry without one.
+    fn read_instance_processes(
+        &self,
+        instance_alias: &str,
+        stop_sent_unix_ms: Option<u64>,
+    ) -> Option<actingcommand_device::InstanceProcessRead> {
+        let discovered = self.emulator_binding(instance_alias)?;
+        actingcommand_device::read_mumu_instance_processes(
+            &actingcommand_device::SystemDesktop,
+            discovered.mumu_manager_path(),
+            discovered.instance_index(),
+            stop_sent_unix_ms,
+        )
+    }
+
+    /// #503 EMU-UNSTOP: the end of the one emulator process of a discovery-bound entry's MuMu
+    /// instance, as the read finds it; `None` for an entry without a discovery binding.
+    fn end_instance_process(
+        &self,
+        instance_alias: &str,
+        stop_sent_unix_ms: u64,
+    ) -> Option<actingcommand_device::InstanceProcessEnd> {
+        let discovered = self.emulator_binding(instance_alias)?;
+        actingcommand_device::end_mumu_instance_process(
+            &actingcommand_device::SystemDesktop,
+            &actingcommand_device::SystemDesktop,
+            discovered.mumu_manager_path(),
+            discovered.instance_index(),
+            stop_sent_unix_ms,
+        )
     }
 }
 

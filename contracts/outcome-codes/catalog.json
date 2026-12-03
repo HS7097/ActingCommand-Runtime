@@ -3119,6 +3119,18 @@
         "selection_blocking": "optional"
       },
       "description": "The positions a select step's scan that declares others pass_over passed over, on selection_passed_over, in first-seen order: each a position (position_index) whose name the identity mapping marked none of the step's keys on every coverage viewport that read it, with the first of them (viewport_index), the position and viewport the step's record names; selection_blocking where the step's decision did not stand by that position, as for passed_over_slots; no text read (Workflow #482 K1-S1, contracts/selection-graph.md \"Passing over a name out of the dictionary\", since 0.12.111). Workflow #482 K1-L (since 0.12.112): also on contained_task_resource_reading_passed_over, the positions a read_list step that declares others pass_over passed over, each with the coverage viewport that first read it, without selection_blocking (contracts/resource-readings.md, \"A list of the wanted keys only\")."
+    },
+    "instance_process_problem": {
+      "type": "vocab:instance_process_problem",
+      "description": "Why a restart whose old emulator still ran at emulator_control.restart_exit_wait_ms ended no process of the instance, or why it still failed after ending its one emulator process; on emulator_instance_processes_read, why the read just before a Stop would end none (#503 EMU-UNSTOP, contracts/emulator-control.md \"Restart\", since 0.12.128)."
+    },
+    "ended_process_count": {
+      "type": "integer",
+      "description": "How many of the instance's own emulator processes the restart ended after its old emulator still ran at emulator_control.restart_exit_wait_ms: 1, the only number it ends (#503 EMU-UNSTOP, contracts/emulator-control.md \"Restart\", since 0.12.128). Left out when it ended none."
+    },
+    "virtual_machine_found": {
+      "type": "boolean",
+      "description": "Whether a virtual machine process whose command line names the instance was running when its processes were read just before a Stop; it is only noted, never ended (#503 EMU-UNSTOP, contracts/emulator-control.md \"Restart\", since 0.12.128)."
     }
   },
   "vocabularies": {
@@ -11957,6 +11969,43 @@
         },
         "requested": {
           "description": "A run without a policy dispatch (a run a client requested, the Lab's run start, a standard pack's trial): at_most."
+        }
+      }
+    },
+    "instance_process_problem": {
+      "description": "Why a restart whose old emulator still ran at emulator_control.restart_exit_wait_ms ended no process of the instance, or why it still failed after ending its one emulator process, the value instance_process_problem of emulator_restart_previous_instance_running; and why the read just before a Stop would end none, on emulator_instance_processes_read (#503 EMU-UNSTOP, contracts/emulator-control.md \"Restart\", since 0.12.128). An instance's own emulator process is one of the emulator's image whose command line names the instance's number and no other, whose program lies under the installation's root and that was created before the Stop was sent; only exactly one, with nothing in doubt, is ended.",
+      "review": "pending",
+      "source": {
+        "file": "crates/runtime-host/src/codes.rs",
+        "enum": "InstanceProcessProblem"
+      },
+      "tokens": {
+        "unread": {
+          "description": "The instance's processes were not read when its Stop was sent: the provider has no processes to read for it (no discovery binding, or a platform without a process table), or emulator_control.end_unstoppable_instance was false then. Nothing was ended."
+        },
+        "processes_unlisted": {
+          "description": "The processes could not be listed. Nothing was ended."
+        },
+        "root_unknown": {
+          "description": "The installation's root, taken from the vendor command line the instance's binding names, has no plain form in Unicode, so no program can be told to lie under it. Nothing was ended."
+        },
+        "command_line_unreadable": {
+          "description": "The command line of a process of the emulator's image could not be read, so it may be the instance's own. Nothing was ended."
+        },
+        "created_unreadable": {
+          "description": "A process of the emulator's image names the instance and its program lies under the root, but its creation time could not be read. Nothing was ended."
+        },
+        "not_found": {
+          "description": "No process of the emulator's image is the instance's own (none names the instance's number alone, lies under the root and was created before the Stop was sent). Nothing was ended."
+        },
+        "several_found": {
+          "description": "More than one process is the instance's own by those conditions, so which one is cannot be told. Nothing was ended."
+        },
+        "end_failed": {
+          "description": "The one process was found, and the system did not let it end (os_error, the system's error). Nothing was ended."
+        },
+        "still_running": {
+          "description": "The one process was ended (ended_process_count), and the emulator status still read the instance running at emulator_control.restart_exit_wait_ms after it: its virtual machine, which is never ended, may hold it."
         }
       }
     }

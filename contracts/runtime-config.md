@@ -1026,12 +1026,13 @@ a file that does not name it keeps its revision.
 | `emulator_control.relief_confirm_ms` (#503 MEM-R, since 0.12.105) | milliseconds `0..=600000`, how long the available commit stays below the relief line at every sample before relief acts, on the Runtime clock; `0` acts at the first sample below it | `30000` | yes |
 | `emulator_control.start_ramp_ms` (#503 MEM-4, since 0.12.120) | milliseconds `0..=3600000`, how long after an emulator's Start of any kind returned the start gate still counts its share, on the Runtime clock; `0` counts none | `300000` | yes |
 | `emulator_control.start_ramp_reserve_bytes` (#503 MEM-4, since 0.12.120) | integer `0..=1099511627776`, the share, in bytes, the start gate adds to `start_commit_reserve_bytes` for each emulator of another instance than the asker's whose Start returned within `start_ramp_ms` and that no Stop has returned stopped since; `0` adds none | `6442450944` | yes |
+| `emulator_control.end_unstoppable_instance` (#503 EMU-UNSTOP, since 0.12.128) | boolean: whether a restart whose old emulator still runs at `restart_exit_wait_ms` ends the instance's one own emulator process and waits again, and every Stop reads the instance's processes first; `false` leaves both out | `true` | yes |
 
 A value outside its range is `config_value_invalid` (`out_of_range`, with `range_min` and
 `range_max`) at start, in `check-config` and in `ConfigureSettings`; a value that is no integer is
 `wrong_type` (`watch_enabled`: no boolean). The rows are those of
 `config.parameters.emulator_control`. The client's receipt wait of a restart adds the range's
-maximum of `restart_exit_wait_ms` (745 s).
+maximum of `restart_exit_wait_ms` twice (1050 s; 745 s before #503 EMU-UNSTOP).
 
 emu-watch (Alice's ruling 35; [emulator-control.md](emulator-control.md), "Emulator watch"): the
 watch reads its four keys at every tick, so an instruction changes them while the Runtime runs;
@@ -1094,6 +1095,18 @@ an emulator started again counted once from its latest Start. Either key `0`, or
 `0`, turns the share off. Both keys are settable and read at every ask of the gate; no
 per-instance form; no cross-key rule refuses a value; `hidden` in the console's tiers, as the
 gate's. A file that names neither keeps its revision, and the defaults file's values apply.
+
+**The end of an instance's own emulator process (#503 EMU-UNSTOP, since 0.12.128; `actingd-config`
+revision 43; [emulator-control.md](emulator-control.md), "Restart" and "An instance's own
+processes").** `end_unstoppable_instance` true (the default): a restart (an operator's, or the
+recovery ladder's emulator-restart rung) whose old emulator still runs at `restart_exit_wait_ms`
+ends the instance's one own emulator process, never its virtual machine, and reads the status
+again for at most the same bound before it fails; every Stop of any kind first reads the instance's
+own processes, ending nothing, and records what it found. `false`: nothing is read, recorded or
+ended, as before 0.12.128. Settable, read at every Stop and at every such restart, so an
+instruction applies at the next one without a restart; no per-instance form; a value that is no
+boolean is `config_value_invalid` (`wrong_type`); `hidden` in the console's tiers. A file that
+does not name it keeps its revision, and the defaults file's value applies.
 
 ## The `emulator_host` section (Workflow #511 HOSTDESK-2)
 

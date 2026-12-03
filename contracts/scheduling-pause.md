@@ -434,7 +434,12 @@ the pause holds as written for a `quiet_or_lift` pause; for a `stand` pause "Two
    `emulator_control.restart_exit_wait_ms` (default `60_000` ms; `1_000` to `300_000`), plus its
    last status read, which may end up to `10_000` ms after it. So the bound depends on the
    configuration: `220_000` ms plus `restart_exit_wait_ms`, that is `280_000` ms with the defaults
-   (`520_000` ms at that key's largest value). The Start that follows holds the guard up to its own
+   (`520_000` ms at that key's largest value). Since 0.12.128 (#503 EMU-UNSTOP, with
+   `emulator_control.end_unstoppable_instance` true, the default) an old VM still running at that
+   wait's bound has the instance's own emulator process ended (a process read and at most `1_000`
+   ms for its exit) and is waited for once more, up to the same bound and its last read, still
+   under the guard: up to `5_000` ms plus `restart_exit_wait_ms` plus `10_000` ms more, so
+   `355_000` ms with the defaults (`835_000` ms at the key's largest value). The Start that follows holds the guard up to its own
    fixed bound, `220_000` ms (the control dispatch, the wait for the running state, the last status
    read, the ADB baseline `30_000`; `start_bound_ms`, default `220_000` ms, renews the key to it),
    before the first readiness attempt's check, so never longer than the Stop. Meanwhile the

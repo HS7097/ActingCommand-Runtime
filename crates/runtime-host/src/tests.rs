@@ -320,6 +320,10 @@ mod gate_503_mem3;
 // instance than the asker's whose Start returned within the ramp and that no Stop has returned
 // stopped since.
 mod gate_503_mem4;
+// #503 EMU-UNSTOP (0.12.128): a restart whose old emulator still runs at its bound ends the
+// instance's one own emulator process and launches once the status reads stopped; every Stop
+// reads the instance's processes first.
+mod gate_503_emu_unstop;
 // #503 MEM-R (0.12.105; register §1.561): below the start gate's reserve, the Runtime stops an
 // emulator that runs nothing, one at a time, by the idle plan's stop, and says so.
 mod gate_503_memr;

@@ -539,6 +539,13 @@ impl EffectiveConfig {
         emulator_control::restart_exit_wait_ms(&|key: &str| self.value_or_shipped(key))
     }
 
+    /// #503 EMU-UNSTOP: `emulator_control.end_unstoppable_instance` in effect: whether a restart
+    /// whose old emulator still runs at `restart_exit_wait_ms` ends the instance's one own emulator
+    /// process, and every Stop reads the instance's processes first.
+    pub fn end_unstoppable_instance(&self) -> Result<bool, ConfigFailure> {
+        emulator_control::end_unstoppable_instance(&|key: &str| self.value_or_shipped(key))
+    }
+
     /// emu-watch: the emulator watch's keys of the `emulator_control` section in effect
     /// (`watch_enabled`, `watch_interval_ms`, `restart_attempts`, `restart_window_ms`).
     pub fn emulator_watch(&self) -> Result<emulator_control::EmulatorWatchConfig, ConfigFailure> {
@@ -1159,6 +1166,7 @@ impl EffectiveConfig {
             self.restart_exit_wait_ms()?;
             self.emulator_watch()?;
             self.emulator_start_gate()?;
+            self.end_unstoppable_instance()?;
         }
         if sections.contains(emulator_host::SECTION) {
             self.emulator_host()?;

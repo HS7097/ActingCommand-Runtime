@@ -45,6 +45,15 @@
 //! program that runs on a desktop other than the default one is ended by its id and creation time,
 //! whoever started it, then its own helpers; one on the default desktop, where a person may be
 //! looking at it, is never ended.
+//!
+//! #503 EMU-UNSTOP (since 0.12.128): the read of one emulator instance's own processes
+//! ([`read_instance_processes`]) and the end of the one the vendor's stop could not stop
+//! ([`end_instance_process`]). Only a process of an emulator's own image whose command line names
+//! the instance and no other, whose program lies under the installation's root and that was
+//! created before the instance's Stop was sent is the instance's own; exactly one, with nothing
+//! in doubt, is ended, by its id and creation time. A virtual machine that names the instance is
+//! only noted; the host program, its helpers, the services and every other instance's processes
+//! are never read as the instance's own.
 
 use actingcommand_contract::{
     EmulatorHostMismatch, EmulatorHostPlace, EmulatorHostPlacement, EmulatorHostPlacementFailure,
@@ -120,6 +129,11 @@ pub trait DesktopSystem {
     fn process_created(&self, process_id: u32) -> Option<u64>;
     /// The command line of the process `process_id`; `None` when it cannot be read.
     fn process_command_line(&self, process_id: u32) -> Option<String>;
+    /// #503 EMU-UNSTOP: the full path of the program the process `process_id` runs; `None` when
+    /// it cannot be read. A system that cannot read it keeps this `None`.
+    fn process_image_path(&self, _process_id: u32) -> Option<String> {
+        None
+    }
     /// The clock the read's bound is measured by: a monotonic reading from an origin of the
     /// system's own.
     fn now(&self) -> Duration;
@@ -1156,6 +1170,305 @@ fn own_helpers(
         .collect()
 }
 
+/// #503 EMU-UNSTOP: how long the one process [`end_instance_process`] ends is waited for, at most;
+/// the caller reads the emulator's own status after it.
+const INSTANCE_EXIT_WAIT: Duration = Duration::from_secs(1);
+/// #503 EMU-UNSTOP: 1970-01-01 in milliseconds since 1601-01-01, the origin of a process's
+/// creation time.
+const UNIX_EPOCH_SINCE_1601_MS: u64 = 11_644_473_600_000;
+
+/// #503 EMU-UNSTOP (since 0.12.128): how one emulator instance's own processes are told from every
+/// other process of its vendor; a provider names them (MuMu's are in `mumu_host.rs`).
+#[derive(Debug, Clone, Copy)]
+pub struct InstanceProcessRoles {
+    /// The image names of an emulator's own process, the one that shows its window, one per
+    /// running instance: the only process of an instance that is ever ended.
+    pub emulators: &'static [&'static str],
+    /// The image names of an emulator's virtual machine, one per running instance: only noted,
+    /// never ended.
+    pub virtual_machines: &'static [&'static str],
+    /// Whether an emulator's command line names the instance number given, and no other.
+    pub emulator_names: fn(&str, u16) -> bool,
+    /// Whether a virtual machine's command line names the instance number given, and no other.
+    pub virtual_machine_names: fn(&str, u16) -> bool,
+}
+
+/// #503 EMU-UNSTOP: one process of an instance: its id and its creation time, in the system's
+/// 100 ns units since 1601.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InstanceProcess {
+    pub process_id: u32,
+    pub created: u64,
+}
+
+/// #503 EMU-UNSTOP: why a read of an instance's own processes gives no one process to end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstanceProcessProblem {
+    /// The processes could not be listed.
+    ProcessesUnlisted,
+    /// The installation's root has no plain form in Unicode, so no program can be told to lie
+    /// under it.
+    RootUnknown,
+    /// The command line of a process of an emulator's image could not be read: it may be the
+    /// instance's own.
+    CommandLineUnreadable,
+    /// A process of an emulator's image names the instance and its program lies under the root,
+    /// but its creation time could not be read.
+    CreatedUnreadable,
+    /// No process of an emulator's image meets every condition.
+    NotFound,
+    /// More than one does.
+    SeveralFound,
+}
+
+/// #503 EMU-UNSTOP: what one read of an instance's own processes found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstanceProcessRead {
+    /// The emulator processes that meet every condition, in the listing's order.
+    pub own: Vec<InstanceProcess>,
+    /// Whether a virtual machine process names the instance (only noted).
+    pub virtual_machine: bool,
+    /// Why no one process is to be ended; `None` when `own` holds exactly one and nothing is in
+    /// doubt.
+    pub problem: Option<InstanceProcessProblem>,
+}
+
+impl InstanceProcessRead {
+    /// The one process to end: the read found exactly one and nothing in doubt.
+    pub fn to_end(&self) -> Option<InstanceProcess> {
+        match (self.problem, self.own.as_slice()) {
+            (None, [one]) => Some(*one),
+            _ => None,
+        }
+    }
+}
+
+/// #503 EMU-UNSTOP: what one [`end_instance_process`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InstanceProcessEnd {
+    /// The read gave no one process to end (its `problem` says why): nothing was ended.
+    Untouched(InstanceProcessRead),
+    /// `process` was ended, or had exited by the time it was to be (its id named no process of
+    /// its creation time any more).
+    Ended {
+        read: InstanceProcessRead,
+        process: InstanceProcess,
+    },
+    /// The system did not let `process` end (`os_error`, the system's error): nothing was ended.
+    EndFailed {
+        read: InstanceProcessRead,
+        process: InstanceProcess,
+        os_error: Option<u32>,
+    },
+}
+
+/// #503 EMU-UNSTOP: one read, through `system`, of the processes of the instance `instance_index`
+/// of the installation at `root`, as `roles` tells them apart. A process of an emulator's image is
+/// the instance's own when all of this holds: its command line could be read and names the
+/// instance and no other (`roles.emulator_names`); the program it runs lies under `root` (its
+/// image path, or when that cannot be read the program its command line starts with); its creation
+/// time could be read and, when `stop_sent_unix_ms` is given, is before it. A virtual machine whose
+/// command line names the instance is only noted. Reads only: it ends nothing. `None` on a
+/// platform without a process table of its own.
+pub fn read_instance_processes(
+    system: &dyn DesktopSystem,
+    roles: &InstanceProcessRoles,
+    root: &Path,
+    instance_index: u16,
+    stop_sent_unix_ms: Option<u64>,
+) -> Option<InstanceProcessRead> {
+    let names = roles
+        .emulators
+        .iter()
+        .chain(roles.virtual_machines)
+        .copied()
+        .collect::<Vec<_>>();
+    let listed = match system.processes_named(&names) {
+        Ok(listed) => listed,
+        Err(DesktopSystemError::Unsupported) => return None,
+        Err(DesktopSystemError::Os(_) | DesktopSystemError::PastDeadline) => {
+            return Some(InstanceProcessRead {
+                own: Vec::new(),
+                virtual_machine: false,
+                problem: Some(InstanceProcessProblem::ProcessesUnlisted),
+            });
+        }
+    };
+    let virtual_machine = listed
+        .iter()
+        .filter(|entry| named(entry, roles.virtual_machines))
+        .any(|entry| {
+            system
+                .process_command_line(entry.process_id)
+                .is_some_and(|line| (roles.virtual_machine_names)(&line, instance_index))
+        });
+    let Some(root) = root.to_str().map(path_key).filter(|key| !key.is_empty()) else {
+        return Some(InstanceProcessRead {
+            own: Vec::new(),
+            virtual_machine,
+            problem: Some(InstanceProcessProblem::RootUnknown),
+        });
+    };
+    let before = stop_sent_unix_ms.map(filetime_of_unix_ms);
+    let mut own = Vec::new();
+    let mut command_line_unreadable = false;
+    let mut created_unreadable = false;
+    for entry in listed.iter().filter(|entry| named(entry, roles.emulators)) {
+        let Some(line) = system.process_command_line(entry.process_id) else {
+            command_line_unreadable = true;
+            continue;
+        };
+        if !(roles.emulator_names)(&line, instance_index) {
+            continue;
+        }
+        let program = system
+            .process_image_path(entry.process_id)
+            .or_else(|| program_of(&line, &entry.image_name).map(str::to_owned));
+        let under_root = program.is_some_and(|program| lies_under(&path_key(&program), &root));
+        if !under_root {
+            continue;
+        }
+        match entry.created {
+            None => created_unreadable = true,
+            Some(created) if before.is_none_or(|before| created < before) => {
+                own.push(InstanceProcess {
+                    process_id: entry.process_id,
+                    created,
+                });
+            }
+            Some(_) => {}
+        }
+    }
+    let problem = if command_line_unreadable {
+        Some(InstanceProcessProblem::CommandLineUnreadable)
+    } else if created_unreadable {
+        Some(InstanceProcessProblem::CreatedUnreadable)
+    } else {
+        match own.len() {
+            0 => Some(InstanceProcessProblem::NotFound),
+            1 => None,
+            _ => Some(InstanceProcessProblem::SeveralFound),
+        }
+    };
+    Some(InstanceProcessRead {
+        own,
+        virtual_machine,
+        problem,
+    })
+}
+
+/// #503 EMU-UNSTOP: a fresh read ([`read_instance_processes`], the Stop sent at
+/// `stop_sent_unix_ms`) and, when it found exactly one of the instance's own processes and nothing
+/// in doubt, the end of that one process through `control`, only while its id names the process
+/// of the read's creation time (one that has exited by then counts as ended), waited for at most
+/// `INSTANCE_EXIT_WAIT`. Nothing else is ever ended. `None` on a platform without a process table
+/// of its own.
+pub fn end_instance_process(
+    system: &dyn DesktopSystem,
+    control: &dyn DesktopControl,
+    roles: &InstanceProcessRoles,
+    root: &Path,
+    instance_index: u16,
+    stop_sent_unix_ms: u64,
+) -> Option<InstanceProcessEnd> {
+    let read =
+        read_instance_processes(system, roles, root, instance_index, Some(stop_sent_unix_ms))?;
+    let Some(process) = read.to_end() else {
+        return Some(InstanceProcessEnd::Untouched(read));
+    };
+    match control.end_process(process.process_id, process.created, INSTANCE_EXIT_WAIT) {
+        Ok(ProcessEnd::Exited | ProcessEnd::StillRunning | ProcessEnd::IdentityChanged) => {
+            Some(InstanceProcessEnd::Ended { read, process })
+        }
+        Err(DesktopSystemError::Unsupported) => None,
+        Err(error) => Some(InstanceProcessEnd::EndFailed {
+            read,
+            process,
+            os_error: os_error_of(error),
+        }),
+    }
+}
+
+/// #503 EMU-UNSTOP: `unix_ms`, a time in milliseconds since 1970, in the units of a process's
+/// creation time: 100 ns since 1601.
+const fn filetime_of_unix_ms(unix_ms: u64) -> u64 {
+    unix_ms
+        .saturating_add(UNIX_EPOCH_SINCE_1601_MS)
+        .saturating_mul(10_000)
+}
+
+/// #503 EMU-UNSTOP: the program `command_line` starts with: in double quotes, up to the closing
+/// one; without, up to the end of the first `image` it holds (without regard to ASCII case) that
+/// a blank or the end follows, since a path without quotes may hold blanks, as the vendor writes
+/// it. `None` when neither is found.
+fn program_of<'a>(command_line: &'a str, image: &str) -> Option<&'a str> {
+    let line = command_line.trim_start();
+    if let Some(quoted) = line.strip_prefix('"') {
+        return quoted.find('"').map(|end| &quoted[..end]);
+    }
+    // ASCII case only: the lowered line keeps every byte where it was.
+    let lowered = line.to_ascii_lowercase();
+    let image = image.to_ascii_lowercase();
+    if image.is_empty() {
+        return None;
+    }
+    let mut from = 0;
+    while let Some(found) = lowered[from..].find(&image) {
+        let start = from + found;
+        let end = start + image.len();
+        if lowered[end..]
+            .chars()
+            .next()
+            .is_none_or(char::is_whitespace)
+        {
+            return Some(&line[..end]);
+        }
+        from = start + lowered[start..].chars().next().map_or(1, char::len_utf8);
+    }
+    None
+}
+
+/// #503 EMU-UNSTOP: `path` as two paths are compared: `/` as `\`, a verbatim prefix (`\\?\`,
+/// `\\?\UNC\`) as its plain form, a run of separators after a share's leading two as one, no
+/// separator at the end, ASCII letters in lower case.
+fn path_key(path: &str) -> String {
+    let slashed = path.replace('/', "\\");
+    let plain = match slashed.strip_prefix(r"\\?\UNC\") {
+        Some(share) => format!(r"\\{share}"),
+        None => slashed.strip_prefix(r"\\?\").unwrap_or(&slashed).to_owned(),
+    };
+    let (lead, rest) = match plain.strip_prefix(r"\\") {
+        Some(rest) => (r"\\", rest),
+        None => ("", plain.as_str()),
+    };
+    let mut key = String::from(lead);
+    let mut after_separator = false;
+    for character in rest.chars() {
+        if character == '\\' {
+            if !after_separator {
+                key.push('\\');
+            }
+            after_separator = true;
+        } else {
+            after_separator = false;
+            key.push(character.to_ascii_lowercase());
+        }
+    }
+    while key.len() > lead.len() && key.ends_with('\\') {
+        key.pop();
+    }
+    key
+}
+
+/// #503 EMU-UNSTOP: whether the program `program` lies under the directory `root`, both as
+/// [`path_key`] writes them.
+fn lies_under(program: &str, root: &str) -> bool {
+    !root.is_empty()
+        && program
+            .strip_prefix(root)
+            .is_some_and(|rest| rest.starts_with('\\') && rest.len() > 1)
+}
+
 /// What a placement's read after its start found of the host program it started.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Seen {
@@ -1547,6 +1860,10 @@ impl DesktopSystem for SystemDesktop {
         os::process_command_line(process_id)
     }
 
+    fn process_image_path(&self, process_id: u32) -> Option<String> {
+        os::process_image_path(process_id)
+    }
+
     fn now(&self) -> Duration {
         monotonic_now()
     }
@@ -1704,8 +2021,9 @@ mod os {
     use windows_sys::Win32::System::Threading::{
         CREATE_BREAKAWAY_FROM_JOB, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, GetCurrentProcess,
         GetCurrentThreadId, GetProcessTimes, OpenProcess, OpenProcessToken, PROCESS_INFORMATION,
-        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, STARTUPINFOW,
-        TerminateProcess, WaitForSingleObject,
+        PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+        PROCESS_TERMINATE, QueryFullProcessImageNameW, STARTUPINFOW, TerminateProcess,
+        WaitForSingleObject,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
     use windows_sys::core::BOOL;
@@ -1717,6 +2035,8 @@ mod os {
     /// The block a command line is read into, in 8-byte words: the longest command line Windows
     /// allows (32,767 UTF-16 units and its NUL) and the `UNICODE_STRING` before it.
     const COMMAND_LINE_WORDS: usize = (32_768 * 2 + 16) / 8;
+    /// #503 EMU-UNSTOP: the longest program path read, in UTF-16 units (the extended path limit).
+    const IMAGE_PATH_UNITS: usize = 32_768;
 
     /// `NtQueryInformationProcess(ProcessHandle, ProcessInformationClass, ProcessInformation,
     /// ProcessInformationLength, ReturnLength)`.
@@ -1979,6 +2299,34 @@ mod os {
         }
         let handle = OwnedHandle(handle);
         creation_time(handle.0)
+    }
+
+    /// #503 EMU-UNSTOP: the full Win32 path of the program the process `process_id` runs, read
+    /// with a limited query as host-metrics reads it; `None` when it cannot be opened or read.
+    pub(super) fn process_image_path(process_id: u32) -> Option<String> {
+        // SAFETY: takes no pointers; a non-null handle is closed by `OwnedHandle`.
+        let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, process_id) };
+        if handle.is_null() {
+            return None;
+        }
+        let handle = OwnedHandle(handle);
+        let mut buffer = vec![0u16; IMAGE_PATH_UNITS];
+        let mut length = u32::try_from(buffer.len()).ok()?;
+        // SAFETY: a live handle opened for a limited query, a buffer of `length` units and a
+        // writable length.
+        let read = unsafe {
+            QueryFullProcessImageNameW(
+                handle.0,
+                PROCESS_NAME_WIN32,
+                buffer.as_mut_ptr(),
+                &mut length,
+            )
+        };
+        if read == 0 {
+            return None;
+        }
+        let length = usize::try_from(length).ok()?;
+        buffer.get(..length).map(String::from_utf16_lossy)
     }
 
     /// The creation time of the process `handle` (a live handle with at least limited query

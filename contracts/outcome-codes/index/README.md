@@ -15,24 +15,24 @@ every code of its fragment, retired ones included, sorted by code, with its cate
 `since`, status (a retired code with the code that replaces it, where it names one), review, text
 (`written` when both texts are written, else `TBD`) and the first sentence of its description, cut
 at a space within 160 characters and then ending in `…`. The index holds codes only: the catalog's
-1783 locations are not in it, and 11 of the header's 41 owners have no fragment file and so no file
+1784 locations are not in it, and 11 of the header's 41 owners have no fragment file and so no file
 here.
 
 ## Codes by status
 
 | Status | Codes |
 |---|---:|
-| active | 4048 |
+| active | 4050 |
 | retired | 91 |
-| all | 4139 |
+| all | 4141 |
 
 ## Active codes by category
 
 | Category | Codes |
 |---|---:|
 | success | 125 |
-| info | 255 |
-| warning | 213 |
+| info | 256 |
+| warning | 214 |
 | error | 3440 |
 | fatal | 15 |
 
@@ -40,12 +40,12 @@ here.
 
 | Active codes | Codes |
 |---|---:|
-| `common_causes` and `handling` both written | 905 |
+| `common_causes` and `handling` both written | 907 |
 | one of the two written, the other `TBD` or empty | 4 |
 | neither written (`TBD` or empty) | 3139 |
 | `settled` | 154 |
-| `pending` | 3894 |
-| all active codes | 4048 |
+| `pending` | 3896 |
+| all active codes | 4050 |
 
 ## By owner
 
@@ -76,9 +76,9 @@ here.
 | [runtime-client](runtime-client.md) | 211 | 209 | 5 | 0 |
 | [runtime-config](runtime-config.md) | 11 | 11 | 11 | 0 |
 | [runtime-database](runtime-database.md) | 51 | 51 | 2 | 0 |
-| [runtime-host](runtime-host.md) | 1239 | 1192 | 276 | 6 |
+| [runtime-host](runtime-host.md) | 1241 | 1194 | 278 | 6 |
 | [runtime-state](runtime-state.md) | 176 | 176 | 0 | 0 |
 | [scheduler](scheduler.md) | 14 | 14 | 0 | 0 |
 | [selection-policy](selection-policy.md) | 27 | 27 | 0 | 0 |
 | [vision-ffi](vision-ffi.md) | 4 | 4 | 1 | 0 |
-| all | 4139 | 4048 | 905 | 154 |
+| all | 4141 | 4050 | 907 | 154 |

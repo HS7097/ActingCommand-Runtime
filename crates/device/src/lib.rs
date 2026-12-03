@@ -75,9 +75,11 @@ pub use codes::{
 pub use desktop::{
     DEFAULT_DESKTOP, DesktopControl, DesktopSystem, DesktopSystemError, HOST_PLACEMENT_READ_BOUND,
     HostPlacementReport, HostPlacementRequest, HostProgram, HostProgramProcesses, HostProgramRoles,
-    HostWithdrawal, INTERACTIVE_WINDOW_STATION, PlacementHazard, ProcessEnd, ProcessSnapshotEntry,
-    ProcessStart, StartError, StartedProcess, SystemDesktop, landing_desktop, place_host_program,
-    placement_hazard, placement_mismatch, read_host_placement, target_desktop,
+    HostWithdrawal, INTERACTIVE_WINDOW_STATION, InstanceProcess, InstanceProcessEnd,
+    InstanceProcessProblem, InstanceProcessRead, InstanceProcessRoles, PlacementHazard, ProcessEnd,
+    ProcessSnapshotEntry, ProcessStart, StartError, StartedProcess, SystemDesktop,
+    end_instance_process, landing_desktop, place_host_program, placement_hazard,
+    placement_mismatch, read_host_placement, read_instance_processes, target_desktop,
     withdraw_host_program, withdrawal_desktop,
 };
 pub use device_serial::{DeviceSerial, handset_label};
@@ -93,7 +95,10 @@ pub use minitouch::*;
 pub use mumu::{
     MumuInstallSource, MumuInstanceImages, mumu_installation_root, mumu_instance_images,
 };
-pub use mumu_host::{place_mumu_host, read_mumu_host_placement, withdraw_mumu_host};
+pub use mumu_host::{
+    end_mumu_instance_process, place_mumu_host, read_mumu_host_placement,
+    read_mumu_instance_processes, withdraw_mumu_host,
+};
 pub use mumu_manager::{
     BoundedMumuManagerReads, DeviceProcessPresence, DiscoveredMumuInstance, EmulatorControlFailure,
     EmulatorControlOutcome, EmulatorControlResult, InstanceState, MAX_MUMU_INSTANCE_NAME_BYTES,

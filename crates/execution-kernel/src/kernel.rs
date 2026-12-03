@@ -571,6 +571,29 @@ impl ExecutionKernel {
         self.provider.withdraw_emulator_host()
     }
 
+    /// #503 EMU-UNSTOP: one read of the instance's own emulator processes, driven on the provider
+    /// directly: no session is opened or touched. `None` when the provider has none to read.
+    pub fn read_instance_processes(
+        &self,
+        instance_alias: &str,
+        stop_sent_unix_ms: Option<u64>,
+    ) -> Option<actingcommand_device::InstanceProcessRead> {
+        self.provider
+            .read_instance_processes(instance_alias, stop_sent_unix_ms)
+    }
+
+    /// #503 EMU-UNSTOP: the end of the instance's one own emulator process, driven on the
+    /// provider directly: no session is opened or touched. `None` when the provider has none to
+    /// read.
+    pub fn end_instance_process(
+        &self,
+        instance_alias: &str,
+        stop_sent_unix_ms: u64,
+    ) -> Option<actingcommand_device::InstanceProcessEnd> {
+        self.provider
+            .end_instance_process(instance_alias, stop_sent_unix_ms)
+    }
+
     /// Rebinds the provider's endpoint after emulator control. A retained session would keep
     /// the previous endpoint identity, so one still open here is an invariant violation: the
     /// host closes the instance's session before every control action. Sessions outlive lease
