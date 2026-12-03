@@ -318,11 +318,12 @@ pub type SceneLayoutKey = [i64; 10];
 /// Workflow #392 DA-2b-A (`contracts/display-adapter.md` section 4): how a region is placed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SceneRegionClass {
-    /// A search hint (a template's area, a text to locate, a scan's track, a band): corner by
+    /// A search hint (a template's area, a text to locate, a shared read's region): corner by
     /// corner, so it may stretch.
     SearchHint,
     /// A positional box (a plain text area, a colour probe, a slot, a still-frame region, an
-    /// input box): moved whole with the zone of its centre, its size kept.
+    /// input box; Workflow #392 DA-2b-S fix round 1: a readable band and a scan's track, which a
+    /// scan measures by): moved whole with the zone of its centre, its size kept.
     Positional,
 }
 

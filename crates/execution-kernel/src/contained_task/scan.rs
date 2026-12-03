@@ -57,11 +57,15 @@
 //!
 //! Workflow #392 DA-2b-S (`contracts/display-adapter.md` sections 4 and 8): on a translated frame a
 //! session reads the frame's scale frame, where recognition finds the anchors, and its geometry is
-//! placed there once, by the step's dispatched frame's map (`ScanSession::place_on`): the tracking
-//! area and the layout's readable band are search hints, each corner placed by the anchor of its own
-//! zone. Viewports are measured, paired, joined and judged at the end at those places; every length
-//! (a step, the tolerance, a margin, a gap, a card's extent) stays in base pixels, the scale frame's.
-//! Its moves are drawn in base pixels and leave through the frame's map as every input does.
+//! placed there once, by the step's dispatched frame's map (`ScanSession::place_on`). Fix round 1
+//! (the coordinator's ruling of 2026-12-03): the tracking area and the layout's readable band are
+//! the rulers the session measures by, so each moves whole with the zone of its centre and keeps
+//! its size. Viewports are measured, paired, joined and judged at the end at those places; every
+//! length (a step, the tolerance, a margin, a gap, a card's extent) stays in base pixels, the scale
+//! frame's. Its moves are drawn in base pixels, a drag only in the part of the tracking area the
+//! map moves as it moves the area (its boxes cut to it; a drag with a box that keeps nothing there
+//! is refused before the scan sends anything), and leave through the frame's map as every input
+//! does.
 
 mod admission;
 mod online;
@@ -81,6 +85,7 @@ pub(super) use select::{
     record_bound, result_blocked,
 };
 
+use super::display_gate::ScanDrawPart;
 use super::list_reading::{
     ListDryRunPosition, ListPositionAnswer, ListPositionRead, ListUnreadCause,
 };
@@ -463,6 +468,68 @@ pub(super) enum ScanInput {
     },
     /// A tap at a random point of `rect`: a page flip (Workflow #308 SEL-L3b).
     Tap { rect: ClickRect },
+}
+
+impl ScanInput {
+    /// Workflow #392 DA-2b-S fix round 1 (the coordinator's ruling of 2026-12-03;
+    /// `contracts/display-adapter.md` section 8, "Scans"): this move drawn only in `part`, the part
+    /// of the tracking area a translated frame's map moves as it moves the area: a drag's two boxes
+    /// cut to it along both axes, and the end of a drag with a brake cut so that the brake's end lies
+    /// in it too. A box inside the part already is kept as it is, so its points are drawn as before
+    /// for the same seed. A tap (a page flip) is drawn in its own box, as every tap. `None` when a
+    /// box keeps nothing.
+    fn drawn_in(self, part: ScanDrawPart) -> Option<Self> {
+        Some(match self {
+            Self::Drag {
+                from,
+                to,
+                duration_ms,
+            } => Self::Drag {
+                from: cut_to(from, part, (0, 0))?,
+                to: cut_to(to, part, (0, 0))?,
+                duration_ms,
+            },
+            Self::HeldDrag {
+                from,
+                to,
+                duration_ms,
+                pause_ms,
+                brake,
+            } => Self::HeldDrag {
+                from: cut_to(from, part, (0, 0))?,
+                to: cut_to(to, part, brake.map_or((0, 0), |brake| brake.displacement))?,
+                duration_ms,
+                pause_ms,
+                brake,
+            },
+            Self::Tap { .. } => self,
+        })
+    }
+}
+
+/// Workflow #392 DA-2b-S fix round 1: `rect` cut, along each axis, to the coordinates of `part`
+/// that stay in `part` when moved by `shift` (a brake's displacement, `(0, 0)` without one);
+/// `None` when nothing is left.
+fn cut_to(rect: ClickRect, part: ScanDrawPart, shift: (i32, i32)) -> Option<ClickRect> {
+    let span = |start: i32, length: i32, (low, high): (i64, i64), shift: i32| {
+        let shift = i64::from(shift);
+        let first = i64::from(start).max(low).max(low - shift);
+        let end = (i64::from(start) + i64::from(length))
+            .min(high)
+            .min(high - shift);
+        if end <= first {
+            return None;
+        }
+        Some((i32::try_from(first).ok()?, i32::try_from(end - first).ok()?))
+    };
+    let (x, width) = span(rect.x, rect.width, part.across, shift.0)?;
+    let (y, height) = span(rect.y, rect.height, part.down, shift.1)?;
+    Some(ClickRect {
+        x,
+        y,
+        width,
+        height,
+    })
 }
 
 /// One move of the attempt; `index` counts the moves of the attempt and varies the action seed.
@@ -1359,13 +1426,20 @@ impl<'a> ScanSession<'a> {
 
     /// Workflow #392 DA-2b-S (`contracts/display-adapter.md` sections 4 and 8): the session's
     /// geometry on the scale frame of the step's dispatched frame, whose map is `map`, for the whole
-    /// scan. Under a translation the tracking area (`track.area`) and the layout's `readable_band`
-    /// are search hints, each corner placed by the anchor of its own zone (so either may stretch),
-    /// and the session measures, pairs, joins and ends its viewports at those places; the band of a
+    /// scan. Fix round 1 (the coordinator's ruling of 2026-12-03): under a translation the tracking
+    /// area (`track.area`) and the layout's `readable_band` are the rulers the session measures by,
+    /// so each is a positional box, moved whole with the zone of its centre and its size kept, and
+    /// the session measures, pairs, joins and ends its viewports at those places; the band of a
     /// layout that declares none is the whole scale frame already (`frame` is the scene's size).
     /// The margins, the tolerance, the steps, the gaps and a card's extent stay in base pixels,
-    /// which are the scale frame's. Under the identity and a pure scale, whose scale frame is the
-    /// base, nothing changes. A box the map refuses is `display_map_unresolved` at stage
+    /// which are the scale frame's. Every drag of the scan is then drawn only in the part of the
+    /// tracking area the map moves as it moves the area (`display_gate::scan_draw_part`): each of
+    /// its boxes is cut to that part along both axes (an end with a brake so that the brake's end
+    /// lies there too), so both ends move alike and its finger moves as on the base; a drag with a
+    /// box that keeps nothing there is `display_map_unresolved` (`between_zones`) at stage
+    /// `display_input_map`, before the scan sends anything. A page flip's tap is drawn in its own
+    /// box, as every tap. Under the identity and a pure scale, whose scale frame is the base,
+    /// nothing changes. A box the map refuses is `display_map_unresolved` at stage
     /// `display_region_map`; admission keeps both boxes inside the base, which the frame gate's
     /// maps place inside the scale frame.
     pub(super) fn place_on(&mut self, map: &DisplayMap) -> Result<(), ContainedTaskError> {
@@ -1373,10 +1447,8 @@ impl<'a> ScanSession<'a> {
             return Ok(());
         }
         let axis = self.scan.axis;
-        let area = AxisRect::of(
-            axis,
-            super::display_gate::search_hint_rect(map, self.scan.track.area.candidate())?,
-        );
+        let track = self.scan.track.area.candidate();
+        let area = AxisRect::of(axis, super::display_gate::scan_geometry_rect(map, track)?);
         let margin = i64::from(self.scan.track.edge_margin_px);
         self.geometry.area = area;
         self.geometry.core = (area.axis + margin, area.axis_end() - margin);
@@ -1388,7 +1460,19 @@ impl<'a> ScanSession<'a> {
                 height: band.height,
             };
             self.geometry.band =
-                AxisRect::of(axis, super::display_gate::search_hint_rect(map, band)?);
+                AxisRect::of(axis, super::display_gate::scan_geometry_rect(map, band)?);
+        }
+        let part = super::display_gate::scan_draw_part(map, track)?;
+        let moves = &mut self.moves;
+        for input in [
+            &mut moves.advance,
+            &mut moves.corrective,
+            &mut moves.rewind,
+            &mut moves.reposition_forward,
+        ] {
+            *input = input
+                .drawn_in(part)
+                .ok_or_else(|| super::display_gate::scan_draw_refused(map))?;
         }
         Ok(())
     }

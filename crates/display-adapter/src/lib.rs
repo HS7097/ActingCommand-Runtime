@@ -481,11 +481,12 @@ impl Scale {
 /// How a region is mapped (model 392 §5.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RegionClass {
-    /// A search hint (a template's area, a text to locate, a scan's track): each corner by its
-    /// own anchor, so it may stretch, which is harmless.
+    /// A search hint (a template's area, a text to locate): each corner by its own anchor, so it
+    /// may stretch, which is harmless.
     SearchHint,
     /// A positional box (a plain text area, a colour probe, a slot, a still-frame region, an
-    /// input box): stretching would change what it means. Workflow #392 DA-2b-A (the owner's
+    /// input box; Workflow #392 DA-2b-S fix round 1: a scan's track and a readable band, which a
+    /// scan measures by): stretching would change what it means. Workflow #392 DA-2b-A (the owner's
     /// ruling of 2026-12-03, replacing the refusal of the coordinator's ruling of 2026-10-13,
     /// item 1): under a translation a box that names no anchor moves whole with the zone of its
     /// centre and keeps its size.

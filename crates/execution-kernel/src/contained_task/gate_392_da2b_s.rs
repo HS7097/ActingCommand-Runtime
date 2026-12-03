@@ -4,8 +4,12 @@
 // ruling of 2026-12-03: the special resolutions first, no package's declaration changed): a select
 // step that declares a scan and a `read_list` step run on a translated frame. Their session reads
 // the frame's scale frame, its tracking area and its layout's readable band placed once, by the
-// dispatched frame's map, each corner by the anchor of its own zone; its lengths stay base pixels;
-// its moves and the selecting tap leave through the frame's map.
+// dispatched frame's map; its lengths stay base pixels; its moves and the selecting tap leave
+// through the frame's map. Fix round 1 (the coordinator's rulings of 2026-12-03): the tracking
+// area and the band are the rulers the session measures by, so each moves whole with the zone of
+// its centre and keeps its size (the band so in a projection of one frame too), and every drag is
+// drawn only in the part of the tracking area the map moves as it moves the area, a drag that
+// does not fit there being refused before any input.
 //
 // Every expected value comes from that rule and the fixtures below, never from the code. The
 // packages are synthetic `neutral` step plans of a 1280x720 base, admitted by the kernel's whole
@@ -91,6 +95,13 @@ const ROW_PITCH: u32 = 96;
 const LIST_TOP: u32 = 96;
 /// How far one screen moves the list on.
 const SCREEN: u32 = 288;
+/// Fix round 1, the row list: the anchors' top, the first card's content x, the cards' pitch and
+/// the list's window across, the base's x 300 to 1000, which crosses both third lines.
+const ACROSS_Y: u32 = 300;
+const ACROSS_FIRST: u32 = 330;
+const ACROSS_PITCH: u32 = 96;
+const ACROSS_LEFT: u32 = 300;
+const ACROSS_RIGHT: u32 = 1000;
 
 const LIST: [u8; 3] = [255, 0, 0];
 const DETAIL: [u8; 3] = [0, 0, 160];
@@ -125,7 +136,7 @@ fn name_level(card: u32) -> u8 {
 }
 
 /// One screen: its page's colour; on the list, whether its start and end show, the content moved
-/// up by `offset` and how many cards the list holds.
+/// on by `offset`, how many cards the list holds and (fix round 1) whether it is the row list.
 #[derive(Debug, Clone, Copy)]
 struct Screen {
     page: [u8; 3],
@@ -133,6 +144,7 @@ struct Screen {
     end: bool,
     offset: u32,
     cards: u32,
+    row: bool,
 }
 
 fn page(colour: [u8; 3]) -> Screen {
@@ -142,6 +154,7 @@ fn page(colour: [u8; 3]) -> Screen {
         end: false,
         offset: 0,
         cards: 0,
+        row: false,
     }
 }
 
@@ -154,6 +167,16 @@ fn list_at(offset: u32, end: bool, cards: u32) -> Screen {
         end,
         offset,
         cards,
+        row: false,
+    }
+}
+
+/// Fix round 1: the row list of `cards` cards at content offset `offset`, its start shown at 0
+/// and its end where `end`.
+fn row_at(offset: u32, end: bool, cards: u32) -> Screen {
+    Screen {
+        row: true,
+        ..list_at(offset, end, cards)
     }
 }
 
@@ -202,16 +225,54 @@ fn scale_pixel(width: u32, screen: Screen, x: u32, y: u32) -> [u8; 3] {
     }
 }
 
+/// Fix round 1: the pixel (x, y) of a row list's `screen` on a scale frame `width` wide. Card k
+/// stands at content x `ACROSS_FIRST + ACROSS_PITCH k`, its anchor at y `ACROSS_Y`, its signature
+/// patch below it and its name patch below that; the list shows its content between x
+/// `ACROSS_LEFT` and `ACROSS_RIGHT` of the base. The device draws the list moved whole, as its
+/// tracking area is: by `(width - 1280) / 2`, the room of the middle third, where the area's
+/// centre lies.
+fn row_pixel(width: u32, screen: Screen, x: u32, y: u32) -> [u8; 3] {
+    if y < ICON && x < 4 * ICON {
+        return scale_pixel(width, screen, x, y);
+    }
+    let moved = (width - BASE.0) / 2;
+    if screen.page != LIST
+        || !(ACROSS_LEFT + moved..ACROSS_RIGHT + moved).contains(&x)
+        || !(ACROSS_Y..ACROSS_Y + 3 * ICON).contains(&y)
+    {
+        return BACKGROUND;
+    }
+    let content = x - moved + screen.offset;
+    if content < ACROSS_FIRST {
+        return BACKGROUND;
+    }
+    let (card, across) = (
+        (content - ACROSS_FIRST) / ACROSS_PITCH,
+        (content - ACROSS_FIRST) % ACROSS_PITCH,
+    );
+    if card >= screen.cards || across >= ICON {
+        return BACKGROUND;
+    }
+    let down = y - ACROSS_Y;
+    match down / ICON {
+        0 => icon_pixel(across, down),
+        1 => signature(card),
+        _ => [name_level(card), 40, 200],
+    }
+}
+
 /// The pixels of a device frame of `size`, each showing the scale frame's pixel under its centre.
 fn device_pixels((device, scale): Size, screen: Screen) -> Vec<[u8; 3]> {
     let under = |at: u32, device: u32, scale: u32| {
         u32::try_from((2 * u64::from(at) + 1) * u64::from(scale) / (2 * u64::from(device)))
             .expect("a scale-frame pixel")
     };
+    let pixel: fn(u32, Screen, u32, u32) -> [u8; 3] =
+        if screen.row { row_pixel } else { scale_pixel };
     (0..device.1)
         .flat_map(|y| {
             (0..device.0).map(move |x| {
-                scale_pixel(
+                pixel(
                     scale.0,
                     screen,
                     under(x, device.0, scale.0),
@@ -315,11 +376,6 @@ fn map_of((device, _): Size) -> DisplayMap {
 /// (610, 96, 40, 624), read in the band (600, 96, 160, 576), each naming its member, its click
 /// the one-pixel box (36, 12) from its anchor.
 fn card_layout() -> Value {
-    let entries = MEMBERS
-        .iter()
-        .zip(NAMES)
-        .map(|(id, name)| json!({"id": id, "aliases": [name]}))
-        .collect::<Vec<_>>();
     json!({
         "id": "layout/cards", "page_id": "neutral/list", "kind": "repeated_anchor",
         "anchor": "ui/card", "max_instances": 16, "order": "top_to_bottom",
@@ -327,14 +383,85 @@ fn card_layout() -> Value {
         "click": {"x": 36, "y": 12, "width": 1, "height": 1},
         "readable_band": {"x": 600, "y": 96, "width": 160, "height": 576},
         "unknown_identity": "reject",
-        "features": [{"name": "member", "value": "identity", "target": "card/name",
-                      "offset": {"x": 48, "y": 0},
-                      "identity": {
-                          "entries": entries,
-                          "recognition": {"kind": "ocr_aliases", "max_distance": 1,
-                                          "minimum_margin": 1,
-                                          "minimum_confidence_milli": 800}}}]
+        "features": [member_feature(json!({"x": 48, "y": 0}))]
     })
+}
+
+/// The feature `member`: the card's name read `offset` from its anchor, naming its member.
+fn member_feature(offset: Value) -> Value {
+    let entries = MEMBERS
+        .iter()
+        .zip(NAMES)
+        .map(|(id, name)| json!({"id": id, "aliases": [name]}))
+        .collect::<Vec<_>>();
+    json!({"name": "member", "value": "identity", "target": "card/name",
+           "offset": offset,
+           "identity": {
+               "entries": entries,
+               "recognition": {"kind": "ocr_aliases", "max_distance": 1,
+                               "minimum_margin": 1,
+                               "minimum_confidence_milli": 800}}})
+}
+
+/// Fix round 1: the row list's cards as a `repeated_anchor` layout of the same id, found by their
+/// anchor in the row (300, 290, 700, 44), each 24 x 72 (its anchor, signature and name stacked),
+/// read in the band (310, 280, 680, 120), which crosses both third lines, each naming its member
+/// from its name 48 px below its anchor, its click the one-pixel box (12, 36) from its anchor.
+fn row_layout() -> Value {
+    json!({
+        "id": "layout/cards", "page_id": "neutral/list", "kind": "repeated_anchor",
+        "anchor": "ui/card", "max_instances": 16, "order": "left_to_right",
+        "instance_rect": {"x": 0, "y": 0, "width": 24, "height": 72},
+        "click": {"x": 12, "y": 36, "width": 1, "height": 1},
+        "readable_band": {"x": 310, "y": 280, "width": 680, "height": 120},
+        "unknown_identity": "reject",
+        "features": [member_feature(json!({"x": 0, "y": 48}))]
+    })
+}
+
+/// A one-pixel box of a scan's move.
+fn point_box(x: u32, y: u32) -> Value {
+    json!({"x": x, "y": y, "width": 1, "height": 1})
+}
+
+/// Fix round 1: the row list's horizontal scan, whose advance drags from `from` to `to`, of 96 to
+/// 640 px, and whose reposition drags from the one-pixel box (840, 340) to (440, 340), at most
+/// 576 px; no rewind; the tracking area (300, 280, 700, 120), across both third lines, its centre
+/// (650) in the middle third; a card at most 120 px from the band's leading edge and from the next
+/// card, the last at most 200 px from its trailing edge, and at most 40 px down from its top.
+fn row_scan(from: Value, to: Value) -> Value {
+    json!({
+        "identity_feature": "member",
+        "axis": "horizontal",
+        "advance": {"kind": "drag", "from": from, "to": to,
+                    "duration_ms": 300, "min_content_step_px": 96, "max_content_step_px": 640},
+        "reposition": {"kind": "drag", "from": point_box(840, 340), "to": point_box(440, 340),
+                       "duration_ms": 300, "max_content_step_px": 576},
+        "settle": {"interval_ms": 1, "timeout_ms": 1000},
+        "track": {"area": {"x": 300, "y": 280, "width": 700, "height": 120},
+                  "edge_margin_px": 12,
+                  "signature": {"rect": {"x": 4, "y": 28, "width": 16, "height": 16},
+                                "columns": 1, "rows": 1},
+                  "signature_max_distance_milli": 500,
+                  "position_tolerance_px": 2,
+                  "min_overlap_instances": 2,
+                  "spacing": {"max_axis_gap_px": 120, "columns": 1,
+                              "max_trailing_gap_px": 200, "max_cross_lead_px": 40,
+                              "max_cross_gap_px": 40}},
+        "start": {"check": "check/list_start", "rewind": false},
+        "end": {"check": "check/list_end"},
+        "bounds": {"max_viewports": 8, "max_reposition_viewports": 4, "max_ms": 120_000}
+    })
+}
+
+/// Fix round 1: the row scan whose advance drags from (852, 340, 100, 1) to (330, 340, 98, 1). Each
+/// box reaches out of the middle third, where the tracking area's centre lies: the first into the
+/// last third (853 on), the second into the first (up to 426).
+fn row_scan_reaching_out() -> Value {
+    row_scan(
+        json!({"x": 852, "y": 340, "width": 100, "height": 1}),
+        json!({"x": 330, "y": 340, "width": 98, "height": 1}),
+    )
 }
 
 /// The list's scan: a vertical drag forward from the one-pixel box (640, 580) to (640, 220), of 96
@@ -376,6 +503,11 @@ fn list_guard() -> Value {
 /// The task of the one step `pick`, which selects over the scan the card its policy wants and taps
 /// it, from the list (the entry) to the detail page.
 fn pick_task() -> Value {
+    pick_task_with(card_layout(), list_scan())
+}
+
+/// The task of `pick` over `layout` and `scan`.
+fn pick_task_with(layout: Value, scan: Value) -> Value {
     json!({
         "schema_version": "0.9",
         "task_id": "task",
@@ -385,13 +517,13 @@ fn pick_task() -> Value {
         "entry_page": "list",
         "target_page": "detail",
         "max_steps": 1,
-        "candidate_layouts": [card_layout()],
+        "candidate_layouts": [layout],
         "operations": [{
             "id": "pick", "from": "list", "to": "detail",
             "expect_after": {"page_id": "detail", "timeout_ms": 5000, "interval_ms": 200},
             "guard": list_guard(),
             "select": {"layout_id": "layout/cards", "policy": {"path": "policies/select.json"},
-                       "scan": list_scan()}
+                       "scan": scan}
         }]
     })
 }
@@ -399,6 +531,11 @@ fn pick_task() -> Value {
 /// The path `read_members`, the reading of the list over the scan into the list key, and `close`,
 /// a tap from the list to done guarded by the list's end.
 fn path_task() -> Value {
+    path_task_with(card_layout(), list_scan())
+}
+
+/// The path over `layout`, its reading over `scan`.
+fn path_task_with(layout: Value, scan: Value) -> Value {
     json!({
         "schema_version": "0.9",
         "task_id": "task",
@@ -412,12 +549,12 @@ fn path_task() -> Value {
             {"outcome_key": "listed", "effect": "no_designated_effect",
              "terminal_pages": ["done"]}
         ]},
-        "candidate_layouts": [card_layout()],
+        "candidate_layouts": [layout],
         "operations": [
             {"id": "read_members", "from": "list", "to": "list", "guard": list_guard(),
              "read_list": {"layout_id": "layout/cards", "key_feature": "member",
                            "key_column": "id", "columns": [], "fact_key": LIST_KEY,
-                           "valid_for_ms": VALID_FOR_MS, "scan": list_scan()}},
+                           "valid_for_ms": VALID_FOR_MS, "scan": scan}},
             {"id": "close", "from": "list", "to": "done",
              "click": {"kind": "point", "x": 40, "y": 40},
              "guard": {"page_id": "list", "target_id": "guard/end",
@@ -483,6 +620,23 @@ fn pages() -> Value {
 /// The recognition pack: the pages' colours, the list's start and end, the guards, the card anchor
 /// and name, and the card layout.
 fn pack() -> Value {
+    pack_with(
+        json!({"x": 610, "y": 96, "width": 40, "height": 624}),
+        card_layout(),
+    )
+}
+
+/// Fix round 1: the row list's pack: its anchor searched in the row (300, 290, 700, 44), a search
+/// hint, and the row layout.
+fn row_pack() -> Value {
+    pack_with(
+        json!({"x": 300, "y": 290, "width": 700, "height": 44}),
+        row_layout(),
+    )
+}
+
+/// The recognition pack with the card anchor searched in `anchor_region` and `layout`.
+fn pack_with(anchor_region: Value, layout: Value) -> Value {
     let colour = |id: &str, block: u32, expected: [u8; 3]| {
         json!({"type": "color", "id": id,
                "region": {"x": ICON * block + 8, "y": 8, "width": 8, "height": 8},
@@ -503,14 +657,14 @@ fn pack() -> Value {
             colour("guard/end", 2, BLUE),
             colour("guard/list", 3, WHITE),
             {"type": "template", "id": "ui/card", "template_path": "assets/card.png",
-             "region": {"x": 610, "y": 96, "width": 40, "height": 624}, "threshold": 0.97},
+             "region": anchor_region, "threshold": 0.97},
             {"type": "ocr", "id": "card/name",
              "region": {"x": 0, "y": 0, "width": 24, "height": 24},
              "languages": ["en"], "timeout_ms": 2000, "match_mode": "exact",
              "expected": ["alpha"], "case_sensitive": true, "minimum_confidence": 0.1,
              "model_ref": "PP-OCRv6_medium", "model_sha256": "a".repeat(64)}
         ],
-        "candidate_layouts": [card_layout()]
+        "candidate_layouts": [layout]
     })
 }
 
@@ -518,8 +672,9 @@ fn bytes(value: &Value) -> Vec<u8> {
     serde_json::to_vec(value).expect("JSON bytes")
 }
 
-/// The step plan of `task`, with the policy wanting `MEMBERS[wanted]` where it selects.
-fn package(task: &Value, wanted: Option<usize>) -> Vec<u8> {
+/// The step plan of `task` read by `pack`, with the policy wanting `MEMBERS[wanted]` where it
+/// selects.
+fn package(task: &Value, pack: &Value, wanted: Option<usize>) -> Vec<u8> {
     let steps = task["operations"].as_array().map_or(0, Vec::len);
     let mut entries = vec![
         ("control.json", bytes(&control(steps))),
@@ -532,10 +687,7 @@ fn package(task: &Value, wanted: Option<usize>) -> Vec<u8> {
             "resources/assets/card.png",
             encode_png(ICON, ICON, icon_pixel),
         ),
-        (
-            "resources/recognition/neutral.test.pack.json",
-            bytes(&pack()),
-        ),
+        ("resources/recognition/neutral.test.pack.json", bytes(pack)),
         (
             "resources/recognition/neutral.test.pages.json",
             bytes(&pages()),
@@ -557,9 +709,19 @@ fn package(task: &Value, wanted: Option<usize>) -> Vec<u8> {
 }
 
 fn admitted(case: &str, task: &Value, wanted: Option<usize>) -> PreparedContainedTask {
+    admitted_with(case, task, &pack(), wanted)
+}
+
+/// `task` admitted with `pack`.
+fn admitted_with(
+    case: &str,
+    task: &Value,
+    pack: &Value,
+    wanted: Option<usize>,
+) -> PreparedContainedTask {
     PreparedContainedTask::load_with_vision_provider(
         INSTANCE,
-        &package(task, wanted),
+        &package(task, pack, wanted),
         Arc::new(CardNames),
     )
     .unwrap_or_else(|error| panic!("{case}: refused: {error}"))
@@ -856,7 +1018,12 @@ struct Opened {
 
 /// The scan select wanting card 10 over the list's three screens, the detail page after its tap.
 fn opened(task: &PreparedContainedTask, size: Size) -> Opened {
-    let [top, middle, foot] = three_screens(true);
+    opened_over(task, size, three_screens(true))
+}
+
+/// The scan select over `screens`, the list's three screens, the detail page after its tap.
+fn opened_over(task: &PreparedContainedTask, size: Size, screens: [Screen; 3]) -> Opened {
+    let [top, middle, foot] = screens;
     let (result, device) = run(task, size, &[top, middle, foot, page(DETAIL)]);
     let outcome =
         result.unwrap_or_else(|error| panic!("the scan select on {size:?} arrives: {error:?}"));
@@ -925,7 +1092,12 @@ type Listed = (
 
 /// The path's run on `size`: the reading over the list's three screens, then done after `close`.
 fn listed(task: &PreparedContainedTask, size: Size) -> Listed {
-    let [top, middle, foot] = three_screens(true);
+    listed_over(task, size, three_screens(true))
+}
+
+/// The path's run over `screens`, the list's three screens, then done after `close`.
+fn listed_over(task: &PreparedContainedTask, size: Size, screens: [Screen; 3]) -> Listed {
+    let [top, middle, foot] = screens;
     let (result, device) = run(task, size, &[top, middle, foot, page(DONE)]);
     let outcome =
         result.unwrap_or_else(|error| panic!("the list reading on {size:?} ends: {error:?}"));
@@ -1086,17 +1258,19 @@ fn da2b_s_the_identity_and_a_2560x1440_scale_run_the_same_packages_as_before() {
     }
 }
 
-/// Rule 1 of the slice (contracts/display-adapter.md section 4): a scan's tracking area and its
-/// layout's readable band are search hints, placed once by the dispatched frame's map, each corner
-/// by the anchor of its own zone. A tracking area (400, 96, 500, 624) across both third lines keeps
-/// its left edge (400, in the first third) and moves its right edge (900, in the last third) by the
-/// room: (400, 96, 780, 624) on 1560x720 and (400, 96, 501, 624) on 1334x750, where moving it whole
-/// with its centre (650, the middle third) would give (540, 96, 500, 624) on 1560x720. The band
-/// (600, 96, 160, 576), in the middle third, moves by half the room: (740, 96, 160, 576) and
-/// (600, 96, 160, 576). Down there is no room. On 1280x720 and 2560x1440 both stay where they are
-/// declared.
+/// Rule 1 of the slice as fix round 1 rules it (the coordinator's ruling of 2026-12-03,
+/// contracts/display-adapter.md section 4): a scan's tracking area and its layout's readable band
+/// are the rulers the session measures by, placed once by the dispatched frame's map, each moved
+/// whole with the zone of its centre and its size kept. A tracking area (400, 96, 500, 624) across
+/// both third lines has its centre at 650, `3 · (2 · 400 + 500) = 3900`, between `2 · 1280 = 2560`
+/// and `4 · 1280 = 5120`: the middle third, which moves by half the room. So it is
+/// (540, 96, 500, 624) on 1560x720 (room 280, 400 + 140) and (400, 96, 500, 624) on 1334x750 (room
+/// 1, half of it rounded down 0), where the first round placed it corner by corner at
+/// (400, 96, 780, 624) and (400, 96, 501, 624), stretched. The band (600, 96, 160, 576), its centre
+/// at 680 in the middle third, is (740, 96, 160, 576) and (600, 96, 160, 576), as before (it crosses
+/// no line). Down there is no room. On 1280x720 and 2560x1440 both stay where they are declared.
 #[test]
-fn da2b_s_a_scans_track_and_band_are_placed_corner_by_corner() {
+fn da2b_s_a_scans_track_and_band_move_whole_with_their_centres() {
     let task = admitted("the scan select", &pick_task(), Some(WANTED));
     let layout = task
         .evaluator
@@ -1108,8 +1282,8 @@ fn da2b_s_a_scans_track_and_band_are_placed_corner_by_corner() {
     for (size, area, band) in [
         (IDENTITY, [400, 96, 500, 624], [600, 96, 160, 576]),
         (DOUBLE, [400, 96, 500, 624], [600, 96, 160, 576]),
-        (WIDE, [400, 96, 780, 624], [740, 96, 160, 576]),
-        (NEAR, [400, 96, 501, 624], [600, 96, 160, 576]),
+        (WIDE, [540, 96, 500, 624], [740, 96, 160, 576]),
+        (NEAR, [400, 96, 500, 624], [600, 96, 160, 576]),
     ] {
         let mut session =
             ScanSession::for_list(&scan, layout, Vec::new(), size.1, Duration::from_secs(60))
@@ -1119,4 +1293,254 @@ fn da2b_s_a_scans_track_and_band_are_placed_corner_by_corner() {
             .unwrap_or_else(|error| panic!("{size:?}: placed: {error}"));
         assert_eq!(session.geometry_for_test(), (area, band), "{size:?}");
     }
+}
+
+// Fix round 1 (the coordinator's rulings of 2026-12-03): the row list. Twelve cards stand in one
+// row, card k at content x 330 + 96 k, each a 24 x 72 stack (its anchor at y 300, its signature
+// patch below, its name patch below that). The list's window across is the base's x 300 to 1000,
+// across both third lines (426 2/3 and 853 1/3); a screen moves it on by 288 px, so its three
+// screens start at content 0, 288 and 576 and show cards 0 to 6, 3 to 9 and 6 to 11 (at x 330 to
+// 906, 330 to 906 and 330 to 810), the end on the third. Its tracking area (300, 280, 700, 120)
+// and its band (310, 280, 680, 120) cross both lines, their centres (650) in the middle third. On
+// 1560x720 (s = 1, room 280) the device draws the list moved whole as its tracking area moves,
+// 140 on (the middle third's half of the room): the window at x 440 to 1140, the tracking area at
+// (440, 280, 700, 120) and the band at (450, 280, 680, 120). The anchor's search region
+// (300, 290, 700, 44), a search hint, stretches to (300, 290, 980, 44) and holds every card.
+
+/// The row list's three screens, its end shown on the third.
+fn row_screens() -> [Screen; 3] {
+    [
+        row_at(0, false, CARDS),
+        row_at(SCREEN, false, CARDS),
+        row_at(2 * SCREEN, true, CARDS),
+    ]
+}
+
+/// The scan select wanting card 10 over the row list, whose advance is `scan`'s.
+fn row_pick(case: &str, scan: Value) -> PreparedContainedTask {
+    admitted_with(
+        case,
+        &pick_task_with(row_layout(), scan),
+        &row_pack(),
+        Some(WANTED),
+    )
+}
+
+/// Fix round 1, rule 2 (the coordinator's ruling of 2026-12-03; contracts/display-adapter.md
+/// section 8, "Scans"): every drag of a scan on a translated frame is drawn only in the part of
+/// its tracking area that the frame's map moves as it moves the area, along each axis. The row
+/// scan's advance drags from (852, 340, 100, 1) to (330, 340, 98, 1). On 1560x720 the area's
+/// centre (650) lies in the middle third, which moves 140; across, the one-pixel boxes there are
+/// those at 427 to 852 (the centre of 426's, 426.5, is in the first third, `3 · 853 = 2559 < 2560`;
+/// that of 853's, 853.5, in the last, `3 · 1707 = 5121 > 5120`), so the part is x 427 to 853 of the
+/// area's 300 to 1000; down there is no room and the part is the area's y 280 to 400. The press box
+/// is cut to (852, 340, 1, 1) and the end box to (427, 340, 1, 1): every drag is drawn from
+/// (852, 340) to (427, 340), 425 px, and both boxes, their centres (852.5, 427.5) in the middle
+/// third, move 140: it leaves from (992, 340) to (567, 340), 425 px, the declared drag's finger. Left
+/// whole, the press box's centre (902) would move 280 and the end box's (379) nothing, the finger
+/// moving 280 px further than drawn. The tap on card 10, found on the third screen at
+/// (854, 300) + (12, 36), is drawn at its base box (726, 336, 1, 1) and leaves at (866, 336). The
+/// scan reads the three screens as on 1280x720, where the drags are drawn in their declared boxes
+/// and the tap leaves at (726, 336): seven cards tracked and read at 0 and 288, six at 576, card 10
+/// confirmed at 576.
+#[test]
+fn da2b_s_fix1_a_row_scans_drags_are_drawn_in_the_middle_part_of_its_track() {
+    let task = row_pick("the row's scan select", row_scan_reaching_out());
+    let base = opened_over(&task, IDENTITY, row_screens());
+    assert_eq!(base.outcome.outcome, TaskOutcome::Success);
+    assert_eq!(base.outcome.final_page.as_deref(), Some(DETAIL_PAGE));
+    assert_eq!(base.decided.coverage, ScanCoverageState::Complete);
+    assert_eq!(
+        base.decided.viewports,
+        [
+            (ScanViewportMotion::Start, 0, 7, 7, 0),
+            (ScanViewportMotion::Forward, 288, 7, 7, 0),
+            (ScanViewportMotion::Forward, 576, 6, 6, 0),
+        ]
+    );
+    assert_eq!(base.decided.confirmed_at, Some(576));
+    assert_eq!(
+        base.sent
+            .iter()
+            .map(|input| input.boxes.clone())
+            .collect::<Vec<_>>(),
+        [
+            vec![[852, 340, 100, 1], [330, 340, 98, 1]],
+            vec![[852, 340, 100, 1], [330, 340, 98, 1]],
+            vec![[726, 336, 1, 1]],
+        ]
+    );
+    assert_eq!(base.sent[2].device, InputAction::Tap { x: 726, y: 336 });
+
+    let wide = opened_over(&task, WIDE, row_screens());
+    assert_eq!(wide.outcome, base.outcome);
+    assert_eq!(wide.decided, base.decided);
+    let drag = Sent {
+        drawn: swipe(852, 340, 427, 340),
+        boxes: vec![[852, 340, 1, 1], [427, 340, 1, 1]],
+        device: swipe(992, 340, 567, 340),
+    };
+    assert_eq!(
+        wide.sent,
+        [
+            drag.clone(),
+            drag,
+            Sent {
+                drawn: InputAction::Tap { x: 726, y: 336 },
+                boxes: vec![[726, 336, 1, 1]],
+                device: InputAction::Tap { x: 866, y: 336 },
+            },
+        ]
+    );
+    for input in &wide.sent[..2] {
+        let (
+            InputAction::Swipe { x1, x2, .. },
+            InputAction::Swipe {
+                x1: sent_x1,
+                x2: sent_x2,
+                ..
+            },
+        ) = (&input.drawn, &input.device)
+        else {
+            panic!("a drag, got {input:?}");
+        };
+        assert_eq!(sent_x1 - sent_x2, x1 - x2, "the finger moves as drawn");
+    }
+}
+
+/// Fix round 1, rule 2: a drag that does not fit the middle part of the row scan's tracking area,
+/// from the one-pixel box (840, 340) to (380, 340), 460 px where the part (x 427 to 853, the test
+/// above) is 426 px long: its end box keeps nothing there. On 1560x720 the scan is refused before
+/// it sends anything, `display_map_unresolved` (`between_zones`) at `display_input_map` with the
+/// frame's and the base's sizes: no effect intent, no input. On 1280x720 the same package drags
+/// twice from (840, 340) to (380, 340), taps card 10 at (726, 336) and arrives.
+#[test]
+fn da2b_s_fix1_a_drag_that_does_not_fit_its_tracks_part_is_refused_before_any_input() {
+    let task = row_pick(
+        "the row's long drag",
+        row_scan(point_box(840, 340), point_box(380, 340)),
+    );
+    let base = opened_over(&task, IDENTITY, row_screens());
+    assert_eq!(base.outcome.outcome, TaskOutcome::Success);
+    assert_eq!(
+        base.sent
+            .iter()
+            .map(|input| input.drawn.clone())
+            .collect::<Vec<_>>(),
+        [
+            swipe(840, 340, 380, 340),
+            swipe(840, 340, 380, 340),
+            InputAction::Tap { x: 726, y: 336 },
+        ]
+    );
+
+    let [top, middle, foot] = row_screens();
+    let (result, device) = run(&task, WIDE, &[top, middle, foot, page(DETAIL)]);
+    let error = match result {
+        Err(ContainedTaskRunError::Task(error)) => error,
+        other => panic!("a refusal on 1560x720, got {other:?}"),
+    };
+    assert_eq!(error.code().as_str(), "display_map_unresolved");
+    let values = error.outcome().values().clone();
+    for (key, expected) in [
+        ("display_problem", json!("between_zones")),
+        ("stage", json!("display_input_map")),
+        ("frame_width", json!(WIDE.0.0)),
+        ("frame_height", json!(WIDE.0.1)),
+        ("base_width", json!(BASE.0)),
+        ("base_height", json!(BASE.1)),
+    ] {
+        assert_eq!(values.get(key), Some(&expected), "{key}");
+    }
+    assert!(device.script.inputs().is_empty(), "no input");
+    assert!(
+        !device
+            .script
+            .traces()
+            .iter()
+            .any(|trace| matches!(trace, ContainedTaskTrace::EffectIntent { .. })),
+        "no effect intent"
+    );
+}
+
+/// Fix round 1, rule 1 (the coordinator's ruling of 2026-12-03: the band is the ruler a scan
+/// measures its rows' spacing by): a `read_list` step over the row list, whose band
+/// (310, 280, 680, 120) crosses both third lines. On 1560x720 the band moves whole with its centre
+/// (650, the middle third) to (450, 280, 680, 120), as the list does: the first card starts 20 px
+/// from its leading edge at content 0 (470 − 450; at most 120) and the last 180 px before its
+/// trailing edge at content 576 (1130 − 950; at most 200), as on 1280x720 (330 − 310, 990 − 810),
+/// so the spacing checks pass on the list moved whole and the step reads the twelve rows of
+/// 1280x720. Placed corner by corner, as the first round placed it, the band would be
+/// (310, 280, 960, 120): 160 px before the first card and 320 px after the last, and both checks
+/// would fail. Its drags leave drawn in the track's middle part, from (852, 340) to (427, 340).
+#[test]
+fn da2b_s_fix1_a_band_across_the_third_lines_measures_a_scans_first_and_last_row_as_on_1280x720() {
+    let task = admitted_with(
+        "the row's list reading",
+        &path_task_with(row_layout(), row_scan_reaching_out()),
+        &row_pack(),
+        None,
+    );
+    let base = listed_over(&task, IDENTITY, row_screens());
+    assert_eq!(base.0, [Ok(twelve_rows())]);
+    assert_eq!(base.2.outcome, TaskOutcome::Success);
+    assert_eq!(base.2.final_page.as_deref(), Some(DONE_PAGE));
+    let wide = listed_over(&task, WIDE, row_screens());
+    assert_eq!(wide.0, base.0);
+    assert_eq!(wide.2, base.2);
+    assert_eq!(
+        wide.1,
+        [
+            swipe(852, 340, 427, 340),
+            swipe(852, 340, 427, 340),
+            InputAction::Tap { x: 40, y: 40 },
+        ]
+    );
+}
+
+/// Fix round 1, rule 1 in a projection of one frame (the coordinator's ruling of 2026-12-03: the
+/// band takes the same placement in a projection as in a scan): the row layout's projection of the
+/// row list at content 30, cards 0 to 7 at x 300 + 96 k, the band (310, 280, 680, 120) across both
+/// third lines. On 1280x720 card 0 (300 to 324) begins before the band and card 7 (972 to 996)
+/// ends after it, so only cards 1 to 6 are actionable. On 1560x720 the cards stand 140 further on
+/// (440 + 96 k) and the band, moved whole with its centre, at (450, 280, 680, 120): card 0
+/// (440 to 464) and card 7 (1112 to 1136) stay out of it and cards 1 to 6 in, as on 1280x720. Placed
+/// corner by corner, as the first round placed it, the band (310, 280, 960, 120) would hold both
+/// ends.
+#[test]
+fn da2b_s_fix1_a_band_across_the_third_lines_keeps_a_projections_end_cards_as_on_1280x720() {
+    let task = row_pick("the row's projection", row_scan_reaching_out());
+    let screen = row_at(30, false, CARDS);
+    let projected = |size: Size| {
+        let frame = actingcommand_device::Frame::from_pixels(
+            size.0.0,
+            size.0.1,
+            device_pixels(size, screen).concat(),
+            actingcommand_device::PixelFormat::Rgb8,
+            actingcommand_device::CaptureBackendName::FixtureSimulation,
+        )
+        .expect("a device frame");
+        let scale = task
+            .control
+            .resolution
+            .validate_frame(&frame, Some(&declaration()))
+            .unwrap_or_else(|error| panic!("{size:?} passes the gate: {error:?}"));
+        let scene = scale.scene().expect("the scale frame's scene");
+        let context = task.evaluator.scene_context(&scene);
+        let projection = context
+            .project_candidates("layout/cards")
+            .unwrap_or_else(|error| panic!("{size:?}: projected: {error:?}"));
+        projection
+            .candidates()
+            .iter()
+            .map(|candidate| (candidate.rect.x, candidate.actionable))
+            .collect::<Vec<_>>()
+    };
+    let expected = |first: i32| {
+        (0..8)
+            .map(|card| (first + 96 * card, (1..7).contains(&card)))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(projected(IDENTITY), expected(300));
+    assert_eq!(projected(WIDE), expected(440));
 }
