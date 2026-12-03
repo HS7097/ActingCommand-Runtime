@@ -486,10 +486,10 @@ pub enum RegionClass {
     SearchHint,
     /// A positional box (a plain text area, a colour probe, a slot, a still-frame region, an
     /// input box; Workflow #392 DA-2b-S fix round 1: a scan's track and a readable band, which a
-    /// scan measures by): stretching would change what it means. Workflow #392 DA-2b-A (the owner's
-    /// ruling of 2026-12-03, replacing the refusal of the coordinator's ruling of 2026-10-13,
-    /// item 1): under a translation a box that names no anchor moves whole with the zone of its
-    /// centre and keeps its size.
+    /// scan measures by): stretching would change what it means. Workflow #392 DA-2b-A (the
+    /// coordinator's ruling of 2026-12-03, replacing the refusal of the coordinator's ruling of
+    /// 2026-10-13, item 1): under a translation a box that names no anchor moves whole with the zone
+    /// of its centre and keeps its size.
     Positional,
 }
 
@@ -1632,10 +1632,10 @@ impl DisplayMap {
     ) -> Result<Rect, DisplayMapUnresolved> {
         let (start, end) = match anchor {
             Some(anchor) => (anchor.zones(), anchor.zones()),
-            // Workflow #392 DA-2b-A (the owner's ruling of 2026-12-03, replacing the coordinator's
-            // ruling of 2026-10-13, item 1): under a translation a positional box without an
-            // anchor moves whole with the zone of its centre and keeps its size, wherever its
-            // corners lie; it is no longer refused for crossing a third line.
+            // Workflow #392 DA-2b-A (the coordinator's ruling of 2026-12-03, replacing the
+            // coordinator's ruling of 2026-10-13, item 1): under a translation a positional box
+            // without an anchor moves whole with the zone of its centre and keeps its size, wherever
+            // its corners lie; it is no longer refused for crossing a third line.
             None if positional && self.kind == DisplayMapKind::Translate => {
                 let centre = (
                     Zone::of_centre(region.x, region.width, self.base.width()),

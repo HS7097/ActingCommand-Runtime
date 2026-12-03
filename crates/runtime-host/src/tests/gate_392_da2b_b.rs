@@ -79,10 +79,23 @@ fn instance_text(instance: InstanceId) -> String {
 /// The configuration manifest actingd assembles over the defaults file for the one instance
 /// `instance`, whose entry writes `rule` as its `display_layout` when given.
 pub(super) fn manifest(instance: InstanceId, rule: Option<Value>) -> RuntimeConfigManifest {
+    manifest_with_model(instance, rule, None)
+}
+
+/// Workflow #392 DA-2b-C1 fix round 1: [`manifest`] whose entry also declares the device model
+/// `model` (`display_safe_area.model`) when given.
+pub(super) fn manifest_with_model(
+    instance: InstanceId,
+    rule: Option<Value>,
+    model: Option<&str>,
+) -> RuntimeConfigManifest {
     let id = instance_text(instance);
     let mut entry = json!({ "instance_id": id.clone() });
     if let Some(rule) = rule {
         entry["display_layout"] = rule;
+    }
+    if let Some(model) = model {
+        entry["display_safe_area"] = json!({ "model": model });
     }
     let file = json!({
         "device_state": {"sample_interval_ms": QUIET_MS, "fact_ttl_ms": QUIET_MS},

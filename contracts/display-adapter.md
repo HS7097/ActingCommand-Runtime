@@ -12,7 +12,7 @@ onto whatever frame the device delivers. This document grows slice by slice:
 | DA-2b-A | the kernel's frame gate on a translation of an uncropped, upright frame whose anchor area holds the base: recognition on its scale frame with every region of the recognition pack placed by the map, a candidate layout's `readable_band` included; a positional box moved whole with the zone of its centre (`straddles_zones` no longer given) | sections 3, 4 and 8, 0.12.123 |
 | DA-2b-B | the input side under the translations DA-2b-A admits: every tap and drag of a run leaves through the frame's map, a point drawn in a box moving with the box's zones, and a box or a point recognition found goes back to the base box or point placed there (`between_zones` where none is); an instance's own display layout rule, for a game that declares none; fix round 1 (the coordinator's rulings of 2026-12-03): an input box with no whole device pixel takes the pixel holding its centre under every map (it replaces DA-NEAREST's `collapsed`), a found box with no base box of its size is clicked in its longest part that has one, a click's offset is added where the box was found | sections 2, 5, 7, 8, 10 and 11, 0.12.123 |
 | DA-2b-S | a select step's scan and a list reading under the translations DA-2b-A admits: the session reads the scale frame, its tracking area and its layout's readable band placed once by the dispatched frame's map, its lengths in base pixels, its moves and the selecting tap leaving through the frame's map; fix round 1 (the coordinator's rulings of 2026-12-03): the tracking area and the readable band (in a projection of one frame too) move whole with the zone of their centre; fix round 2 (the coordinator's ruling of 2026-12-03, replacing fix round 1's part of the tracking area): a scan's drags are cut only to the part of the base the map moves within the scan's position tolerance of its tracking area, never to the tracking area nor for a brake, and a drag the session makes with a box wholly outside that part is refused before any input (`translation_unsupported`) | sections 4, 8 and 10, 0.12.124 |
-| DA-2b-C1 | the Lab's requests the Runtime serves (`observe --capture`, a Lab operation) under the rule a run of their instance takes: the frame gate with the rule; on a translation the Lab speaks the scale frame (its projection, an element's press brought back to the base as a found box, the records), and a coordinate selection is refused | section 11, 0.12.125 |
+| DA-2b-C1 | the Lab's requests the Runtime serves (`observe --capture`, a Lab operation) under the rule a run of their instance takes: the frame gate with the rule; on a translation the Lab speaks the scale frame (its projection, an element's press brought back to the base as a found box, the records), and a coordinate selection is refused; fix round 1 (the independent review): under a rule on the safe area the Lab's frames take the insets a run's frames take (an emulator that declares no device model: 0), and of the game root the Lab reads only `display-layout.json` | section 11, 0.12.125 |
 | DA-2b | cropped and turned frames, a translation whose anchor area is smaller than the base, the rest of the Lab on a translated frame (section 11, "Not in this section"), the nearest correction window, the `anchor` member | later |
 | DA-4b-D | the declared safe area: declaration files of device models, an instance's model setting, the live change (Alice's ruling 69; it replaces DA-4b, which read a device's cutout) | section 9 |
 | DA-3 | the input side: every click and drag kind, `display_map_stale`, the crop offset and the turn undone for input | section 10, built in 0.12.59 for the identity and the pure scales whose double is a whole number (3/2, 2, 5/2, 3, …); every other pure scale from DA-NEAREST |
@@ -837,13 +837,22 @@ translation", below).
   the rule a run of their instance takes, settled for each request as a run's preparation settles
   it and read as it is then: the game root's own `display-layout.json`, else the instance's rule
   (`instance.<id>.display_layout.*`, section 2), else none. Settling it records nothing (no
-  `standard_pack_registered`). `lab_scene_under` and `lab_display_map_under` are the two above with
+  `standard_pack_registered`), and of the game root it reads only `display-layout.json` (fix round
+  1): without the file the game declares none; a file that cannot be read or is not a declaration
+  of the game refuses the request with the root's code (`standard_pack_root_unreadable`,
+  `standard_pack_root_invalid`); the root's other files, broken or not, change nothing (a run still
+  refuses a broken root). `lab_scene_under` and `lab_display_map_under` are the two above with
   that rule, the frame gate's own code with it, a frame of the base's size included (without a
   rule they are the two themselves); a declared operation's frames take the kernel's frame gate
-  under it as a run's, and its input leaves under the same rule. The Lab reads no insets: under a
-  rule that measures on the safe area every such request ends `display_map_unresolved`
-  (`safe_area_unavailable`) at `display_map_build`. An instance whose game declares no layout and
-  which declares no rule is answered as before, byte for byte.
+  under it as a run's, and its input leaves under the same rule. A frame read back from its picture
+  records no insets; under a rule that measures on the safe area such a request takes them from
+  the source a run's frames take theirs from (fix round 1; section 9.3): an instance that is not a
+  handset and declares no device model takes 0, as a run's frames do; a handset that declares none
+  takes none, as a run's frames do, and the request ends `display_map_unresolved`
+  (`safe_area_unavailable`) at `display_map_build`; an instance that declares a model ends the same
+  way, since its declaration gives insets by the display's size and rotation and a frame read back
+  from its picture records no rotation, so no form of it matches (section 9.4). An instance whose
+  game declares no layout and which declares no rule is answered as before, byte for byte.
 - **On a translation** (Workflow #392 DA-2b-C1). Where the rule maps the frame by a translation,
   the Lab speaks the scale frame, `Wc × Hc`; under the identity and a pure scale it speaks as the
   rest of this section says. Evaluation is on the scale frame, every region of the recognition
@@ -872,7 +881,8 @@ translation", below).
   keep their `action` and sampling in the base; the input intent records what was sent, in device
   pixels.
 - **Every live observation.** The frames of these observations go through it, and are evaluated
-  and projected on the base: `observe --capture` (its transaction and every further transaction of
+  and projected on the base (on a translation, on its scale frame: "On a translation", above):
+  `observe --capture` (its transaction and every further transaction of
   a candidate layout's series); a Lab operation's before observation, its after observation and
   each arrival sample (`do --capture` with an element, `--tap`, `--swipe`, a recorded click); a
   declared operation's frames (the kernel's frame gate, as before) and its after projection; and
@@ -881,11 +891,13 @@ translation", below).
   `--stable`). A plain `capture`, `ac_frame` and a device command's frame (`tap`, `swipe`,
   `long-tap`, `key` and their `--record`) are the device's own frame and take device pixels.
 - **The projection's frame.** On a mapped display the projection's frame identity is the device
-  frame's artifact hash at the base's size, and the observation's `frame` (the capture's artifact,
-  with the device's size) stays the device frame's reference. A verifier reads the device frame by
-  that hash from the ledger, builds the map from its size and the base (the projection's size),
-  finds that the map's scale frame is the projection's size, and recomputes the RGB8 hash as that
-  of the device frame resampled once under the map. `ContainedPageObservation::validate` (the
+  frame's artifact hash at the size of the projection frame, the map's scale frame (the base under
+  a pure scale; on a translation the scale frame, `Wc × Hc`), and the observation's `frame` (the
+  capture's artifact, with the device's size) stays the device frame's reference. A verifier reads
+  the device frame by that hash from the ledger and recomputes the RGB8 hash as that of the device
+  frame resampled once to the projection frame's size (section 8's one resample, area average); it
+  does not take the projection's size for the base, which it is only under a pure scale.
+  `ContainedPageObservation::validate` (the
   client's check of the receipt and of a Lab operation record's projections) takes a projection
   frame that is the observation frame itself, or of its ratio, no larger and with no side of zero
   (fix round 1: a zero side was taken before; Workflow #479 F-3b: "of its ratio" is the adapter's

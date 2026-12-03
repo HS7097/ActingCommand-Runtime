@@ -20,6 +20,13 @@
 //! expected point is worked out by the contract's hand rule in each test's comment, never by the
 //! code under test; a test that compares with a run runs the same package on a run's host whose
 //! frames are the same.
+//!
+//! Fix round 1 (the independent review; the coordinator's fix order): every package's template
+//! threshold is 0.9, which clears the admission's floor for both icons here (`ccorr_normed`, the
+//! default metric: the flat-field score of a template half 30 and half 230, about 0.792, plus
+//! 0.05); a rule on the safe area takes the insets a run's frames of the instance take; the Lab
+//! reads only the game root's declaration; and test 10 compares the Lab with a run where the score
+//! is not full.
 
 use super::gate_392_da2b_b as da2b_b;
 use super::gate_392_da3::input_records;
@@ -57,8 +64,18 @@ type Area = (u32, u32, u32, u32);
 const WIDE_REGION: Area = (600, 280, 88, 88);
 /// Test 5's search region: on 1281x720 its corners place it at (830, 300, 48, 48) (830 in the
 /// middle, its end 877 in the last third, moved by 1), the icon's own size, so the one place the
-/// icon can be found there is that box.
+/// icon can be found there is that box. Fix round 1 (review item 1): a synthetic construction, a
+/// region that once placed is exactly its template's size, so that the place the test works out by
+/// hand is the only one the search has (a package's region leaves room around its template).
 const EDGE_REGION: Area = (830, 300, 47, 48);
+/// Fix round 1 (review item 4): test 10's search region, in the middle third with room around the
+/// icon (a translation by height places it unmoved on 1281x720), and the textured icon's cell side,
+/// its left and top device pixel on 1334x750 and its side there (48 · 25/24 = 50: the device shows
+/// the package's icon at the display's scale).
+const TEXTURED_REGION: Area = (576, 276, 96, 96);
+const CELL: usize = 12;
+const TEXTURED_AT: (usize, usize) = (625, 313);
+const TEXTURED_SIDE: usize = 50;
 /// The badge's declared click.
 const BADGE_CLICK: Area = (1180, 300, 40, 40);
 /// The seed the declared operation is given.
@@ -76,6 +93,18 @@ fn lab_host(
     size: (u32, u32),
     packs: Option<PathBuf>,
     rule: Option<Value>,
+    icon: Option<IconAt>,
+) -> (RuntimeHost, Arc<FakeState>) {
+    lab_host_declaring(temp, size, packs, (rule, None), icon)
+}
+
+/// Fix round 1 (review item 2): [`lab_host`] whose configuration also declares the instance's
+/// device model `model` (`display_safe_area.model`) when given.
+fn lab_host_declaring(
+    temp: &TempDir,
+    size: (u32, u32),
+    packs: Option<PathBuf>,
+    (rule, model): (Option<Value>, Option<&str>),
     icon: Option<IconAt>,
 ) -> (RuntimeHost, Arc<FakeState>) {
     let state = Arc::new(FakeState::default());
@@ -111,10 +140,55 @@ fn lab_host(
     let host = lab::start_with(
         temp,
         FakeProvider::one(ALIAS, registered, Arc::clone(&state)),
-        da2b_b::manifest(registered, rule),
+        da2b_b::manifest_with_model(registered, rule, model),
         packs,
     );
     (host, state)
+}
+
+/// Fix round 1 (review item 4): test 10's icon, a checkerboard of [`CELL`]-pixel cells, dark where
+/// the cells' row and column sum is even: as the package's template draws it across and down a
+/// pixel of its own.
+fn checker(across: usize, down: usize) -> [u8; 3] {
+    if (across / CELL + down / CELL) % 2 == 0 {
+        DARK
+    } else {
+        BRIGHT
+    }
+}
+
+/// The icon of the other tests: four flat quadrants, dark at the top left and the bottom right.
+fn quadrants(across: usize, down: usize) -> [u8; 3] {
+    if (across < ICON / 2) == (down < ICON / 2) {
+        DARK
+    } else {
+        BRIGHT
+    }
+}
+
+/// Fix round 1 (review item 4): `state`'s frames (a row `row` pixels long) show `home` before any
+/// input and `terminal` after one, and the textured icon ([`checker`]) at [`TEXTURED_AT`],
+/// [`TEXTURED_SIDE`] pixels a side, each device pixel the template's pixel at its place scaled back
+/// (nearest, rounded down).
+fn show_textured_icon(state: &FakeState, row: usize) {
+    *state.pixel_script.lock().expect("pixel script") = Some(Arc::new(
+        move |_capture: usize, inputs: usize| -> Vec<(usize, [u8; 3])> {
+            let page = if inputs > 0 { TERMINAL } else { HOME };
+            let mut pixels = (0..3)
+                .flat_map(move |line| (0..3).map(move |column| (line * row + column, page)))
+                .collect::<Vec<_>>();
+            let (left, top) = TEXTURED_AT;
+            pixels.extend((0..TEXTURED_SIDE).flat_map(move |down| {
+                (0..TEXTURED_SIDE).map(move |across| {
+                    (
+                        (top + down) * row + left + across,
+                        checker(across * ICON / TEXTURED_SIDE, down * ICON / TEXTURED_SIDE),
+                    )
+                })
+            }));
+            pixels
+        },
+    ));
 }
 
 /// A run's host (Workflow #392 DA-2b-B's: an emulator's endpoint, the same frames as
@@ -159,6 +233,17 @@ fn rect((x, y, width, height): Area) -> Value {
 /// The package (see the module header) whose icon is searched in `region` with `threshold` and
 /// whose task's operation is `operation`.
 fn package(region: Area, threshold: f64, operation: Value) -> Vec<u8> {
+    package_drawing(region, threshold, operation, quadrants)
+}
+
+/// [`package`] whose icon template is `draw` drawn across and down its [`ICON`] pixels (fix round
+/// 1, review item 4: test 10's textured icon).
+fn package_drawing(
+    region: Area,
+    threshold: f64,
+    operation: Value,
+    draw: fn(usize, usize) -> [u8; 3],
+) -> Vec<u8> {
     let space = json!({"width": BASE.0, "height": BASE.1});
     let control = json!({
         "schema_version": "Lab-1y.control.v2",
@@ -222,15 +307,7 @@ fn package(region: Area, threshold: f64, operation: Value) -> Vec<u8> {
         ICON as u32,
         ICON as u32,
         (0..ICON)
-            .flat_map(|down| {
-                (0..ICON).flat_map(move |across| {
-                    if (across < ICON / 2) == (down < ICON / 2) {
-                        DARK
-                    } else {
-                        BRIGHT
-                    }
-                })
-            })
+            .flat_map(|down| (0..ICON).flat_map(move |across| draw(across, down)))
             .collect(),
         PixelFormat::Rgb8,
         CaptureBackendName::FixtureSimulation,
@@ -593,7 +670,7 @@ fn da2b_c1_a_declared_operation_on_a_translation_sends_what_a_run_sends() {
             .iter()
             .map(|effect| effect.action.clone())
             .collect::<Vec<_>>(),
-        [attempt.action.clone()],
+        std::slice::from_ref(&attempt.action),
         "the run's effect intent: the same base input"
     );
     assert_eq!(run_sent, [InputAction::Tap { x: 784, y: 324 }], "the run's");
@@ -663,7 +740,11 @@ fn da2b_c1_a_coordinate_press_on_a_translation_is_refused_before_any_input() {
 /// (830, 300, 47, 48) moved by 1; the tap is the base point placed nearest the centre (854, 324) of
 /// that part, 854 placed by its own zone at 855 and 853 at 853, so (853, 324); drawn in the base
 /// box it moves with it by 1, (854, 324), and leaves as (890, 338) (854 · 25/24 = 889.58, 324 ·
-/// 25/24 = 337.5, halves up), inside the part's device box (866 .. 914 by 313 .. 362).
+/// 25/24 = 337.5, halves up), inside the part's device box (866 .. 914 by 313 .. 362). Fix round 1
+/// (review item 1): the threshold is 0.9, which admission takes (the 0.3 before was below the
+/// template's flat-field floor); the search region is pinned to that one place ([`EDGE_REGION`]),
+/// so the hand rule above is unchanged, and the icon, drawn 48 device pixels a side and so
+/// resampled a little smaller than its template, scores about 0.96 there.
 #[test]
 fn da2b_c1_on_1334x750_the_frame_is_1281_wide_and_a_box_across_a_third_line_is_pressed_in_its_part()
 {
@@ -675,7 +756,7 @@ fn da2b_c1_on_1334x750_the_frame_is_1281_wide_and_a_box_across_a_third_line_is_p
         Some(da2b_b::by_height()),
         Some((866, 313, ICON)),
     );
-    let path = package_file(&temp, "edge", &package(EDGE_REGION, 0.3, centre_on_icon()));
+    let path = package_file(&temp, "edge", &package(EDGE_REGION, 0.9, centre_on_icon()));
     let client = lab::lab_client(&temp);
     let verified = press(&client, &path, element("to_icon"));
     drop(client);
@@ -826,20 +907,26 @@ fn da2b_c1_a_game_layout_decides_over_the_instances_rule_for_the_lab_as_for_a_ru
     }
 }
 
+/// The instance's rule by height measured on the safe area, as its `instances[]` entry writes it.
+fn by_height_on_the_safe_area() -> Value {
+    json!({"scale": {"by": "height", "area": "safe_area"}, "anchor_area": "screen"})
+}
+
 /// Work order test 8: under an instance's rule that measures on the safe area (by height on the
 /// safe area), which the Lab cannot read insets for, on 1560x720 the observation is refused and the
 /// element operation fails at its before projection, each with `display_map_unresolved`
-/// (`safe_area_unavailable`), and nothing is sent.
+/// (`safe_area_unavailable`), and nothing is sent. Fix round 1 (review item 2): the instance
+/// declares a device model, so a run's frames would take the insets its declaration gives the
+/// display's size and rotation, and a frame read back from its picture records no rotation; an
+/// emulator that declares none takes 0 in the Lab as in a run (test 11).
 #[test]
 fn da2b_c1_a_rule_on_the_safe_area_ends_a_lab_request_safe_area_unavailable() {
-    let safe_area =
-        json!({"scale": {"by": "height", "area": "safe_area"}, "anchor_area": "screen"});
     let temp = TempDir::new().expect("tempdir");
-    let (host, state) = lab_host(
+    let (host, state) = lab_host_declaring(
         &temp,
         (1560, 720),
         None,
-        Some(safe_area),
+        (Some(by_height_on_the_safe_area()), Some("neutral-model-a")),
         Some((760, 300, ICON)),
     );
     let path = package_file(
@@ -965,5 +1052,166 @@ fn da2b_c1_a_lab_request_records_no_standard_pack_registered() {
     assert_eq!(
         changed.value("added_package_ids"),
         Some(&json!(["neutral.test.gained"]))
+    );
+}
+
+/// Fix round 1, test 10 (review item 4): the same frame gives the Lab the run's number and the
+/// run's place. On 1334x750 under the instance's rule by height on the screen (25/24, scale frame
+/// 1281x720), the device shows the textured icon ([`checker`]) 50 pixels a side at (625, 313), the
+/// package's 48-pixel icon at the display's scale; the package searches it in a region with room
+/// around it ([`TEXTURED_REGION`], in the middle third, placed unmoved), threshold 0.9. The frame
+/// resampled to 1281x720 shows the icon close to but not exactly its template, so the score is not
+/// full (by the resample's arithmetic about 0.979 near (600, 301); the same frame brought to
+/// 1280x720, as the Lab read it before this slice, about 0.990). A run of the package on the same
+/// frames records its recognition; the Lab's `observe --capture` answers 1281x720 with the run's
+/// score for the icon, in milli as the run's record counts it, and a Lab operation pressing the
+/// icon's element sends one tap that lands inside the device box the run's record gives the icon.
+#[test]
+fn da2b_c1_on_a_resampled_frame_the_lab_reads_the_runs_score_and_presses_in_the_runs_box() {
+    let bytes = package_drawing(TEXTURED_REGION, 0.9, centre_on_icon(), checker);
+    let run_temp = TempDir::new().expect("tempdir");
+    let (runs, run_state) = run_host(
+        &run_temp,
+        (1334, 750),
+        None,
+        Some(da2b_b::by_height()),
+        None,
+    );
+    show_textured_icon(&run_state, 1334);
+    let run = super::gate_392_da3::run(&runs, &run_temp, "textured", &bytes);
+    let run_events = runs
+        .query_persisted_events_for_test(EventQuery::default())
+        .expect("the run's records");
+    runs.close().expect("close the run's host");
+    assert_eq!(
+        run.receipt.state(),
+        RuntimeReceiptState::Completed,
+        "{:?}",
+        run.receipt
+    );
+    let (run_score, (left, top, width, height)) = run_icon(&run_events);
+    assert!(
+        run_score < 1000,
+        "the resampled icon does not score full: {run_score}"
+    );
+
+    let temp = TempDir::new().expect("tempdir");
+    let (host, state) = lab_host(&temp, (1334, 750), None, Some(da2b_b::by_height()), None);
+    show_textured_icon(&state, 1334);
+    let path = package_file(&temp, "textured", &bytes);
+    let client = lab::lab_client(&temp);
+    let observed = observe(&client, &path).expect("the observation");
+    let verified = press(&client, &path, element("to_icon"));
+    drop(client);
+    host.close().expect("close host");
+    let projection = &observed.observation().projection;
+    assert_eq!(
+        (projection.frame.width, projection.frame.height),
+        (1281, 720),
+        "the scale frame"
+    );
+    assert_eq!(
+        icon_score_milli(projection),
+        run_score,
+        "the run's score on the same frame"
+    );
+    let record = &verified.operation().record;
+    assert!(record.failure.is_none(), "{:?}", record.failure);
+    let sent = state
+        .input_actions
+        .lock()
+        .expect("fake input actions")
+        .clone();
+    let [InputAction::Tap { x, y }] = sent.as_slice() else {
+        panic!("one tap, got {sent:?}");
+    };
+    let (x, y) = (i64::from(*x), i64::from(*y));
+    let (left, top) = (i64::from(left), i64::from(top));
+    assert!(
+        (left..left + i64::from(width)).contains(&x) && (top..top + i64::from(height)).contains(&y),
+        "({x}, {y}) inside the run's device box ({left}, {top}, {width}, {height})"
+    );
+}
+
+/// Fix round 1, test 11 (review item 2): on a frame of the base's size an instance's rule by
+/// height on the safe area takes, on an emulator that declares no device model, the insets a run's
+/// frames take there, 0: the map is the identity and the Lab's `observe --capture` succeeds with
+/// the projection an instance without a rule gets, the icon drawn at (620, 300) found there.
+#[test]
+fn da2b_c1_a_rule_on_the_safe_area_reads_an_emulators_frame_of_the_base_size_as_before() {
+    let bytes = package(WIDE_REGION, 0.9, centre_on_icon());
+    let mut projections = Vec::new();
+    for rule in [Some(by_height_on_the_safe_area()), None] {
+        let temp = TempDir::new().expect("tempdir");
+        let (host, _) = lab_host(&temp, BASE, None, rule, Some((620, 300, ICON)));
+        let path = package_file(&temp, "safe-area-base", &bytes);
+        let client = lab::lab_client(&temp);
+        let observed = observe(&client, &path).expect("the observation");
+        drop(client);
+        host.close().expect("close host");
+        projections.push(observed.observation().projection.clone());
+    }
+    let [with_rule, without_rule] = projections.as_slice() else {
+        panic!("two projections");
+    };
+    assert_eq!(
+        (with_rule.frame.width, with_rule.frame.height),
+        BASE,
+        "the base"
+    );
+    assert_eq!(with_rule.page, "neutral/home");
+    assert_eq!(
+        element_input(with_rule, "to_icon"),
+        tap((620, 300, 48, 48), (644, 324)),
+        "the icon where it is drawn"
+    );
+    assert_eq!(with_rule, without_rule, "the projection without a rule");
+}
+
+/// Fix round 1, test 12 (review item 3): the Lab reads only the game root's display declaration.
+/// The game root holds a `bundle.json` and a broken `navigation.json` (without `pages.json`) and no
+/// `display-layout.json`, and the instance declares no rule: the Lab's `observe --capture` on
+/// 1334x750 succeeds as without a root (the projection of the base, the page `home`), while a run of
+/// the same package on the same instance is refused in its preparation, `standard_pack_root_invalid`.
+#[test]
+fn da2b_c1_a_broken_root_file_other_than_the_declaration_leaves_the_lab_as_it_was() {
+    let temp = TempDir::new().expect("tempdir");
+    let root = temp.path().join("packs");
+    let game = root.join(GAME);
+    fs::create_dir_all(&game).expect("game root");
+    fs::write(
+        game.join("bundle.json"),
+        serde_json::to_vec_pretty(&json!({
+            "schema_version": "actingcommand.bundle.v4",
+            "game": GAME,
+            "packs": [
+                {"package_id": "neutral.test.listed", "server": "test", "entry_task_id": "task",
+                 "path": "packs/neutral.test.listed", "file_count": 3, "byte_count": 64}
+            ]
+        }))
+        .expect("bundle JSON"),
+    )
+    .expect("write bundle.json");
+    fs::write(game.join("navigation.json"), b"{ not navigation").expect("write navigation.json");
+    let (host, _) = lab_host(&temp, (1334, 750), Some(root), None, None);
+    let bytes = package(WIDE_REGION, 0.9, trusted_tap());
+    let path = package_file(&temp, "broken-root", &bytes);
+    let client = lab::lab_client(&temp);
+    let observed = observe(&client, &path).expect("the observation");
+    drop(client);
+    let receipt = run_on_lab_host(&host, &temp, "broken-root-run", &bytes);
+    host.close().expect("close host");
+    let projection = &observed.observation().projection;
+    assert_eq!(
+        (projection.frame.width, projection.frame.height),
+        BASE,
+        "the base, as without a rule"
+    );
+    assert_eq!(projection.page, "neutral/home");
+    assert_eq!(receipt.state(), RuntimeReceiptState::Denied, "{receipt:?}");
+    assert_eq!(
+        receipt.outcome().code().as_str(),
+        "standard_pack_root_invalid",
+        "{receipt:?}"
     );
 }

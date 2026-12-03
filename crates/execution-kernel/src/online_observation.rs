@@ -15,9 +15,9 @@ use actingcommand_contract::page_projection::{
     ProjectionInput,
 };
 use actingcommand_contract::{
-    DisplayMapKind, MAX_OBSERVATION_FRAMES, MAX_OBSERVATION_SERIES_FRAMES, ObservationFacts,
-    ObservationFramePlan, ObservationSeriesPlan, PageObservationStatus, PpocrDiagnostics,
-    RuntimeContractResult, StandardPackDisplayLayout,
+    CaptureInsets, DisplayMapKind, MAX_OBSERVATION_FRAMES, MAX_OBSERVATION_SERIES_FRAMES,
+    ObservationFacts, ObservationFramePlan, ObservationSeriesPlan, PageObservationStatus,
+    PpocrDiagnostics, RuntimeContractResult, StandardPackDisplayLayout,
 };
 use actingcommand_display_adapter::{
     DisplayCode, DisplayMap, DisplayMapUnresolved, Rect as DisplayRect, RegionClass,
@@ -142,6 +142,9 @@ pub struct PreparedPageObservation {
     /// Workflow #392 DA-2b-C1: the display layout rule a run of the instance whose frames the
     /// observation reads maps them under ([`Self::with_display_layout`]); none by default.
     display_layout: Option<StandardPackDisplayLayout>,
+    /// Workflow #392 DA-2b-C1 fix round 1: the safe area's insets its frames, read back from their
+    /// pictures, take under that rule ([`Self::with_display_layout`]); none by default.
+    safe_insets: Option<CaptureInsets>,
 }
 
 /// #411 Lab L5: what an online observation is for. `observe` inspects the page and projects the
@@ -475,6 +478,7 @@ impl PreparedPageObservation {
             template_allowance: TemplateAllowance::NONE,
             game,
             display_layout: None,
+            safe_insets: None,
         })
     }
 
@@ -488,15 +492,28 @@ impl PreparedPageObservation {
     /// Workflow #392 DA-2b-C1 (`contracts/display-adapter.md` section 11): the same observation
     /// mapping every frame it reads under `layout`, the display layout rule a run of the instance
     /// whose frames they are maps under (its game's declaration, else the instance's rule; `None`
-    /// without one, as before).
-    pub fn with_display_layout(mut self, layout: Option<StandardPackDisplayLayout>) -> Self {
+    /// without one, as before). Fix round 1 (review item 2): with `safe_insets`, the insets the
+    /// Runtime gives the instance's frames under that rule, from the source a run's frames take
+    /// theirs from (`None` when there are none: such a rule on the safe area refuses the frame).
+    pub fn with_display_layout(
+        mut self,
+        layout: Option<StandardPackDisplayLayout>,
+        safe_insets: Option<CaptureInsets>,
+    ) -> Self {
         self.display_layout = layout;
+        self.safe_insets = safe_insets;
         self
     }
 
     /// Workflow #392 DA-2b-C1: the rule [`Self::with_display_layout`] gave; `None` without one.
     pub fn display_layout(&self) -> Option<&StandardPackDisplayLayout> {
         self.display_layout.as_ref()
+    }
+
+    /// Workflow #392 DA-2b-C1 fix round 1: the insets [`Self::with_display_layout`] gave; `None`
+    /// without them.
+    pub fn safe_insets(&self) -> Option<CaptureInsets> {
+        self.safe_insets
     }
 
     /// Workflow #392 DA-2b-C1: the game the package's control names.
@@ -1369,7 +1386,7 @@ impl PreparedPageObservation {
     /// takes the frame gate's code with the rule ([`lab_scene_under`]): the identity's frame, a pure
     /// scale's or a translation's scale frame; under a translation the frame's map comes with it,
     /// which places the projection's declared boxes. A frame the map refuses fails the observation
-    /// with the run's code for it and its values.
+    /// with the run's code for it and its values. Fix round 1: with the observation's safe insets.
     fn scene_on_base(
         &self,
         base: (u32, u32),
@@ -1378,7 +1395,7 @@ impl PreparedPageObservation {
         let Some(layout) = self.display_layout.as_ref() else {
             return on_base(base, scene).map(|scene| (scene, None));
         };
-        match lab_scene_under(base, &scene, Some(layout)) {
+        match lab_scene_under(base, &scene, Some(layout), self.safe_insets) {
             Ok(None) => Ok((scene, None)),
             Ok(Some(mapped)) => {
                 let translation =

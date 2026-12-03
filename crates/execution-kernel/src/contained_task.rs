@@ -2938,6 +2938,16 @@ pub trait ContainedTaskRuntime {
         None
     }
 
+    /// Workflow #392 DA-2b-C1 fix round 1 (`contracts/display-adapter.md` section 11): the safe
+    /// area's insets the frame gate reads, under [`Self::display_layout`], for a frame whose
+    /// producer recorded no geometry (a frame read back from its picture). A Lab operation's
+    /// runtime answers the insets a run's frames of its instance take (an emulator that declares no
+    /// device model: 0). `None` by default: such a frame has none, and a declaration that measures
+    /// on the safe area refuses it (`safe_area_unavailable`).
+    fn read_back_safe_insets(&self) -> Option<actingcommand_contract::CaptureInsets> {
+        None
+    }
+
     fn committed_input_frame(
         &mut self,
         _reference: actingcommand_contract::InputFrameReference,
@@ -4951,10 +4961,11 @@ impl PreparedContainedTask {
             .capture()
             .map_err(ContainedTaskRunError::operation::<R>)?;
         self.note_capture(frame.captured_at);
-        let scale = self
-            .control
-            .resolution
-            .validate_frame(&frame, runtime.display_layout())?;
+        let scale = self.control.resolution.validate_frame_with(
+            &frame,
+            runtime.display_layout(),
+            runtime.read_back_safe_insets(),
+        )?;
         runtime
             .record(ContainedTaskTrace::CaptureCompleted {
                 width: frame.width,
@@ -5240,10 +5251,11 @@ impl PreparedContainedTask {
         let frame = runtime
             .capture()
             .map_err(ContainedTaskRunError::operation::<R>)?;
-        let scale = self
-            .control
-            .resolution
-            .validate_frame(&frame, runtime.display_layout())?;
+        let scale = self.control.resolution.validate_frame_with(
+            &frame,
+            runtime.display_layout(),
+            runtime.read_back_safe_insets(),
+        )?;
         runtime
             .record(ContainedTaskTrace::CaptureCompleted {
                 width: frame.width,
@@ -8300,10 +8312,11 @@ impl PreparedContainedTask {
                         .capture()
                         .map_err(ContainedTaskRunError::operation::<R>)?;
                     self.note_capture(sample.captured_at);
-                    let sample_scale = self
-                        .control
-                        .resolution
-                        .validate_frame(&sample, runtime.display_layout())?;
+                    let sample_scale = self.control.resolution.validate_frame_with(
+                        &sample,
+                        runtime.display_layout(),
+                        runtime.read_back_safe_insets(),
+                    )?;
                     runtime
                         .record(ContainedTaskTrace::CaptureCompleted {
                             width: sample.width,
@@ -8386,10 +8399,11 @@ impl PreparedContainedTask {
                 .map_err(ContainedTaskRunError::operation::<R>)?;
             // Workflow #450 FL-1b: the frame captured last, until the next capture.
             self.note_capture(frame.captured_at);
-            let scale = self
-                .control
-                .resolution
-                .validate_frame(&frame, runtime.display_layout())?;
+            let scale = self.control.resolution.validate_frame_with(
+                &frame,
+                runtime.display_layout(),
+                runtime.read_back_safe_insets(),
+            )?;
             // Workflow #392 DA-2a: the stability region is cut from the scale frame, in base
             // pixels; Workflow #392 DA-2b-A: placed there as a positional box under a translation.
             let stability_sample = self
