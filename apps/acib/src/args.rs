@@ -122,7 +122,7 @@ pub const DEFAULT_KILL_WAIT_MS: u64 = 5_000;
 /// which `--via` may name: the same request and the same line as without it.
 const LAUNCH_BY_INSTRUMENTS: &str = "instruments";
 /// (ACIB-APPSVC) The signal `stop --via appservice` sends when `--signal` does not say (the
-/// owner's ruling): `kill`.
+/// coordinator's ruling): `kill`.
 pub const DEFAULT_SIGNAL: Signal = Signal::Kill;
 /// The longest wait `--wait-ms` takes.
 pub const MAX_WAIT_MS: u64 = 120_000;

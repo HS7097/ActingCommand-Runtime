@@ -1317,7 +1317,7 @@ impl ApplicationService for AppService {
     /// `relaunch` (`acib` chooses), `platformSpecificOptions` the property list of an empty
     /// dictionary as data (`acib` passes none), and two the library fixes, which `acib` neither
     /// chooses nor can leave out: `standardIOUsesPseudoterminals` true (253) and `user`
-    /// `{active: true}` (256-258); the owner's ruling of 2026-12-03 takes the library's request as
+    /// `{active: true}` (256-258); the coordinator's ruling (2026-12-03) takes that request as
     /// it is. Beside the options, `standardIOIdentifiers` an empty dictionary (265-278): `acib`
     /// passes no identifier of a standard input, output or error (the library names one for all
     /// three only when given one), so none of the application's is connected to anything `acib`

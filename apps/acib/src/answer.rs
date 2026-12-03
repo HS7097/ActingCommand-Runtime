@@ -987,8 +987,8 @@ pub enum StopVia {
 /// (ACIB-APPSVC) The signal `stop --via appservice` asks the application service to send each of
 /// the application's own processes (`--signal`), by this program's own word, and its number. The
 /// library sends the number it is given and names no signal of its own (idevice 0.1.68,
-/// `services/core_device/app_service.rs` 343-372); the numbers are those the owner's ruling gives,
-/// Darwin's `SIGKILL` and `SIGTERM`. `kill` is the default.
+/// `services/core_device/app_service.rs` 343-372); the numbers are those the coordinator's ruling
+/// gives, Darwin's `SIGKILL` and `SIGTERM`. `kill` is the default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Signal {

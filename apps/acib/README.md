@@ -947,9 +947,9 @@ line. What each sends was read from the library's source (0.1.68) alone.
   - `options.platformSpecificOptions`: the XML property list of an empty dictionary, as data
     (`acib` passes none);
   - `options.standardIOUsesPseudoterminals`: `true`. **The library fixes it** (253): `acib` does
-    not choose it and cannot leave it out of the library's one launch request; the owner's ruling
-    (2026-12-03) takes that request as the library sends it, and no request of `acib`'s own is
-    made in its place;
+    not choose it and cannot leave it out of the library's one launch request; the coordinator's
+    ruling (2026-12-03) takes that request as the library sends it, and no request of `acib`'s own
+    is made in its place;
   - `options.user`: `{active: true}` (the library fixes it, 256-258);
   - `standardIOIdentifiers`, beside `options`: an empty dictionary (265-278). `acib` passes no
     identifier of a standard input, output or error (the library names one, the same for all
@@ -1802,5 +1802,5 @@ source (0.1.68: `services/dvt/notifications.rs`, `services/dvt/remote_server.rs`
 else. (ACIB-FRONT2) `front`'s reading of the notifications is `app-state-probe`'s own code and what
 it showed on a phone, and nothing else. (ACIB-APPSVC) `launch --via appservice` and `stop --via
 appservice`, and the members of what they send, were derived from the library's own source (0.1.68:
-`services/core_device/app_service.rs` and `services/core_device/mod.rs`), the owner's ruling on
-the member the library fixes, and nothing else.
+`services/core_device/app_service.rs` and `services/core_device/mod.rs`), the coordinator's ruling
+on the member the library fixes, and nothing else.
