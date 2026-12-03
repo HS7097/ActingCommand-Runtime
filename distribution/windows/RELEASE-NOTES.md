@@ -9,6 +9,28 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.128
+
+本版是 v0.12.127 之后的 1 张 PR：#503 EMU-UNSTOP #2048。
+接口：`actingd-config` 升到 [5, 43]（新键 `emulator_control.end_unstoppable_instance`；不写这个键的配置文件照旧读得进）；其余不变（`ledger` [3, 12]、`runtime-client` [12, 19]、`package` [3, 41]）。可以退回 v0.12.127；配置文件里写了这个新键的，退回之前先去掉它。
+新的码和词：结果码 `emulator_instance_processes_read`（信息）、`emulator_instance_process_ended`（警告）；值 `instance_process_problem`（`unread`、`processes_unlisted`、`root_unknown`、`command_line_unreadable`、`created_unreadable`、`not_found`、`several_found`、`end_failed`、`still_running`）、`ended_process_count`、`virtual_machine_found`。新配置键一个，见上。
+**使用中的安装会碰到的**：
+- 每次停一台模拟器之前，Runtime 先只读地认一遍这台模拟器自己的进程，记一条信息记录和一行守护日志；这一步不结束任何东西。
+- 重启一台模拟器时，厂商的停止命令发了、等到上限它还在跑：以前到这里就失败、不再启动；现在先结束这一台自己的窗口进程，读到它停了再启动。
+- 客户端等一次模拟器重启回执的最长时间从 745 秒放宽到 1050 秒。这是客户端库里的常数：用旧库的客户端在这种少见的情况下会先于 Runtime 放弃等待，Runtime 那边的操作照常做完。
+- 新键默认开。`config set emulator_control.end_unstoppable_instance=false` 关掉后立即生效，行为和上一版逐字节相同。
+
+- **#503 厂商的停止命令停不掉的模拟器，由 Runtime 结束它自己的进程再重起（#2048）**
+  - **为什么**：一台模拟器开机到一半客户机没了响应，画面不动、adb 离线。恢复阶梯的重启发了厂商的停止命令，命令答成功，进程却一直在；Runtime 只在旧实例确实停了以后才启动新的，于是每五分钟复查、失败，直到有人手动结束那一个进程。the owner 定了：这种情况让 Runtime 自己恢复。
+  - **改了什么**：
+    - 只在一处动手：重启的 Stop 等超时以后，读状态读到 `emulator_control.restart_exit_wait_ms` 的上限它还在跑。恢复阶梯的重启档和操作员的 `emu restart` 走同一条路。单独的 `stop`、Stop 的别种失败、`start` 都不结束任何进程。
+    - 认「这台自己的进程」：只看模拟器的窗口进程；命令行里的实例号必须指着这一台、而且只指着这一台（厂商的两种写法都认，号码整个比，8 不认成 80）；程序在这台所属的安装根下；创建时刻早于这次 Stop 发出。恰好认出一个、没有一样读不到的，才按进程号加创建时刻结束它。
+    - 虚拟机进程只记有没有，不结束；主程序、它的帮手、服务和别的实例的进程不在候选里。
+    - 结束以后再照同一个上限读一轮状态，读到停了才启动；Stop 的失败记录里多一个 `ended_process_count`。没结束成、或者结束后仍读成在跑，照旧以 `emulator_restart_previous_instance_running` 失败、不启动，原因里多一个 `instance_process_problem` 说明是哪一种。
+    - 结束了进程记一条警告 `emulator_instance_process_ended`（带别名和进程号）和一行守护日志。
+  - **不变的**：没有碰到这种情况的重启、单独的停和起；iOS 和安卓手机的路径。
+  - **已知的、留下的**：只结束窗口进程够不够，要等下一次真的碰上才知道；不够的话那条失败记录里会写 `still_running`，并且之前的信息记录里看得到虚拟机进程在不在。
+
 ## v0.12.127
 
 本版是 v0.12.126 之后的 1 张 PR：#479 ACIB-APPSVC #2047。
