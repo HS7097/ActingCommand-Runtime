@@ -1764,13 +1764,13 @@ fn da2b_s_fix2_a_braked_row_drag_reaching_out_of_its_track_runs_on_every_display
     }
 }
 
-/// Fix round 2: the row scan over a tracking area from x 100 to 1200, across all three thirds, its
-/// centre (650) in the middle one, whose advance drags left from the one-pixel box (950, 340), in
-/// the last third, to (493, 340), in the middle one.
+/// Fix round 2: the row scan over the row list's own tracking area (300, 280, 700, 120), across both
+/// third lines, its centre (650) in the middle third, whose advance drags left from the one-pixel
+/// box (950, 340), inside the area and in the last third, to (493, 340), in the middle one. (A
+/// tracking area wider than the list's window, which the screens do not draw, does not align on
+/// 1280x720 itself, so the area stays the list's.)
 fn row_scan_long_track() -> Value {
-    let mut scan = row_scan(point_box(950, 340), point_box(493, 340));
-    scan["track"]["area"] = json!({"x": 100, "y": 280, "width": 1100, "height": 120});
-    scan
+    row_scan(point_box(950, 340), point_box(493, 340))
 }
 
 /// Fix round 2, the review's second case: on 1334x750 by height the room across is 1 px, so the
