@@ -65,6 +65,20 @@
 // - `insth_l14_a_key_listed_under_the_labs_own_variable`: an unset `--key-salt-env` is `unusable`
 //   before anything is asked; a set one is `acib`'s key salt, the secret its binding salt, the
 //   variable removed from its environment.
+// Workflow #479 INST-HA (`--handset android`; the install root's adb lists one Android phone of a
+// made-up serial; `l2`'s word of no system is `neutral` now, `android` being one):
+// - `instha_a1_an_android_handset_is_added_with_its_binding_running_or_not`: with the Runtime
+//   running and stopped, the new entry is the configuration contract's Android handset member by
+//   member (`touch_backend`, `capture_backend`, `device {kind handset, transport usb}`, and
+//   `start_paused` while stopped), the file otherwise as it was; the private file gains the
+//   phone's Android row; `added` names the backends and the device.
+// - `instha_a2_each_refusal_of_an_android_handset_writes_nothing`: an iOS phone's key is
+//   `device_row_unbindable` `system_mismatch`, a key no device has `device_key_unknown`,
+//   `--mumu-index` beside it `conflicting`, a missing backend `required`; nothing live written.
+// - `instha_a3_instance_device_makes_an_emulator_an_android_handset`: the entry alone changed,
+//   bound to the phone's serial and paused `instance.device_changed`.
+// - `instha_a4_an_android_handset_in_a_device_group_is_refused`: `device_group_unsupported` of
+//   either row before anything is read or written.
 // The machine is the fake host of `fixture.rs`: no device, no emulator, no sleep; every root is a
 // temporary folder with neutral files, and every key is made up.
 
@@ -596,9 +610,10 @@ fn insth_l2_the_handset_form_and_the_emulator_form_do_not_mix() {
         members.remove("device_key");
     }
     cases.push(("instance add", params, "--device-key", "required"));
+    // Workflow #479 INST-HA: `android` is a system `--handset` takes now; a word of neither is not.
     cases.push((
         "instance add",
-        handset_add(PHONE, json!({"handset": "android"})),
+        handset_add(PHONE, json!({"handset": "neutral"})),
         "--handset",
         "not_recognised",
     ));
@@ -1728,4 +1743,447 @@ fn insth_l14_a_key_listed_under_the_labs_own_variable() {
     let rows = binding_rows(&root);
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(rows[0]["device_key"], binding_key());
+}
+
+// Workflow #479 INST-HA (0.12.126; contracts/install-cli.md, "An Android handset";
+// contracts/device-binding.md, "Device kind" and "Choosing a device"): `--handset android`, on the
+// same fake roots, with the install root's adb listing one Android phone (a made-up serial) beside
+// the phone `acib` lists.
+
+/// Workflow #479 INST-HA: the alias the Android phone is added under, its made-up serial, the
+/// listing adb gives of it, and the two backends its entry names.
+const ANDROID_PHONE: &str = "neutral.android";
+const ANDROID_SERIAL: &str = "NEUTRALSERIAL0479";
+const ANDROID_LISTING: &str = "List of devices attached\n\
+    NEUTRALSERIAL0479      device usb:1-1 model:Neutral_Phone transport_id:7\n\n";
+const ANDROID_TOUCH: &str = "adb_shell_input";
+const ANDROID_CAPTURE: &str = "adb";
+
+/// Workflow #479 INST-HA: the key `devices` lists the phone of [`ANDROID_LISTING`] by under the
+/// installation's own secret, from the Lab's own listing against the configuration of `root`.
+fn android_key(root: &Path) -> String {
+    use actingcommand_lab_ops::devices::{AcibCall, AcibRun, AdbRun, Against, ListRequest};
+    let against = Against::Candidate(root.join(CONFIG));
+    let request = ListRequest {
+        against: &against,
+        root: Some(root),
+        key_salt: None,
+        unlocated: None,
+    };
+    let listed = actingcommand_lab_ops::devices::list_with_acib(
+        &request,
+        None,
+        &|_: &Path| AdbRun::Printed(ANDROID_LISTING.to_owned()),
+        &|_: &Path, _: &AcibCall| {
+            AcibRun::NotStarted(std::io::Error::from(std::io::ErrorKind::NotFound))
+        },
+    )
+    .expect("the listing");
+    listed["devices"][0]["device_key"]
+        .as_str()
+        .expect("the phone's key under the installation's secret")
+        .to_owned()
+}
+
+/// Workflow #479 INST-HA: `instance add <alias> --handset android --device-key <device_key>
+/// --touch-backend adb_shell_input --capture-backend adb` of [`GAME`] on [`SERVER`], with `more`.
+fn android_add(alias: &str, device_key: &str, more: Value) -> Value {
+    let mut params = json!({
+        "alias": alias,
+        "game": GAME,
+        "server": SERVER,
+        "handset": "android",
+        "device_key": device_key,
+        "touch_backend": ANDROID_TOUCH,
+        "capture_backend": ANDROID_CAPTURE,
+    });
+    if let Value::Object(more) = more {
+        for (name, value) in more {
+            params[name.as_str()] = value;
+        }
+    }
+    params
+}
+
+/// Workflow #479 INST-HA: the `device` of an Android handset, as the configuration contract
+/// writes it.
+fn android_device() -> Value {
+    json!({"kind": "handset", "transport": "usb"})
+}
+
+#[test]
+fn instha_a1_an_android_handset_is_added_with_its_binding_running_or_not() {
+    let temp = TempDir::new().expect("tempdir");
+    for running_runtime in [true, false] {
+        let name = if running_runtime {
+            "android-running"
+        } else {
+            "android-stopped"
+        };
+        let host = FakeHost::new(&temp.path().join(format!("{name}-work")));
+        let root = if running_runtime {
+            let root = running(temp.path(), name, &host);
+            host.runtime
+                .registers_at_start
+                .borrow_mut()
+                .push(ANDROID_PHONE.to_owned());
+            root
+        } else {
+            installed(temp.path(), name, &host)
+        };
+        *host.adb_listing.borrow_mut() = Some(ANDROID_LISTING.to_owned());
+        let old = config_of(&root);
+        let device_key = android_key(&root);
+
+        let (line, exit) = rescue_line(
+            &host,
+            &root,
+            "instance add",
+            android_add(ANDROID_PHONE, &device_key, json!({})),
+        );
+        assert_eq!(exit, 0, "{name}: {line}");
+        assert_eq!(top_code(&line), "install_command_done", "{name}: {line}");
+        let mut steps = vec!["check_config", "swap"];
+        if running_runtime {
+            steps.extend(["pause_added", "alive", "release"]);
+        }
+        assert_eq!(step_names(&line), steps, "{name}: {line}");
+
+        // The entry is the configuration contract's Android handset, member by member and in its
+        // order: the two backends, `device` with its transport; no index, no `system`.
+        let config = config_of(&root);
+        let entry =
+            member_of(&config, "/instances", "alias", ANDROID_PHONE).expect("the handset's entry");
+        let id = entry["instance_id"]
+            .as_str()
+            .expect("an instance id")
+            .to_owned();
+        let mut expected = json!({
+            "alias": ANDROID_PHONE,
+            "instance_id": id,
+            "application_id": ANDROID_APPLICATION,
+            "touch_backend": ANDROID_TOUCH,
+            "capture_backend": ANDROID_CAPTURE,
+            "device": android_device(),
+        });
+        let mut names = vec![
+            "alias",
+            "instance_id",
+            "application_id",
+            "touch_backend",
+            "capture_backend",
+            "device",
+        ];
+        if !running_runtime {
+            expected["start_paused"] = json!(true);
+            names.push("start_paused");
+        }
+        assert_eq!(*entry, expected, "{name}");
+        assert_eq!(names_of(entry), names, "{name}");
+        // The file differs from the old one by the entry and its row alone.
+        let mut without = config.clone();
+        for pointer in ["/instances", "/policy/facts/instances"] {
+            if let Some(Value::Array(items)) = without.pointer_mut(pointer) {
+                items.retain(|item| {
+                    item["alias"] != ANDROID_PHONE && item["instance_id"] != ANDROID_PHONE
+                });
+            }
+        }
+        assert_eq!(without, old, "{name}");
+        assert_eq!(
+            member_of(
+                &config,
+                "/policy/facts/instances",
+                "instance_id",
+                ANDROID_PHONE
+            ),
+            Some(&row(ANDROID_PHONE)),
+            "{name}"
+        );
+
+        // check-config judged the candidate with the binding file's part; the private file has one
+        // row more, the Android row of the phone's serial, written by the command line.
+        let part = step_result(&line, "check_config")["device_bindings"]
+            .as_str()
+            .expect("the binding file's part")
+            .to_owned();
+        assert!(part.ends_with(".part"), "{name}: {part}");
+        let rows = binding_rows(&root);
+        let [bound] = rows.as_slice() else {
+            panic!("{name}: one row: {rows:?}");
+        };
+        assert_eq!(
+            names_of(bound),
+            ["alias", "serial", "bound_at_unix_ms", "bound_via"],
+            "{name}"
+        );
+        assert_eq!(bound["alias"], ANDROID_PHONE, "{name}");
+        assert_eq!(bound["serial"], ANDROID_SERIAL, "{name}");
+        assert_eq!(bound["bound_via"], "cli", "{name}");
+        assert!(host.acib_calls.borrow().is_empty(), "{name}");
+
+        // `added` names the two backends and the device, no index.
+        let mut added = vec![
+            "alias",
+            "instance_id",
+            "game",
+            "server",
+            "touch_backend",
+            "capture_backend",
+            "device",
+            "capabilities_from",
+            "pause_reason",
+            "application_id",
+            "application_id_from",
+        ];
+        if !running_runtime {
+            added.push("start_paused");
+        }
+        assert_eq!(names_of(&line["added"]), added, "{name}: {line}");
+        assert_eq!(line["added"]["device"], android_device(), "{name}: {line}");
+        assert_eq!(line["added"]["application_id_from"], "declared", "{name}");
+        if running_runtime {
+            assert_eq!(
+                host.runtime.pause_of(ANDROID_PHONE).as_deref(),
+                Some("instance.added"),
+                "{name}"
+            );
+            assert_eq!(host.runtime.pause_of("neutral.a"), None, "{name}");
+            assert_eq!(host.runtime.pause_of("neutral.b"), None, "{name}");
+        } else {
+            assert_eq!(line["runtime_running"], json!(false), "{name}: {line}");
+        }
+    }
+}
+
+#[test]
+fn instha_a2_each_refusal_of_an_android_handset_writes_nothing() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let root = installed(temp.path(), "android-refused", &host);
+    *host.adb_listing.borrow_mut() = Some(ANDROID_LISTING.to_owned());
+    // `acib` answers its phone's key alone, as it does when it is asked for no binding key.
+    *host.acib_line.borrow_mut() = Some(json!({"devices": [{
+        "connection": "usb",
+        "device_key": listed_key(),
+    }]}));
+    let device_key = android_key(&root);
+    let before = (live_files(&root), live_files(&state_of(&root)));
+
+    // The key of the iOS phone `acib` lists, and a key no device has: refused by `devices bind`'s
+    // rules before check-config, the live files as they were (a candidate keeps its part).
+    for (named, code) in [
+        (listed_key(), "device_row_unbindable"),
+        (key("dead"), "device_key_unknown"),
+    ] {
+        let (refused, exit) = rescue_line(
+            &host,
+            &root,
+            "instance add",
+            android_add(ANDROID_PHONE, &named, json!({})),
+        );
+        assert_ne!(exit, 0, "{code}: {refused}");
+        assert_eq!(top_code(&refused), code, "{refused}");
+        if code == "device_row_unbindable" {
+            assert_eq!(
+                top_value(&refused, "device_row_problem"),
+                "system_mismatch",
+                "{refused}"
+            );
+            assert_eq!(top_value(&refused, "alias"), ANDROID_PHONE, "{refused}");
+        }
+        assert_eq!(
+            (live_files(&root), live_files(&state_of(&root))),
+            before,
+            "{code}"
+        );
+        assert!(binding_rows(&root).is_empty(), "{code}");
+    }
+
+    // Beside the emulator's index, and without either backend: refused before anything is read.
+    let mut cases = vec![(
+        android_add(ANDROID_PHONE, &device_key, json!({"mumu_index": 2})),
+        "--mumu-index",
+        "conflicting",
+    )];
+    for (name, flag) in [
+        ("touch_backend", "--touch-backend"),
+        ("capture_backend", "--capture-backend"),
+    ] {
+        let mut params = android_add(ANDROID_PHONE, &device_key, json!({}));
+        if let Value::Object(members) = &mut params {
+            members.remove(name);
+        }
+        cases.push((params, flag, "required"));
+    }
+    for (params, flag, problem) in cases {
+        let unchanged = (tree(&root), live_files(&state_of(&root)));
+        let (refused, exit) = rescue_line(&host, &root, "instance add", params);
+        assert_eq!(exit, 1, "{flag}: {refused}");
+        assert_eq!(
+            top_code(&refused),
+            "actingctl_usage_invalid",
+            "{flag}: {refused}"
+        );
+        assert_eq!(top_value(&refused, "argument"), flag, "{refused}");
+        assert_eq!(
+            top_value(&refused, "argument_problem"),
+            problem,
+            "{refused}"
+        );
+        assert_eq!(
+            (tree(&root), live_files(&state_of(&root))),
+            unchanged,
+            "{flag}"
+        );
+    }
+    assert!(binding_rows(&root).is_empty());
+}
+
+#[test]
+fn instha_a3_instance_device_makes_an_emulator_an_android_handset() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let root = running(temp.path(), "android-device", &host);
+    *host.adb_listing.borrow_mut() = Some(ANDROID_LISTING.to_owned());
+    let old = config_of(&root);
+    let device_key = android_key(&root);
+
+    let (line, exit) = rescue_line(
+        &host,
+        &root,
+        "instance device",
+        json!({
+            "alias": "neutral.b",
+            "handset": "android",
+            "device_key": device_key.as_str(),
+            "touch_backend": ANDROID_TOUCH,
+            "capture_backend": ANDROID_CAPTURE,
+        }),
+    );
+    assert_eq!(exit, 0, "{line}");
+    assert_eq!(top_value(&line, "operation"), "install_instance_device");
+    assert_eq!(
+        step_names(&line),
+        ["check_config", "swap", "pause_changed", "alive", "release"],
+        "{line}"
+    );
+    // The entry alone changed: no index, the handset's two backends and its device at the index's
+    // place, the Android application in its place.
+    let config = config_of(&root);
+    let entry = member_of(&config, "/instances", "alias", "neutral.b").expect("the entry");
+    assert_eq!(
+        *entry,
+        json!({
+            "alias": "neutral.b",
+            "instance_id": ID_B,
+            "application_id": ANDROID_APPLICATION,
+            "touch_backend": ANDROID_TOUCH,
+            "capture_backend": ANDROID_CAPTURE,
+            "device": android_device(),
+        })
+    );
+    assert_eq!(
+        names_of(entry),
+        [
+            "alias",
+            "instance_id",
+            "application_id",
+            "touch_backend",
+            "capture_backend",
+            "device"
+        ]
+    );
+    let mut put_back = config.clone();
+    if let Some(Value::Array(items)) = put_back.pointer_mut("/instances") {
+        items[1] = emulator("neutral.b", ID_B, 1);
+    }
+    assert_eq!(put_back, old);
+    // Bound to the phone's serial; paused with its own reason, the other handed back.
+    let rows = binding_rows(&root);
+    let [bound] = rows.as_slice() else {
+        panic!("one row: {rows:?}");
+    };
+    assert_eq!(bound["alias"], "neutral.b");
+    assert_eq!(bound["serial"], ANDROID_SERIAL);
+    assert_eq!(
+        host.runtime.pause_of("neutral.b").as_deref(),
+        Some("instance.device_changed")
+    );
+    assert_eq!(host.runtime.pause_of("neutral.a"), None);
+    assert_eq!(line["changed"]["to"], "handset", "{line}");
+    assert_eq!(line["changed"]["device"], android_device(), "{line}");
+    assert_eq!(line["changed"]["touch_backend"], ANDROID_TOUCH, "{line}");
+    assert_eq!(
+        line["changed"]["capture_backend"], ANDROID_CAPTURE,
+        "{line}"
+    );
+    assert_eq!(
+        line["changed"]["removed"],
+        json!(["instance_index"]),
+        "{line}"
+    );
+    assert_eq!(
+        line["changed"]["written"],
+        json!(["touch_backend", "capture_backend", "device"]),
+        "{line}"
+    );
+}
+
+#[test]
+fn instha_a4_an_android_handset_in_a_device_group_is_refused() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let root = installed(temp.path(), "android-group", &host);
+    *host.adb_listing.borrow_mut() = Some(ANDROID_LISTING.to_owned());
+    let device_key = android_key(&root);
+    let before = (tree(&root), live_files(&state_of(&root)));
+
+    // This build drives a device group of handsets on one iOS device alone: `--device-group`
+    // beside `--handset android` is refused by its own reason, before anything is read or written.
+    let to_android = json!({
+        "alias": "neutral.b",
+        "handset": "android",
+        "device_key": device_key.as_str(),
+        "touch_backend": ANDROID_TOUCH,
+        "capture_backend": ANDROID_CAPTURE,
+        "device_group": GROUP,
+    });
+    for (operation_row, params, alias, operation) in [
+        (
+            "instance add",
+            android_add(ANDROID_PHONE, &device_key, json!({"device_group": GROUP})),
+            ANDROID_PHONE,
+            "install_instance_add",
+        ),
+        (
+            "instance device",
+            to_android,
+            "neutral.b",
+            "install_instance_device",
+        ),
+    ] {
+        let (refused, exit) = rescue_line(&host, &root, operation_row, params);
+        assert_eq!(exit, 1, "{operation_row}: {refused}");
+        assert_eq!(
+            top_code(&refused),
+            "install_command_refused",
+            "{operation_row}: {refused}"
+        );
+        assert_eq!(top_value(&refused, "operation"), operation, "{refused}");
+        assert_eq!(
+            top_value(&refused, "install_refusal"),
+            "device_group_unsupported",
+            "{refused}"
+        );
+        assert_eq!(top_value(&refused, "alias"), alias, "{refused}");
+        assert_eq!(
+            top_value(&refused, "config_key"),
+            "device_group",
+            "{refused}"
+        );
+    }
+    assert_eq!((tree(&root), live_files(&state_of(&root))), before);
+    assert!(calls(&host).is_empty(), "{:?}", calls(&host));
+    assert!(host.acib_calls.borrow().is_empty());
 }

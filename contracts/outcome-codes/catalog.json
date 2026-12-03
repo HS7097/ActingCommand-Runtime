@@ -9831,6 +9831,9 @@
         },
         "device_change_backup_unusable": {
           "description": "The Lab's rescue module's instance device --restore: the copy of the configuration kept by the operation that made the instance a handset (install_operation_id; path names the copy, .prev-<ms>) cannot be read or holds no entry of the alias, the read's failure as the cause when there is one (contracts/install-cli.md, \"What device drives an instance\"). Result: refused before anything is written. Operation: name the emulator's members with the explicit form (--mumu-index, --touch-backend, --capture-backend), which writes only those. (Workflow #479 INST-H fix round 1, since 0.12.117)"
+        },
+        "device_group_unsupported": {
+          "description": "The Lab's rescue module's instance add or instance device was asked for an Android handset in a device group (--handset android beside --device-group); alias names the instance and config_key device_group (contracts/install-cli.md, \"An Android handset\"). This build's load accepts a device group of several handsets only when all are bound to one iOS device, and an Android handset's device state (its holds and its start gate) and its device link's actions are kept per instance, not per device. Result: refused before anything is read or written. Operation: add the Android handset, or make the instance one, without --device-group. (Workflow #479 INST-HA, since 0.12.126)"
         }
       }
     },

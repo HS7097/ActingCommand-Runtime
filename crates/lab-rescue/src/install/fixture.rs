@@ -341,6 +341,9 @@ pub(super) struct FakeHost {
     /// Workflow #479 INST-H fix round 1: the variables each `acib` run was given, by name and value,
     /// and those it was given without, in order.
     pub(super) acib_environments: RefCell<AcibEnvironments>,
+    /// Workflow #479 INST-HA: what every `adb devices -l` prints (none: the header alone, no
+    /// device).
+    pub(super) adb_listing: RefCell<Option<String>>,
 }
 
 /// Workflow #479 INST-H fix round 1: per `acib` run, its variables and the variables removed.
@@ -462,6 +465,7 @@ impl FakeHost {
             acib_line: RefCell::new(None),
             acib_calls: RefCell::new(Vec::new()),
             acib_environments: RefCell::new(Vec::new()),
+            adb_listing: RefCell::new(None),
         }
     }
 }
@@ -1003,9 +1007,14 @@ impl Host for FakeHost {
         }
     }
 
-    /// Workflow #479 INST-H: adb lists no device.
+    /// Workflow #479 INST-H: adb lists no device; Workflow #479 INST-HA: or what the test set.
     fn run_adb(&self, _program: &Path) -> AdbRun {
-        AdbRun::Printed("List of devices attached\n".to_owned())
+        AdbRun::Printed(
+            self.adb_listing
+                .borrow()
+                .clone()
+                .unwrap_or_else(|| "List of devices attached\n".to_owned()),
+        )
     }
 }
 

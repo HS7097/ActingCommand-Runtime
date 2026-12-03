@@ -1052,6 +1052,23 @@ actinglab new <new_root> --build <kept build dir or verified release dir> [--new
     check-config is asked with `--device-bindings`, and one before 0.12.117 refuses its arguments
     (`check_config_usage_invalid`); the command then ends `config_refused_by_target`, that code as
     its cause, nothing written: deploy the build first.
+  - **An Android handset** (Workflow #479 INST-HA, since 0.12.126). `instance add <alias> --game
+    <g> --server <s> --handset android --device-key <key> --touch-backend <b> --capture-backend
+    <b> [--like <alias>] [--application-id <id>] [--key-salt-env <NAME>]` writes the Android
+    handset entry of [device-binding.md](device-binding.md), "Device kind": `{alias, instance_id,
+    application_id, touch_backend, capture_backend, device: {kind: "handset", transport: "usb"}}`,
+    then the `--like` members and `start_paused` as above. `--device-key` is the key `devices`
+    lists the phone's adb row by; the two backends are required, with no default, and judged by
+    check-config as an emulator's (a handset takes `adb_shell_input`, `maatouch` or `minitouch`,
+    and `adb` or `scrcpy`); `--mumu-index` beside it is `conflicting`; the application id, when
+    none is given, the one the server declares on Android. Its private row is the Android row of
+    that device, staged by `devices bind`'s rules by key (an iOS phone's key `device_row_unbindable`
+    `system_mismatch`, a key no row carries `device_key_unknown`) and committed as an iOS
+    handset's. `--device-group` beside it is `install_command_refused` `device_group_unsupported`
+    (`alias`, `config_key` `device_group`) before anything is read or written: the load accepts a
+    device group of several handsets only on one iOS device ([device-group.md](device-group.md),
+    "The configuration form"), and an Android handset's device state and device link are kept per
+    instance. The iOS form and an emulator's are those of before.
   - **What device drives an instance** (Workflow #479 INST-H, since 0.12.117). `instance device
     <alias> (--handset ios --device-key <key> [--device-group <name>] [--key-salt-env <NAME>] |
     --mumu-index <n> --touch-backend <b> --capture-backend <b>) [--application-id <id>]` changes
@@ -1104,7 +1121,13 @@ actinglab new <new_root> --build <kept build dir or verified release dir> [--new
     `emulator`), irreversible, the initiator recorded. After the start the hold's own pause of the
     instance is lifted while the hold's global pause holds every instance and the instance is
     paused `instance.device_changed` (step `pause_changed`, `from_hold`), so the release leaves it
-    paused until a person resumes it; a pause of another party stays as it is. **A known gap**
+    paused until a person resumes it; a pause of another party stays as it is. Workflow #479
+    INST-HA (since 0.12.126): `--handset android --device-key <key> --touch-backend <b>
+    --capture-backend <b> [--key-salt-env <NAME>]` makes it an Android handset: its discovery keys,
+    endpoint, `start_emulator`, backends (and an `idle` of action `stop_emulator`) are taken out,
+    the members only a device reached through adb has stay, and the two backends and `device`
+    (`instance add`'s) are put at the place of the first; `changed` names the backends beside
+    `device`; its binding as for `instance add`, `--device-group` refused the same way. **A known gap**
     (not closed in this slice): the operation is recorded finished before the instance's own
     pause is set; a process that ends between the two leaves the instance with the hold's pause
     alone, which `release-hold` lifts, so the instance runs unpaused on its new device. `instance
@@ -2711,7 +2734,8 @@ the fragment registers, names the command.
   file of the two swaps and each copy kept; the cause of `install_operation_interrupted`); fix
   round 1: `bindings_changed` (`path` the binding file), `device_change_unrecorded` (`alias`) and
   `device_change_backup_unusable` (`alias`, `install_operation_id`, `path` the copy); no key is
-  new.
+  new. Workflow #479 INST-HA (since 0.12.126; "An Android handset"): `device_group_unsupported`
+  (`alias`, `config_key` `device_group`; nothing read or written); no key is new.
 - **`install_caveat`**: `release_unconfirmed`, `mcp_clients_on_previous_build`,
   `pack_declaration_unknown`, `post_check_mismatch`, `restart_required`,
   `config_overridden_by_instruction`, `pack_restart_needed`, `pack_full_check_skipped`,

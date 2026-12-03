@@ -3359,6 +3359,17 @@ tests = [
 ]
 incident = ["#479 INST-H"]
 
+# Workflow #479 INST-HA (0.12.126; the coordinator's work order; contracts/install-cli.md, "Instances, the first slice", "An Android handset" and "What device drives an instance"; contracts/device-binding.md, "Device kind"), the Lab's rescue module on fake roots, a fake Runtime, a fake acib and a fake adb listing one Android phone of a made-up serial: instance add --handset android writes, with the Runtime running and stopped, the configuration contract's Android handset entry {alias, instance_id, application_id, touch_backend, capture_backend, device {kind handset, transport usb}} (and start_paused while stopped), the file otherwise as it was, and the private file gains the phone's Android row {alias, serial, bound_at_unix_ms, bound_via cli}; an iOS phone's key is device_row_unbindable system_mismatch, a key no device has device_key_unknown, --mumu-index beside it conflicting and a missing backend required, nothing live written; instance device makes an emulator an Android handset, the entry alone changed, bound and paused instance.device_changed; --device-group beside --handset android is install_command_refused device_group_unsupported (alias, config_key device_group) on both rows before anything is read or written.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-rescue::lib::install::gate_479_inst_h::instha_a1_an_android_handset_is_added_with_its_binding_running_or_not",
+    "actingcommand-lab-rescue::lib::install::gate_479_inst_h::instha_a2_each_refusal_of_an_android_handset_writes_nothing",
+    "actingcommand-lab-rescue::lib::install::gate_479_inst_h::instha_a3_instance_device_makes_an_emulator_an_android_handset",
+    "actingcommand-lab-rescue::lib::install::gate_479_inst_h::instha_a4_an_android_handset_in_a_device_group_is_refused",
+]
+incident = ["#479 INST-HA"]
+
 # #479 TPL-OFFLINE (0.12.120; brief rd-1123/brief-479-tpl-offline.md; contracts/runtime-config.md, "Template allowance", "Offline"; contracts/lab-operations.json, the parameter template_allowance_milli), actinglab on a synthetic neutral package and saved frame, no Runtime: every offline reading of a saved frame that judges templates takes --template-allowance-milli (MCP template_allowance_milli), an instance's template allowance, and judges by the evaluator's own rule a run takes. One frame and one template whose threshold is 0.024 above its score there: recognize and is-visible fail without it, with 0 and with 20 (reached neither) and pass with 30 (reached allowance, the declared threshold kept); detect-page, current-page and observe see the page that forbids the template without it and the page that requires it with 30; layout probe probes under it. The eleven rows (observe, do, ensure, wait on their --scene paths, recognize, is-visible, detect-page, current-page, tap-target, navigate, layout probe) answer template_allowance_milli only when given, recognize otherwise the same; 81 is validation_failed out_of_range with range_min 0 and range_max 80 (the instance key's range), a word wrong_type, 80 taken, and the --capture forms refuse it conflicting; without it recognize keeps its members and no reader's answer mentions an allowance; the MCP face takes the member and refuses 81.
 [[gate]]
 coverage = "Y"
