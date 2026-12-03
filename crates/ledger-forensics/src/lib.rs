@@ -45,6 +45,8 @@ pub use frames::{
     FrameTotals, FramesReport, KEPT_FOLDER_CLEARED_FACT_KEY, KeptFolderReport, LocalDate,
     NonFrameTotals, list_frames,
 };
+// Workflow #392 DA-2b-R: an effect intent's input as the product sent it, by its run's records.
+pub use input_pairing::{SentInput, input_as_sent};
 pub use material::{
     ForensicMaterialCompleteResult, ForensicMaterialPhase, ForensicMaterialRequest,
     read_material_complete, read_material_to, read_material_to_per_phase,

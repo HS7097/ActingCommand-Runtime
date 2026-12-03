@@ -961,6 +961,16 @@ tests = [
 ]
 incident = ["#392 DA-2b-B"]
 
+# Workflow #392 DA-2b-R (0.12.124; contracts/display-adapter.md section 10, "The task evidence"): the public input_as_sent converts an effect intent's input by its run's records as the product sent it, and the pairing compares with it: on 1334x750 without a rule (22, 234) in (22, 234, 1, 1) is (23, 244); under the rule by height (22, 234) is (23, 244), (466, 283) in (466, 283, 1, 1) is (485, 295) and (1229, 24) in (1220, 20, 20, 25) is (1281, 25), each pairing with that input only; on 1560x720 under the rule a point in a box of each third moves with its box, by 0, 140 and 280; on the base's size, with no record or a record that maps it to itself, and with no frame size recorded, the input is as asked; a 1440x1080 frame under the rule and a point outside its box are refused
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger-forensics::lib::input_pairing::tests::da2b_r_input_as_sent_gives_the_inputs_recorded_on_1334x750",
+    "actingcommand-ledger-forensics::lib::input_pairing::tests::da2b_r_input_as_sent_moves_each_point_with_its_box_on_1560x720",
+    "actingcommand-ledger-forensics::lib::input_pairing::tests::da2b_r_input_as_sent_is_as_asked_on_the_base_and_refused_where_nothing_is_sent",
+]
+incident = ["#392 DA-2b-R"]
+
 # Workflow #392 DA-3 fix 2 (the review's one point; contracts/display-adapter.md section 10, "The task evidence"): the task evidence finds the run's geometry record in the whole snapshot, backwards from the effect intent, not only in the page read: on a page that starts after a scaled run's geometry record (a pure scale of 2), the tap sent at its device point relates linked to its effect intent and the tap sent one device pixel off is still source_mismatch
 [[gate]]
 coverage = "Y"
