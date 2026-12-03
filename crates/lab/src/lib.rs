@@ -255,8 +255,8 @@ pub use codes::{
 };
 pub use context::*;
 pub use display_base::{
-    RECORDING_BASE_SIZE, frames_in_base, is_base_size, package_base, record_display_not_base,
-    scene_in_base, scene_png,
+    RECORDING_BASE_SIZE, client_frame_under_rule, frames_in_base, is_base_size, package_base,
+    record_display_not_base, scene_in_base, scene_png,
 };
 pub use drive::*;
 pub use drive_api::*;
@@ -352,6 +352,10 @@ pub use actingcommand_execution_kernel::{
 // with the adapter's box and refusal), for actinglab's `--capture` forms and its frame files.
 pub use actingcommand_display_adapter::{DisplayMap, InputSendError, Rect as DisplayRect};
 pub use actingcommand_execution_kernel::{LabBaseScene, lab_display_map, lab_scene_on_base};
+// Workflow #392 DA-2b-C1b: an instance's own display layout rule, which actinglab's client forms
+// read from the Runtime's facts (`instance_display_rule`) and judge their frames under
+// (`client_frame_under_rule`).
+pub use actingcommand_runtime_config::InstanceDisplayRule;
 
 pub struct Lab<P: LabPorts> {
     ports: P,

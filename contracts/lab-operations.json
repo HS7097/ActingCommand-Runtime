@@ -1559,7 +1559,7 @@
       "irreversible": false,
       "runtime": "optional",
       "entries": ["lab"],
-      "requests": ["RunContainedLabOperation", "Status", "RuntimeFactSnapshot"],
+      "requests": ["ObserveReadonly", "QueryEvents", "AcquireLease", "Input", "ReleaseLease", "Status", "RuntimeFactSnapshot"],
       "source": ["actinglab ensure"],
       "slice": "LAB-2",
       "status": "planned"

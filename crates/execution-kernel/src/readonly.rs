@@ -598,6 +598,13 @@ pub struct RecognizeEvaluatedResponse {
 /// - [`Self::Base`], a frame (a live capture or a stored image) reduced to its package's base:
 ///   `{space: "base", base_pixels: [width, height], reduced_from: [width, height], orientation,
 ///   applies_to}`; every rectangle and point of the answer is the base's.
+/// - [`Self::ScaleFrame`] (Workflow #392 DA-2b-C1b, `contracts/display-adapter.md` section 11, "On
+///   a translation"), a live frame the Runtime projected on the scale frame of a translation:
+///   `{space: "scale_frame", scale_frame_pixels: [width, height], base_pixels: [width, height],
+///   reduced_from: [width, height], orientation, applies_to}`; every rectangle and point of its
+///   projection is the scale frame's, and `applies_to` names the `do` arguments that act on it, an
+///   element of the projection (`target`) and a declared operation (`operation`): a coordinate
+///   press is refused there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(untagged)]
 pub enum FrameCoordinates {
@@ -613,10 +620,22 @@ pub enum FrameCoordinates {
         orientation: &'static str,
         applies_to: [&'static str; 3],
     },
+    ScaleFrame {
+        space: &'static str,
+        scale_frame_pixels: [u32; 2],
+        base_pixels: [u32; 2],
+        reduced_from: [u32; 2],
+        orientation: &'static str,
+        applies_to: [&'static str; 2],
+    },
 }
 
 /// The `do` arguments whose coordinates are in an answer's [`FrameCoordinates`].
 const COORDINATE_INPUTS: [&str; 3] = ["tap", "tap_rect", "swipe"];
+
+/// Workflow #392 DA-2b-C1b: the `do` arguments that act on a projection of a translation's scale
+/// frame ([`FrameCoordinates::ScaleFrame`]): an element of it and a declared operation.
+const SCALE_FRAME_INPUTS: [&str; 2] = ["target", "operation"];
 
 impl FrameCoordinates {
     /// A `width` x `height` frame as it is.
@@ -641,6 +660,28 @@ impl FrameCoordinates {
             reduced_from: [device.0, device.1],
             orientation: frame_orientation(base.0, base.1),
             applies_to: COORDINATE_INPUTS,
+        }
+    }
+
+    /// Workflow #392 DA-2b-C1b (`contracts/display-adapter.md` section 11, "On a translation"): a
+    /// live frame of `device` size (width, height) the Runtime projected for a package of base
+    /// `base` on a projection frame of `projection` size. Under the identity and a pure scale the
+    /// projection's frame is the base, and the statement is [`Self::observed`]'s, byte for byte. A
+    /// projection frame of any other size is the scale frame of a translation, `Wc` x `Hc` (a frame
+    /// the Lab reads back from its picture carries no insets and no crop, so its scale frame is the
+    /// base exactly when its map is no translation): [`Self::ScaleFrame`], its orientation the scale
+    /// frame's.
+    pub fn projected(base: (u32, u32), projection: (u32, u32), device: (u32, u32)) -> Self {
+        if projection == base {
+            return Self::observed(base, device);
+        }
+        Self::ScaleFrame {
+            space: "scale_frame",
+            scale_frame_pixels: [projection.0, projection.1],
+            base_pixels: [base.0, base.1],
+            reduced_from: [device.0, device.1],
+            orientation: frame_orientation(projection.0, projection.1),
+            applies_to: SCALE_FRAME_INPUTS,
         }
     }
 }

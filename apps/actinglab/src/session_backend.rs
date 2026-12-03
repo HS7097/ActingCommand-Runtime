@@ -20,7 +20,8 @@
 //!   reports them (`config.parameters.instance`), never the Lab file's.
 //! - #479 TPL-LIVE: the template allowance in effect for an instance, read from the Runtime the
 //!   same way ([`instance_template_allowance`]), which the Lab's live forms that judge templates
-//!   on the Runtime's frames themselves judge under.
+//!   on the Runtime's frames themselves judge under. Workflow #392 DA-2b-C1b: with it, from the
+//!   same reads, the instance's own display layout rule ([`instance_live_settings`]).
 
 use crate::state_roots::runtime_state_root;
 use crate::{CliError, CliOutcome, ErrorKind, FlagArgs, GlobalOptions, runtime_slice_cli};
@@ -256,6 +257,48 @@ fn refusal(alias: &str, error: RuntimeClientError) -> CliError {
 pub(super) fn instance_template_allowance(
     alias: &str,
 ) -> CliOutcome<actingcommand_recognition_pack::TemplateAllowance> {
+    let (instance_id, facts) = instance_configuration(alias)?;
+    template_allowance_of(alias, &facts, &instance_id)
+}
+
+/// Workflow #392 DA-2b-C1b (`contracts/display-adapter.md` section 11, "On a translation"):
+/// [`instance_template_allowance`] and, from the same `Status` and `RuntimeFactSnapshot`, the
+/// instance's own display layout rule in effect (`instance.<id>.display_layout.*`, read by
+/// `actingcommand_lab::instance_display_rule`), which a Lab form that evaluates the Runtime's
+/// frames itself judges each frame under; `None` when the instance declares none. A rule that
+/// does not read back is the reading's own refusal (`invalid_fact_snapshot_record`,
+/// `config_value_invalid` with the key and its problem in `details`), never read as none.
+pub(super) fn instance_live_settings(
+    alias: &str,
+) -> CliOutcome<(
+    actingcommand_recognition_pack::TemplateAllowance,
+    Option<actingcommand_lab::InstanceDisplayRule>,
+)> {
+    let (instance_id, facts) = instance_configuration(alias)?;
+    let allowance = template_allowance_of(alias, &facts, &instance_id)?;
+    let rule =
+        actingcommand_lab::instance_display_rule(&facts, &instance_id).map_err(|refused| {
+            CliError::new(
+                ErrorKind::DeviceInstance,
+                refused.code().as_str(),
+                format!(
+                    "the display layout rule in effect for {alias} does not read back from the \
+                 Runtime's configuration; nothing was captured or judged"
+                ),
+                &["instance"],
+            )
+            .with_details(Value::Object(refused.values().clone()))
+        })?;
+    Ok((allowance, rule))
+}
+
+/// The registry id of the Runtime instance `alias` (`Status`) and the Runtime's facts
+/// (`RuntimeFactSnapshot`): two general reads on the Lab channel, which record nothing. A Runtime
+/// that does not answer is mapped as every Runtime-backed Lab command maps it, and an alias the
+/// Runtime has not registered is `instance_not_found`.
+fn instance_configuration(
+    alias: &str,
+) -> CliOutcome<(String, actingcommand_contract::RuntimeFactSnapshot)> {
     let client = RuntimeClient::connect(crate::lab_client_config(runtime_state_root()?))
         .map_err(runtime_slice_cli::map_runtime_error)?;
     let status = client
@@ -275,7 +318,17 @@ pub(super) fn instance_template_allowance(
     let facts = client
         .runtime_fact_snapshot()
         .map_err(runtime_slice_cli::map_runtime_error)?;
-    actingcommand_lab::instance_template_allowance(&facts, &instance_id).map_err(|refused| {
+    Ok((instance_id, facts))
+}
+
+/// The template allowance of the Runtime instance `alias`, whose registry id is `instance_id`, as
+/// `facts` holds it (`actingcommand_lab::instance_template_allowance`), or the reading's refusal.
+fn template_allowance_of(
+    alias: &str,
+    facts: &actingcommand_contract::RuntimeFactSnapshot,
+    instance_id: &str,
+) -> CliOutcome<actingcommand_recognition_pack::TemplateAllowance> {
+    actingcommand_lab::instance_template_allowance(facts, instance_id).map_err(|refused| {
         CliError::new(
             ErrorKind::DeviceInstance,
             refused.code().as_str(),

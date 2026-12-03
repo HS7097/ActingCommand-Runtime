@@ -67,6 +67,64 @@ pub fn instance_template_allowance(
     actingcommand_recognition_pack::TemplateAllowance,
     actingcommand_contract::outcome::Outcome,
 > {
+    let key = actingcommand_runtime_config::instance_key(
+        instance_id,
+        actingcommand_runtime_config::execution::TEMPLATE_ALLOWANCE_MILLI,
+    );
+    let parameters = instance_parameters(facts, std::slice::from_ref(&key))?;
+    actingcommand_runtime_config::EffectiveConfig::from_manifest(
+        &actingcommand_contract::RuntimeConfigManifest {
+            subsystems: Vec::new(),
+            parameters,
+        },
+    )
+    .and_then(|config| config.template_allowance_milli(instance_id))
+    .map(actingcommand_recognition_pack::TemplateAllowance::from_milli)
+    .map_err(|failure| failure.outcome())
+}
+
+/// Workflow #392 DA-2b-C1b (`contracts/display-adapter.md` section 11; `contracts/runtime-config.md`,
+/// "An instance's display layout"): the display layout rule the Runtime instance whose registry id
+/// is `instance_id` declares in effect, as `facts`, a snapshot of the Runtime's facts, holds it: the
+/// rows of its three keys `instance.<instance id>.display_layout.*` in `config.parameters.instance`,
+/// read by the configuration's own reading (`EffectiveConfig::display_layout_rule`, the one the
+/// Runtime settles the instance's rule with), as [`instance_template_allowance`] reads the
+/// allowance. None where the fact holds none of the three. Refused, never read as none: a
+/// `config.parameters.instance` that is no record list, or a row of a key that does not read back
+/// as a parameter row, is `invalid_fact_snapshot_record`; a rule the configuration refuses (one or
+/// two of the keys, a word outside a key's list, another type) is `config_value_invalid` naming the
+/// key. A game root's own `display-layout.json`, which decides over the instance's rule for a run,
+/// is not read here.
+pub fn instance_display_rule(
+    facts: &actingcommand_contract::RuntimeFactSnapshot,
+    instance_id: &str,
+) -> Result<
+    Option<actingcommand_runtime_config::InstanceDisplayRule>,
+    actingcommand_contract::outcome::Outcome,
+> {
+    use actingcommand_runtime_config::display_layout::{ANCHOR_AREA, SCALE_AREA, SCALE_BY};
+    let keys = [SCALE_BY, SCALE_AREA, ANCHOR_AREA]
+        .map(|member| actingcommand_runtime_config::instance_key(instance_id, member));
+    let parameters = instance_parameters(facts, &keys)?;
+    actingcommand_runtime_config::EffectiveConfig::from_manifest(
+        &actingcommand_contract::RuntimeConfigManifest {
+            subsystems: Vec::new(),
+            parameters,
+        },
+    )
+    .and_then(|config| config.display_layout_rule(instance_id))
+    .map_err(|failure| failure.outcome())
+}
+
+/// The parameter rows of `keys` in `facts`' `config.parameters.instance`, the configuration in
+/// effect the Runtime records at its start and again at each instruction; none where the fact holds
+/// none. A fact that is no record list, or a row of one of the keys that does not read back as a
+/// parameter row, is `invalid_fact_snapshot_record`.
+fn instance_parameters(
+    facts: &actingcommand_contract::RuntimeFactSnapshot,
+    keys: &[String],
+) -> Result<Vec<actingcommand_contract::ConfigParameter>, actingcommand_contract::outcome::Outcome>
+{
     fn unreadable() -> actingcommand_contract::outcome::Outcome {
         actingcommand_contract::outcome::Outcome::new(
             actingcommand_contract::codes::SanitizationCode::InvalidFactSnapshotRecord,
@@ -74,10 +132,6 @@ pub fn instance_template_allowance(
     }
     let section = actingcommand_contract::config_parameters_fact_key(
         actingcommand_runtime_config::INSTANCE_SECTION,
-    );
-    let key = actingcommand_runtime_config::instance_key(
-        instance_id,
-        actingcommand_runtime_config::execution::TEMPLATE_ALLOWANCE_MILLI,
     );
     let mut parameters = Vec::new();
     if let Some(record) = facts.records.iter().find(|record| {
@@ -89,7 +143,7 @@ pub fn instance_template_allowance(
         for row in rows {
             if matches!(
                 row.get("key"),
-                Some(actingcommand_contract::FactScalar::String(named)) if *named == key
+                Some(actingcommand_contract::FactScalar::String(named)) if keys.contains(named)
             ) {
                 parameters.push(
                     actingcommand_runtime_config::performance::presets::parameter_of_row(row)
@@ -98,15 +152,7 @@ pub fn instance_template_allowance(
             }
         }
     }
-    actingcommand_runtime_config::EffectiveConfig::from_manifest(
-        &actingcommand_contract::RuntimeConfigManifest {
-            subsystems: Vec::new(),
-            parameters,
-        },
-    )
-    .and_then(|config| config.template_allowance_milli(instance_id))
-    .map(actingcommand_recognition_pack::TemplateAllowance::from_milli)
-    .map_err(|failure| failure.outcome())
+    Ok(parameters)
 }
 
 pub struct RecognizeRequest {

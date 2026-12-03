@@ -413,6 +413,11 @@ mod gate_479_tpl_offline;
 // instance's template allowance in effect, read from the Runtime, and name it above 0.
 #[path = "gate_479_tpl_live.rs"]
 mod gate_479_tpl_live;
+// Workflow #392 DA-2b-C1b: on a translation `observe --capture` hands out its frame at the scale
+// frame's size and names that space; the client forms that evaluate the Runtime's frames
+// themselves are refused under the instance's rule and answer as before without it.
+#[path = "gate_392_da2b_c1b.rs"]
+mod gate_392_da2b_c1b;
 use actingcommand_contract::{IdentifierIssuer, InstanceId};
 use actingcommand_device::{CaptureBackend, DeviceError, DeviceResult, InputBackend};
 use actingcommand_runtime_host::{
