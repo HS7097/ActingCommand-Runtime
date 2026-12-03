@@ -86,8 +86,10 @@ fn run(invocation: Invocation, started: Instant) -> Printed {
         timeout_ms,
     } = invocation;
     let (command, device, via) = (request.name(), request.device(), request.via());
-    // (ACIB-3d) A line of `stop` names the way of its kill requests, a refusal too.
+    // (ACIB-3d) A line of `stop` names the way of its kill requests, a refusal too; (ACIB-APPSVC)
+    // a line of `launch` or `stop` given `--via appservice` names that way.
     let stop_way = request.stop_way();
+    let service_way = request.service_way();
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -96,7 +98,7 @@ fn run(invocation: Invocation, started: Instant) -> Printed {
         Err(error) => {
             let failure = Failure::library(Problem::AsyncRuntimeFailed, &error);
             let line = Line::refused_on(Some(command), device, via, failure);
-            return Printed::line(line.on_stop_way(stop_way));
+            return Printed::line(line.on_stop_way(stop_way).on_service_way(service_way));
         }
     };
     let deadline = Duration::from_millis(timeout_ms);
@@ -117,7 +119,7 @@ fn run(invocation: Invocation, started: Instant) -> Printed {
                     context.stage.get().or(steps.current()),
                     steps.finished(),
                 );
-                Printed::line(line.on_stop_way(stop_way))
+                Printed::line(line.on_stop_way(stop_way).on_service_way(service_way))
             })
     })
 }

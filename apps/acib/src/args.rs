@@ -11,8 +11,10 @@
 //! acib screenshot  <device> --out <file|-> [--via <way>]   [--timeout-ms <ms>]
 //! acib orientation <device> [--via <reader>]               [--timeout-ms <ms>]
 //! acib running     <device> --bundle <id>                  [--timeout-ms <ms>]
-//! acib launch      <device> --bundle <id> [--relaunch]     [--timeout-ms <ms>]
+//! acib launch      <device> --bundle <id> [--relaunch] [--via <launcher>] [--timeout-ms <ms>]
 //! acib stop        <device> --bundle <id> [--via <kill>] [--wait-ms <ms>] [--timeout-ms <ms>]
+//! acib stop        <device> --bundle <id> --via appservice [--signal <signal>] [--wait-ms <ms>]
+//!                  [--timeout-ms <ms>]
 //! acib probe       <device> [--wait-ms <ms>]               [--timeout-ms <ms>]
 //! acib hid-probe   <device> [--wait-ms <ms>]               [--timeout-ms <ms>]
 //! acib stream      <device> [--hold-ms <ms>] [--streams <s>] [--leave-on] [--timeout-ms <ms>]
@@ -56,6 +58,14 @@
 //! kill requests; of `stop`, `--wait-ms` is how long it waits for the answers to them, of a way
 //! that asks for answers (1 to [`MAX_WAIT_MS`], default [`DEFAULT_KILL_WAIT_MS`]).
 //!
+//! (ACIB-APPSVC) `<launcher>` is `instruments` (the default: the instruments server's process
+//! control, the request of before) or `appservice` ([`ServiceWay`]: CoreDevice's application
+//! service). `stop --via appservice` ends each process by the application service's signal in
+//! place of a kill request, `<signal>` one of the words of [`Signal`] (default [`DEFAULT_SIGNAL`]);
+//! `--signal` is taken beside `stop --via appservice` alone, and its `--wait-ms` is how long it
+//! waits for the answers to the signals, in all. A command line that names neither asks what it
+//! asked before.
+//!
 //! `<device>` is `--device <n>`, the device's usbmuxd session number as `acib devices` lists
 //! it, or, in its place, `--device-key <key> --key-salt-env <NAME>`: the listed device whose
 //! key under the salt of the environment variable `NAME` is `<key>` (`sha256:` and 64 lowercase
@@ -72,7 +82,7 @@
 //! variable name that cannot be one, a bundle identifier that cannot be one, an option the
 //! command does not take.
 
-use crate::answer::{CommandName, Expected, Reader, StopWay, Way};
+use crate::answer::{CommandName, Expected, Reader, ServiceWay, Signal, StopWay, Way};
 use crate::gesture::{self, StreamWays, Streams, TouchOptions, TouchRequest};
 use crate::key;
 use crate::redact;
@@ -105,8 +115,15 @@ pub const DEFAULT_WAIT_MS: u64 = 4_000;
 /// `primitive` and `library` are sent only when `--via` names them.
 pub const DEFAULT_STOP_WAY: StopWay = StopWay::Archived;
 /// (ACIB-3d) How long `stop` waits for the answers to its kill requests, of a way that asks for
-/// them, when `--wait-ms` does not say.
+/// them, when `--wait-ms` does not say; (ACIB-APPSVC) of `--via appservice`, for the answers to
+/// its signals, in all.
 pub const DEFAULT_KILL_WAIT_MS: u64 = 5_000;
+/// (ACIB-APPSVC) The word of `launch`'s default way, the instruments server's process control,
+/// which `--via` may name: the same request and the same line as without it.
+const LAUNCH_BY_INSTRUMENTS: &str = "instruments";
+/// (ACIB-APPSVC) The signal `stop --via appservice` sends when `--signal` does not say (the
+/// coordinator's ruling): `kill`.
+pub const DEFAULT_SIGNAL: Signal = Signal::Kill;
 /// The longest wait `--wait-ms` takes.
 pub const MAX_WAIT_MS: u64 = 120_000;
 /// The longest service name `--service` takes.
@@ -182,6 +199,21 @@ pub enum Request {
         via: StopWay,
         wait_ms: u64,
     },
+    /// (ACIB-APPSVC) `launch --via appservice`: the bundle launched by CoreDevice's application
+    /// service, ended first when `relaunch` says so.
+    LaunchByService {
+        device: Target,
+        bundle: String,
+        relaunch: bool,
+    },
+    /// (ACIB-APPSVC) `stop --via appservice`: the application's own processes ended by the
+    /// application service's signal `signal`, its answers waited for `wait_ms` in all.
+    StopBySignal {
+        device: Target,
+        bundle: String,
+        signal: Signal,
+        wait_ms: u64,
+    },
     /// `services --service <name>`: what the discovery handshake says of one service.
     ServiceByName {
         device: Target,
@@ -244,8 +276,8 @@ impl Request {
             Self::Screenshot { .. } => CommandName::Screenshot,
             Self::Orientation { .. } => CommandName::Orientation,
             Self::Running { .. } => CommandName::Running,
-            Self::Launch { .. } => CommandName::Launch,
-            Self::Stop { .. } => CommandName::Stop,
+            Self::Launch { .. } | Self::LaunchByService { .. } => CommandName::Launch,
+            Self::Stop { .. } | Self::StopBySignal { .. } => CommandName::Stop,
             Self::ServiceByName { .. } => CommandName::Services,
             Self::Probe { .. } => CommandName::Probe,
             Self::HidProbe { .. } => CommandName::HidProbe,
@@ -279,6 +311,8 @@ impl Request {
             | Self::Running { device, .. }
             | Self::Launch { device, .. }
             | Self::Stop { device, .. }
+            | Self::LaunchByService { device, .. }
+            | Self::StopBySignal { device, .. }
             | Self::ServiceByName { device, .. }
             | Self::Probe { device, .. }
             | Self::HidProbe { device, .. }
@@ -303,6 +337,8 @@ impl Request {
             | Self::Running { .. }
             | Self::Launch { .. }
             | Self::Stop { .. }
+            | Self::LaunchByService { .. }
+            | Self::StopBySignal { .. }
             | Self::ServiceByName { .. }
             | Self::Probe { .. }
             | Self::HidProbe { .. }
@@ -314,7 +350,8 @@ impl Request {
         }
     }
 
-    /// (ACIB-3d) The way `stop` sends its kill requests; `None` of every other command.
+    /// (ACIB-3d) The way `stop` sends its kill requests; `None` of every other command
+    /// (ACIB-APPSVC: and of `stop --via appservice`, which sends none: [`Request::service_way`]).
     pub fn stop_way(&self) -> Option<StopWay> {
         match self {
             Self::Stop { via, .. } => Some(*via),
@@ -327,6 +364,36 @@ impl Request {
             | Self::Orientation { .. }
             | Self::Running { .. }
             | Self::Launch { .. }
+            | Self::LaunchByService { .. }
+            | Self::StopBySignal { .. }
+            | Self::ServiceByName { .. }
+            | Self::Probe { .. }
+            | Self::HidProbe { .. }
+            | Self::Stream { .. }
+            | Self::Touch { .. }
+            | Self::Release { .. }
+            | Self::Front { .. }
+            | Self::AppStateProbe { .. } => None,
+        }
+    }
+
+    /// (ACIB-APPSVC) The application service, of `launch` and `stop` given `--via appservice`;
+    /// `None` of every other command line.
+    pub fn service_way(&self) -> Option<ServiceWay> {
+        match self {
+            Self::LaunchByService { .. } | Self::StopBySignal { .. } => {
+                Some(ServiceWay::AppService)
+            }
+            Self::Devices(_)
+            | Self::Info(_)
+            | Self::Services(_)
+            | Self::Images(_)
+            | Self::Apps { .. }
+            | Self::Screenshot { .. }
+            | Self::Orientation { .. }
+            | Self::Running { .. }
+            | Self::Launch { .. }
+            | Self::Stop { .. }
             | Self::ServiceByName { .. }
             | Self::Probe { .. }
             | Self::HidProbe { .. }
@@ -365,6 +432,8 @@ struct Options {
     wait_ms: Option<u64>,
     /// (ACIB-FRONT) `front`'s `--expect`, as given.
     expect: Option<String>,
+    /// (ACIB-APPSVC) `stop --via appservice`'s `--signal`, as given.
+    signal: Option<String>,
     /// (ACIB-TOUCH) The options only the touch commands take.
     touch: TouchOptions,
 }
@@ -384,9 +453,11 @@ struct Options {
 /// [`gesture::RESERVE_MS`], `front` without `--bundle` or without `--expect` of a word of
 /// [`Expected`], `--expect` on another command, `app-state-probe` without `--bundle`; ACIB-WAYS:
 /// `--streams`, `--clearing` or `--stream` of a word not theirs or on a command that does not take
-/// it, `--leave-on` on another command than `stream`, `--stream kept` beside `--streams`). Every
-/// option but `--relaunch` and (ACIB-WAYS) `--leave-on` takes the argument after it as its value,
-/// whatever it is.
+/// it, `--leave-on` on another command than `stream`, `--stream kept` beside `--streams`;
+/// ACIB-APPSVC: `launch`'s `--via` of a word other than `instruments` and `appservice`, `--signal`
+/// of a word not [`Signal`]'s or beside anything but `stop --via appservice`). Every option but
+/// `--relaunch` and (ACIB-WAYS) `--leave-on` takes the argument after it as its value, whatever it
+/// is.
 pub fn parse(arguments: &[String]) -> Option<Invocation> {
     let (command, given) = arguments.split_first()?;
     let mut options = Options::default();
@@ -441,6 +512,7 @@ pub fn parse(arguments: &[String]) -> Option<Invocation> {
                     Some(number::<u64>(value).filter(|ms| (1..=MAX_WAIT_MS).contains(ms))?);
             }
             "--expect" if options.expect.is_none() => options.expect = Some(value.clone()),
+            "--signal" if options.signal.is_none() => options.signal = Some(value.clone()),
             option => touch_option(&mut options.touch, option, value)?,
         }
     }
@@ -473,6 +545,7 @@ fn devices(options: Options) -> Option<Request> {
         service: None,
         wait_ms: None,
         expect: None,
+        signal: None,
         touch,
     } = options
     else {
@@ -506,10 +579,17 @@ fn on_a_device(command: &str, options: Options, timeout_ms: u64) -> Option<Reque
         service,
         wait_ms,
         expect,
+        signal,
         touch,
     } = options
     else {
         return None;
+    };
+    // (ACIB-APPSVC) `--signal`, a word of [`Signal`]; taken beside `stop --via appservice` alone
+    // (checked once the request is known, below).
+    let signal = match signal {
+        None => None,
+        Some(word) => Some(Signal::from_word(&word)?),
     };
     let target = match (device, device_key, key_salt) {
         (Some(number), None, None) => Target::Number(number),
@@ -585,22 +665,44 @@ fn on_a_device(command: &str, options: Options, timeout_ms: u64) -> Option<Reque
                 bundle,
             }
         }
-        ("launch", None, None, None, None, Some(bundle), relaunch, (None, None)) => {
-            Request::Launch {
-                device: target,
-                bundle,
-                relaunch,
+        // (ACIB-APPSVC) `--via instruments` is the default, named or not; `--via appservice` the
+        // application service.
+        ("launch", None, None, None, via, Some(bundle), relaunch, (None, None)) => {
+            match via.as_deref() {
+                None | Some(LAUNCH_BY_INSTRUMENTS) => Request::Launch {
+                    device: target,
+                    bundle,
+                    relaunch,
+                },
+                Some(word) if ServiceWay::from_word(word).is_some() => Request::LaunchByService {
+                    device: target,
+                    bundle,
+                    relaunch,
+                },
+                Some(_) => return None,
             }
         }
-        ("stop", None, None, None, via, Some(bundle), false, (None, wait_ms)) => Request::Stop {
-            device: target,
-            bundle,
-            via: match via {
-                None => DEFAULT_STOP_WAY,
-                Some(word) => StopWay::from_word(&word)?,
-            },
-            wait_ms: wait_ms.unwrap_or(DEFAULT_KILL_WAIT_MS),
-        },
+        ("stop", None, None, None, via, Some(bundle), false, (None, wait_ms)) => {
+            let wait_ms = wait_ms.unwrap_or(DEFAULT_KILL_WAIT_MS);
+            match via.as_deref() {
+                // (ACIB-APPSVC) The application service's signal in place of a kill request.
+                Some(word) if ServiceWay::from_word(word).is_some() => Request::StopBySignal {
+                    device: target,
+                    bundle,
+                    signal: signal.unwrap_or(DEFAULT_SIGNAL),
+                    wait_ms,
+                },
+                via => Request::Stop {
+                    device: target,
+                    bundle,
+                    via: match via {
+                        None => DEFAULT_STOP_WAY,
+                        Some(word) => StopWay::from_word(word)?,
+                    },
+                    wait_ms,
+                },
+            }
+        }
         ("probe", None, None, None, None, None, false, (None, wait_ms)) => Request::Probe {
             device: target,
             wait_ms: wait_ms.unwrap_or(DEFAULT_WAIT_MS),
@@ -649,6 +751,10 @@ fn on_a_device(command: &str, options: Options, timeout_ms: u64) -> Option<Reque
         }
         _ => return None,
     };
+    // (ACIB-APPSVC) `--signal` beside any other command line is refused.
+    if signal.is_some() && !matches!(request, Request::StopBySignal { .. }) {
+        return None;
+    }
     Some(request)
 }
 
@@ -1835,6 +1941,360 @@ mod tests {
             ],
         ];
         for line in lines {
+            assert_eq!(parsed(&line), None, "{line:?}");
+        }
+    }
+
+    /// (ACIB-APPSVC) `launch` takes `--via instruments`, its default, which asks what it asks
+    /// without it, and `--via appservice`, beside `--relaunch` or not, in any order; `stop` takes
+    /// `--via appservice` with `--signal` of a word of [`Signal`] (without it, `kill`) and
+    /// `--wait-ms`, in any order. Each names its command, its device and the application service as
+    /// its way, and no way of a picture or of `stop`'s kill requests; no other command line names
+    /// the application service. Refused: another word of `launch`'s `--via` (case included), the
+    /// way given twice; `--signal` of a word not its own, given twice, beside another way of `stop`
+    /// or none, on `launch` or on any other command; `--via appservice` on any other command;
+    /// `launch --via appservice` with `--wait-ms`; `stop --via appservice` with `--relaunch`.
+    #[test]
+    fn launch_and_stop_take_the_application_service_as_their_way() {
+        let launch = |relaunch| Request::Launch {
+            device: Target::Number(5),
+            bundle: BUNDLE.to_owned(),
+            relaunch,
+        };
+        assert_eq!(
+            request(&[
+                "launch",
+                "--via",
+                "instruments",
+                "--device",
+                "5",
+                "--bundle",
+                BUNDLE
+            ]),
+            Some(launch(false))
+        );
+        assert_eq!(
+            request(&[
+                "launch",
+                "--relaunch",
+                "--device",
+                "5",
+                "--bundle",
+                BUNDLE,
+                "--via",
+                "instruments"
+            ]),
+            Some(launch(true))
+        );
+        let by_service = |relaunch| Request::LaunchByService {
+            device: Target::Number(5),
+            bundle: BUNDLE.to_owned(),
+            relaunch,
+        };
+        for (line, relaunch) in [
+            (
+                vec![
+                    "launch",
+                    "--device",
+                    "5",
+                    "--bundle",
+                    BUNDLE,
+                    "--via",
+                    "appservice",
+                ],
+                false,
+            ),
+            (
+                vec![
+                    "launch",
+                    "--via",
+                    "appservice",
+                    "--relaunch",
+                    "--device",
+                    "5",
+                    "--bundle",
+                    BUNDLE,
+                ],
+                true,
+            ),
+            (
+                vec![
+                    "launch",
+                    "--device",
+                    "5",
+                    "--relaunch",
+                    "--bundle",
+                    BUNDLE,
+                    "--via",
+                    "appservice",
+                ],
+                true,
+            ),
+        ] {
+            let asked = request(&line).unwrap_or_else(|| panic!("{line:?} parses"));
+            assert_eq!(asked, by_service(relaunch), "{line:?}");
+            assert_eq!(asked.name(), CommandName::Launch);
+            assert_eq!(asked.device(), Some(5));
+            assert_eq!(asked.service_way(), Some(ServiceWay::AppService));
+            assert_eq!((asked.via(), asked.stop_way()), (None, None));
+        }
+        let by_signal = |signal, wait_ms| Request::StopBySignal {
+            device: Target::Number(4),
+            bundle: BUNDLE.to_owned(),
+            signal,
+            wait_ms,
+        };
+        assert_eq!(DEFAULT_SIGNAL, Signal::Kill);
+        assert_eq!(
+            request(&[
+                "stop",
+                "--device",
+                "4",
+                "--bundle",
+                BUNDLE,
+                "--via",
+                "appservice"
+            ]),
+            Some(by_signal(DEFAULT_SIGNAL, DEFAULT_KILL_WAIT_MS))
+        );
+        for signal in Signal::ALL {
+            let line = [
+                "stop",
+                "--signal",
+                signal.word(),
+                "--wait-ms",
+                "1",
+                "--via",
+                "appservice",
+                "--bundle",
+                BUNDLE,
+                "--device",
+                "4",
+            ];
+            let asked = request(&line).unwrap_or_else(|| panic!("{line:?} parses"));
+            assert_eq!(asked, by_signal(signal, 1), "{signal:?}");
+            assert_eq!(asked.name(), CommandName::Stop);
+            assert_eq!(asked.device(), Some(4));
+            assert_eq!(asked.service_way(), Some(ServiceWay::AppService));
+            assert_eq!((asked.via(), asked.stop_way()), (None, None));
+        }
+        for line in [
+            vec!["launch", "--device", "5", "--bundle", BUNDLE],
+            vec!["stop", "--device", "4", "--bundle", BUNDLE],
+            vec![
+                "stop", "--device", "4", "--bundle", BUNDLE, "--via", "archived",
+            ],
+            vec!["running", "--device", "4", "--bundle", BUNDLE],
+        ] {
+            let asked = request(&line);
+            assert!(asked.is_some(), "{line:?} parses");
+            assert_eq!(
+                asked.as_ref().and_then(Request::service_way),
+                None,
+                "{line:?}"
+            );
+        }
+
+        let refused: Vec<Vec<&str>> = vec![
+            vec!["launch", "--device", "5", "--bundle", BUNDLE, "--via", ""],
+            vec![
+                "launch",
+                "--device",
+                "5",
+                "--bundle",
+                BUNDLE,
+                "--via",
+                "AppService",
+            ],
+            vec![
+                "launch",
+                "--device",
+                "5",
+                "--bundle",
+                BUNDLE,
+                "--via",
+                "Instruments",
+            ],
+            vec![
+                "launch",
+                "--device",
+                "5",
+                "--bundle",
+                BUNDLE,
+                "--via",
+                "app_service",
+            ],
+            vec![
+                "launch", "--device", "5", "--bundle", BUNDLE, "--via", "archived",
+            ],
+            vec![
+                "launch",
+                "--device",
+                "5",
+                "--bundle",
+                BUNDLE,
+                "--via",
+                "appservice",
+                "--via",
+                "appservice",
+            ],
+            vec![
+                "launch",
+                "--device",
+                "5",
+                "--bundle",
+                BUNDLE,
+                "--via",
+                "appservice",
+                "--wait-ms",
+                "10",
+            ],
+            vec![
+                "launch",
+                "--device",
+                "5",
+                "--bundle",
+                BUNDLE,
+                "--via",
+                "appservice",
+                "--signal",
+                "kill",
+            ],
+            vec![
+                "launch", "--device", "5", "--bundle", BUNDLE, "--signal", "kill",
+            ],
+            vec![
+                "stop",
+                "--device",
+                "4",
+                "--bundle",
+                BUNDLE,
+                "--via",
+                "appservice",
+                "--signal",
+                "",
+            ],
+            vec![
+                "stop",
+                "--device",
+                "4",
+                "--bundle",
+                BUNDLE,
+                "--via",
+                "appservice",
+                "--signal",
+                "KILL",
+            ],
+            vec![
+                "stop",
+                "--device",
+                "4",
+                "--bundle",
+                BUNDLE,
+                "--via",
+                "appservice",
+                "--signal",
+                "9",
+            ],
+            vec![
+                "stop",
+                "--device",
+                "4",
+                "--bundle",
+                BUNDLE,
+                "--via",
+                "appservice",
+                "--signal",
+                "kill",
+                "--signal",
+                "kill",
+            ],
+            vec![
+                "stop",
+                "--device",
+                "4",
+                "--bundle",
+                BUNDLE,
+                "--via",
+                "appservice",
+                "--relaunch",
+            ],
+            vec![
+                "stop",
+                "--device",
+                "4",
+                "--bundle",
+                BUNDLE,
+                "--via",
+                "appservice",
+                "--wait-ms",
+                "0",
+            ],
+            vec![
+                "stop",
+                "--device",
+                "4",
+                "--bundle",
+                BUNDLE,
+                "--via",
+                "APPSERVICE",
+            ],
+            vec![
+                "stop", "--device", "4", "--bundle", BUNDLE, "--signal", "kill",
+            ],
+            vec![
+                "stop", "--device", "4", "--bundle", BUNDLE, "--via", "archived", "--signal",
+                "term",
+            ],
+            vec![
+                "running",
+                "--device",
+                "4",
+                "--bundle",
+                BUNDLE,
+                "--via",
+                "appservice",
+            ],
+            vec![
+                "front",
+                "--device",
+                "4",
+                "--bundle",
+                BUNDLE,
+                "--expect",
+                "portrait",
+                "--via",
+                "appservice",
+            ],
+            vec![
+                "screenshot",
+                "--device",
+                "4",
+                "--out",
+                "a.png",
+                "--via",
+                "appservice",
+            ],
+            vec![
+                "running", "--device", "4", "--bundle", BUNDLE, "--signal", "kill",
+            ],
+            vec!["info", "--device", "4", "--signal", "term"],
+            vec!["devices", "--signal", "kill"],
+            vec![
+                "tap",
+                "--device",
+                "4",
+                "--frame",
+                "750x1334",
+                "--orientation",
+                "portrait",
+                "--at",
+                "10,10",
+                "--signal",
+                "kill",
+            ],
+        ];
+        for line in refused {
             assert_eq!(parsed(&line), None, "{line:?}");
         }
     }

@@ -130,6 +130,9 @@ pub enum Problem {
     /// connected to. (ACIB-3d) Of `stop`'s connection to the instruments server for its looks
     /// after the kills, the line names the error's [`ErrorKind`], keeps what was signalled and
     /// says nothing of whether the application runs (`reached` names `look_connection`).
+    /// (ACIB-APPSVC) Of `launch --via appservice`, the application service's port; of `stop --via
+    /// appservice` that connection failing is each signal's failure (`signal_errors`), no word of
+    /// the line.
     ServiceUnreachable,
     /// The CoreDeviceProxy tunnel or the TCP stack inside this process failed.
     TunnelFailed,
@@ -158,13 +161,17 @@ pub enum Problem {
     /// of `running`, `launch` and `stop`, no instruments server; ACIB-TOUCH: of `stream` and the
     /// gestures, no display service, and of a gesture no HID service, which it answers on its
     /// line, with the stream stopped, as it does `service_unreachable` and
-    /// `service_handshake_failed` of the HID service, with the error's kind).
+    /// `service_handshake_failed` of the HID service, with the error's kind; ACIB-APPSVC: of
+    /// `launch` and `stop` given `--via appservice`, no application service, before anything is
+    /// sent or, of `stop`, looked at).
     ServiceNotListed,
     /// A remote service inside the tunnel took the connection, but its own first exchange
     /// failed (a CoreDevice service's XPC handshake, the instruments server's first message).
     /// Of `running`, `launch` and `stop` (ACIB-3c: the instruments server's first message), the
     /// line names the error's [`ErrorKind`] and no text; (ACIB-3d) of `stop`, also the first
-    /// message on the connection of its looks after the kills, as for `service_unreachable`.
+    /// message on the connection of its looks after the kills, as for `service_unreachable`;
+    /// (ACIB-APPSVC) of `launch --via appservice`, the application service's RemoteXPC handshake
+    /// (of `stop --via appservice` that handshake failing is each signal's failure).
     ServiceHandshakeFailed,
     /// The instruments server did not open its screenshot channel; (ACIB-FRONT) of
     /// `app-state-probe`, its channel of application notifications, the line naming the error's
@@ -208,7 +215,10 @@ pub enum Problem {
     /// (ACIB-3c) The instruments server's process control did not answer the launch with a pid
     /// (its channel, or the launch on it); the line names the error's [`ErrorKind`]. Of any kind
     /// the application may have been started all the same (the library tells a refusal from no
-    /// other answer that holds no pid): `running` tells.
+    /// other answer that holds no pid): `running` tells. (ACIB-APPSVC) Of `launch --via
+    /// appservice`, the application service did not answer the launch with a process the library
+    /// reads: its error in place of an output (`device_refused`, the phone's refusal), an output
+    /// without a `processToken` the library reads (`answer_unreadable`), or the exchange failed.
     LaunchFailed,
     /// `stop`'s last look inside the command's deadline still lists a process of the
     /// application that `stop` sent a kill request for.
@@ -301,8 +311,9 @@ pub enum Problem {
 pub enum ErrorKind {
     /// The application service answered with its error in place of an output (the library's
     /// `CoreDevice(DeviceError)`): the phone refused the request. Only `probe` asks that
-    /// service; the installation proxy's and the instruments server's errors have no such kind
-    /// in the library. (ACIB-TOUCH) Of the display service, a CoreDevice service too, the same.
+    /// service (ACIB-APPSVC: and `launch` and `stop` given `--via appservice`); the installation
+    /// proxy's and the instruments server's errors have no such kind in the library. (ACIB-TOUCH)
+    /// Of the display service, a CoreDevice service too, the same.
     DeviceRefused,
     /// What the phone sent is not in the shape the library reads (`UnexpectedResponse`, `Plist`,
     /// `CoreDevice(MissingField)`, `CoreDevice(MalformedField)`), or (ACIB-3c) not in the shape
@@ -323,7 +334,8 @@ pub enum ErrorKind {
     /// 862-884, 1245-1250): it tells none of these apart.
     ConnectionFailed,
     /// The XPC layer over the connection failed (`Xpc`): only `probe`'s connections to the
-    /// application service are XPC.
+    /// application service are XPC (ACIB-APPSVC: and those of `launch` and `stop` given `--via
+    /// appservice`).
     XpcFailed,
     /// Any other error of the library.
     Other,
@@ -936,13 +948,90 @@ impl StopWay {
     }
 }
 
+/// (ACIB-APPSVC) CoreDevice's application service (`com.apple.coredevice.appservice`) as the way
+/// `--via appservice` names, by this program's own word: of `launch`, the way that starts the
+/// application through the service's launch (the library's `launch_application`), in place of the
+/// instruments server's process control; of `stop`, the way that ends each process by the
+/// service's signal (the library's `send_signal`), in place of the instruments server's
+/// `killPid:`. The default of neither command: a command line that does not name it asks what it
+/// asked before, and its line names no such way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum ServiceWay {
+    #[serde(rename = "appservice")]
+    AppService,
+}
+
+impl ServiceWay {
+    /// The way's word, as `--via` takes it and the line names it.
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::AppService => "appservice",
+        }
+    }
+
+    /// The way `word` names, if it names one (exactly, case included).
+    pub fn from_word(word: &str) -> Option<Self> {
+        (word == Self::AppService.word()).then_some(Self::AppService)
+    }
+}
+
+/// (ACIB-APPSVC) The way a line of `stop` names (`via`): a way of the instruments server's kill
+/// requests, or the application service's signal; each by its own word.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub enum StopVia {
+    Kill(StopWay),
+    Service(ServiceWay),
+}
+
+/// (ACIB-APPSVC) The signal `stop --via appservice` asks the application service to send each of
+/// the application's own processes (`--signal`), by this program's own word, and its number. The
+/// library sends the number it is given and names no signal of its own (idevice 0.1.68,
+/// `services/core_device/app_service.rs` 343-372); the numbers are those the coordinator's ruling
+/// gives, Darwin's `SIGKILL` and `SIGTERM`. `kill` is the default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Signal {
+    /// 9: the process is ended at once and cannot catch it (what was not saved in it is lost).
+    Kill,
+    /// 15: the process is asked to end, and may catch it.
+    Term,
+}
+
+impl Signal {
+    /// Every signal, in the order the README names them.
+    pub const ALL: [Self; 2] = [Self::Kill, Self::Term];
+
+    /// The signal's word, as `--signal` takes it and the line names it.
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Kill => "kill",
+            Self::Term => "term",
+        }
+    }
+
+    /// The signal `word` names, if it names one (exactly, case included).
+    pub fn from_word(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|signal| signal.word() == word)
+    }
+
+    /// The signal's number, as the request carries it.
+    pub const fn number(self) -> u32 {
+        match self {
+            Self::Kill => 9,
+            Self::Term => 15,
+        }
+    }
+}
+
 /// The way a refused line's command was to go (`via`): a screenshot's way or (ACIB-3d) a `stop`'s,
-/// each named by its own word.
+/// each named by its own word; (ACIB-APPSVC) or the application service, of `launch` and `stop`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(untagged)]
 pub enum Via {
     Picture(Way),
     Stop(StopWay),
+    Service(ServiceWay),
 }
 
 /// A picture's format as its own header says.
@@ -1024,18 +1113,24 @@ pub enum Stage {
     /// services and their ports.
     DiscoveryHandshake,
     /// `running`, `launch` and `stop`: the connection inside the tunnel to the port the
-    /// handshake names for (ACIB-3c) the instruments server, `com.apple.instruments.dtservicehub`.
+    /// handshake names for (ACIB-3c) the instruments server, `com.apple.instruments.dtservicehub`;
+    /// (ACIB-APPSVC) of `launch --via appservice`, for the application service,
+    /// `com.apple.coredevice.appservice`, and its RemoteXPC handshake (as `display_connection`).
     ServiceConnection,
     /// `running` and `stop`: (ACIB-3c) the instruments server's device information channel,
     /// opened by a request of its own, and its list of running processes (for `stop`, the first
     /// look, before any kill).
     ProcessList,
     /// `launch`: (ACIB-3c) the instruments server's process control channel, opened by a request
-    /// of its own, and the launch request and its answer.
+    /// of its own, and the launch request and its answer; (ACIB-APPSVC) of `--via appservice`, the
+    /// application service's launch request and its answer.
     LaunchRequest,
     /// (ACIB-3c) `stop`: the process control channel, whose request's answer the library waits
     /// for, and one kill request per process of the application, in the form of the way
     /// (ACIB-3d, `--via`), each written and flushed; of the way `library` no answer is asked for.
+    /// (ACIB-APPSVC) Of `--via appservice`: the connection inside the tunnel to the application
+    /// service and its RemoteXPC handshake, then one signal request per process of the application,
+    /// each answer waited for (the library's `send_signal` waits for it), within `--wait-ms` in all.
     KillRequests,
     /// (ACIB-3d) `stop`, a way that asks for answers (`primitive`, `archived`): the server's answer
     /// to each kill request, read on the process control channel, waited for up to `--wait-ms`
@@ -1405,12 +1500,17 @@ impl Running {
 /// (`installed`, looked up before any launch is sent) and the pid the instruments server's
 /// process control answered the launch with (`pid`); or `not_installed` (no launch sent),
 /// `launch_failed` with the error's kind, or a word of the steps before (the lookup, the
-/// instruments server's first message).
+/// instruments server's first message). (ACIB-APPSVC) `via` names `appservice` when the application
+/// service launched it (`--via appservice`: [`Line::on_service_way`]; the pid is then the one its
+/// answer names, and `service_handshake_failed` is of the service's own handshake); absent
+/// otherwise, `--via instruments` too.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Launch {
     pub command: CommandName,
     pub device: u32,
     pub bundle: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub via: Option<ServiceWay>,
     pub relaunch: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub installed: Option<bool>,
@@ -1432,6 +1532,7 @@ impl Launch {
             command: CommandName::Launch,
             device,
             bundle: bundle.to_owned(),
+            via: None,
             relaunch,
             installed: None,
             pid: None,
@@ -1458,7 +1559,8 @@ impl Launch {
         }
     }
 
-    /// The instruments server's process control answered the launch with the pid `pid`.
+    /// The instruments server's process control (ACIB-APPSVC: or the application service) answered
+    /// the launch with the pid `pid`.
     pub fn launched(self, pid: u32) -> Self {
         Self {
             pid: Some(pid),
@@ -1490,7 +1592,11 @@ pub struct Signals {
 /// answer failed): the pid it was for and the error's kind, a fact beside `stop`'s verdict (which
 /// comes from the looks, not from it), and (ACIB-3d, fix round 1) of a wait for its answer that
 /// failed, why, as far as the library's error value tells (`reply_failure`; none when the request
-/// itself failed).
+/// itself failed). (ACIB-APPSVC) Of `stop --via appservice`, a signal request that failed: the
+/// application service not connected or its handshake failed (every pid, with that error's kind),
+/// or the request answered with the service's error (`device_refused`), with what the library does
+/// not read as the signal's answer (`answer_unreadable`), or failed otherwise; never a
+/// `reply_failure`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct SignalError {
     pub pid: u32,
@@ -1567,8 +1673,18 @@ pub enum KillAnswer {
     WithPayload,
     /// No answer of this request came within `--wait-ms` (fix round 1: an answer is this
     /// request's only when it carries the number the library gave the request; `bridge.rs`,
-    /// `kill_answers`); the looks went on.
+    /// `kill_answers`); the looks went on. (ACIB-APPSVC) Of `stop --via appservice`, the wait
+    /// passed before the library returned the signal's answer: nothing more is sent on that
+    /// connection.
     NotInTime,
+    /// (ACIB-APPSVC) `stop --via appservice`: the application service answered the signal with
+    /// what the library reads as its answer (the process, a time on the device and the signal:
+    /// idevice 0.1.68, `services/core_device/app_service.rs` 78-84); nothing of it is shown.
+    Answered,
+    /// (ACIB-APPSVC) `stop --via appservice`: no signal was sent to this process, the wait having
+    /// passed on the answer to an earlier one (`not_in_time`): a later answer on that connection
+    /// would be read as this one's.
+    NotSent,
 }
 
 /// (ACIB-3d) The answer to the kill request of one pid (`replies`): the pid, what was answered
@@ -1620,14 +1736,20 @@ pub struct Reached {
 /// answer could not be waited for to its end names in `signal_errors` why, as far as the library's
 /// error tells ([`ReplyFailure`]). (Fix round 2) Answers that came and were given to no kill
 /// request are counted in `unpaired_replies`, only when there are any (fix round 3: those this
-/// program saw).
+/// program saw). (ACIB-APPSVC) Of `stop --via appservice`, `via` names `appservice`
+/// ([`Line::on_service_way`]) and every line of it but a refusal names the signal asked for
+/// (`signal`); each process the first look lists of the application is sent that signal by the
+/// application service, its answer named in `replies` (`answered`, `not_in_time`, `not_sent`) or
+/// its failure in `signal_errors`; the looks and the verdict are as of every way.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Stop {
     pub command: CommandName,
     pub device: u32,
     pub bundle: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub via: Option<StopWay>,
+    pub via: Option<StopVia>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signal: Option<Signal>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub installed: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1676,6 +1798,7 @@ impl Stop {
             device,
             bundle: bundle.to_owned(),
             via: None,
+            signal: None,
             installed: None,
             was_running: None,
             signalled: None,
@@ -1698,6 +1821,15 @@ impl Stop {
     pub fn installed(self) -> Self {
         Self {
             installed: Some(true),
+            ..self
+        }
+    }
+
+    /// (ACIB-APPSVC) Of `stop --via appservice`: the signal asked for, named on each of its lines
+    /// from here on.
+    pub fn with_signal(self, signal: Signal) -> Self {
+        Self {
+            signal: Some(signal),
             ..self
         }
     }
@@ -2402,7 +2534,8 @@ pub struct Refused {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub device: Option<u32>,
     /// The way a refused `screenshot` was to take its picture, or (ACIB-3d) a refused `stop` to
-    /// send its kill requests.
+    /// send its kill requests; (ACIB-APPSVC) `appservice` of a refused `launch` or `stop` given
+    /// `--via appservice`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub via: Option<Via>,
     pub problem: Problem,
@@ -2504,11 +2637,35 @@ impl Line {
         };
         match self {
             Self::Stop(stop) => Self::Stop(Stop {
-                via: Some(way),
+                via: Some(StopVia::Kill(way)),
                 ..stop
             }),
             Self::Refused(refused) => Self::Refused(Refused {
                 via: Some(Via::Stop(way)),
+                ..refused
+            }),
+            other => other,
+        }
+    }
+
+    /// (ACIB-APPSVC) A line of `launch` or `stop` given `--via appservice` with that way (`way`, the
+    /// command line's): its answer and its refusal alike; every other line, and every line when
+    /// `way` is `None` (a command line that does not name it), as it is.
+    pub fn on_service_way(self, way: Option<ServiceWay>) -> Self {
+        let Some(way) = way else {
+            return self;
+        };
+        match self {
+            Self::Launch(launch) => Self::Launch(Launch {
+                via: Some(way),
+                ..launch
+            }),
+            Self::Stop(stop) => Self::Stop(Stop {
+                via: Some(StopVia::Service(way)),
+                ..stop
+            }),
+            Self::Refused(refused) => Self::Refused(Refused {
+                via: Some(Via::Service(way)),
                 ..refused
             }),
             other => other,
@@ -5120,5 +5277,134 @@ mod tests {
             );
             assert!(seen.insert(expected), "{expected} is one word for one kind");
         }
+    }
+
+    /// (ACIB-APPSVC) `--via appservice` has one word, `appservice`, and `--signal` two, `kill` (9)
+    /// and `term` (15), each a word of its own; no other word is either's, case included. The
+    /// answers to the application service's signal have two words more, `answered` and
+    /// `not_sent`. A line of `launch` given the way names `via` after the bundle; a line of `stop`
+    /// names `via` and the signal asked for after the bundle, and its answers per pid in
+    /// `replies` (no message type) beside `reached` without `kill_replies`; a refusal of either
+    /// names `via` after the device. A line of a command line that does not name the way is as it
+    /// was, and a line of another command is never given it.
+    #[test]
+    fn a_line_of_the_application_service_names_its_way_and_its_signal() {
+        assert_eq!(word(ServiceWay::AppService), "appservice");
+        assert_eq!(ServiceWay::AppService.word(), "appservice");
+        assert_eq!(
+            ServiceWay::from_word("appservice"),
+            Some(ServiceWay::AppService)
+        );
+        for unknown in ["", "APPSERVICE", "app_service", "instruments", "archived"] {
+            assert_eq!(ServiceWay::from_word(unknown), None, "{unknown}");
+        }
+        let mut signals = BTreeSet::new();
+        for (signal, expected, number) in [(Signal::Kill, "kill", 9), (Signal::Term, "term", 15)] {
+            assert_eq!(word(signal), expected);
+            assert_eq!(signal.word(), expected);
+            assert_eq!(Signal::from_word(expected), Some(signal));
+            assert_eq!(signal.number(), number, "{expected}");
+            assert!(signals.insert(expected), "{expected} is one word");
+        }
+        assert_eq!(Signal::ALL.len(), signals.len());
+        for unknown in ["", "KILL", "sigkill", "9", "hup"] {
+            assert_eq!(Signal::from_word(unknown), None, "{unknown}");
+        }
+        for (answer, expected) in [
+            (KillAnswer::Answered, "answered"),
+            (KillAnswer::NotSent, "not_sent"),
+        ] {
+            assert_eq!(word(answer), expected);
+        }
+
+        let service = Some(ServiceWay::AppService);
+        let launch = Line::Launch(Launch::asked(3, BUNDLE, true).installed().launched(412));
+        assert_eq!(
+            json(&launch.clone().on_service_way(service)),
+            r#"{"command":"launch","device":3,"bundle":"com.example.app","via":"appservice","relaunch":true,"installed":true,"pid":412}"#
+        );
+        assert_eq!(
+            json(&launch),
+            r#"{"command":"launch","device":3,"bundle":"com.example.app","relaunch":true,"installed":true,"pid":412}"#
+        );
+        assert_eq!(launch.clone().on_service_way(None), launch);
+        assert_eq!(launch.clone().on_stop_way(Some(StopWay::Archived)), launch);
+
+        let not_running = Line::Stop(
+            Stop::asked(3, BUNDLE)
+                .with_signal(Signal::Term)
+                .installed()
+                .not_running(Look {
+                    located: 4,
+                    ..Look::default()
+                }),
+        );
+        assert_eq!(
+            json(&not_running.on_service_way(service)),
+            r#"{"command":"stop","device":3,"bundle":"com.example.app","via":"appservice","signal":"term","installed":true,"was_running":false,"signalled":[],"remaining":[],"running":false,"extension_pids":[],"located":4}"#
+        );
+        let signals = Signals {
+            signalled: vec![412, 414, 415],
+            errors: Vec::new(),
+        };
+        let last = Look {
+            located: 3,
+            ..Look::default()
+        };
+        let verdict = crate::stopping::verdict(&signals.signalled, &last.pids.application);
+        let reply = |pid: u32, reply: KillAnswer| KillReply {
+            pid,
+            reply,
+            message_type: None,
+        };
+        let stopped = Line::Stop(
+            Stop::asked(3, BUNDLE)
+                .with_signal(Signal::Kill)
+                .looked(signals, last, verdict)
+                .with_replies(vec![
+                    reply(412, KillAnswer::Answered),
+                    reply(414, KillAnswer::NotInTime),
+                    reply(415, KillAnswer::NotSent),
+                ])
+                .with_reached(Reached {
+                    kill_requests: true,
+                    kill_replies: None,
+                    look_connection: true,
+                    looks_after_kills: true,
+                }),
+        )
+        .on_service_way(service);
+        assert_eq!(
+            json(&stopped),
+            r#"{"command":"stop","device":3,"bundle":"com.example.app","via":"appservice","signal":"kill","installed":true,"was_running":true,"signalled":[412,414,415],"replies":[{"pid":412,"reply":"answered"},{"pid":414,"reply":"not_in_time"},{"pid":415,"reply":"not_sent"}],"remaining":[],"running":false,"extension_pids":[],"located":3,"reached":{"kill_requests":true,"look_connection":true,"looks_after_kills":true}}"#
+        );
+        assert!(stopped.answered());
+
+        for command in [CommandName::Launch, CommandName::Stop] {
+            let refused = Line::refused(
+                Some(command),
+                Some(3),
+                Failure::own(Problem::ServiceNotListed),
+            );
+            assert_eq!(
+                json(&refused.clone().on_service_way(service)),
+                format!(
+                    r#"{{"command":"{}","device":3,"via":"appservice","problem":"service_not_listed"}}"#,
+                    word(command)
+                )
+            );
+            assert_eq!(refused.clone().on_service_way(None), refused);
+        }
+        let running = Line::Running(Running::asked(3, BUNDLE).not_installed());
+        assert_eq!(running.clone().on_service_way(service), running);
+        let archived = Line::Stop(Stop::asked(3, BUNDLE).installed().not_running(Look {
+            located: 4,
+            ..Look::default()
+        }))
+        .on_stop_way(Some(StopWay::Archived));
+        assert!(
+            json(&archived)
+                .contains(r#""bundle":"com.example.app","via":"archived","installed":true"#)
+        );
     }
 }
