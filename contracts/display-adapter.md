@@ -11,7 +11,7 @@ onto whatever frame the device delivers. This document grows slice by slice:
 | DA-2a | the capture side for the identity and a pure scale: the frame gate, the scale frame, evidence out of the adapter, the run's declaration, rebuilds and the geometry records | section 8 |
 | DA-2b-A | the kernel's frame gate on a translation of an uncropped, upright frame whose anchor area holds the base: recognition on its scale frame with every region of the recognition pack placed by the map, a candidate layout's `readable_band` included; a positional box moved whole with the zone of its centre (`straddles_zones` no longer given) | sections 3, 4 and 8, 0.12.123 |
 | DA-2b-B | the input side under the translations DA-2b-A admits: every tap and drag of a run leaves through the frame's map, a point drawn in a box moving with the box's zones, and a box or a point recognition found goes back to the base box or point placed there (`between_zones` where none is); an instance's own display layout rule, for a game that declares none; fix round 1 (the coordinator's rulings of 2026-12-03): an input box with no whole device pixel takes the pixel holding its centre under every map (it replaces DA-NEAREST's `collapsed`), a found box with no base box of its size is clicked in its longest part that has one, a click's offset is added where the box was found | sections 2, 5, 7, 8, 10 and 11, 0.12.123 |
-| DA-2b-S | a select step's scan and a list reading under the translations DA-2b-A admits: the session reads the scale frame, its tracking area and its layout's readable band placed once by the dispatched frame's map, its lengths in base pixels, its moves and the selecting tap leaving through the frame's map; fix round 1 (the coordinator's rulings of 2026-12-03): the tracking area and the readable band (in a projection of one frame too) move whole with the zone of their centre, and a scan's drags are drawn only in the part of its tracking area that moves with it, a drag that does not fit there refused before any input | sections 4, 8 and 10, 0.12.124 |
+| DA-2b-S | a select step's scan and a list reading under the translations DA-2b-A admits: the session reads the scale frame, its tracking area and its layout's readable band placed once by the dispatched frame's map, its lengths in base pixels, its moves and the selecting tap leaving through the frame's map; fix round 1 (the coordinator's rulings of 2026-12-03): the tracking area and the readable band (in a projection of one frame too) move whole with the zone of their centre; fix round 2 (the coordinator's ruling of 2026-12-03, replacing fix round 1's part of the tracking area): a scan's drags are cut only to the part of the base the map moves within the scan's position tolerance of its tracking area, never to the tracking area nor for a brake, and a drag the session makes with a box wholly outside that part is refused before any input (`translation_unsupported`) | sections 4, 8 and 10, 0.12.124 |
 | DA-2b | cropped and turned frames, a translation whose anchor area is smaller than the base, the Lab's observations and presses on a translated frame, the nearest correction window, the `anchor` member | later |
 | DA-4b-D | the declared safe area: declaration files of device models, an instance's model setting, the live change (Alice's ruling 69; it replaces DA-4b, which read a device's cutout) | section 9 |
 | DA-3 | the input side: every click and drag kind, `display_map_stale`, the crop offset and the turn undone for input | section 10, built in 0.12.59 for the identity and the pure scales whose double is a whole number (3/2, 2, 5/2, 3, …); every other pure scale from DA-NEAREST |
@@ -359,24 +359,36 @@ DA-3.
   a page flip) and the selecting tap are drawn in base pixels and leave through the frame's map as
   every input does (section 10), the tap's box, placed from the anchor the confirmation frame
   found, going back to its base box first ("Found boxes"). Each point of a drag moves with the zone
-  of the centre of the box it was drawn in ("Points"). Fix round 1 (the coordinator's ruling of
-  2026-12-03): every drag of a scan (its advance, its corrective, its rewind and its return) is
-  drawn only in the part of the tracking area the map moves as it moves the whole area: along each
-  axis, the area's pixels whose one-pixel box the map moves by as much as the area, that is on an
-  axis with room the pixels of the zone of the area's centre (and of a neighbouring zone the map
-  moves by as much: on a room of one pixel the first third beside the middle), on an axis without
-  room the whole area. Each box of a drag is cut to that part, and the end of a drag with a brake
-  so that the brake's end lies in it too; a box inside it already is kept, so a scan whose drags
-  lie in its tracking area's zone draws the same base points as on the base for the same seed.
-  Both ends then move by the same amount, so the finger moves as drawn, and land inside the
-  tracking area as placed. On 1560x720 by height (room 280) a tracking area from x 300 to 1000,
-  its centre at 650 in the middle third, draws across only from 427 to 852: a drag declared from
-  (852, 340, 100, 1) to (330, 340, 98, 1) is drawn from (852, 340) to (427, 340) and leaves from
-  (992, 340) to (567, 340); left whole, its press box would have moved 280 and its end box nothing.
-  A drag with a box that keeps nothing in the part (a declared drag longer than the part, or a box
-  beside it) is refused when the session starts, before the scan sends anything:
-  `display_map_unresolved` (`between_zones`) at stage `display_input_map`. A page flip's tap is
-  drawn in its own box, as every tap. Every frame of a scan keeps the dispatched frame's page and
+  of the centre of the box it was drawn in ("Points"). Fix round 2 (the coordinator's ruling of
+  2026-12-03, which replaces fix round 1's part of the tracking area): a drag's boxes (`from`,
+  `to`) are declared apart from the tracking area, which tracks the anchors and is not where the
+  finger goes, and admission judges only the finger's displacement. So every drag the session can
+  make is drawn only in the part of the base the map moves with the tracking area: along each axis,
+  the pixels of the whole axis (0 to the base's length, not cut to the tracking area) whose
+  one-pixel box the map moves by no more than the scan's `track.position_tolerance_px` more or less
+  than it moves the tracking area. Each box of such a drag is cut to that part; a box inside it
+  already is kept, so the same seed draws the same base points as on the base; nothing is cut for a
+  brake, whose end the host takes from the drag's end by a length. Both ends then move alike within
+  the tolerance and land on the list as the map moves it. On an axis without room, or with a room
+  no larger than the tolerance, the part is the whole axis and nothing is cut: on 1334x750 by
+  height (room 1 across) a drag from x 950, in the last third, moved 1, while its tracking area's
+  centre lies in the middle third, moved 0, is drawn as declared. Only on an axis with more room is
+  a box cut to the zones the map moves with the tracking area: on 1560x720 by height (room 280) a
+  tracking area centred in the middle third (moved 140) draws across only from 427 to 852, so a
+  drag declared from (852, 340, 100, 1) to (330, 340, 98, 1) is drawn from (852, 340) to
+  (427, 340) and leaves from (992, 340) to (567, 340); left whole, its press box would have moved
+  280 and its end box nothing. The drags a session can make: a select step's advance, its reverse
+  (the corrective), the reposition reversed (the rewind, which its return takes too) and the
+  reposition forward (its return's); a list reading's advance and its reverse, and its rewind only
+  when its `start.rewind` is `true`; a drag the session never makes is neither cut nor judged. A
+  drag it can make with a box that keeps nothing in the part, a box lying wholly in zones the map
+  moves otherwise than the tracking area, is refused when the session starts, before the scan
+  sends anything: `display_map_unresolved` (`translation_unsupported`: such a scan is not done
+  under such a translation yet) at stage `display_input_map`, the failure's detail naming the
+  declared drag and box (`advance.from`, `advance.to`, `reposition.from` or `reposition.to`). It
+  waits for a package to be able to declare which anchor a drag follows; meanwhile record the
+  drag's boxes in the zone the tracking area's centre lies in. A page flip's tap is drawn in its
+  own box, as every tap. Every frame of a scan keeps the dispatched frame's page and
   geometry, as before. The identity and a pure scale scan as before, byte for byte; the offline
   entries (a saved sequence's dry runs, the Lab's list check) map without a declaration and never
   meet a translation.
@@ -778,11 +790,13 @@ with no interface revision, no new code and no record gaining a member.
   in the room between two zones' stretches (`between_zones`, "Found boxes"). A scan's moves and a
   list reading's viewports on a translated frame, refused at `display_region_map` until then, leave
   from Workflow #392 DA-2b-S (0.12.124) as every input does (section 8, "Scans"). Still not done
-  after DA-2b-S fix round 1: a scan whose tracking area crosses a zone the map moves otherwise and
-  whose drag does not fit the part of the area that moves with it is refused before any input
-  (`between_zones`, section 8, "Scans"); it waits for a package to be able to declare which anchor
-  its tracking area follows. A run's records name the rule its map was built by but not whether it was the
-  game's or the instance's. Fix round 1: on a display wider (or taller) than the base's ratio, of
+  after DA-2b-S fix round 2: a scan with a drag it makes whose box lies wholly in zones the map
+  moves, beyond the scan's position tolerance, otherwise than its tracking area is refused before
+  any input (`translation_unsupported` at `display_input_map`, section 8, "Scans"); it waits for a
+  package to be able to declare which anchor a drag follows, or for the drag's boxes to be
+  recorded in the zone the tracking area lies in. `between_zones` names only a box or a point
+  found ("Found boxes"). A run's records name the rule its map was built by but not whether it was
+  the game's or the instance's. Fix round 1: on a display wider (or taller) than the base's ratio, of
   room `R` beyond the base, the room between two zones' stretches is two strips of centres, after
   the start's third `⌊R / 2⌋` wide and before the end's `R − ⌊R / 2⌋` wide: on 1560x720 by height two strips
   of 140 scale pixels each (centres 426 2/3 .. 566 2/3 and 993 1/3 .. 1133 1/3), on 1334x750 one of

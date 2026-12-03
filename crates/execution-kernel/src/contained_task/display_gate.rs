@@ -50,11 +50,12 @@
 //! select step's scan, a list reading) runs on a translated frame, its tracking area and its
 //! layout's readable band placed once, by the dispatched frame's map. Fix round 1 (the
 //! coordinator's ruling of 2026-12-03): both are the rulers the session measures by, so each is a
-//! positional box, moved whole with the zone of its centre ([`scan_geometry_rect`]); its moves
-//! are drawn only in the part of the tracking area the map moves as it moves the area's centre
-//! ([`scan_draw_part`]), so both ends of a drag move alike, and a drag with a box that keeps no part
-//! there is refused before the scan sends anything ([`scan_draw_refused`]); its moves leave as
-//! every input does.
+//! positional box, moved whole with the zone of its centre ([`scan_geometry_rect`]). Fix round 2
+//! (the coordinator's ruling of 2026-12-03): its drags are drawn only in the part of the base the
+//! map moves within the scan's position tolerance of the tracking area ([`scan_draw_part`]), not
+//! cut to the tracking area, so both ends of a drag move alike, and a drag the session can make
+//! with a box that keeps nothing there is refused before the scan sends anything
+//! ([`scan_draw_refused`]); its moves leave as every input does.
 //!
 //! Workflow #392 DA-2b-B (`contracts/display-adapter.md` section 10): the kernel draws every input
 //! of a translated frame in base pixels as on any other frame, and the host maps it. A box an
@@ -371,33 +372,35 @@ pub(super) fn scan_geometry_rect(
     })
 }
 
-/// Workflow #392 DA-2b-S fix round 1 (`contracts/display-adapter.md` section 8, "Scans"): the part
-/// of a scan's tracking area its moves are drawn in on a translated frame ([`scan_draw_part`]), in
-/// base pixels: `start .. end` across and down.
+/// Workflow #392 DA-2b-S fix round 2 (`contracts/display-adapter.md` section 8, "Scans"): the part
+/// of the base a scan's drags are drawn in on a translated frame ([`scan_draw_part`]), in base
+/// pixels: `start .. end` across and down, `(0, 0)` along an axis that has none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct ScanDrawPart {
     pub(super) across: (i64, i64),
     pub(super) down: (i64, i64),
 }
 
-/// Workflow #392 DA-2b-S fix round 1 (the coordinator's ruling of 2026-12-03;
-/// `contracts/display-adapter.md` section 8, "Scans"): the part of `track`, a scan's tracking area
-/// in base pixels, that its moves are drawn in on a frame under `map`, a translation. The host
-/// moves a point with the zone of the centre of the box it was drawn in, and the tracking area
-/// moves whole with the zone of its own centre ([`scan_geometry_rect`]). So along each axis the
-/// part is the run of the area's pixels whose one-pixel box the map moves by as much as it moves
-/// the whole area: on an axis with room the pixels of the zone of the area's centre (with a
-/// neighbouring zone the map moves by as much: on a room of one pixel the first third beside the
-/// middle), on an axis without room every pixel of the area. A box cut to the part has its centre
-/// in such a zone, so a point drawn in it moves with the area: both ends of a drag move alike and
-/// land inside the area as placed. The map's own placement decides (`DisplayMap::map_region`), the
-/// one implementation of the nine-grid. The pixel holding the area's centre always keeps, so the
-/// part is never empty (were it, the scan's drags would be refused, [`scan_draw_refused`]). A box
-/// the map refuses is `display_map_unresolved` with its `display_problem` at stage
-/// `display_region_map`.
+/// Workflow #392 DA-2b-S fix round 2 (the coordinator's ruling of 2026-12-03, which replaces fix
+/// round 1's part of the tracking area; `contracts/display-adapter.md` section 8, "Scans"): the
+/// part of the base a scan's drags are drawn in on a frame under `map`, a translation, for the
+/// scan whose tracking area is `track` (in base pixels) and whose position tolerance is
+/// `tolerance` (`track.position_tolerance_px`). The tracking area moves whole with the zone of its
+/// centre ([`scan_geometry_rect`]) and the host moves a point of a drag with the zone of the centre
+/// of the box it was drawn in. So along each axis the part is the run of the whole axis's pixels,
+/// `0` to the base's length, whose one-pixel box the map moves by no more than `tolerance` more or
+/// less than it moves the tracking area; it is not cut to the tracking area, whose drags a package
+/// declares apart from it. On an axis with no room, or with a room no larger than the tolerance,
+/// that is the whole axis; on one with more, the pixels of the zone of the area's centre and of
+/// any zone the map moves within the tolerance of it. A box cut to the part has its centre there,
+/// so the two ends of a drag drawn in it move alike within the tolerance and land on the list as
+/// the map moves it. The map's own placement decides (`DisplayMap::map_region`), the one
+/// implementation of the nine-grid. A box the map refuses is `display_map_unresolved` with its
+/// `display_problem` at stage `display_region_map`.
 pub(super) fn scan_draw_part(
     map: &DisplayMap,
     track: CandidateRect,
+    tolerance: i64,
 ) -> Result<ScanDrawPart, ContainedTaskError> {
     let (x, y) = (i64::from(track.x), i64::from(track.y));
     let (width, height) = (i64::from(track.width), i64::from(track.height));
@@ -406,29 +409,28 @@ pub(super) fn scan_draw_part(
             .map_err(refused)
     };
     let whole = placed(Rect::new(x, y, width, height))?;
-    let across = moved_alike((x, width), whole.x - x, |at| {
+    let base = map.base();
+    let across = moved_alike(i64::from(base.width()), (whole.x - x, tolerance), |at| {
         Ok(placed(Rect::new(at, y, 1, 1))?.x - at)
     })?;
-    let down = moved_alike((y, height), whole.y - y, |at| {
+    let down = moved_alike(i64::from(base.height()), (whole.y - y, tolerance), |at| {
         Ok(placed(Rect::new(x, at, 1, 1))?.y - at)
     })?;
-    match (across, down) {
-        (Some(across), Some(down)) => Ok(ScanDrawPart { across, down }),
-        _ => Err(scan_draw_refused(map)),
-    }
+    Ok(ScanDrawPart { across, down })
 }
 
-/// Along one axis, the first run of the coordinates `start .. start + length` that `moved` moves by
-/// `shift`, as `first .. end`. The zones lie in order and their shifts never fall, so the
-/// coordinates moved by one shift are one run.
+/// Along one axis of `length` base pixels, the first run of the coordinates `0 .. length` that
+/// `moved` moves by no more than `tolerance` more or less than `shift`, as `first .. end`; `(0, 0)`
+/// when none is. The zones lie in order and their shifts never fall, so those coordinates are one
+/// run.
 fn moved_alike(
-    (start, length): (i64, i64),
-    shift: i64,
+    length: i64,
+    (shift, tolerance): (i64, i64),
     moved: impl Fn(i64) -> Result<i64, ContainedTaskError>,
-) -> Result<Option<(i64, i64)>, ContainedTaskError> {
+) -> Result<(i64, i64), ContainedTaskError> {
     let mut run: Option<(i64, i64)> = None;
-    for at in start..start + length {
-        if moved(at)? != shift {
+    for at in 0..length {
+        if (moved(at)? - shift).abs() > tolerance {
             continue;
         }
         run = match run {
@@ -437,21 +439,26 @@ fn moved_alike(
             kept => kept,
         };
     }
-    Ok(run)
+    Ok(run.unwrap_or((0, 0)))
 }
 
-/// Workflow #392 DA-2b-S fix round 1 (the coordinator's ruling of 2026-12-03;
-/// `contracts/display-adapter.md` section 8, "Scans"): a scan on a frame under `map` with a drag
-/// one of whose boxes (or its brake's end) keeps no part in the part of the tracking area its
-/// moves are drawn in ([`scan_draw_part`]): `display_map_unresolved` (`between_zones`) at stage
-/// `display_input_map`, before the scan sends anything.
-pub(super) fn scan_draw_refused(map: &DisplayMap) -> ContainedTaskError {
-    refused(DisplayMapUnresolved {
-        problem: DisplayProblem::BetweenZones,
-        stage: DisplayLocation::InputMap,
-        frame: map.frame(),
-        base: map.base(),
-    })
+/// Workflow #392 DA-2b-S fix round 2 (the coordinator's ruling of 2026-12-03, which replaces fix
+/// round 1's `between_zones`; `contracts/display-adapter.md` section 8, "Scans"): a scan on a frame
+/// under `map` with a drag it can make one of whose boxes keeps nothing in the part of the base its
+/// drags are drawn in ([`scan_draw_part`]), a box lying wholly in zones the map moves otherwise
+/// than the tracking area: `display_map_unresolved` (`translation_unsupported`: such a scan is not
+/// done under such a translation yet) at stage `display_input_map`, before the scan sends anything.
+/// `detail` names the drag and its box.
+pub(super) fn scan_draw_refused(map: &DisplayMap, detail: String) -> ContainedTaskError {
+    ContainedTaskError::with_detail(DisplayCode::MapUnresolved.code(), detail).with_values(
+        DisplayMapUnresolved {
+            problem: DisplayProblem::TranslationUnsupported,
+            stage: DisplayLocation::InputMap,
+            frame: map.frame(),
+            base: map.base(),
+        }
+        .outcome(),
+    )
 }
 
 /// Workflow #392 DA-2b-B (`contracts/display-adapter.md` section 10, "Found boxes"): a click box

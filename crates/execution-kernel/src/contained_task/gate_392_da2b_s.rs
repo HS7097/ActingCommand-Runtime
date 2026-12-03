@@ -7,9 +7,13 @@
 // dispatched frame's map; its lengths stay base pixels; its moves and the selecting tap leave
 // through the frame's map. Fix round 1 (the coordinator's rulings of 2026-12-03): the tracking
 // area and the band are the rulers the session measures by, so each moves whole with the zone of
-// its centre and keeps its size (the band so in a projection of one frame too), and every drag is
-// drawn only in the part of the tracking area the map moves as it moves the area, a drag that
-// does not fit there being refused before any input.
+// its centre and keeps its size (the band so in a projection of one frame too). Fix round 2 (the
+// coordinator's ruling of 2026-12-03, which replaces fix round 1's part of the tracking area):
+// every drag the session can make is drawn only in the part of the whole base the map moves
+// within the scan's position tolerance of the tracking area, never cut to the tracking area and
+// never for a brake; a drag it can make with a box that keeps nothing there is refused before any
+// input, `display_map_unresolved` (`translation_unsupported`) at `display_input_map`, its detail
+// naming the declared drag and box.
 //
 // Every expected value comes from that rule and the fixtures below, never from the code. The
 // packages are synthetic `neutral` step plans of a 1280x720 base, admitted by the kernel's whole
@@ -63,6 +67,9 @@ const IDENTITY: Size = (BASE, BASE);
 const WIDE: Size = ((1560, 720), (1560, 720));
 const NEAR: Size = ((1334, 750), (1281, 720));
 const DOUBLE: Size = ((2560, 1440), BASE);
+/// Fix round 2: 1334x750 run with no display rule, a pure scale (667/640 across, 25/24 down) whose
+/// scale frame is the base.
+const NEAR_BARE: Size = ((1334, 750), BASE);
 
 const NOT_SELECTED: &str = ExecutionKernelCode::SelectionNotSelected.as_str();
 const END_UNCONFIRMED: &str = ExecutionKernelCode::SelectionScanEndUnconfirmed.as_str();
@@ -102,6 +109,8 @@ const ACROSS_FIRST: u32 = 330;
 const ACROSS_PITCH: u32 = 96;
 const ACROSS_LEFT: u32 = 300;
 const ACROSS_RIGHT: u32 = 1000;
+/// Fix round 2: the anchors' left edge of the card column that stands 140 px right of the first.
+const COLUMN_X: u32 = 760;
 
 const LIST: [u8; 3] = [255, 0, 0];
 const DETAIL: [u8; 3] = [0, 0, 160];
@@ -136,7 +145,8 @@ fn name_level(card: u32) -> u8 {
 }
 
 /// One screen: its page's colour; on the list, whether its start and end show, the content moved
-/// on by `offset`, how many cards the list holds and (fix round 1) whether it is the row list.
+/// on by `offset`, how many cards the list holds, (fix round 1) whether it is the row list and
+/// (fix round 2) the base x of the column's anchors.
 #[derive(Debug, Clone, Copy)]
 struct Screen {
     page: [u8; 3],
@@ -145,6 +155,7 @@ struct Screen {
     offset: u32,
     cards: u32,
     row: bool,
+    left: u32,
 }
 
 fn page(colour: [u8; 3]) -> Screen {
@@ -155,6 +166,7 @@ fn page(colour: [u8; 3]) -> Screen {
         offset: 0,
         cards: 0,
         row: false,
+        left: CARD_X,
     }
 }
 
@@ -168,6 +180,7 @@ fn list_at(offset: u32, end: bool, cards: u32) -> Screen {
         offset,
         cards,
         row: false,
+        left: CARD_X,
     }
 }
 
@@ -201,7 +214,7 @@ fn scale_pixel(width: u32, screen: Screen, x: u32, y: u32) -> [u8; 3] {
             _ => BACKGROUND,
         };
     }
-    let left = CARD_X + (width - BASE.0) / 2;
+    let left = screen.left + (width - BASE.0) / 2;
     let content = y + screen.offset;
     if screen.page != LIST
         || y < LIST_TOP
@@ -376,12 +389,17 @@ fn map_of((device, _): Size) -> DisplayMap {
 /// (610, 96, 40, 624), read in the band (600, 96, 160, 576), each naming its member, its click
 /// the one-pixel box (36, 12) from its anchor.
 fn card_layout() -> Value {
+    card_layout_banded(json!({"x": 600, "y": 96, "width": 160, "height": 576}))
+}
+
+/// The cards' layout read in `band`.
+fn card_layout_banded(band: Value) -> Value {
     json!({
         "id": "layout/cards", "page_id": "neutral/list", "kind": "repeated_anchor",
         "anchor": "ui/card", "max_instances": 16, "order": "top_to_bottom",
         "instance_rect": {"x": 0, "y": 0, "width": 72, "height": 24},
         "click": {"x": 36, "y": 12, "width": 1, "height": 1},
-        "readable_band": {"x": 600, "y": 96, "width": 160, "height": 576},
+        "readable_band": band,
         "unknown_identity": "reject",
         "features": [member_feature(json!({"x": 48, "y": 0}))]
     })
@@ -430,12 +448,18 @@ fn point_box(x: u32, y: u32) -> Value {
 /// (650) in the middle third; a card at most 120 px from the band's leading edge and from the next
 /// card, the last at most 200 px from its trailing edge, and at most 40 px down from its top.
 fn row_scan(from: Value, to: Value) -> Value {
+    row_scan_moving((from, to), (point_box(840, 340), point_box(440, 340)))
+}
+
+/// Fix round 2: the row list's horizontal scan of [`row_scan`] whose advance drags from
+/// `advance.0` to `advance.1` and whose reposition from `reposition.0` to `reposition.1`.
+fn row_scan_moving(advance: (Value, Value), reposition: (Value, Value)) -> Value {
     json!({
         "identity_feature": "member",
         "axis": "horizontal",
-        "advance": {"kind": "drag", "from": from, "to": to,
+        "advance": {"kind": "drag", "from": advance.0, "to": advance.1,
                     "duration_ms": 300, "min_content_step_px": 96, "max_content_step_px": 640},
-        "reposition": {"kind": "drag", "from": point_box(840, 340), "to": point_box(440, 340),
+        "reposition": {"kind": "drag", "from": reposition.0, "to": reposition.1,
                        "duration_ms": 300, "max_content_step_px": 576},
         "settle": {"interval_ms": 1, "timeout_ms": 1000},
         "track": {"area": {"x": 300, "y": 280, "width": 700, "height": 120},
@@ -841,14 +865,29 @@ impl ContainedTaskRuntime for RunDevice {
 /// A run of `task` on a device of `size` that shows `screens[n]` after `n` inputs, the last
 /// repeating, under the declaration.
 fn run(task: &PreparedContainedTask, size: Size, screens: &[Screen]) -> (RunResult, RunDevice) {
+    run_declared(task, size, screens, true)
+}
+
+/// [`run`], under the declaration where `declared` and (fix round 2) with no display rule
+/// otherwise.
+fn run_declared(
+    task: &PreparedContainedTask,
+    size: Size,
+    screens: &[Screen],
+    declared: bool,
+) -> (RunResult, RunDevice) {
+    let script = ScriptedRuntime::new(
+        screens
+            .iter()
+            .map(|screen| vec![scripted(size, *screen)])
+            .collect(),
+    );
     let mut device = RunDevice {
-        script: ScriptedRuntime::new(
-            screens
-                .iter()
-                .map(|screen| vec![scripted(size, *screen)])
-                .collect(),
-        )
-        .with_display_layout(declaration()),
+        script: if declared {
+            script.with_display_layout(declaration())
+        } else {
+            script
+        },
         ids: IdentifierIssuer::new().expect("identifier issuer"),
         captured: Vec::new(),
     };
@@ -868,7 +907,29 @@ struct Sent {
 /// Every input of the run on a device of `size`, in order, as its effect intents name them and as
 /// the host's one exit sends them under the frame's map (`DisplayMap::send_input`).
 fn sent(device: &RunDevice, size: Size) -> Vec<Sent> {
-    let map = map_of(size);
+    sent_under(device, size, &map_of(size))
+}
+
+/// Fix round 2: the map of a frame of `size` with no display rule, as the frame gate and the host
+/// build it for a run whose game and instance declare none.
+fn bare_map_of((device, _): Size) -> DisplayMap {
+    let extent = |(width, height): (u32, u32)| CaptureExtent::new(width, height).expect("extent");
+    DisplayMap::build(
+        extent(BASE),
+        DisplayObservation {
+            frame: extent(device),
+            display: extent(device),
+            rotation: None,
+            crop: None,
+            insets: None,
+        },
+        None,
+    )
+    .expect("the frame's map")
+}
+
+/// [`sent`] under `map`.
+fn sent_under(device: &RunDevice, size: Size, map: &DisplayMap) -> Vec<Sent> {
     let frame = CaptureExtent::new(size.0.0, size.0.1).expect("the device frame's extent");
     let sent = device
         .script
@@ -933,17 +994,31 @@ fn swipe(x1: i32, y1: i32, x2: i32, y2: i32) -> InputAction {
 /// boxes and the tap drawn at (656, 516), each leaving where a frame's map sends a drag's ends,
 /// `from` and `to`, and the tap, `at`.
 fn opening(from: (i32, i32), to: (i32, i32), at: (i32, i32)) -> [Sent; 3] {
+    opening_across((640, 656), from, to, at)
+}
+
+/// Fix round 2: [`opening`] of a column whose drags are drawn at x `across.0` and whose tap at
+/// x `across.1`.
+fn opening_across(
+    across: (i32, i32),
+    from: (i32, i32),
+    to: (i32, i32),
+    at: (i32, i32),
+) -> [Sent; 3] {
     let drag = Sent {
-        drawn: swipe(640, 580, 640, 220),
-        boxes: vec![[640, 580, 1, 1], [640, 220, 1, 1]],
+        drawn: swipe(across.0, 580, across.0, 220),
+        boxes: vec![[across.0, 580, 1, 1], [across.0, 220, 1, 1]],
         device: swipe(from.0, from.1, to.0, to.1),
     };
     [
         drag.clone(),
         drag,
         Sent {
-            drawn: InputAction::Tap { x: 656, y: 516 },
-            boxes: vec![[656, 516, 1, 1]],
+            drawn: InputAction::Tap {
+                x: across.1,
+                y: 516,
+            },
+            boxes: vec![[across.1, 516, 1, 1]],
             device: InputAction::Tap { x: at.0, y: at.1 },
         },
     ]
@@ -1023,13 +1098,29 @@ fn opened(task: &PreparedContainedTask, size: Size) -> Opened {
 
 /// The scan select over `screens`, the list's three screens, the detail page after its tap.
 fn opened_over(task: &PreparedContainedTask, size: Size, screens: [Screen; 3]) -> Opened {
+    opened_declared(task, size, screens, true)
+}
+
+/// [`opened_over`], under the declaration where `declared` and (fix round 2) with no display rule
+/// otherwise.
+fn opened_declared(
+    task: &PreparedContainedTask,
+    size: Size,
+    screens: [Screen; 3],
+    declared: bool,
+) -> Opened {
     let [top, middle, foot] = screens;
-    let (result, device) = run(task, size, &[top, middle, foot, page(DETAIL)]);
+    let (result, device) = run_declared(task, size, &[top, middle, foot, page(DETAIL)], declared);
     let outcome =
         result.unwrap_or_else(|error| panic!("the scan select on {size:?} arrives: {error:?}"));
+    let inputs = if declared {
+        sent(&device, size)
+    } else {
+        sent_under(&device, size, &bare_map_of(size))
+    };
     Opened {
         outcome,
-        sent: sent(&device, size),
+        sent: inputs,
         decided: decided(&record(&device)),
     }
 }
@@ -1326,15 +1417,17 @@ fn row_pick(case: &str, scan: Value) -> PreparedContainedTask {
     )
 }
 
-/// Fix round 1, rule 2 (the coordinator's ruling of 2026-12-03; contracts/display-adapter.md
-/// section 8, "Scans"): every drag of a scan on a translated frame is drawn only in the part of
-/// its tracking area that the frame's map moves as it moves the area, along each axis. The row
-/// scan's advance drags from (852, 340, 100, 1) to (330, 340, 98, 1). On 1560x720 the area's
-/// centre (650) lies in the middle third, which moves 140; across, the one-pixel boxes there are
-/// those at 427 to 852 (the centre of 426's, 426.5, is in the first third, `3 · 853 = 2559 < 2560`;
-/// that of 853's, 853.5, in the last, `3 · 1707 = 5121 > 5120`), so the part is x 427 to 853 of the
-/// area's 300 to 1000; down there is no room and the part is the area's y 280 to 400. The press box
-/// is cut to (852, 340, 1, 1) and the end box to (427, 340, 1, 1): every drag is drawn from
+/// Fix round 1, rule 2, as fix round 2 rules it (the coordinator's ruling of 2026-12-03;
+/// contracts/display-adapter.md section 8, "Scans"): every drag of a scan on a translated frame is
+/// drawn only in the part of the whole base, along each axis, whose one-pixel boxes the frame's map
+/// moves within the position tolerance (2 px) of the tracking area. The row scan's advance drags
+/// from (852, 340, 100, 1) to (330, 340, 98, 1). On 1560x720 the area's centre (650) lies in the
+/// middle third, which moves 140, the first third nothing and the last 280, both beyond the
+/// tolerance; across, the one-pixel boxes of the middle third are those at 427 to 852 (the centre
+/// of 426's, 426.5, is in the first third, `3 · 853 = 2559 < 2560`; that of 853's, 853.5, in the
+/// last, `3 · 1707 = 5121 > 5120`), so the part is x 427 to 853; down there is no room and the part
+/// is the whole height, 0 to 720. The press box is cut to (852, 340, 1, 1) and the end box to
+/// (427, 340, 1, 1), as in fix round 1: every drag is drawn from
 /// (852, 340) to (427, 340), 425 px, and both boxes, their centres (852.5, 427.5) in the middle
 /// third, move 140: it leaves from (992, 340) to (567, 340), 425 px, the declared drag's finger. Left
 /// whole, the press box's centre (902) would move 280 and the end box's (379) nothing, the finger
@@ -1408,12 +1501,14 @@ fn da2b_s_fix1_a_row_scans_drags_are_drawn_in_the_middle_part_of_its_track() {
     }
 }
 
-/// Fix round 1, rule 2: a drag that does not fit the middle part of the row scan's tracking area,
-/// from the one-pixel box (840, 340) to (380, 340), 460 px where the part (x 427 to 853, the test
-/// above) is 426 px long: its end box keeps nothing there. On 1560x720 the scan is refused before
-/// it sends anything, `display_map_unresolved` (`between_zones`) at `display_input_map` with the
-/// frame's and the base's sizes: no effect intent, no input. On 1280x720 the same package drags
-/// twice from (840, 340) to (380, 340), taps card 10 at (726, 336) and arrives.
+/// Fix round 1, rule 2, as fix round 2 rules it: a drag whose end box lies wholly in the first
+/// third, from the one-pixel box (840, 340) to (380, 340): the map moves the first third nothing
+/// and the row scan's tracking area 140, beyond its 2 px tolerance, so the end box keeps nothing of
+/// the part (x 427 to 853, the test above). On 1560x720 the scan is refused before it sends
+/// anything, `display_map_unresolved` at `display_input_map` with the frame's and the base's sizes,
+/// now `translation_unsupported` (where fix round 1 gave `between_zones`), its detail naming the
+/// advance's end box: no effect intent, no input. On 1280x720 the same package drags twice from
+/// (840, 340) to (380, 340), taps card 10 at (726, 336) and arrives.
 #[test]
 fn da2b_s_fix1_a_drag_that_does_not_fit_its_tracks_part_is_refused_before_any_input() {
     let task = row_pick(
@@ -1433,9 +1528,18 @@ fn da2b_s_fix1_a_drag_that_does_not_fit_its_tracks_part_is_refused_before_any_in
             InputAction::Tap { x: 726, y: 336 },
         ]
     );
+    assert_eq!(
+        refused_on_wide(&task),
+        "layout=layout/cards scan advance.to=moved_unlike_track_area"
+    );
+}
 
+/// Fix round 2: a run of the scan select `task` over the row list on 1560x720, refused before any
+/// input: `display_map_unresolved` (`translation_unsupported`) at `display_input_map` with the
+/// frame's and the base's sizes, no input and no effect intent. Answers the refusal's detail.
+fn refused_on_wide(task: &PreparedContainedTask) -> String {
     let [top, middle, foot] = row_screens();
-    let (result, device) = run(&task, WIDE, &[top, middle, foot, page(DETAIL)]);
+    let (result, device) = run(task, WIDE, &[top, middle, foot, page(DETAIL)]);
     let error = match result {
         Err(ContainedTaskRunError::Task(error)) => error,
         other => panic!("a refusal on 1560x720, got {other:?}"),
@@ -1443,7 +1547,7 @@ fn da2b_s_fix1_a_drag_that_does_not_fit_its_tracks_part_is_refused_before_any_in
     assert_eq!(error.code().as_str(), "display_map_unresolved");
     let values = error.outcome().values().clone();
     for (key, expected) in [
-        ("display_problem", json!("between_zones")),
+        ("display_problem", json!("translation_unsupported")),
         ("stage", json!("display_input_map")),
         ("frame_width", json!(WIDE.0.0)),
         ("frame_height", json!(WIDE.0.1)),
@@ -1461,6 +1565,7 @@ fn da2b_s_fix1_a_drag_that_does_not_fit_its_tracks_part_is_refused_before_any_in
             .any(|trace| matches!(trace, ContainedTaskTrace::EffectIntent { .. })),
         "no effect intent"
     );
+    error.detail().map(str::to_owned).unwrap_or_default()
 }
 
 /// Fix round 1, rule 1 (the coordinator's ruling of 2026-12-03: the band is the ruler a scan
@@ -1472,7 +1577,8 @@ fn da2b_s_fix1_a_drag_that_does_not_fit_its_tracks_part_is_refused_before_any_in
 /// so the spacing checks pass on the list moved whole and the step reads the twelve rows of
 /// 1280x720. Placed corner by corner, as the first round placed it, the band would be
 /// (310, 280, 960, 120): 160 px before the first card and 320 px after the last, and both checks
-/// would fail. Its drags leave drawn in the track's middle part, from (852, 340) to (427, 340).
+/// would fail. Its drags leave drawn in the middle third, the part of the base the map moves with
+/// the tracking area (fix round 2), from (852, 340) to (427, 340).
 #[test]
 fn da2b_s_fix1_a_band_across_the_third_lines_measures_a_scans_first_and_last_row_as_on_1280x720() {
     let task = admitted_with(
@@ -1543,4 +1649,307 @@ fn da2b_s_fix1_a_band_across_the_third_lines_keeps_a_projections_end_cards_as_on
     };
     assert_eq!(projected(IDENTITY), expected(300));
     assert_eq!(projected(WIDE), expected(440));
+}
+
+// Fix round 2 (the coordinator's ruling of 2026-12-03, which replaces fix round 1's part of the
+// tracking area): a package declares its drags apart from its tracking area, which tracks the
+// anchors and is not where the finger goes, and admission judges only the finger's displacement.
+// The part of the base a scan's drags are drawn in is, along each axis, the whole axis's pixels
+// whose one-pixel box the map moves within the position tolerance (2 px) of the tracking area; it
+// is not cut to the tracking area, and nothing is cut for a brake, whose end the host takes from
+// the drag's end by a length. On 1334x750 by height (room 1 across: the first and middle thirds
+// move nothing, the last 1) that is the whole base, so nothing is cut; on 1560x720 (room 280: 0,
+// 140 and 280) it is the middle third, x 427 to 853, for a tracking area centred there; down there
+// is no room on either, and the part is the whole height, y 0 to 720. Only the drags a session can
+// make are judged: a select step's every one, a list reading's advance and its reverse, and its
+// rewind only when its start declares one.
+
+/// Each input of a run as the kernel drew it: its base points and its boxes.
+type Drawn = Vec<(InputAction, Vec<[i32; 4]>)>;
+
+fn drawn_of(opened: &Opened) -> Drawn {
+    opened
+        .sent
+        .iter()
+        .map(|input| (input.drawn.clone(), input.boxes.clone()))
+        .collect()
+}
+
+/// The boxes of each input of a run.
+fn boxes_of(opened: &Opened) -> Vec<Vec<[i32; 4]>> {
+    opened
+        .sent
+        .iter()
+        .map(|input| input.boxes.clone())
+        .collect()
+}
+
+/// Fix round 2: the row scan whose advance drags from (820, 340, 190, 1), 10 px of which lie right
+/// of the tracking area (x 300 to 1000), to (380, 340, 80, 1), with a brake of `cross_px` −100
+/// whose end, at y 240, lies above the tracking area (y 280 to 400, one row of cards high).
+fn row_scan_braked() -> Value {
+    let mut scan = row_scan(
+        json!({"x": 820, "y": 340, "width": 190, "height": 1}),
+        json!({"x": 380, "y": 340, "width": 80, "height": 1}),
+    );
+    scan["advance"]["brake"] = json!({"cross_px": -100, "duration_ms": 100});
+    scan
+}
+
+/// Fix round 2, the review's first case: a horizontal scan whose tracking area is one row of cards
+/// high (y 280 to 400) and whose advance drags at y 340 from (820, 340, 190, 1), reaching out of the
+/// tracking area, to (380, 340, 80, 1), with a brake 100 px up (`cross_px` −100) that ends at y 240,
+/// outside it. Fix round 1 cut the end box so that the brake's end lay in the tracking area (y 380
+/// to 400, which the box at y 340 misses) and refused the scan on every translated frame. Now the
+/// scan select runs on 1280x720, on 1334x750 with no display rule (a pure scale), on 1334x750 by
+/// height and on 1560x720, each arriving with the record of 1280x720. On the first three it draws
+/// the same base points and boxes, byte for byte: nothing is cut (by height the last third moves 1
+/// px, within the tolerance; the pure scale has no zones). On 1560x720 the press box is cut to the
+/// middle third, (820, 340, 33, 1), and the end box to (427, 340, 33, 1); both move 140, so the
+/// finger moves as drawn, and the brake keeps its 100 px.
+#[test]
+fn da2b_s_fix2_a_braked_row_drag_reaching_out_of_its_track_runs_on_every_display() {
+    let task = row_pick("the row's braked drag", row_scan_braked());
+    let base = opened_over(&task, IDENTITY, row_screens());
+    assert_eq!(base.outcome.outcome, TaskOutcome::Success);
+    assert_eq!(base.outcome.final_page.as_deref(), Some(DETAIL_PAGE));
+    assert_eq!(
+        boxes_of(&base),
+        [
+            vec![[820, 340, 190, 1], [380, 340, 80, 1]],
+            vec![[820, 340, 190, 1], [380, 340, 80, 1]],
+            vec![[726, 336, 1, 1]],
+        ]
+    );
+    for (size, declared) in [(NEAR_BARE, false), (NEAR, true)] {
+        let near = opened_declared(&task, size, row_screens(), declared);
+        assert_eq!(near.outcome, base.outcome, "{size:?} declared {declared}");
+        assert_eq!(near.decided, base.decided, "{size:?} declared {declared}");
+        assert_eq!(
+            drawn_of(&near),
+            drawn_of(&base),
+            "{size:?} declared {declared}: the base points of 1280x720"
+        );
+    }
+    let wide = opened_over(&task, WIDE, row_screens());
+    assert_eq!(wide.outcome, base.outcome);
+    assert_eq!(wide.decided, base.decided);
+    assert_eq!(
+        boxes_of(&wide),
+        [
+            vec![[820, 340, 33, 1], [427, 340, 33, 1]],
+            vec![[820, 340, 33, 1], [427, 340, 33, 1]],
+            vec![[726, 336, 1, 1]],
+        ]
+    );
+    for opened in [&base, &wide] {
+        for input in &opened.sent[..2] {
+            let (
+                InputAction::SingleTouchDragWithPauseAndBrakeV1 { x1, x2, y2, y3, .. },
+                InputAction::SingleTouchDragWithPauseAndBrakeV1 {
+                    x1: sent_x1,
+                    x2: sent_x2,
+                    y2: sent_y2,
+                    y3: sent_y3,
+                    ..
+                },
+            ) = (&input.drawn, &input.device)
+            else {
+                panic!("a drag with a brake, got {input:?}");
+            };
+            assert_eq!(y3 - y2, -100, "the brake runs 100 px up");
+            assert_eq!(sent_x1 - sent_x2, x1 - x2, "the finger moves as drawn");
+            assert_eq!(sent_y3 - sent_y2, y3 - y2, "the brake keeps its length");
+        }
+    }
+}
+
+/// Fix round 2: the row scan over a tracking area from x 100 to 1200, across all three thirds, its
+/// centre (650) in the middle one, whose advance drags left from the one-pixel box (950, 340), in
+/// the last third, to (493, 340), in the middle one.
+fn row_scan_long_track() -> Value {
+    let mut scan = row_scan(point_box(950, 340), point_box(493, 340));
+    scan["track"]["area"] = json!({"x": 100, "y": 280, "width": 1100, "height": 120});
+    scan
+}
+
+/// Fix round 2, the review's second case: on 1334x750 by height the room across is 1 px, so the
+/// last third moves 1 and the middle third, where the tracking area's centre lies, nothing. Fix
+/// round 1 kept only the area's pixels moved by 0 (up to 853), so the press box (950, 340, 1, 1)
+/// kept nothing and the scan was refused for one pixel, below the scan's own 2 px tolerance. Now
+/// nothing is cut or refused: the scan select draws the inputs of 1280x720 and arrives with its
+/// record. Each drag leaves by hand (s = 25/24): its press box, centred at 950.5 in the last third,
+/// moves 1, 951 → 990.625 → 991 (the box's one device pixel, 991); its end box, centred at 493.5 in
+/// the middle third, moves nothing, 493 → 513.54 → 514 (its pixel 514); 340 → 354.17 → 354 (its
+/// pixel 354). It leaves from (991, 354) to (514, 354): 477 device pixels for 457 drawn, which are
+/// 476 1/24 device pixels at 25/24, so within one device pixel.
+#[test]
+fn da2b_s_fix2_on_1334x750_a_drag_from_the_last_third_is_neither_cut_nor_refused() {
+    let task = row_pick("the long track's scan select", row_scan_long_track());
+    let base = opened_over(&task, IDENTITY, row_screens());
+    assert_eq!(base.outcome.outcome, TaskOutcome::Success);
+    assert_eq!(base.outcome.final_page.as_deref(), Some(DETAIL_PAGE));
+    let near = opened_over(&task, NEAR, row_screens());
+    assert_eq!(near.outcome, base.outcome);
+    assert_eq!(near.decided, base.decided);
+    assert_eq!(drawn_of(&near), drawn_of(&base));
+    let drag = Sent {
+        drawn: swipe(950, 340, 493, 340),
+        boxes: vec![[950, 340, 1, 1], [493, 340, 1, 1]],
+        device: swipe(991, 354, 514, 354),
+    };
+    assert_eq!(near.sent[..2], [drag.clone(), drag]);
+    for input in &near.sent[..2] {
+        let (
+            InputAction::Swipe { x1, x2, .. },
+            InputAction::Swipe {
+                x1: sent_x1,
+                x2: sent_x2,
+                ..
+            },
+        ) = (&input.drawn, &input.device)
+        else {
+            panic!("a drag, got {input:?}");
+        };
+        // Within one device pixel of the drawn displacement at 25/24, in 24ths of a pixel.
+        let off = 24 * (sent_x1 - sent_x2) - 25 * (x1 - x2);
+        assert!(
+            off.abs() <= 24,
+            "the finger moves {off}/24 px off the drawn"
+        );
+    }
+}
+
+/// Fix round 2: the card column 140 px right of the first, its anchors at x 760, at content offset
+/// `offset`, its end shown where `end`.
+fn column_at(offset: u32, end: bool) -> Screen {
+    Screen {
+        left: COLUMN_X,
+        ..list_at(offset, end, CARDS)
+    }
+}
+
+/// The column's three screens, its end shown on the third.
+fn column_screens() -> [Screen; 3] {
+    [
+        column_at(0, false),
+        column_at(SCREEN, false),
+        column_at(2 * SCREEN, true),
+    ]
+}
+
+/// Fix round 2: the list's vertical scan over the tracking area (700, 96, 300, 624), whose centre
+/// (850) lies in the middle third and whose right end in the last, every drag at x 900, in the last
+/// third: the advance from (900, 580) to (900, 220), the reposition from (900, 640) to (900, 100).
+fn column_scan() -> Value {
+    let mut scan = list_scan();
+    scan["track"]["area"] = json!({"x": 700, "y": 96, "width": 300, "height": 624});
+    scan["advance"]["from"] = point_box(900, 580);
+    scan["advance"]["to"] = point_box(900, 220);
+    scan["reposition"]["from"] = point_box(900, 640);
+    scan["reposition"]["to"] = point_box(900, 100);
+    scan
+}
+
+/// The scan select wanting card 10 over the column: its cards found by their anchor in the column
+/// (750, 96, 40, 624) and read in the band (740, 96, 160, 576).
+fn column_pick() -> PreparedContainedTask {
+    let layout = card_layout_banded(json!({"x": 740, "y": 96, "width": 160, "height": 576}));
+    admitted_with(
+        "the column's scan select",
+        &pick_task_with(layout.clone(), column_scan()),
+        &pack_with(
+            json!({"x": 750, "y": 96, "width": 40, "height": 624}),
+            layout,
+        ),
+        Some(WANTED),
+    )
+}
+
+/// Fix round 2, the review's third case: on 1334x750 by height a vertical list whose tracking area
+/// runs across from x 700 to 1000, its centre (850) in the middle third, which moves nothing, and
+/// whose finger goes down at x 900, in the last third, which moves 1. Fix round 1 kept only the
+/// area's pixels moved by 0 (x 700 to 853) and refused the scan; now it runs as on 1280x720, with
+/// the record of the first column (seven, seven and six cards tracked at 0, 288 and 576, card 10
+/// confirmed at 576) and the same base inputs: two drags from (900, 580) to (900, 220) and the tap
+/// at (796, 516). They leave by hand (s = 25/24): x 900, its box centred at 900.5 in the last
+/// third, moves 1, 901 → 938.54 → 939 (its box's one device pixel, 939); 580 → 604 and 220 → 229 as
+/// in test ①; the tap's box, in the middle third, 796 → 829.17 → 829 (its pixel 829) and
+/// 516 → 538.
+#[test]
+fn da2b_s_fix2_on_1334x750_a_column_scan_whose_finger_is_in_the_last_third_runs() {
+    let task = column_pick();
+    let base = opened_over(&task, IDENTITY, column_screens());
+    assert_eq!(base.outcome.outcome, TaskOutcome::Success);
+    assert_eq!(base.outcome.final_page.as_deref(), Some(DETAIL_PAGE));
+    assert_eq!(base.decided, opened_record());
+    assert_eq!(
+        base.sent,
+        opening_across((900, 796), (900, 580), (900, 220), (796, 516))
+    );
+    let near = opened_over(&task, NEAR, column_screens());
+    assert_eq!(near.outcome, base.outcome);
+    assert_eq!(near.decided, base.decided);
+    assert_eq!(
+        near.sent,
+        opening_across((900, 796), (939, 604), (939, 229), (829, 538))
+    );
+}
+
+/// Fix round 2: the row scan whose advance drags inside the middle third, from the one-pixel box
+/// (800, 340) to (480, 340), and whose reposition drags from (1000, 340), in the last third, to
+/// (440, 340), in the middle one.
+fn row_scan_far_reposition() -> Value {
+    row_scan_moving(
+        (point_box(800, 340), point_box(480, 340)),
+        (point_box(1000, 340), point_box(440, 340)),
+    )
+}
+
+/// Fix round 2: a drag the session can make with a box wholly in a third the map moves otherwise. A
+/// select step can make every drag of its scan, its return taking the reposition either way. The
+/// row scan's reposition starts at (1000, 340): on 1560x720 the last third moves 280 and the
+/// tracking area 140, beyond the 2 px tolerance, so that box keeps nothing of the part (x 427 to
+/// 853). The scan select is refused before any input, `display_map_unresolved`
+/// (`translation_unsupported`) at `display_input_map`, its detail naming the reposition's press box
+/// (the rewind, the reposition reversed, is judged before the return forward, and ends in it). On
+/// 1280x720 it arrives.
+#[test]
+fn da2b_s_fix2_a_select_whose_reposition_lies_in_another_third_is_refused_before_any_input() {
+    let task = row_pick("the row's far reposition", row_scan_far_reposition());
+    let base = opened_over(&task, IDENTITY, row_screens());
+    assert_eq!(base.outcome.outcome, TaskOutcome::Success);
+    assert_eq!(base.outcome.final_page.as_deref(), Some(DETAIL_PAGE));
+    assert_eq!(
+        refused_on_wide(&task),
+        "layout=layout/cards scan reposition.from=moved_unlike_track_area"
+    );
+}
+
+/// Fix round 2: a list reading never makes the reposition forward, and makes the rewind only when
+/// its start declares `rewind` (the row scan's does not), so neither is judged. Over the row scan
+/// whose reposition starts in the last third (the test above), a `read_list` step on 1560x720 runs
+/// and reads the twelve rows of 1280x720, its inputs drawn as there: two drags from (800, 340) to
+/// (480, 340), both in the middle third, and `close`'s tap.
+#[test]
+fn da2b_s_fix2_a_list_reading_does_not_judge_a_reposition_it_never_makes() {
+    let task = admitted_with(
+        "the row's list reading with a far reposition",
+        &path_task_with(row_layout(), row_scan_far_reposition()),
+        &row_pack(),
+        None,
+    );
+    let base = listed_over(&task, IDENTITY, row_screens());
+    assert_eq!(base.0, [Ok(twelve_rows())]);
+    assert_eq!(base.2.outcome, TaskOutcome::Success);
+    assert_eq!(base.2.final_page.as_deref(), Some(DONE_PAGE));
+    assert_eq!(
+        base.1,
+        [
+            swipe(800, 340, 480, 340),
+            swipe(800, 340, 480, 340),
+            InputAction::Tap { x: 40, y: 40 },
+        ]
+    );
+    assert_eq!(listed_over(&task, WIDE, row_screens()), base);
 }
