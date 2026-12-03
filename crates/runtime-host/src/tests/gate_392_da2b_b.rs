@@ -107,17 +107,23 @@ fn device_host(
     root: Option<&Path>,
     rule: Option<Value>,
 ) -> (RuntimeHost, Arc<FakeState>, InstanceId) {
-    device_host_with(temp, size, root, rule, (ALIAS, None))
+    device_host_with(temp, size, root, rule, (ALIAS, true, None))
 }
 
-/// [`device_host`] whose one instance is `alias` (fix round 1: the scheduler's fixture instance for
-/// a scheduled run), its frames showing, with `icon`, [`ICON`] at that device pixel too.
+/// [`device_host`] whose one instance is `alias`, its frames showing, with `icon`, [`ICON`] at that
+/// device pixel too. With `endpoint` the instance is an emulator's endpoint, as [`device_host`]'s
+/// is. Fix round 2: without, it is a physical instance with no device endpoint, as the existing
+/// scheduled-run fixtures register the scheduler's fixture instance
+/// (`admitted_physical_run_fixture`, `ladder_fixture`): a configured policy instance on a device
+/// endpoint is withheld from the scheduler until the start's backend self-check passes
+/// (`instance_unavailable`, `self_check`), and a frame's size and map do not depend on the
+/// endpoint.
 fn device_host_with(
     temp: &TempDir,
     (width, height): (u32, u32),
     root: Option<&Path>,
     rule: Option<Value>,
-    (alias, icon): (&str, Option<(usize, usize)>),
+    (alias, endpoint, icon): (&str, bool, Option<(usize, usize)>),
 ) -> (RuntimeHost, Arc<FakeState>, InstanceId) {
     let state = Arc::new(FakeState::default());
     state.physical_task_geometry.store(true, Ordering::Release);
@@ -146,12 +152,16 @@ fn device_host_with(
     let resolved = actingcommand_execution_kernel::ResolvedExecutionInstance::new(
         registered,
         "127.0.0.1:16384",
-    )
-    .with_adb_endpoint(actingcommand_execution_kernel::ResolvedAdbEndpoint::new(
-        "127.0.0.1",
-        16384,
-        false,
-    ));
+    );
+    let resolved = if endpoint {
+        resolved.with_adb_endpoint(actingcommand_execution_kernel::ResolvedAdbEndpoint::new(
+            "127.0.0.1",
+            16384,
+            false,
+        ))
+    } else {
+        resolved
+    };
     let provider = FakeProvider::one(alias, registered, Arc::clone(&state))
         .with_resolved_override(Arc::new(std::sync::Mutex::new(resolved)));
     let host = RuntimeHost::start(
@@ -682,12 +692,13 @@ fn da2b_b_the_rule_is_settable_and_the_next_run_reads_it() {
 
 /// Fix round 1, review item 1: a run the scheduler dispatches maps under the instance's rule as a
 /// direct run does (every way a run of the instance is prepared settles its declaration in one
-/// place). The scheduler's fixture instance, whose entry writes the rule by height on the screen,
-/// on 1560x720 frames: a dispatched run of the four-input package completes; its effect intents
-/// keep the base inputs and boxes, the device receives each by the hand rule (the middle tap moved
-/// by 140 with its box, the right one and the swipe's end by 280), and its geometry record names the
-/// translation, declared. Before this round the scheduled run took the game's declaration only and
-/// was refused `layout_undeclared` here.
+/// place). The scheduler's fixture instance (fix round 2: with no device endpoint, so no backend
+/// self-check withholds it from the scheduler), whose entry writes the rule by height on the
+/// screen, on 1560x720 frames: a dispatched run of the four-input package completes; its effect
+/// intents keep the base inputs and boxes, the device receives each by the hand rule (the middle
+/// tap moved by 140 with its box, the right one and the swipe's end by 280), and its geometry
+/// record names the translation, declared. Before this round the scheduled run took the game's
+/// declaration only and was refused `layout_undeclared` here.
 #[test]
 fn da2b_b_fix1_a_scheduled_run_maps_under_the_instances_rule() {
     let temp = TempDir::new().expect("tempdir");
@@ -696,7 +707,7 @@ fn da2b_b_fix1_a_scheduled_run_maps_under_the_instances_rule() {
         (1560, 720),
         None,
         Some(by_height()),
-        (POLICY_INSTANCE_ALIAS, None),
+        (POLICY_INSTANCE_ALIAS, false, None),
     );
     host.activate_policy_catalog(&policy_sources(1))
         .expect("activate the policy catalog");
@@ -808,10 +819,12 @@ fn da2b_b_fix1_a_one_pixel_tap_on_1334x750_without_a_rule_is_sent_at_its_centres
 /// Fix round 1: a 1280x720 package of one guarded step from `home` (the first page colour) to
 /// `terminal` (the second, what the device shows after one input) whose click is `click`, following
 /// the template `icon` ([`ICON`]) its guard finds in the base region (`region_x`, 280, 88, 88).
+/// Fix round 2: a task of schema `0.9` goes with the phased control schema (`Lab-1y.control.v2`),
+/// as the admission requires (`contained_task_phases_invalid` otherwise).
 fn follow_package(region_x: u32, click: Value) -> Vec<u8> {
     let space = json!({"width": 1280, "height": 720});
     let control = json!({
-        "schema_version": "Lab-1y.control.v1",
+        "schema_version": "Lab-1y.control.v2",
         "package_id": "neutral.test.follow",
         "execution_mode": "navigable_route",
         "game": GAME,
@@ -952,7 +965,7 @@ fn da2b_b_fix1_a_click_that_follows_a_found_icon_leaves_where_it_was_found() {
             (1560, 720),
             None,
             Some(by_height()),
-            (ALIAS, Some((icon_x, 300))),
+            (ALIAS, true, Some((icon_x, 300))),
         );
         let run = run(&host, &temp, "follow", &follow_package(region_x, click));
         host.close().expect("close runtime host");
@@ -963,10 +976,14 @@ fn da2b_b_fix1_a_click_that_follows_a_found_icon_leaves_where_it_was_found() {
         };
         assert_eq!(boxes, &vec![base], "{icon_x}: the base box");
         let expected = WIDE.input(action, boxes);
-        assert_eq!(run.inputs, [expected.clone()], "{icon_x}: the input intent");
+        assert_eq!(
+            run.inputs,
+            std::slice::from_ref(&expected),
+            "{icon_x}: the input intent"
+        );
         assert_eq!(
             *state.input_actions.lock().expect("fake input actions"),
-            [expected.clone()],
+            std::slice::from_ref(&expected),
             "{icon_x}: the device"
         );
         let InputAction::Tap { x, y } = expected else {
@@ -995,7 +1012,7 @@ fn da2b_b_fix1_a_run_ending_between_zones_sends_nothing_and_records_why() {
         (1560, 720),
         None,
         Some(by_height()),
-        (ALIAS, Some((380, 300))),
+        (ALIAS, true, Some((380, 300))),
     );
     let click = json!({"kind": "offset", "target_id": "icon",
                        "offset": {"x": 100, "y": 0, "width": 20, "height": 20}});
