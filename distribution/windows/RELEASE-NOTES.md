@@ -9,6 +9,42 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.125
+
+本版是 v0.12.124 之后的 3 张 PR：#503 IOS-SHOT-RETRY #2040、#392 DA-2b-C1 #2041、#479 ACIB-WAYS #2042。
+接口：都不变（`actingd-config` [5, 42]、`ledger` [3, 12]、`runtime-client` [12, 19]、`package` [3, 41]）。可以退回 v0.12.124。
+新的码和词：警告码 `capture_ios_retried`（只进守护进程日志）；`capture_ios_failed` 的原因里多一个值 `attempts`（只在问了不止一次时出现）；`acib` 的答案多一个词 `stream_not_on`（只在命令行给了 `--stream kept` 时会出现）。没有新配置键。
+**使用中的安装会碰到的**：
+- iOS 手机实例：一帧截图被设备拒一次，不再让整趟运行失败。
+- 写了布局规则、画面被映射成平移的实例：Lab 的 `observe --capture` 和按元素、按声明操作的点按，现在和一趟运行用同一条规则评估，答的是 scale frame 的坐标；按坐标的点按在这种画面上被拒。没写规则的实例，Lab 逐字节不变。
+- `acib` 不给新选项时，发出的请求、答的行、退出码不变；Runtime 调用 `acib` 的方式没有变。
+
+- **#503 iOS 手机的一次截图被设备拒了，有界地再问（#2040）**
+  - **为什么**：一趟运行以约每秒两帧取帧，其中一个 `acib screenshot` 子进程在不到半秒内答 `screenshot_failed`，前后几十帧都正常。以前这一帧失败就是这一趟失败（`capture_backend_operation_failed`，原因 `capture_ios_failed`），随后恢复阶梯起步、实例进冷却窗口。
+  - **改了什么**：一次取帧里，子进程答 `screenshot_failed` 时再起一个子进程重问，最多问 3 次，间隔 200 毫秒、400 毫秒；这次取帧已经用掉超过 3 秒的不再问。只有这一个词重问，别的失败照旧一次定论。问了不止一次的，守护进程日志里每次重问一行 `capture_ios_retried`；三次都失败时原来的码和原因不变，原因里多一个 `attempts`。
+  - **不变的**：第一次就成功的取帧逐字节不变；别的 `acib` 命令和别的截图后端不变。
+
+- **#392 特殊分辨率：写了布局规则的实例上，Lab 和一趟运行做同一件事（#2041）**
+  - **为什么**：0.12.123 起一趟运行会照实例或游戏的布局规则映射画面，Lab 却仍按没有规则来缩。同一帧上 Lab 量到的模板分数和运行里的不是一回事，更宽的画面上 Lab 整个用不了（`layout_undeclared`），包的作者没法拿 Lab 的数去调一个在运行里才见分晓的门槛。
+  - **改了什么**（只涉及在 Runtime 进程里评估的两种请求：`observe --capture`，以及 Lab 操作的元素、坐标、声明操作三种选择）：
+    - 规则的来源和一趟运行相同：游戏根自己的 `display-layout.json` 优先，否则是实例的规则，否则没有。Lab 只读游戏根的这一个文件，根里别的文件坏不坏都不影响它；定规则时不写任何记录。
+    - 规则把这一帧映射成平移时，Lab 说 scale frame：评估在 scale frame 上做，投影帧就是 scale frame，投影里每个框、每个点都是 scale frame 的像素（声明的点击框和导航边照输入框的规矩摆过去）。
+    - 按元素点：scale frame 上的框先照「找到的框」的规矩换回基准，再经这一帧的映射发出去；预备记录里是 scale frame 的像素，输入意图里是设备像素。声明操作走内核的帧门，和一趟运行相同。
+    - 按坐标的选择（`--tap`、`--swipe`、录下的点击）在平移画面上被拒：`display_map_unresolved`（`translation_unsupported`），stage `display_input_map`，什么都不发；要按像素点，用设备命令。
+    - 规则量在安全区上时，Lab 的帧取和一趟运行的帧同一个来源的内嵌量：没声明设备型号的模拟器取 0；声明了型号的实例和没声明型号的手机取不到，照帧门的规矩拒（`safe_area_unavailable`）。
+  - **不变的**：没有规则的实例上，这两种请求的回答逐字节不变；恒等和纯缩放的画面照旧说基准。
+  - **已知的、留下的**：`frame_coordinates` 还没有 scale frame 这一种写法，交出的帧文件仍照缩到基准来做；由客户端自己评估的形式（`do --capture --dry-run`、`ensure --capture`、`wait --capture`）还不读规则。这三处下一版做。
+
+- **#479 `acib` 的手势多了几种可选做法，默认不变（#2042）**
+  - **为什么**：每个手势现在都是「开屏幕媒体流（音频流、视频流）、等 300 毫秒、连 HID、发一份清场报告、手势、抬起、停掉所有流」，命令之间什么都不留。要在真机上把这几样逐个换掉做对照，所以加开关。
+  - **改了什么**（都是命令行选项，不给时一切照旧）：
+    - `--streams audio_video|video`（`stream`、各手势、`release`）：`video` 只开视频流。
+    - `--clearing on|off`（各手势）：`off` 时按下之前不发清场报告。
+    - `stream --leave-on`：开了流不停就结束；手势的 `--stream own|kept`：`kept` 不开流也不停流，先读显示服务的流状态，没有流在跑就不点、答 `stream_not_on`。`release` 照旧停掉所有流。
+    - `tap --repeat <n> [--every-ms <ms>]`：一次命令、一次媒体流里在同一处按下抬起 n 次。
+    - 给了非默认值的选项，答的行里各多一个成员写明用的是哪一种。
+  - **还要在真机上看的**：只开视频流时手机收不收合成触摸；留着的流在 `acib` 退出后还跑多久；`kept` 下触摸到不到；不发清场时上一次被打断的按压还在不在；连点时应用收不收得到每一下。`acib` 的说明里逐条列着。
+
 ## v0.12.124
 
 本版是 v0.12.123 之后的 2 张 PR：#392 DA-2b-S #2036、#392 DA-2b-R #2038。
