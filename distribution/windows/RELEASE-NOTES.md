@@ -9,6 +9,36 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.126
+
+本版是 v0.12.125 之后的 2 张 PR：#392 DA-2b-C1b #2043、#479 INST-HA #2045。
+接口：都不变（`actingd-config` [5, 42]、`ledger` [3, 12]、`runtime-client` [12, 19]、`package` [3, 41]）。可以退回 v0.12.125。
+新的码和词：`install_command_refused` 的原因里多一个值 `device_group_unsupported`；Lab 投影的 `frame_coordinates` 多一种写法 `space: "scale_frame"`（只在画面被映射成平移时出现）。没有新配置键。
+**使用中的安装会碰到的**：
+- 没写布局规则的实例、恒等和纯缩放的画面：Lab 的每个回答逐字节不变。
+- 写了布局规则、画面被映射成平移的实例：Lab 交出的帧文件和预览改成 scale frame 大小的帧；由客户端自己评估的三种形式在这种画面上被拒，不再给出按没有规则算出来的结果。
+- 模拟器实例和 iOS 手机实例的 `instance add`、`instance device`：候选配置、日志输入和回答都和以前一样。
+
+- **#392 特殊分辨率：Lab 客户端这一侧补齐（#2043）**
+  - **为什么**：上一版让 Runtime 进程里评估的两种请求照布局规则做了，留下三处：`frame_coordinates` 没有 scale frame 的写法，交出的帧文件仍照缩到基准来做，由客户端自己评估的形式不读规则。在平移的画面上，这三处会让拿到的坐标和帧对不上，或者得到一个和运行里不一样的判断。
+  - **改了什么**：
+    - `frame_coordinates` 的第三种写法：`{space: "scale_frame", scale_frame_pixels, base_pixels, reduced_from, orientation, applies_to: ["target", "operation"]}`。投影里的每个框、每个点都是 scale frame 的像素；`applies_to` 写明 `do` 的哪几种参数在它上面起作用（元素和声明操作）。1334×750 按高度量时是 `scale_frame_pixels` [1281, 720]、`reduced_from` [1334, 750]。
+    - 交出的帧文件和预览：设备帧重采样一次到 scale frame；两者一样大时就是设备帧自己的 PNG。
+    - 由客户端自己评估的三种形式（`do --capture --dry-run`、`ensure --capture`、`wait --capture`）：先从 Runtime 的事实里读这台实例自己的规则，照帧门判这一帧。规则把画面映射成平移时拒绝：`display_map_unresolved`（`translation_unsupported`），什么都不判、什么都不发，提示里写明改用 `observe --capture` 和带元素的 `do --capture`。规则量在安全区上时同样拒绝（`safe_area_unavailable`）。
+    - 声明操作的回答（`do --operation`）在有操作后的投影帧时写那一帧的写法。
+    - MCP 入口的说明里写了 scale frame 这种写法，并指明按坐标点要用设备命令（`ac_tap`、`ac_swipe`、`ac_long_tap`）。
+  - **已知的、留下的**：游戏根自己声明了布局、实例没写规则时，这三种客户端形式仍按没有规则来评估（客户端只读得到实例自己的规则）；等 Runtime 用自己的函数答出生效的规则再补，那一片会带一次接口修订。存着的场景和布局探测仍不读规则。
+
+- **#479 Lab 能把 USB 连接的安卓手机加成实例（#2045）**
+  - **为什么**：以前 `instance add --handset` 和 `instance device --handset` 只收 `ios`；安卓手机的条目只能手写配置和绑定文件。
+  - **改了什么**：
+    - `instance add <别名> --game <g> --server <s> --handset android --device-key <key> --touch-backend <b> --capture-backend <b> [--like <别名>] [--application-id <id>] [--key-salt-env <NAME>]`：写出安卓手机的条目 `{alias, instance_id, application_id, touch_backend, capture_backend, device: {kind: "handset", transport: "usb"}}`，再照 `--like` 抄启动包和识别包，新实例暂停着起。
+    - `--device-key` 是 `devices` 列出的那台手机 adb 行的键；两个后端必须给、没有默认值，由 check-config 判（手机可用的触控后端是 `adb_shell_input`、`maatouch`、`minitouch`，截图后端是 `adb`、`scrcpy`）；不给应用标识时取这个服务器在安卓上声明的那个。
+    - 手机在私有绑定文件里的那一行在同一次操作里写好：先暂存、和候选配置一起过 check-config，再依次换上配置和绑定文件；第二步换失败会把第一步换回去。
+    - `instance device <别名> --handset android …`：把一台已有的实例改成由安卓手机驱动，规则相同。
+  - **拒绝的**：`--handset android` 旁边给 `--device-group`，在读写任何东西之前拒绝：`install_command_refused`，原因 `device_group_unsupported`。本版只认「一台 iOS 设备上的几台实例」这一种设备组；安卓手机的设备状态和设备连接是按实例记的，一台安卓手机上跑几款游戏要等后面的一片。`--mumu-index` 和它同给是 `conflicting`；给的是 iOS 手机的键是 `device_row_unbindable`（`system_mismatch`）；没有哪一行带这个键是 `device_key_unknown`。
+  - **不变的**：模拟器和 iOS 手机的两种用法。
+
 ## v0.12.125
 
 本版是 v0.12.124 之后的 3 张 PR：#503 IOS-SHOT-RETRY #2040、#392 DA-2b-C1 #2041、#479 ACIB-WAYS #2042。
