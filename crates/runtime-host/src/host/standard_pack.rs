@@ -750,7 +750,28 @@ impl HostShared {
     /// declaration refuses the run before any lease; a declaration replaced in place is read by
     /// the next run. Workflow #392 DA-2a: the declaration read is the run's
     /// ([`RunStandardPack::display_layout`]), whether or not interrupts apply.
+    ///
+    /// Workflow #392 DA-2b-B fix round 1 (review item 1): the one place a run's display declaration
+    /// is settled, for every way a run of the instance `instance_alias` is prepared (a direct run,
+    /// a scheduled run, a host-started package, a ladder's comparison of a frame with its entry):
+    /// the game root's own, else the instance's rule in effect ([`Self::run_display_layout`]).
     pub(super) fn prepare_run_interrupts(
+        &self,
+        instance_alias: &str,
+        prepared: &PreparedContainedTask,
+    ) -> Result<RunStandardPack, RequestFailure> {
+        let mut standard_pack = self.read_run_interrupts(prepared)?;
+        standard_pack.display_layout = self.run_display_layout(
+            instance_alias,
+            prepared.game(),
+            standard_pack.display_layout.take(),
+        )?;
+        Ok(standard_pack)
+    }
+
+    /// What [`Self::prepare_run_interrupts`] reads of the game's standard-pack root, before the
+    /// instance's display rule is settled.
+    fn read_run_interrupts(
         &self,
         prepared: &PreparedContainedTask,
     ) -> Result<RunStandardPack, RequestFailure> {
@@ -871,13 +892,48 @@ impl HostShared {
         }))))
     }
 
+    /// Workflow #392 DA-2b-B (`contracts/display-adapter.md` section 2; `contracts/runtime-config.md`,
+    /// "An instance's display layout"): the display declaration a run of `game` on the instance
+    /// `instance_alias` maps its frames under, read once in its preparation. A game root's own
+    /// `display-layout.json` (`game_layout`, read with the root) decides; without one the
+    /// instance's rule in effect (`instance.<id>.display_layout.*`), when it declares one, is the
+    /// run's declaration: its `scale` and `anchor_area` as written, the game the run's, and no
+    /// nearest correction (`radius_px` 0), which no map reads. Neither: none, as before. Fix round
+    /// 1 (review item 1): called only from [`Self::prepare_run_interrupts`], so every run entry of an
+    /// instance takes the same declaration.
+    fn run_display_layout(
+        &self,
+        instance_alias: &str,
+        game: &str,
+        game_layout: Option<StandardPackDisplayLayout>,
+    ) -> RuntimeHostResult<Option<StandardPackDisplayLayout>> {
+        if game_layout.is_some() {
+            return Ok(game_layout);
+        }
+        Ok(self
+            .display_layout_rule(instance_alias)?
+            .map(|rule| StandardPackDisplayLayout {
+                schema_version: actingcommand_contract::StandardPackDisplayLayoutVersion::V1,
+                game: game.to_owned(),
+                scale: actingcommand_contract::DisplayLayoutScale {
+                    by: rule.scale_by,
+                    area: rule.scale_area,
+                },
+                anchor_area: rule.anchor_area,
+                correction: actingcommand_contract::DisplayLayoutCorrection { radius_px: 0 },
+            }))
+    }
+
     /// [`Self::prepare_run_interrupts`] with the tables of the run's own package (Workflow #357
-    /// DB-2): what a run's preparation reads of its standard-pack root, its tables included.
+    /// DB-2): what a run's preparation reads of its standard-pack root, its tables included, and
+    /// (Workflow #392 DA-2b-B fix round 1) the display declaration a run of the instance
+    /// `instance_alias` maps under.
     pub(super) fn prepare_run_standard_pack(
         &self,
+        instance_alias: &str,
         prepared: &PreparedContainedTask,
     ) -> Result<RunStandardPack, RequestFailure> {
-        let mut standard_pack = self.prepare_run_interrupts(prepared)?;
+        let mut standard_pack = self.prepare_run_interrupts(instance_alias, prepared)?;
         self.bind_run_tables(prepared, &mut standard_pack.tables)?;
         Ok(standard_pack)
     }

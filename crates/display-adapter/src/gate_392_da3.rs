@@ -144,10 +144,14 @@ fn da3_points_land_in_the_device_frame_and_in_their_device_box_at_the_edges() {
     );
     // Without a box the same point is sent where it maps.
     assert_eq!(sent(&thirds, &tap(1, 1), &[]), Ok(tap(1, 1)));
-    // A box one base pixel wide spans 4/3 .. 8/3: no whole device pixel, `collapsed`.
-    let collapsed = unresolved(sent(&thirds, &tap(1, 1), &[rect(1, 1, 1, 1)]));
-    assert_eq!(collapsed.problem, DisplayProblem::Collapsed);
-    assert_eq!(collapsed.stage, DisplayLocation::InputMap);
+    // A box one base pixel wide spans 4/3 .. 8/3: no whole device pixel inward. Workflow #392
+    // DA-2b-B fix round 1 (the coordinator's ruling, replacing DA-NEAREST's `collapsed`): its device
+    // box is the pixel holding the range's centre, 2 (3/2 · 4/3), and (1, 1), which rounds to 1,
+    // goes there.
+    assert_eq!(
+        sent(&thirds, &tap(1, 1), &[rect(1, 1, 1, 1)]),
+        Ok(tap(2, 2))
+    );
     // A point outside the base is outside the scale frame, refused, never clamped.
     let outside = unresolved(sent(&half, &tap(1280, 0), &[]));
     assert_eq!(outside.problem, DisplayProblem::OutsideFrame);
@@ -493,13 +497,17 @@ fn da3_t14_a_cropped_frame_adds_its_offset_back_for_display_coordinates() {
 /// Work order point 2: the input side sends under the identity and a pure scale only; a
 /// translation and a cropped frame are `translation_unsupported`, a turned frame
 /// `orientation_mismatch`, each `display_map_unresolved` at `display_input_map` with the frame's and
-/// the base's sizes.
+/// the base's sizes. Workflow #392 DA-2b-B: the capture side admits a translation of an uncropped,
+/// upright frame whose anchor area holds the base, and the input side sends under it (2340x1080 by
+/// height, its anchor area 1560x720); a translation whose anchor area is narrower than the base
+/// (1440x1080 by height, 960x720) is still refused on both sides.
 #[test]
 fn da3_the_input_side_refuses_every_map_the_capture_side_refuses() {
     for (base, observation, rule) in [
         ((1280, 720), plain(1280, 720), None),
         ((1280, 720), plain(1920, 1080), None),
         ((1280, 720), plain(2560, 1440), None),
+        ((1280, 720), plain(2340, 1080), Some(BY_HEIGHT)),
     ] {
         assert_eq!(
             map(base, observation, rule).admit_input(&tap(1, 0)),
@@ -510,10 +518,10 @@ fn da3_the_input_side_refuses_every_map_the_capture_side_refuses() {
     for (base, observation, rule, problem, frame) in [
         (
             (1280, 720),
-            plain(2340, 1080),
+            plain(1440, 1080),
             Some(BY_HEIGHT),
             DisplayProblem::TranslationUnsupported,
-            (2340, 1080),
+            (1440, 1080),
         ),
         (
             (1080, 2340),

@@ -100,8 +100,9 @@ naming this file.
   A display the base does not map to (another ratio, a smaller one) is refused
   `display_map_unresolved`. From Runtime 0.12.111 (Workflow #392 DA-NEAREST) a press is sent under
   every pure scale (5/4, 1334×750 included), a point that rounds out of its box moved at most one
-  device pixel into it; a box with no whole device pixel is refused `display_map_unresolved`
-  (`collapsed`), nothing sent, as most one-pixel `tap` boxes are at 1334×750 (an element's box
+  device pixel into it; a box with no whole device pixel, as most one-pixel `tap` boxes are at
+  1334×750, is sent at the device pixel holding its centre from Runtime 0.12.123 (Workflow #392
+  DA-2b-B; before it refused `display_map_unresolved` (`collapsed`), nothing sent; an element's box
   keeps a pixel; until 0.12.111 every such press was refused `input_scale_unsupported`). `ac_lab_observe` and `ac_do`
   with `record` on such a display are refused before anything is sent or written (the train of
   DA-5ab and DA-5cd; `contracts/lab-recording.md`, "A recording's size"):

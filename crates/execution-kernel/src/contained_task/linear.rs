@@ -119,8 +119,6 @@
 //! run as before.
 
 use super::designated_effects::CapFacts;
-// Workflow #392 DA-2b-A: no input is drawn on a translated frame.
-use super::display_gate;
 use super::loading::{Charge, FrameRow, LoadingAllowance, LoadingFrame, LoadingLimit};
 use super::observation_window::StillScreen;
 use super::{
@@ -3115,9 +3113,6 @@ impl PreparedContainedTask {
                 },
             };
             let frame = rechecked.as_ref().unwrap_or(frame);
-            // Workflow #392 DA-2b-A: no input is drawn on a translated frame: the input side does
-            // not send there (the host's token, before anything is drawn or recorded).
-            display_gate::refuse_translated_input(&frame.display_map)?;
             let (action, sampling) = match key {
                 // Workflow #463 KP-1: the key's action; no point is drawn.
                 Some(key) => (key.action(), None),
@@ -3129,8 +3124,11 @@ impl PreparedContainedTask {
                             ExecutionKernelCode::ContainedTaskOperationInvalid.code(),
                         )
                     })?;
-                    click.draw_input::<R::Error>(
+                    // Workflow #392 DA-2b-B: a target found on a translated frame goes back to
+                    // its base box first; the host maps the input.
+                    click.draw_input_on::<R::Error>(
                         &self.control.resolution,
+                        Some(&frame.display_map),
                         target.as_ref(),
                         draw,
                         &mut runtime_touch_choice(runtime),
@@ -3299,8 +3297,6 @@ impl PreparedContainedTask {
                     continue;
                 }
             };
-            // Workflow #392 DA-2b-A: no input is drawn on a translated frame (the host's token).
-            display_gate::refuse_translated_input(&selected.frame.display_map)?;
             // Workflow #308 SEL-L4b: a scan drew the step's seed for its moves; its tap reuses
             // it. Workflow #406 T12: with the touch keys in effect.
             let draw = match selected.draw {

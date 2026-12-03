@@ -2408,6 +2408,47 @@ frame's size, and no package changes.
 - **Older Runtimes** refuse a file that names it (the entry's `execution` member denies unknown
   members): remove the member before going back below 0.12.116.
 
+## An instance's display layout (Workflow #392 DA-2b-B, since 0.12.123)
+
+An instance may carry its own display layout rule, the mapping side of a game's
+`display-layout.json` ([display-adapter.md](display-adapter.md), section 2), for a game whose root
+declares none (`actingd-config` revision 42, [component-interfaces.md](component-interfaces.md)).
+In the file it is the `instances[]` entry's member `display_layout`, written as the game file
+writes it:
+
+```json
+{"instance_id": "...", "display_layout": {"scale": {"by": "height", "area": "screen"}, "anchor_area": "screen"}}
+```
+
+- **The keys** are three rows of the key table (`display_layout::INSTANCE_ROWS`), per instance
+  only: `instance.<instance id>.display_layout.scale.by` (`height` or `width`),
+  `instance.<instance id>.display_layout.scale.area` and
+  `instance.<instance id>.display_layout.anchor_area` (`screen` or `safe_area`). No default row
+  and no section key: an instance whose entry names none and that no instruction sets has no rule,
+  and a configuration without it renders the rows it rendered before. Settable: an instruction
+  sets them over no base. The three come together or not at all: one or two alone is
+  `config_value_invalid` (`section_check`) for the first one missing, at a start, in check-config
+  and in an instruction (an instruction sets or clears the three in one request); a word outside a
+  key's list is `out_of_range`, another type `wrong_type`. Console tier `hidden`.
+- **What it changes.** The host reads the rule in effect each time it prepares a run for the
+  instance (its package and every layer of it, and a ladder's comparison of a frame with its entry
+  pages), so an instruction takes effect at the instance's next run (fix round 1: a run the
+  scheduler dispatches, a direct run, a package the host starts and a ladder's comparison all settle
+  it in the one place a run's preparation reads its game root). A game root that holds its own
+  `display-layout.json` decides for its runs, and the instance's rule is not read and nothing warns
+  that it was passed over (the run's record names the game's rule); without one the
+  instance's rule is the run's declaration, its `scale` and `anchor_area` as written (no nearest
+  correction, which no map reads); with neither, a run maps as before: the identity, a pure scale
+  (within a pixel of the base's shape, F-3b) or `layout_undeclared`. A rule that measures on the
+  safe area takes the instance's declared insets ([display-adapter.md](display-adapter.md),
+  section 9) as a game's does, and is refused as a game's is without them.
+- **What a run records.** The run's `task.geometry_observed` records name the map and the rule it
+  was built by (`display_map`: `scale_by`, `scale_area`, `anchor_area`, `declared` true), as for a
+  game's rule; the record does not say whether the rule was the game's or the instance's (that
+  needs a member the `ledger` interface does not have; the configuration in effect says it).
+- **Older Runtimes** refuse a file that names it (the entry denies unknown members): remove the
+  member before going back below 0.12.123.
+
 ## Facts
 
 | Fact (scope `runtime`) | Rows | Recorded |

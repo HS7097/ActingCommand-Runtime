@@ -29,7 +29,11 @@ actingcommand_contract::outcome_vocabulary! {
         LayoutUndeclared => "layout_undeclared",
         /// The scale factor would be below 1: the device is smaller than the base.
         ScaleBelowBase => "scale_below_base",
-        /// The mapped region, input box or area has no width or no height left.
+        /// The mapped region, input box or area has no width or no height left. Workflow #392
+        /// DA-2b-B fix round 1 (the coordinator's ruling of 2026-12-03, replacing DA-NEAREST's): an
+        /// input box at least one pixel wide and high is never refused with it on the device
+        /// side; one with no whole device pixel inward along an axis takes the device pixel
+        /// holding the centre of its exact device range there.
         Collapsed => "collapsed",
         /// The mapped region or point lies wholly outside the frame.
         OutsideFrame => "outside_frame",
@@ -49,7 +53,10 @@ actingcommand_contract::outcome_vocabulary! {
         /// cropped frame there and (fix round 1) a translation whose anchor area is smaller than
         /// the base along either axis; under a translation it names an input (the host's, and the
         /// kernel's before it draws one) and a scan's or a list reading's viewports, which move the
-        /// list by input.
+        /// list by input. Workflow #392 DA-2b-B: the input side sends under the translations the
+        /// frame gate admits, so it names an input only under a cropped frame or a translation
+        /// whose anchor area is smaller than the base; a scan's and a list reading's viewports
+        /// still.
         TranslationUnsupported => "translation_unsupported",
         /// Workflow #392 DA-2a: the map is not the plain identity (a pure scale) and the input
         /// side does not map the input to the device frame: the step sends nothing and the run
@@ -86,6 +93,15 @@ actingcommand_contract::outcome_vocabulary! {
         /// than the base. No map refuses with it: the Lab's layout probe, which measures the room
         /// a frame of the base's ratio or wider has across, refuses such a frame with it.
         RatioBelowBase => "ratio_below_base",
+        /// Workflow #392 DA-2b-B: under a translation a box or a point the kernel found on the
+        /// scale frame (a template's match, a located text, a candidate's click placed from its
+        /// anchor's match), which an input follows, lies in the room between two zones' stretches,
+        /// where the nine-grid places no base box or point: the input cannot be made in base
+        /// coordinates and nothing is sent. Fix round 1 (the coordinator's ruling): only a box or
+        /// a point lying wholly in that room along an axis; one with a part outside it is clicked
+        /// in its longest part that has a base box, a `target_center` tap at the point of it
+        /// nearest its centre that has a base point.
+        BetweenZones => "between_zones",
     }
 }
 

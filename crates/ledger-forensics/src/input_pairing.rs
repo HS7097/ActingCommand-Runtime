@@ -18,12 +18,22 @@
 //! Workflow #392 DA-3b: under a scale the product sends a vertical-brake drag as a drag with a
 //! pause and a brake, so such a step's effect intent names the package's kind and its input
 //! intent the kind sent; the same conversion pairs them, and nothing here reads the kind.
+//!
+//! Workflow #392 DA-2b-B: a run on a translated frame sends its inputs under the frame's map, which
+//! a declared rule (the game's or the instance's) builds. The map is built again from the record:
+//! under a declared rule (`declared`) its `scale_by`, `scale_area` and `anchor_area`, and, for a
+//! rule that measures on the safe area, the insets the record's frame carried
+//! (`frame.producer.safe_insets`), so a translated run pairs as a scaled one does. A record without
+//! a declared rule builds the map as before, byte for byte.
 
 use actingcommand_contract::{
-    CaptureExtent, EventPayload, InputAction, InputSamplingEvidence, RunId, TaskGeometryDisplayMap,
+    CaptureExtent, CaptureGeometryObservation, CaptureInsets, DisplayArea, EventPayload,
+    InputAction, InputSamplingEvidence, RunId, TaskGeometryDisplayMap, TaskGeometryObservation,
     TaskPayload, TaskSemanticFact,
 };
-use actingcommand_display_adapter::{DisplayMap, DisplayObservation, InputCoordinates, Rect};
+use actingcommand_display_adapter::{
+    DisplayMap, DisplayObservation, DisplayRule, InputCoordinates, Rect,
+};
 use actingcommand_ledger::PersistedEvent;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -35,8 +45,9 @@ pub(crate) struct RunDisplayMaps<'a> {
     events: &'a [PersistedEvent],
     /// The position in `events` of the page's first record.
     page_start: usize,
-    /// Per run, the display map in effect at the page's start, looked up once for the page.
-    before_page: RefCell<BTreeMap<RunId, Option<&'a TaskGeometryDisplayMap>>>,
+    /// Per run, the geometry record naming the display map in effect at the page's start, looked
+    /// up once for the page.
+    before_page: RefCell<BTreeMap<RunId, Option<&'a TaskGeometryObservation>>>,
 }
 
 impl<'a> RunDisplayMaps<'a> {
@@ -50,14 +61,16 @@ impl<'a> RunDisplayMaps<'a> {
         }
     }
 
-    /// The display map in effect for `effect`, an effect intent of the page: the `display_map` of
-    /// the last `task.geometry_observed` record of its run before it in the snapshot. `None` under
-    /// the plain identity (whose records name no map), and when the snapshot holds no geometry
-    /// record of the run before the intent. The search goes backwards from the effect intent's
-    /// position (a binary search on its sequence): through the page's records before it, then,
-    /// when they hold none of the run's, through the records before the page, once per run for
-    /// the page, so each input walks at most the page, as when only the page was read.
-    pub(crate) fn in_effect(&self, effect: &PersistedEvent) -> Option<&'a TaskGeometryDisplayMap> {
+    /// The geometry record whose display map is in effect for `effect`, an effect intent of the
+    /// page: the last `task.geometry_observed` record of its run before it in the snapshot, when it
+    /// names a `display_map`. `None` under the plain identity (whose records name no map), and when
+    /// the snapshot holds no geometry record of the run before the intent. The search goes
+    /// backwards from the effect intent's position (a binary search on its sequence): through the
+    /// page's records before it, then, when they hold none of the run's, through the records
+    /// before the page, once per run for the page, so each input walks at most the page, as when
+    /// only the page was read. Workflow #392 DA-2b-B: the whole record, whose frame carries the
+    /// insets a safe-area rule's map was built on.
+    pub(crate) fn in_effect(&self, effect: &PersistedEvent) -> Option<&'a TaskGeometryObservation> {
         let run = effect.links().run_id()?;
         let position = self
             .events
@@ -75,25 +88,66 @@ impl<'a> RunDisplayMaps<'a> {
     }
 }
 
-/// The `display_map` of the last `task.geometry_observed` record of `run` in `events`: `None`
-/// when `events` hold no such record, `Some(None)` when it names no map (the plain identity).
+/// The last `task.geometry_observed` record of `run` in `events`, when it names a `display_map`:
+/// `None` when `events` hold no such record, `Some(None)` when it names no map (the plain
+/// identity).
 fn last_display_map<'a>(
     events: &'a [PersistedEvent],
     run: &RunId,
-) -> Option<Option<&'a TaskGeometryDisplayMap>> {
+) -> Option<Option<&'a TaskGeometryObservation>> {
     events
         .iter()
         .rev()
         .filter(|event| event.links().run_id() == Some(run))
         .find_map(|event| match event.payload() {
             EventPayload::Task(TaskPayload::Semantic(payload)) => match payload.fact() {
-                TaskSemanticFact::GeometryObserved { observation } => {
-                    Some(observation.display_map.as_ref())
-                }
+                TaskSemanticFact::GeometryObserved { observation } => Some(
+                    observation
+                        .display_map
+                        .is_some()
+                        .then_some(observation.as_ref()),
+                ),
                 _ => None,
             },
             _ => None,
         })
+}
+
+/// Workflow #392 DA-2b-B: [`sent_under`] with the map and the frame's insets of `recorded`, the
+/// geometry record in effect ([`RunDisplayMaps::in_effect`]).
+pub(crate) fn sent_as_recorded(
+    sent: &InputAction,
+    asked: &InputAction,
+    sampling: Option<&InputSamplingEvidence>,
+    frame_extent: Option<CaptureExtent>,
+    recorded: Option<&TaskGeometryObservation>,
+) -> bool {
+    let insets = recorded
+        .and_then(|record| record.frame.as_ref())
+        .and_then(|frame| match &frame.producer {
+            CaptureGeometryObservation::Observed(geometry) => geometry.safe_insets,
+            _ => None,
+        });
+    sent_under(
+        sent,
+        asked,
+        sampling,
+        frame_extent,
+        recorded.and_then(|record| record.display_map.as_ref()),
+        insets,
+    )
+}
+
+/// Tests only: [`sent_under`] with no insets recorded.
+#[cfg(test)]
+pub(crate) fn sent_as_asked(
+    sent: &InputAction,
+    asked: &InputAction,
+    sampling: Option<&InputSamplingEvidence>,
+    frame_extent: Option<CaptureExtent>,
+    display_map: Option<&TaskGeometryDisplayMap>,
+) -> bool {
+    sent_under(sent, asked, sampling, frame_extent, display_map, None)
 }
 
 /// Whether `sent`, the input an input intent records, is `asked`, the input of the effect intent
@@ -103,17 +157,29 @@ fn last_display_map<'a>(
 /// backend that takes display coordinates (the host's one exit): an input the product refuses
 /// (a map it does not send under, a point outside its box) pairs with nothing, and a point the
 /// product moves into its device box (Workflow #392 DA-NEAREST) pairs where it was moved. Without
-/// a map, or without the frame's size, `sent` must be `asked` byte for byte.
-pub(crate) fn sent_as_asked(
+/// a map, or without the frame's size, `sent` must be `asked` byte for byte. Workflow #392
+/// DA-2b-B: a record of a declared rule (`declared`, the game's or the instance's) builds the map
+/// under that rule, with `insets` (the record's frame's) when the rule measures on the safe area,
+/// so a translated run's inputs pair; a record without one builds it as before.
+fn sent_under(
     sent: &InputAction,
     asked: &InputAction,
     sampling: Option<&InputSamplingEvidence>,
     frame_extent: Option<CaptureExtent>,
     display_map: Option<&TaskGeometryDisplayMap>,
+    insets: Option<CaptureInsets>,
 ) -> bool {
     let (Some(frame), Some(recorded)) = (frame_extent, display_map) else {
         return sent == asked;
     };
+    let rule = recorded.declared.then_some(DisplayRule {
+        scale_by: recorded.scale_by,
+        scale_area: recorded.scale_area,
+        anchor_area: recorded.anchor_area,
+    });
+    let safe_area = rule.is_some_and(|rule| {
+        rule.scale_area == DisplayArea::SafeArea || rule.anchor_area == DisplayArea::SafeArea
+    });
     let Some(map) =
         CaptureExtent::new(recorded.base_width, recorded.base_height).and_then(|base| {
             DisplayMap::build(
@@ -123,9 +189,9 @@ pub(crate) fn sent_as_asked(
                     display: frame,
                     rotation: None,
                     crop: None,
-                    insets: None,
+                    insets: if safe_area { insets } else { None },
                 },
-                None,
+                rule,
             )
             .ok()
         })
@@ -187,6 +253,78 @@ mod tests {
             insets_source: None,
             declared: false,
         }
+    }
+
+    /// Workflow #392 DA-2b-B: a run on a translated frame pairs under the rule its record names.
+    /// The record of 1560x720 for a 1280x720 package by height on the screen (s = 1, scale space
+    /// 1560x720, the game's or the instance's rule): the tap (421, 310) drawn in (420, 300, 40, 40),
+    /// whose centre 440 is in the middle third, was sent at (561, 310), moved with its box by 140;
+    /// the swipe (101, 101) → (1201, 601), drawn in (100, 100, 40, 40) and (1180, 580, 40, 40), at
+    /// (101, 101) → (1481, 601). The tap at its base place, or moved by its own zone only, pairs
+    /// with nothing; the same record without its rule (`declared` false) builds no map for that
+    /// frame and pairs nothing either.
+    #[test]
+    fn da2b_b_a_translated_input_pairs_under_its_recorded_rule() {
+        let translated = TaskGeometryDisplayMap {
+            kind: DisplayMapKind::Translate,
+            scale_num: 1,
+            scale_den: 1,
+            scale_width: 1560,
+            scale_height: 720,
+            base_width: 1280,
+            base_height: 720,
+            scale_by: DisplayScaleBy::Height,
+            scale_area: DisplayArea::Screen,
+            anchor_area: DisplayArea::Screen,
+            insets_source: None,
+            declared: true,
+        };
+        let device = Some(extent(1560, 720));
+        let pressed = sampling(&[(420, 300, 40, 40)]);
+        assert!(sent_as_asked(
+            &tap(561, 310),
+            &tap(421, 310),
+            Some(&pressed),
+            device,
+            Some(&translated)
+        ));
+        for sent in [tap(421, 310), tap(560, 310)] {
+            assert!(
+                !sent_as_asked(
+                    &sent,
+                    &tap(421, 310),
+                    Some(&pressed),
+                    device,
+                    Some(&translated)
+                ),
+                "{sent:?}"
+            );
+        }
+        let swipe = |x1, y1, x2, y2| InputAction::Swipe {
+            x1,
+            y1,
+            x2,
+            y2,
+            duration_ms: 300,
+        };
+        assert!(sent_as_asked(
+            &swipe(101, 101, 1481, 601),
+            &swipe(101, 101, 1201, 601),
+            Some(&sampling(&[(100, 100, 40, 40), (1180, 580, 40, 40)])),
+            device,
+            Some(&translated)
+        ));
+        let undeclared = TaskGeometryDisplayMap {
+            declared: false,
+            ..translated
+        };
+        assert!(!sent_as_asked(
+            &tap(561, 310),
+            &tap(421, 310),
+            Some(&pressed),
+            device,
+            Some(&undeclared)
+        ));
     }
 
     /// An effect intent's sampling evidence: one draw in each of `regions`.

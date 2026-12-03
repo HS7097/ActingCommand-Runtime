@@ -261,7 +261,9 @@ impl HostShared {
         self.pack_admission
             .learn_prepared(task_request.package_path(), prepared.package_label())?;
         // A broken game root refuses the run as before, after its main package is recorded.
-        let standard_pack = self.prepare_run_standard_pack(&prepared);
+        // Workflow #392 DA-2b-B fix round 1 (review item 1): with the instance's own display rule
+        // for a game that declares none, as a direct run's.
+        let standard_pack = self.prepare_run_standard_pack(instance_alias, &prepared);
         let navigated = standard_pack.as_ref().is_ok_and(|standard_pack| {
             super::navigation::navigation_applies(standard_pack.interrupts.as_deref())
         });

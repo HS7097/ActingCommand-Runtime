@@ -2847,14 +2847,45 @@ tests = [
 ]
 incident = ["#392 DA-4b-D"]
 
-# Workflow #392 DA-4b-D (Alice's ruling 69; work order test 2): editing the declaration file, or changing the instance's model setting, while a run runs changes the map from the next frame: recorded changed (insets_changed) with the rebuilt map, no restart
+# Workflow #392 DA-4b-D (Alice's ruling 69; work order test 2): editing the declaration file, or changing the instance's model setting, while a run runs changes the map from the next frame: recorded changed (insets_changed) with the rebuilt map, no restart; adapted by Workflow #392 DA-2b-B (0.12.123) so that neither waits out its run's window: a 720x1280 package on a 720x1320 handset by width on the screen with the anchors on the safe area is a translation whose anchor area holds the base before and after the top inset of 40, its one input sent on the first map, the first frame after it recorded changed (insets_changed) with top 40 and the rebuilt translation, and the run completes on its target page, read where the anchors below the inset put its mark (fix round 1, the review's item 3: after the input the frames show the target page only there, rows 40 and 41, and the home page at rows 0 and 1, so the run completes only under the rebuilt map)
 [[gate]]
 coverage = "Y"
 tests = [
     "actingcommand-runtime-host::lib::tests::gate_392_da4bd::da4bd_t2_editing_the_declaration_changes_the_map_at_the_next_frame",
     "actingcommand-runtime-host::lib::tests::gate_392_da4bd::da4bd_t2_changing_the_model_setting_changes_the_map_at_the_next_frame",
 ]
-incident = ["#392 DA-4b-D"]
+incident = ["#392 DA-4b-D", "#392 DA-2b-B"]
+
+# Workflow #392 DA-2b-B (0.12.123; the coordinator's work order, its tests; the owner's ruling of 2026-12-03; contracts/display-adapter.md sections 2, 8 and 10; contracts/runtime-config.md, "An instance's display layout"): a 1280x720 package of four inputs (taps drawn in boxes whose centres lie in the first, the middle and the last third, the middle one across the first third line, and a swipe from the first third to the last) on an emulator instance whose entry writes the rule by height on the screen, on a game root without display-layout.json: on 1560x720 and 1334x750 the run recognises its pages and completes, the device and the input intents receive every input at the base point the effect intent records moved by the share of the room of its box centre's third and scaled by the hand rule, the run's geometry record names the rule and the translation (1/1 on 1560x720, 25/24 on 1281x720, by height on the screen, declared), and the task evidence pairs every input linked with no source_mismatch (1); a game root whose display-layout.json scales by width decides over the instance's rule: on 1560x720 its translation's anchor area is lower than the base and the run is refused translation_unsupported before any input, its record naming the game's rule (2); without a rule, and with it on 1280x720 and 2560x1440, the same package sends the base inputs and twice them as before, the records naming no map and the pure scale; without a rule 1560x720 is refused layout_undeclared with no input (3); the rule set by one instruction of the three keys while the Runtime runs makes the next run on 1560x720 translate and complete, and clearing it makes the run after refused again (4)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_392_da2b_b::da2b_b_an_instances_rule_maps_every_tap_and_drag_of_a_translated_run",
+    "actingcommand-runtime-host::lib::tests::gate_392_da2b_b::da2b_b_a_game_layout_decides_over_the_instances_rule",
+    "actingcommand-runtime-host::lib::tests::gate_392_da2b_b::da2b_b_without_a_rule_and_on_the_base_and_a_pure_scale_a_run_is_as_before",
+    "actingcommand-runtime-host::lib::tests::gate_392_da2b_b::da2b_b_the_rule_is_settable_and_the_next_run_reads_it",
+]
+incident = ["#392 DA-2b-B"]
+
+# Workflow #392 DA-2b-B fix round 1 (0.12.123; the independent review's items 1 and 4; the coordinator's rulings of 2026-12-03; contracts/display-adapter.md section 10; contracts/runtime-config.md, "An instance's display layout"): a run the scheduler dispatches on the scheduler's fixture instance, whose entry writes the rule by height on the screen, maps under it on 1560x720 (the four inputs by the hand rule, the record declared); on 1334x750 without a rule a package whose first step taps the one-pixel box (22, 234, 1, 1) completes, the device receiving (23, 244), and its task evidence pairs; on 1560x720 under the instance's rule a target click on an icon found at (760, 300) is drawn in (620, 300, 48, 48) and an offset click (200, 0, 20, 20) on one found at (380, 300) in (440, 300, 20, 20), each leaving where it was found; an offset click whose box lies wholly between the stretches ends the run display_map_unresolved (between_zones) at display_input_map, its terminal record saying so, no effect intent and nothing sent; a Lab coordinate press at 5/4 on (1, 2) and (641, 362) leaves at (1, 3) and (801, 453), its one-pixel box at its centre's pixel
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_392_da2b_b::da2b_b_fix1_a_scheduled_run_maps_under_the_instances_rule",
+    "actingcommand-runtime-host::lib::tests::gate_392_da2b_b::da2b_b_fix1_a_one_pixel_tap_on_1334x750_without_a_rule_is_sent_at_its_centres_pixel",
+    "actingcommand-runtime-host::lib::tests::gate_392_da2b_b::da2b_b_fix1_a_click_that_follows_a_found_icon_leaves_where_it_was_found",
+    "actingcommand-runtime-host::lib::tests::gate_392_da2b_b::da2b_b_fix1_a_run_ending_between_zones_sends_nothing_and_records_why",
+    "actingcommand-runtime-host::lib::tests::gate_392_da5ab::da2b_b_fix1_a_lab_press_on_a_one_pixel_box_without_a_whole_device_pixel_is_sent",
+]
+incident = ["#392 DA-2b-B"]
+
+# Workflow #392 DA-2b-B fix round 1 (0.12.123; the independent review's item 3; contracts/display-adapter.md sections 8 and 9): test 2's file on the package's own 720x1280 device, rewritten to top 40 inside the first capture after the run's input, leaves the anchors on the safe area below the base: the frame gate refuses that frame at once, display_map_unresolved (translation_unsupported) at display_map_build, and the run ends with it after at most 4 captures
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_392_da4bd::da2b_b_fix1_t2_an_inset_leaving_the_anchors_below_the_base_ends_the_run_at_once",
+]
+incident = ["#392 DA-2b-B"]
 
 # Workflow #392 DA-4b-D (work order test 3; #420 S4): a malformed file, one model in two files, a model no file declares and a file without the frame's form each end the run at its first frame with no input, display_map_unresolved with its display_problem
 [[gate]]

@@ -57,9 +57,13 @@
 //! entry's `scheduling` member, each defaulting to the `scheduling` section's key of the same
 //! name, settable. #479 TPL-ALLOW adds `execution.template_allowance_milli`, in the entry's
 //! `execution` member: the instance's template score allowance, no default (absent is none),
-//! settable, checked with the instance.
+//! settable, checked with the instance. Workflow #392 DA-2b-B adds `display_layout.scale.by`,
+//! `display_layout.scale.area` and `display_layout.anchor_area`, the entry's `display_layout`
+//! member: the instance's own display layout rule, no default (absent is none), settable, the
+//! three together or none (checked with the instance).
 
 use crate::codes::ConfigValueProblem;
+use crate::display_layout;
 use crate::display_safe_area;
 use crate::effective::ConfigFailure;
 use crate::execution;
@@ -346,6 +350,13 @@ pub(crate) static ROWS: &[KeyRow] = &[
     // default row: absent is none), settable, so a configuration without it renders the rows it
     // rendered before.
     execution::INSTANCE_TEMPLATE_ALLOWANCE_ROW,
+    // Workflow #392 DA-2b-B (`actingd-config` revision 42): the instance's own display layout
+    // rule; reported only for an entry that names it or an instruction that sets it (no default
+    // row: absent is none), settable, so a configuration without it renders the rows it rendered
+    // before.
+    display_layout::INSTANCE_ROWS[0],
+    display_layout::INSTANCE_ROWS[1],
+    display_layout::INSTANCE_ROWS[2],
 ];
 
 /// Workflow #438 HELD-1: one instance's held-record member, named as the section-level key whose
@@ -644,6 +655,9 @@ pub(crate) fn check_instance(
     // #479 TPL-ALLOW: the instance's template allowance, when it names one, is an integer within
     // its range.
     execution::instance_template_allowance_milli(&read, instance)?;
+    // Workflow #392 DA-2b-B: the instance's display layout rule, when it names one, is all three
+    // keys, each one of its words.
+    display_layout::instance_rule(&read, instance)?;
     // IDLE-1: the instance's idle keys in effect, checked whole; an instance whose action in
     // effect is `stop_emulator` is one whose emulator the Runtime starts (`start_emulator`), since
     // its wake starts the emulator through that configured start. IDLE-2: `auto` needs no

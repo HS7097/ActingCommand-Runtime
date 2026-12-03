@@ -678,6 +678,18 @@ impl EffectiveConfig {
         )
     }
 
+    /// Workflow #392 DA-2b-B: the display layout rule in effect for the instance whose registry
+    /// id is `instance_id`: its own `instance.<instance_id>.display_layout.*` when the
+    /// configuration carries them, otherwise none (there is no section key and no shipped
+    /// default). The host reads it when it prepares a run for the instance whose game declares no
+    /// display layout.
+    pub fn display_layout_rule(
+        &self,
+        instance_id: &str,
+    ) -> Result<Option<crate::display_layout::InstanceDisplayRule>, ConfigFailure> {
+        crate::display_layout::instance_rule(&|key: &str| self.value(key).cloned(), instance_id)
+    }
+
     /// Workflow #407 PF-1: `artifact_store.stream_admit_chunk_bytes` in effect, the bytes one
     /// capacity decision covers on a stream, which the host hands the store.
     pub fn stream_admit_chunk_bytes(&self) -> Result<u64, ConfigFailure> {

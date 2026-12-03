@@ -4003,7 +4003,10 @@ impl HostShared {
         if prepared.navigation_entry_pages().is_none() {
             return Ok(false);
         }
-        let layout = match self.prepare_run_interrupts(&prepared) {
+        // Workflow #392 DA-2b-B: the frame is compared under the declaration a run of the
+        // instance maps under: the game's, else the instance's own rule (fix round 1: settled in
+        // the one place every run's preparation settles it).
+        let layout = match self.prepare_run_interrupts(&pending.instance_alias, &prepared) {
             Ok(standard_pack) => standard_pack.display_layout,
             Err(failure) => return not_compared(failure),
         };

@@ -953,6 +953,14 @@ tests = [
 ]
 incident = ["#392 DA-3", "#392 DA-NEAREST"]
 
+# Workflow #392 DA-2b-B (0.12.123; contracts/display-adapter.md section 10, "The task evidence"): a translated run pairs under the rule its geometry record names: on the record of 1560x720 for a 1280x720 package by height on the screen, declared, the tap (421, 310) drawn in (420, 300, 40, 40), its centre in the middle third, pairs with (561, 310) and with nothing at (421, 310) or (560, 310), the swipe (101, 101) to (1201, 601) with (101, 101) to (1481, 601); the same record without its rule builds no map for the frame and pairs nothing
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger-forensics::lib::input_pairing::tests::da2b_b_a_translated_input_pairs_under_its_recorded_rule",
+]
+incident = ["#392 DA-2b-B"]
+
 # Workflow #392 DA-3 fix 2 (the review's one point; contracts/display-adapter.md section 10, "The task evidence"): the task evidence finds the run's geometry record in the whole snapshot, backwards from the effect intent, not only in the page read: on a page that starts after a scaled run's geometry record (a pure scale of 2), the tap sent at its device point relates linked to its effect intent and the tap sent one device pixel off is still source_mismatch
 [[gate]]
 coverage = "Y"

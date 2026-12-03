@@ -1024,7 +1024,7 @@ fn task_evidence_report(
                         candidate.sequence() < event.sequence()
                             && matches!(candidate.payload(), EventPayload::Task(TaskPayload::Semantic(payload))
                             if matches!(payload.fact(), TaskSemanticFact::EffectIntent { action, frame_extent, .. }
-                                if provenance.is_some_and(|value| input_pairing::sent_as_asked(
+                                if provenance.is_some_and(|value| input_pairing::sent_as_recorded(
                                     &value.input_action,
                                     action,
                                     payload.sampling(),
