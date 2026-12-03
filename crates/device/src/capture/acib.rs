@@ -202,10 +202,11 @@ pub trait AcibLauncher: Send + Sync {
     /// console window, and `command.environment` beside the Runtime's own environment.
     fn launch(&self, command: &AcibCommand) -> io::Result<Box<dyn AcibProcess>>;
 
-    /// Workflow #503 IOS-SHOT-RETRY: the time a capture's asks are measured on: the system's
-    /// monotonic clock, or a test's.
-    fn now(&self) -> Instant {
-        Instant::now()
+    /// Workflow #503 IOS-SHOT-RETRY: the time a capture's asks are measured on, as the span
+    /// since an origin of the launcher's own: the system's monotonic clock, or a test's.
+    fn now(&self) -> Duration {
+        static ORIGIN: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+        ORIGIN.get_or_init(Instant::now).elapsed()
     }
 
     /// Workflow #503 IOS-SHOT-RETRY: waits `span` before a capture asks `acib` again: the
@@ -970,8 +971,7 @@ fn take_picture(source: &AcibCaptureSource, device_key: &str) -> DeviceResult<(V
             Err(refused) => refused,
         };
         let again = refused.asks_again()
-            && launcher.now().saturating_duration_since(started)
-                <= ACIB_SCREENSHOT_ASK_AGAIN_WITHIN;
+            && launcher.now().saturating_sub(started) <= ACIB_SCREENSHOT_ASK_AGAIN_WITHIN;
         match waits.next() {
             Some(wait) if again => {
                 asks += 1;

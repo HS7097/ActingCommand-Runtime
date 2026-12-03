@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Workflow #503 IOS-SHOT-RETRY (contracts/device-binding.md, "An iOS handset", "The causes"; work
-// order rd-1123/brief-503-ios-shot-retry.md, its tests 1 to 6): a capture whose `acib screenshot`
+// Workflow #503 IOS-SHOT-RETRY (contracts/device-binding.md, "An iOS handset", "The causes"; the
+// slice's work order, its tests 1 to 6): a capture whose `acib screenshot`
 // child ends with its answer `screenshot_failed` asks a new child, three asks at most, 200 ms and
 // then 400 ms apart on the launcher's time, and not once the capture has used more than 3 s. The
 // scripted launcher keeps that time itself: a child moves it on by what it takes, a pause by its
@@ -56,7 +56,6 @@ struct Launcher {
     asks: Mutex<VecDeque<Ask>>,
     launches: AtomicUsize,
     pauses: Mutex<Vec<Duration>>,
-    origin: Instant,
     moved: Mutex<Duration>,
 }
 
@@ -66,7 +65,6 @@ impl Launcher {
             asks: Mutex::new(asks.into()),
             launches: AtomicUsize::new(0),
             pauses: Mutex::new(Vec::new()),
-            origin: Instant::now(),
             moved: Mutex::new(Duration::ZERO),
         })
     }
@@ -101,9 +99,8 @@ impl AcibLauncher for Launcher {
         }))
     }
 
-    fn now(&self) -> Instant {
-        let moved = *self.moved.lock().expect("time");
-        self.origin + moved
+    fn now(&self) -> Duration {
+        *self.moved.lock().expect("time")
     }
 
     fn pause(&self, span: Duration) {
