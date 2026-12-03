@@ -377,7 +377,8 @@ pub async fn answer(request: Request, context: &Context) -> Printed {
         Request::Stream {
             device: target,
             hold_ms,
-        } => hid::stream(&target, hold_ms, context)
+            ways,
+        } => hid::stream(&target, hold_ms, ways, context)
             .await
             .map(|line| Printed::line(context.timed(line))),
         Request::Touch {
@@ -386,7 +387,10 @@ pub async fn answer(request: Request, context: &Context) -> Printed {
         } => hid::touch(&target, &touch, context)
             .await
             .map(|line| Printed::line(context.timed(line))),
-        Request::Release { device: target } => hid::release(&target, context)
+        Request::Release {
+            device: target,
+            streams,
+        } => hid::release(&target, streams, context)
             .await
             .map(|line| Printed::line(context.timed(line))),
         Request::Front {

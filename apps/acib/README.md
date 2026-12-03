@@ -4,7 +4,7 @@
 program of its own: the Runtime will speak to it as a separate process, as it speaks to adb.
 Nothing of the workspace depends on it.
 
-## This version (ACIB-0, ACIB-1 in 0.12.73; ACIB-2, ACIB-3 in 0.12.74; ACIB-3b, ACIB-3c in 0.12.75; ACIB-3d in 0.12.76; ACIB-TOUCH in 0.12.111; ACIB-FRONT, ACIB-FRONT2 in 0.12.112)
+## This version (ACIB-0, ACIB-1 in 0.12.73; ACIB-2, ACIB-3 in 0.12.74; ACIB-3b, ACIB-3c in 0.12.75; ACIB-3d in 0.12.76; ACIB-TOUCH in 0.12.111; ACIB-FRONT, ACIB-FRONT2 in 0.12.112; ACIB-WAYS in 0.12.125)
 
 Each run is one command; it prints **one JSON line** on standard output and ends with status 0
 when the command was answered, or 1 when it was refused or failed. A refused or failed line
@@ -19,7 +19,8 @@ it. With `--out -` it writes no file: the picture's bytes follow the line on the
 **Two commands change what the phone runs and shows: `launch` and `stop`;** (ACIB-TOUCH) and
 five more: `stream`, which starts the screen's media stream and stops it again, and `tap`,
 `long-tap`, `swipe` and `drag`, which touch the screen ("Touching the screen", below); (ACIB-FRONT)
-and `release`, which starts and stops the stream and lifts every contact. Every other command only
+and `release`, which starts and stops the stream and lifts every contact; (ACIB-WAYS) `stream
+--leave-on` leaves the stream on after `acib` ends, until `release` stops it. Every other command only
 reads, `front` and `app-state-probe` among them ("Is it in front", below). (ACIB-3d, fix round 2) The library's calls that would restart, shut down or
 otherwise change the phone, or install, remove or change an application, are named in "Calls this
 program never makes", below. `launch` starts one application, through the instruments server's process
@@ -1050,7 +1051,8 @@ this section.
   surfaces names each surface's `service_id` (the main touchscreen is 257), `usage_page` and
   `usage`, of its product's name only `"product":"withheld"`, and `touchscreen`, whether 257 is
   among them. Status 0 when all three were answered.
-- `acib stream --device <n> [--hold-ms <ms>]`: the screen's media stream started (two sockets
+- `acib stream --device <n> [--hold-ms <ms>] [--streams <s>] [--leave-on]` (the last two
+  ACIB-WAYS, "The ways", below): the screen's media stream started (two sockets
   inside the tunnel, then the audio stream and the video stream on one session, each offer
   describing this program with the values of the library's example: a model and versions of
   Apple's software, not this computer's), held `--hold-ms` (0 to 60000, default 3000; `held_ms`
@@ -1063,7 +1065,23 @@ this section.
   stopped, whatever came after it. What the phone shows while the stream is on is to be seen
   (T2).
 - `acib tap --device <n> --frame <W>x<H> --orientation <o> --at <x>,<y>`: one tap, the press held
-  50 ms (the library's own tap, `hid.rs` 1161-1167).
+  50 ms (the library's own tap, `hid.rs` 1161-1167). (ACIB-WAYS) This gesture and the three below
+  each take `[--streams <s>] [--clearing on|off] [--stream own|kept]` ("The ways", below).
+  (ACIB-WAYS) `tap` alone takes `--repeat <n>` (1 to 20, default 1) and, only beside a `--repeat`
+  above 1, `--every-ms <ms>` (50 to 60000, default 700): `n` presses at the one point in one run,
+  in one tunnel, one stream (none of `--stream kept`) and one HID connection. The clearing is sent
+  once, as `--clearing` says; then the tap's press and its lift, each press held 50 ms, `n` times,
+  one press `--every-ms` after the one before, all inside the stage `gesture`; the stream is
+  stopped only after the last lift. The whole, from the first press to the last lift
+  (`(n − 1) × every-ms + 50`), is the gesture's length: `planned_ms`, its bound of 60000 ms, the
+  reserve against `--timeout-ms` and the rule that sends nothing but the clearing when it no longer
+  fits are those of every gesture. A press, or a lift between two, not sent ends the touches as a
+  touch not sent does (`touch_send_failed`, `gesture_deadline_reached`), and the last lift follows.
+  The line names `repeat`, the presses asked for, and the gesture's `reports` is the presses sent;
+  `--repeat 1`, or none, is the tap of before, its line naming no `repeat`. Whether the
+  application takes each of the presses is to be seen (W5). A count or an interval out of its
+  bounds, `--every-ms` without a `--repeat` above 1, and either on another command are
+  `command_line_invalid`.
 - `acib long-tap … --at <x>,<y> [--hold-ms <ms>]`: the press held `--hold-ms` (1 to 60000,
   default 1000).
 - `acib swipe … --from <x>,<y> --to <x>,<y> [--duration-ms <ms>]`: a straight move over
@@ -1078,7 +1096,8 @@ this section.
   IOS-RUN fix round 2) 32 is the most points the Runtime's path drag sends; nothing of a drag's
   schedule is sized by its points (each segment reports by its own time, the whole gesture within
   60000 ms).
-- `acib release --device <n>` (ACIB-FRONT): no gesture, only what a gesture sends before its press
+- `acib release --device <n> [--streams <s>]` (ACIB-FRONT; `--streams` ACIB-WAYS, "The ways",
+  below): no gesture, only what a gesture sends before its press
   and after its lift. An `acib` killed in a gesture leaves its stream and its press on the phone
   (seen on a phone on 2026-12-01: the stream still had its sessions and the pressed tab stayed
   lit), so whoever killed it sends this to stop the stream. **It does not end the press.** Seen on
@@ -1104,6 +1123,45 @@ this section.
   `command_line_invalid`. It goes through `usbmuxd`, `proxy_tunnel`, `discovery_handshake`,
   `display_connection`, `stream_start`, `stream_settle`, `hid_connection`, `hid_surfaces`,
   `release_all`, `stream_stop`, `stopped_status`.
+
+**The ways (ACIB-WAYS).** Three options change how these commands go about the stream and the
+clearing, so that each step can be swapped in turn on the phone. None is the default: a command line
+that names none of them sends what it sent before, in the same order, and answers the same line.
+An option given a value other than its default is named on the line (`streams`, `clearing`,
+`stream_way`, and `leave_on` true); a default is never named. A word that is not one of an option's
+(case included), an option given twice, and an option on a command that does not take it are
+`command_line_invalid`.
+
+- `--streams <s>`, `audio_video` (the default) or `video`, on `stream`, the four gestures and
+  `release`: `video` makes one socket inside the tunnel and sends one start, the video stream's, on
+  the command's own session; no audio socket and no audio start, so the line's `stream` names
+  `audio_started` false. (The library's builder of the video stream's start,
+  `build_start_video_parameters`, takes a session of its own and nothing of the audio stream's.)
+  Whether the phone takes the video stream alone, and synthetic touches with it, is to be seen (W1).
+- `--clearing <on|off>`, `on` the default, on the four gestures: `off` sends no clearing before
+  the press. The press is the first report; the gesture's `cleared` is false and no problem of its
+  own; there is no `release_all` stage. The gesture's own lift is sent as ever. Whether a press an
+  earlier run left is then still held is to be seen (W4).
+- `--leave-on`, a flag without a value, on `stream` alone: the stream is started, held `--hold-ms`
+  and its status read (`status`), and then no stop is sent: `stopped` false, no `stopped_status`,
+  status 0. A start that failed or was cut is stopped as ever. The stream is left for gestures given
+  `--stream kept`; `release` stops it (it stops every stream). How long the phone keeps it on once
+  `acib` has ended is to be seen (W2).
+- `--stream <own|kept>`, `own` the default, on the four gestures: `kept` starts no stream and stops
+  none, and does not wait the 300 ms. In place of the start it reads the display service's status
+  (the read `hid-probe` makes; stage `stream_status`, by the gesture's deadline; the line's
+  `stream_status`, a part as above). When the status says a stream is on, which this version reads
+  as an answer that is a dictionary whose `streamConfig` is a dictionary or a list that is not empty
+  (the library describes the status as holding the whole negotiated `streamConfig` while a session
+  is on), the HID service is connected and its list read as ever and the gesture sent, the clearing
+  as `--clearing` says. When it does not, `stream_not_on` (status 1): the HID service is not
+  connected and not one report is sent. A status that could not be read is answered by its part
+  alone (`failed` with its `error_kind`, `no_answer` or `not_asked`), with no `problem`, status 1,
+  nothing sent. `--streams` beside `--stream kept`, whatever its word, is `command_line_invalid`. A
+  kept gesture goes through `usbmuxd`, `proxy_tunnel`, `discovery_handshake`, `display_connection`,
+  `stream_status`, `hid_connection`, `hid_surfaces`, `release_all` (not with `--clearing off`),
+  `gesture`, `release`. Whether a touch arrives under a kept stream, and whether this reading of
+  the status tells a kept stream, is to be seen (W3).
 
 **The frame and the turn.** `--frame <W>x<H>` (each 1 to 16384) is the frame the pixels are of,
 and `--orientation` how it is read: `portrait`, `landscape_right` or `landscape_left` (the words
@@ -1150,7 +1208,8 @@ done by then, or less time left than the gesture takes, `no_time_left`; a stop n
 `stream_stop_unanswered` (the stream may still be on). A `deadline_passed` of the whole command can
 then come only from the steps before the stream (the device, the tunnel, the display service's
 connection), when nothing was started. No mode stays up between runs: each command makes its own
-stream and its own connections.
+connections, and its own stream but where (ACIB-WAYS) `--stream kept` touches under one that
+`stream --leave-on` left on.
 
 **Lines and problems.** For example `{"command":"tap","device":4,"frame":{"width":750,
 "height":1334},"orientation":"portrait","points":[{"x":32811,"y":32792}],"planned_ms":50,
@@ -1161,7 +1220,9 @@ failing answers `service_not_listed`, `service_unreachable` or `service_handshak
 line (with `error_kind`), nothing started; the HID service's the same words, the stream stopped;
 then `stream_start_failed` (with `error_kind`; `audio_started` tells which start),
 `hid_surfaces_failed`, `release_all_failed`, the gesture's words, and the stop's
-(`stream_stop_failed`, `stream_stop_unanswered`) only when nothing before it failed. The stages:
+(`stream_stop_failed`, `stream_stop_unanswered`) only when nothing before it failed. (ACIB-WAYS)
+Of `--stream kept`, `stream_not_on` when the status does not say a stream is on, nothing sent
+("The ways", above). The stages:
 `hid_probe` goes through `usbmuxd`, `proxy_tunnel`, `discovery_handshake`, `display_connection`,
 `media_support`, `stream_status`, `hid_connection`, `hid_surfaces`; `stream` through `usbmuxd`,
 `proxy_tunnel`, `discovery_handshake`, `display_connection`, `stream_start`, `stream_hold`,
@@ -1206,6 +1267,26 @@ phone's state changes):
 6. T6: once a landscape frame's size is known, a tap on a harmless place of a landscape
    application, its frame read as it is given: passes when the place answers.
 7. T7: from T3 on, `stage_ms` of each run: how long a touch takes.
+
+(ACIB-WAYS) Five more to be seen, each on a harmless place as in T3, each only once T3 passed:
+
+8. W1: `acib tap … --streams video`: whether the phone takes the video stream alone
+   (`video_started` true) and a synthetic touch with it on (the screen answers as in T3); note
+   `video_datagrams`.
+9. W2: `acib stream --device <n> --leave-on --hold-ms 0`, then `acib hid-probe --device <n>` now
+   and again: how long `stream_status` still shows the stream after `acib` ended, and what the
+   phone shows meanwhile; then `acib release --device <n>`: passes when `stopped` is true and
+   `stopped_status` shows no session.
+10. W3: within the time W2 found, `acib tap … --stream kept`: whether the touch arrives under the
+    kept stream (the screen answers as in T3), and whether its `stream_status` shows the
+    `streamConfig` this version reads as a stream on; once the stream is gone, whether it answers
+    `stream_not_on`, nothing sent.
+11. W4: `acib long-tap … --hold-ms 5000` killed during its hold, as in T4, then `acib tap …
+    --clearing off` at another place: whether the press the killed run left is still held without
+    the clearing (the tap's own press and lift land, and the pressed place stays lit or not).
+12. W5: `acib tap … --repeat 5 --every-ms 700` on a place that counts its presses (or shows each
+    one): whether the application takes each of the five presses of one run, as it takes five
+    taps of five runs; then the same with a shorter `--every-ms`, down to where presses are lost.
 
 ### Calls this program never makes
 
@@ -1516,7 +1597,7 @@ The problem words: `command_line_invalid`, `async_runtime_failed`, `deadline_pas
 `release_all_failed`, `touch_send_failed`, `gesture_deadline_reached`, `release_failed`,
 `stream_stop_failed`, `stream_stop_unanswered`, `orientation_unknown`,
 `notifications_enable_failed`, `notifications_read_failed`, `state_not_heard`,
-`state_unrecognized`. The error kinds:
+`state_unrecognized`, `stream_not_on`. The error kinds:
 `device_refused`, `answer_unreadable`, `connection_failed`, `xpc_failed`, `other` (each named,
 with its cause, where `probe`'s ways and `running`, `launch` and `stop` are described above; of
 the touch commands, `device_refused` is the display service's or the HID service's own refusal,

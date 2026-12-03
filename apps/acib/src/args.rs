@@ -15,21 +15,32 @@
 //! acib stop        <device> --bundle <id> [--via <kill>] [--wait-ms <ms>] [--timeout-ms <ms>]
 //! acib probe       <device> [--wait-ms <ms>]               [--timeout-ms <ms>]
 //! acib hid-probe   <device> [--wait-ms <ms>]               [--timeout-ms <ms>]
-//! acib stream      <device> [--hold-ms <ms>]               [--timeout-ms <ms>]
-//! acib tap         <device> <frame> --at <x,y>             [--timeout-ms <ms>]
-//! acib long-tap    <device> <frame> --at <x,y> [--hold-ms <ms>] [--timeout-ms <ms>]
-//! acib swipe       <device> <frame> --from <x,y> --to <x,y> [--duration-ms <ms>] [--timeout-ms <ms>]
-//! acib drag        <device> <frame> --points <x,y;x,y;…> --segment-ms <ms,…> [--pauses-ms <ms,…>]
+//! acib stream      <device> [--hold-ms <ms>] [--streams <s>] [--leave-on] [--timeout-ms <ms>]
+//! acib tap         <device> <frame> --at <x,y> [--repeat <n> [--every-ms <ms>]] [<ways>]
 //!                  [--timeout-ms <ms>]
-//! acib release     <device>                                [--timeout-ms <ms>]
+//! acib long-tap    <device> <frame> --at <x,y> [--hold-ms <ms>] [<ways>] [--timeout-ms <ms>]
+//! acib swipe       <device> <frame> --from <x,y> --to <x,y> [--duration-ms <ms>] [<ways>]
+//!                  [--timeout-ms <ms>]
+//! acib drag        <device> <frame> --points <x,y;x,y;…> --segment-ms <ms,…> [--pauses-ms <ms,…>]
+//!                  [<ways>] [--timeout-ms <ms>]
+//! acib release     <device> [--streams <s>]                [--timeout-ms <ms>]
 //! acib front       <device> --bundle <id> --expect <shape> [--timeout-ms <ms>]
 //! acib app-state-probe <device> --bundle <id> [--wait-ms <ms>] [--timeout-ms <ms>]
 //! ```
 //!
 //! (ACIB-FRONT) `<shape>` is `portrait` or `landscape` ([`Expected`]); `--expect` is `front`'s
-//! alone. `release` takes no option but the device and a `--timeout-ms` longer than the reserve
-//! the touch commands keep ([`gesture::RESERVE_MS`]). `app-state-probe` takes `--wait-ms` as
+//! alone. `release` takes no option but the device, (ACIB-WAYS) `--streams`, and a `--timeout-ms`
+//! longer than the reserve the touch commands keep ([`gesture::RESERVE_MS`]). `app-state-probe`
+//! takes `--wait-ms` as
 //! `probe` does.
+//!
+//! (ACIB-WAYS) `<s>` is `audio_video` (the default) or `video` ([`gesture::Streams`]); `<ways>` is
+//! any of `--streams <s>`, `--clearing <on|off>` (default `on`) and `--stream <own|kept>` (default
+//! `own`), `--stream kept` without `--streams`; `--leave-on` is a flag without a value, `stream`'s
+//! alone. `tap` alone takes `--repeat <n>` (1 to [`gesture::MAX_REPEAT`], default 1) and, beside a
+//! `--repeat` above 1, `--every-ms <ms>` ([`gesture::MIN_EVERY_MS`] to [`gesture::MAX_EVERY_MS`],
+//! default [`gesture::DEFAULT_EVERY_MS`]): its presses at one point in one run. A command line that
+//! names none of them asks what it asked before.
 //!
 //! (ACIB-TOUCH) `<frame>` is `--frame <width>x<height> --orientation <o>`, the frame the pixels
 //! are of and how it is read (`portrait`, `landscape_right` or `landscape_left`); what the touch
@@ -62,7 +73,7 @@
 //! command does not take.
 
 use crate::answer::{CommandName, Expected, Reader, StopWay, Way};
-use crate::gesture::{self, TouchOptions, TouchRequest};
+use crate::gesture::{self, StreamWays, Streams, TouchOptions, TouchRequest};
 use crate::key;
 use crate::redact;
 
@@ -84,6 +95,8 @@ pub const DEFAULT_WAY: Way = Way::ScreenCapture;
 pub const STANDARD_OUTPUT: &str = "-";
 /// The flag of `launch` that ends the application first; it takes no value.
 const RELAUNCH: &str = "--relaunch";
+/// (ACIB-WAYS) The flag of `stream` that leaves the stream on; it takes no value.
+const LEAVE_ON: &str = "--leave-on";
 /// How long `probe` waits for each way when `--wait-ms` does not say.
 pub const DEFAULT_WAIT_MS: u64 = 4_000;
 /// (ACIB-TOUCH) The way `stop` sends its kill requests when `--via` does not say: `archived`, the
@@ -185,19 +198,23 @@ pub enum Request {
         device: Target,
         wait_ms: u64,
     },
-    /// (ACIB-TOUCH) `stream`: the screen's media stream started, held `hold_ms`, stopped.
+    /// (ACIB-TOUCH) `stream`: the screen's media stream started, held `hold_ms`, stopped;
+    /// (ACIB-WAYS) of the legs `ways` names, and left on when it says so.
     Stream {
         device: Target,
         hold_ms: u64,
+        ways: StreamWays,
     },
     /// (ACIB-TOUCH) `tap`, `long-tap`, `swipe` or `drag`: one gesture.
     Touch {
         device: Target,
         touch: TouchRequest,
     },
-    /// (ACIB-FRONT) `release`: every contact lifted and the stream stopped, no gesture.
+    /// (ACIB-FRONT) `release`: every contact lifted and the stream stopped, no gesture;
+    /// (ACIB-WAYS) its own stream of the legs `streams` names.
     Release {
         device: Target,
+        streams: Streams,
     },
     /// (ACIB-FRONT) `front`: whether the bundle's application runs and the interface orientation
     /// is of the shape `expect`.
@@ -267,7 +284,7 @@ impl Request {
             | Self::HidProbe { device, .. }
             | Self::Stream { device, .. }
             | Self::Touch { device, .. }
-            | Self::Release { device }
+            | Self::Release { device, .. }
             | Self::Front { device, .. }
             | Self::AppStateProbe { device, .. } => Some(device),
         }
@@ -365,8 +382,11 @@ struct Options {
 /// commands and their options, the options on another command, and what `gesture.rs` refuses of
 /// them; ACIB-FRONT: `release` with any option but the device or a `--timeout-ms` not longer than
 /// [`gesture::RESERVE_MS`], `front` without `--bundle` or without `--expect` of a word of
-/// [`Expected`], `--expect` on another command, `app-state-probe` without `--bundle`). Every
-/// option but `--relaunch` takes the argument after it as its value, whatever it is.
+/// [`Expected`], `--expect` on another command, `app-state-probe` without `--bundle`; ACIB-WAYS:
+/// `--streams`, `--clearing` or `--stream` of a word not theirs or on a command that does not take
+/// it, `--leave-on` on another command than `stream`, `--stream kept` beside `--streams`). Every
+/// option but `--relaunch` and (ACIB-WAYS) `--leave-on` takes the argument after it as its value,
+/// whatever it is.
 pub fn parse(arguments: &[String]) -> Option<Invocation> {
     let (command, given) = arguments.split_first()?;
     let mut options = Options::default();
@@ -377,6 +397,13 @@ pub fn parse(arguments: &[String]) -> Option<Invocation> {
                 return None;
             }
             options.relaunch = true;
+            continue;
+        }
+        if option.as_str() == LEAVE_ON {
+            if options.touch.leave_on {
+                return None;
+            }
+            options.touch.leave_on = true;
             continue;
         }
         let value = rest.next()?;
@@ -489,8 +516,12 @@ fn on_a_device(command: &str, options: Options, timeout_ms: u64) -> Option<Reque
         (None, Some(key), Some(salt_variable)) => Target::Key { key, salt_variable },
         _ => return None,
     };
-    // (ACIB-TOUCH) The options of the touch commands, which no other command takes.
-    let touching = matches!(command, "stream" | "tap" | "long-tap" | "swipe" | "drag");
+    // (ACIB-TOUCH) The options of the touch commands, which no other command takes; (ACIB-WAYS)
+    // `release` takes `--streams` alone of them (`gesture::release_streams`).
+    let touching = matches!(
+        command,
+        "stream" | "tap" | "long-tap" | "swipe" | "drag" | "release"
+    );
     if !touching && !touch.is_empty() {
         return None;
     }
@@ -581,6 +612,7 @@ fn on_a_device(command: &str, options: Options, timeout_ms: u64) -> Option<Reque
         ("stream", None, None, None, None, None, false, (None, None)) => Request::Stream {
             device: target,
             hold_ms: gesture::stream_hold(&touch, timeout_ms)?,
+            ways: gesture::stream_ways(&touch)?,
         },
         (
             "tap" | "long-tap" | "swipe" | "drag",
@@ -598,7 +630,10 @@ fn on_a_device(command: &str, options: Options, timeout_ms: u64) -> Option<Reque
         ("release", None, None, None, None, None, false, (None, None))
             if timeout_ms > gesture::RESERVE_MS =>
         {
-            Request::Release { device: target }
+            Request::Release {
+                device: target,
+                streams: gesture::release_streams(&touch)?,
+            }
         }
         ("front", None, None, None, None, Some(bundle), false, (None, None)) => Request::Front {
             device: target,
@@ -617,8 +652,9 @@ fn on_a_device(command: &str, options: Options, timeout_ms: u64) -> Option<Reque
     Some(request)
 }
 
-/// (ACIB-TOUCH) An option of the touch commands, `--hold-ms` and `--duration-ms` read as numbers,
-/// the others kept as given; `None` for another option, or one given twice.
+/// (ACIB-TOUCH) An option of the touch commands, `--hold-ms` and `--duration-ms` (ACIB-WAYS: and
+/// `--repeat` and `--every-ms`) read as numbers, the others kept as given (ACIB-WAYS: `--streams`,
+/// `--clearing` and `--stream` among them); `None` for another option, or one given twice.
 fn touch_option(touch: &mut TouchOptions, option: &str, value: &str) -> Option<()> {
     let slot = match option {
         "--frame" => &mut touch.frame,
@@ -629,8 +665,13 @@ fn touch_option(touch: &mut TouchOptions, option: &str, value: &str) -> Option<(
         "--points" => &mut touch.points,
         "--segment-ms" => &mut touch.segment_ms,
         "--pauses-ms" => &mut touch.pauses_ms,
+        "--streams" => &mut touch.streams,
+        "--clearing" => &mut touch.clearing,
+        "--stream" => &mut touch.stream,
         "--hold-ms" => return once(&mut touch.hold_ms, number(value)?),
         "--duration-ms" => return once(&mut touch.duration_ms, number(value)?),
+        "--repeat" => return once(&mut touch.repeat, number(value)?),
+        "--every-ms" => return once(&mut touch.every_ms, number(value)?),
         _ => return None,
     };
     once(slot, value.to_owned())
@@ -1921,6 +1962,393 @@ mod tests {
         ];
         for line in refused {
             assert_eq!(parsed(&line), None, "{line:?}");
+        }
+    }
+
+    /// (ACIB-WAYS) `--streams` (`audio_video`, `video`; default `audio_video`) is taken by
+    /// `stream`, the four gestures and `release`; `--clearing` (`on`, `off`; default `on`) and
+    /// `--stream` (`own`, `kept`; default `own`) by the four gestures alone; `--leave-on`, a flag
+    /// without a value, by `stream` alone. Without them each request is the one of before (its
+    /// ways the defaults); a word that is not one of an option's (case included, empty), an option
+    /// given twice, an option on a command that does not take it, and `--stream kept` beside any
+    /// `--streams` are refused (`command_line_invalid`).
+    #[test]
+    fn the_ways_of_the_touch_commands_take_their_words_on_their_commands_alone() {
+        use crate::gesture::{Clearing, StreamWay, TouchWays};
+        let gestures: [Vec<&str>; 4] = [
+            vec!["tap", "--at", "10,10"],
+            vec!["long-tap", "--at", "10,10"],
+            vec!["swipe", "--from", "10,10", "--to", "20,20"],
+            vec!["drag", "--points", "10,10;20,20", "--segment-ms", "100"],
+        ];
+        let frame = [
+            "--device",
+            "4",
+            "--frame",
+            "750x1334",
+            "--orientation",
+            "portrait",
+        ];
+        let with = |base: &[&'static str], extra: &[&'static str]| -> Vec<&'static str> {
+            let mut line = base.to_vec();
+            line.extend_from_slice(extra);
+            line
+        };
+        let ways_of = |line: &[&str]| match request(line) {
+            Some(Request::Touch { touch, .. }) => Some(touch.ways),
+            _ => None,
+        };
+        let default = TouchWays {
+            streams: Streams::AudioVideo,
+            clearing: Clearing::On,
+            stream: StreamWay::Own,
+        };
+        assert_eq!(TouchWays::default(), default);
+        for gesture in &gestures {
+            let line = with(gesture, &frame);
+            assert_eq!(ways_of(&line), Some(default), "{line:?}");
+            for (extra, ways) in [
+                (vec!["--streams", "audio_video"], default),
+                (
+                    vec!["--streams", "video"],
+                    TouchWays {
+                        streams: Streams::Video,
+                        ..default
+                    },
+                ),
+                (vec!["--clearing", "on"], default),
+                (
+                    vec!["--clearing", "off"],
+                    TouchWays {
+                        clearing: Clearing::Off,
+                        ..default
+                    },
+                ),
+                (vec!["--stream", "own"], default),
+                (
+                    vec!["--stream", "kept"],
+                    TouchWays {
+                        stream: StreamWay::Kept,
+                        ..default
+                    },
+                ),
+                (
+                    vec!["--clearing", "off", "--stream", "kept"],
+                    TouchWays {
+                        clearing: Clearing::Off,
+                        stream: StreamWay::Kept,
+                        ..default
+                    },
+                ),
+                (
+                    vec!["--stream", "own", "--streams", "video", "--clearing", "off"],
+                    TouchWays {
+                        streams: Streams::Video,
+                        clearing: Clearing::Off,
+                        stream: StreamWay::Own,
+                    },
+                ),
+            ] {
+                let line = with(&with(gesture, &extra), &frame);
+                assert_eq!(ways_of(&line), Some(ways), "{line:?}");
+            }
+            let refused: Vec<Vec<&'static str>> = vec![
+                vec!["--streams", "audio"],
+                vec!["--streams", "VIDEO"],
+                vec!["--streams", ""],
+                vec!["--clearing", "no"],
+                vec!["--clearing", "OFF"],
+                vec!["--stream", "shared"],
+                vec!["--stream", ""],
+                vec!["--streams", "video", "--streams", "video"],
+                vec!["--clearing", "off", "--clearing", "off"],
+                vec!["--stream", "kept", "--stream", "kept"],
+                vec!["--stream", "kept", "--streams", "video"],
+                vec!["--streams", "audio_video", "--stream", "kept"],
+                vec!["--leave-on"],
+            ];
+            for extra in refused {
+                let line = with(&with(gesture, &frame), &extra);
+                assert_eq!(parsed(&line), None, "{line:?}");
+            }
+        }
+
+        let stream = |extra: &[&'static str]| request(&with(&["stream", "--device", "4"], extra));
+        assert_eq!(
+            request(&["stream", "--device", "4"]),
+            Some(Request::Stream {
+                device: Target::Number(4),
+                hold_ms: gesture::DEFAULT_STREAM_HOLD_MS,
+                ways: StreamWays {
+                    streams: Streams::AudioVideo,
+                    leave_on: false,
+                },
+            })
+        );
+        assert_eq!(
+            StreamWays::default(),
+            StreamWays {
+                streams: Streams::AudioVideo,
+                leave_on: false,
+            }
+        );
+        assert_eq!(
+            stream(&["--leave-on", "--streams", "video", "--hold-ms", "0"]),
+            Some(Request::Stream {
+                device: Target::Number(4),
+                hold_ms: 0,
+                ways: StreamWays {
+                    streams: Streams::Video,
+                    leave_on: true,
+                },
+            })
+        );
+        assert_eq!(
+            stream(&["--streams", "audio_video", "--leave-on"]),
+            Some(Request::Stream {
+                device: Target::Number(4),
+                hold_ms: gesture::DEFAULT_STREAM_HOLD_MS,
+                ways: StreamWays {
+                    streams: Streams::AudioVideo,
+                    leave_on: true,
+                },
+            })
+        );
+        assert_eq!(
+            request(&["release", "--device", "4"]),
+            Some(Request::Release {
+                device: Target::Number(4),
+                streams: Streams::AudioVideo,
+            })
+        );
+        assert_eq!(
+            request(&["release", "--streams", "video", "--device", "4"]),
+            Some(Request::Release {
+                device: Target::Number(4),
+                streams: Streams::Video,
+            })
+        );
+
+        let refused: &[&[&str]] = &[
+            &["stream", "--device", "4", "--streams", "audio"],
+            &["stream", "--device", "4", "--leave-on", "--leave-on"],
+            &["stream", "--device", "4", "--leave-on", "true"],
+            &["stream", "--device", "4", "--clearing", "off"],
+            &["stream", "--device", "4", "--stream", "kept"],
+            &["release", "--device", "4", "--streams", "Video"],
+            &["release", "--device", "4", "--clearing", "off"],
+            &["release", "--device", "4", "--stream", "own"],
+            &["release", "--device", "4", "--leave-on"],
+            &["info", "--device", "4", "--streams", "video"],
+            &["hid-probe", "--device", "4", "--streams", "video"],
+            &["hid-probe", "--device", "4", "--clearing", "off"],
+            &[
+                "screenshot",
+                "--device",
+                "4",
+                "--out",
+                "a.png",
+                "--stream",
+                "kept",
+            ],
+            &[
+                "front",
+                "--device",
+                "4",
+                "--bundle",
+                BUNDLE,
+                "--expect",
+                "portrait",
+                "--streams",
+                "video",
+            ],
+            &["launch", "--device", "4", "--bundle", BUNDLE, "--leave-on"],
+            &["devices", "--leave-on"],
+            &["devices", "--streams", "video"],
+        ];
+        for line in refused {
+            assert_eq!(parsed(line), None, "{line:?}");
+        }
+    }
+
+    /// (ACIB-WAYS) `tap` takes `--repeat <n>` (1 to 20, default 1) and, beside a `--repeat` above
+    /// 1, `--every-ms <ms>` (50 to 60000, default 700): its presses at its one point. The whole of
+    /// them, from the first press to the last lift, is held to a gesture's bounds as one gesture's
+    /// length is (at most 60000 ms, and with the 3000 ms reserve within `--timeout-ms`).
+    /// `--repeat 1` asks the tap of before. A count or an interval out of its bounds or not a
+    /// number, `--every-ms` without a `--repeat` above 1, either given twice, and either on another
+    /// command are refused (`command_line_invalid`).
+    #[test]
+    fn tap_repeat_takes_its_count_and_its_interval_on_tap_alone() {
+        use crate::gesture::{Repeat, TAP_HOLD_MS};
+        let tap = [
+            "tap",
+            "--device",
+            "4",
+            "--frame",
+            "750x1334",
+            "--orientation",
+            "portrait",
+            "--at",
+            "10,10",
+        ];
+        let touch_of = |extra: &[&'static str]| {
+            let mut line = tap.to_vec();
+            line.extend_from_slice(extra);
+            match request(&line) {
+                Some(Request::Touch { touch, .. }) => Some(touch),
+                _ => None,
+            }
+        };
+        let Some(Request::Touch { touch: once, .. }) = request(&tap) else {
+            panic!("a tap parses");
+        };
+        assert_eq!(
+            once.repeat,
+            Repeat {
+                count: 1,
+                every_ms: gesture::DEFAULT_EVERY_MS,
+            }
+        );
+        assert_eq!(once.repeat, Repeat::default());
+        assert_eq!(once.repeat.span_ms(&once.gesture), TAP_HOLD_MS);
+        assert_eq!(touch_of(&["--repeat", "1"]), Some(once));
+        let three = touch_of(&["--repeat", "3", "--every-ms", "200"]).expect("three presses");
+        assert_eq!(
+            three.repeat,
+            Repeat {
+                count: 3,
+                every_ms: 200,
+            }
+        );
+        assert_eq!(three.repeat.span_ms(&three.gesture), 2 * 200 + TAP_HOLD_MS);
+        assert_eq!(
+            touch_of(&["--every-ms", "50", "--repeat", "20"]).map(|touch| touch.repeat),
+            Some(Repeat {
+                count: 20,
+                every_ms: 50,
+            })
+        );
+        assert_eq!(
+            touch_of(&["--repeat", "5"]).map(|touch| touch.repeat),
+            Some(Repeat {
+                count: 5,
+                every_ms: 700,
+            })
+        );
+        // 19 × 3000 + 50 = 57050 ms: with the reserve, 60050 ms of `--timeout-ms` and no less.
+        assert!(
+            touch_of(&[
+                "--repeat",
+                "20",
+                "--every-ms",
+                "3000",
+                "--timeout-ms",
+                "60050"
+            ])
+            .is_some()
+        );
+        for refused in [
+            vec![
+                "--repeat",
+                "20",
+                "--every-ms",
+                "3000",
+                "--timeout-ms",
+                "60049",
+            ],
+            vec!["--repeat", "20", "--every-ms", "3000"],
+            // 60000 + 50 ms: longer than a gesture is.
+            vec![
+                "--repeat",
+                "2",
+                "--every-ms",
+                "60000",
+                "--timeout-ms",
+                "120000",
+            ],
+            vec!["--repeat", "0"],
+            vec!["--repeat", "21"],
+            vec!["--repeat", "-1"],
+            vec!["--repeat", ""],
+            vec!["--repeat", "two"],
+            vec!["--repeat", "3", "--every-ms", "49"],
+            vec!["--repeat", "3", "--every-ms", "60001"],
+            vec!["--repeat", "3", "--every-ms", ""],
+            vec!["--every-ms", "200"],
+            vec!["--repeat", "1", "--every-ms", "200"],
+            vec!["--repeat", "2", "--repeat", "2"],
+            vec!["--repeat", "2", "--every-ms", "100", "--every-ms", "100"],
+        ] {
+            assert_eq!(touch_of(&refused), None, "{refused:?}");
+        }
+        let elsewhere: &[&[&str]] = &[
+            &[
+                "long-tap",
+                "--device",
+                "4",
+                "--frame",
+                "750x1334",
+                "--orientation",
+                "portrait",
+                "--at",
+                "10,10",
+                "--repeat",
+                "2",
+            ],
+            &[
+                "swipe",
+                "--device",
+                "4",
+                "--frame",
+                "750x1334",
+                "--orientation",
+                "portrait",
+                "--from",
+                "10,10",
+                "--to",
+                "20,20",
+                "--repeat",
+                "2",
+            ],
+            &[
+                "drag",
+                "--device",
+                "4",
+                "--frame",
+                "750x1334",
+                "--orientation",
+                "portrait",
+                "--points",
+                "10,10;20,20",
+                "--segment-ms",
+                "100",
+                "--repeat",
+                "2",
+            ],
+            &[
+                "long-tap",
+                "--device",
+                "4",
+                "--frame",
+                "750x1334",
+                "--orientation",
+                "portrait",
+                "--at",
+                "10,10",
+                "--every-ms",
+                "100",
+            ],
+            &["stream", "--device", "4", "--repeat", "2"],
+            &["stream", "--device", "4", "--every-ms", "100"],
+            &["release", "--device", "4", "--repeat", "2"],
+            &["info", "--device", "4", "--repeat", "2"],
+            &[
+                "launch", "--device", "4", "--bundle", BUNDLE, "--repeat", "2",
+            ],
+        ];
+        for line in elsewhere {
+            assert_eq!(parsed(line), None, "{line:?}");
         }
     }
 }
