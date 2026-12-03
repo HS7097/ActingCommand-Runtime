@@ -1426,6 +1426,44 @@ fn bound(
     if instance.ios_handset() {
         return bound_ios(state_root, devices, instances, request, secret);
     }
+    let (kept, listed) =
+        android_binding_rows(state_root, devices, instances, request, declared, secret)?;
+    write(state_root, kept)?;
+    let mut answer = Map::new();
+    answer.insert("alias".to_owned(), json!(request.alias));
+    match request.chosen {
+        Chosen::Handle(handle) => {
+            answer.insert("handle".to_owned(), json!(handle));
+        }
+        Chosen::Key { device_key, .. } => {
+            answer.insert(DEVICE_KEY_MEMBER.to_owned(), json!(device_key));
+            if let Some(handle) = listed.handle() {
+                answer.insert("handle".to_owned(), json!(handle));
+            }
+        }
+    }
+    if let Some(model) = &listed.model {
+        answer.insert("model".to_owned(), json!(model));
+    }
+    answer.insert("restart_required".to_owned(), json!(true));
+    Ok(answer)
+}
+
+/// Workflow #479 INST-HA: the rows of the private file of `state_root` once the Android handset
+/// `request.alias`, whose transport is `declared`, is bound by [`bound`]'s rules and refusals (its
+/// own row replaced), and the adb row it is bound to; nothing is written. The device is read from
+/// adb by its handle or by its key (under the request's salt, else under `secret`, read only for a
+/// bind by key) and refused before anything is written when it cannot be the handset's
+/// ([`bindable`]); a key no adb row carries that `acib` lists is an iOS phone's ([`unknown_key`]);
+/// a device other aliases hold is bound only within the alias's device group ([`within_group`]).
+fn android_binding_rows(
+    state_root: &Path,
+    devices: &Devices<'_>,
+    instances: &[ConfigInstance],
+    request: &Request<'_>,
+    declared: &str,
+    secret: &dyn Fn() -> Result<Option<Vec<u8>>, Outcome>,
+) -> Result<(Vec<DeviceBinding>, Listed), Outcome> {
     let finder = match request.chosen {
         Chosen::Handle(handle) => Finder::Handle(handle),
         Chosen::Key { device_key, salt } => {
@@ -1480,25 +1518,7 @@ fn bound(
         now_unix_ms()?,
         request.via,
     ));
-    write(state_root, kept)?;
-    let mut answer = Map::new();
-    answer.insert("alias".to_owned(), json!(request.alias));
-    match request.chosen {
-        Chosen::Handle(handle) => {
-            answer.insert("handle".to_owned(), json!(handle));
-        }
-        Chosen::Key { device_key, .. } => {
-            answer.insert(DEVICE_KEY_MEMBER.to_owned(), json!(device_key));
-            if let Some(handle) = listed.handle() {
-                answer.insert("handle".to_owned(), json!(handle));
-            }
-        }
-    }
-    if let Some(model) = &listed.model {
-        answer.insert("model".to_owned(), json!(model));
-    }
-    answer.insert("restart_required".to_owned(), json!(true));
-    Ok(answer)
+    Ok((kept, listed))
 }
 
 /// Workflow #479 F-2: the refusal of a bind of an Android handset by `device_key`, which no adb
@@ -1995,6 +2015,85 @@ pub fn stage_ios_binding(
     let bound_already = rows.last().is_some_and(|row| {
         live.get(asked.alias).and_then(DeviceBinding::device_key) == row.device_key()
     });
+    if bound_already {
+        return Ok(None);
+    }
+    stage(&candidate.state_root, rows, ms, read_sha256).map(Some)
+}
+
+/// Workflow #479 INST-HA: one Android handset the Lab binds with its candidate configuration, as
+/// [`IosBinding`] names an iOS one: the candidate `config`, the install root whose adb (and `acib`,
+/// which tells an iOS phone's key) a bind by key lists with, the key `devices` listed its adb row
+/// by and the salt it was listed under (none: the candidate's own secret), and the runs of the two
+/// programs.
+pub struct AndroidBinding<'a> {
+    pub config: &'a Path,
+    pub install_root: &'a Path,
+    pub alias: &'a str,
+    pub device_key: &'a str,
+    pub salt: Option<&'a KeySalt>,
+    pub acib: &'a dyn Fn(&Path, &AcibCall) -> AcibRun,
+    pub adb: &'a dyn Fn(&Path) -> AdbRun,
+}
+
+/// Workflow #479 INST-HA (`contracts/install-cli.md`, "An Android handset"): the private file of
+/// the candidate's state root with the Android handset `asked.alias` bound as `devices bind <alias>
+/// --device-key <key> --config <candidate>` binds it (its rules and refusals: an alias the
+/// candidate has not `instance_unknown`, one that is no Android handset `device_kind_unsupported`,
+/// a row that cannot be its device `device_row_unbindable`, an iOS phone's key `system_mismatch`, a
+/// key no row carries `device_key_unknown`, a device bound outside its group `duplicate_serial`;
+/// `bound_via` `cli`; the alias's own row replaced), staged as a part ([`stage`]); the live file is
+/// not touched, so a refusal leaves it as it was. `None` when the live file binds the alias to that
+/// device already (its row compared by its alias and its serial, never its time or channel):
+/// nothing is staged and nothing is to be put in place.
+pub fn stage_android_binding(
+    asked: &AndroidBinding<'_>,
+    ms: u64,
+) -> Result<Option<StagedBindings>, Outcome> {
+    let candidate = read_candidate(asked.config)?;
+    let tools = tools_of(asked.install_root);
+    let devices = Devices {
+        tools: &tools,
+        run: asked.adb,
+        acib: asked.acib,
+    };
+    let instance = candidate
+        .instances
+        .iter()
+        .find(|instance| instance.alias == asked.alias)
+        .ok_or_else(|| {
+            Outcome::new(RuntimeErrorCode::InstanceUnknown).instance_selector(asked.alias)
+        })?;
+    let declared = match &instance.device {
+        Some(device) if device.kind == InstanceDeviceKind::Handset && !instance.ios_handset() => {
+            device.transport.as_deref().unwrap_or(USB)
+        }
+        _ => return Err(Outcome::new(ActingctlCode::DeviceKindUnsupported).alias(asked.alias)),
+    };
+    let request = Request {
+        alias: asked.alias,
+        chosen: Chosen::Key {
+            device_key: asked.device_key,
+            salt: asked.salt,
+        },
+        via: DeviceBoundVia::Cli,
+    };
+    let secret = || -> Result<Option<Vec<u8>>, Outcome> { Ok(candidate.secret.clone()) };
+    // The file as read before its rows, which the swap holds it to.
+    let read_sha256 = live_sha256(&candidate.state_root)?;
+    let (rows, _) = android_binding_rows(
+        &candidate.state_root,
+        &devices,
+        &candidate.instances,
+        &request,
+        declared,
+        &secret,
+    )?;
+    // The alias bound to that device already is no change (the new row is the last).
+    let live = bindings(&candidate.state_root)?;
+    let bound_already = rows
+        .last()
+        .is_some_and(|row| live.get(asked.alias).and_then(DeviceBinding::serial) == row.serial());
     if bound_already {
         return Ok(None);
     }

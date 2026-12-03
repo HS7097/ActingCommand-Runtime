@@ -188,6 +188,8 @@ No record, key, code or word is added; the switch's refusal no longer names `dis
   they would write is staged beside it as a part, checked with their candidate configuration by
   check-config's `--device-bindings <file>` ([actingd-check-config.md](actingd-check-config.md)),
   and swapped in by their journalled operation ([install-cli.md](install-cli.md), "A handset").
+  Workflow #479 INST-HA (since 0.12.126): `--handset android` too, an Android handset's row
+  written by the same rules ([install-cli.md](install-cli.md), "An Android handset").
 - Workflow #479 INST-H: an operation that stops between its two swaps leaves a handset the file
   does not bind (the configuration is swapped first when a binding is added, the file first when
   one is taken away), which a start registers unbound and goes on (the table below), never a row

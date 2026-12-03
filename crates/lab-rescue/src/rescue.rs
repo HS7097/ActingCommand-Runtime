@@ -49,6 +49,8 @@
 //!   answers. Workflow #479 INST-H: `instance add --handset ios` adds an iOS handset bound by its
 //!   phone's key, and `instance device` (a running Runtime only) changes what device drives an
 //!   instance; each commits the private binding file with the configuration ([`commit`]).
+//!   Workflow #479 INST-HA: `--handset android` too, an Android handset bound by its adb row's
+//!   key.
 //! - **The binding** (Workflow #434 LAB-6S2-B1; §2.4, §4.3). A request the module sends to a
 //!   running Runtime keeps the CLI envelope `actingctl install`'s requests carry
 //!   (`crate::install::runtime`), and its connection binds the Lab channel with the module's word,
@@ -1471,6 +1473,7 @@ struct Adding {
 enum BindingChange {
     /// The iOS handset `alias` of the candidate bound by its phone's key, listed under the salt
     /// (none: the installation's own secret); the file is swapped in after the configuration.
+    /// Workflow #479 INST-HA: or the Android handset, bound by its adb row's key.
     Bind(instance_add::HandsetAsked),
     /// The row of `alias` taken out; the file is swapped in before the configuration.
     Unbind,
@@ -1539,7 +1542,8 @@ impl Adding {
 /// the writer lock and before check-config: the iOS handset bound by `devices`' rules
 /// (`devices::stage_ios_binding`, the install root's `acib` and adb run through the host), or its
 /// row taken out (`devices::stage_unbinding`; nothing when the file holds none). Its refusals are
-/// `devices bind`'s; nothing live is written.
+/// `devices bind`'s; nothing live is written. Workflow #479 INST-HA: an Android handset bound by
+/// the same rules (`devices::stage_android_binding`).
 fn stage_binding(
     context: &Context<'_>,
     paths: &Paths,
@@ -1553,18 +1557,38 @@ fn stage_binding(
         Some(BindingChange::Bind(handset)) => {
             let salt = handset.salt()?;
             // Fix round 1: none when the file binds the alias to that phone already.
-            let staged = devices::stage_ios_binding(
-                &devices::IosBinding {
-                    config: file,
-                    install_root: &paths.root,
-                    alias: &adding.alias,
-                    device_key: &handset.device_key,
-                    salt: salt.as_ref(),
-                    acib: &|program: &Path, call: &devices::AcibCall| host.run_acib(program, call),
-                    adb: &|program: &Path| host.run_adb(program),
-                },
-                ms,
-            )?;
+            let staged = match &handset.system {
+                instance_add::HandsetSystem::Ios => devices::stage_ios_binding(
+                    &devices::IosBinding {
+                        config: file,
+                        install_root: &paths.root,
+                        alias: &adding.alias,
+                        device_key: &handset.device_key,
+                        salt: salt.as_ref(),
+                        acib: &|program: &Path, call: &devices::AcibCall| {
+                            host.run_acib(program, call)
+                        },
+                        adb: &|program: &Path| host.run_adb(program),
+                    },
+                    ms,
+                )?,
+                // Workflow #479 INST-HA: an Android handset by the key of its adb row, by `devices
+                // bind`'s rules for an Android handset.
+                instance_add::HandsetSystem::Android(_) => devices::stage_android_binding(
+                    &devices::AndroidBinding {
+                        config: file,
+                        install_root: &paths.root,
+                        alias: &adding.alias,
+                        device_key: &handset.device_key,
+                        salt: salt.as_ref(),
+                        acib: &|program: &Path, call: &devices::AcibCall| {
+                            host.run_acib(program, call)
+                        },
+                        adb: &|program: &Path| host.run_adb(program),
+                    },
+                    ms,
+                )?,
+            };
             Ok(staged.map(|staged| bindings_swap(staged, false)))
         }
         Some(BindingChange::Unbind) => Ok(devices::stage_unbinding(file, &adding.alias, ms)?
@@ -1855,7 +1879,8 @@ fn instance_add(context: &Context<'_>, params: Params<'_>) -> Exit {
 /// `instance device <alias> (--handset ios --device-key <key> [--device-group <name>]
 /// [--key-salt-env <NAME>] | --mumu-index <n> --touch-backend <b> --capture-backend <b>)
 /// [--application-id <id>]`, or (fix round 1) `instance device <alias> --restore` (Workflow #479
-/// INST-H; `crate::install::instance_device`): what device
+/// INST-H; `crate::install::instance_device`; Workflow #479 INST-HA: or `--handset android
+/// --device-key <key> --touch-backend <b> --capture-backend <b>`): what device
 /// drives an instance of the root's configuration, changed while the Runtime runs. No Runtime
 /// answering is `runtime_not_running` before anything is written: the run-time instructions it
 /// holds cannot be read, and one the new entry cannot carry would refuse its next start. Then the

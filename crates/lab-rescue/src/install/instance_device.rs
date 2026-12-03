@@ -10,7 +10,12 @@
 //!   (`--mumu-index <n> --touch-backend <b> --capture-backend <b>`), never both (`conflicting`);
 //!   the application id, optional, of the form the configuration's assembly takes. Fix round 1:
 //!   or `--restore`, alone (beside any of those `conflicting`): the emulator's entry put back as it
-//!   was ([`Change::Restore`]).
+//!   was ([`Change::Restore`]). Workflow #479 INST-HA: or an Android handset's form, `--handset
+//!   android --device-key <key> --touch-backend <b> --capture-backend <b> [--key-salt-env
+//!   <NAME>]` (`instance add`'s; beside `--device-group` `device_group_unsupported`): to it the
+//!   discovery keys, the endpoint, `start_emulator` and the backends go, the members of a device
+//!   reached through adb stay, and its two backends and `device` are put at the place of the
+//!   first.
 //! - **What is refused before anything is written**, each `instance_invalid` of
 //!   `install_instance_device`: an alias no entry of `instances` has (`alias`); an entry without its
 //!   row of `policy.facts.instances`, which gives its game and server (`alias`, `config_key`); an
@@ -46,7 +51,7 @@
 use super::files;
 use super::host::Host;
 use super::instance_add::{
-    self, ApplicationIdFrom, DeviceAsked, INSTANCES_KEY, POLICY_INSTANCES_KEY,
+    self, ApplicationIdFrom, DeviceAsked, HandsetSystem, INSTANCES_KEY, POLICY_INSTANCES_KEY,
 };
 use super::journal::{self, Operation, StepKind, StepState};
 use super::plan::Loaded;
@@ -93,6 +98,23 @@ const NOT_A_HANDSETS: [&str; 18] = [
     "handshake_timeout_ms",
     "shutdown_timeout_ms",
     "tap_hold_ms",
+];
+
+/// Workflow #479 INST-HA: the members of an entry an Android handset never names
+/// (`contracts/device-binding.md`, "Device kind"): the discovery keys, the endpoint and
+/// `start_emulator` (allowed on a discovery-bound instance alone); and the two backends, which the
+/// handset's own replace. The members only a device reached through adb has stay: it is one.
+const NOT_AN_ANDROID_HANDSETS: [&str; 10] = [
+    "instance_index",
+    "instance_name",
+    "nemu_app_index",
+    "host",
+    "port",
+    "connect",
+    "serial",
+    TOUCH_BACKEND,
+    CAPTURE_BACKEND,
+    START_EMULATOR,
 ];
 
 /// An entry's device member.
@@ -162,9 +184,12 @@ impl Asked {
                 application_id: None,
             });
         }
+        let device = DeviceAsked::of(params, &[])?;
+        // Workflow #479 INST-HA: an Android handset joins no device group in this build.
+        instance_add::refuse_android_group(&device, &alias, DEVICE)?;
         Ok(Self {
             alias,
-            change: Change::To(DeviceAsked::of(params, &[])?),
+            change: Change::To(device),
             application_id: instance_add::application_id_of(params)?,
         })
     }
@@ -191,7 +216,8 @@ pub(crate) struct Changed {
 /// [`Changed`] as a record: the device it is driven by now (`to`, `handset` or `emulator`), with a
 /// handset's `device` and `device_group`, or an emulator's index and backends, as the entry writes
 /// them; fix round 1: the names of the members taken out and written, and the operation the restore
-/// form read (`restored_from`).
+/// form read (`restored_from`). Workflow #479 INST-HA: an Android handset's two backends beside its
+/// `device`.
 #[derive(Serialize)]
 struct ChangedRecord<'a> {
     alias: &'a str,
@@ -234,8 +260,10 @@ impl Changed {
             server: &self.server,
             to: if handset { "handset" } else { "emulator" },
             instance_index: emulator_member("instance_index"),
-            touch_backend: emulator_member(TOUCH_BACKEND),
-            capture_backend: emulator_member(CAPTURE_BACKEND),
+            // Workflow #479 INST-HA: an Android handset's backends too, as its entry writes them
+            // (an iOS handset's entry names none).
+            touch_backend: member(TOUCH_BACKEND),
+            capture_backend: member(CAPTURE_BACKEND),
             device: handset_member(DEVICE_MEMBER),
             device_group: handset_member(DEVICE_GROUP),
             removed: &self.removed,
@@ -317,7 +345,12 @@ pub(crate) fn changed_entry(
 ) -> Map<String, Value> {
     let (removed, added) = match device {
         DeviceAsked::Handset(handset) => {
-            let mut removed = NOT_A_HANDSETS.to_vec();
+            // Workflow #479 INST-HA: an Android handset keeps the members of a device reached
+            // through adb, and writes its own two backends.
+            let mut removed = match handset.system {
+                HandsetSystem::Ios => NOT_A_HANDSETS.to_vec(),
+                HandsetSystem::Android(_) => NOT_AN_ANDROID_HANDSETS.to_vec(),
+            };
             removed.push(DEVICE_MEMBER);
             if handset.device_group.is_some() {
                 removed.extend([DEVICE_GROUP, IDLE_MEMBER]);

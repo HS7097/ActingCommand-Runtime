@@ -67,6 +67,16 @@
 //!   through adb has. Its application id, when none is given, is the one the server declares on
 //!   iOS. Its private binding row is the module's (`crate::rescue`, the commit with the binding
 //!   file). An emulator's candidate, record and answer are the bytes and members of before.
+//! - **An Android handset** (Workflow #479 INST-HA; `contracts/install-cli.md`, "An Android
+//!   handset"): `--handset android` with `--device-key <key>` (the key `devices` lists its adb row
+//!   by) and the two backends `--touch-backend` and `--capture-backend`, each required, none with a
+//!   default (beside `--mumu-index` `conflicting`); `--like` and `--key-salt-env` as for iOS. Its
+//!   entry is the one the configuration contract writes (`contracts/device-binding.md`, "Device
+//!   kind"): `{alias, instance_id, application_id, touch_backend, capture_backend, device: {kind:
+//!   "handset", transport: "usb"}}`, then the `--like` members and `start_paused` as above; its
+//!   application id, when none is given, the one the server declares on Android. Beside
+//!   `--device-group` it is refused `device_group_unsupported` ([`refuse_android_group`]): this
+//!   build drives a device group of handsets on one iOS device alone.
 
 use super::files;
 use super::host::Host;
@@ -149,12 +159,31 @@ pub(crate) struct EmulatorAsked {
 }
 
 /// Workflow #479 INST-H: an iOS handset (`--handset ios`): its device group, if any, and the
-/// phone's key from `devices` with the variable of the salt it was listed under, if any.
+/// phone's key from `devices` with the variable of the salt it was listed under, if any. Workflow
+/// #479 INST-HA: or an Android handset (`--handset android`), its `system` saying which.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct HandsetAsked {
+    pub(crate) system: HandsetSystem,
     pub(crate) device_group: Option<String>,
     pub(crate) device_key: String,
     pub(crate) key_salt_env: Option<String>,
+}
+
+/// Workflow #479 INST-HA: the device system of a handset, with what the configuration contract
+/// asks of its entry (`contracts/device-binding.md`, "Device kind", "An iOS handset"): an iOS
+/// handset names no backend; an Android handset names both of its backends, each required, none
+/// with a default, as an emulator does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum HandsetSystem {
+    Ios,
+    Android(HandsetBackends),
+}
+
+/// Workflow #479 INST-HA: an Android handset's two backends, by the device layer's own names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct HandsetBackends {
+    pub(crate) touch_backend: String,
+    pub(crate) capture_backend: String,
 }
 
 impl HandsetAsked {
@@ -166,6 +195,22 @@ impl HandsetAsked {
             .map(KeySalt::of_variable)
             .transpose()
     }
+
+    /// Workflow #479 INST-HA: the handset's device system.
+    pub(crate) fn device_system(&self) -> DeviceSystem {
+        match &self.system {
+            HandsetSystem::Ios => DeviceSystem::Ios,
+            HandsetSystem::Android(_) => DeviceSystem::Android,
+        }
+    }
+
+    /// Workflow #479 INST-HA: an Android handset's two backends; none for an iOS handset.
+    pub(crate) fn backends(&self) -> Option<&HandsetBackends> {
+        match &self.system {
+            HandsetSystem::Android(backends) => Some(backends),
+            HandsetSystem::Ios => None,
+        }
+    }
 }
 
 impl DeviceAsked {
@@ -173,19 +218,22 @@ impl DeviceAsked {
     pub(crate) fn system(&self) -> DeviceSystem {
         match self {
             Self::Emulator(_) => DeviceSystem::Android,
-            Self::Handset(_) => DeviceSystem::Ios,
+            Self::Handset(handset) => handset.device_system(),
         }
     }
 
     /// The device: the handset's form when `params` names `handset` (refusing an emulator
     /// parameter beside it, `conflicting`), else the emulator's three (refusing each of
-    /// `handset_only` beside them, `conflicting`).
+    /// `handset_only` beside them, `conflicting`). Workflow #479 INST-HA: beside `--handset
+    /// android` only the emulator's index is refused, its two backends being the handset's too.
     pub(crate) fn of(params: Params<'_>, handset_only: &[(&str, &str)]) -> Result<Self, Outcome> {
         let conflicting =
             |shown: &str| cli_line::usage_invalid(Some(shown), ArgumentProblem::Conflicting);
-        if params.get("handset").is_some() {
+        if let Some(handset) = params.get("handset") {
+            let android = handset.as_str() == Some(HANDSET_ANDROID);
             for (name, shown) in EMULATOR_PARAMETERS {
-                if params.get(name).is_some() {
+                let handsets_own = android && name != MUMU_INDEX;
+                if !handsets_own && params.get(name).is_some() {
                     return Err(conflicting(shown));
                 }
             }
@@ -202,10 +250,12 @@ impl DeviceAsked {
 
 /// Workflow #479 INST-H: the emulator's parameters, by name and as the command line writes them.
 const EMULATOR_PARAMETERS: [(&str, &str); 3] = [
-    ("mumu_index", "--mumu-index"),
+    (MUMU_INDEX, "--mumu-index"),
     ("touch_backend", "--touch-backend"),
     ("capture_backend", "--capture-backend"),
 ];
+/// Workflow #479 INST-HA: the one emulator parameter an Android handset never takes.
+const MUMU_INDEX: &str = "mumu_index";
 
 /// Workflow #479 INST-H: the parameters only a handset takes, beside `handset` itself.
 const HANDSET_PARAMETERS: [(&str, &str); 3] = [
@@ -214,8 +264,14 @@ const HANDSET_PARAMETERS: [(&str, &str); 3] = [
     ("key_salt_env", "--key-salt-env"),
 ];
 
-/// Workflow #479 INST-H: the one device system `--handset` takes.
+/// Workflow #479 INST-H: the one device system `--handset` takes. Workflow #479 INST-HA: and the
+/// other.
 const HANDSET_IOS: &str = "ios";
+const HANDSET_ANDROID: &str = "android";
+/// Workflow #479 INST-HA: the one transport of a handset, which an Android handset's `device`
+/// names as the configuration contract's own entry does (`contracts/device-binding.md`, "Device
+/// kind").
+const USB_TRANSPORT: &str = "usb";
 /// Workflow #479 INST-H: the longest device group name (`contracts/device-group.md`, "The
 /// configuration form"), whose bytes follow the alias rules.
 const MAX_DEVICE_GROUP_BYTES: usize = 64;
@@ -229,6 +285,47 @@ const IDLE_MEMBER: &str = "idle";
 /// Workflow #479 INST-H: `{kind: "handset", system: "ios"}`, an iOS handset's `device`.
 pub(crate) fn ios_device() -> Value {
     json!({"kind": HANDSET_KIND, "system": DeviceSystem::Ios.as_str()})
+}
+
+/// Workflow #479 INST-HA: `{kind: "handset", transport: "usb"}`, an Android handset's `device` as
+/// the configuration contract writes it (`contracts/device-binding.md`, "Device kind"): no
+/// `system`, whose absence means Android.
+pub(crate) fn android_device() -> Value {
+    json!({"kind": HANDSET_KIND, "transport": USB_TRANSPORT})
+}
+
+/// Workflow #479 INST-HA: the `device` of the handset `handset` asks for.
+pub(crate) fn handset_device(handset: &HandsetAsked) -> Value {
+    match &handset.system {
+        HandsetSystem::Ios => ios_device(),
+        HandsetSystem::Android(_) => android_device(),
+    }
+}
+
+/// Workflow #479 INST-HA (`contracts/install-cli.md`, "An Android handset"): an Android handset in
+/// a device group (`--handset android` beside `--device-group`) is refused
+/// `device_group_unsupported` of `location`, with `alias` and `config_key` `device_group`, before
+/// anything is read or written: this build's load accepts a device group of several handsets only
+/// when all are bound to one iOS device, and an Android handset's device state (its holds, its
+/// start gate) and its device link's actions are kept per instance, not per device. Every other
+/// device passes.
+pub(crate) fn refuse_android_group(
+    device: &DeviceAsked,
+    alias: &str,
+    location: InstallLocation,
+) -> Result<(), Outcome> {
+    match device {
+        DeviceAsked::Handset(handset)
+            if handset.device_group.is_some() && handset.backends().is_some() =>
+        {
+            Err(
+                super::refusal(location, InstallRefusal::DeviceGroupUnsupported)
+                    .alias(alias.to_owned())
+                    .config_key(actingcommand_runtime_config::DEVICE_GROUP),
+            )
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Workflow #479 INST-H: `{action: "none"}`, the `idle` a member of a device group is written with.
@@ -293,9 +390,13 @@ pub(crate) fn emulator_of(params: Params<'_>) -> Result<EmulatorAsked, Outcome> 
 /// `--device-key` required, of the key's form (`sha256:` and 64 lowercase hexadecimal digits,
 /// `unusable` otherwise); `--device-group` a name of at most 64 bytes under the alias rules
 /// (`unusable` otherwise); `--key-salt-env` read now, refused as `devices bind` refuses it.
+/// Workflow #479 INST-HA: `--handset android` too, an Android handset's form: the same, and after
+/// the key its two backends, each required (`--touch-backend`, `--capture-backend`), of any text
+/// the configuration's assembly then judges, as an emulator's.
 pub(crate) fn handset_of(params: Params<'_>) -> Result<HandsetAsked, Outcome> {
-    match params.get("handset") {
-        Some(Value::String(system)) if system == HANDSET_IOS => {}
+    let android = match params.get("handset") {
+        Some(Value::String(system)) if system == HANDSET_IOS => false,
+        Some(Value::String(system)) if system == HANDSET_ANDROID => true,
         Some(Value::String(_)) => {
             return Err(cli_line::usage_invalid(
                 Some("--handset"),
@@ -308,11 +409,19 @@ pub(crate) fn handset_of(params: Params<'_>) -> Result<HandsetAsked, Outcome> {
                 ArgumentProblem::WrongType,
             ));
         }
-    }
+    };
     let device_key = required_text(params, "device_key", "--device-key")?;
     if !device_key_valid(&device_key) {
         return Err(super::unusable("--device-key"));
     }
+    let system = if android {
+        HandsetSystem::Android(HandsetBackends {
+            touch_backend: required_text(params, "touch_backend", "--touch-backend")?,
+            capture_backend: required_text(params, "capture_backend", "--capture-backend")?,
+        })
+    } else {
+        HandsetSystem::Ios
+    };
     let device_group = optional_text(params, "device_group", "--device-group")?;
     if let Some(group) = &device_group
         && (group.len() > MAX_DEVICE_GROUP_BYTES || validate_instance_alias(group).is_err())
@@ -321,6 +430,7 @@ pub(crate) fn handset_of(params: Params<'_>) -> Result<HandsetAsked, Outcome> {
     }
     let key_salt_env = optional_text(params, "key_salt_env", "--key-salt-env")?;
     let asked = HandsetAsked {
+        system,
         device_group,
         device_key,
         key_salt_env,
@@ -401,6 +511,8 @@ impl Asked {
         }
         // Workflow #479 INST-H: `--like` is a handset's only.
         let device = DeviceAsked::of(params, &[("like", "--like")])?;
+        // Workflow #479 INST-HA: an Android handset joins no device group in this build.
+        refuse_android_group(&device, &alias, ADD)?;
         let application_id = application_id_of(params)?;
         let like = optional_text(params, "like", "--like")?;
         if let Some(like) = &like
@@ -475,15 +587,21 @@ impl Added {
             DeviceAsked::Emulator(emulator) => (Some(emulator), None),
             DeviceAsked::Handset(handset) => (None, Some(handset)),
         };
+        // Workflow #479 INST-HA: an Android handset's two backends, as an emulator's are recorded.
+        let backends = handset.and_then(HandsetAsked::backends);
         super::hold::record_value(AddedRecord {
             alias: &self.asked.alias,
             instance_id: &self.instance_id,
             game: &self.asked.game,
             server: &self.asked.server,
             instance_index: emulator.map(|emulator| emulator.mumu_index),
-            touch_backend: emulator.map(|emulator| emulator.touch_backend.as_str()),
-            capture_backend: emulator.map(|emulator| emulator.capture_backend.as_str()),
-            device: handset.map(|_| ios_device()),
+            touch_backend: emulator
+                .map(|emulator| emulator.touch_backend.as_str())
+                .or_else(|| backends.map(|backends| backends.touch_backend.as_str())),
+            capture_backend: emulator
+                .map(|emulator| emulator.capture_backend.as_str())
+                .or_else(|| backends.map(|backends| backends.capture_backend.as_str())),
+            device: handset.map(handset_device),
             device_group: handset.and_then(|handset| handset.device_group.as_deref()),
             like: self.asked.like.as_deref(),
             capabilities_from: self.capabilities_from.as_deref(),
@@ -813,9 +931,21 @@ pub(crate) fn emulator_members(emulator: &EmulatorAsked) -> Vec<(String, Value)>
 
 /// Workflow #479 INST-H: an iOS handset's members, in the entry's order: `device`, then
 /// `device_group` and `idle: {action: "none"}` when it joins a group (`contracts/device-group.md`,
-/// "The configuration form": a member of a group of several turns no idle action on).
+/// "The configuration form": a member of a group of several turns no idle action on). Workflow
+/// #479 INST-HA: an Android handset's are its two backends, in an emulator's order, then its
+/// `device` (`contracts/device-binding.md`, "Device kind": the entry the contract writes).
 pub(crate) fn handset_members(handset: &HandsetAsked) -> Vec<(String, Value)> {
-    let mut members = vec![("device".to_owned(), ios_device())];
+    let mut members = match handset.backends() {
+        Some(backends) => vec![
+            ("touch_backend".to_owned(), json!(backends.touch_backend)),
+            (
+                "capture_backend".to_owned(),
+                json!(backends.capture_backend),
+            ),
+        ],
+        None => Vec::new(),
+    };
+    members.push(("device".to_owned(), handset_device(handset)));
     if let Some(group) = &handset.device_group {
         members.push((
             actingcommand_runtime_config::DEVICE_GROUP.to_owned(),
