@@ -9,6 +9,23 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.127
+
+本版是 v0.12.126 之后的 1 张 PR：#479 ACIB-APPSVC #2047。
+接口：都不变（`actingd-config` [5, 42]、`ledger` [3, 12]、`runtime-client` [12, 19]、`package` [3, 41]）。可以退回 v0.12.126。
+新的码和词：没有新的结果码。`acib` 的 `launch`、`stop` 的 `--via` 多一个词 `appservice`，`stop` 多一个选项 `--signal kill|term`；给了这些选项时，答的行里多 `via`、`signal`，结束进程的回答多两个词 `answered`、`not_sent`。没有新配置键。
+**使用中的安装会碰到的**：
+- 不给新选项时，`acib` 发出的请求、答的行、退出码都不变；Runtime 调用 `acib` 的方式没有变，iOS 手机实例的行为和上一版相同。
+
+- **#479 `acib` 的拉起和结束多一种不经 instruments 的做法，默认不变（#2047）**
+  - **为什么**：在真机上量到，同一个应用连着两次经 instruments 的进程控制拉起，第二个进程过几分钟主线程卡死、画面定格；前一个进程是人手点图标开的，就没事。要一种不经 instruments 的拉起和结束，拿到真机上做对照。`acib` 本来就连着 CoreDevice 的应用服务（`running` 用它列进程），这一版把它的拉起和发信号也接出来。
+  - **改了什么**（都是命令行选项，不给时一切照旧）：
+    - `launch --via instruments|appservice`（默认 `instruments`）：`appservice` 经 CoreDevice 应用服务的拉起请求，不问 instruments。`acib` 选的成员只有三个：包名、不挂起启动、`--relaunch` 对应「结束已在跑的」。不传参数、不传环境变量；不给任何标准输入输出的标识，所以应用的输入输出没有被接到 `acib` 手里。请求里另有两个成员是库写死的、`acib` 没有选也去不掉：`standardIOUsesPseudoterminals` 为 true、`user` 为 `{active: true}`；说明里逐个写明了。
+    - `stop --via appservice [--signal kill|term]`（在 `archived`、`library` 之外的第三种；默认 `kill`）：经应用服务给应用自己的每个进程发信号并等回答；扩展进程不发。`--signal` 只能和 `--via appservice` 一起给。开头看进程和发完以后复查仍走 instruments 的只读通道，判定照旧由复查得出。
+    - `--wait-ms` 是所有信号回答加起来的总等待；等过了的那个进程记 `not_in_time`，它后面的不再发、记 `not_sent`（迟到的回答会被当成下一个进程的）。
+    - 给了这些选项时，答的行里写明用的是哪一种做法和哪个信号；拒绝的行也一样。
+  - **还要在真机上看的**（`acib` 的说明里列着）：那个写死的伪终端成员有没有实际影响、应用的标准输出接到了哪；用这种做法连着拉起两次还卡不卡；`--relaunch` 时前一个进程是怎么被结束的；不加 `--relaunch` 时手机怎么处理已在跑的应用；`kill` 和 `term` 各自的效果。
+
 ## v0.12.126
 
 本版是 v0.12.125 之后的 2 张 PR：#392 DA-2b-C1b #2043、#479 INST-HA #2045。
