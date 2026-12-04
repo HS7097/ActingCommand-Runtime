@@ -326,7 +326,7 @@ fn t512_a_task_prefix_reads_its_runs_alike_online_and_offline() {
                     .links()
                     .run_id()
                     .is_some_and(|run| daily.contains(run))
-                    && keep(*event)
+                    && keep(event)
             })
             .map(PersistedEvent::sequence)
             .collect::<Vec<_>>()

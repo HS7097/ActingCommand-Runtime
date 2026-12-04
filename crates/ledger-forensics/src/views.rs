@@ -204,5 +204,5 @@ fn resolve_instance_port(
 
 // Workflow #512: a task prefix read alike by the Runtime's view page and `query_view_page`.
 #[cfg(test)]
-#[path = "views/gate_512.rs"]
+#[path = "views/tests/gate_512.rs"]
 mod gate_512;
