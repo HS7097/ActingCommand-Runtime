@@ -715,7 +715,7 @@ fn b1_1b_2_a_restart_of_the_applied_file_leaves_the_summary_the_apply_left() {
 #[test]
 fn b1_1b_3_an_apply_stopped_after_any_step_restarts_to_the_completed_applys_state() {
     let ids = [instance_id(), instance_id(), instance_id()];
-    let reference = applied_and_restarted(ids).1.without_pause_revisions();
+    let reference = rootless(applied_and_restarted(ids).1.without_pause_revisions());
     for step in [
         ApplyStep::Paused,
         ApplyStep::Applied,
@@ -746,8 +746,23 @@ fn b1_1b_3_an_apply_stopped_after_any_step_restarts_to_the_completed_applys_stat
         let again = summary(&restarted);
         assert!(restarted.fatal_error().expect("runtime health").is_none());
         restarted.close().expect("close the restarted host");
-        assert_eq!(again.without_pause_revisions(), reference, "{step:?}");
+        assert_eq!(
+            rootless(again.without_pause_revisions()),
+            reference,
+            "{step:?}"
+        );
     }
+}
+
+/// `summary` with each recognition binding's path cut to its last component: two state roots
+/// hold the package each under its own directory, and the summaries of two roots are compared.
+fn rootless(mut summary: InstanceStateSummary) -> InstanceStateSummary {
+    for binding in summary.fact_refresh_bindings.values_mut() {
+        if let Some(name) = binding.path.file_name().map(PathBuf::from) {
+            binding.path = name;
+        }
+    }
+    summary
 }
 
 /// The problem of the refusal `outcome` carries.
@@ -1365,15 +1380,43 @@ fn place(packs: &Path, game: &str, server: &str, package: &str, schedule: &Value
 }
 
 /// One cycle of the host's own evaluation, over the policy inputs it holds, at the fixture's
-/// instant, the monotonic clock `step` check intervals after the first cycle's.
+/// instant, the monotonic clock `step` check intervals after the first cycle's. The cycle
+/// evaluates: one whose evaluation was skipped fails the test with the skips as recorded.
 fn cycle(host: &RuntimeHost, clock: &ManualRuntimeClock, step: u64) -> PolicyCycle {
     clock.set_unix_ms(POLICY_NOW_UNIX_MS);
     clock.set_monotonic_ms(POLICY_NOW_UNIX_MS + step * SHORT_INTERVAL_MS);
     // The host's capacity at the new time, as its capacity monitor samples it while time passes.
     let sample_capacity = host.capacity_sampler_for_test().expect("capacity owner");
     sample_capacity().expect("capacity sample");
-    host.evaluate_policy_cycle(PolicyTrigger::Recovery)
-        .unwrap_or_else(|error| panic!("cycle {step}: {error}"))
+    let cycle = host
+        .evaluate_policy_cycle(PolicyTrigger::Recovery)
+        .unwrap_or_else(|error| panic!("cycle {step}: {error}"));
+    assert!(
+        cycle.evaluation.is_some(),
+        "cycle {step} evaluates: {:#?}",
+        skipped_evaluations(host)
+    );
+    cycle
+}
+
+/// The `policy_evaluation_skipped` records of the ledger, each with its values and its causes as
+/// an outcome displays them, in ledger order.
+fn skipped_evaluations(host: &RuntimeHost) -> Vec<String> {
+    host.query_persisted_events_for_test(EventQuery {
+        event_type: Some(EventType::RuntimeFailed),
+        ..EventQuery::default()
+    })
+    .expect("the runtime.failed records")
+    .iter()
+    .filter_map(|event| match event.payload() {
+        EventPayload::Runtime(RuntimePayload::Failed(record))
+            if record.outcome().code().as_str() == "policy_evaluation_skipped" =>
+        {
+            Some(record.outcome().to_string())
+        }
+        _ => None,
+    })
+    .collect()
 }
 
 /// The intent `cycle` selected for `task_id` on `alias`.
