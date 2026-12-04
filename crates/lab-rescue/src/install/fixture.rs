@@ -6,15 +6,15 @@
 use super::host::{Host, Installer, NotFinished, NotRan, Ran, RunningImage};
 use super::manifest::{Speaks, parse_declaration};
 use super::runtime::{
-    Closed, ConfigSeen, Drained, InstanceSeen, PauseFailed, PauseSeen, PlanSeen, Resumed,
-    RuntimeLink, RuntimeSeen,
+    ChangeFailed, Closed, ConfigSeen, Drained, InstanceSeen, PauseFailed, PauseSeen, PlanSeen,
+    Resumed, RuntimeLink, RuntimeSeen,
 };
 use super::{Answer, execute};
 use crate::codes::ActingctlCode;
 use crate::watchdog::decide::LiveOwner;
 use crate::watchdog::start::{StartedProcess, StartedState, Target};
-use actingcommand_contract::SchedulingPauseReason;
 use actingcommand_contract::outcome::Outcome;
+use actingcommand_contract::{InstanceChange, InstanceChangeKind, SchedulingPauseReason};
 use actingcommand_lab_ops::devices::{AcibCall, AcibRun, AdbRun};
 use actingcommand_lab_ops::initiator;
 use serde_json::{Value, json};
@@ -1119,6 +1119,59 @@ pub(super) struct FakeRuntime {
     /// again with `instance.added` at the next revision, as a Runtime with Workflow #453 S2 answers
     /// for an entry its start left unapplied; none by default.
     pub(super) holds_at_release: RefCell<Vec<String>>,
+    /// Workflow #513 B1-2: the root whose files `ApplyInstanceChange` reads (none by default: every
+    /// one is refused `unsupported_change`, as by a Runtime that applies no change), how the next
+    /// ones are answered, one per request in order (none left: [`FakeChange::Judged`] with nothing
+    /// skipped), and the `config_sha256` of the `config.selection` the configuration facts carry
+    /// (none by default: no such fact).
+    pub(super) change_root: RefCell<Option<PathBuf>>,
+    pub(super) changes: RefCell<VecDeque<FakeChange>>,
+    pub(super) selection: RefCell<Option<String>>,
+}
+
+/// Workflow #513 B1-2: what an apply judged as the Runtime judges it leaves undone, for the checks
+/// after it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Skip {
+    Nothing,
+    /// The instance is not registered.
+    Registration,
+    /// The instance is registered and not held.
+    Hold,
+    /// `config.selection` keeps the file before.
+    Selection,
+}
+
+/// Workflow #513 B1-2: how the fake Runtime answers one `ApplyInstanceChange`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum FakeChange {
+    /// As the Runtime judges it: the file the request names (a dry run's part, else the root's
+    /// configuration file) must hold the request's hash (else Denied `config_changed`); its last
+    /// entry of `instances` is the instance added (one registered already: `unsupported_change`).
+    /// An apply registers it, holds it with `instance.added` and records the file as
+    /// `config.selection`, but what the [`Skip`] names.
+    Judged(Skip),
+    /// Denied `instance_change_refused` with this `instance_change_problem`.
+    Refused(&'static str),
+    /// The apply takes effect as judged, then the answer is Denied with this problem (a Runtime that
+    /// came up on the new file answers an apply of no change so).
+    AppliedThenRefused(&'static str),
+    /// No answer settles the request (the connection fails after it was sent); with `applied` the
+    /// apply took effect first.
+    Lost { applied: bool },
+}
+
+/// Workflow #513 B1-2: the Runtime's refusal of a change, `instance_change_refused` with `problem`,
+/// as the module's client receives it.
+fn change_refused(problem: &str) -> Outcome {
+    serde_json::from_value::<actingcommand_contract::outcome::OutcomeEnvelope>(json!({
+        "schema_version": "actingcommand.outcome.v1",
+        "code": "instance_change_refused",
+        "category": "error",
+        "values": {"instance_change_problem": problem},
+    }))
+    .expect("a received outcome")
+    .into_outcome()
 }
 
 impl FakeRuntime {
@@ -1163,6 +1216,9 @@ impl FakeRuntime {
             status_reads: RefCell::new(Vec::new()),
             pauses_at_start: RefCell::new(Vec::new()),
             holds_at_release: RefCell::new(Vec::new()),
+            change_root: RefCell::new(None),
+            changes: RefCell::new(VecDeque::new()),
+            selection: RefCell::new(None),
         }
     }
 
@@ -1415,6 +1471,7 @@ impl RuntimeLink for FakeRuntime {
             sources: self.sources.borrow().clone(),
             start,
             instruction_rows,
+            selection: self.selection.borrow().clone(),
         })
     }
 
@@ -1663,6 +1720,89 @@ impl RuntimeLink for FakeRuntime {
             *self.catalog.borrow_mut() = Some(next);
         }
         Ok(self.catalog.borrow().clone())
+    }
+
+    /// Workflow #513 B1-2: listed in `calls` as `dry run <hash>` or `apply <hash>`, answered as
+    /// the next of `changes` says.
+    fn apply_instance_change(
+        &self,
+        _state_root: &Path,
+        config_sha256: &str,
+        part: Option<&str>,
+        dry_run: bool,
+    ) -> Result<InstanceChange, ChangeFailed> {
+        if !self.running.get() {
+            return Err(ChangeFailed::Unknown(refused()));
+        }
+        let word = if dry_run { "dry run" } else { "apply" };
+        self.calls
+            .borrow_mut()
+            .push(format!("{word} {config_sha256}"));
+        let root = self.change_root.borrow().clone();
+        let next = self.changes.borrow_mut().pop_front();
+        let answer = match (next, &root) {
+            (Some(answer), _) => answer,
+            (None, Some(_)) => FakeChange::Judged(Skip::Nothing),
+            (None, None) => FakeChange::Refused("unsupported_change"),
+        };
+        let judged = |skip: Skip| -> Result<InstanceChange, ChangeFailed> {
+            let Some(root) = root.as_ref() else {
+                return Err(ChangeFailed::Refused(change_refused("unsupported_change")));
+            };
+            let bytes = fs::read(root.join(part.unwrap_or("actingd.config.json")))
+                .expect("the file the request names");
+            if format!("sha256:{}", sha256_hex(&bytes)) != config_sha256 {
+                return Err(ChangeFailed::Refused(change_refused("config_changed")));
+            }
+            let config: Value = serde_json::from_slice(&bytes).expect("the configuration's JSON");
+            let entry = config["instances"]
+                .as_array()
+                .and_then(|entries| entries.last())
+                .cloned()
+                .unwrap_or(Value::Null);
+            let alias = entry["alias"].as_str().unwrap_or_default().to_owned();
+            if self
+                .instances
+                .borrow()
+                .iter()
+                .any(|instance| instance.alias == alias)
+            {
+                return Err(ChangeFailed::Refused(change_refused("unsupported_change")));
+            }
+            if !dry_run {
+                if skip != Skip::Registration {
+                    self.register(&alias);
+                }
+                if skip != Skip::Hold {
+                    self.pause_as(&alias, actingcommand_contract::INSTANCE_ADDED_PAUSE_REASON);
+                }
+                if skip != Skip::Selection {
+                    *self.selection.borrow_mut() = Some(config_sha256.to_owned());
+                }
+            }
+            Ok(InstanceChange {
+                dry_run,
+                config_sha256: config_sha256.to_owned(),
+                kind: InstanceChangeKind::Add,
+                instance_alias: Some(alias),
+                instance_id: serde_json::from_value(entry["instance_id"].clone()).ok(),
+                changed_members: Vec::new(),
+            })
+        };
+        match answer {
+            FakeChange::Judged(skip) => judged(skip),
+            FakeChange::Refused(problem) => Err(ChangeFailed::Refused(change_refused(problem))),
+            FakeChange::AppliedThenRefused(problem) => {
+                judged(Skip::Nothing)?;
+                Err(ChangeFailed::Refused(change_refused(problem)))
+            }
+            FakeChange::Lost { applied } => {
+                if applied {
+                    judged(Skip::Nothing)?;
+                }
+                Err(ChangeFailed::Unknown(refused()))
+            }
+        }
     }
 }
 

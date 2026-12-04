@@ -118,12 +118,15 @@ pub(crate) fn candidate(
 /// file. The swap takes it as its part, `part` (a file name in the root), so nothing more is
 /// staged; `added` is what the command added, journalled as the input `input` ([`ADDED_INPUT`];
 /// Workflow #479 INST-H: or [`DEVICE_INPUT`]). Workflow #479 INST-H: `bindings`, the private
-/// binding file the command staged beside the live one, swapped in by the same operation.
+/// binding file the command staged beside the live one, swapped in by the same operation. Workflow
+/// #513 B1-2: `apply`, the running Runtime is asked to apply the added instance after the swap (the
+/// step `apply_change`, `super::instance_change`), with no hold.
 pub(crate) struct Staged {
     pub(crate) part: String,
     pub(crate) input: &'static str,
     pub(crate) added: Value,
     pub(crate) bindings: Option<BindingsSwap>,
+    pub(crate) apply: bool,
 }
 
 /// Workflow #479 INST-H (`contracts/install-cli.md`, "A handset"): the private binding file put in
@@ -409,10 +412,14 @@ const BACKUP_INPUT: &str = "backup";
 /// Workflow #453 S3 fix 1 (the coordinator's answer 3): whether the `config_replace` `operation`
 /// began while no Runtime answered (`config replace`, `config restore` or `instance add` while the
 /// Runtime is stopped): its journal holds no hold and no S0. Its `resume` and `undo` apply the
-/// stopped rule before anything is moved, as those of a placement begun while stopped do.
+/// stopped rule before anything is moved, as those of a placement begun while stopped do. Workflow
+/// #513 B1-2: an `instance add` that a running Runtime applies holds no hold and no S0 either, and
+/// is not cold: its journal has the step `apply_change`.
 pub(crate) fn is_cold(operation: &Operation<'_>) -> bool {
     let journal = operation.journal();
-    journal.s0.is_none() && journal.inputs.get("hold").is_none_or(Value::is_null)
+    journal.s0.is_none()
+        && journal.inputs.get("hold").is_none_or(Value::is_null)
+        && !super::instance_change::is_hot(journal)
 }
 
 /// Workflow #453 S3 fix 1: the state root and the writer lock's wait (`install.lock_wait_ms`) the
@@ -520,6 +527,19 @@ fn steps(
                 steps.push(bindings.swap(ms));
             }
         }
+    }
+    // Workflow #513 B1-2: the apply of the added instance, after the swaps, naming the
+    // configuration's swap (put back when the Runtime refuses the change).
+    if let Some(staged) = staged.filter(|staged| staged.apply) {
+        let swap = steps
+            .iter()
+            .position(|(kind, target, _)| *kind == StepKind::SwapFile && target == CONFIG_FILE)
+            .map_or(steps.len(), |index| index + 1);
+        steps.push(super::instance_change::planned(
+            candidate,
+            &staged.added,
+            swap,
+        ));
     }
     // The hold stays after the checks: the module reads `alive` first, then releases it.
     if hold.is_some() {
@@ -677,6 +697,23 @@ pub(crate) fn swap_failed(operation: &mut Operation<'_>, n: usize, cause: Outcom
         refusal = refusal.joined(CauseRelation::CausedBy, failure);
     }
     operation.interrupted(refusal)
+}
+
+/// Workflow #513 B1-2 (the coordinator's ruling 28): the configuration's swap step `n` of the
+/// `config_replace` `operation` put back as it was before the operation, once the running Runtime
+/// refused the change it was to apply ([`unswap`]: the candidate kept as its part again, the file it
+/// replaced renamed back; only the operation's own version is replaced, so a file another hand put
+/// there is never overwritten). One that cannot be put back is `swap_not_reversed` of the
+/// operation's command with `files` ([`file_records`]), caused by what kept it.
+pub(crate) fn put_back(operation: &Operation<'_>, n: usize) -> Result<(), Outcome> {
+    let paths = operation.paths();
+    let command = operation.journal().kind.location();
+    let intent = operation.intent::<SwapIntent>(n)?;
+    unswap(command, paths, &intent).map_err(|failure| {
+        super::refusal(command, InstallRefusal::SwapNotReversed)
+            .files(file_records(paths, &intent))
+            .joined(CauseRelation::CausedBy, failure)
+    })
 }
 
 /// Workflow #479 INST-H fix round 1: the files of the swap `intent` as `swap_not_reversed` reports

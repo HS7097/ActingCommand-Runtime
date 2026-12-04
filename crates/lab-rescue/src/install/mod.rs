@@ -34,6 +34,9 @@ pub(crate) mod hold;
 pub(crate) mod host;
 // Workflow #421 INST-5 (first slice): the rescue module's `instance add`, its candidate.
 pub(crate) mod instance_add;
+// Workflow #513 B1-2: the rescue module's `instance add` applied by a running Runtime, without a
+// restart: its dry run, its step `apply_change` and the undo's refusal after it.
+pub(crate) mod instance_change;
 // Workflow #479 INST-H: the rescue module's `instance device`, its candidate.
 pub(crate) mod instance_device;
 pub(crate) mod journal;
@@ -233,6 +236,10 @@ mod gate_429_rb1;
 // wait, and fails at once on any other refusal.
 #[cfg(test)]
 mod gate_503_sd1;
+// Test-only: Workflow #513 B1-2, the rescue module's `instance add` applied by a running Runtime
+// without a restart, its way back to the restart, `op resume` and `undo`.
+#[cfg(test)]
+mod gate_513_b1_2;
 
 pub(crate) use host::{Host, SystemHost};
 // Workflow #421 INST-1, watchdog row 7a″: what the watchdog and `actingctl start` read.

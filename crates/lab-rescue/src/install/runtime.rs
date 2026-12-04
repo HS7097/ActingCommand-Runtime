@@ -14,13 +14,13 @@ use crate::watchdog::observe;
 use crate::watchdog::start::{self, StartedProcess, Target, TickSeams};
 use actingcommand_contract::outcome::{Category, IoOp, Outcome};
 use actingcommand_contract::{
-    CONFIG_OVERRIDES_FACT_KEY, CONFIG_PARAMETERS_FACT_PREFIX, CONFIG_START_FACT_KEY,
-    ControlGateCode, FactScalar, FactValue, OwnerEpoch, RuntimeResult,
-    ScheduleCandidateEligibility, SchedulingPauseExpectation, SchedulingPauseMode,
-    SchedulingPauseReason, SchedulingPauseScope,
+    CONFIG_OVERRIDES_FACT_KEY, CONFIG_PARAMETERS_FACT_PREFIX, CONFIG_SELECTION_FACT_KEY,
+    CONFIG_START_FACT_KEY, ControlGateCode, FactScalar, FactValue, InstanceChange, OwnerEpoch,
+    RuntimeReceiptState, RuntimeResult, ScheduleCandidateEligibility, SchedulingPauseExpectation,
+    SchedulingPauseMode, SchedulingPauseReason, SchedulingPauseScope,
 };
 use actingcommand_lab_ops::initiator::Initiator;
-use actingcommand_runtime_client::{RuntimeClient, SchedulingPauseAnswer};
+use actingcommand_runtime_client::{ClientCode, RuntimeClient, SchedulingPauseAnswer};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -121,13 +121,29 @@ impl RuntimeSeen {
 /// (`start_row`); `None` when the Runtime records none (a build before 0.12.59). Workflow #479
 /// INST-H fix round 1: and the rows of `host.config_overrides` whole, each field as its fact scalar
 /// (`{type, value}`), as a start restores them (`instruction_rows`), which the Lab hands to
-/// check-config's `--instructions` and never prints.
+/// check-config's `--instructions` and never prints. Workflow #513 B1-2: and the configuration file
+/// the Runtime uses, the `config_sha256` (`sha256:<hex>`) of its `config.selection` fact's row
+/// (`selection`; `None` when it records none).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct ConfigSeen {
     pub(crate) instructions: Vec<(String, String)>,
     pub(crate) sources: BTreeMap<String, String>,
     pub(crate) start: Option<Value>,
     pub(crate) instruction_rows: Vec<Value>,
+    pub(crate) selection: Option<String>,
+}
+
+/// Workflow #513 B1-2 (`contracts/runtime-interface.md`, "Changing one instance while the Runtime
+/// runs"): why an `ApplyInstanceChange` gave no change.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum ChangeFailed {
+    /// The Runtime refused it (a Denied receipt: `instance_change_refused` with its
+    /// `instance_change_problem`, or another refusal at its door), or it does not know the request
+    /// (`runtime_operation_unsupported`): it wrote nothing. The Runtime's or the client's outcome.
+    Refused(Outcome),
+    /// No answer settles it (the connection or the receipt failed, the Runtime stopped, an answer
+    /// that does not hold together): the effect of an apply is not known. The client's outcome.
+    Unknown(Outcome),
 }
 
 /// One instance of the latest policy evaluation: its earliest wake, its selected decision and
@@ -284,6 +300,17 @@ pub(crate) trait RuntimeLink {
     /// (`ScheduleExplanation`'s `catalog_hash`); `None` before its first evaluated cycle. The
     /// rescue module's `place` waits for a new composition by it.
     fn catalog_hash(&self, state_root: &Path) -> Result<Option<String>, Outcome>;
+    /// Workflow #513 B1-2: `ApplyInstanceChange` (`runtime-client` 21): with `dry_run` the
+    /// candidate `part` (a file name beside the configuration file) whose hash is `config_sha256`
+    /// (`sha256:<hex>`), judged and nothing changed; without it the configuration file itself,
+    /// applied. The change the Runtime answered, or why it gave none ([`ChangeFailed`]).
+    fn apply_instance_change(
+        &self,
+        state_root: &Path,
+        config_sha256: &str,
+        part: Option<&str>,
+        dry_run: bool,
+    ) -> Result<InstanceChange, ChangeFailed>;
 }
 
 /// The machine's Runtime. Workflow #434 LAB-6S2-B1: every connection it makes declares the word
@@ -442,6 +469,11 @@ impl RuntimeLink for SystemRuntime {
                 && let Some(row) = rows.first()
             {
                 seen.start = Some(start_row(row));
+            } else if record.key == CONFIG_SELECTION_FACT_KEY
+                && let Some(row) = rows.first()
+            {
+                // Workflow #513 B1-2: the file the Runtime uses.
+                seen.selection = scalar_text(row.get("config_sha256"));
             }
         }
         seen.instructions.sort();
@@ -672,5 +704,30 @@ impl RuntimeLink for SystemRuntime {
 
     fn answering_owner(&self, state_root: &Path) -> Option<LiveOwner> {
         start::system_as(self.initiator).answering_owner(state_root)
+    }
+
+    fn apply_instance_change(
+        &self,
+        state_root: &Path,
+        config_sha256: &str,
+        part: Option<&str>,
+        dry_run: bool,
+    ) -> Result<InstanceChange, ChangeFailed> {
+        let client = connect(state_root, self.initiator).map_err(ChangeFailed::Unknown)?;
+        client
+            .apply_instance_change(config_sha256, part, dry_run)
+            .map_err(|error| {
+                // A Denied receipt, or a request the Runtime does not know (the client's settled
+                // conclusion), changed nothing; every other failure leaves the effect unknown.
+                let denied = error
+                    .received_receipt()
+                    .is_some_and(|receipt| receipt.state() == RuntimeReceiptState::Denied);
+                let outcome = error.outcome();
+                if denied || outcome.is(ClientCode::RuntimeOperationUnsupported) {
+                    ChangeFailed::Refused(outcome)
+                } else {
+                    ChangeFailed::Unknown(outcome)
+                }
+            })
     }
 }

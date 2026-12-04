@@ -191,6 +191,8 @@ pub(crate) fn step(
         StepKind::PackItem => super::place::item_step(operation, n, loaded, notes),
         // Workflow #453 S9: the rescue module's `vision place`.
         StepKind::VisionFile => super::vision::file_step(operation, n),
+        // Workflow #513 B1-2: the apply of the rescue module's `instance add` without a restart.
+        StepKind::ApplyChange => super::instance_change::apply_step(operation, n, loaded),
         _ => Err(state_invalid(
             operation.journal().kind.location(),
             operation.paths().journal(operation.id()),

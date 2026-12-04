@@ -3379,6 +3379,20 @@ tests = [
 ]
 incident = ["#513 B0"]
 
+# Workflow #513 B1-2 (0.12.132; the coordinator's work order and rulings 27 to 31 on board #513; contracts/install-cli.md, "Without a restart"), the Lab's rescue module on fake roots whose Runtime manifest declares runtime-client [12, 21] and a fake Runtime that judges ApplyInstanceChange from the root's files: instance add asks the dry run, then (the one instance added) swaps the candidate in and asks the apply of the new file's hash, and nothing else (no pause, no shutdown, no start), the new entry starting paused, the steps check_config, dry_run and apply, one config_replace journal with no hold, S0 or guards (stage_file, swap_file, apply_change); a Runtime that declares 20, and a dry run refused not_single_instance, subsystems_changed or unsupported_change, take the restart path with the requests of before one by one; another dry run refusal is config_refused_by_target with nothing changed; a refused apply puts the file back (the swap undone) and takes the restart path for those three problems, fails for another, and is the change applied when the Runtime uses the new file already; an apply with no answer leaves the file and the journal for op resume, which sends it again while the old file is in use, sends nothing once the new one is, and finishes by the stopped rule with no Runtime; undo puts the old file back before the apply is sent and is refused change_applied after; an instance not registered, not held, or another selection fails post_check_failed naming that check alone.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-rescue::lib::install::gate_513_b1_2::b12_t1_the_hot_path_applies_without_a_hold_or_a_restart",
+    "actingcommand-lab-rescue::lib::install::gate_513_b1_2::b12_t2_below_21_or_a_restart_problem_takes_the_restart_path_unchanged",
+    "actingcommand-lab-rescue::lib::install::gate_513_b1_2::b12_t3_another_dry_run_refusal_refuses_and_changes_nothing",
+    "actingcommand-lab-rescue::lib::install::gate_513_b1_2::b12_t4_a_refused_apply_puts_the_file_back",
+    "actingcommand-lab-rescue::lib::install::gate_513_b1_2::b12_t5_an_unanswered_apply_is_finished_by_op_resume",
+    "actingcommand-lab-rescue::lib::install::gate_513_b1_2::b12_t6_undo_puts_the_file_back_before_the_apply_and_refuses_after",
+    "actingcommand-lab-rescue::lib::install::gate_513_b1_2::b12_t7_each_check_after_the_apply_fails_alone",
+]
+incident = ["#513 B1-2"]
+
 # #479 TPL-OFFLINE (0.12.120; brief rd-1123/brief-479-tpl-offline.md; contracts/runtime-config.md, "Template allowance", "Offline"; contracts/lab-operations.json, the parameter template_allowance_milli), actinglab on a synthetic neutral package and saved frame, no Runtime: every offline reading of a saved frame that judges templates takes --template-allowance-milli (MCP template_allowance_milli), an instance's template allowance, and judges by the evaluator's own rule a run takes. One frame and one template whose threshold is 0.024 above its score there: recognize and is-visible fail without it, with 0 and with 20 (reached neither) and pass with 30 (reached allowance, the declared threshold kept); detect-page, current-page and observe see the page that forbids the template without it and the page that requires it with 30; layout probe probes under it. The eleven rows (observe, do, ensure, wait on their --scene paths, recognize, is-visible, detect-page, current-page, tap-target, navigate, layout probe) answer template_allowance_milli only when given, recognize otherwise the same; 81 is validation_failed out_of_range with range_min 0 and range_max 80 (the instance key's range), a word wrong_type, 80 taken, and the --capture forms refuse it conflicting; without it recognize keeps its members and no reader's answer mentions an allowance; the MCP face takes the member and refuses 81.
 [[gate]]
 coverage = "Y"

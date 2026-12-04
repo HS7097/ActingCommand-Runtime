@@ -186,6 +186,23 @@ pub(crate) fn undo(words: &[&str], host: &dyn Host, face: super::Face) -> Result
     if kind == OperationKind::New {
         return super::new::undo(operation, host, face);
     }
+    // Workflow #513 B1-2 (the coordinator's ruling 29): an `instance add` a running Runtime was
+    // asked to apply is undone under the writer lock, its journal read again under it, and only
+    // while its apply was not sent: once sent, answered or not, only removing the instance takes it
+    // back (`change_applied`).
+    let _hot_lock = if kind == OperationKind::ConfigReplace
+        && super::instance_change::is_hot(operation.journal())
+    {
+        let (_, lock_wait_ms) = super::config_swap::stopped_target(&paths, &operation, UNDO)?;
+        let lock = WriterLock::take(&paths, lock_wait_ms, UNDO)?;
+        operation = Operation::load(host, &paths, operation_id, UNDO)?;
+        if let Some(refusal) = super::instance_change::undo_refused(&operation) {
+            return Err(refusal);
+        }
+        Some(lock)
+    } else {
+        None
+    };
     let changes_program = matches!(kind, OperationKind::Update | OperationKind::Rollback);
     // Workflow #421 INST-2: a composite update starts the Runtime; its program files are never
     // reversed under a running actingd.
@@ -448,7 +465,8 @@ pub(crate) fn reverse_step(
         // Workflow #453 S9: a file of the rescue module's `vision place`, reversed as a swap.
         StepKind::VisionFile => super::vision::reverse_file(step, ms2)?,
         // Workflow #421 INST-2: the hold, the close, the start, the checks, the release and
-        // a rollback's reversal change no file; a pause stays until `release-hold`.
+        // a rollback's reversal change no file; a pause stays until `release-hold`. Workflow #513
+        // B1-2: an apply changes no file (an undo after it was sent is refused before this).
         StepKind::VerifyTree
         | StepKind::LedgerVerify
         | StepKind::Pause
@@ -456,7 +474,8 @@ pub(crate) fn reverse_step(
         | StepKind::Start
         | StepKind::PostCheck
         | StepKind::ReleaseHold
-        | StepKind::ReverseFiles => Vec::new(),
+        | StepKind::ReverseFiles
+        | StepKind::ApplyChange => Vec::new(),
     })
 }
 

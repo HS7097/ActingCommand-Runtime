@@ -62,6 +62,9 @@ pub(crate) enum StepKind {
     // person gave to `.part`, a file in its place kept as `.old-<ms>`, the part renamed in, each
     // checked against the manifest's pin.
     VisionFile,
+    // Workflow #513 B1-2: the running Runtime asked to apply the instance the rescue module's
+    // `instance add` swapped in (`ApplyInstanceChange`), then checked (`super::instance_change`).
+    ApplyChange,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
