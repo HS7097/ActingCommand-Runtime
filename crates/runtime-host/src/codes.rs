@@ -3275,6 +3275,8 @@ pub(crate) mod test_spellings {
             // #411 A51: a test latches a condition in the Runtime's fatal state.
             MarkRuntimeFatalForTest => "mark_runtime_fatal_for_test",
             ObserveTestPerformanceControl => "observe_test_performance_control",
+            // #503 PERF-GATE: a test runs the controller's step of one performance tick.
+            PerformanceTickForTest => "performance_tick_for_test",
             PersistContainedTaskStabilityComparison => "persist_contained_task_stability_comparison",
             // #385 P-k: a test pins the pacing factor an instance's runs are handed.
             PinPacingFactorForTest => "pin_pacing_factor_for_test",

@@ -18,8 +18,14 @@ measurement" below), and a recorded pressure still exempts a recoverable
 failure from the consecutive-failure escalation. A sample with third-party
 pressure and no responsiveness score targets Normal: it never escalates, and
 it counts as a measured recovery sample, also while work runs, as one at
-pressure 1 000 or below already did; only a tick without any fresh sample
-follows "Recovery without evidence" below. An escalation's reason is
+pressure 1 000 or below already did. #503 PERF-GATE (since 0.12.133; the
+coordinator's rulings of 12-05): so does every tick with a fresh host sample
+and no fresh score whose third-party pressure could not be read (its process
+metrics unavailable): pressure moves no level, so reading it or not changes no
+target. Its unknown pressure stays unrecorded, never 0. Such a sample also
+breaks a run of low scores: an escalation still takes its samples in a row.
+Only a tick without any fresh sample follows "Recovery without evidence"
+below. An escalation's reason is
 therefore always `responsiveness_pressure` and a recovery's `recovery`; the
 reasons `third_party_contention` and `fullscreen_contention` are no longer
 produced and stay readable in earlier records.
@@ -103,14 +109,25 @@ Limits").
 
 ## Responsiveness input
 
-Host responsiveness measures execution spans: `recognition_latency_ms`
-(1,000 ms target), `action_effect_latency_ms` (1,500 ms), `touch_response_us`
-(100,000 us) and `capture_acquire_us` (250,000 us). Each measured span scores
-10,000 at or below its target and `floor(target * 10,000 / actual)` above it;
-the monitor uses the lowest score from fresh signals within the latest 64
-pipeline entries. Freshness is `performance.monitor.control_freshness_multiplier`
-sample intervals (default 2; Workflow #385 PM-CFG), and consumed or expired
-signals do not supply another observation.
+Host responsiveness measures the host's own work alone (#503 PERF-GATE, since
+0.12.133; the coordinator's rulings of 12-05): `recognition_latency_ms`
+(1,000 ms target) on every instance; `touch_response_us` (100,000 us) of a tap
+only, an `input.committed` whose action is `input.tap` as the shadow
+measurement judges it; and `capture_acquire_us` (250,000 us). The touch
+response and the acquisition score only on an instance that is no handset (an
+emulator or a fixture; a handset is an instance registered as a phone, of any
+device system). A gesture's touch response holds its own declared duration, a
+handset's spans the phone's time, and `action_effect_latency_ms` the game's
+reaction to an input with the package's declared waits: none of them scores,
+on any instance. Each measured span scores 10,000 at or below its target and
+`floor(target * 10,000 / actual)` above it; the monitor uses the lowest score
+from fresh signals within the latest 64 pipeline entries. Freshness is
+`performance.monitor.control_freshness_multiplier` sample intervals (default
+2; Workflow #385 PM-CFG), and consumed or expired signals do not supply
+another observation. A span that scores nothing is kept all the same: it makes
+a pipeline sample (the Runtime is working, "Recovery without evidence" below)
+and stays in stutter events, `perf_context`, the summary's maxima and the
+shadow measurement, unchanged.
 
 `frame_gap_ms` describes frame arrival cadence, including declared observation
 waits and time without work. `capture_latency_ms` is the event-to-event capture
@@ -119,9 +136,9 @@ context's `max_frame_gap_ms` and `max_capture_latency_ms` (also in a policy
 failure's `perf_context`), the bounded context queue, the summary and related
 diagnostic event chains. Neither contributes a responsiveness score. A signal
 containing only these two supplies no responsiveness measurement: the field
-remains `None`, and a control observation
-exists only when another fresh scoring signal or usable system-pressure sample
-exists. System pressure keeps its own source timestamp and coverage rules;
+remains `None`, and a control observation exists only when another fresh
+scoring signal or a fresh host sample exists, its process metrics read or not.
+System pressure keeps its own source timestamp and coverage rules;
 unavailable process coverage remains unknown. The original sampler-failure,
 idle-recovery, controller and admission rules below continue to apply.
 
@@ -130,8 +147,13 @@ idle-recovery, controller and admission rules below continue to apply.
 Every performance tick reaches the controller. A tick without a fresh sample
 changes no level and no transition evidence while the Runtime has owned work:
 a pipeline sample within the control freshness window
-(`control_freshness_multiplier` sample intervals), a lease held on any
-instance, or an admitted policy dispatch.
+(`control_freshness_multiplier` sample intervals), or a lease held on any
+instance or an admitted policy dispatch while a pipeline sample lies within
+the latest 60 000 ms (#503 PERF-GATE, since 0.12.133; the coordinator's rulings
+of 12-05; the controller's own value, which no configuration key sets). A key
+held with the pipeline still for longer, whoever holds it (an automatic
+emulator start waiting at its start gate keeps its key, renewed, with no
+deadline), no longer bars this exit.
 Without owned work, and while the global level or any instance level is above
 Normal, such a tick counts as one recovery sample toward Normal under the same
 `recovery_samples`, transition cooldown, one level per transition and one
@@ -139,9 +161,11 @@ instance per transition as a measured recovery; instances then have no
 arbitration input, so instance id order decides. Its
 `PerformanceBalanceChanged` events carry reason `Recovery`, `recovery: true`
 and neither `host_responsiveness_basis_points` nor
-`third_party_pressure_basis_points`; a measured recovery always carries at
-least one of them. This is a liveness exit, not a measured zero: an unknown
-pressure stays unrecorded.
+`third_party_pressure_basis_points`. A measured recovery carries each of them
+it has; one from a fresh host sample with no score and an unreadable pressure
+carries neither, so the two fields no longer tell the two kinds of recovery
+apart (#503 PERF-GATE). This is a liveness exit, not a measured zero: an
+unknown pressure stays unrecorded.
 
 A clock jump is measured against the controller's latest input, a sample or
 a tick without a fresh sample: a tick earlier than the previous tick, a

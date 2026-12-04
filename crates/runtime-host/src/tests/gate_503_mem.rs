@@ -64,14 +64,14 @@ const GATE_CODES: [HostCode; 3] = [
 /// The commit seam: the reads of a script in order, then `fallback`'s value of `LIMIT`, or a
 /// failed read (`performance_memory_status_failed`) while `failing`; each read is also sent to
 /// `reads`.
-struct ScriptedCommit {
+pub(super) struct ScriptedCommit {
     fallback: Arc<AtomicU64>,
     failing: Arc<AtomicBool>,
     reads: mpsc::Receiver<CommitReadForTest>,
     seam: CommitSampleForTest,
 }
 
-fn scripted_commit(script: Vec<u64>, fallback: u64) -> ScriptedCommit {
+pub(super) fn scripted_commit(script: Vec<u64>, fallback: u64) -> ScriptedCommit {
     let script = std::sync::Mutex::new(VecDeque::from(script));
     let fallback = Arc::new(AtomicU64::new(fallback));
     let failing = Arc::new(AtomicBool::new(false));
@@ -117,7 +117,7 @@ fn available(read: CommitReadForTest) -> u64 {
 /// the instances `starting` name `start_emulator`, in this order; `configure` adds to the
 /// configuration. #503 MEM-4: its configuration is `manifest` of an empty file unless `configure`
 /// installs another.
-fn mem_host(
+pub(super) fn mem_host(
     root: &TempDir,
     instances: &[(&str, InstanceId, &Arc<FakeState>)],
     starting: &[&str],
