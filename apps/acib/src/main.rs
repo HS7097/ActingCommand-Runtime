@@ -87,7 +87,8 @@ fn run(invocation: Invocation, started: Instant) -> Printed {
     } = invocation;
     let (command, device, via) = (request.name(), request.device(), request.via());
     // (ACIB-3d) A line of `stop` names the way of its kill requests, a refusal too; (ACIB-APPSVC)
-    // a line of `launch` or `stop` given `--via appservice` names that way.
+    // a line of `launch` or `stop` given `--via appservice` (ACIB-DEFAULT: or no `--via`) names
+    // that way.
     let stop_way = request.stop_way();
     let service_way = request.service_way();
     let runtime = match tokio::runtime::Builder::new_current_thread()
