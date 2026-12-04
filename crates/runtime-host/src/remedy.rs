@@ -142,6 +142,30 @@ pub(crate) struct BuiltTable {
     /// evaluation builds the table again, and until then no reader takes it for the one the next
     /// evaluation keeps. Memory only.
     files_changed: bool,
+    /// Workflow #513 B1-1b: the instances (alias, server, game) the table was built over, and
+    /// whether an instance was added while the Runtime runs since it was built
+    /// (`RemedyState::note_instances_changed`): the next evaluation builds it again over the
+    /// instances the policy inputs name, and until then no reader takes it for the one that
+    /// evaluation keeps. Memory only.
+    instances: BTreeSet<InstanceIdentity>,
+    instances_changed: bool,
+}
+
+/// Workflow #513 B1-1b: what a table reads of an instance (`covers`): its alias, server and game.
+type InstanceIdentity = [String; 3];
+
+/// The identities of `instances`.
+fn instance_identities(instances: &[InstanceSnapshot]) -> BTreeSet<InstanceIdentity> {
+    instances
+        .iter()
+        .map(|instance| {
+            [
+                instance.instance_id.clone(),
+                instance.server_id.clone(),
+                instance.game_id.clone(),
+            ]
+        })
+        .collect()
 }
 
 impl BuiltTable {
@@ -220,10 +244,18 @@ impl BuiltTable {
     }
 
     /// #503 PLACE-R (register §1.569): whether the workbench's check found the packages' files
-    /// changed since this table was built, so the next evaluation builds it again
-    /// ([`RemedyState::table_due`]) and the goal page does not take it for the table in force.
-    pub(crate) fn files_changed(&self) -> bool {
-        self.files_changed
+    /// changed since this table was built, or (Workflow #513 B1-1b) an instance was added since,
+    /// so the next evaluation builds it again ([`RemedyState::table_due`]) and the goal page does
+    /// not take it for the table in force.
+    pub(crate) fn changed_since_built(&self) -> bool {
+        self.files_changed || self.instances_changed
+    }
+
+    /// Workflow #513 B1-1b, tests only: the instances (alias, server, game) the table was built
+    /// over.
+    #[cfg(test)]
+    pub(crate) fn instances_for_test(&self) -> &BTreeSet<[String; 3]> {
+        &self.instances
     }
 
     /// UPD-1: the catalog tasks whose bound package declares `store_update`; position 4a lets
@@ -395,6 +427,8 @@ pub(crate) fn build_table(
         built_at_unix_ms,
         variables,
         files_changed: false,
+        instances: instance_identities(instances),
+        instances_changed: false,
     }
 }
 
@@ -843,6 +877,9 @@ pub(crate) struct RemedyState {
     active: bool,
     /// The signals the last evaluation decided, not yet in the projection, for the recorder.
     pending: Vec<PolicyPlanningSignalEventData>,
+    /// Workflow #513 B1-1b: the instances the policy inputs name since an instance was added
+    /// while the Runtime runs (`None` before any): a table built over others is built again.
+    instances_in_effect: Option<BTreeSet<InstanceIdentity>>,
 }
 
 impl RemedyState {
@@ -900,7 +937,11 @@ impl RemedyState {
     /// found the packages' files changed since it was built ([`Self::note_package_files_changed`]),
     /// so a placement that changes a package and not the catalogue is read at once; or, while a
     /// round is open or a stop is recorded, at most once per `interval_ms` (a package fixed in place
-    /// is seen without a restart, as the suspension lift checks see it).
+    /// is seen without a restart, as the suspension lift checks see it). Workflow #513 B1-1b (the
+    /// coordinator's ruling): or an instance was added while the Runtime runs since it was built
+    /// ([`Self::note_instances_changed`]), or it was built over other instances than the policy
+    /// inputs name since one was (an evaluation whose inputs were read before the change built
+    /// it), so the table and its variable table are built over the instances in effect.
     pub(crate) fn table_due(
         &self,
         catalog_hash: &str,
@@ -914,6 +955,15 @@ impl RemedyState {
             Some(table) if table.catalog_hash != catalog_hash => true,
             Some(table) if table.manifest_digest.as_deref() != manifest_digest => true,
             Some(table) if table.files_changed => true,
+            Some(table)
+                if table.instances_changed
+                    || self
+                        .instances_in_effect
+                        .as_ref()
+                        .is_some_and(|instances| *instances != table.instances) =>
+            {
+                true
+            }
             Some(table) => {
                 // UPD-1 (design §4.2): an instance that waits for its client update rebuilds the
                 // table at the same interval, so a store update package placed in place counts.
@@ -930,6 +980,17 @@ impl RemedyState {
     pub(crate) fn note_package_files_changed(&mut self) {
         if let Some(table) = &mut self.table {
             table.files_changed = true;
+        }
+    }
+
+    /// Workflow #513 B1-1b (the coordinator's ruling): an instance was added while the Runtime
+    /// runs, and the policy inputs now name `instances`. The table in effect stays the one the
+    /// runs in flight were admitted with, and their settlements read it, until an evaluation
+    /// builds it again over those instances ([`Self::table_due`]); nothing is read here.
+    pub(crate) fn note_instances_changed(&mut self, instances: &[InstanceSnapshot]) {
+        self.instances_in_effect = Some(instance_identities(instances));
+        if let Some(table) = &mut self.table {
+            table.instances_changed = true;
         }
     }
 

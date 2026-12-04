@@ -8,11 +8,15 @@
 //!   The daemon hands it an [`InstanceReassembler`] (`RuntimeHostConfig::with_instance_reassembler`)
 //!   that reads a candidate file beside its configuration file (a dry run), or the configuration
 //!   file itself (an apply, B1-1b), as its start reads that file, with the start's own assembly,
-//!   adb requirement, resource package admission and recognition bindings, and compares the file's
-//!   canonical form with that of the configuration in use: the two, each without the one
-//!   instance's `instances[]` entry and its `policy.facts.instances` row, must be equal
-//!   ([`ReassembledCandidate`]); it refuses what is not one instance's change
-//!   ([`InstanceChangeRefusal`]).
+//!   adb requirement and recognition bindings, and compares the file's canonical form with that of
+//!   the configuration in use: the two, each without the one instance's `instances[]` entry and
+//!   its `policy.facts.instances` row, must be equal ([`ReassembledCandidate`]); it refuses what is
+//!   not one instance's change ([`InstanceChangeRefusal`]). Workflow #513 B1-1b: of the resource
+//!   packages it admits the one instance's alone, so a package of another instance broken on disk
+//!   since the start is refused only by the next start of the file; and a Runtime started from an
+//!   installation's selection (its configuration a generation's file, pinned by its hash) refuses
+//!   both, `unsupported_change` naming that `generation`: a later slice sets how a change is
+//!   made there.
 //! - **The host's checks.** A `config_sha256` that is not `sha256:` and 64 lowercase hexadecimal
 //!   digits is refused before the reader is asked (`config_changed`). The candidate's file layer
 //!   passes the whole-section checks a start makes, and every check that asks which instances are
@@ -103,8 +107,9 @@ pub enum AddedInstance {
 /// discovery (the backend table's own, `InstanceRegistry::discover_for_change`).
 pub trait DeferredInstanceRegistration: Send {
     /// The entry's registration from `report`, as the start resolves it; its refusal (no match,
-    /// several, a conflict of a declared value, an emulator another entry shares undeclared) is
-    /// `discovery_failed` with the start's refusal as its cause.
+    /// several, a conflict of a declared value) is `discovery_failed` with the start's refusal as
+    /// its cause, and an emulator another entry shares outside one device group (the start's
+    /// `undeclared_shared_device`) `candidate_invalid`, since the file declares no group for them.
     fn resolve(
         self: Box<Self>,
         report: &actingcommand_device::MumuDiscoveryReport,
@@ -113,13 +118,15 @@ pub trait DeferredInstanceRegistration: Send {
 
 /// Why the daemon's reader, or the host, refused a change (module documentation): the problem,
 /// the instance it is about, the key paths or configuration keys it names, the other instances it
-/// would reach, and the refusal behind it.
+/// would reach, (Workflow #513 B1-1b) the installation's generation the Runtime runs from, and
+/// the refusal behind it.
 #[derive(Debug, Clone)]
 pub struct InstanceChangeRefusal {
     problem: InstanceChangeProblem,
     alias: Option<String>,
     keys: Vec<String>,
     aliases: Vec<String>,
+    generation: Option<u64>,
     cause: Option<Outcome>,
 }
 
@@ -130,6 +137,7 @@ impl InstanceChangeRefusal {
             alias: None,
             keys: Vec::new(),
             aliases: Vec::new(),
+            generation: None,
             cause: None,
         }
     }
@@ -154,6 +162,11 @@ impl InstanceChangeRefusal {
         self.cause.as_ref()
     }
 
+    /// Workflow #513 B1-1b: the installation's generation the refusal names, if it names one.
+    pub fn generation(&self) -> Option<u64> {
+        self.generation
+    }
+
     /// The refusal about the instance `alias`.
     pub fn with_alias(mut self, alias: impl Into<String>) -> Self {
         self.alias = Some(alias.into());
@@ -172,6 +185,13 @@ impl InstanceChangeRefusal {
         self
     }
 
+    /// Workflow #513 B1-1b: the refusal of a Runtime started from the installation's
+    /// `generation` (`unsupported_change`).
+    pub fn with_generation(mut self, generation: u64) -> Self {
+        self.generation = Some(generation);
+        self
+    }
+
     /// The refusal with the refusal behind it.
     pub fn caused_by(mut self, cause: Outcome) -> Self {
         self.cause = Some(cause);
@@ -185,6 +205,7 @@ impl InstanceChangeRefusal {
             alias,
             keys,
             aliases,
+            generation,
             cause,
         } = self;
         let error = RuntimeHostError::request(
@@ -202,6 +223,10 @@ impl InstanceChangeRefusal {
                 outcome
             } else {
                 outcome.keys(keys)
+            };
+            let outcome = match generation {
+                Some(generation) => outcome.generation(generation),
+                None => outcome,
             };
             if aliases.is_empty() {
                 outcome

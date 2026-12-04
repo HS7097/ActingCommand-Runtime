@@ -242,17 +242,20 @@ impl HostShared {
     }
 
     /// Workflow #513 B1-1b (`instance_add.rs`): the admission of one instance added while the
-    /// Runtime runs, after the start's admission ended: under the policy's lock, then the policy
-    /// inputs' and then the registered set's (lock order `policy` -> `policy_inputs` ->
-    /// `registered_instances`, the instance table and the backend table's map leaves under them),
-    /// its backend registered (`staged`, into `registry`), its record into the table and its
-    /// registration into the registered set, by the start's step for one instance, and the policy
-    /// inputs replaced by `policy_inputs`, the applied file's. An evaluation reads the inputs and
-    /// the registered set under the policy's lock, so it sees both before the change or both after
-    /// it. An alias or id already registered, and an admission before the start's ended, are the
-    /// Runtime's own failures. Nothing is recorded.
+    /// Runtime runs, after the start's admission ended. The caller holds the policy's lock
+    /// (`policy`); under it the policy inputs' and then the registered set's (lock order `policy`
+    /// -> `policy_inputs` -> `registered_instances`, the instance table and the backend table's
+    /// map leaves under them, all let go on return): its backend registered (`staged`, into
+    /// `registry`), its record into the table and its registration into the registered set, by
+    /// the start's step for one instance, and the policy inputs replaced by `policy_inputs`, the
+    /// applied file's; the remedy table, with its variable table, is marked to be built again by
+    /// the next evaluation over the instances those inputs name (the coordinator's ruling). An
+    /// evaluation reads the inputs and the registered set under the policy's lock, so it sees both
+    /// before the change or both after it. An alias or id already registered, and an admission
+    /// before the start's ended, are the Runtime's own failures. Nothing is recorded.
     pub(super) fn admit_instance_live(
         &self,
+        policy: &mut PolicyHost,
         instance: RegisteredInstance,
         record: InstanceRecord,
         staged: crate::StagedInstance,
@@ -260,7 +263,6 @@ impl HostShared {
         policy_inputs: Option<PolicyInputSnapshot>,
     ) -> RuntimeHostResult<()> {
         let instance_id = instance.instance_id();
-        let _policy = lock(self.policy()?, HostLocation::PrepareRegisteredInstances)?;
         let mut inputs = lock(
             &self.policy_inputs,
             HostLocation::PrepareRegisteredInstances,
@@ -294,6 +296,9 @@ impl HostShared {
             .records
             .insert(instance_id, record);
         registered.insert(instance_id, instance);
+        if let Some(applied) = &policy_inputs {
+            policy.note_instances_changed(&applied.facts().instances);
+        }
         *inputs = policy_inputs;
         Ok(())
     }
@@ -454,7 +459,9 @@ impl HostShared {
     #[cfg(test)]
     pub(super) fn instance_state_summary(&self) -> RuntimeHostResult<InstanceStateSummary> {
         use crate::codes::test_spellings::TestLocation;
-        use actingcommand_contract::{CONFIG_PARAMETERS_FACT_PREFIX, CONFIG_SELECTION_FACT_KEY};
+        use actingcommand_contract::{
+            CONFIG_PARAMETERS_FACT_PREFIX, CONFIG_SELECTION_FACT_KEY, CONFIG_SUBSYSTEMS_FACT_KEY,
+        };
         const AT: TestLocation = TestLocation::ReadInstanceStateSummaryForTest;
         let registered: BTreeMap<String, (InstanceId, ExecutionBackendProvenance, String)> =
             lock(&self.registered_instances, AT)?
@@ -511,7 +518,8 @@ impl HostShared {
                 .filter(|record| {
                     record.scope == RuntimeFactScope::Runtime
                         && (record.key.starts_with(CONFIG_PARAMETERS_FACT_PREFIX)
-                            || record.key == CONFIG_SELECTION_FACT_KEY)
+                            || record.key == CONFIG_SELECTION_FACT_KEY
+                            || record.key == CONFIG_SUBSYSTEMS_FACT_KEY)
                 })
                 .map(|record| (record.key.clone(), record.value.clone()))
                 .collect::<BTreeMap<_, _>>();
@@ -550,6 +558,40 @@ impl HostShared {
             .map(|(_, instance_alias)| instance_alias)
             .collect();
         let instance_table = self.instance_table(AT)?.records.clone();
+        // Workflow #513 B1-1b: the recognition bindings, the persons' waits, and each configured
+        // policy instance's seeded facts (availability, capabilities, preferred tasks, application
+        // update): each active record by its content, detector and snapshot, never its time.
+        let fact_refresh_bindings = self.fact_refresh_bindings(AT)?.as_ref().clone();
+        let person_waits = lock(&self.person_waits, AT)?.clone();
+        let seeded_facts = {
+            let store = lock(&self.facts, AT)?;
+            policy_identities
+                .iter()
+                .flat_map(|[alias, ..]| {
+                    [
+                        POLICY_INSTANCE_AVAILABLE_KEY,
+                        POLICY_INSTANCE_CAPABILITIES_KEY,
+                        POLICY_INSTANCE_PREFERRED_TASKS_KEY,
+                        crate::application_update::APPLICATION_UPDATE_FACT_KEY,
+                    ]
+                    .map(|key| (alias.clone(), key.to_owned()))
+                })
+                .filter_map(|(alias, key)| {
+                    let scope = FactScope::Instance {
+                        instance_id: alias.clone(),
+                    };
+                    let record = store.active_record(&scope, &key)?;
+                    Some((
+                        (alias, key),
+                        (
+                            record.content.clone(),
+                            record.source_detector.clone(),
+                            record.source_snapshot_id.clone(),
+                        ),
+                    ))
+                })
+                .collect::<BTreeMap<_, _>>()
+        };
         Ok(InstanceStateSummary {
             registered,
             global_pause,
@@ -565,6 +607,9 @@ impl HostShared {
             idle_startup_queued,
             emulator_autostart,
             instance_table,
+            fact_refresh_bindings,
+            person_waits,
+            seeded_facts,
         })
     }
 }
@@ -579,7 +624,9 @@ impl HostShared {
 /// configuration facts `config.parameters.*` and `config.selection`; the configured policy
 /// identities; the aliases the monitor registry admits; the instance workers' names; what the idle
 /// planner holds stopped, closed and queued; the configured emulator starts in configuration order
-/// (B1-1a); and the instance table.
+/// (B1-1a); the instance table; and (Workflow #513 B1-1b) `config.subsystems` with the
+/// configuration facts, the recognition bindings, the persons' waits and the seeded facts of each
+/// configured policy instance.
 #[cfg(test)]
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct InstanceStateSummary {
@@ -601,7 +648,19 @@ pub(crate) struct InstanceStateSummary {
     /// Workflow #513 B1-1a: the aliases whose emulator the daemon starts, in configuration order.
     pub(crate) emulator_autostart: Vec<String>,
     pub(crate) instance_table: BTreeMap<InstanceId, InstanceRecord>,
+    /// Workflow #513 B1-1b: the recognition bindings by alias, with their marks as last read.
+    pub(crate) fact_refresh_bindings: crate::fact_refresh::FactRefreshBindings,
+    /// Workflow #513 B1-1b: each instance a person's wait holds, with since when.
+    pub(crate) person_waits: BTreeMap<InstanceId, u64>,
+    /// Workflow #513 B1-1b: each configured policy instance's seeded facts by alias and key: the
+    /// active record's content, detector and snapshot.
+    pub(crate) seeded_facts: BTreeMap<(String, String), SeededFact>,
 }
+
+/// Workflow #513 B1-1b, tests only: an active record of the summary's seeded facts: its content,
+/// its detector and its snapshot.
+#[cfg(test)]
+pub(crate) type SeededFact = (actingcommand_contract::FactContent, String, String);
 
 #[cfg(test)]
 impl InstanceStateSummary {

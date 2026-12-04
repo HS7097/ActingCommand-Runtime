@@ -1888,18 +1888,11 @@ impl ActingdConfigFile {
     }
 
     /// Workflow #513 B1-1b: the installation's generation the file was selected by (`None` for
-    /// a file not read from an installation), which `config.selection` names.
+    /// a file not read from an installation), which `config.selection` names; the daemon's reader
+    /// of its configuration refuses every change of an instance of such a file
+    /// (`instance_change.rs`).
     pub(super) const fn config_generation(&self) -> Option<u64> {
         self.config_generation
-    }
-
-    /// Workflow #513 B1-1b (`instance_change.rs`): the file with `generation` as the
-    /// installation's generation it was selected by: an apply reads the configuration file
-    /// directly, and the start that runs read it from its installation's selection, which a
-    /// restart of the same installation reads again.
-    pub(super) fn with_config_generation(mut self, generation: Option<u64>) -> Self {
-        self.config_generation = generation;
-        self
     }
 
     /// Workflow #513 B1-1a: the aliases of the entries that drive a handset, by the check the

@@ -6,30 +6,40 @@
 // policy inputs of A and B, its configuration order A, B and the selection of the file in use. A
 // scripted reader of the daemon's configuration answers an apply as the test sets it, by default
 // with the file that adds C (a device instance whose entry declares `start_paused`, its own rows,
-// its policy row and the order A, B, C); a test's backend table resolves C as the fake provider,
-// which holds C from the start and advertises only A and B, would resolve it. A restart of the
-// applied file is a start of the same root with that file's configuration and the provider
-// advertising A, B and C. Pauses are compared without their revision (the
-// coordinator's shape). The composer test is the scheduler workbench's, on `gate_rl1b`'s fixtures.
+// its policy row, its recognition package and the order A, B, C), written out on its own
+// (`applied_host`), not by the settings a restart of that file starts with (`file_settings`); a
+// test's backend table resolves C as the fake provider, which holds C from the start and
+// advertises only A and B, would resolve it, and answers a discovery as the test sets it. A restart
+// of the applied file is a start of the same root with that file's configuration and the provider
+// advertising A, B and C. Pauses are compared without their revision (the coordinator's shape). The
+// composer test is the scheduler workbench's, on `gate_rl1b`'s fixtures, every cycle the host's own
+// evaluation over the policy inputs it holds.
 
 use super::gate_369_s6c::{GATE_WAIT, instance_scope, of_request, resume};
 use super::gate_369s5::direct_run_package;
-use super::gate_rl1b::{GAME_A, POOL_A, SERVER_A, bundle, profiles, resources, rule, write_json};
+use super::gate_rl1b::{
+    GAME_A, POOL_A, SERVER_A, bundle, pool, profiles, resources, rule, schedule_a, write_json,
+};
 use super::*;
 use crate::codes::InstanceChangeProblem;
+use crate::fact_store::{
+    POLICY_INSTANCE_AVAILABLE_KEY, POLICY_INSTANCE_CAPABILITIES_KEY,
+    POLICY_INSTANCE_PREFERRED_TASKS_KEY,
+};
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
     ConfigParameter, ConfigParameterSource, ConfigSelection, ConfigSettingChange, ConfigSubsystem,
-    FactScalar, INSTANCE_ADDED_PAUSE_REASON, InstanceChangeKind, InstancePauseStage, RequestId,
-    RuntimeConfigManifest, RuntimePayload,
+    FactScalar, INSTANCE_ADDED_PAUSE_REASON, InstanceBindingSource, InstanceChangeKind,
+    InstancePauseStage, RequestId, RuntimeConfigManifest, RuntimePayload,
 };
 use actingcommand_device::{
-    AdbConfig, CaptureBackendChoice, CaptureBackendConfig, DeviceTarget, MaaTouchConfig,
-    MumuDiscoveryReport, TouchBackendChoice, TouchBackendConfig,
+    AdbConfig, CaptureBackendChoice, CaptureBackendConfig, DeviceTarget, DiscoveredMumuInstance,
+    MaaTouchConfig, MumuDiscoveryReport, MumuManagerSource, MumuManagerVersion, TouchBackendChoice,
+    TouchBackendConfig,
 };
 use actingcommand_runtime_config::{STUCK_RECOVERY, STUCK_RECOVERY_COOLDOWN_SECS, instance_key};
-use serde_json::json;
-use std::path::Path;
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 const A: &str = "b1_1b.a";
@@ -42,6 +52,12 @@ const SALT: &[u8] = b"runtime-host-test-salt";
 /// The fact of the held pauses and the fact of the entries whose first-start pause was applied.
 const PAUSES: &str = "host.scheduling_pause";
 const APPLIED_FACT: &str = "host.start_pause_applied";
+/// The game and server of every instance of the file, and C's game in a test that adds a game.
+const GAME: &str = "fixture-game-a";
+const SERVER: &str = "fixture-server-a";
+const NEW_GAME: &str = "fixture-game-b";
+/// The emulator index a test's discovery reports C at.
+const C_INDEX: u16 = 5;
 
 /// `id` as the configuration keys spell it.
 fn id_text(id: InstanceId) -> String {
@@ -96,29 +112,42 @@ fn selection(sha256: &str) -> ConfigSelection {
     }
 }
 
+/// The policy row of `alias` on `game`, the fixture's host and server.
+fn policy_row(alias: &str, game: &str) -> InstanceSnapshot {
+    InstanceSnapshot {
+        instance_id: alias.to_owned(),
+        server_id: SERVER.to_owned(),
+        game_id: game.to_owned(),
+        host_id: "fixture-host-a".to_owned(),
+        available: true,
+        capability_operation_ids: vec!["operation.observe".to_owned()],
+        preferred_task_ids: Vec::new(),
+    }
+}
+
 /// The policy inputs of `aliases`, each on the fixture's host, server and game.
 fn policy(aliases: &[&str]) -> PolicyInputSnapshot {
     let mut facts = policy_facts();
     facts.outcomes.clear();
     facts.instances = aliases
         .iter()
-        .map(|alias| InstanceSnapshot {
-            instance_id: (*alias).to_owned(),
-            server_id: "fixture-server-a".to_owned(),
-            game_id: "fixture-game-a".to_owned(),
-            host_id: "fixture-host-a".to_owned(),
-            available: true,
-            capability_operation_ids: vec!["operation.observe".to_owned()],
-            preferred_task_ids: Vec::new(),
-        })
+        .map(|alias| policy_row(alias, GAME))
         .collect();
     PolicyInputSnapshot::new(facts, policy_resources())
 }
 
-/// `config` with the settings of the file in use (A and B) or, when `added`, of the file that adds
-/// C: its manifest, selection, order, policy inputs and C's `start_paused`.
+/// Where the file names C's recognition package under `root` (nothing is there: its marks do not
+/// read, and the binding is kept as a start keeps such a binding).
+fn recognition_package(root: &Path) -> PathBuf {
+    root.join("b1-1b-recognition-c")
+}
+
+/// `config` with the settings a start of the file in use (A and B) or, when `added`, of the file
+/// that adds C takes on `root`: its manifest, selection, order, policy inputs and C's
+/// `start_paused` and recognition package.
 fn file_settings(
     config: RuntimeHostConfig,
+    root: &Path,
     ids: [InstanceId; 3],
     added: bool,
 ) -> RuntimeHostConfig {
@@ -129,10 +158,36 @@ fn file_settings(
         .with_instance_order(aliases.iter().map(|alias| (*alias).to_owned()).collect())
         .with_policy_inputs(policy(aliases));
     if added {
-        config.with_start_paused(BTreeSet::from([ids[2]]))
+        config
+            .with_start_paused(BTreeSet::from([ids[2]]))
+            .with_recognition_packages(BTreeMap::from([(C.to_owned(), recognition_package(root))]))
     } else {
         config
     }
+}
+
+/// What the reader hands the host for the file that adds C (C on `game_c`), written out on its own
+/// and not by `file_settings`: the file in use's policy inputs with C's row last, the order with C
+/// last, C's `start_paused` and recognition package, the manifest of A, B and C, and the applied
+/// file's selection. A restart of the file starts with `file_settings`, so an equal summary says
+/// the apply took what a start takes from the file.
+fn applied_host(state_root: &Path, ids: [InstanceId; 3], game_c: &str) -> RuntimeHostConfig {
+    let mut facts = policy(&[A, B]).facts().clone();
+    facts.instances.push(policy_row(C, game_c));
+    RuntimeHostConfig::new(state_root, SALT)
+        .with_config_selection(ConfigSelection {
+            config_generation: None,
+            config_sha256: APPLIED.to_owned(),
+            defaults_sha256: actingcommand_runtime_config::shipped_defaults_sha256(),
+        })
+        .with_recognition_packages(BTreeMap::from([(
+            C.to_owned(),
+            recognition_package(state_root),
+        )]))
+        .with_start_paused(BTreeSet::from([ids[2]]))
+        .with_instance_order(vec![A.to_owned(), B.to_owned(), C.to_owned()])
+        .with_policy_inputs(PolicyInputSnapshot::new(facts, policy_resources()))
+        .with_config_manifest(manifest(&ids))
 }
 
 /// C's registration, a device instance on the default target.
@@ -159,8 +214,8 @@ fn spec_of(alias: &str, id: InstanceId) -> InstanceSpec {
     )
 }
 
-/// The reader's answer for the file that adds C, read for `state_root`.
-fn adds_c(state_root: &Path, ids: [InstanceId; 3]) -> AppliedConfiguration {
+/// The reader's answer for the file that adds C on `game_c`, read for `state_root`.
+fn adds_c_on(state_root: &Path, ids: [InstanceId; 3], game_c: &str) -> AppliedConfiguration {
     AppliedConfiguration {
         candidate: ReassembledCandidate {
             config_sha256: APPLIED.to_owned(),
@@ -170,9 +225,14 @@ fn adds_c(state_root: &Path, ids: [InstanceId; 3]) -> AppliedConfiguration {
             manifest: manifest(&ids),
             discovery_bound: BTreeSet::new(),
         },
-        host: file_settings(RuntimeHostConfig::new(state_root, SALT), ids, true),
+        host: applied_host(state_root, ids, game_c),
         added: Some(AddedInstance::Registered(spec_of(C, ids[2]))),
     }
+}
+
+/// The reader's answer for the file that adds C on the fixture's game, read for `state_root`.
+fn adds_c(state_root: &Path, ids: [InstanceId; 3]) -> AppliedConfiguration {
+    adds_c_on(state_root, ids, GAME)
 }
 
 type Answer = Box<dyn Fn() -> Result<AppliedConfiguration, InstanceChangeRefusal> + Send + Sync>;
@@ -239,10 +299,11 @@ impl InstanceReassembler for FileReader {
 }
 
 /// A test's backend table: it stages an instance as the fake provider resolves it, notes each
-/// registration, and has no discovery.
+/// registration, and answers a discovery with `report` (none: the discovery fails).
 struct Table {
     provider: Arc<FakeProvider>,
     registered: Mutex<Vec<String>>,
+    report: Option<MumuDiscoveryReport>,
 }
 
 impl InstanceRegistry for Table {
@@ -267,10 +328,12 @@ impl InstanceRegistry for Table {
     }
 
     fn discover_for_change(&self) -> Result<MumuDiscoveryReport, Box<InstanceDiscoveryFailure>> {
-        Err(Box::new(InstanceDiscoveryFailure {
-            code: "instance_discovery_unavailable",
-            error: actingcommand_device::DeviceError::fatal("no discovery in this test"),
-        }))
+        self.report.clone().ok_or_else(|| {
+            Box::new(InstanceDiscoveryFailure {
+                code: "instance_discovery_unavailable",
+                error: actingcommand_device::DeviceError::fatal("no discovery in this test"),
+            })
+        })
     }
 }
 
@@ -295,24 +358,55 @@ fn provider(ids: [InstanceId; 3], states: &[Arc<FakeState>; 3], added: bool) -> 
     .with_inventory(advertised.into_iter().map(str::to_owned))
 }
 
+/// What a start of the file in use differs in from the module's: its Runtime clock, C's
+/// resolution by the fake provider (and so by the table), and the table's discovery.
+#[derive(Default)]
+struct Setup {
+    clock: Option<Arc<ManualRuntimeClock>>,
+    resolved_c: Option<ResolvedExecutionInstance>,
+    report: Option<MumuDiscoveryReport>,
+}
+
 /// A start of `root` running the file in use (A and B), with the reader and the table.
 fn start(root: &TempDir, ids: [InstanceId; 3], states: &[Arc<FakeState>; 3]) -> Bench {
-    let provider = Arc::new(provider(ids, states, false));
+    start_with(root, ids, states, Setup::default())
+}
+
+/// [`start`] as `setup` says.
+fn start_with(
+    root: &TempDir,
+    ids: [InstanceId; 3],
+    states: &[Arc<FakeState>; 3],
+    setup: Setup,
+) -> Bench {
+    let Setup {
+        clock,
+        resolved_c,
+        report,
+    } = setup;
+    let provider = match resolved_c {
+        Some(resolved) => provider(ids, states, false).with_resolved_for(C, resolved),
+        None => provider(ids, states, false),
+    };
+    let provider = Arc::new(provider);
     let reader = FileReader::new(adds_c_answer(root.path(), ids));
     let table = Arc::new(Table {
         provider: Arc::clone(&provider),
         registered: Mutex::new(Vec::new()),
+        report,
     });
     let offered: Arc<dyn InstanceRegistry> = Arc::clone(&table) as Arc<dyn InstanceRegistry>;
     let provider: Arc<dyn ExecutionBackendProvider> = provider;
-    let host = RuntimeHost::start_with_provider(
-        file_settings(config(root), ids, false)
-            .with_instance_reassembler(Arc::clone(&reader) as Arc<dyn InstanceReassembler>),
-        move |startup| {
-            startup.offer_instance_registry(offered);
-            Ok(provider)
-        },
-    )
+    let settings = file_settings(config(root), root.path(), ids, false)
+        .with_instance_reassembler(Arc::clone(&reader) as Arc<dyn InstanceReassembler>);
+    let settings = match clock {
+        Some(clock) => settings.with_runtime_clock(clock),
+        None => settings,
+    };
+    let host = RuntimeHost::start_with_provider(settings, move |startup| {
+        startup.offer_instance_registry(offered);
+        Ok(provider)
+    })
     .expect("the host starts");
     Bench {
         host,
@@ -324,7 +418,7 @@ fn start(root: &TempDir, ids: [InstanceId; 3], states: &[Arc<FakeState>; 3]) -> 
 /// A start of `root` running the file that adds C, as a restart after the apply.
 fn restart(root: &TempDir, ids: [InstanceId; 3], states: &[Arc<FakeState>; 3]) -> RuntimeHost {
     RuntimeHost::start(
-        file_settings(config(root), ids, true),
+        file_settings(config(root), root.path(), ids, true),
         Arc::new(provider(ids, states, true)),
     )
     .expect("the restart of the applied file")
@@ -380,6 +474,32 @@ fn fact_records(host: &RuntimeHost, key: &str) -> usize {
     .count()
 }
 
+/// What each `runtime.instance_bound` of `alias` in the root's ledger records of its binding: its
+/// source, and the index and name a discovery gave.
+type BoundRecord = (InstanceBindingSource, Option<u16>, Option<String>);
+
+fn bound_records(host: &RuntimeHost, alias: &str) -> Vec<BoundRecord> {
+    host.query_persisted_events_for_test(EventQuery {
+        event_type: Some(EventType::RuntimeInstanceBound),
+        ..EventQuery::default()
+    })
+    .expect("the binding records")
+    .iter()
+    .filter_map(|event| match event.payload() {
+        EventPayload::Runtime(RuntimePayload::InstanceBound(binding))
+            if binding.instance_alias() == alias =>
+        {
+            Some((
+                binding.binding_source(),
+                binding.discovered_instance_index(),
+                binding.discovered_instance_name().map(str::to_owned),
+            ))
+        }
+        _ => None,
+    })
+    .collect()
+}
+
 fn summary(host: &RuntimeHost) -> InstanceStateSummary {
     host.instance_state_summary_for_test()
         .expect("the instance state summary")
@@ -410,7 +530,8 @@ fn assert_c_added(receipt: &RuntimeReceipt, ids: [InstanceId; 3]) {
 
 /// C as the apply leaves it: registered, held by its first-start pause at `released`, named by
 /// `host.start_pause_applied`, in the instance table with its place and `start_paused`, its worker
-/// and the monitor's alias; the configuration's selection the applied file's; no global pause.
+/// and the monitor's alias, its recognition binding (its marks unread), its policy identity and its
+/// seeded facts; the configuration's selection the applied file's; no global pause.
 fn assert_c_in(summary: &InstanceStateSummary, ids: [InstanceId; 3]) {
     assert_eq!(summary.registered[C].0, ids[2], "{summary:?}");
     assert_eq!(summary.global_pause, None);
@@ -428,6 +549,28 @@ fn assert_c_in(summary: &InstanceStateSummary, ids: [InstanceId; 3]) {
             .contains(&format!("actingd-instance-{C}"))
     );
     assert!(summary.monitor_aliases.contains(&C.to_owned()));
+    let binding = &summary.fact_refresh_bindings[C];
+    assert!(binding.path.ends_with("b1-1b-recognition-c"), "{binding:?}");
+    assert_eq!(binding.marks, None);
+    assert!(
+        summary
+            .policy_identities
+            .iter()
+            .any(|identity| identity[0] == C),
+        "{summary:?}"
+    );
+    for key in [
+        POLICY_INSTANCE_AVAILABLE_KEY,
+        POLICY_INSTANCE_CAPABILITIES_KEY,
+        POLICY_INSTANCE_PREFERRED_TASKS_KEY,
+    ] {
+        assert!(
+            summary
+                .seeded_facts
+                .contains_key(&(C.to_owned(), key.to_owned())),
+            "C's {key} is seeded: {summary:?}"
+        );
+    }
     assert_eq!(
         summary
             .config_facts
@@ -542,15 +685,23 @@ fn applied_and_restarted(ids: [InstanceId; 3]) -> (InstanceStateSummary, Instanc
     (applied, again)
 }
 
-// (2) C added, then the host closed and the same root started with the applied file: the restart
+// (2) C added, then the host closed and the same root started with the applied file's settings,
+// which are not those the reader handed the apply (`file_settings`, `applied_host`): the restart
 // restores C's pause (one pause record more) and applies nothing again (no second
 // `host.start_pause_applied`); its summary equals the apply's, pauses by scope, alias, reason and
-// stage.
+// stage, the recognition bindings, the persons' waits, `config.subsystems` and every policy
+// instance's seeded facts included.
 #[test]
 fn b1_1b_2_a_restart_of_the_applied_file_leaves_the_summary_the_apply_left() {
     let ids = [instance_id(), instance_id(), instance_id()];
     let (applied, restarted) = applied_and_restarted(ids);
     assert_c_in(&applied, ids);
+    assert!(
+        applied
+            .config_facts
+            .contains_key(actingcommand_contract::CONFIG_SUBSYSTEMS_FACT_KEY),
+        "{applied:?}"
+    );
     assert_eq!(
         restarted.without_pause_revisions(),
         applied.without_pause_revisions()
@@ -609,7 +760,7 @@ fn problem(outcome: Option<Outcome>) -> String {
     );
     outcome
         .value("instance_change_problem")
-        .and_then(serde_json::Value::as_str)
+        .and_then(Value::as_str)
         .expect("the problem")
         .to_owned()
 }
@@ -640,6 +791,23 @@ impl DeferredInstanceRegistration for NeverDiscovered {
             InstanceChangeProblem::DiscoveryFailed,
         ))
     }
+}
+
+/// The request `request_id`'s records are its client command, `command.received` and
+/// `command.rejected` alone.
+fn assert_refusal_records_alone(host: &RuntimeHost, request_id: RequestId, label: &str) {
+    assert_eq!(
+        of_request(host, request_id)
+            .iter()
+            .map(PersistedEvent::event_type)
+            .collect::<Vec<_>>(),
+        [
+            EventType::CliCommand,
+            EventType::CommandReceived,
+            EventType::CommandRejected
+        ],
+        "{label}"
+    );
 }
 
 // (4) The refusals of an apply, each Denied `instance_change_refused` with its problem, its request
@@ -796,18 +964,7 @@ fn b1_1b_4_a_refused_apply_records_its_refusal_alone_and_changes_nothing() {
             "{expected:?}: {receipt:?}"
         );
         assert_eq!(problem(outcome), expected.as_str());
-        assert_eq!(
-            of_request(host, request_id)
-                .iter()
-                .map(PersistedEvent::event_type)
-                .collect::<Vec<_>>(),
-            [
-                EventType::CliCommand,
-                EventType::CommandReceived,
-                EventType::CommandRejected
-            ],
-            "{expected:?}"
-        );
+        assert_refusal_records_alone(host, request_id, expected.as_str());
         assert_eq!(summary(host), before, "{expected:?}: nothing changes");
         assert_eq!(
             host.runtime_fact_snapshot().expect("the facts").records,
@@ -821,6 +978,309 @@ fn b1_1b_4_a_refused_apply_records_its_refusal_alone_and_changes_nothing() {
     bench.host.close().expect("close the host");
 }
 
+// ---- An entry bound by discovery, its discovery the backend table's own.
+
+/// A discovery that reports one running emulator, of index `C_INDEX`.
+fn one_emulator() -> MumuDiscoveryReport {
+    let version = MumuManagerVersion::parse("6.5.7.0").expect("a four-part version");
+    MumuDiscoveryReport {
+        source: MumuManagerSource::ExplicitRoot,
+        mumu_manager_path: PathBuf::from("C:/fixture/nx_main/MuMuManager.exe"),
+        version,
+        registry_display_version: None,
+        instances: vec![DiscoveredMumuInstance {
+            install_root: PathBuf::from("C:/fixture"),
+            mumu_manager_path: PathBuf::from("C:/fixture/nx_main/MuMuManager.exe"),
+            adb_path: PathBuf::from("C:/fixture/nx_main/adb.exe"),
+            instance_index: C_INDEX,
+            instance_name: "fixture-c".to_owned(),
+            adb_host: Some("127.0.0.1".to_owned()),
+            adb_port: Some(16_512),
+            running: true,
+            player_state: Some("start_finished".to_owned()),
+            android_version: Some("12".to_owned()),
+            mumu_version: version,
+        }],
+    }
+}
+
+/// C's resolution bound by discovery to the emulator of `C_INDEX`, its name as discovered `name`,
+/// as a start resolves an entry bound by discovery.
+fn found_at(id: InstanceId, name: &str) -> ResolvedExecutionInstance {
+    ResolvedExecutionInstance::new(id, "127.0.0.1:16512").with_adb_endpoint(
+        actingcommand_execution_kernel::ResolvedAdbEndpoint::new("127.0.0.1", 16_512, false)
+            .with_discovered_binding(
+                actingcommand_execution_kernel::DiscoveredInstanceBinding::new(
+                    C_INDEX,
+                    name,
+                    "6.5.7.0",
+                    "C:/fixture/nx_main/MuMuManager.exe",
+                ),
+            ),
+    )
+}
+
+/// C's entry bound by discovery to the emulator of `C_INDEX`: its registration once the
+/// discovery reports that emulator, as the start's resolution completes it.
+struct BoundByDiscovery {
+    spec: InstanceSpec,
+}
+
+impl DeferredInstanceRegistration for BoundByDiscovery {
+    fn resolve(
+        self: Box<Self>,
+        report: &MumuDiscoveryReport,
+    ) -> Result<InstanceSpec, InstanceChangeRefusal> {
+        if report
+            .instances
+            .iter()
+            .any(|instance| instance.instance_index == C_INDEX)
+        {
+            Ok(self.spec)
+        } else {
+            Err(InstanceChangeRefusal::new(
+                InstanceChangeProblem::DiscoveryFailed,
+            ))
+        }
+    }
+}
+
+/// A start whose table discovers one emulator and resolves C bound to it, named `name`, with the
+/// reader answering the file that adds C bound by discovery.
+fn start_bound_by_discovery(
+    root: &TempDir,
+    ids: [InstanceId; 3],
+    states: &[Arc<FakeState>; 3],
+    name: &str,
+) -> Bench {
+    let bench = start_with(
+        root,
+        ids,
+        states,
+        Setup {
+            resolved_c: Some(found_at(ids[2], name)),
+            report: Some(one_emulator()),
+            ..Setup::default()
+        },
+    );
+    bench
+        .reader
+        .answer(adds_c_but(root.path(), ids, move |applied| {
+            applied.added = Some(AddedInstance::Deferred(Box::new(BoundByDiscovery {
+                spec: spec_of(C, ids[2]),
+            })));
+        }));
+    bench
+}
+
+// (6) C's entry is bound by discovery: the backend table's own discovery reports its emulator and
+// the start's resolution completes it. The apply completes; C is registered, held by its
+// first-start pause and in the table, and its `runtime.instance_bound` says it was bound by
+// discovery, with the emulator's index and name.
+#[test]
+fn b1_1b_6_an_entry_bound_by_discovery_comes_in_with_its_discovered_binding() {
+    let root = TempDir::new().expect("tempdir");
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let states = [(); 3].map(|()| Arc::new(FakeState::default()));
+    let bench = start_bound_by_discovery(&root, ids, &states, "fixture-c");
+    let host = &bench.host;
+    let (receipt, outcome, _) = apply(host, APPLIED, None);
+    assert_c_added(&receipt, ids);
+    assert!(outcome.is_none(), "{outcome:?}");
+    let after = summary(host);
+    assert_eq!(after.registered[C].0, ids[2], "{after:?}");
+    assert_eq!(
+        after.instance_pauses[C].0, INSTANCE_ADDED_PAUSE_REASON,
+        "{after:?}"
+    );
+    assert_eq!(*bench.table.registered.lock().expect("the table"), [C]);
+    assert_eq!(
+        bound_records(host, C),
+        [(
+            InstanceBindingSource::Discovered,
+            Some(C_INDEX),
+            Some("fixture-c".to_owned())
+        )]
+    );
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    bench.host.close().expect("close the host");
+}
+
+// (7) The discovery's own content does not fit the record the apply writes: the emulator's name as
+// discovered is longer than a `runtime.instance_bound` takes, or holds a control character. The
+// apply is refused `discovery_failed` before anything is written: its request's records are its
+// command, `command.received` and `command.rejected` alone, the summary, the Runtime's facts and
+// the backend table as they were, no `runtime.instance_bound` of C, and the Runtime runs on.
+#[test]
+fn b1_1b_7_a_discovered_name_a_record_does_not_take_is_refused_before_any_record() {
+    for name in ["n".repeat(257), "fixture\u{7}c".to_owned()] {
+        let root = TempDir::new().expect("tempdir");
+        let ids = [instance_id(), instance_id(), instance_id()];
+        let states = [(); 3].map(|()| Arc::new(FakeState::default()));
+        let bench = start_bound_by_discovery(&root, ids, &states, &name);
+        let host = &bench.host;
+        let before = summary(host);
+        let facts = host.runtime_fact_snapshot().expect("the facts").records;
+        let (receipt, outcome, request_id) = apply(host, APPLIED, None);
+        assert_eq!(receipt.state(), RuntimeReceiptState::Denied, "{receipt:?}");
+        assert_eq!(
+            problem(outcome),
+            InstanceChangeProblem::DiscoveryFailed.as_str()
+        );
+        assert_refusal_records_alone(host, request_id, &name);
+        assert_eq!(summary(host), before, "nothing changes");
+        assert_eq!(
+            host.runtime_fact_snapshot().expect("the facts").records,
+            facts
+        );
+        assert!(bench.table.registered.lock().expect("the table").is_empty());
+        assert!(bound_records(host, C).is_empty());
+        assert!(host.fatal_error().expect("runtime health").is_none());
+        bench.host.close().expect("close the host");
+    }
+}
+
+// ---- The remedy table after an apply: configured mode, catalog-a.
+
+// (8) Configured mode, catalog-a active, A and B on game A: an evaluation builds the remedy table
+// over A and B. C is added on a game no instance ran (game B), and the apply marks the table to be
+// built again; the next evaluation, the host's own over the inputs it holds, builds it over A, B
+// and C, game B included (without the mark nothing else would build it again before an interval).
+#[test]
+fn b1_1b_8_an_added_instance_of_a_new_game_has_the_next_evaluation_build_the_remedy_table() {
+    let root = TempDir::new().expect("tempdir");
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let states = [(); 3].map(|()| Arc::new(FakeState::default()));
+    let clock = Arc::new(ManualRuntimeClock::new(
+        POLICY_NOW_UNIX_MS,
+        POLICY_NOW_UNIX_MS,
+    ));
+    let bench = start_with(
+        &root,
+        ids,
+        &states,
+        Setup {
+            clock: Some(Arc::clone(&clock)),
+            ..Setup::default()
+        },
+    );
+    let host = &bench.host;
+    host.activate_policy_catalog(&policy_sources(1))
+        .expect("activate the catalog");
+    let identity = |alias: &str, game: &str| [alias.to_owned(), SERVER.to_owned(), game.to_owned()];
+    host.evaluate_policy_cycle(PolicyTrigger::Recovery)
+        .expect("the first evaluation");
+    let table = host
+        .remedy_table_for_test()
+        .expect("the remedy table")
+        .expect("built by the evaluation");
+    assert_eq!(
+        *table.instances_for_test(),
+        BTreeSet::from([identity(A, GAME), identity(B, GAME)])
+    );
+    assert!(!table.changed_since_built());
+
+    let state_root = root.path().to_path_buf();
+    bench
+        .reader
+        .answer(Box::new(move || Ok(adds_c_on(&state_root, ids, NEW_GAME))));
+    let (receipt, outcome, _) = apply(host, APPLIED, None);
+    assert_c_added(&receipt, ids);
+    assert!(outcome.is_none(), "{outcome:?}");
+    let marked = host
+        .remedy_table_for_test()
+        .expect("the remedy table")
+        .expect("the table in effect");
+    assert!(marked.changed_since_built(), "the apply marked the table");
+    assert_eq!(marked.instances_for_test(), table.instances_for_test());
+
+    host.evaluate_policy_cycle(PolicyTrigger::Recovery)
+        .expect("the evaluation after the apply");
+    let rebuilt = host
+        .remedy_table_for_test()
+        .expect("the remedy table")
+        .expect("built again");
+    assert!(!rebuilt.changed_since_built());
+    assert_eq!(
+        *rebuilt.instances_for_test(),
+        BTreeSet::from([identity(A, GAME), identity(B, GAME), identity(C, NEW_GAME)])
+    );
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    bench.host.close().expect("close the host");
+}
+
+// ---- The recognition bindings' two writers.
+
+/// A binding of `path` whose marks were read as `marks`.
+fn refresh_binding(path: &str, marks: Option<&str>) -> crate::fact_refresh::FactRefreshBinding {
+    crate::fact_refresh::FactRefreshBinding {
+        path: PathBuf::from(path),
+        marks: marks.map(|package_id| (package_id.to_owned(), BTreeSet::new())),
+    }
+}
+
+/// B's binding with marks a reread no longer reads (nothing is at its path).
+fn kept_bindings(root: &TempDir) -> crate::fact_refresh::FactRefreshBindings {
+    BTreeMap::from([(
+        B.to_owned(),
+        refresh_binding(
+            &root.path().join("b1-1b-recognition-b").to_string_lossy(),
+            Some("fixture.recognition"),
+        ),
+    )])
+}
+
+// (9) The scheduler workbench's reread of every binding's marks has read the files (B's no longer
+// read) when an apply inserts C's binding, before the reread takes the map again: after both, the
+// map holds C's binding as inserted and B's as the reread read it.
+#[test]
+fn b1_1b_9_an_insert_while_a_reread_reads_keeps_both_writes() {
+    let root = TempDir::new().expect("tempdir");
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let states = [(); 3].map(|()| Arc::new(FakeState::default()));
+    let bench = start(&root, ids, &states);
+    let host = &bench.host;
+    let kept = kept_bindings(&root);
+    host.set_fact_refresh_bindings_for_test(kept.clone())
+        .expect("the bindings a start kept");
+    let c_binding = refresh_binding("b1-1b-recognition-c", None);
+    host.reread_fact_refresh_bindings_meeting_an_insert_for_test(C, c_binding.clone())
+        .expect("the reread and the insert");
+    let bindings = host.fact_refresh_bindings_for_test().expect("the bindings");
+    assert_eq!(bindings.get(C), Some(&c_binding), "{bindings:?}");
+    assert_eq!(bindings[B].path, kept[B].path);
+    assert_eq!(bindings[B].marks, None, "the reread's own write");
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    bench.host.close().expect("close the host");
+}
+
+// (10) An apply inserts C's binding while the reread that read the files before it took the map
+// waits to take the map again: the reread writes after the apply took the map, and after both the
+// map holds C's binding as inserted and B's as the reread read it.
+#[test]
+fn b1_1b_10_a_reread_writing_after_an_insert_took_the_map_keeps_both_writes() {
+    let root = TempDir::new().expect("tempdir");
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let states = [(); 3].map(|()| Arc::new(FakeState::default()));
+    let bench = start(&root, ids, &states);
+    let host = &bench.host;
+    let kept = kept_bindings(&root);
+    host.set_fact_refresh_bindings_for_test(kept.clone())
+        .expect("the bindings a start kept");
+    let c_binding = refresh_binding("b1-1b-recognition-c", None);
+    host.insert_fact_refresh_binding_meeting_a_reread_for_test(C, c_binding.clone(), GATE_WAIT)
+        .expect("the insert and the reread");
+    let bindings = host.fact_refresh_bindings_for_test().expect("the bindings");
+    assert_eq!(bindings.get(C), Some(&c_binding), "{bindings:?}");
+    assert_eq!(bindings[B].path, kept[B].path);
+    assert_eq!(
+        bindings[B].marks, None,
+        "the reread's write after the insert"
+    );
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    bench.host.close().expect("close the host");
+}
+
 // ---- The scheduler workbench after an apply: composer mode, `gate_rl1b`'s fixtures.
 
 const GAME_B: &str = "fixture-game-b";
@@ -829,6 +1289,7 @@ const RULE_1: &str = "fixture.observe";
 const PACKAGE_1: &str = "fixture.observe";
 const RULE_B: &str = "fixture.other";
 const PACKAGE_B: &str = "fixture.other";
+const POOL_B: &str = "fixture-pool-b";
 /// The least `standard_packs.check_interval_ms`, within the fixture scheduler's lease TTL.
 const SHORT_INTERVAL_MS: u64 = 1_000;
 
@@ -877,51 +1338,42 @@ fn composer_manifest() -> RuntimeConfigManifest {
     }
 }
 
-/// A game root of `game` registering `package` with the one rule `rule_id` on it, due at every
-/// evaluation of the fixture's instant (catalog-a's rule and profiles, `suffix` naming them; no
-/// pool, no event), as `gate_rl1b`'s second game.
-fn place(packs: &Path, game: &str, server: &str, rule_id: &str, package: &str, suffix: &str) {
+/// Game B's `schedule.json`: its rule producing into pool B, which it declares with a valuation
+/// (so the rule has a known positive net benefit and is dispatched, as `gate_rl1b`'s game A's
+/// first rule is), and its own profiles.
+fn schedule_b() -> Value {
+    json!({
+        "schema_version": "actingcommand.schedule.v1",
+        "requires": [],
+        "rules": [rule(RULE_B, PACKAGE_B, 100, Some(POOL_B))],
+        "pools": [pool(POOL_B)],
+        "activity": profiles("-b", Some(POOL_B)),
+        "timeline": [],
+        "held": []
+    })
+}
+
+/// A game root of `game` registering `package` on `server`, with a readable package that provides
+/// nothing in its directory and `schedule`, as `gate_rl1b`'s bench places one.
+fn place(packs: &Path, game: &str, server: &str, package: &str, schedule: &Value) {
     write_json(
         &packs.join(game).join("bundle.json"),
         &bundle(game, server, &[package]),
     );
     super::gate_442_rem1::write_package(&packs.join(game).join(package), package, None, None);
-    write_json(
-        &packs.join(game).join("schedule.json"),
-        &json!({
-            "schema_version": "actingcommand.schedule.v1",
-            "requires": [],
-            "rules": [rule(rule_id, package, 100, None)],
-            "pools": [],
-            "activity": profiles(suffix, None),
-            "timeline": [],
-            "held": []
-        }),
-    );
+    write_json(&packs.join(game).join("schedule.json"), schedule);
 }
 
-/// One cycle at the fixture's instant with the monotonic clock at `monotonic_ms`, over `facts`.
-fn cycle(
-    host: &RuntimeHost,
-    clock: &ManualRuntimeClock,
-    facts: &EvaluationFacts,
-    monotonic_ms: u64,
-) -> PolicyCycle {
+/// One cycle of the host's own evaluation, over the policy inputs it holds, at the fixture's
+/// instant, the monotonic clock `step` check intervals after the first cycle's.
+fn cycle(host: &RuntimeHost, clock: &ManualRuntimeClock, step: u64) -> PolicyCycle {
     clock.set_unix_ms(POLICY_NOW_UNIX_MS);
-    clock.set_monotonic_ms(monotonic_ms);
+    clock.set_monotonic_ms(POLICY_NOW_UNIX_MS + step * SHORT_INTERVAL_MS);
+    // The host's capacity at the new time, as its capacity monitor samples it while time passes.
     let sample_capacity = host.capacity_sampler_for_test().expect("capacity owner");
     sample_capacity().expect("capacity sample");
-    host.evaluate_policy_cycle_with_test_inputs(
-        facts,
-        &resources(&[POOL_A]),
-        EvaluationTime {
-            unix_ms: POLICY_NOW_UNIX_MS,
-            monotonic_ms: POLICY_NOW_UNIX_MS,
-        },
-        7,
-        PolicyTrigger::Recovery,
-    )
-    .unwrap_or_else(|error| panic!("cycle at {monotonic_ms}: {error}"))
+    host.evaluate_policy_cycle(PolicyTrigger::Recovery)
+        .unwrap_or_else(|error| panic!("cycle {step}: {error}"))
 }
 
 /// The intent `cycle` selected for `task_id` on `alias`.
@@ -960,7 +1412,8 @@ fn admit(host: &RuntimeHost, cycle: &PolicyCycle, intent: &DispatchIntent) -> Po
     *context
 }
 
-/// `config` in composer mode over `packs` on `clock`, with the policy inputs of `facts`.
+/// `config` in composer mode over `packs` on `clock`, with the policy inputs of `facts` and the
+/// readings of pools A and B.
 fn composer_settings(
     config: RuntimeHostConfig,
     clock: &Arc<ManualRuntimeClock>,
@@ -968,27 +1421,43 @@ fn composer_settings(
     facts: &EvaluationFacts,
 ) -> RuntimeHostConfig {
     config
-        .with_policy_inputs(PolicyInputSnapshot::new(facts.clone(), policy_resources()))
+        .with_policy_inputs(PolicyInputSnapshot::new(
+            facts.clone(),
+            resources(&[POOL_A, POOL_B]),
+        ))
         .with_runtime_clock(clock.clone())
         .with_standard_packs_root(Some(packs.to_owned()))
         .with_standard_pack_schedule(true)
         .with_config_manifest(composer_manifest())
 }
 
-// (5) Composer mode, A playing game A and C (to add) game B, both roots placed. A's rule is
-// dispatched and its run holds its lease; C is added (its game no instance ran), and the next check
-// composes game B and activates a new generation; A's dispatch then settles and its lease ends,
-// and A is never paused. C, paused, is dispatched nothing; once resumed, its rule is dispatched and
-// granted.
+// (5) Composer mode, A on game A and C (to add) on game B, both roots placed, each with a rule that
+// produces into its game's valued pool. Every cycle is the host's own evaluation over the policy
+// inputs it holds (nothing rewrites them). The first cycle dispatches A's rule, which is admitted and
+// holds its lease. C is added (its game no instance ran): the host's inputs now name C and C's
+// policy instance facts are seeded; the background admission of game B's packages waits (it has
+// not ended) until a check composes with C. The next cycle's check composes game B, which only C
+// plays, into a newer generation, and C, paused, is dispatched nothing; the admission then ends
+// without a failure. A's dispatch settles after the new generation and its lease ends, and A is never
+// paused. Once C is resumed, the next cycle dispatches C's rule, and it is granted.
 #[test]
 fn b1_1b_5_an_added_games_new_generation_leaves_a_dispatched_run_and_dispatches_the_new_one() {
     let state = TempDir::new().expect("state root");
     let packs = TempDir::new().expect("standard-pack root");
     let (a, c) = (POLICY_INSTANCE_ALIAS, POLICY_INSTANCE_ALIAS_B);
     let ids = [instance_id(), instance_id()];
-    let clock = Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0));
-    place(packs.path(), GAME_A, SERVER_A, RULE_1, PACKAGE_1, "");
-    place(packs.path(), GAME_B, SERVER_B, RULE_B, PACKAGE_B, "-b");
+    let clock = Arc::new(ManualRuntimeClock::new(
+        POLICY_NOW_UNIX_MS,
+        POLICY_NOW_UNIX_MS,
+    ));
+    place(
+        packs.path(),
+        GAME_A,
+        SERVER_A,
+        PACKAGE_1,
+        &schedule_a(&[(RULE_1, PACKAGE_1, 100)]),
+    );
+    place(packs.path(), GAME_B, SERVER_B, PACKAGE_B, &schedule_b());
     let before = composer_facts(&[(a, GAME_A, SERVER_A)]);
     let after = composer_facts(&[(a, GAME_A, SERVER_A), (c, GAME_B, SERVER_B)]);
     let provider = Arc::new(
@@ -1001,6 +1470,7 @@ fn b1_1b_5_an_added_games_new_generation_leaves_a_dispatched_run_and_dispatches_
     let table = Arc::new(Table {
         provider: Arc::clone(&provider),
         registered: Mutex::new(Vec::new()),
+        report: None,
     });
     let answer: Answer = {
         let (state_root, packs_root) = (state.path().to_owned(), packs.path().to_owned());
@@ -1043,12 +1513,14 @@ fn b1_1b_5_an_added_games_new_generation_leaves_a_dispatched_run_and_dispatches_
     )
     .expect("the workbench host");
 
-    let first = cycle(&host, &clock, &before, 0);
+    let first = cycle(&host, &clock, 0);
     let generation = host
         .active_policy_catalog()
         .expect("the active catalog")
         .expect("a composed generation");
-    let dispatched = intent_of(&first, RULE_1, a).expect("A's rule is due");
+    let dispatched = intent_of(&first, RULE_1, a).unwrap_or_else(|| {
+        panic!("A's rule is dispatched by the first cycle: {first:#?}");
+    });
     let context = admit(&host, &first, &dispatched);
 
     let (receipt, outcome, _) = apply(&host, APPLIED, None);
@@ -1058,17 +1530,45 @@ fn b1_1b_5_an_added_games_new_generation_leaves_a_dispatched_run_and_dispatches_
         "{receipt:?} {outcome:?}"
     );
     assert_eq!(*table.registered.lock().expect("the table"), [c]);
+    let added = summary(&host);
+    assert!(
+        added
+            .policy_identities
+            .iter()
+            .any(|identity| identity[0] == c && identity[3] == GAME_B),
+        "the host's inputs name C: {added:?}"
+    );
+    for key in [
+        POLICY_INSTANCE_AVAILABLE_KEY,
+        POLICY_INSTANCE_CAPABILITIES_KEY,
+        POLICY_INSTANCE_PREFERRED_TASKS_KEY,
+    ] {
+        assert!(
+            added
+                .seeded_facts
+                .contains_key(&(c.to_owned(), key.to_owned())),
+            "C's {key} is seeded: {added:?}"
+        );
+    }
+    assert_eq!(
+        host.instance_change_admissions_for_test()
+            .expect("the admissions"),
+        (1, 0),
+        "game B's admission waits for a check that composes with C"
+    );
 
-    let second = cycle(&host, &clock, &after, SHORT_INTERVAL_MS);
+    let second = cycle(&host, &clock, 1);
     let newer = host
         .active_policy_catalog()
         .expect("the active catalog")
         .expect("a composed generation");
     assert!(
         newer.catalog_version() > generation.catalog_version(),
-        "game B is composed into a new generation"
+        "game B, which only C plays, is composed into a new generation"
     );
     assert!(intent_of(&second, RULE_B, c).is_none(), "C is paused");
+    host.join_instance_change_admissions_for_test(GATE_WAIT)
+        .expect("game B's admission ends after the check that composed with C");
     host.complete_policy_dispatch(&dispatched.decision_id)
         .expect("A's dispatch settles after the new generation");
     host.release_policy_dispatch_lease_for_test(&context)
@@ -1083,8 +1583,10 @@ fn b1_1b_5_an_added_games_new_generation_leaves_a_dispatched_run_and_dispatches_
         RuntimeReceiptState::Completed,
         "{resumed:?}"
     );
-    let third = cycle(&host, &clock, &after, 2 * SHORT_INTERVAL_MS);
-    let for_c = intent_of(&third, RULE_B, c).expect("C's rule is dispatched once C is resumed");
+    let third = cycle(&host, &clock, 2);
+    let for_c = intent_of(&third, RULE_B, c).unwrap_or_else(|| {
+        panic!("C's rule is dispatched once C is resumed: {third:#?}");
+    });
     let c_context = admit(&host, &third, &for_c);
     host.complete_policy_dispatch(&for_c.decision_id)
         .expect("C's dispatch settles");

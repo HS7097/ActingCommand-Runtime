@@ -203,29 +203,39 @@ pub(super) fn spawn_instance_workers(shared: &Arc<HostShared>) -> RuntimeHostRes
     let group_names = shared.device_group_names()?;
     let mut workers = lock(&shared.instance_workers, HostLocation::SpawnInstanceWorkers)?;
     for (device, aliases) in devices {
-        spawn_device_worker(shared, &mut workers, device, &aliases, &group_names)?;
+        spawn_device_worker(
+            shared,
+            &mut workers,
+            device,
+            &aliases,
+            &group_names,
+            HostLocation::StartRuntimeHost,
+        )?;
     }
     Ok(())
 }
 
-/// The refusal of a worker that cannot be named or spawned.
-fn worker_spawn_failed() -> RuntimeHostError {
+/// The refusal of a worker that cannot be named or spawned, at `location`: the start's
+/// (`StartRuntimeHost`) or (Workflow #513 B1-1b) an apply's (`ApplyInstanceChange`).
+fn worker_spawn_failed(location: HostLocation) -> RuntimeHostError {
     RuntimeHostError::fatal(
         HostCode::InstanceWorkerSpawnFailed,
-        HostLocation::StartRuntimeHost,
+        location,
         RuntimeErrorCode::RuntimeHalted,
     )
 }
 
 /// The start's step for one device (Workflow #513 B1-1b: shared with an instance added while the
-/// Runtime runs): the worker of the device `device` whose members are `aliases`, named after its
-/// one member or after its group (`group_names`), spawned into `workers`.
+/// Runtime runs, its failures at `location`): the worker of the device `device` whose members are
+/// `aliases`, named after its one member or after its group (`group_names`), spawned into
+/// `workers`.
 fn spawn_device_worker(
     shared: &Arc<HostShared>,
     workers: &mut InstanceWorkers,
     device: InstanceId,
     aliases: &[String],
     group_names: &BTreeMap<String, String>,
+    location: HostLocation,
 ) -> RuntimeHostResult<()> {
     let name = match aliases {
         [instance_alias] => format!("actingd-instance-{instance_alias}"),
@@ -233,7 +243,7 @@ fn spawn_device_worker(
             let group = members
                 .iter()
                 .find_map(|alias| group_names.get(alias))
-                .ok_or_else(worker_spawn_failed)?;
+                .ok_or_else(|| worker_spawn_failed(location))?;
             format!("actingd-device-{group}")
         }
     };
@@ -242,7 +252,7 @@ fn spawn_device_worker(
     let thread = thread::Builder::new()
         .name(name)
         .spawn(move || instance_worker_loop(&worker_shared, &receiver))
-        .map_err(|_| worker_spawn_failed())?;
+        .map_err(|_| worker_spawn_failed(location))?;
     workers.senders.insert(device, sender);
     workers.threads.push(thread);
     Ok(())
@@ -260,7 +270,7 @@ pub(super) fn spawn_added_instance_worker(
     let group_names = shared.device_group_names()?;
     let mut workers = lock(&shared.instance_workers, HostLocation::SpawnInstanceWorkers)?;
     if device != instance_id || workers.senders.contains_key(&device) {
-        return Err(worker_spawn_failed());
+        return Err(worker_spawn_failed(HostLocation::ApplyInstanceChange));
     }
     spawn_device_worker(
         shared,
@@ -268,6 +278,7 @@ pub(super) fn spawn_added_instance_worker(
         device,
         &[instance_alias.to_owned()],
         &group_names,
+        HostLocation::ApplyInstanceChange,
     )
 }
 

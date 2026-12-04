@@ -1277,4 +1277,146 @@ mod tests {
             assert_eq!(Value::Object(outcome.values().clone()), values, "{label}");
         }
     }
+
+    /// Workflow #513 B1-1b: an entry `alias` of `deferred_instance`'s fields with `binding`.
+    fn entry_of(alias: &str, binding: Value) -> Value {
+        let id = IdentifierIssuer::new()
+            .expect("issuer")
+            .mint_instance_id()
+            .expect("instance id");
+        let mut instance = json!({
+            "alias": alias, "instance_id": id.transport(),
+            "application_id": "neutral.application", "connect": false,
+            "touch_backend": "adb_shell_input", "capture_backend": "adb"
+        });
+        for (key, value) in binding.as_object().expect("binding fields") {
+            instance[key] = value.clone();
+        }
+        instance
+    }
+
+    /// Workflow #513 B1-1b: the provider a configuration of `instances` assembles, before its
+    /// startup.
+    fn provider_of(instances: Vec<Value>) -> ConfiguredProvider {
+        serde_json::from_value::<ActingdConfigFile>(json!({
+            "schema_version": CONFIG_SCHEMA_VERSION,
+            "state_root": "state",
+            "bind_host": "127.0.0.1",
+            "secret_fingerprint_salt": "0123456789abcdef",
+            "instances": instances
+        }))
+        .expect("typed config")
+        .assemble()
+        .expect("runtime assembly")
+        .provider
+    }
+
+    /// Workflow #513 B1-1b: the refusal `outcome` is the start's `undeclared_shared_device` of
+    /// `aliases`, naming `key`.
+    fn assert_undeclared_sharing(outcome: &Outcome, aliases: [&str; 2], key: &str) {
+        assert!(
+            outcome.is(ActingdCode::DeviceGroupConfigInvalid),
+            "{outcome}"
+        );
+        assert_eq!(
+            outcome.value("device_group_problem"),
+            Some(&json!(DeviceGroupProblem::UndeclaredSharedDevice.as_str())),
+            "{outcome}"
+        );
+        assert_eq!(outcome.value("config_key"), Some(&json!(key)), "{outcome}");
+        assert_eq!(outcome.value("aliases"), Some(&json!(aliases)), "{outcome}");
+    }
+
+    // Workflow #513 B1-1b (`AddedDeferred`): an added entry bound by discovery whose index no
+    // emulator of the discovery has is refused as the start resolves it, `discovery_failed` with
+    // the start's refusal (`instance_discovery_no_match`) as its cause and the entry's alias.
+    #[test]
+    fn b1_1b_unit_an_added_entry_the_discovery_does_not_resolve_is_discovery_failed() {
+        let mut provider = provider_of(vec![entry_of(
+            "neutral.added",
+            json!({"instance_index": 7}),
+        )]);
+        let entry = provider.deferred.remove(0);
+        let added = Box::new(AddedDeferred::new(
+            entry,
+            provider.device_groups,
+            Vec::new(),
+        ));
+        let refused = match added.resolve(&discovery_report()) {
+            Ok(_) => panic!("no emulator of index 7"),
+            Err(refused) => refused,
+        };
+        assert_eq!(refused.problem(), InstanceChangeProblem::DiscoveryFailed);
+        assert_eq!(refused.alias(), Some("neutral.added"));
+        let cause = refused.cause().expect("the start's refusal");
+        assert!(cause.is(ActingdCode::InstanceDiscoveryNoMatch), "{cause}");
+    }
+
+    // Workflow #513 B1-1b (`AddedDeferred`, `undeclared_sharing_of_added`): an added entry bound
+    // by discovery that resolves to the emulator of an instance the Runtime holds bound by
+    // discovery, the two outside one device group, is refused `candidate_invalid`, the start's
+    // `undeclared_shared_device` (the held instance first, `instance_index`) its cause.
+    #[test]
+    fn b1_1b_unit_an_added_entry_on_a_held_instances_emulator_is_undeclared_sharing() {
+        let mut provider = provider_of(vec![entry_of(
+            "neutral.added",
+            json!({"instance_index": 0}),
+        )]);
+        let entry = provider.deferred.remove(0);
+        let held = vec![(
+            "neutral.held".to_owned(),
+            0,
+            Some(("127.0.0.1".to_owned(), 16384)),
+        )];
+        let added = Box::new(AddedDeferred::new(entry, provider.device_groups, held));
+        let refused = match added.resolve(&discovery_report()) {
+            Ok(_) => panic!("the emulator of index 0 is the held instance's"),
+            Err(refused) => refused,
+        };
+        assert_eq!(refused.problem(), InstanceChangeProblem::CandidateInvalid);
+        assert_eq!(refused.alias(), Some("neutral.added"));
+        assert_undeclared_sharing(
+            refused.cause().expect("the start's refusal"),
+            ["neutral.held", "neutral.added"],
+            "instance_index",
+        );
+    }
+
+    // Workflow #513 B1-1b (`undeclared_sharing_of_explicit`): an added explicit entry bound to the
+    // host and port of an instance the Runtime holds bound by discovery, outside one device group,
+    // is the start's `undeclared_shared_device` (the explicit entry first, `port`); one on another
+    // port, and one the held instance's pending endpoint cannot meet, are not.
+    #[test]
+    fn b1_1b_unit_an_added_explicit_entry_on_a_held_instances_endpoint_is_undeclared_sharing() {
+        let root = tempfile::TempDir::new().expect("tempdir");
+        let groups = provider_of(vec![entry_of(
+            "neutral.explicit",
+            json!({
+                "adb_path": root.path().join("missing-adb.exe"),
+                "host": "127.0.0.1",
+                "port": 16384
+            }),
+        )])
+        .device_groups;
+        let held = |port: u16| {
+            vec![(
+                "neutral.held".to_owned(),
+                0,
+                Some(("127.0.0.1".to_owned(), port)),
+            )]
+        };
+        let (_, failure) =
+            undeclared_sharing_of_explicit("neutral.explicit", &held(16384), &groups)
+                .expect("the held instance's endpoint");
+        assert_undeclared_sharing(
+            &failure.outcome,
+            ["neutral.explicit", "neutral.held"],
+            "port",
+        );
+        assert!(
+            undeclared_sharing_of_explicit("neutral.explicit", &held(16416), &groups).is_none()
+        );
+        let pending = vec![("neutral.held".to_owned(), 0, None)];
+        assert!(undeclared_sharing_of_explicit("neutral.explicit", &pending, &groups).is_none());
+    }
 }

@@ -637,6 +637,22 @@ pub(super) fn append_instance_binding_event(
     events: &RuntimeEvents,
     instance: &RegisteredInstance,
 ) -> RuntimeHostResult<()> {
+    let draft = instance_binding_draft(events, instance)?;
+    ledger
+        .append(draft)
+        .map(|_| ())
+        .map_err(|_| ledger_error(HostLocation::AppendRuntimeInstanceBound))
+}
+
+/// The `runtime.instance_bound` of one registered instance as [`append_instance_binding_event`]
+/// appends it: drafted and sanitized as the ledger takes it. Workflow #513 B1-1b: an apply drafts
+/// it before it records anything, so a payload the ledger would refuse (an alias, a discovered
+/// name or version out of bounds) refuses the apply instead; a refused payload is a sanitization
+/// failure (`crate::events::is_sanitization_failure`).
+pub(super) fn instance_binding_draft(
+    events: &RuntimeEvents,
+    instance: &RegisteredInstance,
+) -> RuntimeHostResult<actingcommand_contract::SanitizedEventDraft> {
     let links = events.system_links()?.with_instance_id(
         events
             .issuer()
@@ -650,11 +666,7 @@ pub(super) fn append_instance_binding_event(
         links,
         instance_bound_payload(instance),
     )?;
-    let draft = events.sanitize(draft)?;
-    ledger
-        .append(draft)
-        .map(|_| ())
-        .map_err(|_| ledger_error(HostLocation::AppendRuntimeInstanceBound))
+    events.sanitize(draft)
 }
 
 pub(super) fn record_failure(slot: &mut Option<RuntimeHostError>, result: RuntimeHostResult<()>) {

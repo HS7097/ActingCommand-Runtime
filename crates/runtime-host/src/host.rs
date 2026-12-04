@@ -2562,6 +2562,10 @@ impl RuntimeHost {
             #[cfg(test)]
             monitor_loop_held_for_test: AtomicBool::new(false),
             fact_refresh_bindings: Mutex::new(Arc::new(fact_refresh_bindings)),
+            #[cfg(test)]
+            fact_refresh_hooks_for_test: Mutex::new(
+                standard_pack_schedule::FactRefreshHooksForTest::default(),
+            ),
             instance_facts_loaded_at_unix_ms,
             start_facts: Mutex::new(start_report_read::StartFacts::new(
                 started_at_unix_ms,
@@ -8126,8 +8130,13 @@ struct HostShared {
     // Workflow #384 D2-S4: by instance alias, the recognition maintenance package the start kept
     // and the keys its marks write, read at startup; #503 PLACE-R (register §1.569): read again by
     // the scheduler workbench's check that finds the files of a game in use's packages changed
-    // (`HostShared::fact_refresh_bindings`). A leaf lock, held only to take or put the map.
+    // (`HostShared::fact_refresh_bindings`). A leaf lock, held only to take the map or, by its two
+    // writers (that reread and, Workflow #513 B1-1b, an apply's insert of an added instance's
+    // binding), to change it within one hold.
     fact_refresh_bindings: Mutex<Arc<crate::fact_refresh::FactRefreshBindings>>,
+    // Workflow #513 B1-1b, test only: the steps a test runs inside the two writers of that map.
+    #[cfg(test)]
+    fact_refresh_hooks_for_test: Mutex<standard_pack_schedule::FactRefreshHooksForTest>,
     // Workflow #384 D2-S4: L (D2 model §3.1), when this start finished loading the instance
     // facts.
     instance_facts_loaded_at_unix_ms: u64,

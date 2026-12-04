@@ -10,13 +10,14 @@
 //!   read, named as the Lab writes its candidates: that file's name, `.new-`, 1 to 20 decimal
 //!   digits and `.part` (`candidate_name_invalid` otherwise); the reader makes its path itself and
 //!   takes no other. An apply (B1-1b) reads the configuration file itself, at the place the start
-//!   read it, named by the installation's generation the start was selected by. Either is read by
-//!   the start's reader as a candidate check reads one (`candidate_unreadable`), its sha256 must
-//!   be the request's (`config_changed`), and it is assembled by the start's own steps, in the
-//!   start's order: the assembly with the start's refusals and the install root's adb
-//!   (`candidate_invalid`, the start's refusal its cause); then, once the comparison found the one
-//!   instance, the admission of that instance's resource package (B1-1b: no other instance's
-//!   package is read again) and the recognition bindings. What a start does to its own
+//!   read it. Either is read by the start's reader as a candidate check reads one
+//!   (`candidate_unreadable`), its sha256 must be the request's (`config_changed`), and it is
+//!   assembled by the start's own steps, in the start's order: the assembly with the start's
+//!   refusals and the install root's adb (`candidate_invalid`, the start's refusal its cause);
+//!   then, once the comparison found the one instance, the admission of that instance's resource
+//!   package (B1-1b: no other instance's package is read again, so one broken on disk since the
+//!   start is refused only by the next start) and the recognition bindings, every binding's marks
+//!   read again for the file's row of `config.subsystems`. What a start does to its own
 //!   process or tells its log (the process priority, the binding warnings) is not done. The
 //!   reader hands the host the instances the file's assembly binds by discovery, with which the
 //!   host answers every check of the file that asks for them.
@@ -45,6 +46,11 @@
 //!   handset bound again after the start makes every later dry run this refusal until the Runtime
 //!   restarts). A change that moves another instance's device key is refused too
 //!   (`other_instances_affected`).
+//! - **An installed Runtime** (Workflow #513 B1-1b, the coordinator's ruling). A Runtime started
+//!   from an installation's selection runs the file of the generation the selection names, its
+//!   hash pinned there: a dry run and an apply both refuse at once (`unsupported_change`, the
+//!   value `generation` naming that generation), before anything is read. A later slice sets how
+//!   a change is made there; a Runtime of one root is not touched by it.
 //! - **An apply** (B1-1b) hands the host, for an instance added, what a start of the file hands
 //!   it and the instance's registration as the start registers it: an explicit or fixture entry's
 //!   as it is (one bound to the endpoint of an instance the Runtime holds bound by discovery,
@@ -207,15 +213,21 @@ impl ConfigReassembler {
         well_formed.then(|| self.config_path.with_file_name(part))
     }
 
+    /// Workflow #513 B1-1b (module documentation): the refusal of a dry run and of an apply on a
+    /// Runtime started from an installation's selection, naming its generation; `None` for a
+    /// Runtime of one root.
+    fn installed(&self) -> Option<InstanceChangeRefusal> {
+        self.config_generation.map(|generation| {
+            refusal(InstanceChangeProblem::UnsupportedChange).with_generation(generation)
+        })
+    }
+
     /// The file at `path` read and assembled by the start's steps up to the comparison (module
-    /// documentation): its sha256 `config_sha256`, the start's assembly and adb requirement. The
-    /// configuration file itself (`in_place`, an apply) is named by the start's installation
-    /// generation.
+    /// documentation): its sha256 `config_sha256`, the start's assembly and adb requirement.
     fn read_file(
         &self,
         path: &Path,
         config_sha256: &str,
-        in_place: bool,
     ) -> Result<Candidate, InstanceChangeRefusal> {
         let file =
             config::load_for(path, InstallConfigPurpose::CandidateCheck).map_err(|code| {
@@ -229,11 +241,6 @@ impl ConfigReassembler {
         };
         duplicates(&canonical)?;
         let handsets = file.handset_aliases();
-        let file = if in_place {
-            file.with_config_generation(self.config_generation)
-        } else {
-            file
-        };
         let assembly = crate::assemble_configuration(file).map_err(|error| invalid(&error))?;
         crate::require_adb(&assembly.adb_requirement).map_err(|error| invalid(&error))?;
         Ok(Candidate {
@@ -342,11 +349,14 @@ impl InstanceReassembler for ConfigReassembler {
         part: &str,
         config_sha256: &str,
     ) -> Result<ReassembledCandidate, InstanceChangeRefusal> {
+        if let Some(refused) = self.installed() {
+            return Err(refused);
+        }
         let path = self
             .candidate_path(part)
             .ok_or_else(|| refusal(InstanceChangeProblem::CandidateNameInvalid))?;
         let in_use = held(&self.in_use);
-        let candidate = self.read_file(&path, config_sha256, false)?;
+        let candidate = self.read_file(&path, config_sha256)?;
         let Judged { change, instance } = judge(&in_use, &candidate)?;
         drop(in_use);
         let finished = finish(candidate.assembly, change.alias.as_deref())?;
@@ -365,8 +375,11 @@ impl InstanceReassembler for ConfigReassembler {
         config_sha256: &str,
         discovered: &[DiscoveredPlace],
     ) -> Result<AppliedConfiguration, InstanceChangeRefusal> {
+        if let Some(refused) = self.installed() {
+            return Err(refused);
+        }
         let in_use = held(&self.in_use);
-        let mut candidate = self.read_file(&self.config_path, config_sha256, true)?;
+        let mut candidate = self.read_file(&self.config_path, config_sha256)?;
         let Judged { change, instance } = judge(&in_use, &candidate)?;
         drop(in_use);
         let next = ConfigInUse {
@@ -891,5 +904,37 @@ mod tests {
         let refused = single_instance_change(&in_use, &early).expect_err("a row added early");
         assert_eq!(refused.problem(), InstanceChangeProblem::NotSingleInstance);
         assert_eq!(refused.keys(), [POLICY_ROWS_PATH.to_owned()]);
+    }
+
+    // Workflow #513 B1-1b (the coordinator's ruling): a Runtime started from an installation's
+    // selection refuses a dry run and an apply before anything is read (its file names no file
+    // there, so a read would answer `candidate_unreadable`): `unsupported_change`, the value
+    // `generation` naming the generation it runs from.
+    #[test]
+    fn b1_1b_unit_an_installed_runtime_refuses_a_dry_run_and_an_apply_naming_its_generation() {
+        let reader = ConfigReassembler {
+            config_path: PathBuf::from("b1-1b-unread.json"),
+            config_generation: Some(3),
+            in_use: Mutex::new(ConfigInUse {
+                canonical: file(vec![entry("a", "1")]),
+                handsets: BTreeSet::new(),
+                device_bindings: None,
+                device_keys: BTreeMap::new(),
+            }),
+            pending: Mutex::new(None),
+        };
+        let sha256 = format!("sha256:{}", "0".repeat(64));
+        let dry_run = reader
+            .reassemble_candidate("b1-1b-unread.json.new-1.part", &sha256)
+            .expect_err("an installed Runtime refuses a dry run");
+        let apply = match reader.reassemble_configuration(&sha256, &[]) {
+            Ok(_) => panic!("an installed Runtime refuses an apply"),
+            Err(refused) => refused,
+        };
+        for refused in [dry_run, apply] {
+            assert_eq!(refused.problem(), InstanceChangeProblem::UnsupportedChange);
+            assert_eq!(refused.generation(), Some(3));
+        }
+        assert!(held(&reader.pending).is_none(), "nothing was read");
     }
 }

@@ -26,30 +26,46 @@
 //!   its recognition binding's marks read. Last, under the configuration's gate, which the apply
 //!   holds to its end, the dry run's checks once more: their answer (the configuration over the
 //!   file with the instruction values in effect restored) is what the apply takes into effect;
-//!   and every record the apply writes is checked to fit as a start of the file writes it (the
-//!   held pauses and the applied rows one row more each, each configuration fact;
-//!   `candidate_invalid`, the record's refusal its cause).
-//! - **The records**, in the start's order, then memory, then completion: the
-//!   instance's first-start pause `instance.added` at stage `released` (its `host.scheduling_pause`
-//!   record, then its row of `host.start_pause_applied`), its `runtime.instance_bound`, the
-//!   configuration facts of the file (`config.subsystems`, `config.selection`, the notes of its
-//!   restored instruction values, `host.config_overrides` when its rows changed, each
-//!   `config.parameters.<section>` that changed). No record kind is new. From the first record on,
-//!   a failure is the Runtime's own (fatal): it stops, and the next start of the applied file
-//!   reaches the state the apply would have left (the pause restored or held, the applied row
-//!   recorded once).
-//! - **Memory**, by the start's own step for one instance of each phase, in the start's order
-//!   (`admit_instance_live`): the backend table's registration, the instance table's
-//!   record and the registered set with the policy inputs replaced under the policy's lock; the
-//!   policy instance facts and the application update fact seeded; a person's wait loaded; the
-//!   configuration over the file in effect and the instance's restored backends; the monitor
-//!   registry's alias; the instance's worker; its availability withheld (a device instance); its
-//!   recognition binding; the process images owned. It is paused, so it is not prepared: a
-//!   person's resume reconnects and self-checks it. A game no instance ran before has its packages
-//!   admitted once in the background after the scheduler workbench's next check.
+//!   and every record the apply writes is built and checked as the ledger takes it, nothing
+//!   written (the coordinator's ruling): the held pauses and the applied rows one row more each
+//!   within a record list's bound, each configuration fact, the instance's
+//!   `runtime.instance_bound` (drafted and sanitized; refused, it is `discovery_failed` for an
+//!   instance bound by discovery, whose name and version the discovery gave, `candidate_invalid`
+//!   otherwise), and its seeds (each a valid observation, none of a key the applied file's
+//!   policy facts declare for its scope); `candidate_invalid` otherwise, the record's refusal its
+//!   cause. What only the fact store answers at its write (the instance's scope past its bound, a
+//!   record of another snapshot active) is not checked before: a start of the file meets it at
+//!   the same write.
+//! - **The records**, the pause first, then memory, then completion: the instance's first-start
+//!   pause `instance.added` at stage `released` (its `host.scheduling_pause` record, then its row
+//!   of `host.start_pause_applied`), its `runtime.instance_bound`, the configuration facts of the
+//!   file (`config.subsystems`, `config.selection`, the notes of its restored instruction values,
+//!   `host.config_overrides` when its rows changed, each `config.parameters.<section>` that
+//!   changed). The pause comes first, so a Runtime that ends after any of them holds the instance
+//!   at its next start; a start writes the same records in its own order (`runtime.instance_bound`
+//!   and the seeds before the pause). No record kind is new. From the first record on, a failure
+//!   is the Runtime's own (fatal): it stops, and the next start of the applied file reaches the
+//!   state the apply would have left (the pause restored or held, the applied row recorded once).
+//! - **Memory** (`admit_added_instance`), by the start's own step for one instance of each phase.
+//!   Under the policy's lock, which every evaluation reads its inputs under, so an evaluation sees
+//!   all of the instance or none of it (the coordinator's ruling): its policy instance facts and
+//!   application update fact seeded first (they name it by its alias alone; a device instance's
+//!   availability is left to the withholding below, as a start leaves it to its preparation),
+//!   then the backend table's registration, the instance table's record and the registered set
+//!   with the policy inputs replaced, the remedy table and its variable table marked to be built
+//!   again over the new inputs, the configuration over the file in effect with the instance's
+//!   restored backends, and its availability withheld (a device instance). Then a person's wait
+//!   loaded, the monitor registry's alias, the instance's worker, its recognition binding (put
+//!   into the bindings' map in one hold of its lock), the process images owned. It is paused, so
+//!   it is not prepared: a person's resume reconnects and self-checks it. A game no instance ran
+//!   before has its packages admitted once in the background, once a check of the scheduler
+//!   workbench composes with the instance (until one does, or the Runtime stops).
 //!   Then the daemon's reader takes the file as the configuration in use, `command.validated` is
-//!   recorded and the policy driver is woken. No other instance's state is read again or changed
-//!   (the coordinator's shape).
+//!   recorded and the policy driver is woken. Only the added instance's resource package is
+//!   admitted again; the reader reads every recognition binding's marks again for the row of
+//!   `config.subsystems` the apply records, but no other instance's binding in memory is replaced
+//!   (until the next start that row may say otherwise of another instance); no other instance's
+//!   state is changed (the coordinator's shape).
 
 use super::instance_change::{CheckedCandidate, instance_change, is_sha256};
 use super::runtime_config::AppliedConfigFacts;
@@ -140,7 +156,7 @@ impl HostShared {
                 return Err(self.refuse_instance_change(links, refused));
             }
         };
-        // Every record fits as a start of the file would write it; a file whose records a start
+        // Every record is built and checked as the ledger takes it; a file whose records a start
         // could not write is the start's refusal, judged before anything is written.
         let facts = Self::applied_config_facts(
             &plan.candidate.manifest,
@@ -148,7 +164,7 @@ impl HostShared {
             &checked.current,
             &checked.over,
         );
-        if let Err(refused) = self.check_added_records(&plan.alias, &facts)? {
+        if let Err(refused) = self.check_added_records(&plan, &facts)? {
             drop(config_gate);
             return Err(self.refuse_instance_change(links, refused));
         }
@@ -202,31 +218,67 @@ impl HostShared {
         self.refuse_settings(links, refused.error(), RuntimeReceiptState::Denied)
     }
 
-    /// Whether every record an apply of `alias` writes fits, as a start of the file writes them:
-    /// the held pauses and the applied rows with one row more each, within a record list's bound,
-    /// and each configuration fact (`facts`) as the ledger takes it. Otherwise `candidate_invalid`
-    /// with the record's refusal as its cause (a start of the file would fail there).
+    /// Whether every record the apply of `plan` writes is one the ledger takes, each built as the
+    /// apply builds it and nothing written (the coordinator's ruling): the held pauses and the
+    /// applied rows with one row more each, within a record list's bound; each configuration fact
+    /// (`facts`); the instance's `runtime.instance_bound`, drafted and sanitized; and its seeds
+    /// (`HostShared::refused_seed_of`). Otherwise `candidate_invalid` with the record's refusal as
+    /// its cause (a start of the file would fail there), and `discovery_failed` for a
+    /// `runtime.instance_bound` of an instance bound by discovery, whose name and version the
+    /// discovery gave. A failure of the Runtime's own (a lock, an identifier it cannot issue) is
+    /// the outer error.
     fn check_added_records(
         &self,
-        alias: &str,
+        plan: &AddPlan,
         facts: &AppliedConfigFacts,
     ) -> Result<Result<(), InstanceChangeRefusal>, RequestFailure> {
-        let refused = |code: Code| {
-            Ok(Err(refusal(InstanceChangeProblem::CandidateInvalid)
-                .with_alias(alias)
-                .caused_by(Outcome::new(code))))
+        let refused = |problem: InstanceChangeProblem, cause: Outcome| {
+            Ok(Err(refusal(problem)
+                .with_alias(plan.alias.as_str())
+                .caused_by(cause)))
         };
+        let invalid =
+            |code: Code| refused(InstanceChangeProblem::CandidateInvalid, Outcome::new(code));
         let pauses = lock(&self.scheduling_pause, HostLocation::ApplyInstanceChange)?
             .persisted_rows()?
             .len();
         let applied = self.start_pause_applied_kept_rows()?;
         if pauses.max(applied) >= actingcommand_contract::MAX_RUNTIME_FACT_RECORD_ROWS {
-            return refused(SanitizationCode::RuntimeFactRecordListTooLarge.code());
+            return invalid(SanitizationCode::RuntimeFactRecordListTooLarge.code());
         }
         for record in facts.records() {
             if let Err(error) = record.validate() {
-                return refused(error.code());
+                return invalid(error.code());
             }
+        }
+        if let Err(error) = super::lifecycle::instance_binding_draft(&self.events, &plan.registered)
+        {
+            if !crate::events::is_sanitization_failure(&error) {
+                return Err(error.into());
+            }
+            let discovered = plan
+                .registered
+                .adb_endpoint
+                .as_ref()
+                .and_then(ResolvedInstanceEndpoint::discovered_binding)
+                .is_some();
+            return refused(
+                if discovered {
+                    InstanceChangeProblem::DiscoveryFailed
+                } else {
+                    InstanceChangeProblem::CandidateInvalid
+                },
+                error.outcome(),
+            );
+        }
+        if let Some(seed) = &plan.seed
+            && let Some(code) = self.refused_seed_of(
+                seed,
+                plan.registered.device_self_checked(),
+                plan.host.policy_inputs.as_ref(),
+            )?
+        {
+            return invalid(code);
         }
         Ok(Ok(()))
     }
@@ -466,8 +518,12 @@ impl HostShared {
         Ok(())
     }
 
-    /// The memory of an apply (module documentation), each by the start's step for one instance,
-    /// in the start's order; every failure is the Runtime's own.
+    /// The memory of an apply (module documentation), each by the start's step for one instance;
+    /// every failure is the Runtime's own. Lock order: the policy's lock first, as an evaluation
+    /// takes it before the fact gate; under it, one after the other and each let go before the
+    /// next, the seeds' publications (the fact gate's chain), the registration (the policy inputs,
+    /// then the registered set), the configuration in effect (its own lock and its readers' leaf
+    /// locks) and the withholding (the availability gate's chain).
     fn admit_added_instance(
         &self,
         plan: AddPlan,
@@ -487,19 +543,29 @@ impl HostShared {
             ..
         } = plan;
         let device_self_checked = registered.device_self_checked();
-        self.admit_instance_live(
-            registered,
-            record,
-            staged,
-            registry.as_ref(),
-            host.policy_inputs.clone(),
-        )?;
-        if let Some(seed) = &seed {
-            self.seed_policy_instance_facts_of(seed)?;
-            self.seed_application_update_fact_of(&alias)?;
+        {
+            // The coordinator's ruling: an evaluation sees all of the instance or none of it.
+            let mut policy = lock(self.policy()?, HostLocation::ApplyInstanceChange)?;
+            if let Some(seed) = &seed {
+                self.seed_policy_instance_facts_with(seed, device_self_checked)?;
+                self.seed_application_update_fact_of(&alias)?;
+            }
+            self.admit_instance_live(
+                &mut policy,
+                registered,
+                record,
+                staged,
+                registry.as_ref(),
+                host.policy_inputs.clone(),
+            )?;
+            self.take_applied_config(checked.over, &alias)?;
+            // Paused, so not prepared: a device instance's availability is withheld as at a
+            // start, and a person's resume reconnects and self-checks it.
+            if device_self_checked {
+                self.withhold_policy_instance_availability(instance_id)?;
+            }
         }
         self.load_person_wait_of(instance_id, &alias)?;
-        self.take_applied_config(checked.over, &alias)?;
         lock(self.monitor_registry()?, HostLocation::ApplyInstanceChange)?.allow_alias(&alias)?;
         let shared = self
             .own_handle
@@ -513,21 +579,8 @@ impl HostShared {
                 )
             })?;
         super::host_claims::spawn_added_instance_worker(&shared, instance_id, &alias)?;
-        // Paused, so not prepared: a device instance's availability is withheld as at a start,
-        // and a person's resume reconnects and self-checks it.
-        if device_self_checked {
-            self.withhold_policy_instance_availability(instance_id)?;
-        }
         if let Some(binding) = binding {
-            let mut bindings = self
-                .fact_refresh_bindings(HostLocation::ApplyInstanceChange)?
-                .as_ref()
-                .clone();
-            bindings.insert(alias.clone(), binding);
-            *lock(
-                &self.fact_refresh_bindings,
-                HostLocation::ApplyInstanceChange,
-            )? = Arc::new(bindings);
+            self.insert_fact_refresh_binding(alias.clone(), binding)?;
         }
         self.hand_over_owned_images_of_registered()?;
         if let Some(game) = new_game {
@@ -559,9 +612,11 @@ impl HostShared {
     }
 
     /// The task package admission after start (the same function) of the packages of
-    /// `game`, which no instance ran before `alias` was added, in the background after the
-    /// scheduler workbench's next check composed with `alias`; nothing in configured mode, whose
-    /// bindings the admission after start admitted.
+    /// `game`, which no instance ran before `alias` was added, in the background once a check of
+    /// the scheduler workbench composed with `alias`: while no check does (a game root that does
+    /// not compose), the thread waits, waking every tick, until one does or the Runtime stops;
+    /// the shutdown joins it. Nothing in configured mode, whose bindings the admission after start
+    /// admitted.
     fn admit_game_packages_after_change(
         &self,
         shared: &Arc<HostShared>,
@@ -707,6 +762,51 @@ impl RuntimeHost {
             &shared.instance_change_stop_for_test,
             HostLocation::ApplyInstanceChange,
         )? = step;
+        Ok(())
+    }
+
+    /// The background admissions of the games applied instances brought: how many there are and
+    /// how many of them have ended.
+    pub(crate) fn instance_change_admissions_for_test(&self) -> RuntimeHostResult<(usize, usize)> {
+        let shared = self.shared_ref(HostLocation::JoinRuntimePackAdmission)?;
+        let threads = lock(
+            &shared.instance_change_admissions,
+            HostLocation::JoinRuntimePackAdmission,
+        )?;
+        Ok((
+            threads.len(),
+            threads.iter().filter(|thread| thread.is_finished()).count(),
+        ))
+    }
+
+    /// Joins those admissions, each within `wait`: the first one's failure, or a lock poison
+    /// error for one that panicked or did not end within `wait`.
+    pub(crate) fn join_instance_change_admissions_for_test(
+        &self,
+        wait: std::time::Duration,
+    ) -> RuntimeHostResult<()> {
+        let shared = self.shared_ref(HostLocation::JoinRuntimePackAdmission)?;
+        let threads = std::mem::take(&mut *lock(
+            &shared.instance_change_admissions,
+            HostLocation::JoinRuntimePackAdmission,
+        )?);
+        let count = threads.len();
+        let (sender, ended) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            for thread in threads {
+                if sender.send(thread.join()).is_err() {
+                    break;
+                }
+            }
+        });
+        for _ in 0..count {
+            match ended.recv_timeout(wait) {
+                Ok(Ok(result)) => result?,
+                Ok(Err(_)) | Err(_) => {
+                    return Err(lock_poison_error(HostLocation::JoinRuntimePackAdmission));
+                }
+            }
+        }
         Ok(())
     }
 }

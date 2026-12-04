@@ -3716,11 +3716,13 @@ impl PolicyHost {
     pub(crate) fn task_packages(&self) -> Option<BTreeMap<String, String>> {
         let active = self.active.as_ref()?;
         // #503 PLACE-R (register §1.569): not a table whose packages' files changed since it was
-        // built; the next evaluation builds it again.
+        // built (Workflow #513 B1-1b: nor one an instance was added since); the next evaluation
+        // builds it again.
         self.remedies
             .table()
             .filter(|table| {
-                table.catalog_hash() == active.generation.catalog_hash() && !table.files_changed()
+                table.catalog_hash() == active.generation.catalog_hash()
+                    && !table.changed_since_built()
             })
             .map(|table| table.task_packages().clone())
     }
@@ -6365,6 +6367,14 @@ impl PolicyHost {
     /// built again by the next evaluation (`RemedyState::note_package_files_changed`).
     pub(crate) fn note_package_files_changed(&mut self) {
         self.remedies.note_package_files_changed();
+    }
+
+    /// Workflow #513 B1-1b (the coordinator's ruling): an instance was added while the Runtime
+    /// runs and the policy inputs now name `instances`, so the remedy table, with its variable
+    /// table, is built again by the next evaluation over them
+    /// (`RemedyState::note_instances_changed`).
+    pub(crate) fn note_instances_changed(&mut self, instances: &[InstanceSnapshot]) {
+        self.remedies.note_instances_changed(instances);
     }
 
     /// Workflow #411 B15 R4: whether `task_id`'s package declares a remedy, so its settled run's

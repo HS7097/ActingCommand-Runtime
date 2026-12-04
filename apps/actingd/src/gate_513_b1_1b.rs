@@ -5,19 +5,21 @@
 // A configuration of the fixture A is read and assembled as a start reads and assembles it, and a
 // Runtime host runs it with the reader and the backend table the start's provider offers. The test
 // then writes the configuration file itself (as the Lab's swap leaves it) and sends the apply of its
-// hash through the client. The ids, names and paths are made up; no device is touched.
+// hash through the client; a restart reads the file on disk as the start reads it. The ids, names
+// and paths are made up; no device is touched.
 
 use crate::config::{self, ScheduledExecutionMode};
 use crate::instance_change::ReadConfig;
 use crate::{registry_mode, validate_scheduled_execution_mode};
 use actingcommand_contract::{
-    EventActor, EventSource, FactScalar, IdentifierIssuer, InstallConfigPurpose,
+    EventActor, EventSource, FactScalar, FactValue, IdentifierIssuer, InstallConfigPurpose,
     InstanceChangeKind, InstanceId,
 };
 use actingcommand_runtime_client::{RuntimeChannel, RuntimeClient, RuntimeClientConfig};
 use actingcommand_runtime_host::RuntimeHost;
 use actingcommand_runtime_host::codes::InstanceChangeProblem;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
@@ -70,9 +72,16 @@ fn write(path: &Path, value: &Value) -> String {
 /// A host running the configuration of A written under `root`, started as the daemon starts it
 /// (the reader of its file and the provider's backend table), and a client of it.
 fn start(root: &TempDir, a: InstanceId) -> (RuntimeHost, RuntimeClient, Value) {
-    let live = root.path().join(LIVE);
     let in_use = file(root.path(), vec![entry(A, a)]);
-    write(&live, &in_use);
+    write(&root.path().join(LIVE), &in_use);
+    let (host, client) = start_from_file(root);
+    (host, client, in_use)
+}
+
+/// A host running the configuration file under `root` as it is on disk, started as the daemon
+/// starts it (the reader of its file and the provider's backend table), and a client of it.
+fn start_from_file(root: &TempDir) -> (RuntimeHost, RuntimeClient) {
+    let live = root.path().join(LIVE);
     let read_file =
         config::load_for(&live, InstallConfigPurpose::CandidateCheck).expect("the file reads");
     let read = ReadConfig::of(&read_file);
@@ -102,7 +111,49 @@ fn start(root: &TempDir, a: InstanceId) -> (RuntimeHost, RuntimeClient, Value) {
         EventSource::Cli,
     ))
     .expect("connect a client");
-    (host, client, in_use)
+    (host, client)
+}
+
+/// What a Runtime holds of its configuration file and of its instances' first-start pauses: the
+/// configuration facts it recorded from the file (`config.selection`, `config.subsystems`, each
+/// `config.parameters.<section>`), its held pauses (`host.scheduling_pause`, each row by its scope,
+/// alias and reason: a restart restores a pause in an epoch of its own, which the row says) and
+/// the instances whose first-start pause was applied (`host.start_pause_applied`), each by its
+/// key.
+fn file_state(host: &RuntimeHost) -> BTreeMap<String, FactValue> {
+    host.runtime_fact_snapshot()
+        .expect("the Runtime's facts")
+        .records
+        .into_iter()
+        .filter(|record| {
+            record.key == actingcommand_contract::CONFIG_SELECTION_FACT_KEY
+                || record.key == actingcommand_contract::CONFIG_SUBSYSTEMS_FACT_KEY
+                || record
+                    .key
+                    .starts_with(actingcommand_contract::CONFIG_PARAMETERS_FACT_PREFIX)
+                || record.key == "host.scheduling_pause"
+                || record.key == "host.start_pause_applied"
+        })
+        .map(|record| match record.value {
+            FactValue::RecordList(rows) if record.key == "host.scheduling_pause" => {
+                let rows = rows
+                    .into_iter()
+                    .map(|row| {
+                        row.into_iter()
+                            .filter(|(field, _)| {
+                                matches!(
+                                    field.as_str(),
+                                    "scope" | "instance_alias" | "pause_reason"
+                                )
+                            })
+                            .collect()
+                    })
+                    .collect();
+                (record.key, FactValue::RecordList(rows))
+            }
+            value => (record.key, value),
+        })
+        .collect()
 }
 
 /// The problem of a refused apply.
@@ -254,4 +305,46 @@ fn b1_1b_actingd_a_package_a_start_refuses_and_an_entry_not_held_are_refused() {
     drop(client);
     assert!(host.fatal_error().expect("runtime health").is_none());
     host.close().expect("close the host");
+}
+
+// (3) The configuration file with the fixture C added last, declaring `start_paused`, applied through
+// the client; then the host closed and the same root started from the file on disk as the daemon
+// starts it (the daemon's own reading and assembly of the file, not what its reader handed the
+// apply): the configuration facts recorded from the file, the held pauses (C held by
+// `instance.added`) and the instances whose first-start pause was applied are after the restart
+// what the apply left, and C is a fixture simulation in both.
+#[test]
+fn b1_1b_actingd_a_restart_of_the_applied_file_holds_what_the_apply_took() {
+    let root = TempDir::new().expect("tempdir");
+    let (a, c) = (instance_id(), instance_id());
+    let (host, client, in_use) = start(&root, a);
+    let mut added = entry(C, c);
+    added["start_paused"] = json!(true);
+    let mut applied = in_use.clone();
+    applied["instances"]
+        .as_array_mut()
+        .expect("the entries")
+        .push(added);
+    let sha256 = write(&root.path().join(LIVE), &applied);
+    client
+        .apply_instance_change(&sha256, None, false)
+        .unwrap_or_else(|error| panic!("C is added: {}", error.outcome()));
+    let after_apply = file_state(&host);
+    assert_eq!(
+        registry_mode(&host, C).expect("the mode of C"),
+        Some(ScheduledExecutionMode::FixtureSimulation)
+    );
+    drop(client);
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close the host");
+
+    let (restarted, client) = start_from_file(&root);
+    assert_eq!(
+        registry_mode(&restarted, C).expect("the mode of C"),
+        Some(ScheduledExecutionMode::FixtureSimulation)
+    );
+    assert_eq!(file_state(&restarted), after_apply);
+    drop(client);
+    assert!(restarted.fatal_error().expect("runtime health").is_none());
+    restarted.close().expect("close the restarted host");
 }
