@@ -70,7 +70,8 @@ mod input;
 mod picture;
 
 pub use application::{
-    ACIB_APPLICATION_DEADLINE_MS, ACIB_APPLICATION_WAIT_MS, ACIB_STOP_WAY, control_acib_application,
+    ACIB_APPLICATION_DEADLINE_MS, ACIB_APPLICATION_WAIT_MS, ACIB_APPLICATION_WAY, ACIB_STOP_SIGNAL,
+    control_acib_application,
 };
 pub use front::{
     ACIB_FRONT_DEADLINE_MS, ACIB_FRONT_WAIT_MS, IosFront, IosFrontUnknown, IosOrientation,

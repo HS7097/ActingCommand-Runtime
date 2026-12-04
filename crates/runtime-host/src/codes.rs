@@ -1993,8 +1993,9 @@ actingcommand_contract::outcome_codes! {
         // ---- Workflow #479 F-3a: end
         // ---- Workflow #479 IOS-APP (`contracts/device-binding.md`, "An iOS handset", "The
         // application commands"): begin
-        /// Error. An application command of an iOS handset through `acib` (`acib launch`, `acib
-        /// stop --via archived`, a restart a stop then a launch) failed. The `caused_by` of
+        /// Error. An application command of an iOS handset through `acib` (`acib launch --via
+        /// appservice`, `acib stop --via appservice --signal kill`, a restart a stop then a
+        /// launch) failed. The `caused_by` of
         /// `application_backend_operation_failed`, with the existing failure records; its one
         /// cause is the required `ios_application_problem`, beside `acib`'s own word
         /// (`acib_problem`) and stage (`acib_application_stage`) where it answered them. Only that

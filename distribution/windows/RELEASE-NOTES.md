@@ -9,6 +9,25 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.131
+
+本版是 v0.12.130 之后的 2 张 PR：#513 B1-1a #2057、#479 IOS-APPSVC-RT #2060。
+接口：`runtime-client` 升到 [12, 21]（多一个请求 `ApplyInstanceChange`，本版只提供试算，见下）；其余不变（`actingd-config` [5, 45]、`ledger` [3, 12]、`package` [3, 41]）。退回 v0.12.130 不需要改配置。
+新的码和词：新码 `instance_change_refused`（原因在新词表 `instance_change_problem` 里，九个词）和 `request_apply_instance_change_completed`；词表 `ios_application_problem` 多一个词 `ios_application_service_failed`。
+**使用中的安装会碰到的**：
+- **接着 iOS 手机的安装**：Runtime 拉起和结束手机上的应用换了一条路（见下），`tools` 里的 `acib.exe` 要是 v0.12.127 或更新的（随同一个发布的 tools 包就是）。别的安装行为不变。
+- 本版还不能在线加、删、改实例：加一台实例仍要重启一次 Runtime。
+
+- **#479 iOS 手机上拉起和结束应用改走应用服务（#2060）**
+  - **为什么**：原来的拉起经调试用的进程控制。在一台手机上对照过：这样拉起的应用几分钟后会冻住（画面定格、点按没有反应）；经系统的应用服务拉起的，连着三次都没有冻；应用服务的结束四次都一次结束了应用，冻住的那一个也结束得了。
+  - **改了什么**：拉起是 `acib launch … --via appservice`，结束是 `acib stop … --via appservice --signal kill`，方式和信号每次都点名；重启仍是先结束再拉起，结束没成功就不拉起。拉起时应用服务没列出、连不上或握手失败，原因记成新词 `ios_application_service_failed`，不再记成调试服务器的失败。
+  - **不变的**：「结束算数」的判法（回答里说应用不在跑了才算）；等待的时限；截图、触控、读前台；安卓手机和模拟器。没有加配置键，也没有回到原来那条路的开关。
+
+- **#513 改实例的试算：Runtime 认出一份改过的配置只动了哪一台（#2057）**
+  - **为什么**：要做到加、删、改实例不用重启，先得让运行着的 Runtime 能判断「这次改动只涉及一台实例、不碰别的」。这一片只做判断。
+  - **改了什么**：多一个请求 `ApplyInstanceChange`（`runtime-client` 修订 21）。Runtime 用启动时读配置的同一套办法读候选文件，和在用的配置比，回答这次是加、删、改了哪一台，或者没有变化；判不成「只动一台」的一律拒绝 `instance_change_refused`，带原因。本版只提供试算（`dry_run` 为真）：不记账、不改任何状态；真正的应用会被拒绝 `unsupported_change`。
+  - **不变的**：现在没有哪个 Lab 操作会发这个请求，所以日常使用看不到它；配置文件仍然只在下次启动时生效。
+
 ## v0.12.130
 
 本版是 v0.12.129 之后的 3 张 PR：#513 A2 #2054、#513 B1-0 #2055、#512 #2056。

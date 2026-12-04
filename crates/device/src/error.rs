@@ -793,8 +793,8 @@ impl IosInputFailure {
 
 /// Workflow #479 IOS-APP (`contracts/device-binding.md`, "An iOS handset", "The application
 /// commands"): why an iOS handset's application command through `acib` failed: the one cause
-/// (`ios_application_problem`), and `acib`'s own word of the device, the tunnel or the instruments
-/// server and its stage where it answered them. Never `acib`'s error text, its standard error or a
+/// (`ios_application_problem`), and `acib`'s own word of the device, the tunnel or a service inside
+/// it and its stage where it answered them. Never `acib`'s error text, its standard error or a
 /// session number.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IosApplicationFailure {

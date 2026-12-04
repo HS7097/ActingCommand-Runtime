@@ -5,21 +5,28 @@
 //! and read by the runner its frames are taken with ([`super::run_child`]), from the same program,
 //! under the same salt and through the same launcher (the registration's [`AcibCaptureSource`]).
 //!
-//! A launch is `acib launch --device-key <key> --key-salt-env <NAME> --bundle <bundle>
-//! --timeout-ms <deadline>`, without `--relaunch`: an application that already runs is brought
-//! back as it is (on the phone it was tried on it came to the front with its pid unchanged). A
-//! stop is `acib stop --device-key <key> --key-salt-env <NAME> --bundle <bundle> --via archived
-//! --timeout-ms <deadline>`: the Runtime always names the way ([`ACIB_STOP_WAY`]) and never leans
-//! on `acib`'s default; `archived` is the one way that ended an application on that phone. A
-//! restart is a stop, then a launch; a stop that fails, its application still running among the
-//! ways, fails the restart and no launch is sent. A stop is done only when its answer says the
-//! application does not run (`acib`'s verdict comes from its own looks after the kill).
+//! Workflow #479 IOS-APPSVC-RT (since 0.12.131, the coordinator's ruling): both commands take
+//! CoreDevice's application service ([`ACIB_APPLICATION_WAY`]: `acib`'s `--via appservice`,
+//! `apps/acib/README.md`, "The application service's way"), never the instruments server's process
+//! control. On the phone the two were compared on, an application launched through the process
+//! control hung some minutes later, while three launches in a row through the application service
+//! did not, and its kill ended the application in each of four stops, the hung one among them.
+//!
+//! A launch is `acib launch --device-key <key> --key-salt-env <NAME> --bundle <bundle> --via
+//! appservice --timeout-ms <deadline>`, without `--relaunch`: an application that already runs is
+//! not ended first. A stop is `acib stop --device-key <key> --key-salt-env <NAME> --bundle
+//! <bundle> --via appservice --signal kill --timeout-ms <deadline>`: the Runtime always names the
+//! way and the signal ([`ACIB_STOP_SIGNAL`]) and never leans on `acib`'s defaults. A restart is a
+//! stop, then a launch; a stop that fails, its application still running among the ways, fails the
+//! restart and no launch is sent. A stop is done only when its answer says the application does
+//! not run (`acib`'s verdict comes from its own looks at the instruments server's list after the
+//! signals, whatever the signals were answered).
 //!
 //! The salt is a variable of the child's environment alone, never an argument. `acib`'s own
 //! deadline ([`ACIB_APPLICATION_DEADLINE_MS`]) is below the Runtime's wait
 //! ([`ACIB_APPLICATION_WAIT_MS`]), so a child left behind ends by itself. Every failure is one
-//! cause ([`IosApplicationProblem`]), with `acib`'s own word of the device, the tunnel or the
-//! instruments server ([`AcibProblem`]) and its stage ([`AcibApplicationStage`]) where it answered
+//! cause ([`IosApplicationProblem`]), with `acib`'s own word of the device, the tunnel or a service
+//! inside it ([`AcibProblem`]) and its stage ([`AcibApplicationStage`]) where it answered
 //! them; never `acib`'s error text, its standard error, its session number or the command line. A
 //! failure whose child ended (its end confirmed) fails that command alone and is not fatal:
 //! nothing of it is left to close. A child whose end cannot be confirmed leaves its resources
@@ -47,8 +54,12 @@ mod gate_479_ios_app;
 pub const ACIB_APPLICATION_DEADLINE_MS: u64 = 15_000;
 /// How long the Runtime waits for one `acib launch` or `acib stop` to end with its answer.
 pub const ACIB_APPLICATION_WAIT_MS: u64 = 18_000;
-/// The way every stop the Runtime sends kills the application's processes (`--via`).
-pub const ACIB_STOP_WAY: &str = "archived";
+/// The way every launch and every stop the Runtime sends takes (`--via`): CoreDevice's application
+/// service, which launches the application and signals its own processes.
+pub const ACIB_APPLICATION_WAY: &str = "appservice";
+/// The signal every stop the Runtime sends asks the application service to send each of the
+/// application's own processes (`--signal`): `kill`, which ends a process at once.
+pub const ACIB_STOP_SIGNAL: &str = "kill";
 
 /// The bounds of one application command: `acib`'s own deadline, the Runtime's wait, the cap on
 /// the answer's one line and the time between two looks.
@@ -164,8 +175,8 @@ fn run_step(
 }
 
 /// The command of `step` on the application `bundle` of the phone whose key is `device_key`: the
-/// key and the bundle on the command line, the salt in the child's environment alone, a stop's
-/// way always named.
+/// key and the bundle on the command line, the salt in the child's environment alone, the way of
+/// each step and the signal of a stop always named.
 fn command_of(
     source: &AcibCaptureSource,
     program: &Path,
@@ -175,8 +186,8 @@ fn command_of(
     bounds: &ApplicationBounds,
 ) -> AcibCommand {
     let way: &[&str] = match step {
-        Step::Launch => &[],
-        Step::Stop => &["--via", ACIB_STOP_WAY],
+        Step::Launch => &["--via", ACIB_APPLICATION_WAY],
+        Step::Stop => &["--via", ACIB_APPLICATION_WAY, "--signal", ACIB_STOP_SIGNAL],
     };
     AcibCommand {
         program: program.to_path_buf(),
@@ -239,7 +250,8 @@ const fn application_cause_of(problem: ChildProblem) -> IosApplicationProblem {
 }
 
 /// The members of `acib launch`'s and `acib stop`'s line the Runtime reads
-/// (`apps/acib/README.md`); every other member is left unread.
+/// (`apps/acib/README.md`, "One application" and "The application service's way": the way's
+/// line keeps these members and their meaning); every other member is left unread.
 #[derive(Deserialize)]
 struct AcibApplicationLine {
     problem: Option<String>,
@@ -302,8 +314,8 @@ fn read_answer(
 }
 
 /// `acib`'s word `word` of `step` (and the stage it names) as the cause its step names: a word of
-/// the application's own steps is a cause of its own, a word of the device, the tunnel or the
-/// instruments server maps to that step's cause and is kept beside it. `None` for a word of none
+/// the application's own steps is a cause of its own, a word of the device, the tunnel or a
+/// service inside it maps to that step's cause and is kept beside it. `None` for a word of none
 /// of the step's answers.
 fn answered(
     step: Step,
@@ -339,17 +351,23 @@ fn answered(
         .copied()
         .find(|known| known.as_str() == word)?;
     Some(IosApplicationFailure {
-        problem: shared_cause_of(acib_problem)?,
+        problem: shared_cause_of(step, acib_problem)?,
         acib_problem: Some(acib_problem),
         acib_stage,
     })
 }
 
-/// The cause the step of `acib`'s word `word` of the device, the tunnel or the instruments server
-/// names; `None` for a word only a screenshot answers. `acib` answers `service_unreachable` both
-/// for the instruments server and for a service a lockdown session starts, which the Runtime
-/// cannot tell apart.
-const fn shared_cause_of(word: AcibProblem) -> Option<IosApplicationProblem> {
+/// The cause `step` names of `acib`'s word `word` of the device, the tunnel or a service inside
+/// it; `None` for a word only a screenshot answers. A launch asks one service inside the tunnel,
+/// the application service, so its `service_*` word is that service's. A stop asks the
+/// instruments server for its looks and the application service for its signals: its
+/// `service_unreachable` and `service_handshake_failed` are the instruments server's (`acib` makes
+/// the application service failing there each signal's failure, and the verdict still comes from
+/// the looks), and its `service_not_listed` is answered for either service, which the Runtime
+/// cannot tell apart; it is read as the instruments server's, the one `acib` looks for first.
+/// `acib` answers `service_unreachable` also for a service a lockdown session starts, which the
+/// Runtime cannot tell apart either.
+const fn shared_cause_of(step: Step, word: AcibProblem) -> Option<IosApplicationProblem> {
     match word {
         AcibProblem::DeviceKeyUnknown | AcibProblem::DeviceNotListed => {
             Some(IosApplicationProblem::IosDeviceNotListed)
@@ -370,9 +388,10 @@ const fn shared_cause_of(word: AcibProblem) -> Option<IosApplicationProblem> {
         | AcibProblem::RsdHandshakeFailed => Some(IosApplicationProblem::IosTunnelFailed),
         AcibProblem::ServiceNotListed
         | AcibProblem::ServiceUnreachable
-        | AcibProblem::ServiceHandshakeFailed => {
-            Some(IosApplicationProblem::IosInstrumentsServerFailed)
-        }
+        | AcibProblem::ServiceHandshakeFailed => Some(match step {
+            Step::Launch => IosApplicationProblem::IosApplicationServiceFailed,
+            Step::Stop => IosApplicationProblem::IosInstrumentsServerFailed,
+        }),
         AcibProblem::DeadlinePassed => Some(IosApplicationProblem::AcibDeadlinePassed),
         AcibProblem::CommandLineInvalid
         | AcibProblem::AsyncRuntimeFailed
