@@ -1380,7 +1380,7 @@ impl HostShared {
     /// idle check's view (`idle_view`, which relief judges by) and the ladder rung's judgement
     /// (`rung_wake_config`) read it here alike.
     fn wakeable_view(&self, instance_id: InstanceId) -> RuntimeHostResult<IdleView> {
-        let startup_package = self.startup_packages()?.contains_key(&instance_id);
+        let startup_package = self.has_startup_package(instance_id)?;
         // Workflow #429 R-3: the configured emulator start as `start_emulator` is in effect now.
         let configured_start = self.start_emulator_in_effect(instance_id)?;
         Ok(IdleView {

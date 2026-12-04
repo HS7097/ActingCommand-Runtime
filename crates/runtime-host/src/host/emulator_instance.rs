@@ -1788,10 +1788,7 @@ impl HostShared {
         &self,
         resolved: &RegisteredInstance,
     ) -> Result<Option<StartupPackageWithheld>, RequestFailure> {
-        if !self
-            .startup_packages()?
-            .contains_key(&resolved.instance_id())
-        {
+        if !self.has_startup_package(resolved.instance_id())? {
             return Ok(None);
         }
         let pauses = lock(&self.scheduling_pause, HostLocation::ReadRoutineGate)?;

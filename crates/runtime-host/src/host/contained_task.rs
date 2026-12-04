@@ -10529,7 +10529,8 @@ impl HostShared {
         // #503 UPD-START (contracts/instance-fact-store.md, "Application update facts"): whether a
         // successful run is one of the instance's own startup package, the one its configuration
         // registers, told by location (`HostShared::runs_own_startup_package`); the fact store is
-        // not read here. The only error is the startup packages' table not prepared, fatal.
+        // not read here. Its errors are the instance table's, each fatal: a table the start has
+        // not admitted yet, or its lock poisoned (Workflow #513 B1-0).
         let own_startup = if outcome.outcome == TaskOutcome::Success {
             match self.runs_own_startup_package(token.instance_id(), task_request) {
                 Ok(own) => own,

@@ -268,6 +268,29 @@ impl HostShared {
             .collect())
     }
 
+    /// Workflow #513 B1-1a: the startup package of `instance_id` alone, `None` without one; before
+    /// the start's admission ended `runtime_component_not_prepared`, as [`Self::startup_packages`].
+    pub(super) fn startup_package(
+        &self,
+        instance_id: InstanceId,
+    ) -> RuntimeHostResult<Option<ContainedTaskRequest>> {
+        Ok(self
+            .instance_table(HostLocation::AccessPreparedRuntime)?
+            .admitted_records()?
+            .get(&instance_id)
+            .and_then(|record| record.startup_package.clone()))
+    }
+
+    /// Workflow #513 B1-1a: whether `instance_id` has a startup package, copying nothing; before
+    /// the start's admission ended `runtime_component_not_prepared`, as [`Self::startup_packages`].
+    pub(super) fn has_startup_package(&self, instance_id: InstanceId) -> RuntimeHostResult<bool> {
+        Ok(self
+            .instance_table(HostLocation::AccessPreparedRuntime)?
+            .admitted_records()?
+            .get(&instance_id)
+            .is_some_and(|record| record.startup_package.is_some()))
+    }
+
     /// Workflow #386 SR-4a3: the response deadline of `instance_id`'s startup package; `None`
     /// without one, and before the start's admission ended, as the blackout silence read it before
     /// the start prepared the packages.
@@ -275,8 +298,11 @@ impl HostShared {
         &self,
         instance_id: InstanceId,
     ) -> RuntimeHostResult<Option<u64>> {
-        Ok(self
-            .instance_table(HostLocation::AccessPreparedRuntime)?
+        let table = self.instance_table(HostLocation::AccessPreparedRuntime)?;
+        if !table.admitted {
+            return Ok(None);
+        }
+        Ok(table
             .records
             .get(&instance_id)
             .and_then(|record| record.startup_package.as_ref())
@@ -389,11 +415,20 @@ impl HostShared {
         let pauses = lock(&self.scheduling_pause, AT)?.clone();
         let global_pause = pauses
             .global_state()
-            .map(|pause| pause.pause_reason.as_str().to_owned());
+            .map(|pause| (pause.pause_reason.as_str().to_owned(), pause.revision));
         let instance_pauses = pauses
             .instance_states()
             .into_iter()
-            .map(|(alias, pause)| (alias, (pause.pause_reason.as_str().to_owned(), pause.stage)))
+            .map(|(alias, pause)| {
+                (
+                    alias,
+                    (
+                        pause.pause_reason.as_str().to_owned(),
+                        pause.stage,
+                        pause.revision,
+                    ),
+                )
+            })
             .collect::<BTreeMap<_, _>>();
         let (start_pause_applied, config_facts) = {
             let facts = lock(&self.runtime_facts, AT)?;
@@ -451,6 +486,11 @@ impl HostShared {
                 idle.startup_queued(),
             )
         };
+        let emulator_autostart = self
+            .emulator_autostart()?
+            .into_iter()
+            .map(|(_, instance_alias)| instance_alias)
+            .collect();
         let instance_table = self.instance_table(AT)?.records.clone();
         Ok(InstanceStateSummary {
             registered,
@@ -465,6 +505,7 @@ impl HostShared {
             idle_emulators_held_stopped,
             idle_applications_held_closed,
             idle_startup_queued,
+            emulator_autostart,
             instance_table,
         })
     }
@@ -473,19 +514,23 @@ impl HostShared {
 /// Workflow #513 B1-0, tests only: what a start leaves of the instances' state, which two starts
 /// of one state root with one configuration leave alike (and, in the slices after this one, a
 /// change of an instance while the Runtime runs and a restart after it): the registered instances
-/// (alias, id, provenance, endpoint); the scheduling pauses (scope, alias, reason and stage, never
-/// the revision or the time, which a restart numbers and restores anew); the instance ids
-/// `host.start_pause_applied` names; the configuration's version token; the configuration facts
-/// `config.parameters.*` and `config.selection`; the configured policy identities; the aliases the
-/// monitor registry admits; the instance workers' names; what the idle planner holds stopped,
-/// closed and queued; and the instance table.
+/// (alias, id, provenance, endpoint); the scheduling pauses (scope, alias, reason, stage and
+/// revision; Workflow #513 B1-1a: a restart restores a pause at revision 1, the revision of a
+/// scope's first pause, so a start that applies a pause a second time shows; never the time); the
+/// instance ids `host.start_pause_applied` names; the configuration's version token; the
+/// configuration facts `config.parameters.*` and `config.selection`; the configured policy
+/// identities; the aliases the monitor registry admits; the instance workers' names; what the idle
+/// planner holds stopped, closed and queued; the configured emulator starts in configuration order
+/// (B1-1a); and the instance table.
 #[cfg(test)]
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct InstanceStateSummary {
     pub(crate) registered: BTreeMap<String, (InstanceId, ExecutionBackendProvenance, String)>,
-    pub(crate) global_pause: Option<String>,
+    /// The global pause's reason and revision.
+    pub(crate) global_pause: Option<(String, u64)>,
+    /// Each instance pause's reason, stage and revision, by alias.
     pub(crate) instance_pauses:
-        BTreeMap<String, (String, actingcommand_contract::InstancePauseStage)>,
+        BTreeMap<String, (String, actingcommand_contract::InstancePauseStage, u64)>,
     pub(crate) start_pause_applied: BTreeSet<String>,
     pub(crate) config_version: u64,
     pub(crate) config_facts: BTreeMap<String, ContractFactValue>,
@@ -495,5 +540,7 @@ pub(crate) struct InstanceStateSummary {
     pub(crate) idle_emulators_held_stopped: BTreeSet<String>,
     pub(crate) idle_applications_held_closed: BTreeSet<String>,
     pub(crate) idle_startup_queued: Vec<String>,
+    /// Workflow #513 B1-1a: the aliases whose emulator the daemon starts, in configuration order.
+    pub(crate) emulator_autostart: Vec<String>,
     pub(crate) instance_table: BTreeMap<InstanceId, InstanceRecord>,
 }

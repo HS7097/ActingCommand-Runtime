@@ -1711,8 +1711,8 @@ impl HostShared {
         rung: &RungConfig,
     ) -> RuntimeHostResult<Option<actingcommand_policy::Blackout>> {
         let startup_ms = self
-            .startup_packages()?
-            .get(&pending.instance_id)
+            .startup_package(pending.instance_id)?
+            .as_ref()
             .map_or(0, ContainedTaskRequest::response_deadline_ms);
         let limit_ms = match rung {
             RungConfig::ReturnHome {
@@ -2775,11 +2775,11 @@ impl HostShared {
         let mut recovery_resolution_error = None;
         if pending.trigger.run_id.is_none()
             && !fence_ladder
-            && let Some(startup) = self.startup_packages()?.get(&pending.instance_id)
+            && let Some(startup) = self.startup_package(pending.instance_id)?
         {
             match super::contained_task::prepare_contained_task(
                 &pending.instance_alias,
-                startup,
+                &startup,
                 self.execution()?.vision_provider(),
                 Instant::now() + Duration::from_millis(startup.response_deadline_ms()),
                 self.template_allowance(&pending.instance_alias)?,
@@ -2812,7 +2812,7 @@ impl HostShared {
             }
         }
         let pending = &effective;
-        let startup_package = self.startup_packages()?.contains_key(&pending.instance_id);
+        let startup_package = self.has_startup_package(pending.instance_id)?;
         let emulator_control = resolved
             .adb_endpoint
             .as_ref()
@@ -4107,9 +4107,7 @@ impl HostShared {
         let (adb_probe_ms, entry_hold_ms) = bounds;
         let margin_ms = pending.config.hold.margin_ms;
         let request = self
-            .startup_packages()?
-            .get(&pending.instance_id)
-            .cloned()
+            .startup_package(pending.instance_id)?
             .ok_or_else(|| ladder_invariant(HostCode::RecoveryLadderStartupPackageMissing))?;
         // Workflow #369 Q-5 (B1): the entry's ADB probe and the stop run on the key.
         if let Some(failed) =
@@ -4629,7 +4627,7 @@ impl HostShared {
             // and the Start; an instance without a startup package runs nothing here and ends
             // `environment_ready` as before. Fix round 1 (item 4): a pause that interrupts it
             // hands the startup run off.
-            if self.startup_packages()?.contains_key(&pending.instance_id)
+            if self.has_startup_package(pending.instance_id)?
                 && let Some(interrupted) = self.rung_step_interrupted(pending, key, true)?
             {
                 return Ok(interrupted);

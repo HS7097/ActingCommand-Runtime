@@ -605,7 +605,7 @@ impl HostShared {
             )
             .naming_lease(token.lease_id())));
         }
-        let Some(request) = self.startup_packages()?.get(&token.instance_id()).cloned() else {
+        let Some(request) = self.startup_package(token.instance_id())? else {
             return Ok(Err(startup_package_not_configured()));
         };
         let needed_ms = match need {
@@ -643,12 +643,9 @@ impl HostShared {
         instance_id: InstanceId,
         task_request: &ContainedTaskRequest,
     ) -> RuntimeHostResult<bool> {
-        Ok(self
-            .startup_packages()?
-            .get(&instance_id)
-            .is_some_and(|startup| {
-                same_package_location(startup.package_path(), task_request.package_path())
-            }))
+        Ok(self.startup_package(instance_id)?.is_some_and(|startup| {
+            same_package_location(startup.package_path(), task_request.package_path())
+        }))
     }
 
     /// Records the scheduling intent under `links` (a fresh causation id) and returns the
@@ -659,10 +656,7 @@ impl HostShared {
         links: EventLinksDraft,
         control_request_id: RequestId,
     ) -> Result<Option<PendingStartupPackage>, RequestFailure> {
-        if !self
-            .startup_packages()?
-            .contains_key(&resolved.instance_id())
-        {
+        if !self.has_startup_package(resolved.instance_id())? {
             return Ok(None);
         }
         let causation_id = self
@@ -683,7 +677,7 @@ impl HostShared {
         causation_id: actingcommand_contract::IssuedCausationId,
     ) -> Result<Option<PendingStartupPackage>, RequestFailure> {
         let instance_id = resolved.instance_id();
-        let Some(request) = self.startup_packages()?.remove(&instance_id) else {
+        let Some(request) = self.startup_package(instance_id)? else {
             return Ok(None);
         };
         self.append_event(
