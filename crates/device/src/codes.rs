@@ -216,11 +216,12 @@ actingcommand_contract::outcome_vocabulary! {
 actingcommand_contract::outcome_vocabulary! {
     /// Workflow #479 IOS-APP (vocabulary `ios_application_problem`; `contracts/device-binding.md`,
     /// "An iOS handset", "The application commands"): why an iOS handset's application command
-    /// through `acib launch` or `acib stop --via archived` failed, the one cause beside
-    /// `application_ios_failed`. A word of `acib`'s of the device, the tunnel or the instruments
-    /// server maps to the cause its step names (the word kept beside it in `acib_problem`); a word
-    /// of the application's own steps is a cause of its own; the Runtime's own words say what it
-    /// saw of the child, as a capture's do.
+    /// through `acib launch` or `acib stop` failed (Workflow #479 IOS-APPSVC-RT, 0.12.131: both
+    /// `--via appservice`, a stop `--signal kill`), the one cause beside `application_ios_failed`.
+    /// A word of `acib`'s of the device, the tunnel or a service inside it maps to the cause its
+    /// step names (the word kept beside it in `acib_problem`); a word of the application's own
+    /// steps is a cause of its own; the Runtime's own words say what it saw of the child, as a
+    /// capture's do.
     pub enum IosApplicationProblem: "ios_application_problem" {
         /// No phone usbmuxd lists has the handset's key (`device_key_unknown`,
         /// `device_not_listed`).
@@ -235,9 +236,14 @@ actingcommand_contract::outcome_vocabulary! {
         /// `session_refused`, `service_refused`, `tunnel_failed`, `rsd_unreachable`,
         /// `rsd_handshake_failed`).
         IosTunnelFailed => "ios_tunnel_failed",
-        /// The instruments server is not listed, could not be reached or its first message failed
-        /// (`service_not_listed`, `service_unreachable`, `service_handshake_failed`).
+        /// The instruments server, whose list a stop looks at, is not listed, could not be reached
+        /// or its first message failed (`service_not_listed`, `service_unreachable`,
+        /// `service_handshake_failed` of a stop).
         IosInstrumentsServerFailed => "ios_instruments_server_failed",
+        /// Workflow #479 IOS-APPSVC-RT: the application service, which a launch asks, is not
+        /// listed, could not be reached or its handshake failed (`service_not_listed`,
+        /// `service_unreachable`, `service_handshake_failed` of a launch).
+        IosApplicationServiceFailed => "ios_application_service_failed",
         /// The installation proxy's lookup of the bundle failed (`application_lookup_failed`).
         IosApplicationLookupFailed => "ios_application_lookup_failed",
         /// A launch of a bundle the installation proxy's lookup does not hold (`not_installed`).
@@ -252,7 +258,7 @@ actingcommand_contract::outcome_vocabulary! {
         /// A stop's first look did not tell which entry is the application itself, and nothing
         /// was sent (`application_entry_ambiguous`).
         IosApplicationEntryAmbiguous => "ios_application_entry_ambiguous",
-        /// The instruments server's launch failed; it may still have started it
+        /// The application service's launch failed; it may still have started it
         /// (`launch_failed`).
         IosApplicationLaunchFailed => "ios_application_launch_failed",
         /// After a stop the application still runs: `acib`'s `still_running`, or a stop whose

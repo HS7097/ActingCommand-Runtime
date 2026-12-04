@@ -4702,9 +4702,9 @@ impl DeviceOperation {
     /// has a backend of this operation for a handset of `system`. An Android handset has every
     /// one; an iOS handset only the read-only capture (`acib`), and no input, run's capture,
     /// monitor, preparation or drill. Workflow #479 IOS-APP: and its application commands
-    /// (`acib launch`, `acib stop --via archived`). Workflow #479 IOS-RUN: and its coordinate
-    /// inputs and reset (one `acib` child each), a run's capture and a preparation; a key, a
-    /// text, a monitor and a drill it has none of.
+    /// (`acib launch`, `acib stop`, both `--via appservice`). Workflow #479 IOS-RUN: and its
+    /// coordinate inputs and reset (one `acib` child each), a run's capture and a preparation; a
+    /// key, a text, a monitor and a drill it has none of.
     pub(super) const fn has_backend_on(self, system: actingcommand_contract::DeviceSystem) -> bool {
         match system {
             actingcommand_contract::DeviceSystem::Android => true,
