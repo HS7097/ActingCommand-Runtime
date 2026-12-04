@@ -12,7 +12,8 @@ use super::manifest::{self, Speaks};
 use super::runtime::{RuntimeLink, SystemRuntime};
 use crate::codes::ActingctlCode;
 use crate::watchdog::observe;
-use actingcommand_contract::outcome::{IoOp, Outcome};
+use actingcommand_contract::codes::{ContractCode, ContractLocation};
+use actingcommand_contract::outcome::{IoOp, Location, Outcome, RawSource};
 use actingcommand_lab_ops::devices::{self, AcibCall, AcibRun, AdbRun};
 use actingcommand_lab_ops::initiator::Initiator;
 use serde::{Deserialize, Serialize};
@@ -160,6 +161,10 @@ pub(crate) trait Host {
     /// `actingcommand-actingd.exe` under `root`, which a stop releases; `None` when none runs or
     /// it cannot be read.
     fn runtime_working_set_mb(&self, root: &Path) -> Option<u64>;
+    /// #503 INST-DISK: the bytes free to this process on the volume that holds `path` (the state
+    /// root), read once by the Runtime's own capacity sampler ([`free_on_volume`]); the read's
+    /// failure otherwise.
+    fn state_disk_free(&self, path: &Path) -> Result<u64, Outcome>;
     /// Runs the running installer again with `arguments`, detached (`--detach`): through the
     /// watchdog's manual-run method (WMI `Win32_Process.Create`, hidden, no handle of the
     /// caller), in `directory`, its output appended to `log`; its process id.
@@ -369,6 +374,10 @@ impl Host for SystemHost {
         actingd_counter(root, "ws").map(|bytes| bytes / (1024 * 1024))
     }
 
+    fn state_disk_free(&self, path: &Path) -> Result<u64, Outcome> {
+        free_on_volume(path)
+    }
+
     fn detach(&self, arguments: &[String], directory: &Path, log: &Path) -> Result<u32, Outcome> {
         detach_with_wmi(&running_program()?, arguments, &[], directory, log)
     }
@@ -412,6 +421,43 @@ const LAB_PROGRAM: &str = "actinglab";
 fn running_program() -> Result<PathBuf, Outcome> {
     std::env::current_exe()
         .map_err(|error| super::files::os_failure(Path::new("actingctl.exe"), &error, IoOp::Open))
+}
+
+/// #503 INST-DISK: the free space of the volume that holds `path`, read by the Runtime's own
+/// capacity sampler (`actingcommand_host_metrics::sample_capacity`,
+/// `contracts/capacity-admission.md`): the nearest existing ancestor of `path` resolved to its
+/// actual volume, through junctions and other reparse points, then the bytes available to this
+/// process on that volume, quotas included. A read that fails is [`capacity_failure`].
+fn free_on_volume(path: &Path) -> Result<u64, Outcome> {
+    let target = actingcommand_host_metrics::CapacityTarget {
+        path: path.to_path_buf(),
+    };
+    let sampled = actingcommand_host_metrics::sample_capacity(std::slice::from_ref(&target));
+    match sampled.into_iter().next() {
+        Some(sample) => sample.available_bytes.map_err(|failure| {
+            capacity_failure(failure.operation, failure.raw_os_error, &failure.detail)
+        }),
+        // The sampler answers one sample per target; none would be no read at all.
+        None => Err(capacity_failure(
+            ContractLocation::SampleCapacity.location(),
+            None,
+            "no capacity sample",
+        )),
+    }
+}
+
+/// #503 INST-DISK: a capacity read that failed, as the Runtime's capacity record keeps it:
+/// `foreign_os_error` with the sampler's step as `operation`, the OS error number when it gave one,
+/// and its text.
+fn capacity_failure(operation: Location, os_error: Option<i32>, detail: &str) -> Outcome {
+    let outcome = Outcome::new(ContractCode::ForeignOsError)
+        .raw_source(RawSource::Os)
+        .operation(operation);
+    let outcome = match os_error {
+        Some(number) => outcome.os_error(number),
+        None => outcome,
+    };
+    outcome.raw_text(detail)
 }
 
 /// One counter (`read`: the bytes read so far, `ws`: the working set in bytes) of the

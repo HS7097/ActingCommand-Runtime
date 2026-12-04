@@ -320,6 +320,10 @@ impl Host for Machine {
         self.fake.runtime_working_set_mb(root)
     }
 
+    fn state_disk_free(&self, path: &Path) -> Result<u64, Outcome> {
+        self.fake.state_disk_free(path)
+    }
+
     fn detach(&self, arguments: &[String], directory: &Path, log: &Path) -> Result<u32, Outcome> {
         self.fake.detach(arguments, directory, log)
     }

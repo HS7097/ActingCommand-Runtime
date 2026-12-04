@@ -9755,7 +9755,7 @@
           "description": "The kept build does not verify against its own manifests (commit_sha, path)."
         },
         "config_unreadable": {
-          "description": "The root's actingd.config.json, or the standard-pack root it names, cannot be read or is not JSON."
+          "description": "The root's actingd.config.json, or the standard-pack root it names, cannot be read or is not JSON. #503 INST-DISK (since 0.12.132): also, for an operation that stops the Runtime and starts it again, a capacity_thresholds member actingd would refuse (config_key capacity_thresholds: not both integers, another member, or not 0 < hard_bytes < soft_bytes)."
         },
         "install_section_invalid": {
           "description": "The configuration's install section breaks its rules (config_value_invalid is the link)."
@@ -9891,6 +9891,12 @@
         },
         "change_applied": {
           "description": "The undo of the Lab's rescue module's instance add that a running Runtime was asked to apply without a restart (its journal's step apply_change), once that apply was sent, answered or not, the operation ended or not, while a Runtime answers; not after the Runtime refused the apply (it took no effect), nor once no Runtime runs (then the undo puts the file back after the stopped rule); alias names the instance and install_operation_id the operation (contracts/install-cli.md, \"Without a restart\"). The running Runtime applied the instance, or may have. Result: refused before anything is moved; the configuration and the journal stay as they are. Operation: an unfinished operation is finished by op resume (it reads the Runtime first); taking the instance away is instance remove's, a later slice, or the undo once the Runtime is stopped. (Workflow #513 B1-2, since 0.12.132; fix round 1)"
+        },
+        "state_disk_low": {
+          "description": "An installer operation that stops the Runtime and starts it again (update apply or rollback apply with --stop, the Lab's rescue module's deploy and rollback with a Runtime running, and its config replace, config restore, instance add and instance device on their restart path), or the plan of such an update or rollback (--preview), found less free space on the volume of the configuration's state root than the configuration's soft line (contracts/install-cli.md, \"The state disk before a restart\"): path names the state root, free_bytes the bytes free to the installer there, read by the Runtime's own capacity sampler (the actual volume, through junctions), and limit_bytes the line, capacity_thresholds.soft_bytes of the root's configuration (absent, 2147483648). The Runtime's own capacity admission refuses a start below its hard line, so a stop here could leave no Runtime. Result: refused before anything is paused, closed, swapped or journalled; a plan's refusal carries the plan. Operation: free space on that volume, then run the command again; no acknowledgment passes it. (#503 INST-DISK, since 0.12.132)"
+        },
+        "state_disk_unreadable": {
+          "description": "The same operations and plans as state_disk_low, when the free space of the volume of the configuration's state root (path) could not be read: the volume did not resolve or its free space was not answered; the read's failure is the caused_by link (foreign_os_error with the sampler's operation and the OS error number when there is one), and limit_bytes the soft line it was to be held to (contracts/install-cli.md, \"The state disk before a restart\"). Result: refused before anything is paused, closed, swapped or journalled. Operation: make the state root's volume readable, then run the command again. (#503 INST-DISK, since 0.12.132)"
         }
       }
     },

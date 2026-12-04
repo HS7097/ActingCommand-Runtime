@@ -358,6 +358,11 @@ stopped, and until INST-3 it leaves the configuration alone.
   (listed as `running_renamed`); `adb.exe` is never moved and any other image waits
   (`running_image_blocks`, `path`, `pid`). A `.part` of another operation under
   `runtime\` or `tools\` refuses `foreign_part` (`path`).
+- **State disk** (#503 INST-DISK, since 0.12.132). With `--preview`, the plan of an apply with
+  `--stop`, the free space of the state root's volume is held to the configuration's soft line
+  after everything above and before a rollback's gate: `state_disk_low` or
+  `state_disk_unreadable`, as its apply refuses ("The state disk before a restart"). A plan that
+  changes nothing, and a plan without `--preview`, read nothing.
 - **Notice block** for the person's notice before the change: what changes, whether MCP servers
   must reconnect, and whether the rollback window will be bounded (a one-way ledger edge).
   `mcp_clients_reconnect` counts only a renamed image that serves MCP (an `mcp-serve` command
@@ -1437,7 +1442,8 @@ the rescue face:
   `install_caveat` `guard_failed` and the rows as `install_guards`, and the journal keeps the rows.
   A start waits for memory up to `install.start.memory_wait_ms` as before, then goes on and
   journals the row. The preconditions, the writer lock, an unfinished operation, the interface
-  checks, the rollback gate and the checks of the inputs still refuse.
+  checks, the rollback gate and the checks of the inputs still refuse, and (#503 INST-DISK, since
+  0.12.132) so does the state disk ("The state disk before a restart").
 - **The composites** (operation kinds `config_replace` and `pack_place` are the module's own;
   `deploy` and `rollback` are an `update` and a `rollback` journal): `deploy <tag|commit>` stages
   (`--dir`, with its `release-facts.json` when present, or a kept build), plans, and with a Runtime
@@ -2204,14 +2210,14 @@ A root has no U\*: the update and rollback plans and the rollback gate's part 1 
 | Command | Runtime | owner.lock | writer.lock | Other |
 |---|---|---|---|---|
 | `update` / `rollback apply` without `--stop` | stopped: no actingd under the root | unlocked | taken | no unfinished operation; no `.part` of another operation; no running image that would change but `actingctl.exe` and `actinglab-mcp.exe`; a running `adb.exe` never changes |
-| with `--stop` (INST-2) | running (stop is step 3) | — | taken before the hold | as above after the stop |
+| with `--stop` (INST-2) | running (stop is step 3) | — | taken before the hold | as above after the stop; before the hold, the state disk at the soft line (#503 INST-DISK) |
 | `config commit apply` (INST-3) | stopped, or `--while-running` | — | taken | candidate base = live |
 | `pack place` (INST-4) | any (cold when stopped; `--hot` when running) | — | taken | hot: its guards |
 | `start` (INST-2) | stopped | unlocked | taken (or already held) + `run.lock` | configuration passes check-config |
 | `stop` (INST-2) | running | — | not taken alone; taken inside an update | its guards |
 | `new` (INST-6; the rescue row, Workflow #453 S4) | — (never started) | — | created | the root and the state root absent or empty folders; the build verifies; I ∩ R for `actingd-config` |
-| the rescue module's `config replace`, `config restore` (LAB-3; Workflow #453 S3) | running (stop with hold), or stopped: no actingd under the root | unlocked when stopped | taken | the file passes the live build's check-config; stopped judged under the writer lock before the operation opens |
-| the rescue module's `instance add` (INST-5; Workflow #453 S3; Workflow #513 B1-2) | running (stop with hold; the new instance paused after the start; or, when its dry run takes the one instance added, applied without a restart), or stopped: no actingd under the root (the new entry declares `start_paused`) | unlocked when stopped | taken | stopped judged before the candidate is written and again under the writer lock; the candidate passes the live build's check-config |
+| the rescue module's `config replace`, `config restore` (LAB-3; Workflow #453 S3) | running (stop with hold), or stopped: no actingd under the root | unlocked when stopped | taken | the file passes the live build's check-config; stopped judged under the writer lock before the operation opens; running, the state disk at the soft line before the hold (#503 INST-DISK) |
+| the rescue module's `instance add` (INST-5; Workflow #453 S3; Workflow #513 B1-2) | running (stop with hold; the new instance paused after the start; or, when its dry run takes the one instance added, applied without a restart), or stopped: no actingd under the root (the new entry declares `start_paused`) | unlocked when stopped | taken | stopped judged before the candidate is written and again under the writer lock; the candidate passes the live build's check-config; on the path with a restart, the state disk at the soft line before the hold (#503 INST-DISK; `instance device` too) |
 
 ### Locks and the watchdog
 
@@ -2352,6 +2358,61 @@ A failed gate leaves a forward fix only.
 | `adb` | each configured instance with a known port answers `shell echo ok` through an adb server already running from `<root>\tools\platform-tools\` (a probe that does not answer is tried once more; one still running at its deadline is left running and not tried again); no server is `not_evaluated`; Tools never starts, connects or kills one | `install.guard.adb_timeout_ms` | stop, start, hot place |
 
 The person's notice before a change (D0) is no guard; every plan prints the facts it needs.
+
+### The state disk before a restart (#503 INST-DISK, since 0.12.132)
+
+The coordinator's ruling after a production update stopped the Runtime on a state disk with about
+0.1 GB free: the files were swapped, and the Runtime's own capacity admission
+([capacity-admission.md](capacity-admission.md): below `capacity_thresholds.hard_bytes` a start is
+refused) refused the new build's start and the old one's alike, so the operation ended
+`runtime_start_failed` with no Runtime. An operation that stops the Runtime and starts it again
+looks at the state disk first.
+
+- **Which operations.** `update apply` and `rollback apply` with `--stop` (so the rescue module's
+  `deploy` and `rollback` while a Runtime answers), and the rescue module's `config replace`,
+  `config restore`, `instance add` and `instance device` on their path that stops a running
+  Runtime and starts it again. Not an apply without `--stop`, a swap or an `instance add` while no
+  Runtime answers, an `instance add` a running Runtime applies without a restart (Workflow #513
+  B1-2), `stop`, `start`, `place`, `vision place`, `undo`, `resume` (the operation began already),
+  a composite's automatic rollback, nor `actingctl restart` (the start family's, not the
+  installer's).
+- **Where.** Before anything is paused, closed, swapped or journalled. An apply: under the writer
+  lock, once the plan is recomputed (after `plan_changed` and the `unchanged` answer), before the
+  rollback gate, the hold's reads and guards and the journal. The rescue module's swaps: after the
+  candidate's check-config and the writer lock, before the hold. `--detach` (actingctl's, which
+  needs `--stop`; the rescue module's `deploy` and `rollback` while a Runtime answers) judges it
+  before it detaches, without the plan; the detached run judges it again.
+- **The plan.** `update plan --preview` and `rollback plan --preview`, the plan of an apply with
+  `--stop` (the rescue module's `deploy` and `rollback` plan so while a Runtime answers, `--plan`
+  included), judge it as the apply does, after the plan and before a rollback's gate, so a script
+  that reads the plan first knows. A plan that changes nothing (the target is the live build and
+  no file changes) reads nothing, as its apply answers `unchanged` and stops nothing.
+- **What is read.** The bytes free to the installer's process on the volume that holds the
+  configuration's `state_root`, read once per judgment by the Runtime's own capacity sampler (the
+  `host-metrics` crate's: the nearest existing ancestor resolved to its actual volume, junctions
+  and other reparse points followed, then that volume's free space for the caller, quotas
+  included).
+- **The line.** `capacity_thresholds.soft_bytes` of the root's `actingd.config.json`, read from
+  the file as actingd reads it, no Runtime asked: absent or `null`, the default 2147483648 (2 GiB);
+  otherwise both `hard_bytes` and `soft_bytes`, integers, no other member, `0 < hard_bytes <
+  soft_bytes`. A member actingd would refuse (its start refuses the file too) is `config_unreadable`
+  (`path` the file, `config_key` `capacity_thresholds`; a member that does not parse, its parse as
+  the cause), and no disk is read. The live file is read: a `config replace` or `config restore`
+  whose file moves the line is judged by the line in effect.
+- **Refusals.** Free space below the line: `state_disk_low` (`path` the state root, `free_bytes`
+  the bytes read, `limit_bytes` the line). A read that fails: `state_disk_unreadable` (`path`,
+  `limit_bytes`; the cause `foreign_os_error` with the sampler's step as `operation` and the OS
+  error number when there is one). A plan's refusal carries the plan, as its other refusals do; the
+  rescue module's answer the steps so far (`stage` for `deploy`, `check_config` for a swap).
+  Nothing is paused, closed, swapped or journalled; a staged candidate's part stays, as after any
+  refusal before the operation opens. Not a guard: no `--ack-guard` passes it, and the rescue
+  module refuses as `actingctl install` does.
+- **Where it may differ from the Runtime's admission.** The installer reads the state root's
+  volume alone; the Runtime also samples its installation folder and its Artifact folders, which
+  may lie on other volumes. It reads as the installer's account, the Runtime as its own (a
+  per-user quota may differ). It holds to the soft line, the Runtime's start to the hard one: the
+  margin is what the operation itself writes before the start (an update's staged and kept program
+  files lie on the root's volume, which may be the state root's) and what others write meanwhile.
 
 ### Secrets, identifiers, digests
 
@@ -2661,7 +2722,7 @@ the fragment registers, names the command.
 |---|---|---|
 | `install_command_done` | success | `operation`; `installation_changed` on a mutating command (`false`: nothing to do); `install_operation_id`, `commit_sha`, `tag`, `plan_id`, `count`, `game`, `alias`, `path`, `pid`, `owner_epoch`, `log` as the command has them |
 | `install_caveat_noted` | warning | `operation`, `install_caveat`; `commit_sha`, `count`, `game`, `package_id`, `config_key`, `path`, `names` (Workflow #463 S3-18) as the caveat has them |
-| `install_command_refused` | error | `operation`, `install_refusal`; `release_checks`, `rollback_gate_parts`, `ledger_sequence`, `install_guards`, `plan_id`, `install_operation_id`, `commit_sha`, `path`, `pid`, `count`, `files`, `game`, `package_id`, `alias`, `aliases`, `config_key`, `hold_reason` (LAB-3), `server` and `instance_index` (INST-5) as the reason has them |
+| `install_command_refused` | error | `operation`, `install_refusal`; `release_checks`, `rollback_gate_parts`, `ledger_sequence`, `install_guards`, `plan_id`, `install_operation_id`, `commit_sha`, `path`, `pid`, `count`, `files`, `game`, `package_id`, `alias`, `aliases`, `config_key`, `hold_reason` (LAB-3), `server` and `instance_index` (INST-5), `free_bytes` and `limit_bytes` (#503 INST-DISK) as the reason has them |
 | `install_operation_interrupted` | fatal | `operation`, `install_operation_id`: a step failed after a change on disk; the journal names `resume` and `undo`, and until one runs the root cannot run normally |
 | `watchdog_installer_unfinished` | warning | `install_operation_id` when known: the watchdog's decision row 7a″, also the cause of `start_runtime_refused` |
 | `check_config_install_root_invalid` (actingd) | error | `path`: `--install-root` names no install root |
@@ -2804,6 +2865,14 @@ the fragment registers, names the command.
   the candidate was composed, nothing held, swapped or journalled) and, for a refused apply whose
   file another hand replaced, the existing `swap_not_reversed` (`files`) as a link of
   `config_refused_by_target`; no code or key is new.
+- **#503 INST-DISK** (since 0.12.132; "The state disk before a restart"): `install_refusal`
+  `state_disk_low` (`path`, `free_bytes`, `limit_bytes`) and `state_disk_unreadable` (`path`,
+  `limit_bytes`, the read's failure as the cause), of `install_update_plan`,
+  `install_update_apply`, `install_rollback_plan`, `install_rollback_apply`, `install_deploy` (its
+  detached form), `install_config_replace`, `install_config_restore`, `install_instance_add` and
+  `install_instance_device`; `install_command_refused` takes the existing keys `free_bytes` and
+  `limit_bytes`; the existing `config_unreadable` (`config_key` `capacity_thresholds`) for a line
+  actingd would refuse; no code, location or key is new.
 - **`install_caveat`**: `release_unconfirmed`, `mcp_clients_on_previous_build`,
   `pack_declaration_unknown`, `post_check_mismatch`, `restart_required`,
   `config_overridden_by_instruction`, `pack_restart_needed`, `pack_full_check_skipped`,

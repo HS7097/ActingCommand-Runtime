@@ -61,6 +61,9 @@ pub(crate) mod release;
 pub(crate) mod requires;
 pub(crate) mod runtime;
 pub(crate) mod state;
+// #503 INST-DISK: the state disk held to the soft line before an operation that stops the Runtime
+// and starts it again.
+pub(crate) mod state_disk;
 pub(crate) mod status;
 pub(crate) mod undo;
 pub(crate) mod update;
@@ -240,6 +243,10 @@ mod gate_503_sd1;
 // without a restart, its way back to the restart, `op resume` and `undo`.
 #[cfg(test)]
 mod gate_513_b1_2;
+// Test-only: #503 INST-DISK, every operation that stops the Runtime and starts it again, and the
+// plan of such an update or rollback, refuses a state disk below the soft line before anything.
+#[cfg(test)]
+mod gate_503_inst_disk;
 
 pub(crate) use host::{Host, SystemHost};
 // Workflow #421 INST-1, watchdog row 7a″: what the watchdog and `actingctl start` read.

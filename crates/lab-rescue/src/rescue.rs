@@ -909,7 +909,22 @@ fn detach(context: &Context<'_>, operation: InstallLocation, words: Vec<String>)
     let run = || -> Result<Exit, Outcome> {
         let paths = context.paths(operation)?;
         journal::refuse_unfinished(operation, &paths)?;
-        plan::load(&paths, operation)?;
+        let loaded = plan::load(&paths, operation)?;
+        // #503 INST-DISK: a `deploy` or `rollback` that would stop the Runtime that answers now
+        // refuses a state disk below the soft line here, before it detaches; the detached run
+        // judges it again in its plan.
+        if matches!(
+            context.host.runtime().status(&loaded.state_root),
+            Ok(Some(_))
+        ) {
+            crate::install::state_disk::refuse_low(
+                context.host,
+                &loaded.config,
+                &paths.config(),
+                &loaded.state_root,
+                operation,
+            )?;
+        }
         files::create_dir_all(&paths.install())?;
         let log = paths
             .install()
@@ -1751,6 +1766,17 @@ fn commit(
         crate::install::launch::refuse_running(context.host, paths, &loaded.state_root, command)?;
     }
     let begun = if live {
+        // #503 INST-DISK: this path stops the Runtime and starts it again, so the state disk is held
+        // to the soft line first: a refusal holds, pauses, closes, swaps and journals nothing.
+        if let Err(refusal) = crate::install::state_disk::refuse_low(
+            context.host,
+            &loaded.config,
+            &paths.config(),
+            &loaded.state_root,
+            command,
+        ) {
+            return Ok(composite_exit(context, steps, refusal, Map::new()));
+        }
         // INST-5b: `instance add`'s hold also sets one global pause of its own before the close,
         // so that the new instance is held from the new Runtime's start on.
         let hold = HoldInputs {
