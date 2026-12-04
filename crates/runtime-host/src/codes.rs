@@ -3247,6 +3247,8 @@ pub(crate) mod test_spellings {
             // #71 FLK-07: the test client takes a handle to the Runtime's fatal state.
             ReadFatalStateForTest => "read_fatal_state_for_test",
             ReadInstanceClaimsForTest => "read_instance_claims_for_test",
+            // Workflow #513 B1-0: the instance state summary two starts of one root compare.
+            ReadInstanceStateSummaryForTest => "read_instance_state_summary_for_test",
             ReadOwnStart => "read_own_start",
             ReadPolicyOutcomeTransitionTestHook => "read_policy_outcome_transition_test_hook",
             ReadQueueOperationTestHook => "read_queue_operation_test_hook",

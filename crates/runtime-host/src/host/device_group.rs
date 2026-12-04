@@ -79,24 +79,19 @@ fn device_group_action_refused(
 
 impl HostShared {
     /// The device key of `instance_id`: its group's smallest member id, its own id when it is
-    /// alone on its device.
+    /// alone on its device. Workflow #513 B1-0: read from the instance table (`instance_table.rs`).
     pub(super) fn device_key(&self, instance_id: InstanceId) -> InstanceId {
-        self.device_keys
-            .get(&instance_id)
-            .copied()
-            .unwrap_or(instance_id)
+        self.instance_table_unfailing().device_key(instance_id)
     }
 
-    /// The members of `instance_id`'s device, itself included, in id order: every instance the
-    /// map gives its device key, and the key itself (the group's smallest member id).
+    /// The members of `instance_id`'s device, itself included, in id order: every instance whose
+    /// record gives it that device key, and the key itself (the group's smallest member id).
     pub(super) fn device_members(&self, instance_id: InstanceId) -> Vec<InstanceId> {
-        let device = self.device_key(instance_id);
-        let mut members = self
-            .device_keys
-            .iter()
-            .filter(|(_, key)| **key == device)
-            .map(|(member, _)| *member)
-            .collect::<BTreeSet<_>>();
+        let (device, mut members) = {
+            let table = self.instance_table_unfailing();
+            let device = table.device_key(instance_id);
+            (device, table.device_members(device))
+        };
         members.insert(device);
         members.insert(instance_id);
         members.into_iter().collect()

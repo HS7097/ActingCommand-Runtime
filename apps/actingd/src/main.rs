@@ -1139,7 +1139,7 @@ fn execute_policy_cycle_on(
         if let Some(task) = scheduled_task {
             validate_scheduled_execution_mode(
                 task.mode,
-                policy.registry_modes.get(&intent.instance_id).copied(),
+                registry_mode(host, &intent.instance_id)?,
             )?;
         }
         // Workflow #384 D2-S4: a fact refresh runs the recognition maintenance package the start
@@ -1201,7 +1201,7 @@ fn execute_policy_cycle_on(
             if let Some(task) = scheduled_task {
                 validate_scheduled_execution_mode(
                     task.mode,
-                    policy.registry_modes.get(context.instance_alias()).copied(),
+                    registry_mode(host, context.instance_alias())?,
                 )?;
             }
             // Workflow #427-A (plan r2 point 1): with the lanes on, the run goes to its
@@ -1410,6 +1410,28 @@ impl PolicyRunSink for DriverLaneSink {
             self.control.fail(error);
         }
     }
+}
+
+/// Workflow #513 B1-0 (the coordinator's shape): the scheduled-execution mode of the instance
+/// `instance_alias` as the host's registered set holds it now, read at each dispatch where the
+/// policy loop held a map fixed at the start: a fixture simulation, or a device of the registry
+/// (an instance bound by its port or by discovery, a handset). `None` for an alias the host has
+/// not registered.
+fn registry_mode(
+    host: &RuntimeHost,
+    instance_alias: &str,
+) -> Result<Option<ScheduledExecutionMode>, ActingdError> {
+    Ok(host
+        .instance_provenance(instance_alias)
+        .map_err(ActingdError::runtime)?
+        .map(|provenance| match provenance {
+            actingcommand_contract::ExecutionBackendProvenance::PhysicalDevice => {
+                ScheduledExecutionMode::DeviceRegistry
+            }
+            actingcommand_contract::ExecutionBackendProvenance::FixtureSimulation => {
+                ScheduledExecutionMode::FixtureSimulation
+            }
+        }))
 }
 
 fn validate_scheduled_execution_mode(
@@ -3135,10 +3157,6 @@ mod tests {
                         .expect("bounded scheduled request budget"),
                     mode: ScheduledExecutionMode::DeviceRegistry,
                 },
-            )]),
-            registry_modes: BTreeMap::from([(
-                "fixture-instance-a".to_string(),
-                ScheduledExecutionMode::DeviceRegistry,
             )]),
             cadence: PolicyCadence::default(),
         };

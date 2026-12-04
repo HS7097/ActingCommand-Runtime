@@ -244,21 +244,8 @@ impl HostShared {
     pub(super) fn monitor_registry(&self) -> RuntimeHostResult<&Mutex<MonitorRegistry>> {
         prepared(&self.monitor_registry)
     }
-    pub(super) fn startup_packages(
-        &self,
-    ) -> RuntimeHostResult<&BTreeMap<InstanceId, ContainedTaskRequest>> {
-        prepared(&self.startup_packages)
-    }
-    pub(super) fn stuck_recovery(
-        &self,
-    ) -> RuntimeHostResult<&BTreeMap<InstanceId, actingcommand_contract::InstanceStuckRecovery>>
-    {
-        prepared(&self.stuck_recovery)
-    }
-    /// Workflow #369 S6c: the configured emulator starts, in configuration order.
-    pub(super) fn emulator_autostart(&self) -> RuntimeHostResult<&[(InstanceId, String)]> {
-        prepared(&self.emulator_autostart).map(Vec::as_slice)
-    }
+    // Workflow #513 B1-0: the startup packages, the stuck-recovery settings and the configured
+    // emulator starts are read from the instance table (`instance_table.rs`).
 
     fn count_work<'a>(&'a self, admission: &mut LifecycleAdmission) -> LifecycleWork<'a> {
         *admission.active.entry(thread::current().id()).or_default() += 1;

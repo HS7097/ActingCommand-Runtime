@@ -1462,8 +1462,14 @@ impl DeviceLinkWatchStop for RegistryLinkWatchStop {
 
 /// The only [`ExecutionBackendProvider`]: every instance the daemon configured, real or
 /// fixture, behind one alias set, one vision provider and one discovery surface.
+///
+/// Workflow #513 B1-0 (the coordinator's shape): the alias map is behind its own lock and each
+/// entry is shared (`Arc`). A reader takes the lock only to take its entry (or the entries) and
+/// lets it go before it uses one, so no device work, and no entry's own endpoint lock, is ever
+/// taken under it: the map's lock is a leaf. Only the registry's assembly (`&mut self`) changes
+/// the map; this slice adds no other way.
 pub struct ExecutionBackendRegistry {
-    entries: BTreeMap<String, RegistryEntry>,
+    entries: Mutex<BTreeMap<String, Arc<RegistryEntry>>>,
     vision_provider: Option<Arc<dyn RecognitionVisionProvider>>,
     discovery: Option<DiscoverySpec>,
     /// The bounded `info -v <index>` read: `read_instance_state` and the CAP-IDX port check.
@@ -1505,7 +1511,7 @@ impl ExecutionBackendRegistry {
         registrations: impl IntoIterator<Item = ExecutionBackendRegistration>,
     ) -> RuntimeHostResult<Self> {
         let mut registry = Self {
-            entries: BTreeMap::new(),
+            entries: Mutex::new(BTreeMap::new()),
             vision_provider: None,
             discovery: None,
             instance_state_reader: mumu_instance_state_reader(),
@@ -1517,7 +1523,7 @@ impl ExecutionBackendRegistry {
         for registration in registrations {
             registry.register(registration)?;
         }
-        if registry.entries.is_empty() {
+        if registry.entries_mut().is_empty() {
             return Err(RuntimeHostError::fatal(
                 HostCode::EmptyExecutionBackendRegistry,
                 HostLocation::BuildExecutionBackendRegistry,
@@ -1538,7 +1544,7 @@ impl ExecutionBackendRegistry {
             discovery,
         } = assembly;
         let mut registry = Self {
-            entries: BTreeMap::new(),
+            entries: Mutex::new(BTreeMap::new()),
             vision_provider: vision.map(|spec| spec.provider),
             discovery,
             instance_state_reader: mumu_instance_state_reader(),
@@ -1570,7 +1576,7 @@ impl ExecutionBackendRegistry {
             instance_id,
             mode,
         } = spec;
-        if self.entries.contains_key(&alias) {
+        if self.entries_mut().contains_key(&alias) {
             return Err(RuntimeHostError::fatal(
                 HostCode::DuplicateInstanceAlias,
                 HostLocation::BuildExecutionBackendRegistry,
@@ -1578,7 +1584,7 @@ impl ExecutionBackendRegistry {
             ));
         }
         if self
-            .entries
+            .entries_mut()
             .values()
             .any(|entry| entry.instance_id() == instance_id)
         {
@@ -1597,8 +1603,38 @@ impl ExecutionBackendRegistry {
                 RegistryEntry::Fixture(fixtures::FixtureEntry::new(instance_id, fixture))
             }
         };
-        self.entries.insert(alias, entry);
+        self.entries_mut().insert(alias, Arc::new(entry));
         Ok(())
+    }
+
+    /// The alias map while the registry is assembled (`&mut self`), with no lock to take. Every
+    /// writer of the map is here and copies plain values in, so a panic cannot leave it
+    /// half-changed: a poisoned map is used as it is.
+    fn entries_mut(&mut self) -> &mut BTreeMap<String, Arc<RegistryEntry>> {
+        self.entries
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The alias map under its lock, held only to copy out of it (the type's documentation). A
+    /// reader never panics under it and no writer changes it but `&mut self`, so a poisoned map
+    /// is read as it is.
+    fn entries(&self) -> MutexGuard<'_, BTreeMap<String, Arc<RegistryEntry>>> {
+        self.entries.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The registered entry of `instance_alias`, if any; the map's lock is let go before it is
+    /// used.
+    fn registered(&self, instance_alias: &str) -> Option<Arc<RegistryEntry>> {
+        self.entries().get(instance_alias).map(Arc::clone)
+    }
+
+    /// Every registered entry, in alias order; the map's lock is let go before any is used.
+    fn registered_entries(&self) -> Vec<(String, Arc<RegistryEntry>)> {
+        self.entries()
+            .iter()
+            .map(|(alias, entry)| (alias.clone(), Arc::clone(entry)))
+            .collect()
     }
 
     pub fn with_vision_provider(
@@ -1677,7 +1713,7 @@ impl ExecutionBackendRegistry {
         &self,
         instance_alias: &str,
     ) -> DeviceResult<CaptureBackendConfig> {
-        match self.entry(instance_alias)? {
+        match &*self.entry(instance_alias)? {
             RegistryEntry::Real(entry) => entry.capture_for_open(&self.instance_state_reader),
             #[cfg(feature = "fixture-backends")]
             RegistryEntry::Fixture(_) => Err(DeviceError::fatal(
@@ -1686,9 +1722,8 @@ impl ExecutionBackendRegistry {
         }
     }
 
-    fn entry(&self, instance_alias: &str) -> DeviceResult<&RegistryEntry> {
-        self.entries
-            .get(instance_alias)
+    fn entry(&self, instance_alias: &str) -> DeviceResult<Arc<RegistryEntry>> {
+        self.registered(instance_alias)
             .ok_or_else(|| DeviceError::fatal("execution backend instance is not registered"))
     }
 
@@ -1699,7 +1734,7 @@ impl ExecutionBackendRegistry {
         &self,
         instance_alias: &str,
     ) -> Option<actingcommand_execution_kernel::DiscoveredInstanceBinding> {
-        match self.entries.get(instance_alias)? {
+        match &*self.registered(instance_alias)? {
             RegistryEntry::Real(entry) => entry.endpoint().state.discovered_binding().cloned(),
             #[cfg(feature = "fixture-backends")]
             RegistryEntry::Fixture(_) => None,
@@ -1949,7 +1984,7 @@ impl fmt::Debug for ExecutionBackendRegistry {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("ExecutionBackendRegistry")
-            .field("instance_count", &self.entries.len())
+            .field("instance_count", &self.entries().len())
             .field("vision_provider", &self.vision_provider.is_some())
             .field("discovery", &self.discovery.is_some())
             .finish()
@@ -1958,11 +1993,12 @@ impl fmt::Debug for ExecutionBackendRegistry {
 
 impl ExecutionBackendProvider for ExecutionBackendRegistry {
     fn instance_aliases(&self) -> Vec<String> {
-        self.entries.keys().cloned().collect()
+        self.entries().keys().cloned().collect()
     }
 
     fn resolve(&self, instance_alias: &str) -> Option<ResolvedExecutionInstance> {
-        Some(match self.entries.get(instance_alias)? {
+        let entry = self.registered(instance_alias)?;
+        Some(match &*entry {
             RegistryEntry::Real(entry) => entry.resolve(),
             #[cfg(feature = "fixture-backends")]
             RegistryEntry::Fixture(fixture) => fixture.resolve(),
@@ -1973,7 +2009,7 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
         &self,
         instance_alias: &str,
     ) -> DeviceResult<actingcommand_device::OpenedBackend<Box<dyn InputBackend>>> {
-        match self.entry(instance_alias)? {
+        match &*self.entry(instance_alias)? {
             RegistryEntry::Real(entry) => entry.open_input(),
             #[cfg(feature = "fixture-backends")]
             RegistryEntry::Fixture(fixture) => Ok(fixture.open_input()),
@@ -1985,7 +2021,7 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
         instance_alias: &str,
         _memory: Option<&actingcommand_device::FrameMemoryBudget>,
     ) -> DeviceResult<actingcommand_device::OpenedBackend<Box<dyn CaptureBackend>>> {
-        match self.entry(instance_alias)? {
+        match &*self.entry(instance_alias)? {
             RegistryEntry::Real(entry) => entry.open_capture(_memory, &self.instance_state_reader),
             #[cfg(feature = "fixture-backends")]
             RegistryEntry::Fixture(fixture) => fixture.open_capture(),
@@ -1997,7 +2033,7 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
         instance_alias: &str,
         memory: Option<&actingcommand_device::FrameMemoryBudget>,
     ) -> DeviceResult<Option<actingcommand_device::OpenedBackend<NemuSessionBackends>>> {
-        match self.entry(instance_alias)? {
+        match &*self.entry(instance_alias)? {
             RegistryEntry::Real(entry) => entry.open_nemu_session(
                 memory,
                 &NemuOpenReads {
@@ -2015,7 +2051,7 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
 
     /// #402 HS-3: the index a real entry's last paired open resolved (a fixture has no Nemu).
     fn resolved_nemu_app_index(&self, instance_alias: &str) -> Option<u32> {
-        match self.entries.get(instance_alias)? {
+        match &*self.registered(instance_alias)? {
             RegistryEntry::Real(entry) => entry.resolved_nemu_app_index(),
             #[cfg(feature = "fixture-backends")]
             RegistryEntry::Fixture(_) => None,
@@ -2025,7 +2061,7 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
     /// Workflow #437 MAPP-2a: a real entry's configured `application_id`, from memory (a fixture
     /// has no assigned application).
     fn assigned_application_id(&self, instance_alias: &str) -> Option<String> {
-        match self.entries.get(instance_alias)? {
+        match &*self.registered(instance_alias)? {
             RegistryEntry::Real(entry) => Some(entry.application_id.clone()),
             #[cfg(feature = "fixture-backends")]
             RegistryEntry::Fixture(_) => None,
@@ -2038,7 +2074,7 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
         instance_alias: &str,
         action: ApplicationLifecycleAction,
     ) -> DeviceResult<()> {
-        match self.entry(instance_alias)? {
+        match &*self.entry(instance_alias)? {
             RegistryEntry::Real(entry) => entry.control_application(witness, action),
             #[cfg(feature = "fixture-backends")]
             RegistryEntry::Fixture(_) => fixtures::FixtureEntry::control_application(),
@@ -2051,10 +2087,10 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
     fn open_device_link_watch(&self) -> DeviceResult<Option<Box<dyn DeviceLinkWatch>>> {
         let mut adb_path = None;
         let mut handsets = Vec::new();
-        for (alias, entry) in &self.entries {
+        for (alias, entry) in self.registered_entries() {
             if let Some((serial, path)) = entry.bound_handset() {
                 adb_path.get_or_insert(path);
-                handsets.push((alias.clone(), serial));
+                handsets.push((alias, serial));
             }
         }
         let Some(adb_path) = adb_path else {
@@ -2065,7 +2101,7 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
     }
 
     fn reconnect_handset(&self, instance_alias: &str) -> DeviceResult<()> {
-        match self.entry(instance_alias)? {
+        match &*self.entry(instance_alias)? {
             RegistryEntry::Real(entry) => entry.reconnect_handset(),
             #[cfg(feature = "fixture-backends")]
             RegistryEntry::Fixture(_) => Err(DeviceError::fatal(
@@ -2079,7 +2115,7 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
         instance_alias: &str,
         work: &mut dyn FnMut(&mut dyn DeviceStateShell, &str),
     ) -> DeviceResult<bool> {
-        match self.entry(instance_alias)? {
+        match &*self.entry(instance_alias)? {
             RegistryEntry::Real(entry) => entry.with_handset_state(work),
             // A fixture instance is no handset: it gets no device-state command.
             #[cfg(feature = "fixture-backends")]
@@ -2088,7 +2124,7 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
     }
 
     fn probe_adb_baseline(&self, instance_alias: &str) -> DeviceResult<()> {
-        match self.entry(instance_alias)? {
+        match &*self.entry(instance_alias)? {
             RegistryEntry::Real(entry) => entry.probe_adb_baseline(),
             // A fixture has no ADB baseline to wait for.
             #[cfg(feature = "fixture-backends")]
@@ -2102,7 +2138,7 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
         deadline: std::time::Instant,
         stopped: &dyn Fn() -> bool,
     ) -> DeviceResult<()> {
-        match self.entry(instance_alias)? {
+        match &*self.entry(instance_alias)? {
             RegistryEntry::Real(entry) => entry.probe_adb_baseline_until(deadline, stopped),
             #[cfg(feature = "fixture-backends")]
             RegistryEntry::Fixture(_) => {
@@ -2117,7 +2153,7 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
         width: u32,
         height: u32,
     ) -> DeviceResult<actingcommand_device::IosFront> {
-        match self.entry(instance_alias)? {
+        match &*self.entry(instance_alias)? {
             RegistryEntry::Real(entry) => entry.observe_ios_front(width, height),
             #[cfg(feature = "fixture-backends")]
             RegistryEntry::Fixture(_) => Err(DeviceError::transient(
@@ -2130,7 +2166,7 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
         &self,
         instance_alias: &str,
     ) -> DeviceResult<ForegroundApplicationObservation> {
-        match self.entry(instance_alias)? {
+        match &*self.entry(instance_alias)? {
             RegistryEntry::Real(entry) => entry.observe_foreground_application(),
             #[cfg(feature = "fixture-backends")]
             RegistryEntry::Fixture(_) => fixtures::FixtureEntry::observe_foreground_application(),
@@ -2157,7 +2193,8 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
                 0,
             )
         };
-        let entry = match self.entries.get(instance_alias) {
+        let registered = self.registered(instance_alias);
+        let entry = match registered.as_deref() {
             Some(RegistryEntry::Real(entry)) => entry,
             #[cfg(feature = "fixture-backends")]
             Some(RegistryEntry::Fixture(_)) => {
@@ -2200,7 +2237,8 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
                     DeviceErrorSensitivity::Sensitive,
                 )
         };
-        let entry = match self.entries.get(instance_alias) {
+        let registered = self.registered(instance_alias);
+        let entry = match registered.as_deref() {
             Some(RegistryEntry::Real(entry)) => entry,
             #[cfg(feature = "fixture-backends")]
             Some(RegistryEntry::Fixture(_)) => {
@@ -2241,7 +2279,8 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
                     DeviceErrorSensitivity::Sensitive,
                 )
         };
-        let entry = match self.entries.get(instance_alias) {
+        let registered = self.registered(instance_alias);
+        let entry = match registered.as_deref() {
             Some(RegistryEntry::Real(entry)) => entry,
             #[cfg(feature = "fixture-backends")]
             Some(RegistryEntry::Fixture(_)) => {
@@ -2302,7 +2341,7 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
         touch: TouchBackendChoice,
         capture: CaptureBackendChoice,
     ) -> DeviceResult<Option<u32>> {
-        match self.entries.get(instance_alias) {
+        match self.registered(instance_alias).as_deref() {
             Some(RegistryEntry::Real(entry)) => {
                 entry.switch_backends(touch, capture).map_err(|error| {
                     DeviceError::fatal(format!(
@@ -2371,11 +2410,14 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
     /// holds an instance bound by MuMu discovery (the instances its emulator control drives);
     /// a registry of handsets and fixtures alone has no emulator host and answers `None`.
     fn read_emulator_host(&self) -> Option<actingcommand_contract::EmulatorHostPlacement> {
-        let emulator_bound = self.entries.values().any(|entry| match entry {
-            RegistryEntry::Real(entry) => entry.endpoint().state.discovered_binding().is_some(),
-            #[cfg(feature = "fixture-backends")]
-            RegistryEntry::Fixture(_) => false,
-        });
+        let emulator_bound = self
+            .registered_entries()
+            .iter()
+            .any(|(_, entry)| match &**entry {
+                RegistryEntry::Real(entry) => entry.endpoint().state.discovered_binding().is_some(),
+                #[cfg(feature = "fixture-backends")]
+                RegistryEntry::Fixture(_) => false,
+            });
         if !emulator_bound {
             return None;
         }
@@ -2391,9 +2433,9 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
         request: &actingcommand_device::HostPlacementRequest,
     ) -> Option<actingcommand_device::HostPlacementReport> {
         let installations = self
-            .entries
-            .values()
-            .filter_map(|entry| match entry {
+            .registered_entries()
+            .iter()
+            .filter_map(|(_, entry)| match &**entry {
                 RegistryEntry::Real(entry) => entry
                     .endpoint()
                     .state
@@ -2414,11 +2456,14 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
     /// program, while the registry holds an instance bound by the vendor's discovery (as for the
     /// read); `None` without one.
     fn withdraw_emulator_host(&self) -> Option<actingcommand_device::HostWithdrawal> {
-        let emulator_bound = self.entries.values().any(|entry| match entry {
-            RegistryEntry::Real(entry) => entry.endpoint().state.discovered_binding().is_some(),
-            #[cfg(feature = "fixture-backends")]
-            RegistryEntry::Fixture(_) => false,
-        });
+        let emulator_bound = self
+            .registered_entries()
+            .iter()
+            .any(|(_, entry)| match &**entry {
+                RegistryEntry::Real(entry) => entry.endpoint().state.discovered_binding().is_some(),
+                #[cfg(feature = "fixture-backends")]
+                RegistryEntry::Fixture(_) => false,
+            });
         if !emulator_bound {
             return None;
         }

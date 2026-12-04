@@ -1437,6 +1437,254 @@ pub(super) fn validate_resource_packages(
     Ok(admitted)
 }
 
+/// Workflow #513 B1-0: what the whole configuration gives each entry's own assembly
+/// ([`assemble_instance`]).
+struct InstanceAssemblyContext<'a> {
+    /// The configuration file's directory, against which a relative package path resolves.
+    source_root: &'a Path,
+    device_paths: &'a DevicePathsConfigFile,
+    env_overrides: &'a EnvOverrides,
+    /// Workflow #337: the install root's adb, resolved once for every entry.
+    installed_adb: Option<&'a ac_adb::InstalledAdb>,
+}
+
+/// Workflow #513 B1-0 (the coordinator's shape): what one entry gives the whole assembly.
+struct AssembledInstance {
+    /// Workflow #398 RD-1b: the entry's device system when it is a handset.
+    handset_system: Option<DeviceSystem>,
+    /// Workflow #337: whether the entry uses the install root's adb.
+    uses_installed_adb: bool,
+    /// Workflow #369 S6a: whether the daemon starts the entry's emulator at its start.
+    emulator_autostart: bool,
+    /// The registry id as the configuration keys name it (`instance.<id>.<member>`).
+    instance_key: String,
+    /// Workflow #437 MAPP-1: what the device groups' rules read of the entry.
+    group_entry: device_group::GroupEntry,
+    /// Workflow #387 D1b: the members of the per-instance section as the file names them.
+    members: serde_json::Value,
+    /// Workflow #453 S2: whether the entry declares `start_paused` `true`.
+    start_paused: bool,
+    /// Workflow #384 D2-S2: the recognition package's location, resolved but not opened.
+    recognition_package: Option<PathBuf>,
+    /// Slice #324-r1: the resource package's location, resolved but not yet admitted.
+    resource_package: Option<PathBuf>,
+    /// Slice #316-B3: the startup package's request.
+    startup_package: Option<ContainedTaskRequest>,
+}
+
+/// Workflow #513 B1-0 (the coordinator's shape): the assembly of one `instances[]` entry, the body
+/// of the assembly's loop over the entries, with its checks in the same order and its refusals
+/// the same; the loop gathers what each entry gives in configuration order. `instance` takes the
+/// daemon-level device paths, environment fallbacks and adb, and gives up its packages.
+fn assemble_instance(
+    instance: &mut InstanceConfig,
+    context: &InstanceAssemblyContext<'_>,
+    refused: &mut Option<Outcome>,
+) -> Result<AssembledInstance, Code> {
+    let handset = instance.fixture_backend.is_none()
+        && device_binding::check_device(instance)
+            .map_err(|_| ActingdCode::DeviceConfigInvalid.code())?
+            == DeviceKind::Handset;
+    // Workflow #479 F-2: an iOS handset reaches no adb, so it uses none.
+    let system = device_binding::device_system(instance);
+    instance.device_paths = context.device_paths.clone();
+    instance.env_overrides = context.env_overrides.clone();
+    let mut uses_installed_adb = false;
+    if instance.fixture_backend.is_none() && system != DeviceSystem::Ios {
+        instance.adb =
+            ac_adb::InstanceAdb::resolve(context.installed_adb, instance.adb_path.as_deref());
+        uses_installed_adb = instance.adb.selected().is_some();
+    }
+    // A cool-down the file names is checked here, as before; one it leaves out is the
+    // `recovery_ladder` section's (Workflow #387 D1c), resolved by the assembly.
+    if let Some(cooldown_secs) = instance.stuck_recovery_cooldown_secs {
+        actingcommand_contract::InstanceStuckRecovery {
+            enabled: instance.stuck_recovery.unwrap_or_default(),
+            cooldown_secs,
+        }
+        .validate()
+        .map_err(|_| ActingdCode::StuckRecoveryCooldownInvalid.code())?;
+    }
+    // Workflow #369 S6a: only a discovery-bound instance has an emulator to start.
+    let emulator_autostart = instance.start_emulator == Some(true);
+    if emulator_autostart && instance.start_emulator_refused()? {
+        return Err(ActingdCode::StartEmulatorRequiresDiscoveryBinding.code());
+    }
+    let instance_id = manifest::instance_id_text(instance.instance_id)?;
+    // Workflow #437 MAPP-1: the entry's group is a name of 1 to 64 bytes under the alias
+    // rules, the first of the group checks (`name_invalid`).
+    if let Some(refusal) = instance
+        .device_group
+        .as_deref()
+        .and_then(|name| device_group::name_refusal(&instance.alias, name))
+    {
+        *refused = Some(refusal.outcome());
+        return Err(refusal.code());
+    }
+    let group_entry = device_group::GroupEntry::of(instance, instance_id.clone(), handset);
+    let mut members = serde_json::Map::new();
+    members.insert(
+        "instance_id".to_owned(),
+        serde_json::Value::String(instance_id.clone()),
+    );
+    members.insert(
+        actingcommand_runtime_config::STUCK_RECOVERY.to_owned(),
+        serde_json::json!(instance.stuck_recovery),
+    );
+    members.insert(
+        actingcommand_runtime_config::STUCK_RECOVERY_COOLDOWN_SECS.to_owned(),
+        serde_json::json!(instance.stuck_recovery_cooldown_secs),
+    );
+    // Workflow #398 RD-4: reported as `instance.<id>.recovery_ladder_profile` when the
+    // file names it.
+    members.insert(
+        actingcommand_runtime_config::RECOVERY_LADDER_PROFILE.to_owned(),
+        serde_json::json!(instance.recovery_ladder_profile),
+    );
+    members.insert(
+        actingcommand_runtime_config::scheduling::SECTION.to_owned(),
+        serde_json::to_value(&instance.scheduling)
+            .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
+    );
+    // Workflow #369 S6a: reported as `instance.<id>.start_emulator` when the file names it.
+    members.insert(
+        actingcommand_runtime_config::START_EMULATOR.to_owned(),
+        serde_json::json!(instance.start_emulator),
+    );
+    // IDLE-1: reported as `instance.<id>.idle.*`, each member the file leaves out the
+    // `idle` section's.
+    members.insert(
+        actingcommand_runtime_config::idle::SECTION.to_owned(),
+        serde_json::to_value(&instance.idle)
+            .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
+    );
+    // Workflow #392 DA-4b-D: reported as `instance.<id>.display_safe_area.model`; left
+    // out, the section's.
+    members.insert(
+        actingcommand_runtime_config::display_safe_area::SECTION.to_owned(),
+        serde_json::to_value(&instance.display_safe_area)
+            .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
+    );
+    // Workflow #392 DA-2b-B: reported as `instance.<id>.display_layout.scale.by`,
+    // `.scale.area` and `.anchor_area` when the file names them; left out, none.
+    members.insert(
+        actingcommand_runtime_config::display_layout::MEMBER.to_owned(),
+        serde_json::to_value(&instance.display_layout)
+            .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
+    );
+    // STILL-1: reported as `instance.<id>.execution.capture.still_limit_ms`; left out,
+    // the section's.
+    // ACT-1, ACT-2: reported as `instance.<id>.execution.action_gap.*` when the file names
+    // them; LOAD-3: so is `instance.<id>.execution.loading.mode`.
+    members.insert(
+        actingcommand_runtime_config::execution::SECTION.to_owned(),
+        serde_json::to_value(&instance.execution)
+            .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
+    );
+    // #402 HS-1: a device instance's backends are reported as
+    // `instance.<id>.touch_backend` and `.capture_backend` by the device layer's own
+    // names (an alias such as `adb` for touch is `adb_shell_input`). An automatic choice or
+    // a name the device layer does not read is refused by the backend's own code
+    // (`touch_backend_must_be_explicit`, `touch_backend_invalid`, ...), and a fixture
+    // names none (`fixture_device_fields_forbidden`).
+    if instance.fixture_backend.is_none() {
+        let explicit_touch = instance
+            .touch_backend
+            .as_deref()
+            .and_then(|name| TouchBackendChoice::parse(name).ok())
+            .filter(|choice| {
+                !matches!(
+                    choice,
+                    TouchBackendChoice::Auto | TouchBackendChoice::AutoFastest
+                )
+            });
+        if let Some(choice) = explicit_touch {
+            members.insert(
+                actingcommand_runtime_config::TOUCH_BACKEND.to_owned(),
+                serde_json::Value::String(choice.as_str().to_owned()),
+            );
+        }
+        let explicit_capture = instance
+            .capture_backend
+            .as_deref()
+            .and_then(|name| CaptureBackendChoice::parse(name).ok())
+            .filter(|choice| {
+                !matches!(
+                    choice,
+                    CaptureBackendChoice::Auto | CaptureBackendChoice::AutoFastest
+                )
+            });
+        if let Some(choice) = explicit_capture {
+            members.insert(
+                actingcommand_runtime_config::CAPTURE_BACKEND.to_owned(),
+                serde_json::Value::String(choice.as_str().to_owned()),
+            );
+        }
+    }
+    // Workflow #398 RD-1b: `device.kind` is reported as `instance.<id>.device_kind`.
+    if let Some(device) = &instance.device {
+        members.insert(
+            "device".to_owned(),
+            serde_json::to_value(device).map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
+        );
+    }
+    // Workflow #437 MAPP-1: reported as `instance.<id>.device_group` when the file names
+    // it.
+    members.insert(
+        actingcommand_runtime_config::DEVICE_GROUP.to_owned(),
+        serde_json::json!(instance.device_group),
+    );
+    // Workflow #453 S2: reported as `instance.<id>.start_paused` when the file names it.
+    members.insert(
+        actingcommand_runtime_config::START_PAUSED.to_owned(),
+        serde_json::json!(instance.start_paused),
+    );
+    let start_paused = instance.start_paused == Some(true);
+    // Workflow #384 D2-S2: the location is reported as
+    // `instance.<id>.recognition_package`, resolved as it is used. An empty path stays
+    // empty, so the binding check reports it unreadable.
+    let recognition_package = instance.recognition_package.take().map(|recognition| {
+        let path =
+            if recognition.package.as_os_str().is_empty() || recognition.package.is_absolute() {
+                recognition.package
+            } else {
+                context.source_root.join(recognition.package)
+            };
+        members.insert(
+            actingcommand_runtime_config::RECOGNITION_PACKAGE.to_owned(),
+            serde_json::json!({ "package": path.to_string_lossy() }),
+        );
+        path
+    });
+    // An empty path stays empty so admission reports it missing.
+    let resource_package = instance.resource_package.take().map(|path| {
+        if path.as_os_str().is_empty() || path.is_absolute() {
+            path
+        } else {
+            context.source_root.join(path)
+        }
+    });
+    let startup_package = match instance.startup_package.take() {
+        Some(_) if instance.fixture_backend.is_some() => {
+            return Err(ActingdCode::InstanceConfigInvalid.code());
+        }
+        Some(startup_package) => Some(startup_package.request(context.source_root)?),
+        None => None,
+    };
+    Ok(AssembledInstance {
+        handset_system: handset.then_some(system),
+        uses_installed_adb,
+        emulator_autostart,
+        instance_key: instance_id,
+        group_entry,
+        members: serde_json::Value::Object(members),
+        start_paused,
+        recognition_package,
+        resource_package,
+        startup_package,
+    })
+}
+
 pub(super) struct PolicyBootstrap {
     pub(super) catalog_approval_ids: Vec<String>,
     /// ROUT-L RL-1b: `None` in composer mode, where the scheduler workbench composes the rules.
@@ -1444,7 +1692,8 @@ pub(super) struct PolicyBootstrap {
     /// Workflow #361 A: the configured `replace` transition, if any.
     pub(super) catalog_transition: Option<CatalogTransitionRequest>,
     pub(super) scheduled_tasks: BTreeMap<String, ScheduledProcedureTask>,
-    pub(super) registry_modes: BTreeMap<String, ScheduledExecutionMode>,
+    // Workflow #513 B1-0: the mode of each registered instance is read from the host's
+    // registered set at each dispatch (`main.rs`, `registry_mode`), no longer fixed here.
     pub(super) cadence: PolicyCadence,
 }
 
@@ -1761,218 +2010,41 @@ impl ActingdConfigFile {
         let mut group_entries = Vec::with_capacity(instances.len());
         // Workflow #453 S2: the instance ids of the entries that declare `start_paused` `true`.
         let mut start_paused = BTreeSet::new();
+        // Workflow #513 B1-0 (the coordinator's shape): each entry assembled by itself
+        // (`assemble_instance`), in configuration order; what each gives the whole assembly is
+        // gathered here.
+        let instance_context = InstanceAssemblyContext {
+            source_root: &self.source_root,
+            device_paths: &device_paths,
+            env_overrides: &env_overrides,
+            installed_adb: installed_adb.as_ref(),
+        };
         for instance in &mut instances {
-            let handset = instance.fixture_backend.is_none()
-                && device_binding::check_device(instance)
-                    .map_err(|_| ActingdCode::DeviceConfigInvalid.code())?
-                    == DeviceKind::Handset;
-            // Workflow #479 F-2: an iOS handset reaches no adb, so it uses none.
-            let system = device_binding::device_system(instance);
-            if handset {
+            let assembled = assemble_instance(instance, &instance_context, refused)?;
+            if let Some(system) = assembled.handset_system {
                 handsets.push((instance.alias.clone(), system));
             }
-            instance.device_paths = device_paths.clone();
-            instance.env_overrides = env_overrides.clone();
-            if instance.fixture_backend.is_none() && system != DeviceSystem::Ios {
-                instance.adb = ac_adb::InstanceAdb::resolve(
-                    installed_adb.as_ref(),
-                    instance.adb_path.as_deref(),
-                );
-                if instance.adb.selected().is_some() {
-                    adb_requirement.add_user(&instance.alias);
-                }
+            if assembled.uses_installed_adb {
+                adb_requirement.add_user(&instance.alias);
             }
-            // A cool-down the file names is checked here, as before; one it leaves out is the
-            // `recovery_ladder` section's (Workflow #387 D1c), resolved below.
-            if let Some(cooldown_secs) = instance.stuck_recovery_cooldown_secs {
-                actingcommand_contract::InstanceStuckRecovery {
-                    enabled: instance.stuck_recovery.unwrap_or_default(),
-                    cooldown_secs,
-                }
-                .validate()
-                .map_err(|_| ActingdCode::StuckRecoveryCooldownInvalid.code())?;
-            }
-            // Workflow #369 S6a: only a discovery-bound instance has an emulator to start.
-            if instance.start_emulator == Some(true) {
-                if instance.start_emulator_refused()? {
-                    return Err(ActingdCode::StartEmulatorRequiresDiscoveryBinding.code());
-                }
+            if assembled.emulator_autostart {
                 emulator_autostart.push(instance.alias.clone());
             }
-            let instance_id = manifest::instance_id_text(instance.instance_id)?;
-            instance_aliases.push((instance.alias.clone(), instance_id.clone()));
-            // Workflow #437 MAPP-1: the entry's group is a name of 1 to 64 bytes under the alias
-            // rules, the first of the group checks (`name_invalid`).
-            if let Some(refusal) = instance
-                .device_group
-                .as_deref()
-                .and_then(|name| device_group::name_refusal(&instance.alias, name))
-            {
-                *refused = Some(refusal.outcome());
-                return Err(refusal.code());
-            }
-            group_entries.push(device_group::GroupEntry::of(
-                instance,
-                instance_id.clone(),
-                handset,
-            ));
-            let mut members = serde_json::Map::new();
-            members.insert(
-                "instance_id".to_owned(),
-                serde_json::Value::String(instance_id.clone()),
-            );
-            members.insert(
-                actingcommand_runtime_config::STUCK_RECOVERY.to_owned(),
-                serde_json::json!(instance.stuck_recovery),
-            );
-            members.insert(
-                actingcommand_runtime_config::STUCK_RECOVERY_COOLDOWN_SECS.to_owned(),
-                serde_json::json!(instance.stuck_recovery_cooldown_secs),
-            );
-            // Workflow #398 RD-4: reported as `instance.<id>.recovery_ladder_profile` when the
-            // file names it.
-            members.insert(
-                actingcommand_runtime_config::RECOVERY_LADDER_PROFILE.to_owned(),
-                serde_json::json!(instance.recovery_ladder_profile),
-            );
-            members.insert(
-                actingcommand_runtime_config::scheduling::SECTION.to_owned(),
-                serde_json::to_value(&instance.scheduling)
-                    .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
-            );
-            // Workflow #369 S6a: reported as `instance.<id>.start_emulator` when the file names it.
-            members.insert(
-                actingcommand_runtime_config::START_EMULATOR.to_owned(),
-                serde_json::json!(instance.start_emulator),
-            );
-            // IDLE-1: reported as `instance.<id>.idle.*`, each member the file leaves out the
-            // `idle` section's.
-            members.insert(
-                actingcommand_runtime_config::idle::SECTION.to_owned(),
-                serde_json::to_value(&instance.idle)
-                    .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
-            );
-            // Workflow #392 DA-4b-D: reported as `instance.<id>.display_safe_area.model`; left
-            // out, the section's.
-            members.insert(
-                actingcommand_runtime_config::display_safe_area::SECTION.to_owned(),
-                serde_json::to_value(&instance.display_safe_area)
-                    .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
-            );
-            // Workflow #392 DA-2b-B: reported as `instance.<id>.display_layout.scale.by`,
-            // `.scale.area` and `.anchor_area` when the file names them; left out, none.
-            members.insert(
-                actingcommand_runtime_config::display_layout::MEMBER.to_owned(),
-                serde_json::to_value(&instance.display_layout)
-                    .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
-            );
-            // STILL-1: reported as `instance.<id>.execution.capture.still_limit_ms`; left out,
-            // the section's.
-            // ACT-1, ACT-2: reported as `instance.<id>.execution.action_gap.*` when the file names
-            // them; LOAD-3: so is `instance.<id>.execution.loading.mode`.
-            members.insert(
-                actingcommand_runtime_config::execution::SECTION.to_owned(),
-                serde_json::to_value(&instance.execution)
-                    .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
-            );
-            // #402 HS-1: a device instance's backends are reported as
-            // `instance.<id>.touch_backend` and `.capture_backend` by the device layer's own
-            // names (an alias such as `adb` for touch is `adb_shell_input`). An automatic choice or
-            // a name the device layer does not read is refused below by the backend's own code
-            // (`touch_backend_must_be_explicit`, `touch_backend_invalid`, ...), and a fixture
-            // names none (`fixture_device_fields_forbidden`).
-            if instance.fixture_backend.is_none() {
-                let explicit_touch = instance
-                    .touch_backend
-                    .as_deref()
-                    .and_then(|name| TouchBackendChoice::parse(name).ok())
-                    .filter(|choice| {
-                        !matches!(
-                            choice,
-                            TouchBackendChoice::Auto | TouchBackendChoice::AutoFastest
-                        )
-                    });
-                if let Some(choice) = explicit_touch {
-                    members.insert(
-                        actingcommand_runtime_config::TOUCH_BACKEND.to_owned(),
-                        serde_json::Value::String(choice.as_str().to_owned()),
-                    );
-                }
-                let explicit_capture = instance
-                    .capture_backend
-                    .as_deref()
-                    .and_then(|name| CaptureBackendChoice::parse(name).ok())
-                    .filter(|choice| {
-                        !matches!(
-                            choice,
-                            CaptureBackendChoice::Auto | CaptureBackendChoice::AutoFastest
-                        )
-                    });
-                if let Some(choice) = explicit_capture {
-                    members.insert(
-                        actingcommand_runtime_config::CAPTURE_BACKEND.to_owned(),
-                        serde_json::Value::String(choice.as_str().to_owned()),
-                    );
-                }
-            }
-            // Workflow #398 RD-1b: `device.kind` is reported as `instance.<id>.device_kind`.
-            if let Some(device) = &instance.device {
-                members.insert(
-                    "device".to_owned(),
-                    serde_json::to_value(device)
-                        .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
-                );
-            }
-            // Workflow #437 MAPP-1: reported as `instance.<id>.device_group` when the file names
-            // it.
-            members.insert(
-                actingcommand_runtime_config::DEVICE_GROUP.to_owned(),
-                serde_json::json!(instance.device_group),
-            );
-            // Workflow #453 S2: reported as `instance.<id>.start_paused` when the file names it.
-            members.insert(
-                actingcommand_runtime_config::START_PAUSED.to_owned(),
-                serde_json::json!(instance.start_paused),
-            );
-            if instance.start_paused == Some(true) {
+            instance_aliases.push((instance.alias.clone(), assembled.instance_key.clone()));
+            group_entries.push(assembled.group_entry);
+            if assembled.start_paused {
                 start_paused.insert(instance.instance_id);
             }
-            // Workflow #384 D2-S2: the location is reported as
-            // `instance.<id>.recognition_package`, resolved as it is used. An empty path stays
-            // empty, so the binding check reports it unreadable.
-            if let Some(recognition) = instance.recognition_package.take() {
-                let path = if recognition.package.as_os_str().is_empty()
-                    || recognition.package.is_absolute()
-                {
-                    recognition.package
-                } else {
-                    self.source_root.join(recognition.package)
-                };
-                members.insert(
-                    actingcommand_runtime_config::RECOGNITION_PACKAGE.to_owned(),
-                    serde_json::json!({ "package": path.to_string_lossy() }),
-                );
+            if let Some(path) = assembled.recognition_package {
                 recognition_packages.insert(instance.alias.clone(), path);
             }
-            instance_members.push(serde_json::Value::Object(members));
-            instance_ids.push(instance_id);
-            if let Some(path) = instance.resource_package.take() {
-                // An empty path stays empty so admission reports it missing.
-                let path = if path.as_os_str().is_empty() || path.is_absolute() {
-                    path
-                } else {
-                    self.source_root.join(path)
-                };
+            instance_members.push(assembled.members);
+            instance_ids.push(assembled.instance_key);
+            if let Some(path) = assembled.resource_package {
                 resource_packages.insert(instance.alias.clone(), path);
             }
-            if let Some(startup_package) = instance.startup_package.take() {
-                if instance.fixture_backend.is_some() {
-                    return Err(ActingdCode::InstanceConfigInvalid.code());
-                }
-                startup_packages.insert(
-                    instance.alias.clone(),
-                    startup_package.request(&self.source_root)?,
-                );
+            if let Some(request) = assembled.startup_package {
+                startup_packages.insert(instance.alias.clone(), request);
             }
         }
         // Workflow #398 RD-1b (model-398 v1.1 §3.2, §3.6): the private binding file, read once
@@ -2209,13 +2281,20 @@ impl ActingdConfigFile {
         // effect.
         let (performance_monitor, performance_control) =
             performance_settings(&mechanism_parameters, refused)?;
+        // Workflow #513 B1-0: every entry's alias in configuration order, each instance's place
+        // in the host's instance table.
+        let instance_order = instance_aliases
+            .iter()
+            .map(|(alias, _)| alias.clone())
+            .collect();
         host = host
             .with_performance_monitor(performance_monitor)
             .with_performance_control(performance_control)
             .with_startup_packages(startup_packages)
             .with_stuck_recovery(stuck_recovery)
             .with_standard_packs_root(standard_packs_root)
-            .with_start_paused(start_paused);
+            .with_start_paused(start_paused)
+            .with_instance_order(instance_order);
         // Every effective value is read back from `host`; the file only says what it named.
         let mut manifest = manifest::build(&manifest::ManifestInputs {
             host: &host,
@@ -2334,7 +2413,6 @@ impl ActingdConfigFile {
                 catalog: policy.catalog,
                 catalog_transition: policy.catalog_transition,
                 scheduled_tasks: policy.scheduled_tasks,
-                registry_modes: provider.modes(),
                 cadence: policy_cadence,
             })
         } else {
