@@ -9,6 +9,26 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.129
+
+本版是 v0.12.128 之后的 2 张 PR：#513 A1 #2052、#513 B0 #2051。
+接口：`actingd-config` 升到 [5, 44]（退役两个顶层键，见下）；其余不变（`ledger` [3, 12]、`runtime-client` [12, 19]、`package` [3, 41]）。退回 v0.12.128 不需要改配置。
+新的码和词：没有新的结果码。`instance add` 的回答和日志输入在模拟器带 `--like` 时多 `like`、`copied` 两个成员；`actingledger frames` 的输出少一个成员 `switches.retention_enabled`；check-config 的 `frame_retention` 子系统报 `config_subsystem_always_on`。
+**使用中的安装会碰到的**：
+- **升级前要改配置文件**：配置文件里写了 `frame_retention_enabled` 或 `device_diagnostic_mode` 的，本版拒绝读（和别的未知成员一样，`config_decode_failed`），Runtime 起不来。升级之前把这两个键从配置文件里去掉；旧版本缺了它们走默认值，行为不变。
+- 清理旧帧的任务从本版起常开，没有开关。原来把 `frame_retention_enabled` 设成 false 的安装，升级后第一遍清理就会删掉到期的帧、把错误帧和 Lab 帧挪进保留区、删掉确认过或满 15 天的证据帧，删了收不回来。原来就是 true（默认）的安装没有变化。
+- 不带 `--like` 的 `instance add` 逐字节照旧。
+
+- **#513 退役两个不该外露的配置开关（#2052）**
+  - **为什么**：`frame_retention_enabled` 的名字像是「存不存帧」，实际上帧一直照存，它管的是清理器跑不跑；正式的安装没有理由关掉清理器，全仓也没有任何正式路径把它设成 false。`device_diagnostic_mode` 只有 `shadow` 一个取值，是一个没有选择的选择。
+  - **改了什么**：两个键从配置文件的结构、键表、默认值和 check-config 的参数行里拿掉；清理器固定常开（没配性能监视器时照旧为它起一个 2 秒一跳的循环）；设备诊断固定为 `shadow`。`actingledger frames` 不再读、不再打印那个开关，读旧记录时跳过它。启动时那行 `frame_retention disabled` 的日志没有了。
+  - **不变的**：账本里已有记录的读法；设备诊断预算记录里的字段和枚举；两个去重开关 `frame_retention_dedup_error`、`frame_retention_dedup_lab`。
+
+- **#513 模拟器的 `instance add` 收 `--like`（#2051）**
+  - **为什么**：加一台模拟器实例时，写出的条目只有别名、实例号、应用标识和两个后端；同款的另一台有的启动包、识别包、资源包和 `start_emulator` 都没有，只能再换一次配置、再重启一次才补上。
+  - **改了什么**：`instance add <别名> --game <g> --server <s> --mumu-index <n> --touch-backend <b> --capture-backend <b> --like <别名>`：从 `--like` 指的那一条抄 `startup_package`、`recognition_package`、`resource_package`、`start_emulator`，各自只在那一条有的时候抄，别的一个不抄。`--like` 必须指同一款游戏、同一个服务器的模拟器条目，否则 `instance_invalid`（带 `aliases` 和 `game`），什么都不写。回答和日志输入里写明从哪一条抄了哪几样。
+  - **不变的**：手机的 `--like`（仍只抄启动包和识别包）；这次仍是「写候选、check-config、换配置、重启」那条路，不是热重载。
+
 ## v0.12.128
 
 本版是 v0.12.127 之后的 1 张 PR：#503 EMU-UNSTOP #2048。
