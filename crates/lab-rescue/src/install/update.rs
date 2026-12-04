@@ -98,6 +98,11 @@ pub(crate) fn plan_command(
         Ok(planned) => planned,
         Err(refused) => return Ok(refused.into_answer()),
     };
+    // #503 INST-DISK: the plan of an apply that stops the Runtime judges the state disk as that
+    // apply does, before the rollback gate.
+    if let Some(refusal) = state_disk_refusal(host, &paths, &planned) {
+        return planned.answer(refusal);
+    }
     if kind == PlanKind::Rollback {
         let gate = gate(host, &paths, &planned);
         let outcome = match gate.refusal(&planned) {
@@ -107,6 +112,28 @@ pub(crate) fn plan_command(
         return planned.answer(outcome)?.with("gate", &gate.rows);
     }
     planned.answer(plan::planned_outcome(&planned))
+}
+
+/// #503 INST-DISK (`contracts/install-cli.md`, "The state disk before a restart"): the state disk
+/// of a plan whose apply stops the Runtime and starts it again (`--preview`, which apply's `--stop`
+/// sets), held to the soft line (`super::state_disk::refuse_low`) by `update plan` and `rollback
+/// plan` as by their apply, so that the plan says what the apply would. A plan that changes nothing
+/// (the target is live and no file changes) reads nothing: its apply answers `unchanged` and stops
+/// nothing. `None` when nothing refuses.
+fn state_disk_refusal(host: &dyn Host, paths: &Paths, planned: &Planned) -> Option<Outcome> {
+    let unchanged =
+        planned.changes().next().is_none() && planned.live.commit == planned.target.commit;
+    if !planned.inputs.preview || unchanged {
+        return None;
+    }
+    super::state_disk::refuse_low(
+        host,
+        &planned.config,
+        &paths.config(),
+        &planned.state_root,
+        planned.inputs.operation,
+    )
+    .err()
 }
 
 /// One part of the rollback gate as the result lists it.
@@ -638,7 +665,16 @@ pub(crate) fn apply_command(
         // configuration or install section that cannot be read, answer here, not only in the
         // detached log.
         journal::refuse_unfinished(operation, &paths)?;
-        plan::load(&paths, operation)?;
+        let loaded = plan::load(&paths, operation)?;
+        // #503 INST-DISK: and a state disk below the soft line (`--detach` is `--stop`'s): the
+        // detached run judges it again in its plan.
+        super::state_disk::refuse_low(
+            host,
+            &loaded.config,
+            &paths.config(),
+            &loaded.state_root,
+            operation,
+        )?;
         return super::deploy::detach(host, &paths, words, operation);
     }
     journal::refuse_unfinished(operation, &paths)?;
@@ -661,6 +697,11 @@ pub(crate) fn apply_command(
         )
         .with("commit", planned.target.commit.as_str())?
         .with("unchanged", true);
+    }
+    // #503 INST-DISK: with `--stop`, the state disk under the writer lock, before the rollback gate,
+    // the hold's reads and any pause, close or file step.
+    if let Some(refusal) = state_disk_refusal(host, &paths, &planned) {
+        return planned.answer(refusal);
     }
     let mut notes = planned.warnings.clone();
     if kind == PlanKind::Rollback {

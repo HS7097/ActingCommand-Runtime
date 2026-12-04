@@ -718,6 +718,13 @@ actingcommand_contract::outcome_vocabulary! {
         // change a running Runtime was asked to apply, answered or not (`alias`,
         // `install_operation_id`): only removing the instance takes it back; nothing moved.
         ChangeApplied => "change_applied",
+        // #503 INST-DISK (since 0.12.132): an operation that stops the Runtime and starts it again
+        // (and the plan of such an update or rollback), before anything is paused, closed or
+        // swapped: the volume of the state root (`path`) holds less free space (`free_bytes`) than
+        // the configuration's soft line (`limit_bytes`); or that free space could not be read
+        // (`path`, `limit_bytes`, the read's failure as the cause).
+        StateDiskLow => "state_disk_low",
+        StateDiskUnreadable => "state_disk_unreadable",
     }
 }
 

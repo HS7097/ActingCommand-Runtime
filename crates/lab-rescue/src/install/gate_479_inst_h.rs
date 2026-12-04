@@ -247,8 +247,9 @@ fn installed(base: &Path, name: &str, host: &FakeHost) -> PathBuf {
     root
 }
 
-/// The root with the Runtime running `neutral.a` and `neutral.b`.
-fn running(base: &Path, name: &str, host: &FakeHost) -> PathBuf {
+/// The root with the Runtime running `neutral.a` and `neutral.b` (#503 INST-DISK: its gate's
+/// `instance device` runs on it too).
+pub(super) fn running(base: &Path, name: &str, host: &FakeHost) -> PathBuf {
     let root = installed(base, name, host);
     host.runtime.boot(&["neutral.a", "neutral.b"]);
     root
@@ -261,7 +262,7 @@ fn state_of(root: &Path) -> PathBuf {
 }
 
 /// The rescue row `name` with `params` on `root`, as [`WORD`]; its one line and exit code.
-fn rescue_line(host: &FakeHost, root: &Path, name: &str, params: Value) -> (Value, u8) {
+pub(super) fn rescue_line(host: &FakeHost, root: &Path, name: &str, params: Value) -> (Value, u8) {
     let config = root.join(CONFIG);
     let location = rescue::location_of(root, &config, &state_of(root));
     let context = Context {
@@ -298,7 +299,7 @@ fn handset_add(alias: &str, more: Value) -> Value {
 }
 
 /// `instance device neutral.b --handset ios --device-key <the listed key>`, with `more`.
-fn to_handset(more: Value) -> Value {
+pub(super) fn to_handset(more: Value) -> Value {
     let mut params = json!({
         "alias": "neutral.b",
         "handset": "ios",

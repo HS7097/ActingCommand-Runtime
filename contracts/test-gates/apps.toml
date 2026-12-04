@@ -3397,6 +3397,25 @@ tests = [
 ]
 incident = ["#513 B1-2"]
 
+# #503 INST-DISK (0.12.132; the coordinator's work order on board #503 after a production update that stopped the Runtime on a full state disk; contracts/install-cli.md, "The state disk before a restart"), the installer on the fake host of fixture.rs, whose free space each test sets, and its fake Runtime: one byte below the default soft line (2 GiB), update apply --stop, rollback apply --stop, the rescue module's deploy and rollback with a Runtime running (in their plan step, --plan, and before they detach), config replace, config restore, instance add on its restart path and instance device each refuse state_disk_low with the state root as path, free_bytes and limit_bytes, with nothing paused, closed, started or detached and the root's and the state root's files (journals among them) as they were; a free space that cannot be read is state_disk_unreadable with the read's failure as its cause, in the apply and in its plan; at the line exactly the composite update goes on, the plan and the apply each reading the state root's volume once; update plan --preview, rollback plan --preview and deploy --plan refuse as the apply, while a plan that changes nothing, a plan without --preview and an update without --stop read nothing; a configured capacity_thresholds.soft_bytes above or below the default is the line, null is the default, and a member actingd would refuse is config_unreadable (config_key capacity_thresholds) with no disk read.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-rescue::lib::install::gate_503_inst_disk::instdisk_t1_update_apply_with_stop_below_the_line_refuses_before_the_hold",
+    "actingcommand-lab-rescue::lib::install::gate_503_inst_disk::instdisk_t2_rollback_apply_with_stop_below_the_line_refuses_before_the_gate",
+    "actingcommand-lab-rescue::lib::install::gate_503_inst_disk::instdisk_t3_deploy_with_a_runtime_refuses_in_its_plan_and_before_it_detaches",
+    "actingcommand-lab-rescue::lib::install::gate_503_inst_disk::instdisk_t4_rollback_row_with_a_runtime_refuses_in_its_plan_and_before_it_detaches",
+    "actingcommand-lab-rescue::lib::install::gate_503_inst_disk::instdisk_t5_config_replace_below_the_line_refuses_before_the_hold",
+    "actingcommand-lab-rescue::lib::install::gate_503_inst_disk::instdisk_t6_config_restore_below_the_line_refuses_before_the_hold",
+    "actingcommand-lab-rescue::lib::install::gate_503_inst_disk::instdisk_t7_instance_add_on_its_restart_path_refuses_before_the_hold",
+    "actingcommand-lab-rescue::lib::install::gate_503_inst_disk::instdisk_t8_instance_device_below_the_line_refuses_before_the_hold",
+    "actingcommand-lab-rescue::lib::install::gate_503_inst_disk::instdisk_t9_a_free_space_that_cannot_be_read_refuses",
+    "actingcommand-lab-rescue::lib::install::gate_503_inst_disk::instdisk_t10_at_the_line_the_composite_update_goes_on",
+    "actingcommand-lab-rescue::lib::install::gate_503_inst_disk::instdisk_t11_the_plan_alone_judges_as_its_apply",
+    "actingcommand-lab-rescue::lib::install::gate_503_inst_disk::instdisk_t12_the_configured_line_is_the_line",
+]
+incident = ["#503 INST-DISK"]
+
 # #479 TPL-OFFLINE (0.12.120; brief rd-1123/brief-479-tpl-offline.md; contracts/runtime-config.md, "Template allowance", "Offline"; contracts/lab-operations.json, the parameter template_allowance_milli), actinglab on a synthetic neutral package and saved frame, no Runtime: every offline reading of a saved frame that judges templates takes --template-allowance-milli (MCP template_allowance_milli), an instance's template allowance, and judges by the evaluator's own rule a run takes. One frame and one template whose threshold is 0.024 above its score there: recognize and is-visible fail without it, with 0 and with 20 (reached neither) and pass with 30 (reached allowance, the declared threshold kept); detect-page, current-page and observe see the page that forbids the template without it and the page that requires it with 30; layout probe probes under it. The eleven rows (observe, do, ensure, wait on their --scene paths, recognize, is-visible, detect-page, current-page, tap-target, navigate, layout probe) answer template_allowance_milli only when given, recognize otherwise the same; 81 is validation_failed out_of_range with range_min 0 and range_max 80 (the instance key's range), a word wrong_type, 80 taken, and the --capture forms refuse it conflicting; without it recognize keeps its members and no reader's answer mentions an allowance; the MCP face takes the member and refuses 81.
 [[gate]]
 coverage = "Y"

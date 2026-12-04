@@ -348,6 +348,10 @@ pub(super) struct FakeHost {
     /// Workflow #513 B1-2 fix round 1: taken once just before an operation's `current.json` is
     /// retired (none by default).
     pub(super) on_retire: RefCell<Option<OnceHook>>,
+    /// #503 INST-DISK: the bytes free that every read of the state disk answers (`None`: the read
+    /// fails), 1 TiB by default, above any soft line; and the path of each read, in order.
+    pub(super) disk_free: Cell<Option<u64>>,
+    pub(super) disk_reads: RefCell<Vec<PathBuf>>,
 }
 
 /// Workflow #479 INST-H fix round 1: per `acib` run, its variables and the variables removed.
@@ -475,6 +479,8 @@ impl FakeHost {
             acib_environments: RefCell::new(Vec::new()),
             adb_listing: RefCell::new(None),
             on_retire: RefCell::new(None),
+            disk_free: Cell::new(Some(1_u64 << 40)),
+            disk_reads: RefCell::new(Vec::new()),
         }
     }
 }
@@ -944,6 +950,19 @@ impl Host for FakeHost {
 
     fn runtime_working_set_mb(&self, _root: &Path) -> Option<u64> {
         self.working_set_mb.get()
+    }
+
+    /// #503 INST-DISK: [`FakeHost::disk_free`], the path kept in `disk_reads`; a read that fails is
+    /// the OS's "path not found" there.
+    fn state_disk_free(&self, path: &Path) -> Result<u64, Outcome> {
+        self.disk_reads.borrow_mut().push(path.to_path_buf());
+        self.disk_free.get().ok_or_else(|| {
+            Outcome::from_io_error(
+                &std::io::Error::from_raw_os_error(3),
+                actingcommand_contract::outcome::IoOp::Metadata,
+            )
+            .path(path)
+        })
     }
 
     fn detach(&self, arguments: &[String], _directory: &Path, _log: &Path) -> Result<u32, Outcome> {
