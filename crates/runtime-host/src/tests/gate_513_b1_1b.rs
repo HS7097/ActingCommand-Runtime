@@ -1379,11 +1379,13 @@ fn place(packs: &Path, game: &str, server: &str, package: &str, schedule: &Value
     write_json(&packs.join(game).join("schedule.json"), schedule);
 }
 
-/// One cycle of the host's own evaluation, over the policy inputs it holds, at the fixture's
-/// instant, the monotonic clock `step` check intervals after the first cycle's. The cycle
+/// One cycle of the host's own evaluation, over the policy inputs it holds, `step` check intervals
+/// after the fixture's instant, on the wall clock and the monotonic clock alike: a settled
+/// dispatch is observed at its admission's time and the monotonic time that passed since, which
+/// an evaluation whose wall clock stood still would refuse as later than its own time. The cycle
 /// evaluates: one whose evaluation was skipped fails the test with the skips as recorded.
 fn cycle(host: &RuntimeHost, clock: &ManualRuntimeClock, step: u64) -> PolicyCycle {
-    clock.set_unix_ms(POLICY_NOW_UNIX_MS);
+    clock.set_unix_ms(POLICY_NOW_UNIX_MS + step * SHORT_INTERVAL_MS);
     clock.set_monotonic_ms(POLICY_NOW_UNIX_MS + step * SHORT_INTERVAL_MS);
     // The host's capacity at the new time, as its capacity monitor samples it while time passes.
     let sample_capacity = host.capacity_sampler_for_test().expect("capacity owner");
