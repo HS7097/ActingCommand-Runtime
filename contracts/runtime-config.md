@@ -130,6 +130,12 @@ Workflow #513 A1 (since 0.12.129, `actingd-config` revision 44) retires two of D
 top-level `frame_retention_enabled` and `device_diagnostic_mode`: the frame cleaner always runs and
 the device diagnostic mode is always `shadow`. Neither has a row or a parameter, and a file that
 names either is refused as an unknown member (`config_decode_failed`).
+Workflow #513 A2 (since 0.12.130, `actingd-config` revision 45) retires four more of D1b's rows,
+`policy.monitor.io_timeout_ms`, `.retry_limit`, `.retry_backoff_ms` and `.retry_backoff_max_ms`,
+with the section `policy.monitor` and the policy monitor's retry of its own request, which
+nothing ran since Workflow #383 AO-7 ([actingd-check-config.md](actingd-check-config.md)): none
+has a row or a parameter, and a file whose `policy` names `monitor` is refused as an unknown
+member (`config_decode_failed`).
 A manifest key the table does not have fails
 the start (`config_key_unknown`). The manifest lists the exact keys in row order
 (`recovery_ladder`, `host_claims`, `standard_packs`, `performance`, `scheduling`,

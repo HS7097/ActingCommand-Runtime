@@ -204,11 +204,10 @@ actingcommand_contract::outcome_codes! {
         PolicyDriverWakeMissing => "policy_driver_wake_missing": error / none,
         PolicyRecomputeTriggerMissing => "policy_recompute_trigger_missing": error / none,
         PolicyDriverTimeOverflow => "policy_driver_time_overflow": error / none,
-        // Workflow #397: the policy monitor's own requests to its Runtime.
-        PolicyMonitorRequestRetried => "policy_monitor_request_retried": warning / none,
-        PolicyMonitorRetriesExhausted => "policy_monitor_retries_exhausted": error / none,
-        PolicyMonitorRuntimeIdentityChanged => "policy_monitor_runtime_identity_changed": error / none,
-        PolicyMonitorConfigInvalid => "policy_monitor_config_invalid": error / none,
+        // Workflow #513 A2 (0.12.130): `policy_monitor_request_retried`,
+        // `policy_monitor_retries_exhausted`, `policy_monitor_runtime_identity_changed` and
+        // `policy_monitor_config_invalid` are retired with `policy.monitor` and the policy
+        // monitor's retry of its own request (Workflow #397), which nothing ran since #383 AO-7.
         // Workflow #378 A3 (ledger revision 3): a provider startup failure of the device layer
         // that names no registered code of its own (was the dynamic `<category>.<stage>`
         // spelling and its `device_error` fallback).

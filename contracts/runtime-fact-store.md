@@ -600,10 +600,11 @@ the backend self-check facts (source `device-proxy` or `capture`).
     reports whether the `ACTINGCOMMAND_*` environment fallbacks are read; the
     `env_overrides` subsystem's reason names every set but ignored variable as
     `env_override_ignored:<VAR>` (`contracts/actingd-check-config.md`,
-    "Environment overrides"). With a `policy` section, Workflow #397 adds
-    `policy.monitor.io_timeout_ms`, `policy.monitor.retry_limit`,
-    `policy.monitor.retry_backoff_ms` and `policy.monitor.retry_backoff_max_ms`, actingd's own
-    policy monitor settings as assembly resolved them, each `explicit` when the file named it.
+    "Environment overrides"). Workflow #513 A2 (0.12.130) retired the four
+    `policy.monitor.*` rows Workflow #397 added with a `policy` section; a
+    `config.parameters.policy` fact an earlier start recorded with them is recorded
+    again at the next start, with this start's `policy` rows, or empty when the
+    manifest has none (a section the manifest no longer has is recorded empty).
 - `config.start` (Workflow #454, 0.12.59; register §1.348) — runtime scope, `record_list`, no
   lifetime, source `runtime`: what this start found, one row `{owner_epoch, first_start,
   tagged_state}`: the start's owner epoch (as the status spells it), whether it found no earlier

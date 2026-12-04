@@ -2046,3 +2046,18 @@ test = "actingcommand-execution-kernel::lib::contained_task::gate_392_da2b_a::da
 ruling = "Workflow #392 DA-2b-B (Runtime 0.12.123; the owner's ruling of 2026-12-03: the special resolutions first; contracts/display-adapter.md section 10)"
 reason = "Its requirement changed on purpose: it pinned that a linear_steps run on a translated frame refuses its tap translation_unsupported at display_input_map before it is drawn. The kernel now draws the tap in base pixels on such a frame and the host sends it under the frame's map."
 covered_by = "actingcommand-execution-kernel::lib::contained_task::gate_392_da2b_a::da2b_b_a_linear_step_on_a_translated_frame_taps_in_base_pixels (the same linear run on 1560x720 and 1334x750, in the same exec.toml row)."
+
+# apps.toml, row 4 (Policy monitor): the two tests of Workflow #397 MON-1, which Workflow #513 A2 (0.12.130) retires with policy.monitor and the retry they pinned.
+[[retired]]
+fragment = "apps"
+test = "actingcommand-actingd::bin:actingcommand-actingd::gate_397::gate_receipt_header_timeouts_under_the_bound_are_warnings_and_the_monitor_goes_on"
+ruling = "Workflow #513 A2 (Runtime 0.12.130; the coordinator's work order on board #513, under the owner's approach that a retirement checks each side effect first and writes no compatibility path; actingd-config revision 45)"
+reason = "Its feature is retired: it pinned that the policy monitor retried a receipt-header timeout of its own request to its Runtime with the warning policy_monitor_request_retried, within policy.monitor's bound and backoff. Since Workflow #383 AO-7 the monitor sends no request to its Runtime, so only this test ran the retry (apps/actingd/src/monitor_retry.rs); the retry, policy.monitor and the code go with it."
+covered_by = "None: there is no request of the monitor's own left to retry. The monitor's loop is covered by gate_383 (AO-7) and row 4's remaining test; a configuration that still names policy.monitor is refused by config::tests::a2_a_configuration_naming_policy_monitor_is_refused_as_unknown (apps.toml row #513 A2)."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-actingd::bin:actingcommand-actingd::gate_397::gate_past_the_bound_or_after_an_owner_change_the_monitor_still_ends"
+ruling = "Workflow #513 A2 (Runtime 0.12.130; the coordinator's work order on board #513, under the owner's approach that a retirement checks each side effect first and writes no compatibility path; actingd-config revision 45)"
+reason = "Its feature is retired: it pinned that the policy monitor's retry gave up with policy_monitor_retries_exhausted past policy.monitor.retry_limit and failed at once for a request that reached another Runtime. Since Workflow #383 AO-7 the monitor sends no request to its Runtime, so only this test ran the retry (apps/actingd/src/monitor_retry.rs); the retry, policy.monitor and the code go with it."
+covered_by = "None: there is no request of the monitor's own left to retry or give up. The monitor's loop is covered by gate_383 (AO-7) and row 4's remaining test; a configuration that still names policy.monitor is refused by config::tests::a2_a_configuration_naming_policy_monitor_is_refused_as_unknown (apps.toml row #513 A2)."
