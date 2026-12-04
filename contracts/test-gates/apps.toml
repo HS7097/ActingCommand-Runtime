@@ -3431,3 +3431,11 @@ tests = [
     "actingcommand-ios-bridge::bin:acib::bridge::tests::stop_by_the_application_service_signals_each_process_and_looks_again",
 ]
 incident = ["#479 ACIB-APPSVC"]
+
+# Workflow #513 A1 (0.12.129; the coordinator's work order on board #513, under the owner's approach that a retirement checks each side effect first and writes no compatibility path; contracts/runtime-config.md, "Key table"; contracts/actingd-check-config.md; actingd-config revision 44): the top-level switches frame_retention_enabled and device_diagnostic_mode are retired. A configuration that names frame_retention_enabled (true or false) or device_diagnostic_mode ("shadow", the one value it ever took) is refused config_decode_failed when it is loaded, for a start and for check-config alike, and the key table has no row for either; one that names neither loads. The frame cleaner always runs and the device diagnostic mode is always shadow; the RuntimeStarted record's device_diagnostics.mode and the close summary's configuration keep their member and its one word. Adapted, not added: the actingd assembly test reports the frame_retention subsystem always on (config_subsystem_always_on) and neither retired key as a parameter; the runtime-host and actingd tests that started a host with the switch off hold the cleaner through the test-only RuntimeHostConfig::with_frame_cleaner_held_for_test (no cleaner, and no performance loop for it without a performance monitor, as before); the frame listing's fixture keeps the retired row of an earlier fact, which the listing reads past, and its switches are dedup_error and dedup_lab (ledger gate 41); tools/actinglab-architecture's component_interfaces pins actingd-config [5, 44].
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actingd::bin:actingcommand-actingd::config::tests::a1_a_configuration_naming_a_retired_switch_is_refused_as_unknown",
+]
+incident = ["#513 A1"]

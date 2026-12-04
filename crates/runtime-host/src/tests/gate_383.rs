@@ -36,7 +36,7 @@ fn gate_ao7b_a_lease_end_raises_resources_changed_and_other_lease_records_raise_
     let clock = Arc::new(ManualRuntimeClock::new(1_000, 0));
     let host = RuntimeHost::start(
         config(&root)
-            .with_frame_retention_enabled(false)
+            .with_frame_cleaner_held_for_test()
             .with_runtime_clock(clock.clone())
             .with_scheduler(SchedulerConfig {
                 maximum_client_heartbeat_interval_ms: 20,

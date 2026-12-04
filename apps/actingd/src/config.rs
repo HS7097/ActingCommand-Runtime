@@ -176,12 +176,11 @@ pub(super) struct ActingdConfigFile {
     #[serde(default)]
     bind_port: Option<u16>,
     secret_fingerprint_salt: String,
-    #[serde(default)]
-    device_diagnostic_mode: Option<actingcommand_contract::DeviceDiagnosticMode>,
+    // Workflow #513 A1 (`actingd-config` revision 44): `device_diagnostic_mode` and
+    // `frame_retention_enabled` are retired; a file that names either is refused as an unknown
+    // member. The device diagnostic mode is always `shadow` and the frame cleaner always runs.
     #[serde(default)]
     capacity_thresholds: Option<actingcommand_contract::CapacityThresholds>,
-    #[serde(default)]
-    frame_retention_enabled: Option<bool>,
     /// Workflow #375 R5c: whether each 30 s error window drops its interior near-duplicates
     /// (default `true`). Ordinary frames are always deduplicated and have no key.
     // Interface anchor `actingd-config` revision 4 (contracts/component-interfaces.md): a Runtime
@@ -2144,9 +2143,7 @@ impl ActingdConfigFile {
         });
         let mut host =
             RuntimeHostConfig::new(self.state_root, self.secret_fingerprint_salt.as_bytes())
-                .with_device_diagnostic_mode(self.device_diagnostic_mode.unwrap_or_default())
                 .with_capacity_thresholds(self.capacity_thresholds.unwrap_or_default())
-                .with_frame_retention_enabled(self.frame_retention_enabled.unwrap_or(true))
                 .with_frame_retention_dedup(dedup_error, dedup_lab)
                 .with_bind_address(SocketAddr::new(
                     bind_host,
@@ -2288,8 +2285,6 @@ impl ActingdConfigFile {
         let mut manifest = manifest::build(&manifest::ManifestInputs {
             host: &host,
             bind_port_explicit: self.bind_port.is_some(),
-            device_diagnostic_mode_explicit: self.device_diagnostic_mode.is_some(),
-            frame_retention_enabled: self.frame_retention_enabled,
             dedup_error_explicit: self.frame_retention_dedup_error.is_some(),
             dedup_lab_explicit: self.frame_retention_dedup_lab.is_some(),
             capacity_thresholds_explicit: self.capacity_thresholds.is_some(),
@@ -3846,23 +3841,12 @@ mod tests {
                 "push_touch_tool": false
             }]
         });
-        for (configured, enabled, source, reason) in [
-            (
-                None,
-                true,
-                ConfigParameterSource::Default,
-                ActingdCode::ConfigSubsystemFlagAbsent,
-            ),
-            (
-                Some(false),
-                false,
-                ConfigParameterSource::Explicit,
-                ActingdCode::ConfigSubsystemConfiguredOff,
-            ),
+        for (explicit, source) in [
+            (false, ConfigParameterSource::Default),
+            (true, ConfigParameterSource::Explicit),
         ] {
             let mut value = value.clone();
-            if let Some(configured) = configured {
-                value["frame_retention_enabled"] = json!(configured);
+            if explicit {
                 // Workflow #375 R5c: both dedup switches, each against its default.
                 value["frame_retention_dedup_error"] = json!(false);
                 value["frame_retention_dedup_lab"] = json!(true);
@@ -3874,7 +3858,6 @@ mod tests {
                 value["device_paths"] = json!({ "nemu_folder": root.path() });
             }
             let config = serde_json::from_value::<ActingdConfigFile>(value).expect("typed config");
-            assert_eq!(config.frame_retention_enabled, configured);
             let assembly = config.assemble().expect("runtime assembly");
             let parameter = |key: &str| {
                 assembly
@@ -3893,12 +3876,12 @@ mod tests {
             for (key, expected, effective) in [
                 (
                     monitor::PRESSURE_START_SAMPLES,
-                    if configured.is_some() { 5 } else { 3 },
+                    if explicit { 5 } else { 3 },
                     performance_monitor.pressure_start_samples(),
                 ),
                 (
                     monitor::PRESSURE_END_SAMPLES,
-                    if configured.is_some() { 7 } else { 3 },
+                    if explicit { 7 } else { 3 },
                     performance_monitor.pressure_end_samples(),
                 ),
             ] {
@@ -3922,12 +3905,12 @@ mod tests {
             for (key, expected, effective) in [
                 (
                     "frame_retention_dedup_error",
-                    configured.is_none(),
+                    !explicit,
                     assembly.host.frame_retention_dedup_error(),
                 ),
                 (
                     "frame_retention_dedup_lab",
-                    configured.is_some(),
+                    explicit,
                     assembly.host.frame_retention_dedup_lab(),
                 ),
             ] {
@@ -3945,14 +3928,14 @@ mod tests {
             );
             match parameter("device_paths.nemu_folder") {
                 Some(nemu_folder) => {
-                    assert!(configured.is_some());
+                    assert!(explicit);
                     assert_eq!(
                         nemu_folder.value,
                         FactScalar::String(root.path().display().to_string())
                     );
                     assert_eq!(nemu_folder.source, ConfigParameterSource::Explicit);
                 }
-                None => assert!(configured.is_none()),
+                None => assert!(!explicit),
             }
             assert!(
                 parameter("device_paths.nemu_ipc_dll").is_none(),
@@ -3976,22 +3959,22 @@ mod tests {
                 configuration.capture_backend,
                 CaptureBackendChoice::Adb.as_str()
             );
+            // Workflow #513 A1: the frame cleaner is always on, and neither retired key is a
+            // parameter.
             let retention = assembly
                 .manifest
                 .subsystems
                 .iter()
                 .find(|subsystem| subsystem.name == "frame_retention")
                 .expect("frame retention subsystem");
-            assert_eq!(retention.enabled, enabled);
-            assert_eq!(retention.outcome, Outcome::new(reason));
-            let parameter = assembly
-                .manifest
-                .parameters
-                .iter()
-                .find(|parameter| parameter.key == "frame_retention_enabled")
-                .expect("frame retention parameter");
-            assert_eq!(parameter.value, FactScalar::Boolean(enabled));
-            assert_eq!(parameter.source, source);
+            assert!(retention.enabled);
+            assert_eq!(
+                retention.outcome,
+                Outcome::new(ActingdCode::ConfigSubsystemAlwaysOn)
+            );
+            for retired in ["frame_retention_enabled", "device_diagnostic_mode"] {
+                assert!(parameter(retired).is_none(), "{retired}");
+            }
         }
         // cfg2: a pressure streak outside 1..=30 and a relative or missing device path are
         // refused at assembly with their own codes.
@@ -4147,6 +4130,63 @@ mod tests {
                     load_for(&path, purpose).err(),
                     Some(SharedCode::ConfigDecodeFailed.code()),
                     "{purpose:?}: {key}"
+                );
+            }
+            assert!(
+                actingcommand_runtime_config::find_row(key).is_none(),
+                "{key} has no key table row"
+            );
+        }
+    }
+
+    // Workflow #513 A1 (`actingd-config` revision 44): the switches `frame_retention_enabled` and
+    // `device_diagnostic_mode` are retired with no compatibility path. A configuration that still
+    // names either one, even with the value the Runtime now always applies, is refused as an
+    // unknown member when it is loaded, by a start and by check-config alike; the key table has
+    // no row for either.
+    #[test]
+    fn a1_a_configuration_naming_a_retired_switch_is_refused_as_unknown() {
+        let root = TempDir::new().expect("tempdir");
+        let path = root.path().join("actingd.config.json");
+        let base = json!({
+            "schema_version": CONFIG_SCHEMA_VERSION,
+            "state_root": "state",
+            "bind_host": "127.0.0.1",
+            "secret_fingerprint_salt": "0123456789abcdef",
+            "instances": []
+        });
+        let purposes = [
+            actingcommand_contract::InstallConfigPurpose::Running,
+            actingcommand_contract::InstallConfigPurpose::CandidateCheck,
+        ];
+        fs::write(
+            &path,
+            serde_json::to_vec(&base).expect("configuration JSON"),
+        )
+        .expect("write the configuration");
+        for purpose in purposes {
+            assert!(
+                load_for(&path, purpose).is_ok(),
+                "{purpose:?}: the configuration without a retired switch loads"
+            );
+        }
+        for (key, value) in [
+            ("frame_retention_enabled", json!(true)),
+            ("frame_retention_enabled", json!(false)),
+            ("device_diagnostic_mode", json!("shadow")),
+        ] {
+            let mut named = base.clone();
+            named[key] = value.clone();
+            fs::write(
+                &path,
+                serde_json::to_vec(&named).expect("configuration JSON"),
+            )
+            .expect("write the configuration");
+            for purpose in purposes {
+                assert_eq!(
+                    load_for(&path, purpose).err(),
+                    Some(SharedCode::ConfigDecodeFailed.code()),
+                    "{purpose:?}: {key} {value}"
                 );
             }
             assert!(

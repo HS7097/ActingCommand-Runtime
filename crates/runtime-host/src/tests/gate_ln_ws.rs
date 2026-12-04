@@ -130,7 +130,7 @@ fn ln_ws_t6_the_incident_reads_answer_while_an_append_commits_and_the_runtime_ru
     let root = synthetic_root();
     let host = RuntimeHost::start(
         config(&root)
-            .with_frame_retention_enabled(false)
+            .with_frame_cleaner_held_for_test()
             .with_ledger_reply_timeout(REPLY_TIMEOUT)
             .with_ledger_read_budget_for_test(READ_BUDGET, stepping_clock()),
         Arc::new(FakeProvider::one(
@@ -272,7 +272,7 @@ fn ln_ws_t7_an_append_not_answered_in_time_fails_naming_writer_response_timeout(
     let root = TempDir::new().expect("tempdir");
     let host = RuntimeHost::start(
         config(&root)
-            .with_frame_retention_enabled(false)
+            .with_frame_cleaner_held_for_test()
             .with_ledger_reply_timeout(T7_REPLY_TIMEOUT),
         Arc::new(FakeProvider::one(
             "node.a",

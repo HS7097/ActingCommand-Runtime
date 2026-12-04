@@ -595,7 +595,7 @@ fn discovery_start(instances: Vec<Value>) -> (RuntimeHostResult<()>, Vec<Persist
         ..
     } = assembly.provider;
     let host = RuntimeHostConfig::new(&state_root, b"0123456789abcdef")
-        .with_frame_retention_enabled(false)
+        .with_frame_cleaner_held_for_test()
         .with_config_manifest(assembly.manifest);
     let mut daemon_log = Vec::new();
     let started = RuntimeHost::start_with_provider(host, |startup| {

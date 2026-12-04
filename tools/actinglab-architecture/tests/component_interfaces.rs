@@ -116,7 +116,10 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   read, so [5, 41]. Workflow #392 DA-2b-B (0.12.123) raises it to 42: an instance entry's
 ///   `display_layout` (`scale.by`, `scale.area`, `anchor_area`); revisions 5 to 41 are still read,
 ///   so [5, 42]. #503 EMU-UNSTOP (0.12.128) raises it to 43: the member `end_unstoppable_instance`
-///   of the `emulator_control` section; revisions 5 to 42 are still read, so [5, 43].
+///   of the `emulator_control` section; revisions 5 to 42 are still read, so [5, 43]. Workflow
+///   #513 A1 (0.12.129) raises it to 44: the top-level `frame_retention_enabled` and
+///   `device_diagnostic_mode` are retired, and a file that names either is refused; a file of
+///   revisions 5 to 43 that names neither is still read, so [5, 44].
 /// - `install-control` was [0, 1] (model-378 §16 A-7). Workflow #434 LAB-6S4a (0.12.63, register
 ///   §1.287, "Slice LAB-6S4a") lowers it to [0, 0]: the request kind `InstallTransition` and
 ///   actingd's `--install-held` start, which revision 1 named, are gone; an installer that speaks
@@ -333,7 +336,7 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   of 18 and answered as before, so [12, 19].
 /// - `runtime-outcomes` [1, 1]: the new interface of model-378 §10.
 const V0120: &[(&str, [u64; 2])] = &[
-    ("actingd-config", [5, 43]),
+    ("actingd-config", [5, 44]),
     ("install-control", [0, 0]),
     ("install-selection", [1, 1]),
     ("ledger", [3, 12]),

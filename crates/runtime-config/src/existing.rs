@@ -43,14 +43,8 @@ use ValueType::{Boolean, DurationMs, Integer, String as Text};
 pub(crate) static ROWS: &[KeyRow] = &[
     row("bind_host", Key, Text, NoDefault, BeforeLedgerOpen),
     row("bind_port", Key, Integer, Code, BeforeLedgerOpen),
-    row("device_diagnostic_mode", Key, Text, Code, ReadAtAssembly),
-    row(
-        "frame_retention_enabled",
-        Key,
-        Boolean,
-        Code,
-        ReadAtAssembly,
-    ),
+    // Workflow #513 A1 (`actingd-config` revision 44): `device_diagnostic_mode` and
+    // `frame_retention_enabled` are retired and have no row.
     row(
         "frame_retention_dedup_error",
         Key,
