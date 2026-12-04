@@ -145,23 +145,32 @@ impl HostShared {
             return Ok(());
         };
         for instance in inputs.instance_seeds() {
-            let scope = FactScope::Instance {
-                instance_id: instance.instance_id.clone(),
-            };
-            if self
-                .active_fact_revision(&scope, APPLICATION_UPDATE_FACT_KEY)?
-                .is_some()
-            {
-                continue;
-            }
-            self.publish_application_update(
-                &instance.instance_id,
-                false,
-                APPLICATION_UPDATE_SEED.to_owned(),
-                APPLICATION_UPDATE_SEED_OBSERVED_AT_UNIX_MS,
-            )?;
+            self.seed_application_update_fact_of(&instance.instance_id)?;
         }
         Ok(())
+    }
+
+    /// Workflow #513 B1-1b: [`Self::seed_application_update_facts`]'s step for the configured
+    /// policy instance `instance_alias`, which an instance added while the Runtime runs takes too.
+    pub(super) fn seed_application_update_fact_of(
+        &self,
+        instance_alias: &str,
+    ) -> RuntimeHostResult<()> {
+        let scope = FactScope::Instance {
+            instance_id: instance_alias.to_owned(),
+        };
+        if self
+            .active_fact_revision(&scope, APPLICATION_UPDATE_FACT_KEY)?
+            .is_some()
+        {
+            return Ok(());
+        }
+        self.publish_application_update(
+            instance_alias,
+            false,
+            APPLICATION_UPDATE_SEED.to_owned(),
+            APPLICATION_UPDATE_SEED_OBSERVED_AT_UNIX_MS,
+        )
     }
 
     /// Before a run's terminal (design §3.3): a `store_update` package's successful run clears

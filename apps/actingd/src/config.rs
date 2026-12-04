@@ -23,12 +23,12 @@ use actingcommand_policy::{
 };
 use actingcommand_runtime_config::performance::{monitor, pacing};
 use actingcommand_runtime_host::{
-    AgentDispatcherConfig, CatalogTransitionRequest, DiscoverySpec, ExecutionBackendProvider,
-    ExecutionBackendRegistration, ExecutionBackendRegistry, FixtureInstanceSpec, GovernancePolicy,
-    HandsetEndpoint, InstanceMode, InstanceSpec, PerformanceControlConfig,
-    PerformanceMonitorConfig, PolicyCadence, PolicyInputSnapshot, ProcedureBinding,
-    ProcedureManifest, ProviderAssembly, RecognitionVisionProvider, RuntimeHostConfig,
-    RuntimeHostError, VisionFfiProvider, VisionSpec,
+    AddedInstance, AgentDispatcherConfig, CatalogTransitionRequest, DiscoverySpec,
+    ExecutionBackendProvider, ExecutionBackendRegistration, ExecutionBackendRegistry,
+    FixtureInstanceSpec, GovernancePolicy, HandsetEndpoint, InstanceMode, InstanceSpec,
+    PerformanceControlConfig, PerformanceMonitorConfig, PolicyCadence, PolicyInputSnapshot,
+    ProcedureBinding, ProcedureManifest, ProviderAssembly, RecognitionVisionProvider,
+    RuntimeHostConfig, RuntimeHostError, VisionFfiProvider, VisionSpec,
 };
 use actingcommand_vision_ffi::{
     AdapterSource, CudaDeviceSelector, DIRECTML_RUNTIME_PIN, DirectmlAdapterResolution,
@@ -1887,6 +1887,21 @@ impl ActingdConfigFile {
         self.config_sha256.as_deref()
     }
 
+    /// Workflow #513 B1-1b: the installation's generation the file was selected by (`None` for
+    /// a file not read from an installation), which `config.selection` names.
+    pub(super) const fn config_generation(&self) -> Option<u64> {
+        self.config_generation
+    }
+
+    /// Workflow #513 B1-1b (`instance_change.rs`): the file with `generation` as the
+    /// installation's generation it was selected by: an apply reads the configuration file
+    /// directly, and the start that runs read it from its installation's selection, which a
+    /// restart of the same installation reads again.
+    pub(super) fn with_config_generation(mut self, generation: Option<u64>) -> Self {
+        self.config_generation = generation;
+        self
+    }
+
     /// Workflow #513 B1-1a: the aliases of the entries that drive a handset, by the check the
     /// assembly makes of each entry's `device` (an entry it refuses is no handset here; the
     /// assembly refuses it).
@@ -3546,6 +3561,42 @@ impl ConfiguredProvider {
 
     fn instance_count(&self) -> usize {
         self.instances.len() + self.deferred.len()
+    }
+
+    /// Workflow #513 B1-1b (`instance_change.rs`): the registration of the entry `alias` as the
+    /// start registers it, the rest of the provider dropped: an explicit or fixture entry's
+    /// registration as it is, or an entry bound by discovery to complete from one discovery
+    /// (`provider_startup::AddedDeferred`) with the device groups and the instances the Runtime
+    /// holds bound by discovery (`discovered`). An explicit entry bound to the endpoint of one of
+    /// those outside one device group is the start's refusal (`undeclared_shared_device`). `None`
+    /// for an alias the file has no entry of.
+    pub(super) fn into_added(
+        self,
+        alias: &str,
+        discovered: &[provider_startup::DiscoveredEntry],
+    ) -> Option<Result<AddedInstance, Outcome>> {
+        let Self {
+            instances,
+            deferred,
+            device_groups,
+            ..
+        } = self;
+        if let Some(spec) = instances.into_iter().find(|spec| spec.alias() == alias) {
+            return Some(
+                match provider_startup::undeclared_sharing_of_explicit(
+                    alias,
+                    discovered,
+                    &device_groups,
+                ) {
+                    Some((_, failure)) => Err(failure.outcome),
+                    None => Ok(AddedInstance::Registered(spec)),
+                },
+            );
+        }
+        let entry = deferred.into_iter().find(|entry| entry.alias == alias)?;
+        Some(Ok(AddedInstance::Deferred(Box::new(
+            provider_startup::AddedDeferred::new(entry, device_groups, discovered.to_vec()),
+        ))))
     }
 
     /// The registry as configured, before provider startup: no vision provider, and every

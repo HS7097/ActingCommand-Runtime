@@ -1258,6 +1258,55 @@ impl HostShared {
         Ok(true)
     }
 
+    /// Workflow #513 B1-1b: in composer mode, waits until a check of the workbench has
+    /// composed with `instance_alias` bound (an instance added while the Runtime runs) and answers
+    /// the package locations of the procedures of `game_id` that composition binds, the bindings
+    /// the admission after start admits for that game; `None` in configured mode, whose bindings
+    /// are the configuration's, admitted after the start, and once a stop is requested first. A
+    /// check that cannot compose the game keeps it waiting, until a later check does or the stop.
+    pub(super) fn await_composed_game_packages(
+        &self,
+        instance_alias: &str,
+        game_id: &str,
+    ) -> RuntimeHostResult<Option<BTreeSet<String>>> {
+        let Some(workbench) = self.standard_packs.schedule.as_ref() else {
+            return Ok(None);
+        };
+        let mut state = lock(&workbench.state, HostLocation::CheckPackAdmission)?;
+        // A check holds the state for its whole run, so a binding seen here is a check's that
+        // has ended.
+        while !state.bound.contains_key(instance_alias) {
+            if self.fatal.is_shutdown_requested() {
+                return Ok(None);
+            }
+            state = workbench
+                .checked
+                .wait_timeout(state, FIRST_CHECK_WAIT_TICK)
+                .map_err(|_| lock_poison_error(HostLocation::CheckPackAdmission))?
+                .0;
+        }
+        let procedures = state
+            .procedures
+            .values()
+            .filter(|procedure| procedure.game_id == game_id)
+            .map(|procedure| procedure.procedure_ref.clone())
+            .collect::<BTreeSet<_>>();
+        drop(state);
+        Ok(Some(
+            lock(&self.procedure_manifest, HostLocation::CheckPackAdmission)?
+                .as_ref()
+                .map(|manifest| {
+                    manifest
+                        .bindings()
+                        .filter(|binding| procedures.contains(binding.procedure_ref()))
+                        .filter_map(crate::ProcedureBinding::package_path)
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default(),
+        ))
+    }
+
     /// Workflow #442 REM-1 (register §1.326; `contracts/remedies.md` section 7.1): at start, in
     /// composer mode, the workbench adopts the active generation `policy` loaded, as its first
     /// check would: the procedure bindings of its composition record are the host's procedure

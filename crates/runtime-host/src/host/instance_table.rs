@@ -12,7 +12,8 @@
 //!   registration into the registered set, where the start set each separate map once before;
 //!   [`HostShared::end_instance_admission_on_start`] then ends the start's admission. The
 //!   admission records nothing in the ledger, so the start's records and their order are as they
-//!   were.
+//!   were. Workflow #513 B1-1b: an instance added while the Runtime runs is admitted once after
+//!   that, by [`HostShared::admit_instance_live`], with the same record of one instance.
 //! - **A short lock, and a leaf.** The table is behind one lock under which nothing else is taken:
 //!   every reader copies what it reads and lets the lock go at once. It may be taken under any
 //!   other lock of the host; no path holds it while it takes another.
@@ -237,6 +238,63 @@ impl HostShared {
         {
             return Err(duplicate_instance_id());
         }
+        Ok(())
+    }
+
+    /// Workflow #513 B1-1b (`instance_add.rs`): the admission of one instance added while the
+    /// Runtime runs, after the start's admission ended: under the policy's lock, then the policy
+    /// inputs' and then the registered set's (lock order `policy` -> `policy_inputs` ->
+    /// `registered_instances`, the instance table and the backend table's map leaves under them),
+    /// its backend registered (`staged`, into `registry`), its record into the table and its
+    /// registration into the registered set, by the start's step for one instance, and the policy
+    /// inputs replaced by `policy_inputs`, the applied file's. An evaluation reads the inputs and
+    /// the registered set under the policy's lock, so it sees both before the change or both after
+    /// it. An alias or id already registered, and an admission before the start's ended, are the
+    /// Runtime's own failures. Nothing is recorded.
+    pub(super) fn admit_instance_live(
+        &self,
+        instance: RegisteredInstance,
+        record: InstanceRecord,
+        staged: crate::StagedInstance,
+        registry: &dyn crate::InstanceRegistry,
+        policy_inputs: Option<PolicyInputSnapshot>,
+    ) -> RuntimeHostResult<()> {
+        let instance_id = instance.instance_id();
+        let _policy = lock(self.policy()?, HostLocation::PrepareRegisteredInstances)?;
+        let mut inputs = lock(
+            &self.policy_inputs,
+            HostLocation::PrepareRegisteredInstances,
+        )?;
+        let mut registered = lock(
+            &self.registered_instances,
+            HostLocation::PrepareRegisteredInstances,
+        )?;
+        if registered.contains_key(&instance_id)
+            || registered
+                .values()
+                .any(|known| known.instance_alias == instance.instance_alias)
+        {
+            return Err(duplicate_instance_id());
+        }
+        {
+            let table = self.instance_table(HostLocation::PrepareRegisteredInstances)?;
+            if !table.admitted {
+                return Err(RuntimeHostError::fatal(
+                    HostCode::RuntimeComponentNotPrepared,
+                    HostLocation::AccessPreparedRuntime,
+                    RuntimeErrorCode::RuntimeHalted,
+                ));
+            }
+            if table.records.contains_key(&instance_id) {
+                return Err(duplicate_instance_id());
+            }
+        }
+        registry.register_staged(staged)?;
+        self.instance_table(HostLocation::PrepareRegisteredInstances)?
+            .records
+            .insert(instance_id, record);
+        registered.insert(instance_id, instance);
+        *inputs = policy_inputs;
         Ok(())
     }
 
@@ -543,4 +601,21 @@ pub(crate) struct InstanceStateSummary {
     /// Workflow #513 B1-1a: the aliases whose emulator the daemon starts, in configuration order.
     pub(crate) emulator_autostart: Vec<String>,
     pub(crate) instance_table: BTreeMap<InstanceId, InstanceRecord>,
+}
+
+#[cfg(test)]
+impl InstanceStateSummary {
+    /// Workflow #513 B1-1b (the coordinator's shape): the summary with every pause's
+    /// revision left out (0), as a change applied while the Runtime runs and a restart after it
+    /// are compared: a restart numbers the pauses it restores again; their scope, alias, reason
+    /// and stage are compared.
+    pub(crate) fn without_pause_revisions(mut self) -> Self {
+        if let Some((_, revision)) = self.global_pause.as_mut() {
+            *revision = 0;
+        }
+        for (_, _, revision) in self.instance_pauses.values_mut() {
+            *revision = 0;
+        }
+        self
+    }
 }

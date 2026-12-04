@@ -3471,3 +3471,12 @@ tests = [
     "actingcommand-actingd::bin:actingcommand-actingd::instance_change::tests::b1_1a_unit_a_policy_row_is_the_instances_part_and_keeps_its_place",
 ]
 incident = ["#513 B1-1a"]
+
+# Workflow #513 B1-1b (0.12.131; the coordinator's work order on board #513; contracts/runtime-interface.md, Changing one instance while the Runtime runs, "The apply and the dry run"): the apply of ApplyInstanceChange through the daemon's own reader (apps/actingd/src/instance_change.rs) and the backend table its provider offers the host, on real files. A configuration of the fixture A is read and assembled as a start reads and assembles it and run by a host started with the provider's own assembly; the test writes the configuration file itself and sends the apply of its hash through the client. The fixture C added last, declaring start_paused: the answer is C's add, not a dry run, with the file's hash; the host holds C as a fixture simulation, so a scheduled task of fixture simulations on C passes the policy driver's check of its mode (where an unknown instance ends the driver), and C is held by instance.added; the same file applied again is no change (the reader took it as the configuration in use), unsupported_change. Refused, C staying unregistered: C naming a resource package that is not there (candidate_invalid), C not declaring start_paused (unsupported_change), a hash not the file's (config_changed), an apply naming a candidate (candidate_name_invalid).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1b::b1_1b_actingd_a_fixture_added_to_the_file_is_applied_and_the_driver_knows_it",
+    "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1b::b1_1b_actingd_a_package_a_start_refuses_and_an_entry_not_held_are_refused",
+]
+incident = ["#513 B1-1b"]

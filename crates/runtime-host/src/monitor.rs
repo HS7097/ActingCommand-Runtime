@@ -416,6 +416,27 @@ impl MonitorRegistry {
         self.allowed_aliases.iter().cloned().collect()
     }
 
+    /// Workflow #513 B1-1b: whether the registry may admit one more alias, within the bound its
+    /// start holds it to (`invalid_monitor_instance_registry` past it).
+    pub(crate) fn has_room_for_alias(&self, alias: &str) -> bool {
+        self.allowed_aliases.contains(alias)
+            || self.allowed_aliases.len() < MAX_RUNTIME_OBSERVED_INSTANCES
+    }
+
+    /// Workflow #513 B1-1b: admits `alias`, an instance added while the Runtime runs, as a start
+    /// given it admits it: no record, no monitor; past the bound,
+    /// `invalid_monitor_instance_registry` as at the start.
+    pub(crate) fn allow_alias(&mut self, alias: &str) -> RuntimeHostResult<()> {
+        if !self.has_room_for_alias(alias) {
+            return Err(monitor_error(
+                HostCode::InvalidMonitorInstanceRegistry,
+                HostLocation::OpenMonitorRegistry,
+            ));
+        }
+        self.allowed_aliases.insert(alias.to_owned());
+        Ok(())
+    }
+
     pub(crate) fn prepare_configure(
         &self,
         instance_alias: &str,

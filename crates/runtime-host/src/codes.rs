@@ -3143,6 +3143,9 @@ actingcommand_contract::outcome_vocabulary! {
         SubsystemsChanged => "subsystems_changed",
         /// A change this Runtime does not make.
         UnsupportedChange => "unsupported_change",
+        /// Workflow #513 B1-1b: the apply's discovery of the instance it adds, bound by
+        /// discovery, failed or found it as a start would refuse it.
+        DiscoveryFailed => "discovery_failed",
     }
 }
 
@@ -3158,6 +3161,9 @@ pub(crate) mod test_spellings {
             // Workflow #453 S12: a hand-over of `actingd claim-state-root` stopped after one of
             // its steps, as a process that died there would.
             HandOverCrashedForTest => "hand_over_crashed_for_test": error / none,
+            // Workflow #513 B1-1b: an apply of a change of one instance stopped after one of its
+            // steps, as a Runtime that ended there would.
+            InstanceChangeStoppedForTest => "instance_change_stopped_for_test": error / none,
             LeaseCleanupFailed => "lease_cleanup_failed": error / none,
             // #480 PG-2c fix round 1: a check of a pause's hand-back made to fail as a failure of
             // the Runtime that is not fatal and concerns only the operation does.

@@ -108,7 +108,7 @@ fn fact_invalid() -> RuntimeHostError {
 }
 
 /// The pause reason of the member, `instance.added`.
-fn instance_added() -> RuntimeHostResult<SchedulingPauseReason> {
+pub(super) fn instance_added() -> RuntimeHostResult<SchedulingPauseReason> {
     SchedulingPauseReason::new(INSTANCE_ADDED_PAUSE_REASON).map_err(|_| {
         RuntimeHostError::fatal(
             HostCode::SchedulingPauseStateInvalid,
@@ -165,10 +165,50 @@ impl HostShared {
         Ok(AppliedFact { recorded, rows })
     }
 
+    /// Workflow #513 B1-1b: whether `host.start_pause_applied` names `instance_id`, so that the
+    /// first-start rule would not hold it again; a record of another shape fails.
+    pub(super) fn start_pause_applied_names(
+        &self,
+        instance_id: InstanceId,
+    ) -> RuntimeHostResult<bool> {
+        let instance_id = instance_id_text(instance_id)?;
+        Ok(self
+            .start_pause_applied_fact()?
+            .rows
+            .iter()
+            .filter_map(row_instance_id)
+            .any(|applied| applied == instance_id))
+    }
+
+    /// Workflow #513 B1-1b: how many rows the next record of `host.start_pause_applied` keeps
+    /// ([`Self::record_start_pause_applied`]): those of the registered instances' ids.
+    pub(super) fn start_pause_applied_kept_rows(&self) -> RuntimeHostResult<usize> {
+        let configured = lock(
+            &self.registered_instances,
+            HostLocation::HoldStartInstancePause,
+        )?
+        .keys()
+        .copied()
+        .map(instance_id_text)
+        .collect::<RuntimeHostResult<BTreeSet<_>>>()?;
+        Ok(self
+            .start_pause_applied_fact()?
+            .rows
+            .iter()
+            .filter_map(row_instance_id)
+            .filter(|instance_id| configured.contains(*instance_id))
+            .count())
+    }
+
     /// Records `host.start_pause_applied` with one new row per instance of `applied`: the rows it
     /// holds now, less every row whose instance id this start's configuration does not name (fix
-    /// 1: the list stays bounded by the configured instances), then the new rows.
-    fn record_start_pause_applied(&self, applied: &[InstanceId]) -> RuntimeHostResult<()> {
+    /// 1: the list stays bounded by the configured instances), then the new rows. Workflow #513
+    /// B1-1b: an instance added while the Runtime runs is recorded so too, its own row new (it is
+    /// registered after the record), every row of a registered instance kept.
+    pub(super) fn record_start_pause_applied(
+        &self,
+        applied: &[InstanceId],
+    ) -> RuntimeHostResult<()> {
         let location = HostLocation::HoldStartInstancePause;
         let AppliedFact { recorded, rows } = self.start_pause_applied_fact()?;
         let configured = lock(&self.registered_instances, location)?

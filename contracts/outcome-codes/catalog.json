@@ -8278,6 +8278,9 @@
         "checks_disagree": {
           "description": "The comparison of the two files and the comparison of the configuration rows in effect over them do not agree: a row outside the one instance's rows and the counts of instances differs although the files differ in that instance alone, or in none; keys names the rows."
         },
+        "discovery_failed": {
+          "description": "Workflow #513 B1-1b: the apply's discovery of the instance it adds, an entry bound by discovery (instance_index or instance_name), failed (the discovery's refusal is the cause), or found it as a start refuses it (no emulator of that index or name, several, a declared host, port or adb the discovery contradicts; the start's refusal is the cause). Only this apply is refused; nothing that runs is touched. A dry run makes no discovery."
+        },
         "subsystems_changed": {
           "description": "The candidate's subsystems (config.subsystems) are not those in use: a subsystem on one side only, or one on or off, or for a reason (its outcome's code), otherwise; the counts and notes a subsystem's outcome carries are not compared. keys names the subsystems. The first instance bound by discovery, which turns mumu_discovery and emulator_control on, is such a change: it takes the restart."
         },

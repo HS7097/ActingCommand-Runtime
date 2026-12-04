@@ -625,25 +625,36 @@ pub(super) fn append_instance_binding_events(
     instances: &BTreeMap<InstanceId, RegisteredInstance>,
 ) -> RuntimeHostResult<()> {
     for instance in instances.values() {
-        let links = events.system_links()?.with_instance_id(
-            events
-                .issuer()
-                .issue_registered_instance(instance.instance_id),
-        );
-        let draft = events.draft(
-            EventSeverity::Info,
-            EventSource::Runtime,
-            OriginModule::Runtime,
-            EventActor::Runtime,
-            links,
-            instance_bound_payload(instance),
-        )?;
-        let draft = events.sanitize(draft)?;
-        ledger
-            .append(draft)
-            .map_err(|_| ledger_error(HostLocation::AppendRuntimeInstanceBound))?;
+        append_instance_binding_event(ledger, events, instance)?;
     }
     Ok(())
+}
+
+/// The start's `runtime.instance_bound` of one registered instance (Workflow #513 B1-1b: the
+/// start's step for one instance, which an instance added while the Runtime runs records too).
+pub(super) fn append_instance_binding_event(
+    ledger: &GlobalLedger,
+    events: &RuntimeEvents,
+    instance: &RegisteredInstance,
+) -> RuntimeHostResult<()> {
+    let links = events.system_links()?.with_instance_id(
+        events
+            .issuer()
+            .issue_registered_instance(instance.instance_id),
+    );
+    let draft = events.draft(
+        EventSeverity::Info,
+        EventSource::Runtime,
+        OriginModule::Runtime,
+        EventActor::Runtime,
+        links,
+        instance_bound_payload(instance),
+    )?;
+    let draft = events.sanitize(draft)?;
+    ledger
+        .append(draft)
+        .map(|_| ())
+        .map_err(|_| ledger_error(HostLocation::AppendRuntimeInstanceBound))
 }
 
 pub(super) fn record_failure(slot: &mut Option<RuntimeHostError>, result: RuntimeHostResult<()>) {

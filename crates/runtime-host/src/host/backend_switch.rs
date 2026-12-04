@@ -604,28 +604,37 @@ impl HostShared {
     /// invariant: the start fails, as for a registration it refuses from the file.
     pub(super) fn apply_restored_backends(&self) -> RuntimeHostResult<()> {
         for (instance_alias, backends) in self.backends_in_effect()? {
-            let resolved = self
-                .execution()?
-                .resolve(&instance_alias)
-                .map_err(|error| {
-                    RuntimeHostError::execution(HostLocation::ApplyRestoredBackends, &error)
-                })?;
-            let Some(configuration) = resolved.configuration() else {
-                continue;
-            };
-            if configuration.input_backend == backends.touch.as_str()
-                && configuration.capture_backend == backends.capture.as_str()
-            {
-                continue;
-            }
-            self.execution()?
-                .switch_instance_backends(&instance_alias, backends.touch, backends.capture)
-                .map_err(|error| {
-                    RuntimeHostError::execution(HostLocation::ApplyRestoredBackends, &error)
-                        .into_fatal()
-                })?;
+            self.apply_restored_backends_of(&instance_alias, &backends)?;
         }
         Ok(())
+    }
+
+    /// Workflow #513 B1-1b: [`Self::apply_restored_backends`]'s step for one instance, which an
+    /// instance added while the Runtime runs takes too: the registry takes `backends` when its
+    /// registration names others.
+    pub(super) fn apply_restored_backends_of(
+        &self,
+        instance_alias: &str,
+        backends: &SwitchBackends,
+    ) -> RuntimeHostResult<()> {
+        let resolved = self.execution()?.resolve(instance_alias).map_err(|error| {
+            RuntimeHostError::execution(HostLocation::ApplyRestoredBackends, &error)
+        })?;
+        let Some(configuration) = resolved.configuration() else {
+            return Ok(());
+        };
+        if configuration.input_backend == backends.touch.as_str()
+            && configuration.capture_backend == backends.capture.as_str()
+        {
+            return Ok(());
+        }
+        self.execution()?
+            .switch_instance_backends(instance_alias, backends.touch, backends.capture)
+            .map(|_| ())
+            .map_err(|error| {
+                RuntimeHostError::execution(HostLocation::ApplyRestoredBackends, &error)
+                    .into_fatal()
+            })
     }
 }
 

@@ -391,12 +391,13 @@ fn b1_1a_2_the_readers_refusals_are_denied_with_their_key_paths_and_record_nothi
     host.close().expect("close the host");
 }
 
-// (3) The host's own refusals, each Denied with no record and before the reader is asked: an
-// apply (`dry_run` false) and a host started without a reader are `unsupported_change`; a dry run
-// that names no part is `candidate_name_invalid`; one whose hash is not `sha256:` and 64 lowercase
-// hexadecimal digits is `config_changed`, no file read.
+// (3) The host's own refusals of a dry run, each Denied with no record and before the reader is
+// asked: a host started without a reader is `unsupported_change`; a dry run that names no part is
+// `candidate_name_invalid`; one whose hash is not `sha256:` and 64 lowercase hexadecimal digits is
+// `config_changed`, no file read. Workflow #513 B1-1b: an apply (`dry_run` false) is served and
+// recorded as its class records it (`gate_513_b1_1b`), so it left this test.
 #[test]
-fn b1_1a_3_an_apply_no_part_a_hash_out_of_form_and_no_reader_are_refused_before_any_read() {
+fn b1_1a_3_no_part_a_hash_out_of_form_and_no_reader_are_refused_before_any_read() {
     let root = TempDir::new().expect("tempdir");
     let ids = [instance_id(), instance_id()];
     let reader = Scripted::new();
@@ -407,12 +408,6 @@ fn b1_1a_3_an_apply_no_part_a_hash_out_of_form_and_no_reader_are_refused_before_
         in_use(ids),
     )));
     let host = start(&root, ids, Some(Arc::clone(&reader)));
-    let (receipt, outcome) = dry_run(&host, Some(PART), false);
-    assert_eq!(receipt.state(), RuntimeReceiptState::Denied, "{receipt:?}");
-    assert_eq!(
-        refusal(outcome, "keys").0,
-        InstanceChangeProblem::UnsupportedChange.as_str()
-    );
     let (receipt, outcome) = dry_run(&host, None, true);
     assert_eq!(receipt.state(), RuntimeReceiptState::Denied, "{receipt:?}");
     assert_eq!(

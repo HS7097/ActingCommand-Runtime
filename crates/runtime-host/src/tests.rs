@@ -330,6 +330,9 @@ mod gate_513_b1_0;
 // #513 B1-1a (0.12.131): the dry run of `ApplyInstanceChange` answers the one instance's change or
 // refuses, and records and changes nothing.
 mod gate_513_b1_1a;
+// #513 B1-1b (0.12.131): the apply of `ApplyInstanceChange` adds one instance without a restart,
+// paused by its first-start rule, and a restart of the applied file leaves the same state.
+mod gate_513_b1_1b;
 // #503 MEM-R (0.12.105; register §1.561): below the start gate's reserve, the Runtime stops an
 // emulator that runs nothing, one at a time, by the idle plan's stop, and says so.
 mod gate_503_memr;

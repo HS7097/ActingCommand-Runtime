@@ -185,6 +185,99 @@ impl HostShared {
         Ok(())
     }
 
+    /// Workflow #513 B1-1b (`instance_add.rs`): the configuration facts of a change of one
+    /// instance applied while the Runtime runs, those a start of the applied file records or reads
+    /// back, in the start's order (their observation times are set when recorded): before the
+    /// restore's notes, `config.subsystems` and `config.selection` of the file (`manifest`,
+    /// `selection`); after them, `host.config_overrides` when its rows over the file (`applied`)
+    /// are not those in effect (`current`), and each `config.parameters.<section>` whose rows
+    /// differ, a section the file no longer has empty. Pure: the apply checks every record before
+    /// it records any ([`RuntimeFactRecord::validate`]).
+    pub(super) fn applied_config_facts(
+        manifest: &RuntimeConfigManifest,
+        selection: Option<&ConfigSelection>,
+        current: &EffectiveConfig,
+        applied: &EffectiveConfig,
+    ) -> AppliedConfigFacts {
+        let mut before_notes = vec![manifest.subsystems_fact_record(0, OriginModule::Runtime)];
+        before_notes
+            .extend(selection.map(|selection| selection.to_fact_record(0, OriginModule::Runtime)));
+        let mut after_notes = Vec::new();
+        let rows = applied.override_rows();
+        if rows != current.override_rows() {
+            after_notes.push(overrides_record(rows));
+        }
+        let (now, over) = (current.manifest(), applied.manifest());
+        let sections = now
+            .parameter_sections()
+            .into_iter()
+            .chain(over.parameter_sections())
+            .collect::<BTreeSet<_>>();
+        for section in sections {
+            let was = now.parameter_section_fact_record(section, 0, OriginModule::Runtime);
+            let is = over.parameter_section_fact_record(section, 0, OriginModule::Runtime);
+            if was.value != is.value {
+                after_notes.push(is);
+            }
+        }
+        AppliedConfigFacts {
+            before_notes,
+            after_notes,
+        }
+    }
+
+    /// Workflow #513 B1-1b (`instance_add.rs`): records the configuration facts of an applied
+    /// change ([`Self::applied_config_facts`]) with each note of an instruction value the restore
+    /// over the file did not keep as it was (`notes`, all of the one instance's rows) between
+    /// them, as a start records them; the caller holds `config_override_gate`. Nothing changes in
+    /// memory ([`Self::take_applied_config`] does).
+    pub(super) fn record_applied_config(
+        &self,
+        facts: AppliedConfigFacts,
+        notes: &[RestoreNote],
+    ) -> RuntimeHostResult<()> {
+        let AppliedConfigFacts {
+            before_notes,
+            after_notes,
+        } = facts;
+        for record in before_notes {
+            self.record_config_fact(record)?;
+        }
+        for note in notes {
+            self.record_restore_note(note)?;
+        }
+        for record in after_notes {
+            self.record_config_fact(record)?;
+        }
+        Ok(())
+    }
+
+    /// Workflow #513 B1-1b (`instance_add.rs`): the configuration over the applied file in
+    /// effect from now on, its facts recorded first ([`Self::record_applied_config`]); the
+    /// caller holds `config_override_gate`. Its readers take it as after an instruction (the
+    /// ladder's section, the scrub's rate, the stream's chunk), and the instance `instance_alias`
+    /// takes its backends in effect when its registration names others, by the start's step for
+    /// one instance (`apply_restored_backends_of`).
+    pub(super) fn take_applied_config(
+        &self,
+        applied: EffectiveConfig,
+        instance_alias: &str,
+    ) -> RuntimeHostResult<()> {
+        *lock(
+            &self.runtime_config,
+            ConfigHostLocation::RecordRuntimeConfig,
+        )? = applied;
+        self.refresh_ladder_config()?;
+        self.refresh_ledger_scrub_rate()?;
+        self.refresh_stream_admit_chunk()?;
+        for (alias, backends) in self.backends_in_effect()? {
+            if alias == instance_alias {
+                self.apply_restored_backends_of(&alias, &backends)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Workflow #454 (register §1.348): records `config.start`, what this start found: one row
     /// `{owner_epoch, first_start, tagged_state}`, its owner epoch, whether it found no earlier
     /// start record (`first_start`: the root's first start, which writes no seeding marker, so the
@@ -2009,6 +2102,20 @@ pub fn backend_kind_rules() -> actingcommand_runtime_config::BackendKindRules {
 pub(super) struct SharedRunLimits {
     pub(super) heavy: crate::performance_control::HeavyDispatchLimits,
     pub(super) max_concurrent_runs: Option<u16>,
+}
+
+/// Workflow #513 B1-1b: the configuration facts an applied change of one instance records, those
+/// before the restore's notes and those after them ([`HostShared::applied_config_facts`]).
+pub(super) struct AppliedConfigFacts {
+    before_notes: Vec<RuntimeFactRecord>,
+    after_notes: Vec<RuntimeFactRecord>,
+}
+
+impl AppliedConfigFacts {
+    /// Every record, in the order they are recorded.
+    pub(super) fn records(&self) -> impl Iterator<Item = &RuntimeFactRecord> {
+        self.before_notes.iter().chain(&self.after_notes)
+    }
 }
 
 /// The `host.config_overrides` fact of these rows; its observation time is set when recorded.

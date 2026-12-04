@@ -293,6 +293,18 @@ impl HostShared {
             return Ok(());
         };
         for instance in inputs.instance_seeds() {
+            self.seed_policy_instance_facts_of(instance)?;
+        }
+        Ok(())
+    }
+
+    /// Workflow #513 B1-1b: [`Self::seed_policy_instance_facts`]'s step for one configured
+    /// instance, which an instance added while the Runtime runs takes too.
+    pub(super) fn seed_policy_instance_facts_of(
+        &self,
+        instance: &InstanceSnapshot,
+    ) -> RuntimeHostResult<()> {
+        {
             let scope = FactScope::Instance {
                 instance_id: instance.instance_id.clone(),
             };

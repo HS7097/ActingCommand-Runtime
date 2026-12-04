@@ -25,7 +25,7 @@ use actingcommand_policy::{
     RefreshLimit,
 };
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// How long the start waits to read one recognition maintenance package's marks.
@@ -50,23 +50,22 @@ pub(crate) type FactRefreshBindings = BTreeMap<String, FactRefreshBinding>;
 pub(crate) fn read_bindings(packages: &BTreeMap<String, PathBuf>) -> FactRefreshBindings {
     packages
         .iter()
-        .map(|(alias, path)| {
-            let marks = PreparedContainedTask::read_reading_marks(
-                alias,
-                path,
-                Instant::now() + MARKS_DEADLINE,
-            )
+        .map(|(alias, path)| (alias.clone(), read_binding(alias, path)))
+        .collect()
+}
+
+/// The marks of one kept binding, `alias`'s at `path`, read as [`read_bindings`] reads each
+/// (Workflow #513 B1-1b: the start's step for one instance, which an instance added while the
+/// Runtime runs takes too).
+pub(crate) fn read_binding(alias: &str, path: &Path) -> FactRefreshBinding {
+    let marks =
+        PreparedContainedTask::read_reading_marks(alias, path, Instant::now() + MARKS_DEADLINE)
             .ok()
             .map(|marks| (marks.package_id, marks.fact_keys.into_iter().collect()));
-            (
-                alias.clone(),
-                FactRefreshBinding {
-                    path: path.clone(),
-                    marks,
-                },
-            )
-        })
-        .collect()
+    FactRefreshBinding {
+        path: path.to_path_buf(),
+        marks,
+    }
 }
 
 /// The requested key set of a fact refresh run: the keys its reason chain requests

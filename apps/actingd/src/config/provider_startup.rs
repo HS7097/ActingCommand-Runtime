@@ -14,8 +14,10 @@ use actingcommand_device::{
 };
 use actingcommand_execution_kernel::InstanceDiscoveryFailure;
 use actingcommand_ppocr_onnx_json_provider::PpocrCtcLoader;
+use actingcommand_runtime_host::codes::InstanceChangeProblem;
 use actingcommand_runtime_host::{
-    DiscoveredInstanceBinding, ProviderStartup, ResolvedInstanceEndpoint, RuntimeHostResult,
+    DeferredInstanceRegistration, DiscoveredInstanceBinding, InstanceChangeRefusal,
+    InstanceRegistry, ProviderStartup, ResolvedInstanceEndpoint, RuntimeHostResult,
     admit_emulator_capabilities,
 };
 use actingcommand_vision_ffi::{ONNXRUNTIME_LIBRARY, VISION_RUNTIME_DIRECTORY, VisionListingCode};
@@ -87,7 +89,82 @@ impl ConfiguredProvider {
             startup.record(ProviderBackend::Configured, Observation::Ready)?;
         }
         write_device_group_lines(&registry, &device_groups, &mut std::io::stderr());
-        Ok(Arc::new(registry))
+        // Workflow #513 B1-1b: the same table registers an instance added while the Runtime runs.
+        let registry = Arc::new(registry);
+        startup.offer_instance_registry(Arc::clone(&registry) as Arc<dyn InstanceRegistry>);
+        Ok(registry)
+    }
+}
+
+/// Workflow #513 B1-1b (`instance_change.rs`): an entry bound by discovery that a change applied
+/// while the Runtime runs adds, with the configuration's device groups and the instances the
+/// Runtime holds bound by discovery (alias, index, endpoint). It is completed from one discovery
+/// report by the start's own steps for a deferred entry: the capability profile's admission and
+/// the entry's resolution (no match, several, a declared value the discovery contradicts:
+/// `discovery_failed`, the start's refusal its cause), then the start's check of an emulator two
+/// entries outside one device group share, for the pairs the added entry is in
+/// (`candidate_invalid`, `undeclared_shared_device` its cause). Nothing is recorded: the start
+/// records its discovery, an apply records no discovery.
+pub(crate) struct AddedDeferred {
+    entry: DeferredInstance,
+    groups: DeviceGroups,
+    discovered: Vec<DiscoveredEntry>,
+}
+
+impl AddedDeferred {
+    pub(super) fn new(
+        entry: DeferredInstance,
+        groups: DeviceGroups,
+        discovered: Vec<DiscoveredEntry>,
+    ) -> Self {
+        Self {
+            entry,
+            groups,
+            discovered,
+        }
+    }
+}
+
+impl DeferredInstanceRegistration for AddedDeferred {
+    fn resolve(
+        self: Box<Self>,
+        report: &MumuDiscoveryReport,
+    ) -> Result<InstanceSpec, InstanceChangeRefusal> {
+        let Self {
+            entry,
+            groups,
+            discovered,
+        } = *self;
+        let alias = entry.alias.clone();
+        let refused = |problem: InstanceChangeProblem, cause: Outcome| {
+            InstanceChangeRefusal::new(problem)
+                .with_alias(alias.as_str())
+                .caused_by(cause)
+        };
+        let profile = capability_profile_of(report).map_err(|error| {
+            refused(
+                InstanceChangeProblem::DiscoveryFailed,
+                Outcome::new(ActingdCode::EmulatorCapabilityAdmissionRefused)
+                    .mumu_manager_version(report.version.to_string())
+                    .caused_by(Outcome::relayed(error.code())),
+            )
+        })?;
+        let (instance_index, spec) =
+            resolve_deferred_instance(entry, report, &profile).map_err(|(_, failure)| {
+                refused(InstanceChangeProblem::DiscoveryFailed, failure.outcome)
+            })?;
+        let added = (
+            alias.clone(),
+            instance_index,
+            discovered_endpoint(report, instance_index),
+        );
+        if let Some((_, failure)) = undeclared_sharing_of_added(&added, &discovered, &groups) {
+            return Err(refused(
+                InstanceChangeProblem::CandidateInvalid,
+                failure.outcome,
+            ));
+        }
+        Ok(spec)
     }
 }
 
@@ -144,28 +221,13 @@ pub(super) fn undeclared_sharing_after_discovery(
     resolved: &[DiscoveredEntry],
     groups: &DeviceGroups,
 ) -> Option<DeferredRefusal> {
-    let apart = |left: &str, right: &str| {
-        let group = groups.group_of(left);
-        group.is_none() || group != groups.group_of(right)
-    };
-    let refused = |aliases: [&String; 2], key: &'static str| {
-        let refusal = device_group::DeviceGroupRefusal::new(
-            aliases.into_iter().cloned(),
-            key,
-            DeviceGroupProblem::UndeclaredSharedDevice,
-        );
-        (
-            refusal.code(),
-            ProviderNativeFailure {
-                module: "actingd.config".into(),
-                outcome: refusal.outcome(),
-            },
-        )
-    };
     for (at, (alias, index, _)) in resolved.iter().enumerate() {
         for (other, other_index, _) in &resolved[at + 1..] {
-            if index == other_index && apart(alias, other) {
-                return Some(refused([alias, other], device_group::INSTANCE_INDEX_KEY));
+            if index == other_index && apart(groups, alias, other) {
+                return Some(sharing_refused(
+                    [alias, other],
+                    device_group::INSTANCE_INDEX_KEY,
+                ));
             }
         }
     }
@@ -175,12 +237,97 @@ pub(super) fn undeclared_sharing_after_discovery(
             continue;
         };
         for (other, other_host, other_port) in &explicit {
-            if host == other_host && port == other_port && apart(alias, other) {
-                return Some(refused([other, alias], device_group::PORT_KEY));
+            if host == other_host && port == other_port && apart(groups, alias, other) {
+                return Some(sharing_refused([other, alias], device_group::PORT_KEY));
             }
         }
     }
     None
+}
+
+/// Whether two entries are outside one device group of `groups`.
+fn apart(groups: &DeviceGroups, left: &str, right: &str) -> bool {
+    let group = groups.group_of(left);
+    group.is_none() || group != groups.group_of(right)
+}
+
+/// `undeclared_shared_device` of the two entries `aliases`, naming `key`.
+fn sharing_refused(aliases: [&String; 2], key: &'static str) -> DeferredRefusal {
+    let refusal = device_group::DeviceGroupRefusal::new(
+        aliases.into_iter().cloned(),
+        key,
+        DeviceGroupProblem::UndeclaredSharedDevice,
+    );
+    (
+        refusal.code(),
+        ProviderNativeFailure {
+            module: "actingd.config".into(),
+            outcome: refusal.outcome(),
+        },
+    )
+}
+
+/// Workflow #513 B1-1b: [`undeclared_sharing_after_discovery`] of an entry bound by discovery
+/// added while the Runtime runs (`added`, the last of the configuration), against the instances
+/// the Runtime holds bound by discovery (`others`) and the explicit entries: the pairs the added
+/// entry is in, each as the start names it.
+pub(super) fn undeclared_sharing_of_added(
+    added: &DiscoveredEntry,
+    others: &[DiscoveredEntry],
+    groups: &DeviceGroups,
+) -> Option<DeferredRefusal> {
+    let (alias, index, _) = added;
+    for (other, other_index, _) in others {
+        if index == other_index && apart(groups, other, alias) {
+            return Some(sharing_refused(
+                [other, alias],
+                device_group::INSTANCE_INDEX_KEY,
+            ));
+        }
+    }
+    undeclared_sharing_after_discovery(std::slice::from_ref(added), groups)
+}
+
+/// Workflow #513 B1-1b: the start's check of an explicit entry `alias` added while the Runtime
+/// runs whose `host` and `port` an instance the Runtime holds bound by discovery (`others`) is
+/// bound to, outside one device group.
+pub(crate) fn undeclared_sharing_of_explicit(
+    alias: &str,
+    others: &[DiscoveredEntry],
+    groups: &DeviceGroups,
+) -> Option<DeferredRefusal> {
+    let (alias, host, port) = groups
+        .explicit_endpoints()
+        .into_iter()
+        .find(|(explicit, _, _)| explicit == alias)?;
+    others.iter().find_map(|(other, _, endpoint)| {
+        endpoint
+            .as_ref()
+            .is_some_and(|(other_host, other_port)| {
+                *other_host == host && *other_port == port && apart(groups, &alias, other)
+            })
+            .then(|| sharing_refused([&alias, other], device_group::PORT_KEY))
+    })
+}
+
+/// The ADB endpoint (`host`, `port`) discovery reported for the instance of `instance_index`;
+/// none while it is stopped. The start's own reading of a resolved entry's endpoint.
+fn discovered_endpoint(report: &MumuDiscoveryReport, instance_index: u16) -> Option<(String, u16)> {
+    report
+        .instances
+        .iter()
+        .find(|instance| instance.instance_index == instance_index)
+        .and_then(|instance| {
+            instance.adb_port.map(|port| {
+                (
+                    instance
+                        .adb_host
+                        .clone()
+                        .unwrap_or_else(default_device_host),
+                    port,
+                )
+            })
+        })
 }
 
 /// [`bind_discovered_instances_of_groups`] for a configuration whose entries name no device
@@ -232,21 +379,7 @@ pub(super) fn bind_discovered_instances_of_groups(
         let alias = entry.alias.clone();
         match resolve_deferred_instance(entry, &report, &profile) {
             Ok((instance_index, spec)) => {
-                let endpoint = report
-                    .instances
-                    .iter()
-                    .find(|instance| instance.instance_index == instance_index)
-                    .and_then(|instance| {
-                        instance.adb_port.map(|port| {
-                            (
-                                instance
-                                    .adb_host
-                                    .clone()
-                                    .unwrap_or_else(default_device_host),
-                                port,
-                            )
-                        })
-                    });
+                let endpoint = discovered_endpoint(&report, instance_index);
                 endpoints.push((alias.clone(), instance_index, endpoint));
                 // Workflow #437 MAPP-1 (`contracts/device-group.md`, "Device-level actions", row
                 // 6): the first entry by alias names the index; an index one entry resolves to
@@ -421,15 +554,7 @@ fn admit_capability_profile(
     let backend = ProviderBackend::MumuManager;
     let stage = Stage::CapabilityAdmission;
     startup.record(backend, Observation::Started { stage })?;
-    let mut capability_backend = MumuEmulatorCapabilityBackend::new(report.clone());
-    let profile = admit_emulator_capabilities(
-        &mut capability_backend,
-        &[
-            EmulatorCapability::InventoryRead.as_str(),
-            EmulatorCapability::InstanceStatusRead.as_str(),
-        ],
-    )
-    .map_err(|error| {
+    let profile = capability_profile_of(report).map_err(|error| {
         let refused = Outcome::new(ActingdCode::EmulatorCapabilityAdmissionRefused)
             .mumu_manager_version(report.version.to_string());
         let refused = match mumu_root {
@@ -466,6 +591,22 @@ fn admit_capability_profile(
     )?;
     startup.record(backend, Observation::Completed { stage })?;
     Ok(profile)
+}
+
+/// The capability profile derived from the discovery report, admitted without recording
+/// anything: the start's admission (`admit_capability_profile`, which records it) and (Workflow
+/// #513 B1-1b) an apply's of an added entry bound by discovery.
+fn capability_profile_of(
+    report: &MumuDiscoveryReport,
+) -> RuntimeHostResult<EmulatorCapabilityProfile> {
+    let mut capability_backend = MumuEmulatorCapabilityBackend::new(report.clone());
+    admit_emulator_capabilities(
+        &mut capability_backend,
+        &[
+            EmulatorCapability::InventoryRead.as_str(),
+            EmulatorCapability::InstanceStatusRead.as_str(),
+        ],
+    )
 }
 
 /// A deferred instance's refusal: the startup failure code and the native failure it records.
