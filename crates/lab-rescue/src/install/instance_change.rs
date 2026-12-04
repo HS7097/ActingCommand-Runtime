@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Workflow #513 B1-2 (the coordinator's rulings 27 to 31 on board #513; `contracts/install-cli.md`,
-//! "Without a restart"; `contracts/runtime-interface.md`, "Changing one instance while the Runtime
-//! runs"): the rescue module's `instance add` while a Runtime runs that applies an added instance
-//! (`ApplyInstanceChange`, `runtime-client` 21), without a hold, a pause of another instance, a
-//! shutdown or a start.
+//! Workflow #513 B1-2 (the coordinator's rulings 27 to 31 on board #513, and 32 to 38 of fix round
+//! 1; `contracts/install-cli.md`, "Without a restart"; `contracts/runtime-interface.md`, "Changing
+//! one instance while the Runtime runs"): the rescue module's `instance add` while a Runtime runs
+//! that applies an added instance (`ApplyInstanceChange`, `runtime-client` 21), without a hold, a
+//! pause of another instance, a shutdown or a start.
 //!
 //! - **Who is asked** ([`applies`]): a Runtime whose root's Runtime manifest declares
 //!   `runtime-client` 21 or later. The module reads no revision from the Runtime itself (its
@@ -12,34 +12,41 @@
 //!   restart path as it was.
 //! - **The dry run** ([`dry_run`]): after check-config, the candidate's part and hash. The answer
 //!   "this one instance added" takes the hot path; a refusal whose `instance_change_problem` is
-//!   `not_single_instance`, `subsystems_changed` or `unsupported_change` ([`RESTART_PROBLEMS`])
-//!   the restart path, unchanged; every other refusal refuses the command
-//!   (`config_refused_by_target`, the Runtime's refusal as its cause) and a dry run with no answer
-//!   (`runtime_not_running`, the client's failure as its cause), each before anything is held,
-//!   swapped or journalled.
+//!   `not_single_instance`, `subsystems_changed` or `unsupported_change` ([`RESTART_PROBLEMS`]),
+//!   and (fix round 1, ruling 34) a Runtime that does not know the request, the restart path with
+//!   the same candidate; every other refusal refuses the command (`config_refused_by_target`, the
+//!   Runtime's refusal as its cause) and a dry run with no answer (`runtime_not_running`, the
+//!   client's failure as its cause), each before anything is held, swapped or journalled.
 //! - **The operation**: one `config_replace` with no hold, S0 or guards: the candidate staged (it
 //!   is the part), swapped in (the live file kept as `.prev-<ms>`), then the step `apply_change`
-//!   ([`planned`], [`apply_step`]): the apply of the new file's hash, and after it one read of the
-//!   Runtime's status and configuration facts with three checks (ruling 30): the alias registered
-//!   (`bindings`), held by `instance.added` (`pauses`, judged of a registered instance), and
-//!   `config.selection` the new file's hash (`config`). A check that fails ends the operation
+//!   ([`planned`], [`apply_step`]): the apply of the new file's hash, and after it a read of the
+//!   Runtime's status and one of its configuration facts with three checks (ruling 30): the alias
+//!   registered (`bindings`), held by `instance.added` (`pauses`, judged of a registered instance),
+//!   and `config.selection` the new file's hash (`config`). A check that fails ends the operation
 //!   `post_check_failed` (`alias`, `count`, `failed_checks`); the file stays (the Runtime applied
 //!   it).
-//! - **A refused apply** (ruling 28): the Runtime wrote nothing. Its configuration in use is read
-//!   first: the new file already (a Runtime that came up on it) is the change applied, checked as
-//!   above; otherwise the swap is put back (`config_swap::put_back`: only the operation's own file
-//!   is replaced) and the operation ends `config_refused_by_target`, the refusal its cause; the
-//!   command takes the restart path when the problem is one of [`RESTART_PROBLEMS`].
-//! - **An apply with no answer** (ruling 28): nothing is moved and the step stays `started`, the
-//!   operation `install_operation_interrupted`. `op resume` of such a step (ruling 29) reads the
-//!   Runtime first: none answering, the stopped rule and the step done (the Runtime's next start
-//!   reads the new file, whose entry starts paused); the new file in use, the checks above, no
-//!   apply; otherwise the apply is sent again.
-//! - **Undo** ([`undo_refused`], ruling 29): before the apply is sent the swap is put back as any
-//!   swap; once it is sent (answered or not), and unless a refusal put the file back, the undo is
-//!   refused `change_applied` (`alias`): only removing the instance takes it back.
+//! - **A refused apply** (rulings 28, 36, 37): the Runtime wrote nothing. The refusal is recorded
+//!   in the step's evidence first; then the Runtime is read: the new file already in use (a Runtime
+//!   that came up on it) is the change applied, checked as above; no Runtime answering, the stopped
+//!   rule. Otherwise the swap is put back (`config_swap::put_back`: only the operation's own file is
+//!   replaced) and the operation ends `config_refused_by_target`, the refusal its cause; a file
+//!   another hand replaced since the swap is left as it is and the operation ends refused all the
+//!   same, naming the files (`config_swap::replaced`). The command takes the restart path only for
+//!   `unsupported_change` with the file put back (ruling 34, [`restarts`]).
+//! - **An apply with no answer** (ruling 28; ruling 38: a connection dropped before the apply's
+//!   receipt too): nothing is moved and the step stays `started`, the operation
+//!   `install_operation_interrupted`. `op resume` of such a step (rulings 29, 35, 36) keeps what
+//!   the first run recorded and adds its own record to `resumed`: a refusal recorded, the refused
+//!   apply's end above; no Runtime answering, the stopped rule and the step done unchecked (the
+//!   Runtime's next start reads the new file, whose entry starts paused; the answer says so and
+//!   names the start and the undo, [`finished`]); the new file in use, the checks above, no apply;
+//!   otherwise the apply is sent again.
+//! - **Undo** ([`undo_allowed`], rulings 29, 35, 36): before the apply is sent, after a refusal
+//!   (the file put back, or not taken as applied), or once it was sent while no Runtime runs, the
+//!   swap is put back as any swap; once it is sent, while a Runtime answers, the undo is refused
+//!   `change_applied` (`alias`): only removing the instance takes it back.
 
-use super::config_swap::Candidate;
+use super::config_swap::{self, Candidate};
 use super::deploy::StepEnd;
 use super::files;
 use super::host::Host;
@@ -49,7 +56,7 @@ use super::plan::Loaded;
 use super::runtime::{ChangeFailed, ConfigSeen};
 use super::state::{KindLocation, Paths};
 use crate::codes::{InstallLocation, InstallRefusal};
-use actingcommand_contract::outcome::{CauseRelation, Detail, Outcome};
+use actingcommand_contract::outcome::{CauseRelation, Detail, Outcome, OutcomeEnvelope};
 use actingcommand_contract::{INSTANCE_ADDED_PAUSE_REASON, InstanceChange, InstanceChangeKind};
 use actingcommand_runtime_client::ClientCode;
 use serde::Deserialize;
@@ -60,7 +67,7 @@ use std::path::Path;
 pub(crate) const APPLY_REVISION: u64 = 21;
 /// The interface whose declaration says which revisions a Runtime serves.
 const CLIENT_INTERFACE: &str = "runtime-client";
-/// The problems of a refused change that the restart path answers (ruling 27): a change of more
+/// The problems of a refused dry run that the restart path answers (ruling 27): a change of more
 /// than one instance, of the subsystems, or one this Runtime does not apply (a handset, an
 /// installed Runtime, a Runtime that serves the dry run alone).
 pub(crate) const RESTART_PROBLEMS: [&str; 3] = [
@@ -68,14 +75,22 @@ pub(crate) const RESTART_PROBLEMS: [&str; 3] = [
     "subsystems_changed",
     "unsupported_change",
 ];
-/// The Runtime's code of a refused change, and the value that says why.
-const CHANGE_REFUSED: &str = "instance_change_refused";
+/// Fix round 1 (ruling 34): the one problem of a refused apply that the restart path answers; a
+/// dry run that passed and an apply refused otherwise say that something changed in between.
+const APPLY_RESTART_PROBLEM: &str = "unsupported_change";
+/// The value that says why the Runtime refused a change (`instance_change_refused` carries it).
 const CHANGE_PROBLEM: &str = "instance_change_problem";
 /// The three checks after an apply (ruling 30), named as the restart path's post-start rows that
 /// judge the same: the alias registered, its pause, the configuration the Runtime uses.
 const BINDINGS: &str = "bindings";
 const PAUSES: &str = "pauses";
 const CONFIG: &str = "config";
+/// The members of the step's evidence: the Runtime's refusal (fix round 1, ruling 36: recorded
+/// before anything else), the swap put back, the checks, and each run after the first (ruling 38).
+const REFUSED: &str = "refused";
+const PUT_BACK: &str = "put_back";
+const VERIFIED: &str = "verified";
+const RESUMED: &str = "resumed";
 
 /// Whether the root's Runtime applies an added instance: its Runtime manifest declares
 /// `runtime-client` [`APPLY_REVISION`] or later. A manifest or a declaration that cannot be read
@@ -88,27 +103,34 @@ pub(crate) fn applies(paths: &Paths) -> bool {
         .is_some_and(|[_, max]| max >= APPLY_REVISION)
 }
 
-/// The problem of a refused change in `outcome` (it, or a cause below it) when the restart path
-/// answers it ([`RESTART_PROBLEMS`]).
-pub(crate) fn restart_problem(outcome: &Outcome) -> Option<&str> {
-    if outcome.code().as_str() == CHANGE_REFUSED {
-        return outcome
-            .value(CHANGE_PROBLEM)
-            .and_then(Value::as_str)
-            .filter(|problem| RESTART_PROBLEMS.contains(problem));
-    }
+/// The `instance_change_problem` of the Runtime's refusal of a change in `outcome`: its own, or
+/// that of a cause below it. Fix round 1: found by the value the refusal alone carries.
+fn problem(outcome: &Outcome) -> Option<&str> {
     outcome
-        .causes()
-        .iter()
-        .find_map(|link| restart_problem(link.outcome()))
+        .value(CHANGE_PROBLEM)
+        .and_then(Value::as_str)
+        .or_else(|| {
+            outcome
+                .causes()
+                .iter()
+                .find_map(|link| problem(link.outcome()))
+        })
+}
+
+/// Fix round 1 (rulings 34 and 37): whether the hot path's operation that ended as `outcome`, its
+/// step `apply_change` having recorded `evidence`, sends the command to the restart path: the apply
+/// refused `unsupported_change` and the file put back.
+pub(crate) fn restarts(outcome: &Outcome, evidence: &Value) -> bool {
+    problem(outcome) == Some(APPLY_RESTART_PROBLEM)
+        && evidence.get(PUT_BACK).and_then(Value::as_bool) == Some(true)
 }
 
 /// What the dry run decided.
 pub(crate) enum DryRun {
     /// The Runtime takes the candidate as the one instance added: the hot path.
     Applies(InstanceChange),
-    /// The Runtime refused it with a problem of [`RESTART_PROBLEMS`]: the restart path; its
-    /// refusal.
+    /// The Runtime refused it with a problem of [`RESTART_PROBLEMS`], or (fix round 1) does not
+    /// know the request: the restart path; its answer.
     Restart(Outcome),
 }
 
@@ -154,10 +176,14 @@ pub(crate) fn dry_run(
         Ok(_) => Err(refused_by_target(Outcome::new(
             ClientCode::RuntimeResultUnexpected,
         ))),
-        Err(ChangeFailed::Refused(refused)) if restart_problem(&refused).is_some() => {
+        Err(ChangeFailed::Refused(refused))
+            if problem(&refused).is_some_and(|value| RESTART_PROBLEMS.contains(&value)) =>
+        {
             Ok(DryRun::Restart(refused))
         }
         Err(ChangeFailed::Refused(refused)) => Err(refused_by_target(refused)),
+        // Fix round 1 (ruling 34, review K1): a Runtime that does not know the request.
+        Err(ChangeFailed::Unsupported(unsupported)) => Ok(DryRun::Restart(unsupported)),
         Err(ChangeFailed::Unknown(cause)) => {
             Err(super::refusal(command, InstallRefusal::RuntimeNotRunning)
                 .path(&loaded.state_root)
@@ -210,55 +236,133 @@ fn envelope(outcome: &Outcome) -> Result<Value, Outcome> {
         .map_err(|error| files::json_failure(&error))
 }
 
+/// Fix round 1 (ruling 38): `evidence` with `record` added to the runs after the first
+/// (`resumed`), what the first run recorded kept as it was.
+fn resumed(mut evidence: Value, record: Value) -> Value {
+    if !evidence.is_object() {
+        evidence = json!({});
+    }
+    if let Some(runs) = evidence.get_mut(RESUMED).and_then(Value::as_array_mut) {
+        runs.push(record);
+    } else {
+        evidence[RESUMED] = Value::Array(vec![record]);
+    }
+    evidence
+}
+
+/// Fix round 1 (ruling 36): the Runtime's refusal `evidence` records, the first run's or a later
+/// one's (a refused apply is never sent again, so there is at most one).
+fn refusal_record(evidence: &Value) -> Option<&Value> {
+    evidence.get(REFUSED).or_else(|| {
+        evidence
+            .get(RESUMED)?
+            .as_array()?
+            .iter()
+            .rev()
+            .find_map(|run| run.get(REFUSED))
+    })
+}
+
+/// Fix round 1 (ruling 36): whether `evidence` says the apply took no effect: refused and never
+/// taken as applied (no checks ran on it), or its swap put back.
+fn not_applied(evidence: &Value) -> bool {
+    evidence.get(PUT_BACK).and_then(Value::as_bool) == Some(true)
+        || (refusal_record(evidence).is_some() && evidence.get(VERIFIED).is_none())
+}
+
 /// Runs the step `apply_change` `n` of `operation` (module documentation). A failure here (a read
-/// of the Runtime that fails, an apply with no answer, a swap that cannot be put back) is the
-/// caller's `install_operation_interrupted`, the step left as it is.
+/// of the Runtime that fails, an apply with no answer, a swap that cannot be put back, the stopped
+/// rule) is the caller's `install_operation_interrupted`, the step left as it is.
 pub(crate) fn apply_step(
     operation: &mut Operation<'_>,
     n: usize,
     loaded: &Loaded,
 ) -> Result<StepEnd, Outcome> {
     let intent: ApplyIntent = operation.intent(n)?;
-    let host = operation.host();
-    let runtime = host.runtime();
     let state_root = loaded.state_root.as_path();
-    if operation.journal().steps[n - 1].state == StepState::Started {
-        // Ruling 29: begun before, so sent or perhaps sent; the Runtime's state decides.
-        if runtime.status(state_root)?.is_none() {
-            // No Runtime answers: its next start reads the new file, whose entry starts paused.
-            super::launch::refuse_running(
-                host,
-                operation.paths(),
-                state_root,
-                InstallLocation::Resume,
-            )?;
-            return Ok(StepEnd::Done(Some(
-                json!({"sent": false, "runtime_running": false}),
-            )));
-        }
-        if selected(&runtime.config(state_root)?, &intent) {
-            return verify(operation, n, state_root, &intent, json!({"sent": false}));
-        }
-    } else {
+    let step = &operation.journal().steps[n - 1];
+    if step.state != StepState::Started {
         // From here on the apply counts as sent.
         operation.start(n)?;
+        return send(operation, n, state_root, &intent, None);
     }
-    match runtime.apply_instance_change(state_root, &intent.config_sha256, None, false) {
+    // Ruling 29 (as rulings 35, 36 and 38 change it): begun before, so sent or perhaps sent. What
+    // the first run recorded stays; this run adds its own record.
+    let evidence = step.evidence.clone().unwrap_or_else(|| json!({}));
+    if let Some(record) = refusal_record(&evidence) {
+        // Ruling 36: refused, and recorded so before the file was put back: nothing took effect.
+        let refused = serde_json::from_value::<OutcomeEnvelope>(record.clone())
+            .map_err(|error| files::json_failure(&error))?
+            .into_outcome();
+        return refused_apply(operation, n, state_root, &intent, evidence, refused, true);
+    }
+    let host = operation.host();
+    let runtime = host.runtime();
+    if runtime.status(state_root)?.is_none() {
+        // Ruling 35: no Runtime answers: its next start reads the new file, whose entry starts
+        // paused. Nothing is checked; the answer says so and how to go on (`finished`).
+        super::launch::refuse_running(
+            host,
+            operation.paths(),
+            state_root,
+            InstallLocation::Resume,
+        )?;
+        let record = json!({"sent": false, "runtime_running": false});
+        return Ok(StepEnd::Done(Some(resumed(evidence, record))));
+    }
+    if selected(&runtime.config(state_root)?, &intent) {
+        let evidence = resumed(evidence, json!({"sent": false}));
+        return verify(operation, n, state_root, &intent, evidence);
+    }
+    send(operation, n, state_root, &intent, Some(evidence))
+}
+
+/// The apply of `intent` sent by the step `n`: by its first run (`earlier` none: its record is the
+/// evidence), or by a later one (`earlier` what the runs before recorded: its record is added to
+/// it). An answered change is recorded and checked ([`verify`]); a refusal is recorded before
+/// anything else (ruling 36), then ended ([`refused_apply`]); no answer that settles it is the
+/// caller's failure, the step left `started`.
+fn send(
+    operation: &mut Operation<'_>,
+    n: usize,
+    state_root: &Path,
+    intent: &ApplyIntent,
+    earlier: Option<Value>,
+) -> Result<StepEnd, Outcome> {
+    let resuming = earlier.is_some();
+    let record = |answer: Value| match &earlier {
+        None => answer,
+        Some(evidence) => resumed(evidence.clone(), answer),
+    };
+    let answered = operation.host().runtime().apply_instance_change(
+        state_root,
+        &intent.config_sha256,
+        None,
+        false,
+    );
+    match answered {
         Ok(change) => {
-            let evidence = json!({"sent": true, "change": change});
+            let evidence = record(json!({"sent": true, "change": change}));
             operation.progress(n, evidence.clone())?;
-            verify(operation, n, state_root, &intent, evidence)
+            verify(operation, n, state_root, intent, evidence)
         }
         Err(ChangeFailed::Refused(refused)) => {
-            refused_apply(operation, n, state_root, &intent, refused)
+            let refusal = envelope(&refused)?;
+            let evidence = record(json!({"sent": true, "refused": refusal}));
+            operation.progress(n, evidence.clone())?;
+            refused_apply(
+                operation, n, state_root, intent, evidence, refused, resuming,
+            )
         }
-        Err(ChangeFailed::Unknown(cause)) => Err(cause),
+        // Ruling 28; ruling 38: an apply's dropped connection settles nothing either.
+        Err(ChangeFailed::Unsupported(cause) | ChangeFailed::Unknown(cause)) => Err(cause),
     }
 }
 
-/// Ruling 30: one read of the Runtime after the change, three checks; the step done with
-/// `evidence` and what they read, or the operation ended `post_check_failed` naming the checks that
-/// failed. A read that fails leaves the step for `op resume`.
+/// Ruling 30: one read of the Runtime's status and one of its configuration facts after the
+/// change, three checks; the step done with `evidence` and what they read, or the operation ended
+/// `post_check_failed` naming the checks that failed. A read that fails leaves the step for `op
+/// resume`.
 fn verify(
     operation: &mut Operation<'_>,
     n: usize,
@@ -290,7 +394,7 @@ fn verify(
         .filter(|(_, passed)| !passed)
         .map(|(name, _)| *name)
         .collect::<Vec<_>>();
-    evidence["verified"] = json!({
+    evidence[VERIFIED] = json!({
         "registered": instance.is_some(),
         "pause": pause,
         "selection": config.selection,
@@ -308,71 +412,140 @@ fn verify(
     Ok(StepEnd::Ends(refusal, members))
 }
 
-/// Ruling 28: the apply refused (`refused`), so the Runtime wrote nothing. The new file already in
-/// use is the change applied ([`verify`]); otherwise the configuration's swap is put back, recorded
-/// undone, and the operation ends `config_refused_by_target` caused by the refusal.
+/// Rulings 28, 35, 36 and 37: the apply refused (`refused`, which `evidence` records on disk
+/// already), so the Runtime wrote nothing. The Runtime answering with the new file in use is the
+/// change applied ([`verify`]); with none answering, the stopped rule first (`resuming`: as `op
+/// resume`). A configuration file another hand replaced since the swap is left as it is
+/// (`config_swap::replaced`); otherwise the swap is put back and recorded undone. Either way the
+/// operation ends `config_refused_by_target` caused by the refusal; found by `op resume` with the
+/// problem the restart path answers and the file put back, its `next` names `instance add` again.
 fn refused_apply(
     operation: &mut Operation<'_>,
     n: usize,
     state_root: &Path,
     intent: &ApplyIntent,
+    mut evidence: Value,
     refused: Outcome,
+    resuming: bool,
 ) -> Result<StepEnd, Outcome> {
     let command = operation.journal().kind.location();
-    let refusal_record = envelope(&refused)?;
-    if selected(&operation.host().runtime().config(state_root)?, intent) {
-        return verify(
-            operation,
-            n,
-            state_root,
-            intent,
-            json!({"sent": true, "refused": refusal_record}),
-        );
+    let host = operation.host();
+    let runtime = host.runtime();
+    match runtime.status(state_root)? {
+        Some(_) => {
+            if selected(&runtime.config(state_root)?, intent) {
+                return verify(operation, n, state_root, intent, evidence);
+            }
+        }
+        None => {
+            let location = if resuming {
+                InstallLocation::Resume
+            } else {
+                command
+            };
+            super::launch::refuse_running(host, operation.paths(), state_root, location)?;
+        }
     }
-    super::config_swap::put_back(operation, intent.swap)
-        .map_err(|failure| failure.joined(CauseRelation::CausedBy, refused.clone()))?;
-    operation.undone(intent.swap, Some(json!({"put_back": true})))?;
-    operation.close_with_end(
-        n,
-        json!({"sent": true, "refused": refusal_record, "put_back": true}),
-    );
     let refusal = super::refusal(command, InstallRefusal::ConfigRefusedByTarget)
         .path(operation.paths().config())
-        .joined(CauseRelation::CausedBy, refused);
-    Ok(StepEnd::Ends(refusal, Map::new()))
+        .joined(CauseRelation::CausedBy, refused.clone());
+    if let Some(replaced) = config_swap::replaced(operation, intent.swap)? {
+        evidence[PUT_BACK] = Value::Bool(false);
+        operation.close_with_end(n, evidence);
+        return Ok(StepEnd::Ends(
+            refusal.joined(CauseRelation::Related, replaced),
+            Map::new(),
+        ));
+    }
+    config_swap::put_back(operation, intent.swap)
+        .map_err(|failure| failure.joined(CauseRelation::CausedBy, refused.clone()))?;
+    operation.undone(intent.swap, Some(json!({"put_back": true})))?;
+    evidence[PUT_BACK] = Value::Bool(true);
+    operation.close_with_end(n, evidence);
+    let mut members = Map::new();
+    if resuming
+        && problem(&refused) == Some(APPLY_RESTART_PROBLEM)
+        && let Some(record) = operation.journal().inputs.get(config_swap::ADDED_INPUT)
+    {
+        members.insert(
+            "next".to_owned(),
+            json!({"instance_add": add_again(record)}),
+        );
+    }
+    Ok(StepEnd::Ends(refusal, members))
 }
 
-/// The refusal of the undo of `operation` once its apply was sent, answered or not (ruling 29):
-/// `change_applied` with the instance's `alias`; `None` before it was sent, after a refusal put
-/// the file back, or for an operation with no apply.
-pub(crate) fn undo_refused(operation: &Operation<'_>) -> Option<Outcome> {
-    let step = operation
+/// Fix round 1 (ruling 36): the rescue module's `instance add` of the emulator `record` records
+/// (the journal's input `instance_add`), as the words that run it again.
+fn add_again(record: &Value) -> Value {
+    let mut words = vec![
+        json!("instance"),
+        json!("add"),
+        record.get("alias").cloned().unwrap_or(Value::Null),
+    ];
+    for (flag, member) in [
+        ("--game", "game"),
+        ("--server", "server"),
+        ("--mumu-index", "instance_index"),
+        ("--touch-backend", "touch_backend"),
+        ("--capture-backend", "capture_backend"),
+        ("--application-id", "application_id"),
+        ("--like", "like"),
+    ] {
+        let value = match record.get(member) {
+            Some(Value::String(text)) => text.clone(),
+            Some(Value::Number(number)) => number.to_string(),
+            _ => continue,
+        };
+        words.push(json!(flag));
+        words.push(json!(value));
+    }
+    Value::Array(words)
+}
+
+/// The undo of `operation` judged under the writer lock (rulings 29, 35 and 36): allowed for an
+/// operation with no apply, before its apply was sent, once its apply took no effect (refused, or
+/// its swap put back), and for an undo already under way; once the apply was sent (answered or
+/// not, the operation finished or not) the Runtime of `state_root` decides: one answering refuses
+/// the undo `change_applied` with the instance's `alias` (only removing the instance takes it
+/// back); with none, the stopped rule (`runtime_running`, `owner_lock_held`,
+/// `processes_unreadable`), and then the swap is put back as any swap: a stopped Runtime holds
+/// nothing of the instance in memory, and its next start reads the old file. A status that cannot
+/// be read is `processes_unreadable`.
+pub(crate) fn undo_allowed(operation: &Operation<'_>, state_root: &Path) -> Result<(), Outcome> {
+    let Some(step) = operation
         .journal()
         .steps
         .iter()
-        .find(|step| step.kind == StepKind::ApplyChange)?;
-    let put_back = step
-        .evidence
-        .as_ref()
-        .and_then(|evidence| evidence.get("put_back"))
-        .and_then(Value::as_bool)
-        == Some(true);
+        .find(|step| step.kind == StepKind::ApplyChange)
+    else {
+        return Ok(());
+    };
     let sent = match step.state {
-        StepState::Started => true,
-        StepState::Done => !put_back,
+        StepState::Started | StepState::Done => !step.evidence.as_ref().is_some_and(not_applied),
         StepState::Planned | StepState::Undone => false,
     };
-    sent.then(|| {
+    if !sent || operation.journal().undo.is_some() {
+        return Ok(());
+    }
+    let host = operation.host();
+    let running = host.runtime().status(state_root).map_err(|cause| {
+        super::refusal(InstallLocation::Undo, InstallRefusal::ProcessesUnreadable).caused_by(cause)
+    })?;
+    if running.is_some() {
         let alias = step
             .intent
             .get("alias")
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned();
-        super::refusal(InstallLocation::Undo, InstallRefusal::ChangeApplied)
-            .install_operation_id(operation.id())
-            .alias(alias)
-    })
+        return Err(
+            super::refusal(InstallLocation::Undo, InstallRefusal::ChangeApplied)
+                .install_operation_id(operation.id())
+                .alias(alias),
+        );
+    }
+    super::launch::refuse_running(host, operation.paths(), state_root, InstallLocation::Undo)
 }
 
 /// What the step `apply_change` of the operation `operation_id` recorded (`null` when its journal
@@ -389,4 +562,28 @@ pub(crate) fn applied(host: &dyn Host, paths: &Paths, operation_id: &str) -> Val
                 .and_then(|step| step.evidence.clone())
         })
         .unwrap_or(Value::Null)
+}
+
+/// Fix round 1 (ruling 35): what the end of the `config_replace` `journal` (the operation
+/// `operation_id` of the root `paths`) whose step `apply_change` is done answers beside its
+/// members: what that step recorded, as the checks after the change (`post_check`), and, when it
+/// was done with no Runtime to check it, how to go on (`next`): the start, and the undo should the
+/// Runtime not come up. `None` for an operation with no apply.
+pub(crate) fn finished(
+    journal: &Journal,
+    paths: &Paths,
+    operation_id: &str,
+) -> Option<(Value, Option<Value>)> {
+    let step = journal
+        .steps
+        .iter()
+        .find(|step| step.kind == StepKind::ApplyChange)?;
+    let record = step.evidence.clone().unwrap_or(Value::Null);
+    let next = record.get(VERIFIED).is_none().then(|| {
+        json!({
+            "up": ["install", "start", "--root", paths.plain],
+            "undo": ["install", "undo", "--root", paths.plain, "--operation", operation_id],
+        })
+    });
+    Some((record, next))
 }

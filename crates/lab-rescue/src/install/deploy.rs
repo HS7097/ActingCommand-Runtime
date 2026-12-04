@@ -1631,6 +1631,17 @@ pub(crate) fn finish(
             if !checks.is_empty() {
                 insert("post_check", checks[0].clone());
             }
+            // Workflow #513 B1-2 fix round 1 (the coordinator's ruling 35): `instance add` applied
+            // without a restart: what its apply recorded as its checks, and, done with no Runtime
+            // to check it, the start and the undo.
+            if let Some((record, next)) =
+                super::instance_change::finished(&journal, &paths, &operation_id)
+            {
+                insert("post_check", record);
+                if let Some(next) = next {
+                    insert("next", next);
+                }
+            }
             super::done(command)
                 .install_operation_id(operation_id.clone())
                 .installation_changed(true)

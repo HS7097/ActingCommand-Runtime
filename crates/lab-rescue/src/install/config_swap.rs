@@ -159,6 +159,26 @@ pub(crate) fn bindings_as_staged(
     }
 }
 
+/// Workflow #513 B1-2 fix round 1 (the coordinator's ruling 34; `contracts/install-cli.md`,
+/// "Without a restart"): under the writer lock and before any `config_replace` of `instance add`
+/// opens (without a restart, on its way back to the restart path, or on the restart path itself),
+/// the live configuration must still be the file `candidate` was composed from (`live_sha256`, as
+/// the command read it when it loaded the root); another hand's change since (a concurrent
+/// `instance add`, a person) is `config_base_changed` of `command` naming the file, before
+/// anything is held, swapped or journalled.
+pub(crate) fn base_unchanged(
+    paths: &Paths,
+    candidate: &Candidate,
+    command: InstallLocation,
+) -> Result<(), Outcome> {
+    let live = paths.config();
+    if file_is(&live, Some(candidate.live_sha256.as_str())) {
+        Ok(())
+    } else {
+        Err(super::refusal(command, InstallRefusal::ConfigBaseChanged).path(&live))
+    }
+}
+
 /// Whether the file at `path` holds `sha256` (lowercase hex), or is not there when that is none.
 fn file_is(path: &Path, sha256: Option<&str>) -> bool {
     match sha256 {
@@ -714,6 +734,36 @@ pub(crate) fn put_back(operation: &Operation<'_>, n: usize) -> Result<(), Outcom
             .files(file_records(paths, &intent))
             .joined(CauseRelation::CausedBy, failure)
     })
+}
+
+/// Workflow #513 B1-2 fix round 1 (the coordinator's ruling 37): the configuration's swap step `n`
+/// of `operation`, about to be put back, whose file is neither the operation's own version nor the
+/// one from before it: another hand replaced it since the swap, so [`put_back`] would never succeed.
+/// `swap_not_reversed` of the operation's command with `files` ([`file_records`]: the file, the
+/// copy kept as `.prev-<ms>` and the part), caused by `build_invalid` naming the file, as
+/// [`put_back`] fails; `None` while the file is either version or is not there (then [`put_back`]
+/// puts it back).
+pub(crate) fn replaced(operation: &Operation<'_>, n: usize) -> Result<Option<Outcome>, Outcome> {
+    let paths = operation.paths();
+    let command = operation.journal().kind.location();
+    let intent = operation.intent::<SwapIntent>(n)?;
+    let dst = paths.step(&intent.dst);
+    let either = file_is(&dst, Some(intent.sha256.as_str()))
+        || intent
+            .old_sha256
+            .as_deref()
+            .is_some_and(|old| file_is(&dst, Some(old)));
+    if either || !dst.exists() {
+        return Ok(None);
+    }
+    Ok(Some(
+        super::refusal(command, InstallRefusal::SwapNotReversed)
+            .files(file_records(paths, &intent))
+            .joined(
+                CauseRelation::CausedBy,
+                super::refusal(command, InstallRefusal::BuildInvalid).path(&dst),
+            ),
+    ))
 }
 
 /// Workflow #479 INST-H fix round 1: the files of the swap `intent` as `swap_not_reversed` reports

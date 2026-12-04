@@ -1107,6 +1107,13 @@ nothing. A failure of the Runtime's own while it
 judges (its configuration's lock, its own instruction values) is no refusal of the candidate: it
 fails the request as any request's own failure does.
 
+**The client's receipt wait** (Workflow #513 B1-2 fix round 1, since 0.12.132; the coordinator's
+ruling 32; no revision changes). The runtime client waits for the receipt of a dry run 30 s and
+for that of an apply 180 s (which covers the one discovery, its process listing bounded at 60 s,
+the wait for an evaluation to let the policy's lock go, and the records), each plus the
+connection's IO timeout, as its other long requests do. A receipt that does not come in time is
+`runtime_receipt_timeout`: an unconfirmed result, never "not applied".
+
 ### The variable values of a contained run
 
 Workflow #463 S3-8, S3-9 (register §1.444, since 0.12.68; `runtime-client` revision 11;

@@ -138,12 +138,35 @@ pub(crate) struct ConfigSeen {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ChangeFailed {
     /// The Runtime refused it (a Denied receipt: `instance_change_refused` with its
-    /// `instance_change_problem`, or another refusal at its door), or it does not know the request
-    /// (`runtime_operation_unsupported`): it wrote nothing. The Runtime's or the client's outcome.
+    /// `instance_change_problem`, or another refusal at its door): it wrote nothing. The Runtime's
+    /// outcome.
     Refused(Outcome),
+    /// Fix round 1 (the coordinator's rulings 34 and 38): a dry run the Runtime does not know (the
+    /// client's `runtime_operation_unsupported`: the connection dropped before the receipt and the
+    /// same owner answers again), a Runtime older than the request. The client's outcome.
+    Unsupported(Outcome),
     /// No answer settles it (the connection or the receipt failed, the Runtime stopped, an answer
-    /// that does not hold together): the effect of an apply is not known. The client's outcome.
+    /// that does not hold together; fix round 1: an apply's dropped connection too): the effect of
+    /// an apply is not known. The client's outcome.
     Unknown(Outcome),
+}
+
+impl ChangeFailed {
+    /// Workflow #513 B1-2 fix round 1 (the coordinator's ruling 38): how an `ApplyInstanceChange`
+    /// (a dry run when `dry_run`) that gave no change is taken, from whether its receipt was Denied
+    /// (`denied`) and the failure's outcome: Denied is [`Self::Refused`]; the client's
+    /// `runtime_operation_unsupported` is [`Self::Unsupported`] for a dry run and, for an apply,
+    /// [`Self::Unknown`] (a Runtime that serves the request may have dropped the connection while
+    /// it applied); every other failure is [`Self::Unknown`].
+    pub(crate) fn of(denied: bool, outcome: Outcome, dry_run: bool) -> Self {
+        if denied {
+            Self::Refused(outcome)
+        } else if dry_run && outcome.is(ClientCode::RuntimeOperationUnsupported) {
+            Self::Unsupported(outcome)
+        } else {
+            Self::Unknown(outcome)
+        }
+    }
 }
 
 /// One instance of the latest policy evaluation: its earliest wake, its selected decision and
@@ -717,17 +740,11 @@ impl RuntimeLink for SystemRuntime {
         client
             .apply_instance_change(config_sha256, part, dry_run)
             .map_err(|error| {
-                // A Denied receipt, or a request the Runtime does not know (the client's settled
-                // conclusion), changed nothing; every other failure leaves the effect unknown.
+                // Fix round 1 (ruling 38): taken by `ChangeFailed::of`.
                 let denied = error
                     .received_receipt()
                     .is_some_and(|receipt| receipt.state() == RuntimeReceiptState::Denied);
-                let outcome = error.outcome();
-                if denied || outcome.is(ClientCode::RuntimeOperationUnsupported) {
-                    ChangeFailed::Refused(outcome)
-                } else {
-                    ChangeFailed::Unknown(outcome)
-                }
+                ChangeFailed::of(denied, error.outcome(), dry_run)
             })
     }
 }

@@ -7247,9 +7247,34 @@ pub(super) fn receipt_response_timeout(
                 None => Ok(io_timeout),
             }
         }
+        // Workflow #513 B1-2 fix round 1 (the coordinator's ruling 32): a change of one instance
+        // waits its own bound, a dry run's or an apply's, plus the IO margin. A receipt that does
+        // not come in time is `runtime_receipt_timeout`, an unconfirmed result.
+        RuntimeOperation::ApplyInstanceChange { dry_run, .. } => {
+            Duration::from_millis(if *dry_run {
+                INSTANCE_CHANGE_DRY_RUN_WAIT_MS
+            } else {
+                INSTANCE_CHANGE_APPLY_WAIT_MS
+            })
+            .checked_add(io_timeout)
+            .ok_or_else(|| {
+                RuntimeClientError::fatal(
+                    ClientCode::RuntimeReceiptTimeoutOverflow,
+                    ClientLocation::RuntimeApplyInstanceChange.location(),
+                )
+            })
+        }
         _ => Ok(io_timeout),
     }
 }
+
+/// Workflow #513 B1-2 fix round 1 (the coordinator's ruling 32; `contracts/runtime-interface.md`,
+/// "Changing one instance while the Runtime runs"): the receipt wait of an `ApplyInstanceChange`
+/// before the IO margin. A dry run reads, assembles and judges the candidate; an apply also
+/// discovers the one instance (a process listing of up to 60 s), waits for an evaluation in
+/// progress to let the policy's lock go and writes its records.
+const INSTANCE_CHANGE_DRY_RUN_WAIT_MS: u64 = 30_000;
+const INSTANCE_CHANGE_APPLY_WAIT_MS: u64 = 180_000;
 
 /// The receipt wait of a request the Runtime answers after `wait_ms` and a device reset of its
 /// own (Workflow #429 R-0c: `RunInstanceTask`, `StopInstanceRun`): `wait_ms` plus the reset's

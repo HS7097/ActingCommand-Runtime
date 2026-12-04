@@ -189,16 +189,16 @@ pub(crate) fn undo(words: &[&str], host: &dyn Host, face: super::Face) -> Result
     // Workflow #513 B1-2 (the coordinator's ruling 29): an `instance add` a running Runtime was
     // asked to apply is undone under the writer lock, its journal read again under it, and only
     // while its apply was not sent: once sent, answered or not, only removing the instance takes it
-    // back (`change_applied`).
+    // back (`change_applied`). Fix round 1 (rulings 35 and 36): unless the apply took no effect
+    // (refused), or no Runtime runs (judged by the stopped rule): then the swap is put back.
     let _hot_lock = if kind == OperationKind::ConfigReplace
         && super::instance_change::is_hot(operation.journal())
     {
-        let (_, lock_wait_ms) = super::config_swap::stopped_target(&paths, &operation, UNDO)?;
+        let (state_root, lock_wait_ms) =
+            super::config_swap::stopped_target(&paths, &operation, UNDO)?;
         let lock = WriterLock::take(&paths, lock_wait_ms, UNDO)?;
         operation = Operation::load(host, &paths, operation_id, UNDO)?;
-        if let Some(refusal) = super::instance_change::undo_refused(&operation) {
-            return Err(refusal);
-        }
+        super::instance_change::undo_allowed(&operation, &state_root)?;
         Some(lock)
     } else {
         None
@@ -466,7 +466,7 @@ pub(crate) fn reverse_step(
         StepKind::VisionFile => super::vision::reverse_file(step, ms2)?,
         // Workflow #421 INST-2: the hold, the close, the start, the checks, the release and
         // a rollback's reversal change no file; a pause stays until `release-hold`. Workflow #513
-        // B1-2: an apply changes no file (an undo after it was sent is refused before this).
+        // B1-2: an apply changes no file (an undo after it was sent is judged before this).
         StepKind::VerifyTree
         | StepKind::LedgerVerify
         | StepKind::Pause

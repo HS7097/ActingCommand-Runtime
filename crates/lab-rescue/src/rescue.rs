@@ -1639,7 +1639,11 @@ fn bindings_swap(staged: devices::StagedBindings, first: bool) -> config_swap::B
 /// in the order the change asks ([`config_swap::BindingsSwap`]), and the instance's own pause comes
 /// after the start ([`pause_own`]). Workflow #513 B1-2: a candidate `instance add` composed for a
 /// running Runtime that applies an added instance is asked of it after check-config (its dry run):
-/// the hot path ([`hot`]) with no hold, close or start, or the path above unchanged.
+/// the hot path ([`hot`]) with no hold, close or start, or the path above with that candidate
+/// (fix round 1, ruling 33: its entry starts paused, so the new Runtime holds the instance at its
+/// start and the step `pause_added` finds it paused). Fix round 1 (ruling 34): under the writer
+/// lock, `instance add`'s candidate is committed only onto the live file it was composed from,
+/// else `config_base_changed` before anything is held or swapped.
 fn commit(
     context: &Context<'_>,
     paths: &Paths,
@@ -1687,9 +1691,10 @@ fn commit(
     }
     // Workflow #513 B1-2 (rulings 27 and 28): a candidate composed for a Runtime that applies an
     // added instance is first judged by its dry run: the one instance added takes the hot path
-    // ([`hot`]), a problem the restart path answers the restart below, unchanged, and any other
-    // refusal refuses the command here (`install::instance_change::dry_run`). An apply refused
-    // with such a problem after the swap, its file put back, comes back to the restart too.
+    // ([`hot`]), a problem the restart path answers (fix round 1: or a Runtime that does not know
+    // the request) the restart below with the same candidate, and any other refusal refuses the
+    // command here (`install::instance_change::dry_run`). An apply refused `unsupported_change`
+    // after the swap, its file put back, comes back to the restart too (fix round 1, ruling 34).
     if let Some(adding) = commit.adding.filter(|adding| adding.hot) {
         match instance_change::dry_run(
             context.host,
@@ -1718,6 +1723,13 @@ fn commit(
             lock
         }
     };
+    // Workflow #513 B1-2 fix round 1 (the coordinator's ruling 34): `instance add`'s candidate is
+    // committed only onto the live file it was composed from, on every path.
+    if command == instance_add::ADD
+        && let Err(refusal) = config_swap::base_unchanged(paths, &candidate, command)
+    {
+        return Ok(composite_exit(context, steps, refusal, Map::new()));
+    }
     // Workflow #453 S3: a candidate whose new entry starts paused was composed while no Runtime
     // answered; it is committed on that path whatever answers now, and the stopped rule below
     // refuses a Runtime that came up since. Workflow #513 B1-2: one composed for a running Runtime
@@ -1880,7 +1892,10 @@ fn commit(
 /// once for the three checks (`install::instance_change`); no pause, shutdown or start is asked of
 /// it. The steps so far gain `apply`, the operation's answer with what its step recorded. `None`
 /// when the Runtime refused the apply with a problem the restart path answers and the file was put
-/// back: the caller's restart path follows; every other end is the command's answer.
+/// back: the caller's restart path follows; every other end is the command's answer. Fix round 1
+/// (rulings 34 and 37): a live file that is no longer the one the candidate was composed from is
+/// `config_base_changed` before the operation opens; only `unsupported_change` with the file put
+/// back is such a problem.
 fn hot(
     context: &Context<'_>,
     paths: &Paths,
@@ -1892,6 +1907,15 @@ fn hot(
     let command = adding.command;
     let _lock = WriterLock::take(paths, loaded.settings.lock_wait_ms, command)?;
     journal::refuse_unfinished(command, paths)?;
+    // Fix round 1 (ruling 34): only onto the live file the candidate was composed from.
+    if let Err(refusal) = config_swap::base_unchanged(paths, candidate, command) {
+        return Ok(Some(composite_exit(
+            context,
+            std::mem::take(steps),
+            refusal,
+            Map::new(),
+        )));
+    }
     let staged = config_swap::Staged {
         part: adding.part.clone(),
         input: adding.input,
@@ -1922,17 +1946,16 @@ fn hot(
             )));
         }
     };
+    let evidence = instance_change::applied(context.host, paths, &operation_id);
     let apply_step = |applied: &Answer| {
         let translated = module_answer(context, applied.clone());
         let mut result = translated.members;
-        result.insert(
-            "evidence".to_owned(),
-            instance_change::applied(context.host, paths, &operation_id),
-        );
+        result.insert("evidence".to_owned(), evidence.clone());
         step("apply", &translated.outcome, Value::Object(result))
     };
     if stops(&applied) {
-        if instance_change::restart_problem(&applied.outcome).is_some() {
+        // Fix round 1 (rulings 34 and 37): only `unsupported_change` with the file put back.
+        if instance_change::restarts(&applied.outcome, &evidence) {
             steps.push(apply_step(&applied));
             return Ok(None);
         }

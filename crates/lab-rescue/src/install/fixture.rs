@@ -17,6 +17,7 @@ use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{InstanceChange, InstanceChangeKind, SchedulingPauseReason};
 use actingcommand_lab_ops::devices::{AcibCall, AcibRun, AdbRun};
 use actingcommand_lab_ops::initiator;
+use actingcommand_runtime_client::ClientCode;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::cell::{Cell, RefCell};
@@ -344,6 +345,9 @@ pub(super) struct FakeHost {
     /// Workflow #479 INST-HA: what every `adb devices -l` prints (none: the header alone, no
     /// device).
     pub(super) adb_listing: RefCell<Option<String>>,
+    /// Workflow #513 B1-2 fix round 1: taken once just before an operation's `current.json` is
+    /// retired (none by default).
+    pub(super) on_retire: RefCell<Option<OnceHook>>,
 }
 
 /// Workflow #479 INST-H fix round 1: per `acib` run, its variables and the variables removed.
@@ -412,6 +416,9 @@ pub(super) struct Programs {
     /// Workflow #453 S12: the exit code and the line every check-config prints instead of the
     /// default's, when a test sets one (none by default).
     pub(super) check_config_line: RefCell<Option<(i32, Value)>>,
+    /// Workflow #513 B1-2 fix round 1: taken once when a check-config runs, before it answers
+    /// (none by default).
+    pub(super) on_check_config: RefCell<Option<OnceHook>>,
 }
 
 /// The process id of a fake program left running at its deadline.
@@ -459,6 +466,7 @@ impl FakeHost {
                 run_ms: Cell::new(0),
                 claim: RefCell::new((0, Value::Null)),
                 check_config_line: RefCell::new(None),
+                on_check_config: RefCell::new(None),
             },
             on_step: RefCell::new(None),
             log: RefCell::new(Vec::new()),
@@ -466,6 +474,7 @@ impl FakeHost {
             acib_calls: RefCell::new(Vec::new()),
             acib_environments: RefCell::new(Vec::new()),
             adb_listing: RefCell::new(None),
+            on_retire: RefCell::new(None),
         }
     }
 }
@@ -588,6 +597,15 @@ impl Host for FakeHost {
             .deadlines
             .borrow_mut()
             .push((doing.clone(), timeout_ms));
+        // Workflow #513 B1-2 fix round 1: the test's action while a check-config runs.
+        let hook = if name == "actingcommand-actingd.exe" && doing == "check-config" {
+            self.programs.on_check_config.borrow_mut().take()
+        } else {
+            None
+        };
+        if let Some(hook) = hook {
+            hook();
+        }
         if self
             .programs
             .stall
@@ -880,6 +898,11 @@ impl Host for FakeHost {
     }
 
     fn before_retire(&self, operation_id: &str) -> Result<(), Outcome> {
+        // Workflow #513 B1-2 fix round 1: the test's action before the retire.
+        let hook = self.on_retire.borrow_mut().take();
+        if let Some(hook) = hook {
+            hook();
+        }
         if self.crash_before_retire.replace(false) {
             self.stopped.borrow_mut().push((operation_id.to_owned(), 0));
             return Err(crash());
@@ -1159,7 +1182,19 @@ pub(super) enum FakeChange {
     /// No answer settles the request (the connection fails after it was sent); with `applied` the
     /// apply took effect first.
     Lost { applied: bool },
+    /// Fix round 1: a Runtime that does not know the request (the client's
+    /// `runtime_operation_unsupported`: the connection dropped before the receipt, the same owner
+    /// answering again).
+    Unsupported,
+    /// Fix round 1: Denied with this problem, and the Runtime is gone right after it (it stopped).
+    RefusedThenGone(&'static str),
+    /// Fix round 1: another hand rewrites the root's configuration file (one more line end), then
+    /// the answer is Denied with this problem.
+    ReplacedThenRefused(&'static str),
 }
+
+/// Fix round 1: a test's action, taken once where the fake calls it.
+pub(super) type OnceHook = Box<dyn Fn()>;
 
 /// Workflow #513 B1-2: the Runtime's refusal of a change, `instance_change_refused` with `problem`,
 /// as the module's client receives it.
@@ -1789,18 +1824,38 @@ impl RuntimeLink for FakeRuntime {
                 changed_members: Vec::new(),
             })
         };
+        // Fix round 1 (ruling 38): each failure taken as the module's own link takes it.
+        let denied = |problem: &str| ChangeFailed::of(true, change_refused(problem), dry_run);
         match answer {
             FakeChange::Judged(skip) => judged(skip),
-            FakeChange::Refused(problem) => Err(ChangeFailed::Refused(change_refused(problem))),
+            FakeChange::Refused(problem) => Err(denied(problem)),
             FakeChange::AppliedThenRefused(problem) => {
                 judged(Skip::Nothing)?;
-                Err(ChangeFailed::Refused(change_refused(problem)))
+                Err(denied(problem))
             }
             FakeChange::Lost { applied } => {
                 if applied {
                     judged(Skip::Nothing)?;
                 }
-                Err(ChangeFailed::Unknown(refused()))
+                Err(ChangeFailed::of(false, refused(), dry_run))
+            }
+            FakeChange::Unsupported => Err(ChangeFailed::of(
+                false,
+                Outcome::new(ClientCode::RuntimeOperationUnsupported),
+                dry_run,
+            )),
+            FakeChange::RefusedThenGone(problem) => {
+                self.running.set(false);
+                Err(denied(problem))
+            }
+            FakeChange::ReplacedThenRefused(problem) => {
+                if let Some(root) = root.as_ref() {
+                    let config = root.join("actingd.config.json");
+                    let mut bytes = fs::read(&config).expect("the configuration");
+                    bytes.extend_from_slice(b"\n");
+                    fs::write(config, bytes).expect("rewrite the configuration");
+                }
+                Err(denied(problem))
             }
         }
     }

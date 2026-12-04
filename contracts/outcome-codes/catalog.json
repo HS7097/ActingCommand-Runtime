@@ -9767,7 +9767,7 @@
           "description": "check-config of a build could not be run or answered no report, or was still running at install.child.check_config_timeout_ms: then it is left running (pid, config_key the key) and has no cause link."
         },
         "config_base_changed": {
-          "description": "The configuration candidate was built on a live file that has changed since (INST-3)."
+          "description": "The configuration candidate was built on a live file that has changed since (INST-3). Workflow #513 B1-2 fix round 1 (since 0.12.132): also the rescue module's instance add, under the writer lock before any operation opens, when the live file (path) is no longer the one its candidate was composed from. Result: nothing held, swapped or journalled; the candidate stays. Operation: run instance add again."
         },
         "lab_options_locked": {
           "description": "config set may not write a Lab option (config_key); only config lab-options writes them (INST-3)."
@@ -9890,7 +9890,7 @@
           "description": "The Lab's rescue module's instance add or instance device was asked for an Android handset in a device group (--handset android beside --device-group); alias names the instance and config_key device_group (contracts/install-cli.md, \"An Android handset\"). This build's load accepts a device group of several handsets only when all are bound to one iOS device, and an Android handset's device state (its holds and its start gate) and its device link's actions are kept per instance, not per device. Result: refused before anything is read or written. Operation: add the Android handset, or make the instance one, without --device-group. (Workflow #479 INST-HA, since 0.12.126)"
         },
         "change_applied": {
-          "description": "The undo of the Lab's rescue module's instance add that a running Runtime was asked to apply without a restart (its journal's step apply_change), once that apply was sent, answered or not, and unless the Runtime's refusal put the file back; alias names the instance and install_operation_id the operation (contracts/install-cli.md, \"Without a restart\"). The Runtime applied the instance, or may have, or its next start applies the file. Result: refused before anything is moved; the configuration and the journal stay as they are. Operation: an unfinished operation is finished by op resume (it reads the Runtime first); taking the instance away is instance remove's, a later slice. (Workflow #513 B1-2, since 0.12.132)"
+          "description": "The undo of the Lab's rescue module's instance add that a running Runtime was asked to apply without a restart (its journal's step apply_change), once that apply was sent, answered or not, the operation ended or not, while a Runtime answers; not after the Runtime refused the apply (it took no effect), nor once no Runtime runs (then the undo puts the file back after the stopped rule); alias names the instance and install_operation_id the operation (contracts/install-cli.md, \"Without a restart\"). The running Runtime applied the instance, or may have. Result: refused before anything is moved; the configuration and the journal stay as they are. Operation: an unfinished operation is finished by op resume (it reads the Runtime first); taking the instance away is instance remove's, a later slice, or the undo once the Runtime is stopped. (Workflow #513 B1-2, since 0.12.132; fix round 1)"
         }
       }
     },
