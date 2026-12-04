@@ -24,10 +24,11 @@
 //!
 //! (ACIB-3d) On a phone with iOS 27.0.1 the library's `kill_app` ended nothing, and the look made
 //! right after it, on the same connection, failed at once. `stop` sends its kill requests the way
-//! `--via` names ([`StopWay`]: the pid as a 32-bit number, the default, or archived as a number,
-//! each with its answer asked for and waited for, or the library's `kill_app` unchanged;
-//! [`stopped`]), and makes the looks after the kills on a connection of its own to the instruments
-//! server, inside the same tunnel ([`instruments_again`]): whatever the kills did to the first
+//! `--via` names ([`StopWay`]: the pid as a 32-bit number or archived as a number, each with its
+//! answer asked for and waited for, or the library's `kill_app` unchanged; ACIB-DEFAULT: each only
+//! when `--via` names it; [`stopped`]), and makes the looks after the kills on a connection of its
+//! own to the instruments server, inside the same tunnel ([`instruments_again`]): whatever the
+//! kills did to the first
 //! connection, the looks do not depend on it, and a look that still fails names its stage. (Fix
 //! round 1) Each answer to a kill request is paired with its request by its number
 //! ([`kill_answers`]), and a wait for one that failed names why, as far as the library's error
@@ -39,7 +40,9 @@
 //! processes (the library's `send_signal`: [`stop_by_signal`]), after the same lookup and, of
 //! `stop`, around the same looks at the instruments server's list. Their steps once the service is
 //! connected ask it through [`ApplicationService`], which the tests answer with a service of their
-//! own ([`launched_by`], [`signalled`]).
+//! own ([`launched_by`], [`signalled`]). (ACIB-DEFAULT) Since 0.12.132 it is the way of `launch`
+//! and `stop` given no `--via` too; `launch --via instruments` and `stop --via <kill>` ask what
+//! they asked before.
 //!
 //! Everything here only reads, but for `launch`, which launches one application, and `stop`,
 //! which ends one application's own processes (ACIB-3); the library's process control client is
@@ -323,7 +326,8 @@ impl Context {
 pub async fn answer(request: Request, context: &Context) -> Printed {
     let (command, given, via) = (request.name(), request.device(), request.via());
     // (ACIB-3d) Every line of `stop`, its answer and its refusal alike, names the way of its kill
-    // requests; (ACIB-APPSVC) every line of `launch` and `stop` given `--via appservice` that way.
+    // requests; (ACIB-APPSVC) every line of `launch` and `stop` given `--via appservice`
+    // (ACIB-DEFAULT: or no `--via`) that way.
     let stop_way = request.stop_way();
     let service_way = request.service_way();
     let started = context.started;
@@ -1063,9 +1067,10 @@ async fn running(target: &Target, bundle: &str, context: &Context) -> Result<Lin
     Ok(Line::Running(running_after_look(asked, looked)))
 }
 
-/// `launch`: (ACIB-3c) the installation proxy looks the one bundle up first, as for `running`
-/// and `stop`; a bundle it does not hold answers `not_installed`, and no launch is sent and the
-/// instruments server is not asked. Then the instruments server's process control launches
+/// `launch` (ACIB-DEFAULT: `launch --via instruments`): (ACIB-3c) the installation proxy looks the
+/// one bundle up first, as for `running` and `stop`; a bundle it does not hold answers
+/// `not_installed`, and no launch is sent and the instruments server is not asked. Then the
+/// instruments server's process control launches
 /// `bundle` and answers its pid ([`launched`]). Without `relaunch` an application that runs is
 /// not ended first (`KillExisting` false; what the phone then does the library does not say);
 /// with it, it is ended and started anew. Of the request's members `acib` chooses these: the
@@ -1105,8 +1110,9 @@ async fn launch(
     ))
 }
 
-/// `stop`: (ACIB-3c) the installation proxy looks the one bundle up first; a bundle it does not
-/// hold is answered as not running and nothing is sent. Then, in the tunnel, the instruments
+/// `stop` (ACIB-DEFAULT: `stop --via <kill>`): (ACIB-3c) the installation proxy looks the one
+/// bundle up first; a bundle it does not hold is answered as not running and nothing is sent.
+/// Then, in the tunnel, the instruments
 /// server's first message is read, and [`stopped`] takes the steps from the first look on: the
 /// application's own processes that look lists are each sent a kill request the way `way` names
 /// (ACIB-3d), and the looks after the kills are made on another connection to the instruments
@@ -1358,8 +1364,9 @@ impl ApplicationService for AppService {
     }
 }
 
-/// (ACIB-APPSVC) `launch --via appservice`: the installation proxy looks the one bundle up first,
-/// as for `launch` ([`launch_after_lookup`]: a bundle it does not hold answers `not_installed`, and
+/// (ACIB-APPSVC) `launch --via appservice` (ACIB-DEFAULT: and `launch` without `--via`): the
+/// installation proxy looks the one bundle up first, as for `launch --via instruments`
+/// ([`launch_after_lookup`]: a bundle it does not hold answers `not_installed`, and
 /// nothing more is asked); then, in the tunnel, the application service is connected
 /// ([`application_service`]) and launches `bundle` ([`launched_by`]). The instruments server is
 /// not asked.
@@ -1444,8 +1451,9 @@ struct Signalling {
     wait: Duration,
 }
 
-/// (ACIB-APPSVC) `stop --via appservice`: the installation proxy looks the one bundle up first, as
-/// for `stop` ([`stop_after_lookup`]); then, in the tunnel, the instruments server's first message
+/// (ACIB-APPSVC) `stop --via appservice` (ACIB-DEFAULT: and `stop` without `--via`): the
+/// installation proxy looks the one bundle up first, as for `stop --via <kill>`
+/// ([`stop_after_lookup`]); then, in the tunnel, the instruments server's first message
 /// is read and its port and the application service's are kept ([`instruments_and_service`]: the
 /// application service not listed answers `service_not_listed`, nothing looked at), and
 /// [`signalled`] takes the steps from the first look on, the application service connected only
@@ -4409,6 +4417,148 @@ mod tests {
             r#"{"command":"stop","device":3,"bundle":"com.example.app","via":"appservice","signal":"term","installed":true,"was_running":false,"signalled":[],"remaining":[],"running":false,"extension_pids":[530],"located":2}"#
         );
         assert!(run.line.answered());
+    }
+
+    /// (ACIB-DEFAULT) The request of `line`, parsed as `acib` parses its command line.
+    fn parsed_request(line: &[&str]) -> Request {
+        let arguments: Vec<String> = line.iter().map(|argument| (*argument).to_owned()).collect();
+        crate::args::parse(&arguments)
+            .unwrap_or_else(|| panic!("{line:?} parses"))
+            .request
+    }
+
+    /// (ACIB-DEFAULT) A command line of `launch` or `stop` without `--via`, parsed as `acib` parses
+    /// it, sends the application service's requests, run as [`answer`] runs them from the service
+    /// on and printed with the ways the request names. `launch`, beside `--relaunch` or not: the
+    /// service's one launch of the bundle, `relaunch` as given, its pid answered, the line naming
+    /// `via` `appservice` (status 0). `stop` without `--signal`: on the first connection to the
+    /// instruments server the first look alone (no process control channel, no `killPid:`), the
+    /// service asked the signal 9 (`kill`) of the application's pid and nothing else, the line
+    /// naming `via` `appservice` and `signal` `kill` (status 0). Named, `stop --via archived` sends
+    /// what it sent before: its kill request on the process control channel, the line naming its
+    /// way and no signal.
+    #[test]
+    fn launch_and_stop_without_a_way_send_the_application_services_requests() {
+        let shown = |line: &Line| serde_json::to_string(line).expect("a line serializes");
+        for relaunch in [false, true] {
+            let mut line = vec!["launch", "--device", "3", "--bundle", BUNDLE];
+            if relaunch {
+                line.push("--relaunch");
+            }
+            let request = parsed_request(&line);
+            let (stop_way, service_way) = (request.stop_way(), request.service_way());
+            assert_eq!(service_way, Some(ServiceWay::AppService), "{line:?}");
+            let Request::LaunchByService {
+                bundle,
+                relaunch: given,
+                ..
+            } = request
+            else {
+                panic!("{line:?} launches by the application service");
+            };
+            let asked = Rc::new(RefCell::new(Vec::new()));
+            let service = Ok(TestService {
+                asked: Rc::clone(&asked),
+                launch: launched_412,
+                signal: signal_answered,
+            });
+            let context = Context::new(None, Instant::now());
+            let launched = on_a_runtime(launched_by(
+                service,
+                Launch::asked(3, &bundle, given).installed(),
+                &bundle,
+                given,
+                &context,
+            ));
+            let printed = Line::Launch(launched)
+                .on_stop_way(stop_way)
+                .on_service_way(service_way);
+            let asked = asked.borrow().clone();
+            assert_eq!(
+                asked,
+                [ServiceAsked::Launch {
+                    bundle: BUNDLE.to_owned(),
+                    relaunch
+                }]
+            );
+            assert_eq!(
+                shown(&printed),
+                format!(
+                    r#"{{"command":"launch","device":3,"bundle":"com.example.app","via":"appservice","relaunch":{relaunch},"installed":true,"pid":412}}"#
+                )
+            );
+            assert!(printed.answered());
+        }
+
+        let request = parsed_request(&["stop", "--device", "3", "--bundle", BUNDLE]);
+        let (stop_way, service_way) = (request.stop_way(), request.service_way());
+        assert_eq!(
+            (stop_way, service_way),
+            (None, Some(ServiceWay::AppService))
+        );
+        let Request::StopBySignal {
+            signal, wait_ms, ..
+        } = request
+        else {
+            panic!("stop without a way signals by the application service");
+        };
+        assert_eq!(
+            (signal, wait_ms),
+            (Signal::Kill, crate::args::DEFAULT_KILL_WAIT_MS)
+        );
+        let run = signalled_on(
+            answers_and_lists_the_application,
+            Ok(signal_answered),
+            lists_no_application,
+            signal,
+            false,
+        );
+        let first_look = [channel_request(1, DEVICE_INFO_CHANNEL), list_request(1)];
+        assert_eq!(run.first, first_look);
+        assert_eq!(run.again, first_look);
+        assert_eq!(
+            run.asked,
+            [ServiceAsked::Signal {
+                pid: 412,
+                signal: 9
+            }]
+        );
+        let printed = run.line.on_stop_way(stop_way).on_service_way(service_way);
+        assert_eq!(
+            shown(&printed),
+            r#"{"command":"stop","device":3,"bundle":"com.example.app","via":"appservice","signal":"kill","installed":true,"was_running":true,"signalled":[412],"replies":[{"pid":412,"reply":"answered"}],"remaining":[],"running":false,"extension_pids":[530],"located":2,"reached":{"kill_requests":true,"look_connection":true,"looks_after_kills":true}}"#
+        );
+        assert!(printed.answered());
+
+        let request = parsed_request(&[
+            "stop", "--device", "3", "--bundle", BUNDLE, "--via", "archived",
+        ]);
+        let (stop_way, service_way) = (request.stop_way(), request.service_way());
+        assert_eq!((stop_way, service_way), (Some(StopWay::Archived), None));
+        let Request::Stop { via, .. } = request else {
+            panic!("stop --via archived sends kill requests");
+        };
+        let (line, first, again) = stopped_on(
+            via,
+            answers_and_lists_the_application,
+            Some(lists_no_application),
+        );
+        assert_eq!(
+            first,
+            [
+                channel_request(1, DEVICE_INFO_CHANNEL),
+                list_request(1),
+                channel_request(2, PROCESS_CONTROL_CHANNEL),
+                kill_request(2, Argument::ArchivedNumber(APPLICATION_PID), true),
+            ]
+        );
+        assert_eq!(again, first_look);
+        let printed = line.on_stop_way(stop_way).on_service_way(service_way);
+        assert_eq!(
+            shown(&printed),
+            r#"{"command":"stop","device":3,"bundle":"com.example.app","via":"archived","installed":true,"was_running":true,"signalled":[412],"replies":[{"pid":412,"reply":"without_payload","message_type":0}],"remaining":[],"running":false,"extension_pids":[530],"located":2,"reached":{"kill_requests":true,"kill_replies":true,"look_connection":true,"looks_after_kills":true}}"#
+        );
+        assert!(printed.answered());
     }
 
     /// (ACIB-3c, fix round 1) The README's item on `running` opens with what a person sees when

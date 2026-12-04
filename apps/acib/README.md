@@ -4,7 +4,7 @@
 program of its own: the Runtime will speak to it as a separate process, as it speaks to adb.
 Nothing of the workspace depends on it.
 
-## This version (ACIB-0, ACIB-1 in 0.12.73; ACIB-2, ACIB-3 in 0.12.74; ACIB-3b, ACIB-3c in 0.12.75; ACIB-3d in 0.12.76; ACIB-TOUCH in 0.12.111; ACIB-FRONT, ACIB-FRONT2 in 0.12.112; ACIB-WAYS in 0.12.125; ACIB-APPSVC in 0.12.127)
+## This version (ACIB-0, ACIB-1 in 0.12.73; ACIB-2, ACIB-3 in 0.12.74; ACIB-3b, ACIB-3c in 0.12.75; ACIB-3d in 0.12.76; ACIB-TOUCH in 0.12.111; ACIB-FRONT, ACIB-FRONT2 in 0.12.112; ACIB-WAYS in 0.12.125; ACIB-APPSVC in 0.12.127; ACIB-DEFAULT in 0.12.132)
 
 Each run is one command; it prints **one JSON line** on standard output and ends with status 0
 when the command was answered, or 1 when it was refused or failed. A refused or failed line
@@ -23,14 +23,17 @@ and `release`, which starts and stops the stream and lifts every contact; (ACIB-
 --leave-on` leaves the stream on after `acib` ends, until `release` stops it. Every other command only
 reads, `front` and `app-state-probe` among them ("Is it in front", below). (ACIB-3d, fix round 2) The library's calls that would restart, shut down or
 otherwise change the phone, or install, remove or change an application, are named in "Calls this
-program never makes", below. `launch` starts one application, through the instruments server's process
+program never makes", below. `launch` starts one application, (ACIB-DEFAULT) by default through
+CoreDevice's application service, with `--via instruments` through the instruments server's process
 control (whether it then comes to the front the library does not say: to be observed on the
 phone); with `--relaunch` it first ends that application if it runs (what was not saved in it is
 lost). It is undone by `acib stop` with the same bundle, or by the person on the phone (the home
 gesture leaves it; the app switcher ends it); `acib` does not bring back what was in front
-before. `stop` asks the instruments server to kill the application's own processes at once (its
-`killPid:`, sent in the form `--via` names, below; the library does not name the signal: what was
-not saved in the application is lost); it leaves the processes of its extensions (a widget, say)
+before. `stop` ends the application's own processes at once: (ACIB-DEFAULT) by default it asks the
+application service to send each of them the signal `kill`; with `--via <kill>` it asks the
+instruments server to kill them (its `killPid:`, sent in the form `--via` names, below; the
+library does not name the signal); either way what was not saved in the application is lost. It
+leaves the processes of its extensions (a widget, say)
 to the system, as a person who swipes the application away does. It is undone by `acib launch`
 with the same bundle, which starts the application anew, not in the state it was in. A `launch`
 or `stop` whose deadline passes, or a `launch` or `stop` answered with any problem (below), may
@@ -38,11 +41,15 @@ already have changed the phone: `acib running` tells what runs. (ACIB-3d) On a p
 27.0.1 the library's own form of the kill ended nothing, sent as the library sends it and (fix
 round 1) with its answer waited for, the way `primitive` (below). (ACIB-TOUCH) On 2026-12-01, on
 the same phone, the way `archived` ended the application in each of three rounds and `primitive`
-in none of six tries (below): **`archived` is the default** since 0.12.111. (ACIB-APPSVC) Each of
-the two takes `--via appservice` too, the default of neither: `launch` then asks CoreDevice's
+in none of six tries (below): `archived` was the default of `stop` from 0.12.111 to 0.12.131.
+(ACIB-APPSVC) Each of the two takes `--via appservice` too: `launch` then asks CoreDevice's
 application service to launch the application, and `stop` asks it to send each of the
 application's own processes a signal (`--signal kill`, the default, or `term`), in place of the
-instruments server's process control ("The application service's way", below).
+instruments server's process control ("The application service's way", below). **(ACIB-DEFAULT)
+Since 0.12.132 the application service is the default of both:** `launch` and `stop` without
+`--via` ask what they ask with `--via appservice`, and `stop` without `--signal` sends `kill`;
+`launch --via instruments` and `stop --via <kill>`, the defaults of before, are taken only when
+named and ask what they asked before (why: "The application service's way", below).
 
 usbmuxd is reached where the library finds it on this platform: on Windows the TCP port 27015
 of 127.0.0.1, which the device service of Apple's own software serves. Pairing is not part of
@@ -299,13 +306,17 @@ nothing: each looks the one bundle up in the installation proxy, and then asks t
 server, inside the tunnel of `services`:
 
 - `running`: for its list of running processes (its device information channel), read-only;
-- `launch`: to launch the application (its process control channel);
+- `launch`: to launch the application (its process control channel; ACIB-DEFAULT: since 0.12.132
+  only with `--via instruments`);
 - `stop`: for its list of running processes, to kill each of the application's own processes (its
-  process control channel), and (ACIB-3d) for the list again, on a connection of its own.
+  process control channel; ACIB-DEFAULT: since 0.12.132 only with `--via <kill>`), and (ACIB-3d)
+  for the list again, on a connection of its own.
 
 The application service is asked by `probe` alone (below), for other systems and later versions;
 (ACIB-APPSVC) and by `launch` and `stop` when `--via appservice` names it, a way of its own to set
-beside the instruments server's on a phone ("The application service's way", below).
+beside the instruments server's on a phone ("The application service's way", below);
+(ACIB-DEFAULT) since 0.12.132 also when no `--via` is given, the application service being their
+default.
 What these three send, and how their answers are read, was derived from the library's own source
 (idevice 0.1.68) and Apple's public documentation, and from nothing else.
 
@@ -457,9 +468,10 @@ answer, error text or log line.
   The application runs either way, so `running` answers `running` true, its `pids` those of the
   entries of both kinds, and the word shows the oddity: which entry is the application itself
   the list does not tell, and `stop` then sends nothing (`application_entry_ambiguous`, below).
-- `acib launch --device <n> --bundle <id> [--relaunch] [--via instruments|appservice]` (`--via`
-  ACIB-APPSVC; `instruments`, the default, is what follows, named or not, its line naming no way;
-  `appservice` in "The application service's way", below): first the lookup, as `running` and `stop`
+- `acib launch --device <n> --bundle <id> [--relaunch] [--via appservice|instruments]` (`--via`
+  ACIB-APPSVC; ACIB-DEFAULT: `appservice`, the default since 0.12.132, named or not, is in "The
+  application service's way", below; `instruments`, the default up to 0.12.131 and taken since
+  only when named, is what follows, its line naming no way): first the lookup, as `running` and `stop`
   ask it: a bundle it does not hold answers `installed` false, as they do, with `not_installed`
   (status 1), and no launch is sent. Then the instruments server's process control launches the
   application and the line answers `relaunch`, `installed` true and the pid it answered (`pid`).
@@ -495,15 +507,17 @@ answer, error text or log line.
   answer), `connection_failed` or `other`. None of them says that nothing was started: the
   request may have reached the phone. After any `launch` problem, and after a `launch` whose
   deadline passed, `acib running` tells what is true.
-- `acib stop --device <n> --bundle <id> [--via <kill>] [--wait-ms <ms>]`: the application's own
+- `acib stop --device <n> --bundle <id> --via <kill> [--wait-ms <ms>]`: the application's own
   processes the first look lists are each sent a kill request, one after the other, on the
   instruments server's process control channel: the method `killPid:`, in the form of the way
-  `--via` names (ACIB-TOUCH: `archived`, the default, `primitive` or `library`; ACIB-3d, below,
+  `--via` names (`archived`, ACIB-TOUCH: the default from 0.12.111 to 0.12.131, `primitive` or
+  `library`; ACIB-DEFAULT: since 0.12.132 each only when named; ACIB-3d, below,
   where each way's library calls are listed); the library does not name the signal the server
-  sends. (ACIB-APPSVC) `acib stop --device <n> --bundle <id> --via appservice [--signal kill|term]
-  [--wait-ms <ms>]` sends each of them, in place of a kill request, the application service's
+  sends. (ACIB-APPSVC) `acib stop --device <n> --bundle <id> [--via appservice] [--signal kill|term]
+  [--wait-ms <ms>]` (ACIB-DEFAULT: the default since 0.12.132, `--via appservice` named or not)
+  sends each of them, in place of a kill request, the application service's
   signal, and is described in "The application service's way", below; `--signal` is taken beside
-  `--via appservice` alone. A way that asks for answers then waits for them, at most `--wait-ms`
+  it alone. A way that asks for answers then waits for them, at most `--wait-ms`
   (1 to 120000, default 5000) in all, (fix round 1) each answer paired with its request by the
   number the library gave the request, never by its place among the answers (below).
   Its extensions' processes are sent nothing: `stop` ends the application, not its extensions,
@@ -646,7 +660,8 @@ answer, error text or log line.
     (below). The same bytes as the library's `kill_app` but for the one flag that asks for an
     answer. On the phone at 15:17: nothing ended, and no answer was seen, the wait for it
     failing at once (above: whether one came is not known).
-  - `archived` (ACIB-TOUCH: the default since 0.12.111): the same calls, the argument
+  - `archived` (ACIB-TOUCH: the default from 0.12.111 to 0.12.131; ACIB-DEFAULT: since sent only
+    when `--via archived` names it): the same calls, the argument
     `AuxValue::archived_value` of the pid as a signed number (as `device_info.rs` 99-101 makes
     one). Not known: what this server's `killPid:` answers, which signal it sends. **Its worst
     reading** (the review of #1849): the library never sends `killPid:` in this form, and its
@@ -672,7 +687,8 @@ answer, error text or log line.
   **A first run on a phone**, one way at a time, each round from its first step, on an
   application whose state nothing depends on (a system application, as the calculator was):
 
-  1. `acib launch --device <n> --bundle <id>`: it answers the application's `pid`.
+  1. `acib launch --device <n> --bundle <id> --via instruments` (ACIB-DEFAULT: named since
+     0.12.132, so that the round launches as it did then): it answers the application's `pid`.
   2. `acib running --device <n> --bundle <id>`: `running` true, that pid in `pids`.
   3. `acib stop --device <n> --bundle <id> --via <way>`: read `via`, `reached`, `replies` or
      `signal_errors` (and their `reply_failure`), `remaining`, `running`, `problem` and
@@ -680,9 +696,10 @@ answer, error text or log line.
   4. `acib running --device <n> --bundle <id>`: whether the pid is gone (another pid is the
      application started anew, by the system or by a person: no stop).
 
-  (ACIB-TOUCH) `archived` is the default, the one way that ended an application on the phone; its
-  worst reading (above) is not excluded by those runs; `primitive` and `library` add nothing to
-  the runs before.
+  (ACIB-TOUCH) `archived` is the one way of the three that ended an application on the phone (the
+  default of `stop` from 0.12.111 to 0.12.131; ACIB-DEFAULT: since, the application service's
+  signal is); its worst reading (above) is not excluded by those runs; `primitive` and `library`
+  add nothing to the runs before.
 
   **Pairing the answers (fix round 1).** The library numbers the messages it sends on a
   connection 1, 2, 3, … in their order (`services/dvt/remote_server.rs` 249, 791, 804; its
@@ -843,7 +860,8 @@ read failing, or a message the phone sent that it could not read, which it tells
 `reply_failure` says what the library's error tells of it, above) and `other` (any other error of
 the library).
 `device_refused` and `xpc_failed` are kinds of the application service's requests, which only
-`probe` asks (ACIB-APPSVC: and `launch` and `stop` given `--via appservice`, below). A locked
+`probe` asks (ACIB-APPSVC: and `launch` and `stop` given `--via appservice`, ACIB-DEFAULT: or no
+`--via`, below). A locked
 phone has no word of its own: the library maps no refusal to one, and none is guessed here; what
 a locked phone answers is to be observed on the phone.
 
@@ -888,7 +906,9 @@ words:
 `process_list`, `kill_requests`, `kill_replies`, `look_connection`, `looks_after_kills`. A command
 that stops early (a bundle the lookup does not hold, an application that does not run, a problem)
 goes through the first of them only, and `stop` the way `library` through all but
-`kill_replies`. A screenshot's `session` covers what `usbmuxd` and the start of `proxy_tunnel` split, its
+`kill_replies`. (ACIB-DEFAULT) These are the stages of `launch --via instruments` and `stop --via
+<kill>`; those of the application service's way, the default of both since 0.12.132, are listed
+with it, below. A screenshot's `session` covers what `usbmuxd` and the start of `proxy_tunnel` split, its
 `tunnel` the rest of `proxy_tunnel` and `discovery_handshake`, and its `service_handshake` what
 `service_connection` names: the screenshot keeps its words and these commands use theirs, so that
 one word has one meaning; `server_first_message` is one step, the same in both.
@@ -911,17 +931,27 @@ between it and the instruments server (`not_paired`, `session_refused`, `tunnel_
 `service_not_listed` and the like) is answered as before, with no `stage_ms`.
 
 **The application service's way: `launch --via appservice`, `stop --via appservice`
-(ACIB-APPSVC).** On a phone, the same application launched twice in a row through the
+(ACIB-APPSVC; ACIB-DEFAULT: the default of both since 0.12.132).** On a phone, the same
+application launched twice in a row through the
 instruments server's process control had its second process's main thread hang some minutes
 later, where one a person had opened by its icon did not. To compare, `launch` and `stop` take a
 way that does not go through the instruments server's process control: CoreDevice's application
 service (`com.apple.coredevice.appservice`), through the library's own client of it
-(`AppServiceClient`, idevice 0.1.68, `services/core_device/app_service.rs`). It is the default of
-neither: a command line that does not name it (`launch` with or without `--via instruments`,
-`stop` with or without a way of its kill requests) sends what it sent before and answers the same
-line. What each sends was read from the library's source (0.1.68) alone.
+(`AppServiceClient`, idevice 0.1.68, `services/core_device/app_service.rs`). What each sends was
+read from the library's source (0.1.68) alone.
 
-- `acib launch --device <n> --bundle <id> [--relaunch] --via appservice`: the lookup first, as
+**Why it is the default (ACIB-DEFAULT, the coordinator's ruling).** On a phone, an application
+launched through the instruments server's process control froze some minutes later, while one
+launched through the application service did not, in three runs in a row, and the application
+service's `stop` ended the application each time. So `launch` and `stop` without `--via` take the
+application service, as `--via appservice` does, and their lines name `via` `appservice`; `stop`
+without `--signal` sends `kill`. `launch --via instruments` and `stop --via <kill>`, the defaults
+of before, are taken only when named: each sends what it sent before and answers the same line.
+The Runtime names `--via appservice` (and, of a stop, `--signal kill`) on every launch and stop it
+sends since 0.12.131, so the default changes nothing it sends; it changes what a person's own
+command line without `--via` asks.
+
+- `acib launch --device <n> --bundle <id> [--relaunch] [--via appservice]`: the lookup first, as
   `launch` asks it (`not_installed`, and nothing more, when it does not hold the bundle); then, in
   the tunnel, the application service (as the discovery handshake lists it: `service_not_listed`
   when it does not, nothing sent) connected and its RemoteXPC handshake made (the library's
@@ -959,7 +989,7 @@ line. What each sends was read from the library's source (0.1.68) alone.
   The answer the library reads is the output's `processToken`: the pid, the version of that pid,
   the executable's location and an audit token (its `LaunchResponse`, 53-63); of it only the pid is
   shown.
-- `acib stop --device <n> --bundle <id> --via appservice [--signal kill|term] [--wait-ms <ms>]`:
+- `acib stop --device <n> --bundle <id> [--via appservice] [--signal kill|term] [--wait-ms <ms>]`:
   the lookup and the first look at the instruments server's list, as `stop` takes them (the
   handshake must list the application service too: `service_not_listed` before the first look);
   then, when the application runs, at `kill_requests`, the application service connected
@@ -998,7 +1028,8 @@ line. What each sends was read from the library's source (0.1.68) alone.
   "extension_pids":[530],"located":180,"reached":{"kill_requests":true,"look_connection":true,
   "looks_after_kills":true}}`.
 
-**Their stages**, by the words above. `launch --via appservice` goes through `usbmuxd`,
+**Their stages** (ACIB-DEFAULT: of `launch` and `stop` without `--via` too), by the words above.
+`launch --via appservice` goes through `usbmuxd`,
 `application_lookup`, `proxy_tunnel`, `discovery_handshake`, `service_connection` (here the
 connection to the application service's port and its RemoteXPC handshake, as
 `display_connection` is the display service's), `launch_request` (the application service's
@@ -1577,7 +1608,8 @@ library's feature `tss`, which `acib` does not turn on.
 each of its three ways, the way `library` the library's `kill_app`) are this program's commands,
 each described in its own section above; (ACIB-APPSVC) so are the application service's
 `launch_application` (with `terminateExisting` under `--relaunch`) and `send_signal`, of `launch`
-and `stop` given `--via appservice` ("The application service's way", above). The library's other
+and `stop` given `--via appservice` or (ACIB-DEFAULT) no `--via` ("The application service's way",
+above). The library's other
 calls that launch, end or signal one process (the process control's `disable_memory_limit`, the
 debug server's packets, WebDriverAgent's `terminate_app`: listed under `stop`, above) are of the
 kind of those two commands: whether one of them is ever built is decided with them, not here. Nor are the
@@ -1614,8 +1646,8 @@ them take less than 2000 ms; with a longer `--wait-ms`, give `--timeout-ms` seve
 some seconds more). Nothing on the phone changes: two ways ask nothing, the others ask for a
 list of applications or of processes. (ACIB-3c) Only `probe` asks the application service:
 `running`, `launch` and `stop` ask it nothing (above); (ACIB-APPSVC) but `launch` and `stop` given
-`--via appservice`, which ask it to launch and to signal ("The application service's way",
-above).
+`--via appservice` or (ACIB-DEFAULT) no `--via`, which ask it to launch and to signal ("The
+application service's way", above).
 
 **The list of applications it asks for.** The service's list of applications is asked for by
 five flags, one per category of application. The library (idevice 0.1.68, `list_apps`) names
@@ -1753,7 +1785,8 @@ the touch commands, `device_refused` is the display service's or the HID service
 and a socket of the stream that could not be made is `connection_failed`).
 (Fix round 1) The words of `reply_failure`, beside a kill request of `stop` whose answer could not
 be waited for to its end: `reader_stopped`, `channel_cancelled`, `other` (above). (ACIB-APPSVC)
-The way of `launch` and `stop`: `appservice` (and `launch`'s default, `instruments`); the words of
+The way of `launch` and `stop`: `appservice` (ACIB-DEFAULT: the default of both since 0.12.132;
+and `launch`'s `instruments`, its default up to 0.12.131); the words of
 `--signal`: `kill`, `term`; the replies to the application service's signal: `answered`,
 `not_in_time`, `not_sent` (above). No problem word or error kind is added.
 
@@ -1803,4 +1836,6 @@ else. (ACIB-FRONT2) `front`'s reading of the notifications is `app-state-probe`'
 it showed on a phone, and nothing else. (ACIB-APPSVC) `launch --via appservice` and `stop --via
 appservice`, and the members of what they send, were derived from the library's own source (0.1.68:
 `services/core_device/app_service.rs` and `services/core_device/mod.rs`), the coordinator's ruling
-on the member the library fixes, and nothing else.
+on the member the library fixes, and nothing else. (ACIB-DEFAULT) Their being the default of
+`launch` and `stop` adds no request: a command line without `--via` sends what `--via appservice`
+sends.

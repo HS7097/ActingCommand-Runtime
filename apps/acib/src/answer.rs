@@ -907,7 +907,9 @@ impl Way {
 /// (2026-11-19) the library's own form ended nothing, sent as the library sends it (`library`) and
 /// with its answer waited for (`primitive`); (ACIB-TOUCH) on 2026-12-01 the same phone's
 /// application was ended by `archived` in each of three rounds and by `primitive` in none of six,
-/// so `archived` is the default, and `primitive` is sent only when `--via` names it.
+/// so `archived` was the default from 0.12.111 to 0.12.131. (ACIB-DEFAULT) Since, each way is sent
+/// only when `--via` names it: `stop`'s default is the application service's signal
+/// ([`ServiceWay`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StopWay {
@@ -917,8 +919,8 @@ pub enum StopWay {
     /// The pid archived as a number (the form in which the library's own device information
     /// client sends a pid: idevice 0.1.68, `services/dvt/device_info.rs` 95-122), an answer asked
     /// for and waited for. How the phone's server reads this form of `killPid:` the library's
-    /// source does not show (README); (ACIB-TOUCH) it is the default, the one way that ended an
-    /// application on a phone.
+    /// source does not show (README); (ACIB-TOUCH) the one way of the three that ended an
+    /// application on a phone, the default from 0.12.111 to 0.12.131.
     Archived,
     /// The library's own `kill_app`, unchanged: the pid as a 32-bit number, no answer asked for.
     Library,
@@ -953,8 +955,9 @@ impl StopWay {
 /// application through the service's launch (the library's `launch_application`), in place of the
 /// instruments server's process control; of `stop`, the way that ends each process by the
 /// service's signal (the library's `send_signal`), in place of the instruments server's
-/// `killPid:`. The default of neither command: a command line that does not name it asks what it
-/// asked before, and its line names no such way.
+/// `killPid:`. (ACIB-DEFAULT) Since 0.12.132 the default of both: a command line of either that
+/// names no `--via` takes it, and its line names it; one that names another way asks what it asked
+/// before, and its line names no such way.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum ServiceWay {
     #[serde(rename = "appservice")]
@@ -1501,9 +1504,10 @@ impl Running {
 /// process control answered the launch with (`pid`); or `not_installed` (no launch sent),
 /// `launch_failed` with the error's kind, or a word of the steps before (the lookup, the
 /// instruments server's first message). (ACIB-APPSVC) `via` names `appservice` when the application
-/// service launched it (`--via appservice`: [`Line::on_service_way`]; the pid is then the one its
-/// answer names, and `service_handshake_failed` is of the service's own handshake); absent
-/// otherwise, `--via instruments` too.
+/// service launched it (`--via appservice`, ACIB-DEFAULT: or no `--via`: [`Line::on_service_way`];
+/// the pid is then the one its answer names, and `service_handshake_failed` is of the service's own
+/// handshake); absent when the instruments server's process control launched it (`--via
+/// instruments`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Launch {
     pub command: CommandName,
@@ -2648,9 +2652,9 @@ impl Line {
         }
     }
 
-    /// (ACIB-APPSVC) A line of `launch` or `stop` given `--via appservice` with that way (`way`, the
-    /// command line's): its answer and its refusal alike; every other line, and every line when
-    /// `way` is `None` (a command line that does not name it), as it is.
+    /// (ACIB-APPSVC) A line of `launch` or `stop` given `--via appservice` (ACIB-DEFAULT: or no
+    /// `--via`) with that way (`way`, the command line's): its answer and its refusal alike; every
+    /// other line, and every line when `way` is `None` (a command line of another way), as it is.
     pub fn on_service_way(self, way: Option<ServiceWay>) -> Self {
         let Some(way) = way else {
             return self;
@@ -5285,8 +5289,9 @@ mod tests {
     /// `not_sent`. A line of `launch` given the way names `via` after the bundle; a line of `stop`
     /// names `via` and the signal asked for after the bundle, and its answers per pid in
     /// `replies` (no message type) beside `reached` without `kill_replies`; a refusal of either
-    /// names `via` after the device. A line of a command line that does not name the way is as it
-    /// was, and a line of another command is never given it.
+    /// names `via` after the device. A line of a command line of another way (ACIB-DEFAULT:
+    /// `launch --via instruments`, `stop --via <kill>`) is as it was, and a line of another command
+    /// is never given it.
     #[test]
     fn a_line_of_the_application_service_names_its_way_and_its_signal() {
         assert_eq!(word(ServiceWay::AppService), "appservice");
