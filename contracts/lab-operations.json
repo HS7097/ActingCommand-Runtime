@@ -72,7 +72,8 @@
     {"kind": "PromoteProposal", "reason": "unsent", "note": "the planning session; nothing starts a session"},
     {"kind": "RecordAuthoringEvent", "reason": "unsent", "note": "no front end sends it today"},
     {"kind": "RecordDebugEvent", "reason": "unsent", "note": "no front end sends it today"},
-    {"kind": "GoalPageView", "reason": "unsent", "note": "the goal page's records, options and positions in pages (#455 RR4b-1, runtime-client 15), and its needs, items and lines (#455 RR4b-2, runtime-client 16); no Lab operation sends it in these slices, and the console's next release reads it"}
+    {"kind": "GoalPageView", "reason": "unsent", "note": "the goal page's records, options and positions in pages (#455 RR4b-1, runtime-client 15), and its needs, items and lines (#455 RR4b-2, runtime-client 16); no Lab operation sends it in these slices, and the console's next release reads it"},
+    {"kind": "ApplyInstanceChange", "reason": "unsent", "note": "the dry run of a change of one instance's configuration entry (#513 B1-1a, runtime-client 20); no Lab operation sends it in this slice, and instance add sends it from the slice that makes it hot"}
   ],
   "operations": [
     {

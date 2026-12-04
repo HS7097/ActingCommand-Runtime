@@ -335,7 +335,9 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   was first released) changes the member's shape in place and keeps the range. #479 PERSON fix
 ///   round 1 (0.12.116) raises `max` to 19: the request member `ResumeScheduling.person_dealt_with`,
 ///   which only a person's resume with the word sends; a request without it is byte for byte that
-///   of 18 and answered as before, so [12, 19].
+///   of 18 and answered as before, so [12, 19]. Workflow #513 B1-1a (0.12.131) raises `max` to 20:
+///   the request kind `ApplyInstanceChange` with its result, which no client of 19 sends; every
+///   earlier request is answered as before, so [12, 20].
 /// - `runtime-outcomes` [1, 1]: the new interface of model-378 §10.
 const V0120: &[(&str, [u64; 2])] = &[
     ("actingd-config", [5, 45]),
@@ -343,7 +345,7 @@ const V0120: &[(&str, [u64; 2])] = &[
     ("install-selection", [1, 1]),
     ("ledger", [3, 12]),
     ("package", [3, 41]),
-    ("runtime-client", [12, 19]),
+    ("runtime-client", [12, 20]),
     ("runtime-outcomes", [1, 1]),
 ];
 

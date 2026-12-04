@@ -86,6 +86,10 @@ pub use goals::*;
 // runs, the status member `emulator_host`.
 mod emulator_host;
 pub use emulator_host::*;
+// Workflow #513 B1-1a (since 0.12.131; `runtime-client` 20): a change of one instance's entry while
+// the Runtime runs, the answer of `ApplyInstanceChange`.
+mod instance_change;
+pub use instance_change::*;
 
 // Interface anchor `runtime-client` (contracts/component-interfaces.md): raise its revision in
 // distribution/windows/component-interfaces.json when older peers can no longer use these two.
@@ -132,7 +136,10 @@ pub use emulator_host::*;
 // desktop, beside the setting `next_start`, `background_desktop` and `mismatch`. Revision 19 (#479
 // PERSON fix round 1, since 0.12.116): the request member `ResumeScheduling.person_dealt_with`, a
 // person's word that ends an instance's wait for a person, which only a resume with the word
-// sends; a request without it is byte for byte that of 18, declared [12, 19].
+// sends; a request without it is byte for byte that of 18, declared [12, 19]. Revision 20
+// (Workflow #513 B1-1a, since 0.12.131): the request kind `ApplyInstanceChange` with its result
+// `InstanceChangeApplied` (`instance_change.rs`), which no client of 19 sends; every earlier request
+// is answered as before, declared [12, 20].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";
@@ -4656,6 +4663,20 @@ pub enum RuntimeOperation {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         limit: Option<u32>,
     },
+    // Workflow #513 B1-1a (since 0.12.131; `runtime-client` 20; `instance_change.rs`): a change of
+    // one instance's entry while the Runtime runs, a request no client of revision 19 sends.
+    /// Compares a configuration file with the configuration in use and answers the one instance
+    /// whose entry differs (`ApplyInstanceChange`): with `dry_run` the file is the candidate
+    /// `part` names (a file name beside the configuration file, of the form the Lab writes its
+    /// candidates in; never a path), whose sha256 must be `config_sha256` (`sha256:` and 64
+    /// lowercase hexadecimal digits); nothing is recorded and nothing changes. Without `dry_run`
+    /// the change is applied, which a Runtime that applies no change refuses.
+    ApplyInstanceChange {
+        config_sha256: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        part: Option<String>,
+        dry_run: bool,
+    },
 }
 
 impl RuntimeOperation {
@@ -5009,6 +5030,10 @@ impl RuntimeOperation {
             // Workflow #389 U-1: the package entries' checks come with U-3's `pack_registry_`
             // codes.
             Self::LoadPack { .. } | Self::UnloadPack { .. } => Ok(()),
+            // Workflow #513 B1-1a: the part's name and the file's sha256 are judged against the
+            // configuration file the Runtime reads, which only the Runtime knows
+            // (`instance_change_refused`).
+            Self::ApplyInstanceChange { .. } => Ok(()),
         }
     }
 
@@ -5175,6 +5200,7 @@ impl fmt::Debug for RuntimeOperation {
             Self::GoalView { .. } => "RuntimeOperation::GoalView(<redacted>)",
             Self::EditGoal { .. } => "RuntimeOperation::EditGoal(<redacted>)",
             Self::GoalPageView { .. } => "RuntimeOperation::GoalPageView(<redacted>)",
+            Self::ApplyInstanceChange { .. } => "RuntimeOperation::ApplyInstanceChange(<redacted>)",
         })
     }
 }
@@ -6160,6 +6186,11 @@ pub enum RuntimeResult {
     /// application's goal page.
     GoalPageViewed {
         page: Box<GoalPageView>,
+    },
+    /// Workflow #513 B1-1a (`runtime-client` 20): `ApplyInstanceChange`: the one instance whose
+    /// entry the named configuration changes, and how.
+    InstanceChangeApplied {
+        change: InstanceChange,
     },
 }
 

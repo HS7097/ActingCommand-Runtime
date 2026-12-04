@@ -46,6 +46,10 @@
 // and keeps the floor: this build declares [12, 19]. The first test, renamed for the range it
 // asserts, reads it and the rows that state it (revision 12 its floor, revision 19 the range); the
 // other two ask the same edges on [12, 19] (I [12, 19] in the refused row).
+// Workflow #513 B1-1a (0.12.131; the `runtime-client` row of revision 20) raises `max` to 20 and
+// keeps the floor: this build declares [12, 20]. The first test, renamed for the range it asserts,
+// reads it and the rows that state it (revision 12 its floor, revision 20 the range); the other
+// two ask the same edges on [12, 20] (I [12, 20] in the refused row).
 // No Runtime, no clock.
 
 use super::manifest::{Speaks, parse_declaration};
@@ -116,15 +120,15 @@ fn client_row(revision: u64) -> &'static str {
 }
 
 #[test]
-fn pg2e_the_build_declares_runtime_client_12_to_19_and_its_rows_say_so() {
-    assert_eq!(own().get(CLIENT), Some(&[12, 19]));
+fn pg2e_the_build_declares_runtime_client_12_to_20_and_its_rows_say_so() {
+    assert_eq!(own().get(CLIENT), Some(&[12, 20]));
     assert!(
         client_row(12).contains("`min` is 12"),
         "the row of revision 12 states the floor"
     );
     assert!(
-        client_row(19).contains("declares [12, 19]"),
-        "the row of revision 19 states the range"
+        client_row(20).contains("declares [12, 20]"),
+        "the row of revision 20 states the range"
     );
 }
 
@@ -172,7 +176,7 @@ fn pg2e_the_way_back_to_a_build_whose_tools_end_at_11_is_refused_installer_meets
             "check": "installer_meets_next",
             "result": "fail",
             "parties": [
-                {"party": "I", "source": "declaration", "range": [12, 19]},
+                {"party": "I", "source": "declaration", "range": [12, 20]},
                 {"party": "R*", "source": "manifest", "range": [3, 11]},
             ],
         })

@@ -21,6 +21,12 @@ arrive with their slices (D1c `recovery_ladder` and `host_claims`, AO-1, P-c, SR
 | File | `actingd.defaults.json` ⊕ the committed `actingd.config.json` | the person, through `acsetup --commit-config` | at the next start |
 | Instruction | `host.config_overrides` | the three counters (`actingctl config set\|clear`, MCP `ac_config_set`, the console) through `ConfigureSettings` | at once, for a settable key |
 
+Workflow #513 B1-1a (since 0.12.131): a running Runtime tells which one instance a candidate file
+beside its configuration file changes against the file layer in use (`ApplyInstanceChange` with
+`dry_run`, [runtime-interface.md](runtime-interface.md), "Changing one instance while the Runtime
+runs"): it reads the candidate as its start reads the file and records and changes nothing. The
+file layer still takes effect only at the next start; no change is applied while running yet.
+
 - **Defaults file.** `distribution/windows/actingd.defaults.json`, compiled into the program and
   shipped in the Runtime artifact beside the example configuration; the exact-SHA build checks
   that the shipped file's SHA-256 is the `defaults_sha256` `check-config` reports. It holds

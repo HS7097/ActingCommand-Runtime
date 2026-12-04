@@ -34,6 +34,8 @@
 // test, renamed for the range it asserts, and the second's refused row, whose R* is that range.
 // #479 PERSON fix round 1 (0.12.116) raises `max` to 19 and keeps the floor: [12, 19]; the first
 // test, renamed for the range it asserts, and the second's refused row, whose R* is that range.
+// Workflow #513 B1-1a (0.12.131) raises `max` to 20 and keeps the floor: [12, 20]; the first test,
+// renamed for the range it asserts, and the second's refused row, whose R* is that range.
 
 use super::manifest::{Speaks, UiDeclaration, parse_declaration};
 use super::plan::{Edge, EdgeResult, ui_edges};
@@ -72,15 +74,16 @@ fn failed(edges: &[Edge]) -> Vec<(&'static str, &'static str)> {
 }
 
 #[test]
-fn r0b_the_build_declares_runtime_client_12_to_19() {
+fn r0b_the_build_declares_runtime_client_12_to_20() {
     // Workflow #432 AGT-1b (register §1.246) raises `max` to 5, #407 PERF-READ (§1.280) to 6,
     // #428 S168-LB1a (§1.311) to 7, #434 LAB-6S1a (§1.287) to 8, #463 V3 (§1.383) to 9, #437
     // G1 fix round 2 (§1.433) to 10, #463 S3-8 (§1.444) to 11, #480 PG-2c (§1.472) to 12,
     // #479 F-3b fix round 1 (§1.487) to 13, Workflow #489 AVAIL-1 (§1.493) to 14, Workflow
     // #455 RR4b-1 (§1.557) to 15, Workflow #455 RR4b-2 with #503 FACT-P (§1.562, §1.563) to 16,
-    // Workflow #482 T to 17, Workflow #511 HOSTDESK-1 to 18 and #479 PERSON fix round 1 to 19;
-    // the floor this test is about stayed at 3 until #480 PG-2e (§1.485) raised it to 12.
-    assert_eq!(own_speaks().get("runtime-client"), Some(&[12, 19]));
+    // Workflow #482 T to 17, Workflow #511 HOSTDESK-1 to 18, #479 PERSON fix round 1 to 19 and
+    // Workflow #513 B1-1a to 20; the floor this test is about stayed at 3 until #480 PG-2e
+    // (§1.485) raised it to 12.
+    assert_eq!(own_speaks().get("runtime-client"), Some(&[12, 20]));
 }
 
 #[test]
@@ -116,7 +119,7 @@ fn r0b_a_console_that_reads_12_pairs_and_one_whose_max_is_below_12_is_refused() 
             "result": "fail",
             "parties": [
                 {"party": "U*", "source": "manifest", "range": [3, 11]},
-                {"party": "R*", "source": "manifest", "range": [12, 19]},
+                {"party": "R*", "source": "manifest", "range": [12, 20]},
             ],
         })
     );

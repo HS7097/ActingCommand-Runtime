@@ -1104,6 +1104,10 @@ actingcommand_contract::outcome_codes! {
         // instance's backends did not switch them (keys `alias`, `backend_switch_problem`; the
         // failure behind it is its `caused_by`).
         BackendSwitchRefused => "backend_switch_refused": error / none,
+        // Workflow #513 B1-1a: an `ApplyInstanceChange` was refused (keys
+        // `instance_change_problem`, and `alias`, `keys` or `aliases` as the problem names them;
+        // the refusal behind it is its `caused_by`). Nothing was recorded or changed.
+        InstanceChangeRefused => "instance_change_refused": error / none,
         NonfatalErrorMarkedFatal => "nonfatal_error_marked_fatal": error / none,
         // ---- Workflow #378 A6a (model section 7.4): the host's facts actingd writes as daemon
         // lines.
@@ -3066,6 +3070,9 @@ actingcommand_contract::outcome_locations! {
         // backends into the registry before any instance is prepared.
         SwitchInstanceBackends => "switch_instance_backends",
         ApplyRestoredBackends => "apply_restored_backends",
+        // Workflow #513 B1-1a: an `ApplyInstanceChange`, from the reading of the named file
+        // through the comparisons with the configuration in use.
+        ApplyInstanceChange => "apply_instance_change",
         // Workflow #437 MAPP-2a: the switch that brings a member of a device group of several to
         // the front before its run, and its parts.
         SwitchApplication => "switch_application",
@@ -3109,6 +3116,30 @@ actingcommand_contract::outcome_vocabulary! {
         /// The new backends did not open, and the previous ones did not open again either: the
         /// instance is unavailable, the others are untouched.
         RestoreFailed => "restore_failed",
+    }
+}
+
+actingcommand_contract::outcome_vocabulary! {
+    /// Workflow #513 B1-1a (the coordinator's shape): why `instance_change_refused` refused an
+    /// `ApplyInstanceChange` (vocabulary `instance_change_problem`).
+    pub enum InstanceChangeProblem: "instance_change_problem" {
+        /// No `part`, or a `part` that is no candidate's name beside the configuration file.
+        CandidateNameInvalid => "candidate_name_invalid",
+        /// The candidate cannot be read or decoded as the start reads its file.
+        CandidateUnreadable => "candidate_unreadable",
+        /// The file's sha256 is not the request's `config_sha256`.
+        ConfigChanged => "config_changed",
+        /// A start would refuse the candidate.
+        CandidateInvalid => "candidate_invalid",
+        /// The candidate differs from the configuration in use outside one instance's part.
+        NotSingleInstance => "not_single_instance",
+        /// The change of the one instance would change another instance, or an instruction value
+        /// of another instance or of no instance.
+        OtherInstancesAffected => "other_instances_affected",
+        /// The comparison of the files and that of the rows in effect do not agree.
+        ChecksDisagree => "checks_disagree",
+        /// A change this Runtime does not make.
+        UnsupportedChange => "unsupported_change",
     }
 }
 

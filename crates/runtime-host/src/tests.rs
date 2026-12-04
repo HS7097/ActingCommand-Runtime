@@ -327,6 +327,9 @@ mod gate_503_emu_unstop;
 // #513 B1-0 (0.12.130): two starts of one state root with one configuration leave the same
 // instance state summary, the instance table's records included.
 mod gate_513_b1_0;
+// #513 B1-1a (0.12.131): the dry run of `ApplyInstanceChange` answers the one instance's change or
+// refuses, and records and changes nothing.
+mod gate_513_b1_1a;
 // #503 MEM-R (0.12.105; register §1.561): below the start gate's reserve, the Runtime stops an
 // emulator that runs nothing, one at a time, by the idle plan's stop, and says so.
 mod gate_503_memr;

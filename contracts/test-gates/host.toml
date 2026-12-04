@@ -5700,3 +5700,14 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_513_b1_0::b1_0_1_two_starts_of_one_state_root_leave_equal_instance_summaries",
 ]
 incident = ["#513 B1-0"]
+
+# #513 B1-1a (0.12.131; the coordinator's work order on board #513; runtime-client 20; contracts/runtime-interface.md, Changing one instance while the Runtime runs): ApplyInstanceChange, its dry run. On a host of two instances on default fake devices with a scripted reader of the daemon's configuration (RuntimeHostConfig::with_instance_reassembler), a manifest of each instance's stuck-recovery rows and bind_port, and the second instance's cool-down set by an instruction: a change the reader names alone (an instance added, removed or changed, or none) is answered completed with request_apply_instance_change_completed, no terminal and InstanceChangeApplied (dry_run, the request's hash, the kind, the instance's alias and id, the members), the reader asked once with the request's part and hash; the reader's refusals (not_single_instance with the key paths of two instances or of a top-level key, config_changed, candidate_name_invalid) are Denied instance_change_refused with the problem and keys; an apply (dry_run false) and a host without a reader are unsupported_change and a dry run without a part candidate_name_invalid, each before the reader is asked; over a candidate whose file names the other instance's cool-down that instance's instruction would be superseded (other_instances_affected, its key), and a candidate whose bind_port differs while the reader names one instance's change is checks_disagree (bind_port). After every request the instance state summary and the ledger's head are as before it: nothing is recorded and nothing changes.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1a::b1_1a_1_a_change_of_one_instance_is_answered_and_nothing_is_recorded_or_changed",
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1a::b1_1a_2_the_readers_refusals_are_denied_with_their_key_paths_and_record_nothing",
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1a::b1_1a_3_an_apply_a_missing_part_and_a_host_without_a_reader_are_refused_before_any_read",
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1a::b1_1a_4_another_instances_instruction_dropped_or_a_row_outside_the_instance_refuses",
+]
+incident = ["#513 B1-1a"]

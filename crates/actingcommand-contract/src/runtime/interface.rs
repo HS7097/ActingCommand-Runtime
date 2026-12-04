@@ -439,6 +439,8 @@ runtime_operation_kinds! {
     EditGoal,
     // Workflow #455 RR4b-1 (register §1.557): the goal page in pages.
     GoalPageView,
+    // Workflow #513 B1-1a: a change of one instance's configuration entry while the Runtime runs.
+    ApplyInstanceChange,
 }
 
 impl RuntimeOperationKind {
@@ -508,7 +510,10 @@ impl RuntimeOperationKind {
             | Self::EditGoal
             | Self::ControlEmulatorInstance
             | Self::SelfCheckInstance
-            | Self::ApplicationLifecycle => GENERAL_INSTRUCTION,
+            | Self::ApplicationLifecycle
+            // Workflow #513 B1-1a: the Runtime reads its own configuration again and changes one
+            // instance by it, as `ConfigureSettings` changes a setting; not on the UI list.
+            | Self::ApplyInstanceChange => GENERAL_INSTRUCTION,
             // Option one, authoring: the agent planning session and the packaging tools.
             Self::StartAgentSession
             | Self::ResumeAgentSession
@@ -728,6 +733,8 @@ impl RuntimeOperationKind {
             Self::EditGoal => Some(ReceiptCode::EditGoalCompleted.code()),
             // Workflow #455 RR4b-1 (register §1.557).
             Self::GoalPageView => Some(ReceiptCode::GoalPageViewCompleted.code()),
+            // Workflow #513 B1-1a.
+            Self::ApplyInstanceChange => Some(ReceiptCode::ApplyInstanceChangeCompleted.code()),
         }
     }
 }
@@ -827,6 +834,7 @@ impl RuntimeOperation {
             Self::GoalView { .. } => Kind::GoalView,
             Self::EditGoal { .. } => Kind::EditGoal,
             Self::GoalPageView { .. } => Kind::GoalPageView,
+            Self::ApplyInstanceChange { .. } => Kind::ApplyInstanceChange,
         }
     }
 
@@ -989,6 +997,9 @@ mod tests {
             // Workflow #455 RR4b-1 (register §1.557): the goal page in pages, a general read that
             // records nothing.
             K::GoalPageView => (General, Some(Read), false),
+            // Workflow #513 B1-1a: a change of one instance's entry, a general instruction
+            // recorded through G14 when it is applied.
+            K::ApplyInstanceChange => (General, Some(Instruction), true),
         }
     }
 

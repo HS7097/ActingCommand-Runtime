@@ -1014,6 +1014,29 @@ that answered it, and so are a pool row's `goal` numbers (`stock`, `held`, `gap`
 pages under one identity may show the holdings of two evaluations. A moved declaration is
 `goal_page_view_declaration_moved` as for every part.
 
+### Changing one instance while the Runtime runs
+
+Workflow #513 B1-1a (since 0.12.131; `runtime-client` revision 20; the coordinator's shape):
+`ApplyInstanceChange {config_sha256, part?, dry_run}`, a general instruction not on the `ui` list,
+answers `InstanceChangeApplied {change}`: `{dry_run, config_sha256, kind, instance_alias?,
+instance_id?, changed_members?}`, `kind` one of `unchanged`, `add`, `remove`, `change`. The Runtime
+reads the file as its start reads its configuration (the same reader, assembly, adb requirement,
+resource package admission and recognition bindings) and compares it with the configuration in use:
+each file's canonical form (its JSON, members unordered, nothing filled in), each without the one
+instance's `instances[]` entry and its `policy.facts.instances` row, must be equal; over its file
+layer the instruction values in effect are restored as a start restores them, and none of another
+instance or of no instance may be dropped or superseded; the rows in effect outside that instance's
+rows and the counts of instances must stay as they are. A dry run (`dry_run` `true`) names the
+candidate `part`, a file name beside the configuration file of the form the Lab writes
+(`<file>.new-<digits>.part`; never a path), whose sha256 must be `config_sha256`; it records nothing
+and changes nothing. Runtime 0.12.131 serves only the dry run: an apply, a handset's entry, a changed
+`instance_id` and a private binding row that differs are refused `unsupported_change`. Every refusal
+is Denied `instance_change_refused` with `instance_change_problem` (`candidate_name_invalid`,
+`candidate_unreadable`, `config_changed`, `candidate_invalid`, `not_single_instance`,
+`other_instances_affected`, `checks_disagree`, `unsupported_change`) and, as the problem names them,
+`alias`, `keys` (the key paths or configuration keys) and `aliases` (other instances a change would
+reach), and records nothing.
+
 ### The variable values of a contained run
 
 Workflow #463 S3-8, S3-9 (register §1.444, since 0.12.68; `runtime-client` revision 11;

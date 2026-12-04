@@ -227,5 +227,7 @@ pub(crate) const fn kind_location(kind: RuntimeOperationKind) -> &'static str {
         Kind::EditGoal => "edit_goal",
         // Workflow #455 RR4b-1: the host's own location of the kind.
         Kind::GoalPageView => "goal_page_view",
+        // Workflow #513 B1-1a: the host's own location of the kind.
+        Kind::ApplyInstanceChange => "apply_instance_change",
     }
 }
