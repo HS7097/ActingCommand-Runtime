@@ -714,6 +714,10 @@ actingcommand_contract::outcome_vocabulary! {
         // `--device-group`), which this build does not drive (`alias`, `config_key`
         // `device_group`), before anything is read or written.
         DeviceGroupUnsupported => "device_group_unsupported",
+        // Workflow #513 B1-2 (since 0.12.132): the undo of the rescue module's `instance add` whose
+        // change a running Runtime was asked to apply, answered or not (`alias`,
+        // `install_operation_id`): only removing the instance takes it back; nothing moved.
+        ChangeApplied => "change_applied",
     }
 }
 

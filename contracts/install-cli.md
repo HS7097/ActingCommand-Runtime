@@ -1081,6 +1081,49 @@ actinglab new <new_root> --build <kept build dir or verified release dir> [--new
     `added` and the journal input then name `like` and `copied` (the members taken, by name).
     Without `--like` an emulator's candidate, journal input and answer are those of before; a
     handset's `--like` is unchanged (its two members, from an entry of the same game).
+  - **Without a restart** (Workflow #513 B1-2, since 0.12.132; the coordinator's rulings 27 to 31
+    on board #513, and 32 to 38 of its fix round 1, not the owner's words). With a running Runtime
+    whose root's Runtime manifest declares `runtime-client` 21 or later, an emulator's candidate
+    starts paused (as while stopped; `added` and the journal input say `start_paused: true`) and,
+    after check-config, its dry run (`ApplyInstanceChange`, [runtime-interface.md](runtime-interface.md);
+    the client waits 30 s for its receipt, an apply 180 s, each plus its IO timeout) picks the
+    path. The instance added is swapped in and applied with no hold, no pause of another instance,
+    no close and no start (one `config_replace` journal without hold, S0 or guards: `stage_file`,
+    `swap_file`, `apply_change`; the steps `check_config`, `dry_run`, `apply`), then checked by
+    one read of the Runtime's status and one of its fact snapshot: registered (`bindings`), held
+    `instance.added` (`pauses`), `config.selection` the new file's hash (`config`); a failure is
+    `post_check_failed` with `failed_checks`, the file kept. A dry run refused
+    `not_single_instance`, `subsystems_changed` or `unsupported_change`, or one the Runtime does
+    not know (the client's `runtime_operation_unsupported`), takes the restart path above with the
+    same candidate: its new entry starts paused, so the new Runtime holds the instance
+    `instance.added` at its start; unlike the restart path of a Runtime that declares less (whose
+    candidate and requests are those of before), no `PauseScheduling` is asked of the new instance,
+    the step `pause_added` finds it paused (`already_paused`), the post-start row `pauses` names it
+    in `start_paused`, the ledger holds its `host.start_pause_applied` row, and the gap named under
+    "What device drives an instance" is not there. Another refusal is `config_refused_by_target`
+    (the Runtime's refusal its cause), nothing swapped. Under the writer lock, before the hot
+    operation or the restart path's opens (and on the restart path of a Runtime that declares
+    less, and while stopped), the live file must still be the one the candidate was composed
+    from: else `config_base_changed` (`path`), nothing held, swapped or journalled. A refused apply
+    is recorded in the step's evidence (`refused`) before anything else; then the Runtime is read:
+    the new file in use is the change applied, checked; none answering, the stopped rule; else the
+    file is put back (only the operation's own version is replaced) and the operation ends
+    `config_refused_by_target`; the restart path follows only for `unsupported_change` (any other
+    problem says something changed since the dry run). A file another hand replaced since the swap
+    is left as it is and the operation ends refused all the same, with `swap_not_reversed` naming
+    the file, its `.prev-<ms>` and the part (`files`), nothing unfinished. An apply with no answer
+    (a connection dropped before its receipt included) stays for `op resume`, which keeps what the
+    first run recorded and adds its own run to `resumed`: a refusal recorded, the refused apply's
+    end above (`unsupported_change` then names `instance add` again in `next`); none answering,
+    the stopped rule, then done unchecked (its answer's `post_check` is the step's record, with no
+    `verified`, and `next` names `up`, then `undo` should the Runtime not come up); the new file
+    in use, checked; the old one, applied again. `undo` is refused `change_applied` once the apply
+    was sent (answered or not, the operation ended or not) while a Runtime answers; it puts the
+    file back before the apply is sent, after a refusal, and once no Runtime runs (the stopped
+    rule; a stopped Runtime holds nothing of the instance and its next start reads the old file).
+    Known limit: while an apply stays unfinished the watchdog does not start a Runtime that
+    stopped meanwhile (`current.json`), until `op resume` or `undo`. A handset's add, and an add for
+    a Runtime that declares less, are those of before.
   - **What device drives an instance** (Workflow #479 INST-H, since 0.12.117). `instance device
     <alias> (--handset ios --device-key <key> [--device-group <name>] [--key-salt-env <NAME>] |
     --mumu-index <n> --touch-backend <b> --capture-backend <b>) [--application-id <id>]` changes
@@ -1144,7 +1187,11 @@ actinglab new <new_root> --build <kept build dir or verified release dir> [--new
     pause is set; a process that ends between the two leaves the instance with the hold's pause
     alone, which `release-hold` lifts, so the instance runs unpaused on its new device. `instance
     add` has the same gap since INST-5 (its new instance then held by the hold's global pause
-    alone).
+    alone), on its restart path for a Runtime that declares `runtime-client` below 21 (or whose
+    manifest cannot be read) and for a handset; without a restart (Workflow #513 B1-2) the
+    Runtime holds the new instance before any record of it, and there is no gap, nor on the
+    restart path a dry run or an apply sends it back to (fix round 1: its entry starts paused, so
+    the new Runtime holds the instance at its start).
 - **Packs** (INST-4). Plan with the contract crate's own readers (`BundleIndex::validate`,
   `read_standard_pack_root`), the package interface edge, the delta per item and the
   Runtime-semantic rules (`pack_binding_broken`, `pack_maintenance_drift`, the caveat
@@ -2164,7 +2211,7 @@ A root has no U\*: the update and rollback plans and the rollback gate's part 1 
 | `stop` (INST-2) | running | — | not taken alone; taken inside an update | its guards |
 | `new` (INST-6; the rescue row, Workflow #453 S4) | — (never started) | — | created | the root and the state root absent or empty folders; the build verifies; I ∩ R for `actingd-config` |
 | the rescue module's `config replace`, `config restore` (LAB-3; Workflow #453 S3) | running (stop with hold), or stopped: no actingd under the root | unlocked when stopped | taken | the file passes the live build's check-config; stopped judged under the writer lock before the operation opens |
-| the rescue module's `instance add` (INST-5; Workflow #453 S3) | running (stop with hold; the new instance paused after the start), or stopped: no actingd under the root (the new entry declares `start_paused`) | unlocked when stopped | taken | stopped judged before the candidate is written and again under the writer lock; the candidate passes the live build's check-config |
+| the rescue module's `instance add` (INST-5; Workflow #453 S3; Workflow #513 B1-2) | running (stop with hold; the new instance paused after the start; or, when its dry run takes the one instance added, applied without a restart), or stopped: no actingd under the root (the new entry declares `start_paused`) | unlocked when stopped | taken | stopped judged before the candidate is written and again under the writer lock; the candidate passes the live build's check-config |
 
 ### Locks and the watchdog
 
@@ -2359,9 +2406,10 @@ earlier build wrote). Kinds
 `config_replace` and `pack_place` are the module's, and (Workflow #453 S4) `new`, whose inputs
 record the build, the folder it is copied from, the state root and the options, never the salt;
 its `record_state` step's undo sets `state.json` aside (there is no previous state); and (Workflow
-#453 S9, since 0.12.60) `vision_place` with its step `vision_file`. An older reader that refuses
-unknown members does not read such a journal; `install-root` does not change (lab-two-entries.md,
-open point 5).
+#453 S9, since 0.12.60) `vision_place` with its step `vision_file`, and (Workflow #513 B1-2, since
+0.12.132) the step `apply_change` of a `config_replace` ("Without a restart"). An older reader that
+refuses unknown members does not read such a journal; `install-root` does not change
+(lab-two-entries.md, open point 5).
 LAB-3 fix 1: the evidence of the module's `pause` step carries `"own_pauses": {"reason",
 "owner_epoch", "revisions": {"<alias>": <revision>}}`, the pauses it set; with the step's
 `drained` it names the instances the module's release may hand back, matched by reason and alias
@@ -2408,6 +2456,7 @@ state alone, so a step repeated after a crash is either already true or done aga
 | `create_state_root` | Workflow #453 S4 (`new`): the state root's folder is there | create it | the folder → `<folder>.rolledback-<ms2>` when the operation made it |
 | `create_vision_root` | Workflow #453 S4 fix round 1 (`new`): `<root>\vision` is there | create it | the folder → `vision.rolledback-<ms2>` |
 | `vision_file` | Workflow #453 S9: `<dst>` holds the pin's SHA-256; a file of before is kept as `<dst>.old-<ms>` | a part that is not the file set aside `.abandoned-<ms>` and written again; finish whichever half is missing | `<dst>` holding the pin → `.rolledback-<ms2>`; `.old-<ms>` → `<dst>`; a part → `.abandoned-<ms2>` |
+| `apply_change` | Workflow #513 B1-2 (`instance add` without a restart): the Runtime uses the file (`config.selection`), the alias registered and held `instance.added` | fix round 1: the first run's record kept, each later run's added to `resumed`; a refusal recorded: put the file back and end refused; else read the Runtime: none answering, the stopped rule, done unchecked; the file in use, check; else apply again | — before it is sent, after a refusal, or once no Runtime runs (the stopped rule; then the swap is put back); after it is sent while a Runtime answers, refused `change_applied` |
 
 Workflow #479 INST-H: a `stage_file` or `swap_file` step whose `dst`, `part`, `source` or `old`
 is absolute (the private binding file of `instance add --handset` and `instance device`, outside
@@ -2748,6 +2797,13 @@ the fragment registers, names the command.
   `device_change_backup_unusable` (`alias`, `install_operation_id`, `path` the copy); no key is
   new. Workflow #479 INST-HA (since 0.12.126; "An Android handset"): `device_group_unsupported`
   (`alias`, `config_key` `device_group`; nothing read or written); no key is new.
+- **Workflow #513 B1-2** (since 0.12.132; "Without a restart"): `install_refusal`
+  `change_applied` (`alias`, `install_operation_id`; the undo of an `instance add` whose apply was
+  sent while a Runtime answers, nothing moved) and the journal step `apply_change`; fix round 1:
+  `instance add` answers the existing `config_base_changed` (`path` the live file; it changed since
+  the candidate was composed, nothing held, swapped or journalled) and, for a refused apply whose
+  file another hand replaced, the existing `swap_not_reversed` (`files`) as a link of
+  `config_refused_by_target`; no code or key is new.
 - **`install_caveat`**: `release_unconfirmed`, `mcp_clients_on_previous_build`,
   `pack_declaration_unknown`, `post_check_mismatch`, `restart_required`,
   `config_overridden_by_instruction`, `pack_restart_needed`, `pack_full_check_skipped`,

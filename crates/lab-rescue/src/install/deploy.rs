@@ -191,6 +191,8 @@ pub(crate) fn step(
         StepKind::PackItem => super::place::item_step(operation, n, loaded, notes),
         // Workflow #453 S9: the rescue module's `vision place`.
         StepKind::VisionFile => super::vision::file_step(operation, n),
+        // Workflow #513 B1-2: the apply of the rescue module's `instance add` without a restart.
+        StepKind::ApplyChange => super::instance_change::apply_step(operation, n, loaded),
         _ => Err(state_invalid(
             operation.journal().kind.location(),
             operation.paths().journal(operation.id()),
@@ -1628,6 +1630,17 @@ pub(crate) fn finish(
             }
             if !checks.is_empty() {
                 insert("post_check", checks[0].clone());
+            }
+            // Workflow #513 B1-2 fix round 1 (the coordinator's ruling 35): `instance add` applied
+            // without a restart: what its apply recorded as its checks, and, done with no Runtime
+            // to check it, the start and the undo.
+            if let Some((record, next)) =
+                super::instance_change::finished(&journal, &paths, &operation_id)
+            {
+                insert("post_check", record);
+                if let Some(next) = next {
+                    insert("next", next);
+                }
             }
             super::done(command)
                 .install_operation_id(operation_id.clone())

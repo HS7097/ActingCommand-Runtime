@@ -55,7 +55,10 @@
 //!   ([`compose_starting_paused`]) gives the new entry, and no other, the member `start_paused:
 //!   true` ([`START_PAUSED`]), last; the Runtime's next start holds the instance with
 //!   `instance.added`. The candidate for a running Runtime ([`compose`]) is as before: no entry
-//!   gains the member, and the instance is paused after the start.
+//!   gains the member, and the instance is paused after the start. Workflow #513 B1-2: an
+//!   emulator's candidate for a running Runtime that applies an added instance is the starting
+//!   paused one too, whichever path its dry run then picks (`crate::rescue`), and its record says
+//!   `start_paused: true`.
 //! - **A handset** (Workflow #479 INST-H; `contracts/install-cli.md`, "Instances, the first
 //!   slice", "A handset"): `--handset ios` in place of the emulator's three parameters (beside one
 //!   of them `actingctl_usage_invalid` `conflicting`), with `--device-key <key>` required and

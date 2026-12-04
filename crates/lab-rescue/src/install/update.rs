@@ -838,6 +838,7 @@ pub(crate) fn run(mut operation: Operation<'_>, loaded: &Loaded) -> Result<Answe
                 | StepKind::ReverseFiles
                 | StepKind::PackItem
                 | StepKind::VisionFile
+                | StepKind::ApplyChange
         ) {
             let ended = super::deploy::step(&mut operation, n, loaded, &mut notes)
                 .map_err(|cause| operation.interrupted(cause))?;
