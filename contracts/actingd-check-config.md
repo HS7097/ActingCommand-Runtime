@@ -133,53 +133,16 @@ active hash, that would apply can be written from it; Workflow #378 A6a).
 When present, the manifest carries `policy.catalog_transition.kind` and
 `policy.catalog_transition.expected_active_catalog_hash` (`explicit`).
 
-The optional `policy.monitor` (Workflow #397) sets the policy monitor's own connection to its
-Runtime: the subscription through which the daemon learns of new ledger events and wakes its
-policy driver.
-
-Since Workflow #383 AO-7 the policy monitor wakes the driver from the host's business
-notifications and sends no request to its Runtime. The keys below are still read, checked and
-reported as described, but nothing uses them until they are retired.
-
-```json
-{"policy":{"monitor":{"io_timeout_ms":15000,"retry_limit":5,"retry_backoff_ms":1000,"retry_backoff_max_ms":30000}}}
-```
-
-- `io_timeout_ms` (default `15000`, range `1000..=60000`): the I/O timeout of that connection
-  (connect, request, receipt). The subscription is answered at once, so the timeout only
-  matters while the host is slow to answer; the former 5 s did not cover a host at 100 % CPU.
-- `retry_limit` (default `5`, range `0..=100`): how many transient failures in a row the
-  monitor retries. A transient failure is a receipt header that did not arrive within
-  `io_timeout_ms` (`runtime_receipt_header_failed` with I/O kind `timed_out`, or
-  `would_block`) for a request sent to this Runtime. Each retry writes the warning
-  `policy_monitor_request_retried` (values `attempts`, `limit_count`, `io_kind`,
-  `operation`, `retry_after_ms`, `os_error` when the OS gave one) as a `WARN actingd:` line
-  and an `OUTCOME actingd:` line on stderr, waits, and sends the request again on a fresh
-  connection from the same cursor, so no event is missed. A request that succeeds starts the
-  count again. One failure more than `retry_limit` in a row writes
-  `policy_monitor_retries_exhausted` (error, the same values without `retry_after_ms`) and
-  stops the daemon with that request's failure, as before: `runtime.failed` at stage
-  `runtime_lifecycle_policy_monitor` and, as every stop since Workflow #378 A6a, the daemon
-  lines of `runtime_stopped` followed by the failure's as the last ones. `0` retries
-  nothing.
-- `retry_backoff_ms` (default `1000`, range `1..=600000`) and `retry_backoff_max_ms` (default
-  `30000`, range `retry_backoff_ms..=600000`; when absent, at least `retry_backoff_ms`): the
-  wait after the first failure in a row, doubled after each further one, at most
-  `retry_backoff_max_ms`. The daemon keeps checking for a fatal error, a shutdown, its driver
-  and an install drain while it waits.
-
-Every other failure of the monitor's request stops the daemon at once, as before, and so does
-a connection that reaches a Runtime other than the one the daemon hosts (another owner epoch
-or process id in the runtime info file): `policy_monitor_runtime_identity_changed`. Dropping
-the timed-out connection may make the Runtime record its own `runtime.failed` (stage
-`runtime_ipc_request_read`) when its late answer finds the connection closed. A value outside
-its range fails with `policy_monitor_config_invalid`, stage `config_assemble`; unknown fields are
-refused as everywhere else. With a `policy` section the manifest carries
-`policy.monitor.io_timeout_ms`, `policy.monitor.retry_limit`,
-`policy.monitor.retry_backoff_ms` and `policy.monitor.retry_backoff_max_ms`, each `explicit`
-when the file named it. `policy.monitor` is actingd-config revision 5
-(`contracts/component-interfaces.md`): an earlier Runtime refuses a file that names it, and a
-file without it keeps its revision.
+`policy.monitor` (Workflow #397: the I/O timeout and the retry of the policy monitor's own
+request to its Runtime) is retired (Workflow #513 A2, `actingd-config` revision 45): since
+Workflow #383 AO-7 the policy monitor wakes the driver from the host's business notifications
+and sends no request to its Runtime, so nothing used its four keys (`io_timeout_ms`,
+`retry_limit`, `retry_backoff_ms`, `retry_backoff_max_ms`). A file whose `policy` still names
+`monitor` is refused as an unknown member (`config_decode_failed`), so the section comes out of
+a configuration before it is deployed. The manifest carries no `policy.monitor.*` parameter,
+and the codes `policy_monitor_request_retried`, `policy_monitor_retries_exhausted`,
+`policy_monitor_runtime_identity_changed` and `policy_monitor_config_invalid` are retired in
+0.12.130.
 
 ## Result
 
@@ -552,8 +515,7 @@ The members of `report`:
     `capacity_thresholds.*` bytes, every key of the `performance` section
     (Workflow #385 P-c, [runtime-config.md](runtime-config.md), "The performance
     section"; the pressure streaks are `performance.pressure_start_samples` /
-    `performance.pressure_end_samples`), with a `policy` section the
-    `policy.monitor.*` settings (Workflow #397, described above) and, when the section is
+    `performance.pressure_end_samples`), when the `agent_dispatcher` section is
     present, the `agent_dispatcher.*` budget; plus the values the daemon
     applies without a file field: `scheduler.*`, `policy_cadence.*`,
     `io_timeout_ms`, `maximum_frame_bytes`, `performance_control.escalation_samples`,

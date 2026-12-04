@@ -22,8 +22,8 @@ here.
 
 | Status | Codes |
 |---|---:|
-| active | 4050 |
-| retired | 91 |
+| active | 4046 |
+| retired | 95 |
 | all | 4141 |
 
 ## Active codes by category
@@ -32,27 +32,27 @@ here.
 |---|---:|
 | success | 125 |
 | info | 256 |
-| warning | 214 |
-| error | 3440 |
+| warning | 213 |
+| error | 3437 |
 | fatal | 15 |
 
 ## Text and review of the active codes
 
 | Active codes | Codes |
 |---|---:|
-| `common_causes` and `handling` both written | 907 |
+| `common_causes` and `handling` both written | 904 |
 | one of the two written, the other `TBD` or empty | 4 |
-| neither written (`TBD` or empty) | 3139 |
-| `settled` | 154 |
-| `pending` | 3896 |
-| all active codes | 4050 |
+| neither written (`TBD` or empty) | 3138 |
+| `settled` | 153 |
+| `pending` | 3893 |
+| all active codes | 4046 |
 
 ## By owner
 
 | Owner | Codes | Active | Text written | Settled |
 |---|---:|---:|---:|---:|
 | [actingctl](actingctl.md) | 210 | 205 | 43 | 8 |
-| [actingd](actingd.md) | 157 | 155 | 100 | 85 |
+| [actingd](actingd.md) | 157 | 151 | 97 | 84 |
 | [actinglab](actinglab.md) | 48 | 47 | 47 | 0 |
 | [actinglab-mcp](actinglab-mcp.md) | 3 | 2 | 2 | 0 |
 | [actingledger](actingledger.md) | 4 | 4 | 0 | 0 |
@@ -81,4 +81,4 @@ here.
 | [scheduler](scheduler.md) | 14 | 14 | 0 | 0 |
 | [selection-policy](selection-policy.md) | 27 | 27 | 0 | 0 |
 | [vision-ffi](vision-ffi.md) | 4 | 4 | 1 | 0 |
-| all | 4141 | 4050 | 907 | 154 |
+| all | 4141 | 4046 | 904 | 153 |

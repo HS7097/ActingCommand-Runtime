@@ -10,7 +10,6 @@
 //! the host records it as the `config.subsystems` and `config.parameters.<section>` facts.
 
 use crate::codes::ActingdCode;
-use crate::monitor_retry::PolicyMonitorSettings;
 use actingcommand_contract::outcome::{CauseRelation, Code, Outcome};
 use actingcommand_contract::{
     ConfigParameter, ConfigParameterSource, ConfigSubsystem, FactScalar, InstanceId,
@@ -51,8 +50,6 @@ pub(super) struct ManifestInputs<'a> {
     pub(super) policy_configured: bool,
     /// The configured `policy.catalog_transition` (Workflow #361 A), reported only when set.
     pub(super) catalog_transition: Option<&'a CatalogTransitionRequest>,
-    /// `policy.monitor` (Workflow #397), reported with an assembled `policy` section.
-    pub(super) policy_monitor: Option<PolicyMonitorParameters>,
     pub(super) vision_provider_configured: bool,
     pub(super) instances_count: usize,
     pub(super) instances_deferred_count: usize,
@@ -61,17 +58,6 @@ pub(super) struct ManifestInputs<'a> {
     /// section, every configured instance in declaration order; D1c and Workflow #385 P-c: the
     /// sections before it, the `performance` section among them).
     pub(super) mechanism_parameters: Vec<ConfigParameter>,
-}
-
-/// The effective `policy.monitor` settings (Workflow #397) and which of them the file named.
-/// They are actingd's own, not the host's, so they are reported as `assemble` resolved them.
-#[derive(Clone, Copy)]
-pub(super) struct PolicyMonitorParameters {
-    pub(super) settings: PolicyMonitorSettings,
-    pub(super) io_timeout_explicit: bool,
-    pub(super) retry_limit_explicit: bool,
-    pub(super) retry_backoff_explicit: bool,
-    pub(super) retry_backoff_max_explicit: bool,
 }
 
 pub(super) fn build(inputs: &ManifestInputs<'_>) -> Result<RuntimeConfigManifest, Code> {
@@ -403,35 +389,8 @@ pub(super) fn build(inputs: &ManifestInputs<'_>) -> Result<RuntimeConfigManifest
             ),
         ]);
     }
-    if let Some(monitor) = inputs.policy_monitor {
-        let settings = monitor.settings;
-        parameters.extend([
-            ConfigParameter {
-                key: "policy.monitor.io_timeout_ms".to_owned(),
-                value: duration_ms(settings.io_timeout)?,
-                source: explicit_or_default(monitor.io_timeout_explicit),
-                settable: false,
-            },
-            ConfigParameter {
-                key: "policy.monitor.retry_limit".to_owned(),
-                value: FactScalar::Integer(i64::from(settings.retry_limit)),
-                source: explicit_or_default(monitor.retry_limit_explicit),
-                settable: false,
-            },
-            ConfigParameter {
-                key: "policy.monitor.retry_backoff_ms".to_owned(),
-                value: duration_ms(settings.retry_backoff)?,
-                source: explicit_or_default(monitor.retry_backoff_explicit),
-                settable: false,
-            },
-            ConfigParameter {
-                key: "policy.monitor.retry_backoff_max_ms".to_owned(),
-                value: duration_ms(settings.retry_backoff_max)?,
-                source: explicit_or_default(monitor.retry_backoff_max_explicit),
-                settable: false,
-            },
-        ]);
-    }
+    // Workflow #513 A2: `policy.monitor` is retired, so a `policy` section reports no
+    // `policy.monitor.*` row.
     if let Some(mumu_root) = inputs.mumu_root {
         parameters.push(explicit(
             "mumu_root",
