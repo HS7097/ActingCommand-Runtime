@@ -79,6 +79,20 @@
 //   bound to the phone's serial and paused `instance.device_changed`.
 // - `instha_a4_an_android_handset_in_a_device_group_is_refused`: `device_group_unsupported` of
 //   either row before anything is read or written.
+// Workflow #513 B0 (`--like` beside the emulator's three parameters; `l2` no longer counts it among
+// a handset's parameters):
+// - `b0_e1_an_emulator_like_another_takes_its_four_members_running_or_not`: with the Runtime
+//   running and stopped, the new entry is the emulator's six members, then the `startup_package`,
+//   `recognition_package`, `resource_package` and `start_emulator` of the `--like` entry in that
+//   order (not its own order), nothing else of it, then `start_paused` while stopped; the file
+//   otherwise as it was; `added` and the journal's input name `like` and `copied`.
+// - `b0_e2_each_member_only_when_named_and_without_like_as_before`: without `--like` the file is
+//   the old one with the entry of before and its row, byte for byte, and `added` names neither;
+//   `--like` an entry that names two of the four, or only `start_emulator` `false`, takes those.
+// - `b0_e3_a_like_of_another_server_game_or_device_is_refused`: an alias no entry has, an
+//   emulator of another server or game and a handset's entry are each `instance_invalid` with
+//   `aliases` and `game`, nothing written; a handset's `--like` of the other server's emulator
+//   still takes its `startup_package` alone, its `added` as before.
 // The machine is the fake host of `fixture.rs`: no device, no emulator, no sleep; every root is a
 // temporary folder with neutral files, and every key is made up.
 
@@ -596,10 +610,10 @@ fn insth_l2_the_handset_form_and_the_emulator_form_do_not_mix() {
         params[name] = emulator_add[name].clone();
         cases.push(("instance device", params, flag, "conflicting"));
     }
+    // Workflow #513 B0: `--like` is an emulator's too now (`b0_e1` to `b0_e3`).
     for (name, flag, value) in [
         ("device_key", "--device-key", json!(listed_key())),
         ("device_group", "--device-group", json!(GROUP)),
-        ("like", "--like", json!("neutral.a")),
     ] {
         let mut params = emulator_add.clone();
         params[name] = value;
@@ -2186,4 +2200,399 @@ fn instha_a4_an_android_handset_in_a_device_group_is_refused() {
     assert_eq!((tree(&root), live_files(&state_of(&root))), before);
     assert!(calls(&host).is_empty(), "{:?}", calls(&host));
     assert!(host.acib_calls.borrow().is_empty());
+}
+
+// Workflow #513 B0 (0.12.129; contracts/install-cli.md, "An emulator like another"): `--like`
+// beside the emulator's three parameters, on the same fake roots.
+
+/// Workflow #513 B0: `instance add <alias> --game <GAME> --server <SERVER> --mumu-index <index>
+/// --touch-backend neutral-touch --capture-backend neutral-capture`, with the members of `more`.
+fn emulator_params(alias: &str, index: u16, more: Value) -> Value {
+    let mut params = json!({
+        "alias": alias,
+        "game": GAME,
+        "server": SERVER,
+        "mumu_index": index,
+        "touch_backend": "neutral-touch",
+        "capture_backend": "neutral-capture",
+    });
+    if let Value::Object(more) = more {
+        for (name, value) in more {
+            params[name.as_str()] = value;
+        }
+    }
+    params
+}
+
+/// Workflow #513 B0: the configuration of `root` changed by `change`, written back in the module's
+/// encoding.
+fn rewrite_config(root: &Path, change: impl FnOnce(&mut Value)) {
+    let mut config = config_of(root);
+    change(&mut config);
+    fs::write(root.join(CONFIG), encoded(&config)).expect("the configuration");
+}
+
+/// Workflow #513 B0: `config` without the entry and the row of `alias`.
+fn without_instance(config: &Value, alias: &str) -> Value {
+    let mut without = config.clone();
+    for pointer in ["/instances", "/policy/facts/instances"] {
+        if let Some(Value::Array(items)) = without.pointer_mut(pointer) {
+            items.retain(|item| item["alias"] != alias && item["instance_id"] != alias);
+        }
+    }
+    without
+}
+
+#[test]
+fn b0_e1_an_emulator_like_another_takes_its_four_members_running_or_not() {
+    let temp = TempDir::new().expect("tempdir");
+    let four = [
+        "startup_package",
+        "recognition_package",
+        "resource_package",
+        "start_emulator",
+    ];
+    for running_runtime in [true, false] {
+        let name = if running_runtime {
+            "like-running"
+        } else {
+            "like-stopped"
+        };
+        let host = FakeHost::new(&temp.path().join(format!("{name}-work")));
+        let root = installed(temp.path(), name, &host);
+        // `neutral.a` names the four, `start_emulator` before `resource_package`, beside its
+        // `display_safe_area` and `idle`, which no entry takes from it.
+        rewrite_config(&root, |config| {
+            config["instances"][0]["start_emulator"] = json!(true);
+            config["instances"][0]["resource_package"] = json!("packages/neutral-resources.zip");
+        });
+        if running_runtime {
+            host.runtime.boot(&["neutral.a", "neutral.b"]);
+            host.runtime
+                .registers_at_start
+                .borrow_mut()
+                .push("neutral.c".to_owned());
+        }
+        let old = config_of(&root);
+
+        let (line, exit) = rescue_line(
+            &host,
+            &root,
+            "instance add",
+            emulator_params("neutral.c", 2, json!({"like": "neutral.a"})),
+        );
+        assert_eq!(exit, 0, "{name}: {line}");
+        assert_eq!(top_code(&line), "install_command_done", "{name}: {line}");
+
+        // The entry: the emulator's six members, then the four in their order, nothing else of
+        // `neutral.a`, then `start_paused` while stopped.
+        let config = config_of(&root);
+        let entry = member_of(&config, "/instances", "alias", "neutral.c").expect("the entry");
+        let id = entry["instance_id"]
+            .as_str()
+            .expect("an instance id")
+            .to_owned();
+        let mut expected = json!({
+            "alias": "neutral.c",
+            "instance_id": id,
+            "application_id": ANDROID_APPLICATION,
+            "instance_index": 2,
+            "touch_backend": "neutral-touch",
+            "capture_backend": "neutral-capture",
+            "startup_package": {"package": "packages/neutral-startup.zip"},
+            "recognition_package": {"package": "packages/neutral-recognition.zip"},
+            "resource_package": "packages/neutral-resources.zip",
+            "start_emulator": true,
+        });
+        let mut names = vec![
+            "alias",
+            "instance_id",
+            "application_id",
+            "instance_index",
+            "touch_backend",
+            "capture_backend",
+        ];
+        names.extend(four);
+        if !running_runtime {
+            expected["start_paused"] = json!(true);
+            names.push("start_paused");
+        }
+        assert_eq!(*entry, expected, "{name}");
+        assert_eq!(names_of(entry), names, "{name}");
+        // The file differs from the old one by the entry and its row alone.
+        assert_eq!(without_instance(&config, "neutral.c"), old, "{name}");
+        assert_eq!(
+            member_of(
+                &config,
+                "/policy/facts/instances",
+                "instance_id",
+                "neutral.c"
+            ),
+            Some(&row("neutral.c")),
+            "{name}"
+        );
+
+        // `added` and the journal's input name `like` and the members taken, after the three.
+        let mut added = vec![
+            "alias",
+            "instance_id",
+            "game",
+            "server",
+            "instance_index",
+            "touch_backend",
+            "capture_backend",
+            "like",
+            "copied",
+            "capabilities_from",
+            "pause_reason",
+            "application_id",
+            "application_id_from",
+        ];
+        if !running_runtime {
+            added.push("start_paused");
+        }
+        assert_eq!(names_of(&line["added"]), added, "{name}: {line}");
+        assert_eq!(line["added"]["like"], "neutral.a", "{name}: {line}");
+        assert_eq!(line["added"]["copied"], json!(four), "{name}: {line}");
+        let (_, journal) = change_journal(&root, &line).expect("the journal");
+        let input = &journal["inputs"]["instance_add"];
+        assert_eq!(names_of(input), added, "{name}: {journal}");
+        assert_eq!(input["copied"], json!(four), "{name}: {journal}");
+        if running_runtime {
+            assert_eq!(
+                host.runtime.pause_of("neutral.c").as_deref(),
+                Some("instance.added"),
+                "{name}"
+            );
+        } else {
+            assert_eq!(line["runtime_running"], json!(false), "{name}: {line}");
+        }
+    }
+}
+
+#[test]
+fn b0_e2_each_member_only_when_named_and_without_like_as_before() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let root = installed(temp.path(), "partial", &host);
+    // `neutral.b` names `start_emulator` `false` alone of the four.
+    rewrite_config(&root, |config| {
+        config["instances"][1]["start_emulator"] = json!(false);
+    });
+
+    // Without `--like`: the old file with the entry of before and its row, byte for byte; `added`
+    // names neither `like` nor `copied`.
+    let old = config_of(&root);
+    let (line, exit) = rescue_line(
+        &host,
+        &root,
+        "instance add",
+        emulator_params("neutral.c", 2, json!({})),
+    );
+    assert_eq!(exit, 0, "{line}");
+    let id = line["added"]["instance_id"].clone();
+    let mut expected = old.clone();
+    if let Some(Value::Array(items)) = expected.pointer_mut("/instances") {
+        items.push(json!({
+            "alias": "neutral.c",
+            "instance_id": id,
+            "application_id": ANDROID_APPLICATION,
+            "instance_index": 2,
+            "touch_backend": "neutral-touch",
+            "capture_backend": "neutral-capture",
+            "start_paused": true,
+        }));
+    }
+    if let Some(Value::Array(items)) = expected.pointer_mut("/policy/facts/instances") {
+        items.push(row("neutral.c"));
+    }
+    assert_eq!(
+        fs::read(root.join(CONFIG)).expect("the configuration"),
+        encoded(&expected)
+    );
+    assert_eq!(
+        names_of(&line["added"]),
+        [
+            "alias",
+            "instance_id",
+            "game",
+            "server",
+            "instance_index",
+            "touch_backend",
+            "capture_backend",
+            "capabilities_from",
+            "pause_reason",
+            "application_id",
+            "application_id_from",
+            "start_paused"
+        ],
+        "{line}"
+    );
+
+    // `--like` an entry that names two of the four, and one that names `start_emulator` `false`
+    // alone: each new entry takes those, in that order, and `copied` names them.
+    for (alias, index, like, taken) in [
+        (
+            "neutral.d",
+            3,
+            "neutral.a",
+            json!({
+                "startup_package": {"package": "packages/neutral-startup.zip"},
+                "recognition_package": {"package": "packages/neutral-recognition.zip"},
+            }),
+        ),
+        (
+            "neutral.e",
+            4,
+            "neutral.b",
+            json!({"start_emulator": false}),
+        ),
+    ] {
+        let (line, exit) = rescue_line(
+            &host,
+            &root,
+            "instance add",
+            emulator_params(alias, index, json!({"like": like})),
+        );
+        assert_eq!(exit, 0, "{alias}: {line}");
+        let config = config_of(&root);
+        let entry = member_of(&config, "/instances", "alias", alias).expect("the entry");
+        let id = line["added"]["instance_id"].clone();
+        let mut expected = json!({
+            "alias": alias,
+            "instance_id": id,
+            "application_id": ANDROID_APPLICATION,
+            "instance_index": index,
+            "touch_backend": "neutral-touch",
+            "capture_backend": "neutral-capture",
+        });
+        for (member, value) in taken.as_object().expect("the members taken") {
+            expected[member.as_str()] = value.clone();
+        }
+        expected["start_paused"] = json!(true);
+        assert_eq!(*entry, expected, "{alias}");
+        assert_eq!(names_of(entry), names_of(&expected), "{alias}");
+        assert_eq!(line["added"]["like"], like, "{alias}: {line}");
+        assert_eq!(
+            line["added"]["copied"],
+            json!(names_of(&taken)),
+            "{alias}: {line}"
+        );
+    }
+}
+
+#[test]
+fn b0_e3_a_like_of_another_server_game_or_device_is_refused() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let root = installed(temp.path(), "refused", &host);
+    // `neutral.d`, an emulator of the same game on another server, names three of the four;
+    // `neutral.e` is an emulator of another game on the same server.
+    rewrite_config(&root, |config| {
+        let mut other_server =
+            emulator("neutral.d", "instance_0000000000000000000000000000000d", 3);
+        other_server["startup_package"] = json!({"package": "packages/neutral-startup.zip"});
+        other_server["resource_package"] = json!("packages/neutral-resources.zip");
+        other_server["start_emulator"] = json!(true);
+        let mut other_server_row = row("neutral.d");
+        other_server_row["server_id"] = json!("neutral-server-other");
+        let mut other_game_row = row("neutral.e");
+        other_game_row["game_id"] = json!("neutral-game-other");
+        for (pointer, member) in [
+            ("/instances", other_server),
+            (
+                "/instances",
+                emulator("neutral.e", "instance_0000000000000000000000000000000e", 4),
+            ),
+            ("/policy/facts/instances", other_server_row),
+            ("/policy/facts/instances", other_game_row),
+        ] {
+            if let Some(Value::Array(items)) = config.pointer_mut(pointer) {
+                items.push(member);
+            }
+        }
+    });
+
+    // A handset's `--like` is as before: an entry of the same game on any server gives its
+    // `startup_package` and `recognition_package` alone, here the one it names; `added` names no
+    // `copied`.
+    let (line, exit) = rescue_line(
+        &host,
+        &root,
+        "instance add",
+        handset_add(PHONE, json!({"like": "neutral.d"})),
+    );
+    assert_eq!(exit, 0, "{line}");
+    let config = config_of(&root);
+    let entry = member_of(&config, "/instances", "alias", PHONE).expect("the handset's entry");
+    assert_eq!(
+        names_of(entry),
+        [
+            "alias",
+            "instance_id",
+            "application_id",
+            "device",
+            "startup_package",
+            "start_paused"
+        ],
+        "{entry}"
+    );
+    assert_eq!(
+        entry["startup_package"],
+        json!({"package": "packages/neutral-startup.zip"})
+    );
+    assert_eq!(
+        names_of(&line["added"]),
+        [
+            "alias",
+            "instance_id",
+            "game",
+            "server",
+            "device",
+            "like",
+            "capabilities_from",
+            "pause_reason",
+            "application_id",
+            "application_id_from",
+            "start_paused"
+        ],
+        "{line}"
+    );
+
+    // An emulator's `--like`: an alias no entry has, the emulator of another server, the emulator
+    // of another game and the handset's entry are each refused, nothing written.
+    let before = (live_files(&root), live_files(&state_of(&root)));
+    let asked = calls(&host);
+    for like in ["neutral.elsewhere", "neutral.d", "neutral.e", PHONE] {
+        let (refused, exit) = rescue_line(
+            &host,
+            &root,
+            "instance add",
+            emulator_params("neutral.c", 2, json!({"like": like})),
+        );
+        assert_eq!(exit, 1, "{like}: {refused}");
+        assert_eq!(
+            top_code(&refused),
+            "install_command_refused",
+            "{like}: {refused}"
+        );
+        assert_eq!(
+            top_value(&refused, "operation"),
+            "install_instance_add",
+            "{refused}"
+        );
+        assert_eq!(
+            top_value(&refused, "install_refusal"),
+            "instance_invalid",
+            "{refused}"
+        );
+        assert_eq!(top_value(&refused, "aliases"), &json!([like]), "{refused}");
+        assert_eq!(top_value(&refused, "game"), GAME, "{refused}");
+        assert_eq!(
+            (live_files(&root), live_files(&state_of(&root))),
+            before,
+            "{like}"
+        );
+    }
+    assert_eq!(calls(&host), asked);
 }

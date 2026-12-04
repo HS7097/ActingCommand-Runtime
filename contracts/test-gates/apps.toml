@@ -3370,6 +3370,16 @@ tests = [
 ]
 incident = ["#479 INST-HA"]
 
+# Workflow #513 B0 (0.12.129; the coordinator's work order; contracts/install-cli.md, "Instances, the first slice", "An emulator like another"), the Lab's rescue module on fake roots and a fake Runtime: instance add of an emulator takes --like (no longer conflicting beside the emulator's parameters); with the Runtime running and stopped the new entry is the emulator's six members, then the startup_package, recognition_package, resource_package and start_emulator of the like entry in that order, each only when that entry names it (two of them, or start_emulator false alone), nothing else of it, then start_paused while stopped, the file otherwise as it was; added and the journal input name like and copied; without --like the file is the old one with the entry of before and its row byte for byte and added names neither; an alias no entry has, an emulator of another server or game and a handset's entry are instance_invalid with aliases and game, nothing written; a handset's --like of the other server's emulator still takes its startup_package alone and its added names no copied.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-rescue::lib::install::gate_479_inst_h::b0_e1_an_emulator_like_another_takes_its_four_members_running_or_not",
+    "actingcommand-lab-rescue::lib::install::gate_479_inst_h::b0_e2_each_member_only_when_named_and_without_like_as_before",
+    "actingcommand-lab-rescue::lib::install::gate_479_inst_h::b0_e3_a_like_of_another_server_game_or_device_is_refused",
+]
+incident = ["#513 B0"]
+
 # #479 TPL-OFFLINE (0.12.120; brief rd-1123/brief-479-tpl-offline.md; contracts/runtime-config.md, "Template allowance", "Offline"; contracts/lab-operations.json, the parameter template_allowance_milli), actinglab on a synthetic neutral package and saved frame, no Runtime: every offline reading of a saved frame that judges templates takes --template-allowance-milli (MCP template_allowance_milli), an instance's template allowance, and judges by the evaluator's own rule a run takes. One frame and one template whose threshold is 0.024 above its score there: recognize and is-visible fail without it, with 0 and with 20 (reached neither) and pass with 30 (reached allowance, the declared threshold kept); detect-page, current-page and observe see the page that forbids the template without it and the page that requires it with 30; layout probe probes under it. The eleven rows (observe, do, ensure, wait on their --scene paths, recognize, is-visible, detect-page, current-page, tap-target, navigate, layout probe) answer template_allowance_milli only when given, recognize otherwise the same; 81 is validation_failed out_of_range with range_min 0 and range_max 80 (the instance key's range), a word wrong_type, 80 taken, and the --capture forms refuse it conflicting; without it recognize keeps its members and no reader's answer mentions an allowance; the MCP face takes the member and refuses 81.
 [[gate]]
 coverage = "Y"
