@@ -176,6 +176,7 @@
         {"name": "origin_module", "form": "option", "type": "string", "required": false, "note": "the module that recorded the event"},
         {"name": "task_id", "form": "option", "type": "string", "required": false, "note": "a task_id (task_<32 hex>)"},
         {"name": "correlation_id", "form": "option", "type": "string", "required": false, "note": "a correlation_id (correlation_<32 hex>)"},
+        {"name": "task_prefix", "form": "option", "type": "string", "required": false, "note": "only the records of the scheduled runs whose policy task id starts with it (1 to 256 bytes); needs instance (Workflow #512)"},
         {"name": "detail", "form": "option", "type": "enum:brief|summary|payload", "required": false, "default": "brief", "note": "brief rows; summary adds the outcome a record carries; payload adds the projected payload"},
         {"name": "wait_s", "form": "option", "type": "integer", "required": false, "default": "0", "note": "seconds to wait for rows while the first page is empty, 0 to 20"}
       ],

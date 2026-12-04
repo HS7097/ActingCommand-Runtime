@@ -1049,3 +1049,12 @@ tests = [
     "actingcommand-artifact-store::lib::store::tests::seal_keep_a_seal_that_matches_keeps_nothing",
 ]
 incident = ["#503 SEAL-KEEP"]
+
+# Workflow #512 (0.12.130; the coordinator's shape; contracts/global-ledger-query.md, the paragraph of EventQuery.policy_task_prefix): a query's policy task prefix keeps the records of the scheduled runs whose policy task id (the task_id of the run's first policy.dispatch_intent at the read's snapshot) starts with it, judged in the one selection the Runtime's view page and the offline one share. On a formal root whose writer appended, on two instances interleaved, the runs of a daily and a weekly task, a run dispatched by hand and a record of no run on each instance, with pages of two records read on from each cursor to the end: the daily prefix with both instances answers exactly the daily runs' eleven records (their dispatch intents among them) in ledger order, without a gap or a repeat; it is AND with an error severity bound and with an event type (each keeping some of them, not all); with the first instance alone only that instance's daily runs; a prefix no task id starts with answers nothing; a query with the prefix and no instance condition is refused invalid_event_query_policy_task_prefix_filter before any read; the Runtime's pages (GlobalLedger::project_view_page) and the offline ones (query_view_page on the snapshot GlobalLedger::open_metadata opens) answer alike (1). On a smaller fixture, the in-memory indexes (the segment store's view pages) and the writer's history read (GlobalLedger::query and query_page, on the segment store and on a formal root) answer exactly the daily runs' records too (2).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger-forensics::lib::views::gate_512::t512_a_task_prefix_reads_its_runs_alike_online_and_offline",
+    "actingcommand-ledger::lib::global::tests::gate_512::t512_the_in_memory_indexes_and_the_history_read_judge_a_task_prefix_alike",
+]
+incident = ["#512"]

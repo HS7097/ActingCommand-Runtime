@@ -3629,6 +3629,13 @@ impl RuntimeSubscriptionRequest {
     }
 
     pub fn validate(&self) -> RuntimeContractResult<()> {
+        // Workflow #512: a subscription matches each record alone, so it takes no policy task
+        // prefix, which reads the record's run (a view page evaluates it).
+        if self.query.policy_task_prefix.is_some() {
+            return Err(RuntimeContractError::new(
+                RuntimeContractCode::InvalidRuntimeSubscriptionRequest,
+            ));
+        }
         self.query
             .validate()
             .map_err(|_| RuntimeContractError::new(RuntimeContractCode::InvalidEventQueryBounds))?;

@@ -843,7 +843,22 @@ pub struct EventQuery {
     pub frame_id: Option<FrameId>,
     pub action_id: Option<ActionId>,
     pub recognition_id: Option<RecognitionId>,
+    /// Workflow #512: matches only a record of a scheduled run whose policy task id (the `task_id`
+    /// of the run's `policy.dispatch_intent`, the id `list_contained_runs` compares its
+    /// `task_prefix` with) starts with this text, byte for byte: a record whose `run_id` link names
+    /// such a run, the records a query by that `run_id` reads. A record of no run, or of a run
+    /// dispatched by hand (it has no dispatch intent), never matches. AND with every other
+    /// condition. Only with an instance condition (`instance_id` or a non-empty `instance_ids`),
+    /// non-empty and at most [`MAX_EVENT_QUERY_POLICY_TASK_PREFIX_BYTES`] bytes. A view page
+    /// evaluates it (the ledger's page selection, online and offline); a subscription does not
+    /// take it. Absent, it is no constraint and leaves the serialized query unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy_task_prefix: Option<String>,
 }
+
+/// Workflow #512: the longest `EventQuery::policy_task_prefix`, in bytes: the run list's
+/// `task_prefix` bound (`MAX_QUERY_RUNS_TASK_PREFIX_BYTES`), which compares with the same id.
+pub const MAX_EVENT_QUERY_POLICY_TASK_PREFIX_BYTES: usize = crate::MAX_QUERY_RUNS_TASK_PREFIX_BYTES;
 
 const MAX_EXCLUDED_EVENT_TYPES: usize = 32;
 /// Workflow #389 MCP-2 (MCP-0 command table v1.1 §4.2): the most types `event_types` lists.
@@ -894,6 +909,15 @@ impl EventQuery {
                 "query",
             ));
         }
+        // Workflow #512: a policy task prefix is non-empty and within its bound.
+        if self.policy_task_prefix.as_ref().is_some_and(|prefix| {
+            prefix.is_empty() || prefix.len() > MAX_EVENT_QUERY_POLICY_TASK_PREFIX_BYTES
+        }) {
+            return Err(SanitizationError::new(
+                SanitizationCode::InvalidEventQueryPolicyTaskPrefixFilter,
+                "policy_task_prefix",
+            ));
+        }
         if self
             .from_timestamp_unix_ms
             .zip(self.to_timestamp_unix_ms)
@@ -908,9 +932,25 @@ impl EventQuery {
                 "query",
             ));
         }
+        // Workflow #512: a policy task prefix reads the runs of the instances the query names; it
+        // is checked last, so a query refused here keeps every other rule (a caller that adds the
+        // instance later, as the Lab resolves its selector, reads the field).
+        if self.policy_task_prefix.is_some()
+            && self.instance_id.is_none()
+            && self.instance_ids.is_empty()
+        {
+            return Err(SanitizationError::new(
+                SanitizationCode::InvalidEventQueryPolicyTaskPrefixFilter,
+                EVENT_QUERY_POLICY_TASK_PREFIX_INSTANCE_RULE,
+            ));
+        }
         Ok(())
     }
 }
+
+/// Workflow #512: the field of the refusal of a policy task prefix without an instance condition
+/// (`SanitizationError::field`), the last rule `EventQuery::validate` checks.
+pub const EVENT_QUERY_POLICY_TASK_PREFIX_INSTANCE_RULE: &str = "policy_task_prefix_instance";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1004,3 +1044,8 @@ mod gate_411_b37;
 #[cfg(test)]
 #[path = "event/gate_482_k1s2.rs"]
 mod gate_482_k1s2;
+
+// Workflow #512: the event query's `policy_task_prefix`, its rule and its serialization.
+#[cfg(test)]
+#[path = "event/gate_512.rs"]
+mod gate_512;

@@ -233,7 +233,8 @@ pub fn flags_of(command: &str, action: Option<&str>) -> Option<&'static [&'stati
         // Workflow #389 MCP-14: the list flags of `codes`; its code is a positional word.
         "codes" => &["--prefix", "--owner", "--limit", "--cursor"],
         // Workflow #389 MCP-1: `events`, one flag per parameter of `ac_events`
-        // (`events::PARAMETERS`); MCP-2 adds `--event-types` and `--fact-key`.
+        // (`events::PARAMETERS`); MCP-2 adds `--event-types` and `--fact-key`, Workflow #512
+        // `--task-prefix`.
         "events" => &[
             "--state-root",
             "--instance",
@@ -253,6 +254,7 @@ pub fn flags_of(command: &str, action: Option<&str>) -> Option<&'static [&'stati
             "--run-id",
             "--request-id",
             "--correlation-id",
+            "--task-prefix",
             "--detail",
             "--limit",
             "--cursor",

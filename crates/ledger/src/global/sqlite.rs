@@ -2,7 +2,9 @@
 
 //! Candidate durable medium. Typed semantics remain in EventStore/GlobalLedger.
 
-use super::history::{HistorySelection, LabRelations, LinkSet, ScopeExtent};
+use super::history::{
+    HistorySelection, LabRelations, LinkSet, PolicyTaskRuns, ScopeExtent, dispatched_task_id,
+};
 use super::index::{IndexChange, IndexRows};
 use super::projection::{EventIndexes, LAB_ANCHOR_SOURCE, LAB_ANCHOR_TYPE, LabKeys};
 use super::read_only::check_read_budget;
@@ -2559,6 +2561,8 @@ impl ViewReader<'_> {
             .transpose()?;
         let selection = HistorySelection::of(query);
         let selection_limit = usize::from(request.limit()) + 1;
+        // Workflow #512: the query's policy task prefix, each run judged as of the snapshot.
+        let mut runs = PolicyTaskRuns::of(query, snapshot);
         if let Some(value) = observation {
             value.selection_limit = LedgerProjectViewCount::from_len(selection_limit);
             value.select_sequences.begin(Instant::now());
@@ -2573,7 +2577,7 @@ impl ViewReader<'_> {
                 request.cursor().is_none(),
                 memo.as_deref_mut(),
             ),
-            (selection_lab, linked.as_mut()),
+            (selection_lab, linked.as_mut(), runs.as_mut()),
             read,
         );
         if let Some(value) = observation {
@@ -2652,13 +2656,22 @@ impl ViewReader<'_> {
     /// the bound cuts them off there, the selection ends just before that row (`SpanRead::Stopped`
     /// at the sequence before it), or is refused when no sequence after the page's cursor
     /// precedes it.
+    ///
+    /// Workflow #512: `lab.2`, the query's policy task prefix (`PolicyTaskRuns`), judges each
+    /// row the rest of the selection keeps by its run, looking each run up once per page
+    /// (`run_policy_task_id`); a lookup the bound interrupts ends the selection just before its
+    /// row, as M1's read does.
     fn select_view_rows(
         &self,
         connection: &Connection,
         (selection, view): (&HistorySelection<'_>, Option<&ViewCondition>),
         (after, snapshot): (u64, u64),
         (limit, first_page, memo): (usize, bool, Option<&mut SnapshotMemo>),
-        (lab, mut linked): (&LabRelations, Option<&mut LinkedRelations>),
+        (lab, mut linked, mut runs): (
+            &LabRelations,
+            Option<&mut LinkedRelations>,
+            Option<&mut PolicyTaskRuns<'_>>,
+        ),
         (work, page_rows, scan_rows): (&ReadWork, usize, usize),
     ) -> GlobalLedgerResult<(Vec<LedgerEventMetadata>, Option<u64>)> {
         // LN-7 (#422): a page of no rows selects none; asking a statement for no rows would read
@@ -2711,7 +2724,7 @@ impl ViewReader<'_> {
                 (selection, view),
                 (cursor, end),
                 (limit, &mut selected),
-                (lab, linked.as_deref_mut()),
+                (lab, linked.as_deref_mut(), runs.as_deref_mut()),
                 (work, page_rows),
             );
             work.exempt(false);
@@ -2736,7 +2749,11 @@ impl ViewReader<'_> {
         (selection, view): (&HistorySelection<'_>, Option<&ViewCondition>),
         (after, end): (u64, u64),
         (limit, selected): (usize, &mut Vec<LedgerEventMetadata>),
-        (lab, mut linked): (&LabRelations, Option<&mut LinkedRelations>),
+        (lab, mut linked, mut runs): (
+            &LabRelations,
+            Option<&mut LinkedRelations>,
+            Option<&mut PolicyTaskRuns<'_>>,
+        ),
         (work, page_rows): (&ReadWork, usize),
     ) -> GlobalLedgerResult<SpanRead> {
         let query = selection.query;
@@ -2762,7 +2779,24 @@ impl ViewReader<'_> {
             for event in page {
                 cursor = event.sequence();
                 let going_on = work.visit();
-                if selection.selects(&event) && in_view(query.view, &event, lab) {
+                let mut kept = selection.selects(&event) && in_view(query.view, &event, lab);
+                // Workflow #512: the row's run, judged once per page by its first dispatch intent
+                // at the snapshot. A lookup the bound interrupts ends the page before the row:
+                // every sequence before it was examined. (A page's first span, of one sequence,
+                // runs its lookup past the budget, `ReadWork::exempt`, so the page always goes
+                // past its cursor.)
+                if kept && let Some(runs) = runs.as_deref_mut() {
+                    kept = match runs.admits(&event, |run, through| {
+                        run_policy_task_id(self.database, connection, run, through)
+                    }) {
+                        Ok(admitted) => admitted,
+                        Err(error) if work.interrupted(&error) => {
+                            return Ok(SpanRead::Stopped(cursor.saturating_sub(1)));
+                        }
+                        Err(error) => return Err(error),
+                    };
+                }
+                if kept {
                     // M1: the page's first own row that names a request, a correlation or a run
                     // reads the relations; a cut read ends the page before it.
                     if let Some(linked) = linked.as_deref_mut()
@@ -3145,6 +3179,32 @@ fn time_start(connection: &Connection, since: u64) -> GlobalLedgerResult<Option<
             LedgerLocation::ReadSqliteRow.location(),
         )),
     }
+}
+
+/// Workflow #512: the policy task id of `run` as of `through` (`PolicyTaskRuns`): the `task_id`
+/// of the run's first `policy.dispatch_intent` at or before `through`, `None` for a run without
+/// one. One statement driven by the run's link index (`ledger_links_run`, the event type written
+/// with a `+`, `history_statement`), as a query by the run reads it: it reads the run's link rows
+/// in ledger order up to its first intent, which the Runtime records as the run's first record,
+/// or all of them through `through` for a run without one, and authenticates at most one record.
+fn run_policy_task_id(
+    database: &RuntimeDatabase,
+    connection: &Connection,
+    run: &RunId,
+    through: u64,
+) -> GlobalLedgerResult<Option<String>> {
+    let query = PolicyTaskRuns::intent_query(*run);
+    let intents = read_history_rows(
+        database,
+        connection,
+        (&HistorySelection::of(&query), None),
+        (0, through),
+        1,
+    )?;
+    Ok(intents
+        .first()
+        .and_then(dispatched_task_id)
+        .map(str::to_owned))
 }
 
 /// #422 LN-WS (R1): the statement bound of a read on the shared connection, installed while the
@@ -4882,6 +4942,14 @@ fn history_statement(
         for instance_id in &query.instance_ids {
             values.push(SqlValue::Text(views::key(instance_id)?));
         }
+    }
+    // Workflow #512: a policy task prefix keeps only records of a run (the run's dispatch intent
+    // is judged after the statement, `PolicyTaskRuns`). The term is written with a `+`, so the
+    // run's link index never drives the statement for it: the query's instance condition, which
+    // the prefix requires, or another indexed condition does.
+    if query.policy_task_prefix.is_some() {
+        links = true;
+        clauses.push("+l.run_id IS NOT NULL".to_owned());
     }
     if let Some(decision) = selection.decision_id {
         clauses.push(format!(
