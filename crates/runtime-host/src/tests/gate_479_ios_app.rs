@@ -4,8 +4,10 @@
 // commands"; the coordinator's work order rd-1123/brief-479-ios-app.md): a bound iOS handset's
 // application commands run through `acib`, a scripted child behind the registration's launcher
 // (`gate_479_f3a`'s), on the registry's own registration. Launch, stop and restart complete, each
-// stop naming `--via archived`; a stop that leaves the application running, no `acib` and a child
-// out of time each fail that command alone with their cause, fencing nothing; a child that cannot
+// command naming `--via appservice` and each stop `--signal kill` (Workflow #479 IOS-APPSVC-RT,
+// 0.12.131; the answers are those `acib` prints on that way); a stop that leaves the application
+// running, no `acib` and a child out of time each fail that command alone with their cause,
+// fencing nothing; a child that cannot
 // be ended fences its handset alone; the handset stays unscheduled (its availability withdrawn
 // under `device_system:ios`, its input refused); an Android handset's application command takes
 // the adb path as before. The scripted child's time is its own, so no clock is read here. The key
@@ -29,33 +31,34 @@ use actingcommand_contract::codes::SharedCode;
 /// The bundle the stand-in registration configures (`stand_in_registration`).
 const BUNDLE: &str = "neutral.application";
 
-/// `acib launch`'s answer: the bundle installed and launched, its pid.
+/// `acib launch --via appservice`'s answer: the bundle installed and launched, its pid.
 fn launched() -> Child {
     Child::answering(
         format!(
-            "{{\"command\":\"launch\",\"device\":3,\"bundle\":\"{BUNDLE}\",\"relaunch\":false,\"installed\":true,\"pid\":2357}}\n"
+            "{{\"command\":\"launch\",\"device\":3,\"bundle\":\"{BUNDLE}\",\"via\":\"appservice\",\"relaunch\":false,\"installed\":true,\"pid\":2357,\"stage_ms\":{{\"usbmuxd\":2,\"application_lookup\":42,\"proxy_tunnel\":46,\"discovery_handshake\":18,\"service_connection\":0,\"launch_request\":148}}}}\n"
         )
         .into_bytes(),
         true,
     )
 }
 
-/// `acib stop --via archived`'s answer: the application ended.
+/// `acib stop --via appservice --signal kill`'s answer: the application ended.
 fn stopped() -> Child {
     Child::answering(
         format!(
-            "{{\"command\":\"stop\",\"device\":3,\"bundle\":\"{BUNDLE}\",\"via\":\"archived\",\"installed\":true,\"was_running\":true,\"signalled\":[2357],\"remaining\":[],\"running\":false,\"extension_pids\":[],\"located\":181}}\n"
+            "{{\"command\":\"stop\",\"device\":3,\"bundle\":\"{BUNDLE}\",\"via\":\"appservice\",\"signal\":\"kill\",\"installed\":true,\"was_running\":true,\"signalled\":[2357],\"replies\":[{{\"pid\":2357,\"reply\":\"answered\"}}],\"remaining\":[],\"running\":false,\"extension_pids\":[],\"located\":181,\"reached\":{{\"kill_requests\":true,\"look_connection\":true,\"looks_after_kills\":true}}}}\n"
         )
         .into_bytes(),
         true,
     )
 }
 
-/// `acib stop --via archived`'s answer: the application still runs after the kill.
+/// `acib stop --via appservice --signal kill`'s answer: the application still runs after the
+/// signal.
 fn still_running() -> Child {
     Child::answering(
         format!(
-            "{{\"command\":\"stop\",\"device\":3,\"bundle\":\"{BUNDLE}\",\"via\":\"archived\",\"installed\":true,\"was_running\":true,\"signalled\":[2357],\"remaining\":[2357],\"running\":true,\"extension_pids\":[],\"located\":181,\"problem\":\"still_running\"}}\n"
+            "{{\"command\":\"stop\",\"device\":3,\"bundle\":\"{BUNDLE}\",\"via\":\"appservice\",\"signal\":\"kill\",\"installed\":true,\"was_running\":true,\"signalled\":[2357],\"replies\":[{{\"pid\":2357,\"reply\":\"answered\"}}],\"remaining\":[2357],\"running\":true,\"extension_pids\":[],\"located\":181,\"application_located\":\"directly_inside\",\"reached\":{{\"kill_requests\":true,\"look_connection\":true,\"looks_after_kills\":true}},\"problem\":\"still_running\"}}\n"
         )
         .into_bytes(),
         false,
@@ -113,9 +116,11 @@ fn verbs_after_start(acib: &ScriptedAcib) -> Vec<String> {
 }
 
 /// Each command's success: on a bound iOS handset a launch, a stop and a restart complete, one
-/// `acib launch`, one `acib stop --via archived`, and a stop then a launch; each child names the
-/// handset's key and the configured bundle, a stop always its way, none the salt; one
-/// `application.completed` each. Workflow #479 IOS-RUN (adapted): after the start's preparation.
+/// `acib launch --via appservice`, one `acib stop --via appservice --signal kill`, and a stop then
+/// a launch; each child names the handset's key and the configured bundle, its way always and a
+/// stop its signal, none the salt; one `application.completed` each. Workflow #479 IOS-RUN
+/// (adapted): after the start's preparation. Workflow #479 IOS-APPSVC-RT (adapted): the way and
+/// the signal.
 #[test]
 fn ios_app_h1_a_bound_ios_handsets_launch_stop_and_restart_complete_through_acib() {
     const ALIAS: &str = "neutral.iphone";
@@ -168,12 +173,18 @@ fn ios_app_h1_a_bound_ios_handsets_launch_stop_and_restart_complete_through_acib
                 .any(|pair| pair == ["--bundle", BUNDLE]),
             "{arguments:?}"
         );
+        assert!(
+            arguments
+                .windows(2)
+                .any(|pair| pair == ["--via", "appservice"]),
+            "each command names its way: {arguments:?}"
+        );
         assert_eq!(
             arguments
                 .windows(2)
-                .any(|pair| pair == ["--via", "archived"]),
+                .any(|pair| pair == ["--signal", "kill"]),
             arguments.first().map(String::as_str) == Some("stop"),
-            "a stop names its way, a launch none: {arguments:?}"
+            "a stop names its signal, a launch none: {arguments:?}"
         );
         assert!(arguments.iter().all(|argument| !argument.contains(SALT)));
     }
