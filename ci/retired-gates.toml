@@ -2098,6 +2098,6 @@ covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_bu
 [[retired]]
 fragment = "host"
 test = "actingcommand-runtime-host::lib::tests::gate_513_b1_1a::b1_1a_3_an_apply_no_part_a_hash_out_of_form_and_no_reader_are_refused_before_any_read"
-ruling = "Workflow #513 B1-1b (Runtime 0.12.131; the coordinator's work order on board #513: the apply of one instance added is served)"
+ruling = "Workflow #513 B1-1b (Runtime 0.12.132; the coordinator's work order on board #513: the apply of one instance added is served)"
 reason = "Renamed: the test also pinned that an apply (dry_run false) was refused unsupported_change with no record; since B1-1b an apply is served and recorded as its class records it, so that case left the test and its name."
 covered_by = "actingcommand-runtime-host::lib::tests::gate_513_b1_1a::b1_1a_3_no_part_a_hash_out_of_form_and_no_reader_are_refused_before_any_read, in the host.toml row of Workflow #513 B1-1a (the dry run's own refusals before any read), and gate_513_b1_1b in the host.toml row of Workflow #513 B1-1b (the apply and its refusals)."

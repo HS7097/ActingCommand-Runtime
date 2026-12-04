@@ -1046,7 +1046,8 @@ changed `instance_id` and a private binding row that differs are refused `unsupp
 private binding file is compared whole, so once a handset is bound again after the start every dry
 run answers `unsupported_change` until the Runtime restarts. One `ApplyInstanceChange` runs at a time.
 
-**The apply and the dry run** (Workflow #513 B1-1b, 0.12.131; the coordinator's shape). An apply
+**The apply and the dry run** (Workflow #513 B1-1b, since 0.12.132; the coordinator's shape;
+Runtime 0.12.131 serves the dry run alone and refuses every apply `unsupported_change`). An apply
 (`dry_run` `false`) names no `part` (`candidate_name_invalid`): the Runtime reads its configuration
 file itself, where its start read it, with the same reader, its sha256 `config_sha256`, and judges
 it with the dry run's steps and checks. It applies one change: one emulator or fixture instance

@@ -25,7 +25,7 @@ Workflow #513 B1-1a (since 0.12.131): a running Runtime tells which one instance
 beside its configuration file changes against the file layer in use (`ApplyInstanceChange` with
 `dry_run`, [runtime-interface.md](runtime-interface.md), "Changing one instance while the Runtime
 runs"): it reads the candidate as its start reads the file and records and changes nothing.
-Workflow #513 B1-1b (since 0.12.131): the apply of one instance added to the configuration file
+Workflow #513 B1-1b (since 0.12.132): the apply of one instance added to the configuration file
 takes that file's layer into effect while the Runtime runs (`ApplyInstanceChange` without
 `dry_run`), as a start of it would: the instruction values in effect restored over it, its
 configuration facts recorded. Any other change of the file still takes effect at the next start.
