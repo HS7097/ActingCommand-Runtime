@@ -349,6 +349,27 @@ impl HostShared {
             Some(manifest) => crate::pack_admission::bound_paths(manifest),
             None => return Ok(()),
         };
+        self.admit_pack_locations(paths, &settings)
+    }
+
+    /// [`Self::check_pack_admission`] of the package locations `paths` (Workflow #513 B1-1b,
+    /// the same admission of the packages of a game an instance added while the Runtime
+    /// runs brought), unless `scheduling.pack_admission.check_after_start` is off.
+    pub(super) fn check_pack_admission_of(&self, paths: BTreeSet<String>) -> RuntimeHostResult<()> {
+        let settings = self.pack_admission_settings()?;
+        if !settings.check_after_start {
+            return Ok(());
+        }
+        self.admit_pack_locations(paths, &settings)
+    }
+
+    /// The admission of each package location of `paths` once under `settings`: a refusal with a
+    /// suspend code suspends its package (Workflow #386 SR-3); it stops once a stop is requested.
+    fn admit_pack_locations(
+        &self,
+        paths: BTreeSet<String>,
+        settings: &actingcommand_runtime_config::PackAdmissionConfig,
+    ) -> RuntimeHostResult<()> {
         for path in paths {
             if self.fatal.is_shutdown_requested() {
                 break;

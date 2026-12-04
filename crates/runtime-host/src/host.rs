@@ -227,9 +227,18 @@ pub(crate) use installation::{
 };
 // Workflow #429 R-0b: what each instance does now (`RuntimeInstanceStatus.activity`, memory only).
 mod instance_activity;
+// Workflow #513 B1-1b: the apply of an `ApplyInstanceChange` that adds one instance.
+mod instance_add;
+#[cfg(test)]
+pub(crate) use instance_add::ApplyStep;
+#[cfg(test)]
+pub(crate) use instance_table::InstanceStateSummary;
 // Workflow #513 B1-1a: `ApplyInstanceChange`, the dry run of a change of one instance's entry.
 mod instance_change;
-pub use instance_change::{InstanceChangeRefusal, InstanceReassembler, ReassembledCandidate};
+pub use instance_change::{
+    AddedInstance, AppliedConfiguration, DeferredInstanceRegistration, DiscoveredPlace,
+    InstanceChangeRefusal, InstanceReassembler, ReassembledCandidate,
+};
 mod instance_discovery;
 // Workflow #389 MCP-4: the instance fact read (register W2).
 mod instance_fact_read;
@@ -2388,6 +2397,11 @@ impl RuntimeHost {
             scheduling_pause_persist_gate: Mutex::new(()),
             instance_table: Mutex::new(instance_table::InstanceTable::default()),
             instance_reassembler: config.instance_reassembler.clone(),
+            instance_registry: OnceLock::new(),
+            instance_change_gate: Mutex::new(()),
+            instance_change_admissions: Mutex::new(Vec::new()),
+            #[cfg(test)]
+            instance_change_stop_for_test: Mutex::new(None),
             emulator_autostart_turn: Mutex::new(emulator_autostart::AutostartTurn::default()),
             emulator_autostart_reports: EmulatorAutostartReports::default(),
             emulator_host_placement: Mutex::new(emulator_host::PlacementAttempts::default()),
@@ -2548,6 +2562,10 @@ impl RuntimeHost {
             #[cfg(test)]
             monitor_loop_held_for_test: AtomicBool::new(false),
             fact_refresh_bindings: Mutex::new(Arc::new(fact_refresh_bindings)),
+            #[cfg(test)]
+            fact_refresh_hooks_for_test: Mutex::new(
+                standard_pack_schedule::FactRefreshHooksForTest::default(),
+            ),
             instance_facts_loaded_at_unix_ms,
             start_facts: Mutex::new(start_report_read::StartFacts::new(
                 started_at_unix_ms,
@@ -2692,7 +2710,7 @@ impl RuntimeHost {
             shared.check_install_preparation()?;
             stages.end(StartStage::Shared);
             let preparation_boundary = || shared.check_install_preparation();
-            let provider = assemble(&mut crate::ProviderStartup {
+            let mut provider_startup = crate::ProviderStartup {
                 ledger: &shared.ledger,
                 events: &shared.events,
                 owner_epoch,
@@ -2700,7 +2718,14 @@ impl RuntimeHost {
                 preparation_boundary: &preparation_boundary,
                 clock: &shared.clock,
                 startup_discovery: startup_discovery?,
-            })?;
+                instance_registry: None,
+            };
+            let provider = assemble(&mut provider_startup)?;
+            // Workflow #513 B1-1b: the backend table's registration of one instance while the
+            // Runtime runs, when the provider offered one; none leaves every apply refused.
+            if let Some(registry) = provider_startup.instance_registry.take() {
+                installation::set_prepared(&shared.instance_registry, registry)?;
+            }
             installation::set_prepared(
                 &shared.execution,
                 ExecutionKernel::new(Arc::clone(&provider)),
@@ -7196,6 +7221,13 @@ impl RuntimeHost {
                 HostLocation::JoinRuntimePackAdmission,
             ),
         );
+        // Workflow #513 B1-1b: the admissions of the games applied instances brought end with
+        // the shutdown request and are joined.
+        shared.record_lifecycle_result(
+            RuntimeLifecycleFailureStage::ShutdownJoin,
+            &mut failure,
+            shared.join_instance_change_admissions(),
+        );
         if let Err(error) = fs::remove_file(&self.info_path)
             && error.kind() != std::io::ErrorKind::NotFound
         {
@@ -7505,23 +7537,7 @@ fn initial_registered_instances(
                 RuntimeErrorCode::RuntimeHalted,
             )
         })?;
-        let emulator_state = match resolved.adb_endpoint() {
-            Some(endpoint) if endpoint.discovered_binding().is_some() => {
-                actingcommand_contract::EmulatorRunningState::observed(
-                    !endpoint.is_pending(),
-                    discovered_at_unix_ms,
-                )
-            }
-            _ => actingcommand_contract::EmulatorRunningState::Unknown,
-        };
-        let registration = RegisteredInstance {
-            instance_alias,
-            instance_id: resolved.instance_id(),
-            audit_endpoint: resolved.audit_endpoint().to_string(),
-            provenance: resolved.provenance(),
-            adb_endpoint: resolved.adb_endpoint().cloned(),
-            emulator_state,
-        };
+        let registration = registered_instance_of(instance_alias, &resolved, discovered_at_unix_ms);
         if instances
             .insert(registration.instance_id, registration)
             .is_some()
@@ -7534,6 +7550,34 @@ fn initial_registered_instances(
         }
     }
     Ok(instances)
+}
+
+/// The start's registration of one instance the provider resolves as `resolved` (Workflow #513
+/// B1-1b: the start's step for one instance, which an instance added while the Runtime runs takes
+/// too). A discovery-bound instance's emulator is as the discovery that ended at
+/// `discovered_at_unix_ms` read it; every other instance has no reading.
+fn registered_instance_of(
+    instance_alias: String,
+    resolved: &crate::ResolvedExecutionInstance,
+    discovered_at_unix_ms: u64,
+) -> RegisteredInstance {
+    let emulator_state = match resolved.adb_endpoint() {
+        Some(endpoint) if endpoint.discovered_binding().is_some() => {
+            actingcommand_contract::EmulatorRunningState::observed(
+                !endpoint.is_pending(),
+                discovered_at_unix_ms,
+            )
+        }
+        _ => actingcommand_contract::EmulatorRunningState::Unknown,
+    };
+    RegisteredInstance {
+        instance_alias,
+        instance_id: resolved.instance_id(),
+        audit_endpoint: resolved.audit_endpoint().to_string(),
+        provenance: resolved.provenance(),
+        adb_endpoint: resolved.adb_endpoint().cloned(),
+        emulator_state,
+    }
 }
 
 /// A scoped Runtime-owned policy admission; dropping it does not stop or close the host.
@@ -7717,6 +7761,20 @@ struct HostShared {
     // Workflow #513 B1-1a (`instance_change.rs`): the daemon's reader of its own configuration
     // file, called under no lock of the host's.
     instance_reassembler: Option<Arc<dyn InstanceReassembler>>,
+    // Workflow #513 B1-1b (`instance_add.rs`): the backend table's registration of one instance
+    // while the Runtime runs, set once at the start when the provider offered one.
+    instance_registry: OnceLock<Arc<dyn crate::InstanceRegistry>>,
+    // Workflow #513 B1-1b: one `ApplyInstanceChange` at a time, a dry run or an apply; taken
+    // before any other lock of the host and held through the whole request.
+    instance_change_gate: Mutex<()>,
+    // Workflow #513 B1-1b: the background task package admission of each game an
+    // applied instance brought, after the scheduler workbench's next check; the shutdown joins
+    // them.
+    instance_change_admissions: Mutex<Vec<JoinHandle<RuntimeHostResult<()>>>>,
+    // Workflow #513 B1-1b, test only: the step after which the next apply stops, as a Runtime
+    // that ends there.
+    #[cfg(test)]
+    instance_change_stop_for_test: Mutex<Option<instance_add::ApplyStep>>,
     // Workflow #369 S6c: the start turn of the configured emulator starts' claims, and their
     // report lines.
     emulator_autostart_turn: Mutex<emulator_autostart::AutostartTurn>,
@@ -8072,8 +8130,13 @@ struct HostShared {
     // Workflow #384 D2-S4: by instance alias, the recognition maintenance package the start kept
     // and the keys its marks write, read at startup; #503 PLACE-R (register §1.569): read again by
     // the scheduler workbench's check that finds the files of a game in use's packages changed
-    // (`HostShared::fact_refresh_bindings`). A leaf lock, held only to take or put the map.
+    // (`HostShared::fact_refresh_bindings`). A leaf lock, held only to take the map or, by its two
+    // writers (that reread and, Workflow #513 B1-1b, an apply's insert of an added instance's
+    // binding), to change it within one hold.
     fact_refresh_bindings: Mutex<Arc<crate::fact_refresh::FactRefreshBindings>>,
+    // Workflow #513 B1-1b, test only: the steps a test runs inside the two writers of that map.
+    #[cfg(test)]
+    fact_refresh_hooks_for_test: Mutex<standard_pack_schedule::FactRefreshHooksForTest>,
     // Workflow #384 D2-S4: L (D2 model §3.1), when this start finished loading the instance
     // facts.
     instance_facts_loaded_at_unix_ms: u64,

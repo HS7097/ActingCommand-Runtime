@@ -170,6 +170,64 @@ fn policy_instance_seed_digest(
     Ok(format!("{:x}", Sha256::digest(bytes)))
 }
 
+/// The policy instance seeds of `instance` (Workflow #313 item 4), each key with its configured
+/// value, in their order; Workflow #317 sc3: without `session.instance.available` for a device
+/// self-checked instance (`self_checked`), whose preparation publishes it.
+fn policy_instance_seeds(
+    instance: &InstanceSnapshot,
+    self_checked: bool,
+) -> Vec<(&'static str, ContractFactValue)> {
+    [
+        (
+            POLICY_INSTANCE_AVAILABLE_KEY,
+            ContractFactValue::Boolean(instance.available),
+        ),
+        (
+            POLICY_INSTANCE_CAPABILITIES_KEY,
+            policy_instance_string_list_value(
+                POLICY_INSTANCE_OPERATION_FIELD,
+                &instance.capability_operation_ids,
+            ),
+        ),
+        (
+            POLICY_INSTANCE_PREFERRED_TASKS_KEY,
+            policy_instance_string_list_value(
+                POLICY_INSTANCE_TASK_FIELD,
+                &instance.preferred_task_ids,
+            ),
+        ),
+    ]
+    .into_iter()
+    .filter(|(key, _)| !self_checked || *key != POLICY_INSTANCE_AVAILABLE_KEY)
+    .collect()
+}
+
+/// One seed record of the policy instance of `scope`: its `key` holding `content`, from
+/// `source_snapshot_id` with the seed's `digest`, observed at `observed_at_unix_ms`.
+fn policy_instance_seed_record(
+    scope: &FactScope,
+    key: &str,
+    content: FactContent,
+    source_snapshot_id: String,
+    digest: String,
+    observed_at_unix_ms: u64,
+) -> FactRecord {
+    FactRecord {
+        scope: scope.clone(),
+        key: key.to_owned(),
+        content,
+        observed_at_unix_ms,
+        expires_at_unix_ms: None,
+        ttl_policy: None,
+        confidence_milli: 1_000,
+        source_detector: POLICY_INSTANCE_SEED_DETECTOR.to_owned(),
+        source_snapshot_id,
+        schema_version: POLICY_INSTANCE_SEED_SCHEMA.to_owned(),
+        resource_bundle_hash: digest,
+        invalidate_on: Vec::new(),
+    }
+}
+
 /// Workflow #455 G-R2a (the coordinator's ruling of 11-14 on #1702): whether `ResourceTargetView`
 /// answers no `active` for a stored `session.resource_targets` record (no policy: a withdrawal, a
 /// v3 record of entries alone), judged by the read's own reading
@@ -293,85 +351,134 @@ impl HostShared {
             return Ok(());
         };
         for instance in inputs.instance_seeds() {
-            let scope = FactScope::Instance {
-                instance_id: instance.instance_id.clone(),
-            };
-            let seeds = [
-                (
-                    POLICY_INSTANCE_AVAILABLE_KEY,
-                    ContractFactValue::Boolean(instance.available),
-                ),
-                (
-                    POLICY_INSTANCE_CAPABILITIES_KEY,
-                    policy_instance_string_list_value(
-                        POLICY_INSTANCE_OPERATION_FIELD,
-                        &instance.capability_operation_ids,
-                    ),
-                ),
-                (
-                    POLICY_INSTANCE_PREFERRED_TASKS_KEY,
-                    policy_instance_string_list_value(
-                        POLICY_INSTANCE_TASK_FIELD,
-                        &instance.preferred_task_ids,
-                    ),
-                ),
-            ];
-            // Workflow #317 sc3: a device self-checked instance's availability is its seed and
-            // its self-check; its startup preparation phase publishes it, so seeding it here too
-            // would only add a record the preparation withdraws at once.
-            let self_checked = lock(
-                &self.registered_instances,
-                HostLocation::SeedPolicyInstanceFacts,
-            )?
-            .values()
-            .any(|registered| {
-                registered.instance_alias == instance.instance_id
-                    && registered.device_self_checked()
-            });
-            for (key, value) in seeds {
-                if self_checked && key == POLICY_INSTANCE_AVAILABLE_KEY {
-                    continue;
-                }
-                let digest = policy_instance_seed_digest(&instance.instance_id, key, &value)?;
-                let source_snapshot_id = format!("snapshot:policy-config:{digest}");
-                let content = FactContent::Inline { value };
-                let already_published = {
-                    let _gate = lock(&self.fact_write_gate, HostLocation::SeedPolicyInstanceFacts)?;
-                    let stored = lock(&self.facts, HostLocation::SeedPolicyInstanceFacts)?;
-                    match stored.active_record(&scope, key) {
-                        Some(existing) if existing.source_snapshot_id == source_snapshot_id => {
-                            if existing.content != content {
-                                return Err(RuntimeHostError::fatal(
-                                    HostCode::PolicyInstanceSeedIdentityConflict,
-                                    HostLocation::SeedPolicyInstanceFacts,
-                                    RuntimeErrorCode::RuntimeHalted,
-                                ));
-                            }
-                            true
-                        }
-                        _ => false,
-                    }
-                };
-                if already_published {
-                    continue;
-                }
-                self.publish_fact(FactRecord {
-                    scope: scope.clone(),
-                    key: key.to_owned(),
-                    content,
-                    observed_at_unix_ms: self.clock.sample()?.unix_ms,
-                    expires_at_unix_ms: None,
-                    ttl_policy: None,
-                    confidence_milli: 1_000,
-                    source_detector: POLICY_INSTANCE_SEED_DETECTOR.to_owned(),
-                    source_snapshot_id,
-                    schema_version: POLICY_INSTANCE_SEED_SCHEMA.to_owned(),
-                    resource_bundle_hash: digest,
-                    invalidate_on: Vec::new(),
-                })?;
-            }
+            self.seed_policy_instance_facts_of(instance)?;
         }
         Ok(())
+    }
+
+    /// Workflow #513 B1-1b: [`Self::seed_policy_instance_facts`]'s step for one configured
+    /// instance, which an instance added while the Runtime runs takes too
+    /// ([`Self::seed_policy_instance_facts_with`]).
+    pub(super) fn seed_policy_instance_facts_of(
+        &self,
+        instance: &InstanceSnapshot,
+    ) -> RuntimeHostResult<()> {
+        // Workflow #317 sc3: a device self-checked instance's availability is its seed and its
+        // self-check; its startup preparation phase publishes it, so seeding it here too would
+        // only add a record the preparation withdraws at once.
+        let self_checked = lock(
+            &self.registered_instances,
+            HostLocation::SeedPolicyInstanceFacts,
+        )?
+        .values()
+        .any(|registered| {
+            registered.instance_alias == instance.instance_id && registered.device_self_checked()
+        });
+        self.seed_policy_instance_facts_with(instance, self_checked)
+    }
+
+    /// Workflow #513 B1-1b: [`Self::seed_policy_instance_facts_of`] with whether the instance is
+    /// device self-checked given (`self_checked`), so an instance added while the Runtime runs is
+    /// seeded before it is registered (the coordinator's ruling: an evaluation sees all of the
+    /// instance or none of it). The seeds name the instance by its alias alone.
+    pub(super) fn seed_policy_instance_facts_with(
+        &self,
+        instance: &InstanceSnapshot,
+        self_checked: bool,
+    ) -> RuntimeHostResult<()> {
+        let scope = FactScope::Instance {
+            instance_id: instance.instance_id.clone(),
+        };
+        for (key, value) in policy_instance_seeds(instance, self_checked) {
+            let digest = policy_instance_seed_digest(&instance.instance_id, key, &value)?;
+            let source_snapshot_id = format!("snapshot:policy-config:{digest}");
+            let content = FactContent::Inline { value };
+            let already_published = {
+                let _gate = lock(&self.fact_write_gate, HostLocation::SeedPolicyInstanceFacts)?;
+                let stored = lock(&self.facts, HostLocation::SeedPolicyInstanceFacts)?;
+                match stored.active_record(&scope, key) {
+                    Some(existing) if existing.source_snapshot_id == source_snapshot_id => {
+                        if existing.content != content {
+                            return Err(RuntimeHostError::fatal(
+                                HostCode::PolicyInstanceSeedIdentityConflict,
+                                HostLocation::SeedPolicyInstanceFacts,
+                                RuntimeErrorCode::RuntimeHalted,
+                            ));
+                        }
+                        true
+                    }
+                    _ => false,
+                }
+            };
+            if already_published {
+                continue;
+            }
+            self.publish_fact(policy_instance_seed_record(
+                &scope,
+                key,
+                content,
+                source_snapshot_id,
+                digest,
+                self.clock.sample()?.unix_ms,
+            ))?;
+        }
+        Ok(())
+    }
+
+    /// Workflow #513 B1-1b (`instance_add.rs`; the coordinator's ruling: every record an apply
+    /// writes is built and checked before the first is written): the seeds an apply publishes for
+    /// the instance `instance` adds (device self-checked when `self_checked`), its policy instance
+    /// seeds and its application update seed, each built as its seed builds it and checked as a
+    /// publication checks a record before anything is written: as an observation
+    /// ([`actingcommand_contract::FactObservation::validate`]), and of no key the configured
+    /// policy facts of the applied file's inputs (`inputs`) also declare for its scope
+    /// (`policy_fact_authority_conflict`). The refusal's code, `None` when every seed fits;
+    /// nothing is written. What only the store can answer at the write (the scope's bound, a
+    /// record of another snapshot already active) is not checked here: a start of the file meets
+    /// it at the same write.
+    pub(super) fn refused_seed_of(
+        &self,
+        instance: &InstanceSnapshot,
+        self_checked: bool,
+        inputs: Option<&PolicyInputSnapshot>,
+    ) -> RuntimeHostResult<Option<Code>> {
+        let scope = FactScope::Instance {
+            instance_id: instance.instance_id.clone(),
+        };
+        let observed_at_unix_ms = self.clock.sample()?.unix_ms;
+        let mut records = Vec::new();
+        for (key, value) in policy_instance_seeds(instance, self_checked) {
+            let digest = policy_instance_seed_digest(&instance.instance_id, key, &value)?;
+            records.push(policy_instance_seed_record(
+                &scope,
+                key,
+                FactContent::Inline { value },
+                format!("snapshot:policy-config:{digest}"),
+                digest,
+                observed_at_unix_ms,
+            ));
+        }
+        records.push(super::application_update::application_update_seed_record(
+            &instance.instance_id,
+        )?);
+        for record in records {
+            let declared = inputs.is_some_and(|inputs| {
+                inputs.facts().facts.iter().any(|fact| {
+                    fact.scope == crate::fact_store::policy_scope(&record.scope)
+                        && fact.fact_key == record.key
+                })
+            });
+            if declared {
+                return Ok(Some(HostCode::PolicyFactAuthorityConflict.code()));
+            }
+            let observation = actingcommand_contract::FactObservation {
+                records: vec![record],
+            };
+            if let Err(error) = observation.validate() {
+                return Ok(Some(error.code()));
+            }
+        }
+        Ok(None)
     }
 
     pub(super) fn fact_scope_instances(

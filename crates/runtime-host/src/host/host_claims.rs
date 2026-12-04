@@ -199,37 +199,87 @@ pub(super) fn spawn_instance_workers(shared: &Arc<HostShared>) -> RuntimeHostRes
             .or_default()
             .push(instance_alias);
     }
-    let spawn_failed = || {
-        RuntimeHostError::fatal(
-            HostCode::InstanceWorkerSpawnFailed,
-            HostLocation::StartRuntimeHost,
-            RuntimeErrorCode::RuntimeHalted,
-        )
-    };
     // Workflow #513 B1-0: the group names, read from the instance table before the workers' lock.
     let group_names = shared.device_group_names()?;
     let mut workers = lock(&shared.instance_workers, HostLocation::SpawnInstanceWorkers)?;
     for (device, aliases) in devices {
-        let name = match aliases.as_slice() {
-            [instance_alias] => format!("actingd-instance-{instance_alias}"),
-            members => {
-                let group = members
-                    .iter()
-                    .find_map(|alias| group_names.get(alias))
-                    .ok_or_else(spawn_failed)?;
-                format!("actingd-device-{group}")
-            }
-        };
-        let (sender, receiver) = mpsc::channel();
-        let worker_shared = Arc::clone(shared);
-        let thread = thread::Builder::new()
-            .name(name)
-            .spawn(move || instance_worker_loop(&worker_shared, &receiver))
-            .map_err(|_| spawn_failed())?;
-        workers.senders.insert(device, sender);
-        workers.threads.push(thread);
+        spawn_device_worker(
+            shared,
+            &mut workers,
+            device,
+            &aliases,
+            &group_names,
+            HostLocation::StartRuntimeHost,
+        )?;
     }
     Ok(())
+}
+
+/// The refusal of a worker that cannot be named or spawned, at `location`: the start's
+/// (`StartRuntimeHost`) or (Workflow #513 B1-1b) an apply's (`ApplyInstanceChange`).
+fn worker_spawn_failed(location: HostLocation) -> RuntimeHostError {
+    RuntimeHostError::fatal(
+        HostCode::InstanceWorkerSpawnFailed,
+        location,
+        RuntimeErrorCode::RuntimeHalted,
+    )
+}
+
+/// The start's step for one device (Workflow #513 B1-1b: shared with an instance added while the
+/// Runtime runs, its failures at `location`): the worker of the device `device` whose members are
+/// `aliases`, named after its one member or after its group (`group_names`), spawned into
+/// `workers`.
+fn spawn_device_worker(
+    shared: &Arc<HostShared>,
+    workers: &mut InstanceWorkers,
+    device: InstanceId,
+    aliases: &[String],
+    group_names: &BTreeMap<String, String>,
+    location: HostLocation,
+) -> RuntimeHostResult<()> {
+    let name = match aliases {
+        [instance_alias] => format!("actingd-instance-{instance_alias}"),
+        members => {
+            let group = members
+                .iter()
+                .find_map(|alias| group_names.get(alias))
+                .ok_or_else(|| worker_spawn_failed(location))?;
+            format!("actingd-device-{group}")
+        }
+    };
+    let (sender, receiver) = mpsc::channel();
+    let worker_shared = Arc::clone(shared);
+    let thread = thread::Builder::new()
+        .name(name)
+        .spawn(move || instance_worker_loop(&worker_shared, &receiver))
+        .map_err(|_| worker_spawn_failed(location))?;
+    workers.senders.insert(device, sender);
+    workers.threads.push(thread);
+    Ok(())
+}
+
+/// Workflow #513 B1-1b (`instance_add.rs`): the worker of an instance added while the Runtime
+/// runs, alone on its device (`instance_id` its own device key), by the start's step for one
+/// device. A device that has a worker already is the Runtime's own failure.
+pub(super) fn spawn_added_instance_worker(
+    shared: &Arc<HostShared>,
+    instance_id: InstanceId,
+    instance_alias: &str,
+) -> RuntimeHostResult<()> {
+    let device = shared.device_key(instance_id);
+    let group_names = shared.device_group_names()?;
+    let mut workers = lock(&shared.instance_workers, HostLocation::SpawnInstanceWorkers)?;
+    if device != instance_id || workers.senders.contains_key(&device) {
+        return Err(worker_spawn_failed(HostLocation::ApplyInstanceChange));
+    }
+    spawn_device_worker(
+        shared,
+        &mut workers,
+        device,
+        &[instance_alias.to_owned()],
+        &group_names,
+        HostLocation::ApplyInstanceChange,
+    )
 }
 
 /// W-2: one worker's thread root. A closed channel (shutdown) ends it normally; a panic follows

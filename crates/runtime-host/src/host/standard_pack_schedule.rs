@@ -1258,6 +1258,55 @@ impl HostShared {
         Ok(true)
     }
 
+    /// Workflow #513 B1-1b: in composer mode, waits until a check of the workbench has
+    /// composed with `instance_alias` bound (an instance added while the Runtime runs) and answers
+    /// the package locations of the procedures of `game_id` that composition binds, the bindings
+    /// the admission after start admits for that game; `None` in configured mode, whose bindings
+    /// are the configuration's, admitted after the start, and once a stop is requested first. A
+    /// check that cannot compose the game keeps it waiting, until a later check does or the stop.
+    pub(super) fn await_composed_game_packages(
+        &self,
+        instance_alias: &str,
+        game_id: &str,
+    ) -> RuntimeHostResult<Option<BTreeSet<String>>> {
+        let Some(workbench) = self.standard_packs.schedule.as_ref() else {
+            return Ok(None);
+        };
+        let mut state = lock(&workbench.state, HostLocation::CheckPackAdmission)?;
+        // A check holds the state for its whole run, so a binding seen here is a check's that
+        // has ended.
+        while !state.bound.contains_key(instance_alias) {
+            if self.fatal.is_shutdown_requested() {
+                return Ok(None);
+            }
+            state = workbench
+                .checked
+                .wait_timeout(state, FIRST_CHECK_WAIT_TICK)
+                .map_err(|_| lock_poison_error(HostLocation::CheckPackAdmission))?
+                .0;
+        }
+        let procedures = state
+            .procedures
+            .values()
+            .filter(|procedure| procedure.game_id == game_id)
+            .map(|procedure| procedure.procedure_ref.clone())
+            .collect::<BTreeSet<_>>();
+        drop(state);
+        Ok(Some(
+            lock(&self.procedure_manifest, HostLocation::CheckPackAdmission)?
+                .as_ref()
+                .map(|manifest| {
+                    manifest
+                        .bindings()
+                        .filter(|binding| procedures.contains(binding.procedure_ref()))
+                        .filter_map(crate::ProcedureBinding::package_path)
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default(),
+        ))
+    }
+
     /// Workflow #442 REM-1 (register §1.326; `contracts/remedies.md` section 7.1): at start, in
     /// composer mode, the workbench adopts the active generation `policy` loaded, as its first
     /// check would: the procedure bindings of its composition record are the host's procedure
@@ -1986,10 +2035,14 @@ impl HostShared {
     /// judgement of a binding whose marks write a key the configuration's facts also declare, and
     /// its row of `config.subsystems`, are not applied here (register §1.569, known limits). The
     /// files are read under the workbench's state lock, which the check holds, as the check's own
-    /// reads of the game roots are; the bindings' own lock is taken only to take and put the map.
+    /// reads of the game roots are, with the bindings' own lock let go. Workflow #513 B1-1b (the
+    /// coordinator's ruling: a writer of a shared table never puts back a copy it took before it
+    /// let the lock go): the map is then taken again, as it is at that moment, and only the
+    /// bindings read here that it still holds are replaced, in that one hold of its lock; a binding
+    /// an apply added meanwhile ([`Self::insert_fact_refresh_binding`]) stays as it is.
     fn reread_fact_refresh_bindings(&self, every: bool) -> RuntimeHostResult<()> {
-        let held = self.fact_refresh_bindings(HostLocation::StandardPackRead)?;
-        let locations = held
+        let locations = self
+            .fact_refresh_bindings(HostLocation::StandardPackRead)?
             .iter()
             .filter(|(_, binding)| every || binding.marks.is_none())
             .map(|(alias, binding)| (alias.clone(), binding.path.clone()))
@@ -1997,15 +2050,47 @@ impl HostShared {
         if locations.is_empty() {
             return Ok(());
         }
-        let mut bindings = held.as_ref().clone();
-        bindings.extend(crate::fact_refresh::read_bindings(&locations));
-        *lock(&self.fact_refresh_bindings, HostLocation::StandardPackRead)? = Arc::new(bindings);
+        let read = crate::fact_refresh::read_bindings(&locations);
+        #[cfg(test)]
+        self.run_fact_refresh_hook_for_test(FactRefreshHookPoint::AfterReread)?;
+        let mut held = lock(&self.fact_refresh_bindings, HostLocation::StandardPackRead)?;
+        let mut bindings = (**held).clone();
+        for (alias, binding) in read {
+            if let Some(kept) = bindings.get_mut(&alias) {
+                *kept = binding;
+            }
+        }
+        *held = Arc::new(bindings);
+        Ok(())
+    }
+
+    /// Workflow #513 B1-1b (`instance_add.rs`): the binding of an instance added while the
+    /// Runtime runs (`alias`'s, its marks read as the start reads them), put into the map in one
+    /// hold of the map's lock, with every other binding as the map holds it at that moment (the
+    /// coordinator's ruling: no writer of a shared table puts back a copy it took before it let
+    /// the lock go; [`Self::reread_fact_refresh_bindings`] is the other writer).
+    pub(super) fn insert_fact_refresh_binding(
+        &self,
+        alias: String,
+        binding: crate::fact_refresh::FactRefreshBinding,
+    ) -> RuntimeHostResult<()> {
+        let mut held = lock(
+            &self.fact_refresh_bindings,
+            HostLocation::ApplyInstanceChange,
+        )?;
+        let mut bindings = (**held).clone();
+        bindings.insert(alias, binding);
+        #[cfg(test)]
+        self.run_fact_refresh_hook_for_test(FactRefreshHookPoint::WhileInserting)?;
+        *held = Arc::new(bindings);
         Ok(())
     }
 
     /// Workflow #384 D2-S4: the recognition maintenance packages the start kept, by instance alias,
     /// with their marks as last read; #503 PLACE-R (register §1.569): read again by
-    /// [`Self::reread_fact_refresh_bindings`]. One leaf lock, held only to take the shared map.
+    /// [`Self::reread_fact_refresh_bindings`]; Workflow #513 B1-1b: an instance added while the
+    /// Runtime runs adds its own ([`Self::insert_fact_refresh_binding`]). One leaf lock, held only
+    /// to take the shared map or, by those two writers, to change it.
     pub(super) fn fact_refresh_bindings(
         &self,
         operation: impl Into<Location>,
@@ -2821,4 +2906,169 @@ pub fn preview_standard_pack_schedule(
         }
     }
     preview
+}
+
+/// Workflow #513 B1-1b, tests only: a step a test runs inside a writer of the recognition
+/// bindings' map, given the host.
+#[cfg(test)]
+pub(super) type FactRefreshHookForTest =
+    Box<dyn FnOnce(&HostShared) -> RuntimeHostResult<()> + Send>;
+
+/// Workflow #513 B1-1b, tests only: where a writer of the recognition bindings' map runs a test's
+/// step.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum FactRefreshHookPoint {
+    /// The reread, after it read the files and before it takes the map again.
+    AfterReread,
+    /// The insert of an added instance's binding, while it holds the map.
+    WhileInserting,
+}
+
+/// Workflow #513 B1-1b, tests only: the steps a test set, each run once by its writer.
+#[cfg(test)]
+#[derive(Default)]
+pub(super) struct FactRefreshHooksForTest {
+    after_reread: Option<FactRefreshHookForTest>,
+    while_inserting: Option<FactRefreshHookForTest>,
+}
+
+#[cfg(test)]
+impl FactRefreshHooksForTest {
+    fn slot(&mut self, point: FactRefreshHookPoint) -> &mut Option<FactRefreshHookForTest> {
+        match point {
+            FactRefreshHookPoint::AfterReread => &mut self.after_reread,
+            FactRefreshHookPoint::WhileInserting => &mut self.while_inserting,
+        }
+    }
+}
+
+#[cfg(test)]
+impl HostShared {
+    /// Tests: runs the step a test set at `point`, once, with no lock of the hooks held.
+    fn run_fact_refresh_hook_for_test(&self, point: FactRefreshHookPoint) -> RuntimeHostResult<()> {
+        let hook = lock(
+            &self.fact_refresh_hooks_for_test,
+            HostLocation::StandardPackRead,
+        )?
+        .slot(point)
+        .take();
+        match hook {
+            Some(hook) => hook(self),
+            None => Ok(()),
+        }
+    }
+
+    /// Tests: sets the step `hook` at `point`.
+    fn set_fact_refresh_hook_for_test(
+        &self,
+        point: FactRefreshHookPoint,
+        hook: Option<FactRefreshHookForTest>,
+    ) -> RuntimeHostResult<()> {
+        *lock(
+            &self.fact_refresh_hooks_for_test,
+            HostLocation::StandardPackRead,
+        )?
+        .slot(point) = hook;
+        Ok(())
+    }
+}
+
+/// Workflow #513 B1-1b, tests only: the recognition bindings' map and its two writers, each met in
+/// the middle of the other.
+#[cfg(test)]
+impl RuntimeHost {
+    /// The recognition bindings' map as the host holds it.
+    pub(crate) fn fact_refresh_bindings_for_test(
+        &self,
+    ) -> RuntimeHostResult<crate::fact_refresh::FactRefreshBindings> {
+        Ok(self
+            .shared_ref(HostLocation::StandardPackRead)?
+            .fact_refresh_bindings(HostLocation::StandardPackRead)?
+            .as_ref()
+            .clone())
+    }
+
+    /// The map replaced by `bindings`, as a start that kept them leaves it.
+    pub(crate) fn set_fact_refresh_bindings_for_test(
+        &self,
+        bindings: crate::fact_refresh::FactRefreshBindings,
+    ) -> RuntimeHostResult<()> {
+        let shared = self.shared_ref(HostLocation::StandardPackRead)?;
+        *lock(
+            &shared.fact_refresh_bindings,
+            HostLocation::StandardPackRead,
+        )? = Arc::new(bindings);
+        Ok(())
+    }
+
+    /// A reread of every binding's marks (as after a check that found the files of a game in
+    /// use's packages changed) during which `alias`'s `binding` is inserted as an apply inserts
+    /// it, after the reread read the files and before it takes the map again.
+    pub(crate) fn reread_fact_refresh_bindings_meeting_an_insert_for_test(
+        &self,
+        alias: &str,
+        binding: crate::fact_refresh::FactRefreshBinding,
+    ) -> RuntimeHostResult<()> {
+        let shared = self.shared_ref(HostLocation::StandardPackRead)?;
+        let alias = alias.to_owned();
+        shared.set_fact_refresh_hook_for_test(
+            FactRefreshHookPoint::AfterReread,
+            Some(Box::new(move |shared: &HostShared| {
+                shared.insert_fact_refresh_binding(alias, binding)
+            })),
+        )?;
+        shared.reread_fact_refresh_bindings(true)
+    }
+
+    /// `alias`'s `binding` inserted as an apply inserts it while a reread of every binding's marks
+    /// runs on another thread: the reread read the files before the insert took the map, and it
+    /// goes on to take the map again only once the insert holds it, so it writes after the insert
+    /// took the map. `wait` bounds the wait for the reread to have read the files.
+    pub(crate) fn insert_fact_refresh_binding_meeting_a_reread_for_test(
+        &self,
+        alias: &str,
+        binding: crate::fact_refresh::FactRefreshBinding,
+        wait: Duration,
+    ) -> RuntimeHostResult<()> {
+        let shared = self.shared_ref(HostLocation::StandardPackRead)?;
+        let owned = shared
+            .own_handle
+            .get()
+            .and_then(std::sync::Weak::upgrade)
+            .ok_or_else(|| lock_poison_error(HostLocation::StandardPackRead))?;
+        let (read_sender, read) = std::sync::mpsc::channel::<()>();
+        let (go_sender, go) = std::sync::mpsc::channel::<()>();
+        shared.set_fact_refresh_hook_for_test(
+            FactRefreshHookPoint::AfterReread,
+            Some(Box::new(move |_: &HostShared| {
+                let _ = read_sender.send(());
+                let _ = go.recv();
+                Ok(())
+            })),
+        )?;
+        shared.set_fact_refresh_hook_for_test(
+            FactRefreshHookPoint::WhileInserting,
+            Some(Box::new(move |_: &HostShared| {
+                let _ = go_sender.send(());
+                Ok(())
+            })),
+        )?;
+        let reread = thread::spawn(move || owned.reread_fact_refresh_bindings(true));
+        let inserted = match read.recv_timeout(wait) {
+            Ok(()) => shared.insert_fact_refresh_binding(alias.to_owned(), binding),
+            Err(_) => {
+                // The reread never read: the insert's step is dropped, so a reread that waits for
+                // it goes on.
+                shared
+                    .set_fact_refresh_hook_for_test(FactRefreshHookPoint::WhileInserting, None)?;
+                Err(lock_poison_error(HostLocation::StandardPackRead))
+            }
+        };
+        let reread = reread
+            .join()
+            .map_err(|_| lock_poison_error(HostLocation::StandardPackRead))?;
+        inserted?;
+        reread
+    }
 }

@@ -876,12 +876,19 @@ impl HostShared {
                 limit,
             } => self.goal_page_view(instance_alias, part, cursor.as_ref(), *limit),
             // Workflow #513 B1-1a (`instance_change.rs`): the dry run of a change of one
-            // instance's entry, which records nothing; an apply is refused.
+            // instance's entry, which records nothing. Workflow #513 B1-1b (`instance_add.rs`):
+            // the apply of one instance added, recorded as a general instruction is.
             RuntimeOperation::ApplyInstanceChange {
                 config_sha256,
                 part,
                 dry_run,
-            } => self.apply_instance_change(config_sha256, part.as_deref(), *dry_run),
+            } => self.apply_instance_change(
+                request,
+                validated,
+                config_sha256,
+                part.as_deref(),
+                *dry_run,
+            ),
         }
     }
 }

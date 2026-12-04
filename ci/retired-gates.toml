@@ -2093,3 +2093,11 @@ test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_de
 ruling = "Workflow #513 B1-1a (Runtime 0.12.131; contracts/component-interfaces.md, the runtime-client row of revision 21: the request kind ApplyInstanceChange takes runtime-client 21, declared [12, 21])"
 reason = "Renamed: the name gave the range [12, 20] and the row of revision 20, while the test asserts the declaration [12, 21] and the rows of revision 12 (its floor 12) and 21 (the range), so the name said a range the build no longer declares."
 covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_12_to_21_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [12, 21], the row of revision 12 says min is 12 and the row of revision 21 declares [12, 21]."
+
+# host.toml, the row of Workflow #513 B1-1a (the dry run of ApplyInstanceChange; Workflow #513 B1-1b).
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_513_b1_1a::b1_1a_3_an_apply_no_part_a_hash_out_of_form_and_no_reader_are_refused_before_any_read"
+ruling = "Workflow #513 B1-1b (Runtime 0.12.132; the coordinator's work order on board #513: the apply of one instance added is served)"
+reason = "Renamed: the test also pinned that an apply (dry_run false) was refused unsupported_change with no record; since B1-1b an apply is served and recorded as its class records it, so that case left the test and its name."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_513_b1_1a::b1_1a_3_no_part_a_hash_out_of_form_and_no_reader_are_refused_before_any_read, in the host.toml row of Workflow #513 B1-1a (the dry run's own refusals before any read), and gate_513_b1_1b in the host.toml row of Workflow #513 B1-1b (the apply and its refusals)."

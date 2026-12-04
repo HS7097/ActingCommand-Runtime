@@ -99,27 +99,14 @@ impl HostShared {
         source_snapshot_id: String,
         observed_at_unix_ms: u64,
     ) -> RuntimeHostResult<()> {
-        let scope = FactScope::Instance {
-            instance_id: alias.to_owned(),
-        };
-        let value = ContractFactValue::Boolean(required);
-        let digest = application_update_digest(alias, observed_at_unix_ms, &value)?;
         self.publish_facts(
             actingcommand_contract::FactObservation {
-                records: vec![FactRecord {
-                    scope,
-                    key: APPLICATION_UPDATE_FACT_KEY.to_owned(),
-                    content: FactContent::Inline { value },
-                    observed_at_unix_ms,
-                    expires_at_unix_ms: None,
-                    ttl_policy: None,
-                    confidence_milli: 1_000,
-                    source_detector: APPLICATION_UPDATE_DETECTOR.to_owned(),
+                records: vec![application_update_record(
+                    alias,
+                    required,
                     source_snapshot_id,
-                    schema_version: APPLICATION_UPDATE_SCHEMA.to_owned(),
-                    resource_bundle_hash: digest,
-                    invalidate_on: Vec::new(),
-                }],
+                    observed_at_unix_ms,
+                )?],
             },
             None,
             FactPublicationPurpose::ApplicationUpdate,
@@ -145,23 +132,32 @@ impl HostShared {
             return Ok(());
         };
         for instance in inputs.instance_seeds() {
-            let scope = FactScope::Instance {
-                instance_id: instance.instance_id.clone(),
-            };
-            if self
-                .active_fact_revision(&scope, APPLICATION_UPDATE_FACT_KEY)?
-                .is_some()
-            {
-                continue;
-            }
-            self.publish_application_update(
-                &instance.instance_id,
-                false,
-                APPLICATION_UPDATE_SEED.to_owned(),
-                APPLICATION_UPDATE_SEED_OBSERVED_AT_UNIX_MS,
-            )?;
+            self.seed_application_update_fact_of(&instance.instance_id)?;
         }
         Ok(())
+    }
+
+    /// Workflow #513 B1-1b: [`Self::seed_application_update_facts`]'s step for the configured
+    /// policy instance `instance_alias`, which an instance added while the Runtime runs takes too.
+    pub(super) fn seed_application_update_fact_of(
+        &self,
+        instance_alias: &str,
+    ) -> RuntimeHostResult<()> {
+        let scope = FactScope::Instance {
+            instance_id: instance_alias.to_owned(),
+        };
+        if self
+            .active_fact_revision(&scope, APPLICATION_UPDATE_FACT_KEY)?
+            .is_some()
+        {
+            return Ok(());
+        }
+        self.publish_application_update(
+            instance_alias,
+            false,
+            APPLICATION_UPDATE_SEED.to_owned(),
+            APPLICATION_UPDATE_SEED_OBSERVED_AT_UNIX_MS,
+        )
     }
 
     /// Before a run's terminal (design §3.3): a `store_update` package's successful run clears
@@ -205,6 +201,45 @@ impl HostShared {
             }
         }
     }
+}
+
+/// One record of the instance `alias`'s `health.application.update_required`: `required`, from
+/// `source_snapshot_id`, observed at `observed_at_unix_ms`.
+fn application_update_record(
+    alias: &str,
+    required: bool,
+    source_snapshot_id: String,
+    observed_at_unix_ms: u64,
+) -> RuntimeHostResult<FactRecord> {
+    let value = ContractFactValue::Boolean(required);
+    let digest = application_update_digest(alias, observed_at_unix_ms, &value)?;
+    Ok(FactRecord {
+        scope: FactScope::Instance {
+            instance_id: alias.to_owned(),
+        },
+        key: APPLICATION_UPDATE_FACT_KEY.to_owned(),
+        content: FactContent::Inline { value },
+        observed_at_unix_ms,
+        expires_at_unix_ms: None,
+        ttl_policy: None,
+        confidence_milli: 1_000,
+        source_detector: APPLICATION_UPDATE_DETECTOR.to_owned(),
+        source_snapshot_id,
+        schema_version: APPLICATION_UPDATE_SCHEMA.to_owned(),
+        resource_bundle_hash: digest,
+        invalidate_on: Vec::new(),
+    })
+}
+
+/// Workflow #513 B1-1b: the start's seed record of `alias` (`false`, from the seed's snapshot, at
+/// its fixed observation), as `HostShared::seed_application_update_fact_of` publishes it.
+pub(super) fn application_update_seed_record(alias: &str) -> RuntimeHostResult<FactRecord> {
+    application_update_record(
+        alias,
+        false,
+        APPLICATION_UPDATE_SEED.to_owned(),
+        APPLICATION_UPDATE_SEED_OBSERVED_AT_UNIX_MS,
+    )
 }
 
 /// The `source_snapshot_id` of a run's write: `application_update:run:<run_id>`.

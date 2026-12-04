@@ -24,6 +24,9 @@ pub struct ProviderStartup<'a> {
     pub(crate) clock: &'a Arc<dyn RuntimeClock>,
     /// Workflow #390 DISC-1: the `startup_discovery` section in effect.
     pub(crate) startup_discovery: StartupDiscoveryConfig,
+    /// Workflow #513 B1-1b: the backend table's registration of one instance while the Runtime
+    /// runs, which the provider offered ([`Self::offer_instance_registry`]).
+    pub(crate) instance_registry: Option<Arc<dyn crate::InstanceRegistry>>,
 }
 
 impl ProviderStartup<'_> {
@@ -46,6 +49,14 @@ impl ProviderStartup<'_> {
     /// the start (the registry's, `ExecutionBackendRegistry::with_runtime_clock`).
     pub fn runtime_clock(&self) -> Arc<dyn RuntimeClock> {
         Arc::clone(self.clock)
+    }
+
+    /// Workflow #513 B1-1b (the coordinator's shape): offers the host the registration
+    /// of one instance while the Runtime runs (`InstanceRegistry`) of the backend table the
+    /// provider hands the kernel. A host whose provider offered none refuses every apply of a
+    /// change of an instance (`unsupported_change`).
+    pub fn offer_instance_registry(&mut self, registry: Arc<dyn crate::InstanceRegistry>) {
+        self.instance_registry = Some(registry);
     }
 
     pub fn record(

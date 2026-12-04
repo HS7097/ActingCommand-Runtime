@@ -1020,8 +1020,10 @@ Workflow #513 B1-1a (since 0.12.131; `runtime-client` revision 21; the coordinat
 `ApplyInstanceChange {config_sha256, part?, dry_run}`, a general instruction not on the `ui` list,
 answers `InstanceChangeApplied {change}`: `{dry_run, config_sha256, kind, instance_alias?,
 instance_id?, changed_members?}`, `kind` one of `unchanged`, `add`, `remove`, `change`. The Runtime
-reads the file as its start reads its configuration (the same reader, assembly, adb requirement,
-resource package admission and recognition bindings) and compares it with the configuration in use:
+reads the file as its start reads its configuration (the same reader, assembly, adb requirement
+and recognition bindings; Workflow #513 B1-1b: of the resource packages it admits the one
+instance's alone, so a package of another instance broken on disk since the start is refused only
+by the next start of the file) and compares it with the configuration in use:
 each file's canonical form (its JSON, members unordered, nothing filled in), each without the one
 instance's `instances[]` entry and its `policy.facts.instances` row, must be equal; a changed
 instance's entry and row keep their indexes, an added instance's are the last of their lists, a
@@ -1039,18 +1041,71 @@ never a path), whose sha256 must be `config_sha256` (a hash not of the form `sha
 lowercase hexadecimal digits is refused `config_changed` before anything is read); it records
 nothing and changes nothing. It is the exception to its class, whose requests G14 records with their
 refusals: a dry run and its refusals write no record, while a connection bound to `ui` is refused at
-the door and that refusal is recorded as G14 records every refusal there. Runtime 0.12.131 serves
-only the dry run: an apply, a handset's entry, a changed `instance_id` and a private binding row that
-differs are refused `unsupported_change`; the private binding file is compared whole, so once a
-handset is bound again after the start every dry run answers `unsupported_change` until the Runtime
-restarts. Every refusal is Denied `instance_change_refused` with `instance_change_problem`
+the door and that refusal is recorded as G14 records every refusal there. A handset's entry, a
+changed `instance_id` and a private binding row that differs are refused `unsupported_change`; the
+private binding file is compared whole, so once a handset is bound again after the start every dry
+run answers `unsupported_change` until the Runtime restarts. One `ApplyInstanceChange` runs at a time.
+
+**The apply and the dry run** (Workflow #513 B1-1b, since 0.12.132; the coordinator's shape;
+Runtime 0.12.131 serves the dry run alone and refuses every apply `unsupported_change`). An apply
+(`dry_run` `false`) names no `part` (`candidate_name_invalid`): the Runtime reads its configuration
+file itself, where its start read it, with the same reader, its sha256 `config_sha256`, and judges
+it with the dry run's steps and checks. It applies one change: one emulator or fixture instance
+added whose entry declares `start_paused` (the first-start rule holds it: its id is not in
+`host.start_pause_applied` and no pause holds its alias), alone on its device; anything else
+(a removal, a change of an entry, no change, a handset) is `unsupported_change`. A Runtime started
+from an installation's selection (its configuration a generation's file, the selection pinning its
+hash) refuses a dry run and an apply alike, `unsupported_change` with `generation` naming that
+generation; how a change is applied there is set by a later slice, before the Lab sends an apply.
+Only the added instance's resource package is admitted again; the recognition bindings' marks are
+read again for the file's row of `config.subsystems`, which the apply records as read, while no
+other instance's binding in memory is replaced (until the next start that row may say otherwise
+of another instance). Every refusal comes before anything is written: for an entry bound by
+discovery, one discovery of the Runtime's own (the start's surface) and the start's resolution of
+it (`discovery_failed` when it fails or finds the instance as a start refuses it; only that apply is
+refused); the start's settings of the instance resolved (its startup package, configured emulator
+start, stuck-recovery settings; a start's refusal is `candidate_invalid`); and every record the
+apply writes, built and checked as the ledger takes it: the held pauses and applied rows one row
+more each, each configuration fact, the instance's `runtime.instance_bound` (a discovered name or
+version out of its bounds is `discovery_failed`, anything else of it `candidate_invalid`) and its
+seeds (`candidate_invalid`, a seed key the file's policy facts declare for it among them). What only
+the fact store answers at its write (the instance's scope past its bound, a record of another
+snapshot active) is not checked before: a start of the file meets it at the same write. Then the
+records: the instance's pause `instance.added` at stage `released` (`host.scheduling_pause`, then its
+row of `host.start_pause_applied`) first, so a Runtime that ends after any record holds the instance
+at its next start; then its `runtime.instance_bound`, and the configuration facts of the file
+(`config.subsystems`, `config.selection`, the notes of its restored instruction values,
+`host.config_overrides` when its rows changed, each `config.parameters.<section>` that changed). A
+start writes the same records in its own order; no record kind is new. Then the instance is taken in
+by the start's own step of each phase for one instance. Under the policy's lock, which every
+evaluation reads its inputs under, so an evaluation sees all of the instance or none of it: its fact
+seeds (they name it by alias, so their `fact.published` names no instance yet; no seed key is
+invalidated by an event, so nothing reads that list for them), its registration with the policy
+inputs and registered set, the remedy table and its variable table marked to be built again by the
+next evaluation over those inputs, the configuration in effect, and its availability withheld for a
+device. Then the monitor alias, the worker, the recognition binding and the process images. It is
+not prepared (a person's resume reconnects it), and no other instance is paused or touched. A game
+no instance ran has its packages admitted once in the background, once a check of the scheduler
+workbench composes with the instance (while a game root cannot be composed it keeps waiting, one
+waiting admission per such apply, until a check does or the Runtime stops). A completed apply
+answers its change (`dry_run` `false`) with `command.validated` as its terminal; from the first of
+its records a failure is the Runtime's own and stops it, and the next start of the file reaches the
+state the apply would have left. An apply records its command (the client's record,
+`command.received`) first; its refusal records `command.rejected` and nothing else. An apply holds
+the configuration's gate from its last checks to its end, so an instruction (`ConfigureSettings`),
+the commit of a backend switch and a versioned read of the Runtime's facts wait for it, and it waits
+there for an evaluation in progress to let the policy's lock go; nothing it does under that gate
+reaches a device.
+
+Every refusal is Denied `instance_change_refused` with `instance_change_problem`
 (`candidate_name_invalid`, `candidate_unreadable`, `config_changed`, `candidate_invalid`,
 `not_single_instance`, `other_instances_affected`, `checks_disagree`, `subsystems_changed`,
-`unsupported_change`) and, as the problem names them, `alias`, `keys` (the key paths or
-configuration keys; the subsystems for `subsystems_changed`) and `aliases` (other instances a change
-would reach), and records nothing. A failure of the Runtime's own while it judges (its
-configuration's lock, its own instruction values) is no refusal of the candidate: it fails the
-request as any request's own failure does.
+`unsupported_change`, `discovery_failed`) and, as the problem names them, `alias`, `keys` (the key
+paths or configuration keys; the subsystems for `subsystems_changed`), `aliases` (other instances
+a change would reach) and `generation` (an installed Runtime's); a dry run's refusal records
+nothing. A failure of the Runtime's own while it
+judges (its configuration's lock, its own instruction values) is no refusal of the candidate: it
+fails the request as any request's own failure does.
 
 ### The variable values of a contained run
 

@@ -153,6 +153,20 @@ impl HostShared {
         Ok(())
     }
 
+    /// Workflow #513 B1-1b: [`Self::load_person_waits`]'s step for one registered instance, which
+    /// an instance added while the Runtime runs takes too: its wait, when its fact names a page.
+    pub(super) fn load_person_wait_of(
+        &self,
+        instance_id: InstanceId,
+        alias: &str,
+    ) -> RuntimeHostResult<()> {
+        if let Some(wait) = self.person_required_wait(alias)? {
+            lock(&self.person_waits, HostLocation::ReadPersonWaits)?
+                .insert(instance_id, wait.since_unix_ms);
+        }
+        Ok(())
+    }
+
     /// Fix round 1 (`contracts/scheduling-blackout.md`, "Order of the deferrals", the person's
     /// wait): when a person's wait holds `instance_id` as a pause of it would: the observation of
     /// the wait of the first member of its device, itself included, that waits for a person (a

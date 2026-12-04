@@ -1,16 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Workflow #513 B1-1a (the coordinator's shape for changing instances while the Runtime runs):
-//! `ApplyInstanceChange`, of which this slice serves the dry run.
+//! `ApplyInstanceChange`, its dry run. Workflow #513 B1-1b: its apply, of one instance added
+//! (`instance_add.rs`).
 //!
 //! - **The file is the one source.** The host does not know the daemon's configuration format.
 //!   The daemon hands it an [`InstanceReassembler`] (`RuntimeHostConfig::with_instance_reassembler`)
-//!   that reads a candidate file beside its configuration file as its start reads that file, with
-//!   the start's own assembly, adb requirement, resource package admission and recognition
-//!   bindings, and compares the candidate's canonical form with that of the configuration in use:
-//!   the two, each without the one instance's `instances[]` entry and its `policy.facts.instances`
-//!   row, must be equal ([`ReassembledCandidate`]); it refuses what is not one instance's change
-//!   ([`InstanceChangeRefusal`]).
+//!   that reads a candidate file beside its configuration file (a dry run), or the configuration
+//!   file itself (an apply, B1-1b), as its start reads that file, with the start's own assembly,
+//!   adb requirement and recognition bindings, and compares the file's canonical form with that of
+//!   the configuration in use: the two, each without the one instance's `instances[]` entry and
+//!   its `policy.facts.instances` row, must be equal ([`ReassembledCandidate`]); it refuses what is
+//!   not one instance's change ([`InstanceChangeRefusal`]). Workflow #513 B1-1b: of the resource
+//!   packages it admits the one instance's alone, so a package of another instance broken on disk
+//!   since the start is refused only by the next start of the file; and a Runtime started from an
+//!   installation's selection (its configuration a generation's file, pinned by its hash) refuses
+//!   both, `unsupported_change` naming that `generation`: a later slice sets how a change is
+//!   made there.
 //! - **The host's checks.** A `config_sha256` that is not `sha256:` and 64 lowercase hexadecimal
 //!   digits is refused before the reader is asked (`config_changed`). The candidate's file layer
 //!   passes the whole-section checks a start makes, and every check that asks which instances are
@@ -27,20 +33,22 @@
 //!   (`instances_count`, `instances_deferred_count`, `instances_startup_package_count`) every row's
 //!   value, source and `settable` must be as it is; a row that differs while the files differ in
 //!   that instance alone, or in none, is a disagreement of the two checks and refuses the change
-//!   (`checks_disagree`).
+//!   (`checks_disagree`). An apply makes the same checks with the same functions.
 //! - **The host's own failures are not the candidate's.** A check context the host cannot build,
 //!   a lock of its configuration that is poisoned, or instruction rows of its own that do not
 //!   restore fail the request as every request's own failure does (the fatal path), never as a
 //!   refusal of the candidate.
-//! - **Nothing changes.** A dry run records nothing, in the ledger or elsewhere, and changes no
+//! - **One at a time.** Every `ApplyInstanceChange`, a dry run or an apply, holds the host's
+//!   instance change gate from its first check to its answer, so a dry run never judges against
+//!   a configuration an apply is changing.
+//! - **A dry run changes nothing.** It records nothing, in the ledger or elsewhere, and changes no
 //!   state of the host: the reader and the checks only read, and every refusal is Denied with no
-//!   record. A request without `dry_run` is refused (`unsupported_change`): this slice applies no
-//!   change.
+//!   record.
 
 use super::*;
 use crate::codes::{ConfigHostCode, InstanceChangeProblem};
 use actingcommand_contract::{InstanceChange, InstanceChangeKind};
-use actingcommand_runtime_config::EffectiveConfig;
+use actingcommand_runtime_config::{EffectiveConfig, RestoreNote};
 
 /// The rows the manifest derives from the number of entries, which a change of one instance may
 /// change (actingd's manifest).
@@ -66,15 +74,59 @@ pub struct ReassembledCandidate {
     pub discovery_bound: BTreeSet<InstanceId>,
 }
 
+/// Workflow #513 B1-1b: an instance bound by discovery as the Runtime holds it, which an added
+/// instance may not share undeclared (a start refuses two entries outside one device group on one
+/// emulator, `undeclared_shared_device`): its alias, its MuMu index and its bound endpoint (host
+/// and port; none while it is pending).
+pub type DiscoveredPlace = (String, u16, Option<(String, u16)>);
+
+/// Workflow #513 B1-1b: what the daemon's reader made of the configuration file itself for an
+/// apply: the judgement a dry run of the same file gives ([`ReassembledCandidate`]), what a start
+/// of the file hands the host (`host`: its policy inputs, the added instance's startup package,
+/// configured emulator start, stuck-recovery settings, admitted resource package, recognition
+/// binding, device key and group name, `start_paused`, its place in the file, the manifest with
+/// its recognition row and the configuration's selection), and, for an instance added, its
+/// registration.
+pub struct AppliedConfiguration {
+    pub candidate: ReassembledCandidate,
+    pub host: RuntimeHostConfig,
+    pub added: Option<AddedInstance>,
+}
+
+/// Workflow #513 B1-1b: the registration of an instance an apply adds, as a start registers it.
+pub enum AddedInstance {
+    /// An explicit or fixture entry, registered as it is.
+    Registered(crate::InstanceSpec),
+    /// An entry bound by discovery (`instance_index` or `instance_name`), completed from one
+    /// discovery as the start completes its deferred entries.
+    Deferred(Box<dyn DeferredInstanceRegistration>),
+}
+
+/// Workflow #513 B1-1b: an added entry bound by discovery, which the daemon completes from one
+/// discovery report with the start's own resolution of a deferred entry, after the host's
+/// discovery (the backend table's own, `InstanceRegistry::discover_for_change`).
+pub trait DeferredInstanceRegistration: Send {
+    /// The entry's registration from `report`, as the start resolves it; its refusal (no match,
+    /// several, a conflict of a declared value) is `discovery_failed` with the start's refusal as
+    /// its cause, and an emulator another entry shares outside one device group (the start's
+    /// `undeclared_shared_device`) `candidate_invalid`, since the file declares no group for them.
+    fn resolve(
+        self: Box<Self>,
+        report: &actingcommand_device::MumuDiscoveryReport,
+    ) -> Result<crate::InstanceSpec, InstanceChangeRefusal>;
+}
+
 /// Why the daemon's reader, or the host, refused a change (module documentation): the problem,
 /// the instance it is about, the key paths or configuration keys it names, the other instances it
-/// would reach, and the refusal behind it.
+/// would reach, (Workflow #513 B1-1b) the installation's generation the Runtime runs from, and
+/// the refusal behind it.
 #[derive(Debug, Clone)]
 pub struct InstanceChangeRefusal {
     problem: InstanceChangeProblem,
     alias: Option<String>,
     keys: Vec<String>,
     aliases: Vec<String>,
+    generation: Option<u64>,
     cause: Option<Outcome>,
 }
 
@@ -85,6 +137,7 @@ impl InstanceChangeRefusal {
             alias: None,
             keys: Vec::new(),
             aliases: Vec::new(),
+            generation: None,
             cause: None,
         }
     }
@@ -109,6 +162,11 @@ impl InstanceChangeRefusal {
         self.cause.as_ref()
     }
 
+    /// Workflow #513 B1-1b: the installation's generation the refusal names, if it names one.
+    pub fn generation(&self) -> Option<u64> {
+        self.generation
+    }
+
     /// The refusal about the instance `alias`.
     pub fn with_alias(mut self, alias: impl Into<String>) -> Self {
         self.alias = Some(alias.into());
@@ -127,6 +185,13 @@ impl InstanceChangeRefusal {
         self
     }
 
+    /// Workflow #513 B1-1b: the refusal of a Runtime started from the installation's
+    /// `generation` (`unsupported_change`).
+    pub fn with_generation(mut self, generation: u64) -> Self {
+        self.generation = Some(generation);
+        self
+    }
+
     /// The refusal with the refusal behind it.
     pub fn caused_by(mut self, cause: Outcome) -> Self {
         self.cause = Some(cause);
@@ -134,12 +199,13 @@ impl InstanceChangeRefusal {
     }
 
     /// `instance_change_refused` with the refusal's values, projected as an invalid request.
-    fn error(self) -> RuntimeHostError {
+    pub(super) fn error(self) -> RuntimeHostError {
         let Self {
             problem,
             alias,
             keys,
             aliases,
+            generation,
             cause,
         } = self;
         let error = RuntimeHostError::request(
@@ -157,6 +223,10 @@ impl InstanceChangeRefusal {
                 outcome
             } else {
                 outcome.keys(keys)
+            };
+            let outcome = match generation {
+                Some(generation) => outcome.generation(generation),
+                None => outcome,
             };
             if aliases.is_empty() {
                 outcome
@@ -177,7 +247,7 @@ impl InstanceChangeRefusal {
 }
 
 /// The daemon's reader of its own configuration file (module documentation). The host calls it
-/// under no lock of its own.
+/// under no lock of its own but its instance change gate.
 pub trait InstanceReassembler: Send + Sync {
     /// Reads the candidate `part` (a file name beside the configuration file, never a path) as
     /// the start reads its configuration file; the file's sha256 must be `config_sha256`. Then
@@ -188,6 +258,32 @@ pub trait InstanceReassembler: Send + Sync {
         part: &str,
         config_sha256: &str,
     ) -> Result<ReassembledCandidate, InstanceChangeRefusal>;
+
+    /// Workflow #513 B1-1b: reads the configuration file itself (the file the start read, never a
+    /// candidate) as the start reads it, its sha256 `config_sha256`, and judges it against the
+    /// configuration in use with the same steps as [`Self::reassemble_candidate`]; for an instance
+    /// added, hands over what a start of the file hands the host and the instance's registration
+    /// ([`AppliedConfiguration`]). `discovered`: the instances the Runtime holds bound by
+    /// discovery. Reads only; the reader takes the file as the configuration in use at
+    /// [`Self::adopt`]. A reader that applies nothing refuses (`unsupported_change`).
+    fn reassemble_configuration(
+        &self,
+        config_sha256: &str,
+        discovered: &[DiscoveredPlace],
+    ) -> Result<AppliedConfiguration, InstanceChangeRefusal> {
+        let _ = (config_sha256, discovered);
+        Err(InstanceChangeRefusal::new(
+            InstanceChangeProblem::UnsupportedChange,
+        ))
+    }
+
+    /// Workflow #513 B1-1b: the change of the file [`Self::reassemble_configuration`] last read
+    /// with `config_sha256` was applied: from now on that file is the configuration in use. False
+    /// when the reader holds no such file.
+    fn adopt(&self, config_sha256: &str) -> bool {
+        let _ = config_sha256;
+        false
+    }
 }
 
 /// A row of a manifest as the second check compares it: its value, source and `settable`.
@@ -218,7 +314,7 @@ fn of_target(key: &str, target: Option<&str>) -> bool {
 }
 
 /// Whether `value` is a hash of the request's form: `sha256:` and 64 lowercase hexadecimal digits.
-fn is_sha256(value: &str) -> bool {
+pub(super) fn is_sha256(value: &str) -> bool {
     value.strip_prefix("sha256:").is_some_and(|hex| {
         hex.len() == 64
             && hex
@@ -258,22 +354,37 @@ fn differing_subsystems(now: &RuntimeConfigManifest, over: &RuntimeConfigManifes
         .collect()
 }
 
+/// Workflow #513 B1-1b: what the host's checks of a candidate found when it passed them: the
+/// configuration in effect now, the configuration in effect over the candidate (its file layer
+/// with the instruction values in effect restored over it, as a start restores them) and the
+/// restore's notes, every one of them of the one instance's rows.
+pub(super) struct CheckedCandidate {
+    pub(super) current: EffectiveConfig,
+    pub(super) over: EffectiveConfig,
+    pub(super) notes: Vec<RestoreNote>,
+}
+
 impl HostShared {
-    /// Workflow #513 B1-1a (module documentation): an `ApplyInstanceChange`. Only a dry run is
-    /// served, and it records nothing and changes nothing: the completed receipt carries the
-    /// change and no terminal; every refusal is Denied `instance_change_refused` with no record,
-    /// and a failure of the host's own fails the request as any request's own failure does.
+    /// Workflow #513 B1-1a (module documentation): an `ApplyInstanceChange`. A dry run records
+    /// nothing and changes nothing: the completed receipt carries the change and no terminal;
+    /// every refusal is Denied `instance_change_refused` with no record, and a failure of the
+    /// host's own fails the request as any request's own failure does. Workflow #513 B1-1b: an
+    /// apply is `instance_add.rs`'s.
     pub(super) fn apply_instance_change(
         &self,
+        original: &RuntimeRequest,
+        validated: &ValidatedRuntimeRequest<'_>,
         config_sha256: &str,
         part: Option<&str>,
         dry_run: bool,
     ) -> Result<OperationSuccess, RequestFailure> {
         if !dry_run {
-            return Err(
-                InstanceChangeRefusal::new(InstanceChangeProblem::UnsupportedChange).denied(),
-            );
+            return self.apply_added_instance(original, validated, config_sha256, part);
         }
+        let _gate = lock(
+            &self.instance_change_gate,
+            HostLocation::ApplyInstanceChange,
+        )?;
         let Some(reassembler) = self.instance_reassembler.as_ref() else {
             return Err(
                 InstanceChangeRefusal::new(InstanceChangeProblem::UnsupportedChange).denied(),
@@ -298,23 +409,13 @@ impl HostShared {
             .instance
             .as_ref()
             .map(|(_, instance_id)| crate::failure_identity::identifier_text(instance_id));
-        self.check_over_candidate(&candidate, target.as_deref())?;
-        let (instance_alias, instance_id) = match candidate.instance {
-            Some((alias, instance_id)) => (Some(alias), Some(instance_id)),
-            None => (None, None),
-        };
+        self.check_over_candidate(&candidate, target.as_deref())?
+            .map_err(InstanceChangeRefusal::denied)?;
         Ok(OperationSuccess {
             state: RuntimeReceiptState::Completed,
             terminal: None,
             result: RuntimeResult::InstanceChangeApplied {
-                change: InstanceChange {
-                    dry_run,
-                    config_sha256: candidate.config_sha256,
-                    kind: candidate.kind,
-                    instance_alias,
-                    instance_id,
-                    changed_members: candidate.changed_members,
-                },
+                change: instance_change(candidate, dry_run),
             },
             failure_outcome: None,
         })
@@ -325,12 +426,14 @@ impl HostShared {
     /// against those in use, the instruction values in effect restored over its file layer, as a
     /// start restores them, and the rows in effect over it compared with the rows in effect now.
     /// `target`: the instance id of the one instance the change is of, as the configuration keys
-    /// spell it. A refusal is Denied; a failure of the host's own goes the fatal path.
-    fn check_over_candidate(
+    /// spell it. The outer error is a failure of the host's own (the fatal path); the inner one
+    /// the candidate's refusal. Workflow #513 B1-1b: a candidate that passes answers what the
+    /// checks found ([`CheckedCandidate`]), which an apply takes into effect.
+    pub(super) fn check_over_candidate(
         &self,
         candidate: &ReassembledCandidate,
         target: Option<&str>,
-    ) -> Result<(), RequestFailure> {
+    ) -> Result<Result<CheckedCandidate, InstanceChangeRefusal>, RequestFailure> {
         // Ruling of the coordinator: every check that asks which instances are bound by discovery
         // answers with the candidate's, not with the registry's (which never holds an instance
         // the candidate adds).
@@ -347,21 +450,24 @@ impl HostShared {
         let current = lock(&self.runtime_config, HostLocation::ApplyInstanceChange)
             .map_err(RequestFailure::poison_without_terminal)?
             .clone();
-        let mut over_candidate = EffectiveConfig::from_manifest(&candidate.manifest)
+        let mut over_candidate = match EffectiveConfig::from_manifest(&candidate.manifest)
             .and_then(|effective| effective.check(&context).map(|()| effective))
-            .map_err(|failure| {
-                InstanceChangeRefusal::new(InstanceChangeProblem::CandidateInvalid)
-                    .caused_by(failure.outcome())
-                    .denied()
-            })?;
+        {
+            Ok(effective) => effective,
+            Err(failure) => {
+                return Ok(Err(InstanceChangeRefusal::new(
+                    InstanceChangeProblem::CandidateInvalid,
+                )
+                .caused_by(failure.outcome())));
+            }
+        };
         let now = current.manifest();
         let subsystems = differing_subsystems(&now, &candidate.manifest);
         if !subsystems.is_empty() {
-            return Err(
-                InstanceChangeRefusal::new(InstanceChangeProblem::SubsystemsChanged)
-                    .with_keys(subsystems)
-                    .denied(),
-            );
+            return Ok(Err(InstanceChangeRefusal::new(
+                InstanceChangeProblem::SubsystemsChanged,
+            )
+            .with_keys(subsystems)));
         }
         // The host's own instruction rows, which a start of this build restores: a row that does
         // not restore is the host's failure, not the candidate's.
@@ -380,35 +486,53 @@ impl HostShared {
             .map(|note| note.config_key.clone())
             .collect::<Vec<_>>();
         if !lost.is_empty() {
-            return Err(
-                InstanceChangeRefusal::new(InstanceChangeProblem::OtherInstancesAffected)
-                    .with_keys(lost)
-                    .denied(),
-            );
+            return Ok(Err(InstanceChangeRefusal::new(
+                InstanceChangeProblem::OtherInstancesAffected,
+            )
+            .with_keys(lost)));
         }
         let over = over_candidate.manifest();
-        let (now, over) = (rows_by_key(&now), rows_by_key(&over));
-        let differing = now
-            .keys()
-            .chain(over.keys())
-            .copied()
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .filter(|key| {
-                !INSTANCE_COUNT_ROWS.contains(key)
-                    && !of_target(key, target)
-                    && now.get(key) != over.get(key)
-            })
-            .map(str::to_owned)
-            .collect::<Vec<_>>();
-        if differing.is_empty() {
-            Ok(())
-        } else {
-            Err(
-                InstanceChangeRefusal::new(InstanceChangeProblem::ChecksDisagree)
-                    .with_keys(differing)
-                    .denied(),
+        let differing = {
+            let (now, over) = (rows_by_key(&now), rows_by_key(&over));
+            now.keys()
+                .chain(over.keys())
+                .copied()
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .filter(|key| {
+                    !INSTANCE_COUNT_ROWS.contains(key)
+                        && !of_target(key, target)
+                        && now.get(key) != over.get(key)
+                })
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        if !differing.is_empty() {
+            return Ok(Err(InstanceChangeRefusal::new(
+                InstanceChangeProblem::ChecksDisagree,
             )
+            .with_keys(differing)));
         }
+        Ok(Ok(CheckedCandidate {
+            current,
+            over: over_candidate,
+            notes,
+        }))
+    }
+}
+
+/// The answer of a judged file: its hash, its kind, the instance and the members.
+pub(super) fn instance_change(candidate: ReassembledCandidate, dry_run: bool) -> InstanceChange {
+    let (instance_alias, instance_id) = match candidate.instance {
+        Some((alias, instance_id)) => (Some(alias), Some(instance_id)),
+        None => (None, None),
+    };
+    InstanceChange {
+        dry_run,
+        config_sha256: candidate.config_sha256,
+        kind: candidate.kind,
+        instance_alias,
+        instance_id,
+        changed_members: candidate.changed_members,
     }
 }

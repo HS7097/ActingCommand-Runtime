@@ -18366,7 +18366,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.131",
-      "description": "A completed receipt of an ApplyInstanceChange request (Workflow #513 B1-1a, runtime-client 21): the configuration file the request names, read and assembled as the start reads its configuration, differs from the configuration in use in at most one instance's part (its instances[] entry and its policy.facts.instances row), and the result says which instance and how (unchanged, add, remove, change, with the entry's members that differ). With dry_run nothing is recorded and nothing changes. Workflow #378 A4: one success code per request kind.",
+      "description": "A completed receipt of an ApplyInstanceChange request (Workflow #513 B1-1a, runtime-client 21): the configuration file the request names, read and assembled as the start reads its configuration, differs from the configuration in use in at most one instance's part (its instances[] entry and its policy.facts.instances row), and the result says which instance and how (unchanged, add, remove, change, with the entry's members that differ). With dry_run nothing is recorded and nothing changes. Workflow #513 B1-1b: without it the configuration file itself was read and the one instance it adds is in the running Runtime, held by its first-start pause, its records written and command.validated the receipt's terminal. Workflow #378 A4: one success code per request kind.",
       "common_causes": "The request succeeded.",
       "handling": "Nothing to do; the result carries the answer."
     },

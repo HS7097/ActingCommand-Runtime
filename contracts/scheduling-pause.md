@@ -981,6 +981,10 @@ it on an instance it adds while the Runtime is stopped (Workflow #453 S3, 0.12.6
   hold is idempotent. As every released instance pause, it leaves the device as it is: the
   daemon-start preparation does not prepare it, and neither the configured emulator start at
   daemon start nor an idle wake starts its emulator (PAUSE-AUTO, "The dispatch gate" above).
+  Workflow #513 B1-1b: an instance added while the Runtime runs (`ApplyInstanceChange`,
+  [runtime-interface.md](runtime-interface.md)) is held by the same rule at that apply, its pause
+  row recorded before its applied row and both before it is registered, so a Runtime that ends
+  between them reaches the same state at its next start; no other instance is paused.
 - **Applied only by its own pause** (fix 1, the coordinator's ruling on the review). Another
   pause can be released by someone who never looked at the new instance (the installer's
   `--hold` restored at the start, a rescue operation's hold, a pause carried over on a reused

@@ -3,26 +3,31 @@
 //! Workflow #513 B1-1a (the coordinator's shape for changing instances while the Runtime runs):
 //! the daemon's reader of its own configuration file, which the host calls for an
 //! `ApplyInstanceChange` (`actingcommand_runtime_host::InstanceReassembler`; the host does not know
-//! the file's format).
+//! the file's format). Workflow #513 B1-1b: and for its apply, which reads the configuration file
+//! itself.
 //!
 //! - **The start's own reading.** A candidate is a file beside the configuration file the start
 //!   read, named as the Lab writes its candidates: that file's name, `.new-`, 1 to 20 decimal
 //!   digits and `.part` (`candidate_name_invalid` otherwise); the reader makes its path itself and
-//!   takes no other. It is read by the start's reader as a candidate check reads one
+//!   takes no other. An apply (B1-1b) reads the configuration file itself, at the place the start
+//!   read it. Either is read by the start's reader as a candidate check reads one
 //!   (`candidate_unreadable`), its sha256 must be the request's (`config_changed`), and it is
 //!   assembled by the start's own steps, in the start's order: the assembly with the start's
-//!   refusals, the install root's adb, the admission of the resource packages, the recognition
-//!   bindings (`candidate_invalid`, the start's refusal its cause). What a start does to its own
+//!   refusals and the install root's adb (`candidate_invalid`, the start's refusal its cause);
+//!   then, once the comparison found the one instance, the admission of that instance's resource
+//!   package (B1-1b: no other instance's package is read again, so one broken on disk since the
+//!   start is refused only by the next start) and the recognition bindings, every binding's marks
+//!   read again for the file's row of `config.subsystems`. What a start does to its own
 //!   process or tells its log (the process priority, the binding warnings) is not done. The
-//!   reader hands the host the instances the candidate's assembly binds by discovery, with which
-//!   the host answers every check of the candidate that asks for them.
+//!   reader hands the host the instances the file's assembly binds by discovery, with which the
+//!   host answers every check of the file that asks for them.
 //! - **The canonical form.** A file's canonical form is its bytes read as one JSON value: the
 //!   members of an object compared as a set (their order and the file's spacing are not the
 //!   configuration's), arrays in order, every value as written. Nothing is filled in: a member the
 //!   file leaves out stays out and a member it names with its default value stays named, so two
 //!   files have one canonical form exactly when they are one JSON document. The reader keeps the
-//!   canonical form of the configuration in use, the start's (the slice that applies a change
-//!   replaces it with each applied file's).
+//!   canonical form of the configuration in use, the start's, and (B1-1b) each applied file's
+//!   once the host applied it (`adopt`).
 //! - **One instance's change.** An instance's part of a file is its `instances[]` entry and its
 //!   row of `policy.facts.instances` (the row whose `instance_id` is the alias). The instances
 //!   whose parts differ are found by alias; when there is exactly one, the two canonical forms,
@@ -36,11 +41,21 @@
 //!   their lists; a removed instance's may be anywhere. Otherwise the candidate is no one
 //!   instance's change either (`not_single_instance`, the key `instances` or
 //!   `policy.facts.instances`): moved, or moved and changed.
-//! - **What this slice does not make** (`unsupported_change`): a change of a handset's entry, a
-//!   changed `instance_id`, and a private binding row that differs (the rows are compared whole,
-//!   so a handset bound again after the start makes every later dry run this refusal until the
-//!   Runtime restarts). A change that moves another instance's device key is refused too
+//! - **What is not made** (`unsupported_change`): a change of a handset's entry, a changed
+//!   `instance_id`, and a private binding row that differs (the rows are compared whole, so a
+//!   handset bound again after the start makes every later dry run this refusal until the Runtime
+//!   restarts). A change that moves another instance's device key is refused too
 //!   (`other_instances_affected`).
+//! - **An installed Runtime** (Workflow #513 B1-1b, the coordinator's ruling). A Runtime started
+//!   from an installation's selection runs the file of the generation the selection names, its
+//!   hash pinned there: a dry run and an apply both refuse at once (`unsupported_change`, the
+//!   value `generation` naming that generation), before anything is read. A later slice sets how
+//!   a change is made there; a Runtime of one root is not touched by it.
+//! - **An apply** (B1-1b) hands the host, for an instance added, what a start of the file hands
+//!   it and the instance's registration as the start registers it: an explicit or fixture entry's
+//!   as it is (one bound to the endpoint of an instance the Runtime holds bound by discovery,
+//!   outside one device group, is the start's refusal: `candidate_invalid`), or an entry bound by
+//!   discovery to complete from the host's discovery by the start's own resolution.
 
 use crate::config::{self, ActingdConfigFile, DeviceGroups};
 use actingcommand_contract::outcome::Outcome;
@@ -49,11 +64,13 @@ use actingcommand_contract::{
 };
 use actingcommand_runtime_host::codes::InstanceChangeProblem;
 use actingcommand_runtime_host::{
-    HostCode, InstanceChangeRefusal, InstanceReassembler, ReassembledCandidate,
+    AppliedConfiguration, DiscoveredPlace, HostCode, InstanceChangeRefusal, InstanceReassembler,
+    ReassembledCandidate,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// An entry's members, the configuration's list of entries, and an entry's alias.
 const INSTANCES: &str = "instances";
@@ -70,11 +87,13 @@ const MAX_KEY_PATH_DEPTH: usize = 8;
 const MAX_CANDIDATE_DIGITS: usize = 20;
 
 /// What a start keeps of the file it read before its assembly takes the file (module
-/// documentation): the path the start read, its canonical form and its handsets.
+/// documentation): the path the start read, its canonical form, its handsets and the
+/// installation's generation it was selected by.
 pub(crate) struct ReadConfig {
     config_path: PathBuf,
     canonical: Option<Value>,
     handsets: BTreeSet<String>,
+    config_generation: Option<u64>,
 }
 
 impl ReadConfig {
@@ -83,6 +102,7 @@ impl ReadConfig {
             config_path: file.config_path().to_path_buf(),
             canonical: file.canonical().cloned(),
             handsets: file.handset_aliases(),
+            config_generation: file.config_generation(),
         }
     }
 
@@ -98,15 +118,18 @@ impl ReadConfig {
             config_path,
             canonical,
             handsets,
+            config_generation,
         } = self;
         Some(ConfigReassembler {
             config_path,
-            in_use: ConfigInUse {
+            config_generation,
+            in_use: Mutex::new(ConfigInUse {
                 canonical: canonical?,
                 handsets,
                 device_bindings,
                 device_keys: device_groups.device_keys_by_alias(),
-            },
+            }),
+            pending: Mutex::new(None),
         })
     }
 }
@@ -127,7 +150,14 @@ struct ConfigInUse {
 pub(crate) struct ConfigReassembler {
     /// The file the start read.
     config_path: PathBuf,
-    in_use: ConfigInUse,
+    /// Workflow #513 B1-1b: the installation's generation the start's file was selected by.
+    config_generation: Option<u64>,
+    /// The configuration in use. Every write replaces it whole, so a poisoned lock holds a
+    /// consistent value.
+    in_use: Mutex<ConfigInUse>,
+    /// Workflow #513 B1-1b: the configuration file an apply last read, by its sha256, which
+    /// becomes the configuration in use once the host applied it (`adopt`).
+    pending: Mutex<Option<(String, ConfigInUse)>>,
 }
 
 fn refusal(problem: InstanceChangeProblem) -> InstanceChangeRefusal {
@@ -137,6 +167,35 @@ fn refusal(problem: InstanceChangeProblem) -> InstanceChangeRefusal {
 /// A start's refusal of the candidate: `candidate_invalid` caused by it.
 fn invalid(error: &crate::ActingdError) -> InstanceChangeRefusal {
     refusal(InstanceChangeProblem::CandidateInvalid).caused_by(error.outcome())
+}
+
+/// A lock of the reader, whose writers replace whole values (`ConfigReassembler`).
+fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
+    lock.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A file read and assembled by the start's steps before the comparison: its canonical form, its
+/// handsets and its assembly.
+struct Candidate {
+    canonical: Value,
+    handsets: BTreeSet<String>,
+    assembly: config::RuntimeAssembly,
+}
+
+/// What the comparison of a file with the configuration in use found: the change, and the
+/// instance (alias and id) it is of.
+struct Judged {
+    change: OneInstance,
+    instance: Option<(String, InstanceId)>,
+}
+
+/// A judged file once the start's remaining steps took it: the manifest with the recognition
+/// row, what a start hands the host, the instances it binds by discovery and its provider.
+struct Finished {
+    manifest: actingcommand_contract::RuntimeConfigManifest,
+    host: actingcommand_runtime_host::RuntimeHostConfig,
+    discovery_bound: BTreeSet<InstanceId>,
+    provider: config::ConfiguredProvider,
 }
 
 impl ConfigReassembler {
@@ -154,19 +213,24 @@ impl ConfigReassembler {
         well_formed.then(|| self.config_path.with_file_name(part))
     }
 
-    /// The candidate read and assembled by the start's steps (module documentation): its
-    /// canonical form, its handsets, its manifest with the recognition row, the private binding
-    /// rows it bound, its device keys and the instances it binds by discovery.
-    fn read_candidate(
+    /// Workflow #513 B1-1b (module documentation): the refusal of a dry run and of an apply on a
+    /// Runtime started from an installation's selection, naming its generation; `None` for a
+    /// Runtime of one root.
+    fn installed(&self) -> Option<InstanceChangeRefusal> {
+        self.config_generation.map(|generation| {
+            refusal(InstanceChangeProblem::UnsupportedChange).with_generation(generation)
+        })
+    }
+
+    /// The file at `path` read and assembled by the start's steps up to the comparison (module
+    /// documentation): its sha256 `config_sha256`, the start's assembly and adb requirement.
+    fn read_file(
         &self,
-        part: &str,
+        path: &Path,
         config_sha256: &str,
     ) -> Result<Candidate, InstanceChangeRefusal> {
-        let path = self
-            .candidate_path(part)
-            .ok_or_else(|| refusal(InstanceChangeProblem::CandidateNameInvalid))?;
         let file =
-            config::load_for(&path, InstallConfigPurpose::CandidateCheck).map_err(|code| {
+            config::load_for(path, InstallConfigPurpose::CandidateCheck).map_err(|code| {
                 refusal(InstanceChangeProblem::CandidateUnreadable).caused_by(Outcome::new(code))
             })?;
         if file.config_sha256() != Some(config_sha256) {
@@ -179,34 +243,104 @@ impl ConfigReassembler {
         let handsets = file.handset_aliases();
         let assembly = crate::assemble_configuration(file).map_err(|error| invalid(&error))?;
         crate::require_adb(&assembly.adb_requirement).map_err(|error| invalid(&error))?;
-        crate::admit_resource_packages(&assembly.resource_packages)
-            .map_err(|error| invalid(&error))?;
-        let (_, recognition) = config::recognition_package::start_bindings(
-            &assembly.recognition_packages,
-            &assembly.host,
-        );
-        let discovery_bound = assembly.provider.discovery_bound();
-        let mut manifest = assembly.manifest;
-        manifest.subsystems.extend(recognition);
         Ok(Candidate {
             canonical,
             handsets,
-            manifest,
-            device_bindings: assembly.device_bindings,
-            device_keys: assembly.device_groups.device_keys_by_alias(),
-            discovery_bound,
+            assembly,
         })
     }
 }
 
-/// A candidate as [`ConfigReassembler::read_candidate`] read it.
-struct Candidate {
-    canonical: Value,
-    handsets: BTreeSet<String>,
-    manifest: actingcommand_contract::RuntimeConfigManifest,
-    device_bindings: Option<DeviceBindings>,
-    device_keys: BTreeMap<String, InstanceId>,
-    discovery_bound: BTreeSet<InstanceId>,
+/// The comparison of `candidate` with the configuration in use (module documentation): the one
+/// instance's change, or the refusal of what is no change this reader makes.
+fn judge(in_use: &ConfigInUse, candidate: &Candidate) -> Result<Judged, InstanceChangeRefusal> {
+    let change = single_instance_change(&in_use.canonical, &candidate.canonical)?;
+    let instance = match &change.alias {
+        None => None,
+        Some(alias) => {
+            if in_use.handsets.contains(alias) || candidate.handsets.contains(alias) {
+                return Err(refusal(InstanceChangeProblem::UnsupportedChange).with_alias(alias));
+            }
+            if change
+                .changed_members
+                .iter()
+                .any(|member| member == INSTANCE_ID)
+            {
+                return Err(refusal(InstanceChangeProblem::UnsupportedChange)
+                    .with_alias(alias)
+                    .with_keys(key_path(&entry_path(alias), INSTANCE_ID)));
+            }
+            // The id of an added instance is the candidate's; of any other, the file's in use.
+            let source = match change.kind {
+                InstanceChangeKind::Add => &candidate.canonical,
+                _ => &in_use.canonical,
+            };
+            Some((alias.clone(), entry_instance_id(source, alias)?))
+        }
+    };
+    if candidate.assembly.device_bindings != in_use.device_bindings {
+        return Err(refusal(InstanceChangeProblem::UnsupportedChange));
+    }
+    let candidate_keys = candidate.assembly.device_groups.device_keys_by_alias();
+    let moved = in_use
+        .device_keys
+        .keys()
+        .chain(candidate_keys.keys())
+        .filter(|alias| change.alias.as_ref() != Some(*alias))
+        .filter(|alias| in_use.device_keys.get(*alias) != candidate_keys.get(*alias))
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    if !moved.is_empty() {
+        let refused = refusal(InstanceChangeProblem::OtherInstancesAffected).with_aliases(moved);
+        return Err(match &change.alias {
+            Some(alias) => refused.with_alias(alias),
+            None => refused,
+        });
+    }
+    Ok(Judged { change, instance })
+}
+
+/// The start's remaining steps of a judged file (module documentation): the admission of the one
+/// instance's resource package (`alias`; none for a change of no instance), then the recognition
+/// bindings, whose row joins the manifest, as a start takes them.
+fn finish(
+    assembly: config::RuntimeAssembly,
+    alias: Option<&str>,
+) -> Result<Finished, InstanceChangeRefusal> {
+    let config::RuntimeAssembly {
+        host,
+        provider,
+        manifest,
+        resource_packages,
+        recognition_packages,
+        emulator_autostart,
+        ..
+    } = assembly;
+    let configured = resource_packages
+        .into_iter()
+        .filter(|(configured, _)| Some(configured.as_str()) == alias)
+        .collect::<BTreeMap<_, _>>();
+    let admitted = crate::admit_resource_packages(&configured).map_err(|error| invalid(&error))?;
+    let host = host
+        .with_resource_packages(admitted)
+        .with_emulator_autostart(emulator_autostart);
+    let (kept, recognition) =
+        config::recognition_package::start_bindings(&recognition_packages, &host);
+    let host = host.with_recognition_packages(kept);
+    let mut manifest = manifest;
+    let host = match recognition {
+        Some(row) => {
+            manifest.subsystems.push(row.clone());
+            host.with_config_subsystem(row)
+        }
+        None => host,
+    };
+    Ok(Finished {
+        manifest,
+        host,
+        discovery_bound: provider.discovery_bound(),
+        provider,
+    })
 }
 
 impl InstanceReassembler for ConfigReassembler {
@@ -215,59 +349,87 @@ impl InstanceReassembler for ConfigReassembler {
         part: &str,
         config_sha256: &str,
     ) -> Result<ReassembledCandidate, InstanceChangeRefusal> {
-        let candidate = self.read_candidate(part, config_sha256)?;
-        let in_use = &self.in_use;
-        let change = single_instance_change(&in_use.canonical, &candidate.canonical)?;
-        let instance = match &change.alias {
-            None => None,
-            Some(alias) => {
-                if in_use.handsets.contains(alias) || candidate.handsets.contains(alias) {
-                    return Err(refusal(InstanceChangeProblem::UnsupportedChange).with_alias(alias));
-                }
-                if change
-                    .changed_members
-                    .iter()
-                    .any(|member| member == INSTANCE_ID)
-                {
-                    return Err(refusal(InstanceChangeProblem::UnsupportedChange)
-                        .with_alias(alias)
-                        .with_keys(key_path(&entry_path(alias), INSTANCE_ID)));
-                }
-                // The id of an added instance is the candidate's; of any other, the file's in use.
-                let source = match change.kind {
-                    InstanceChangeKind::Add => &candidate.canonical,
-                    _ => &in_use.canonical,
-                };
-                Some((alias.clone(), entry_instance_id(source, alias)?))
-            }
-        };
-        if candidate.device_bindings != in_use.device_bindings {
-            return Err(refusal(InstanceChangeProblem::UnsupportedChange));
+        if let Some(refused) = self.installed() {
+            return Err(refused);
         }
-        let moved = in_use
-            .device_keys
-            .keys()
-            .chain(candidate.device_keys.keys())
-            .filter(|alias| change.alias.as_ref() != Some(*alias))
-            .filter(|alias| in_use.device_keys.get(*alias) != candidate.device_keys.get(*alias))
-            .cloned()
-            .collect::<BTreeSet<_>>();
-        if !moved.is_empty() {
-            let refused =
-                refusal(InstanceChangeProblem::OtherInstancesAffected).with_aliases(moved);
-            return Err(match &change.alias {
-                Some(alias) => refused.with_alias(alias),
-                None => refused,
-            });
-        }
+        let path = self
+            .candidate_path(part)
+            .ok_or_else(|| refusal(InstanceChangeProblem::CandidateNameInvalid))?;
+        let in_use = held(&self.in_use);
+        let candidate = self.read_file(&path, config_sha256)?;
+        let Judged { change, instance } = judge(&in_use, &candidate)?;
+        drop(in_use);
+        let finished = finish(candidate.assembly, change.alias.as_deref())?;
         Ok(ReassembledCandidate {
             config_sha256: config_sha256.to_owned(),
             kind: change.kind,
             instance,
             changed_members: change.changed_members,
-            manifest: candidate.manifest,
-            discovery_bound: candidate.discovery_bound,
+            manifest: finished.manifest,
+            discovery_bound: finished.discovery_bound,
         })
+    }
+
+    fn reassemble_configuration(
+        &self,
+        config_sha256: &str,
+        discovered: &[DiscoveredPlace],
+    ) -> Result<AppliedConfiguration, InstanceChangeRefusal> {
+        if let Some(refused) = self.installed() {
+            return Err(refused);
+        }
+        let in_use = held(&self.in_use);
+        let mut candidate = self.read_file(&self.config_path, config_sha256)?;
+        let Judged { change, instance } = judge(&in_use, &candidate)?;
+        drop(in_use);
+        let next = ConfigInUse {
+            device_keys: candidate.assembly.device_groups.device_keys_by_alias(),
+            device_bindings: candidate.assembly.device_bindings.take(),
+            canonical: candidate.canonical,
+            handsets: candidate.handsets,
+        };
+        let finished = finish(candidate.assembly, change.alias.as_deref())?;
+        let added = match (&change.kind, &change.alias) {
+            (InstanceChangeKind::Add, Some(alias)) => {
+                match finished.provider.into_added(alias, discovered) {
+                    Some(Ok(added)) => Some(added),
+                    Some(Err(cause)) => {
+                        return Err(refusal(InstanceChangeProblem::CandidateInvalid)
+                            .with_alias(alias)
+                            .caused_by(cause));
+                    }
+                    None => None,
+                }
+            }
+            _ => None,
+        };
+        *held(&self.pending) = Some((config_sha256.to_owned(), next));
+        Ok(AppliedConfiguration {
+            candidate: ReassembledCandidate {
+                config_sha256: config_sha256.to_owned(),
+                kind: change.kind,
+                instance,
+                changed_members: change.changed_members,
+                manifest: finished.manifest,
+                discovery_bound: finished.discovery_bound,
+            },
+            host: finished.host,
+            added,
+        })
+    }
+
+    fn adopt(&self, config_sha256: &str) -> bool {
+        let mut pending = held(&self.pending);
+        match pending.take() {
+            Some((read, next)) if read == config_sha256 => {
+                *held(&self.in_use) = next;
+                true
+            }
+            other => {
+                *pending = other;
+                false
+            }
+        }
     }
 }
 
@@ -742,5 +904,37 @@ mod tests {
         let refused = single_instance_change(&in_use, &early).expect_err("a row added early");
         assert_eq!(refused.problem(), InstanceChangeProblem::NotSingleInstance);
         assert_eq!(refused.keys(), [POLICY_ROWS_PATH.to_owned()]);
+    }
+
+    // Workflow #513 B1-1b (the coordinator's ruling): a Runtime started from an installation's
+    // selection refuses a dry run and an apply before anything is read (its file names no file
+    // there, so a read would answer `candidate_unreadable`): `unsupported_change`, the value
+    // `generation` naming the generation it runs from.
+    #[test]
+    fn b1_1b_unit_an_installed_runtime_refuses_a_dry_run_and_an_apply_naming_its_generation() {
+        let reader = ConfigReassembler {
+            config_path: PathBuf::from("b1-1b-unread.json"),
+            config_generation: Some(3),
+            in_use: Mutex::new(ConfigInUse {
+                canonical: file(vec![entry("a", "1")]),
+                handsets: BTreeSet::new(),
+                device_bindings: None,
+                device_keys: BTreeMap::new(),
+            }),
+            pending: Mutex::new(None),
+        };
+        let sha256 = format!("sha256:{}", "0".repeat(64));
+        let dry_run = reader
+            .reassemble_candidate("b1-1b-unread.json.new-1.part", &sha256)
+            .expect_err("an installed Runtime refuses a dry run");
+        let apply = match reader.reassemble_configuration(&sha256, &[]) {
+            Ok(_) => panic!("an installed Runtime refuses an apply"),
+            Err(refused) => refused,
+        };
+        for refused in [dry_run, apply] {
+            assert_eq!(refused.problem(), InstanceChangeProblem::UnsupportedChange);
+            assert_eq!(refused.generation(), Some(3));
+        }
+        assert!(held(&reader.pending).is_none(), "nothing was read");
     }
 }

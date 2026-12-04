@@ -107,6 +107,10 @@ mod gate_503_cyc2;
 // run of a change of one instance, on real files.
 #[cfg(test)]
 mod gate_513_b1_1a;
+// Test-only: Workflow #513 B1-1b, the apply of one instance added, through the daemon's own reader
+// and backend table, on real files.
+#[cfg(test)]
+mod gate_513_b1_1b;
 // #486 ASLEEP-5: the daemon's line of each evaluated policy cycle.
 mod policy_cycle_line;
 

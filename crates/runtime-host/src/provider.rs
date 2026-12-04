@@ -1467,8 +1467,9 @@ impl DeviceLinkWatchStop for RegistryLinkWatchStop {
 /// Workflow #513 B1-0 (the coordinator's shape): the alias map is behind its own lock and each
 /// entry is shared (`Arc`). A reader takes the lock only to take its entry (or the entries) and
 /// lets it go before it uses one, so no device work, and no entry's own endpoint lock, is ever
-/// taken under it: the map's lock is a leaf. Only the registry's assembly (`&mut self`) changes
-/// the map; this slice adds no other way.
+/// taken under it: the map's lock is a leaf. The registry's assembly (`&mut self`) changes the
+/// map, and (Workflow #513 B1-1b) [`InstanceRegistry::register_staged`] adds one entry built
+/// outside the lock.
 pub struct ExecutionBackendRegistry {
     entries: Mutex<BTreeMap<String, Arc<RegistryEntry>>>,
     vision_provider: Option<Arc<dyn RecognitionVisionProvider>>,
@@ -1739,6 +1740,168 @@ impl ExecutionBackendRegistry {
             RegistryEntry::Real(entry) => entry.endpoint().state.discovered_binding().cloned(),
             #[cfg(feature = "fixture-backends")]
             RegistryEntry::Fixture(_) => None,
+        }
+    }
+}
+
+/// Workflow #513 B1-1b (the coordinator's shape: the interface is the host's, the
+/// execution kernel's `ExecutionBackendProvider` is unchanged): the backend table's registration
+/// of one instance while the Runtime runs, beside the kernel's view of the same table. The
+/// daemon's provider offers it at its start (`ProviderStartup::offer_instance_registry`); a host
+/// given none applies no change of an instance.
+pub trait InstanceRegistry: Send + Sync {
+    /// Builds `spec`'s entry under the start's registration rules (one alias, one instance id
+    /// in the table; the registration's own checks) and resolves it as the kernel would resolve
+    /// it, registering nothing: the instance is in no table until [`Self::register_staged`].
+    fn stage_instance(&self, spec: InstanceSpec) -> RuntimeHostResult<StagedInstance>;
+
+    /// Registers an instance [`Self::stage_instance`] built, under the same rules checked again.
+    fn register_staged(&self, staged: StagedInstance) -> RuntimeHostResult<()>;
+
+    /// One run of the table's own discovery surface (the start's `DiscoverySpec`): binds,
+    /// rebinds, registers and records nothing.
+    fn discover_for_change(&self) -> Result<MumuDiscoveryReport, Box<InstanceDiscoveryFailure>>;
+}
+
+/// Workflow #513 B1-1b: an instance [`InstanceRegistry::stage_instance`] built and did not
+/// register: its alias, its id, the kernel's resolution of it and the entry to register.
+pub struct StagedInstance {
+    alias: String,
+    instance_id: InstanceId,
+    resolved: ResolvedExecutionInstance,
+    entry: Option<Arc<RegistryEntry>>,
+}
+
+impl StagedInstance {
+    pub fn alias(&self) -> &str {
+        &self.alias
+    }
+
+    pub const fn instance_id(&self) -> InstanceId {
+        self.instance_id
+    }
+
+    /// The kernel's resolution of the instance once it is registered.
+    pub fn resolved(&self) -> &ResolvedExecutionInstance {
+        &self.resolved
+    }
+
+    /// Tests: an instance a test's table staged, which holds no entry of this registry.
+    #[cfg(test)]
+    pub(crate) fn for_test(
+        alias: impl Into<String>,
+        instance_id: InstanceId,
+        resolved: ResolvedExecutionInstance,
+    ) -> Self {
+        Self {
+            alias: alias.into(),
+            instance_id,
+            resolved,
+            entry: None,
+        }
+    }
+}
+
+/// Workflow #513 B1-1b: the start's registration rules for one more entry of `entries`: its
+/// alias and its instance id in no entry yet (`duplicate_instance_alias`,
+/// `duplicate_instance_id`, as `ExecutionBackendRegistry::from_assembly` refuses them).
+fn refuse_registered(
+    entries: &BTreeMap<String, Arc<RegistryEntry>>,
+    alias: &str,
+    instance_id: InstanceId,
+) -> RuntimeHostResult<()> {
+    if entries.contains_key(alias) {
+        return Err(RuntimeHostError::fatal(
+            HostCode::DuplicateInstanceAlias,
+            HostLocation::BuildExecutionBackendRegistry,
+            RuntimeErrorCode::RuntimeHalted,
+        ));
+    }
+    if entries
+        .values()
+        .any(|entry| entry.instance_id() == instance_id)
+    {
+        return Err(RuntimeHostError::fatal(
+            HostCode::DuplicateInstanceId,
+            HostLocation::BuildExecutionBackendRegistry,
+            RuntimeErrorCode::RuntimeHalted,
+        ));
+    }
+    Ok(())
+}
+
+/// The refusal of a discovery on a registry without a discovery surface.
+fn discovery_unsupported() -> Box<InstanceDiscoveryFailure> {
+    Box::new(InstanceDiscoveryFailure {
+        code: SharedCode::InstanceDiscoveryUnavailable.as_str(),
+        error: DeviceError::fatal("instance discovery unsupported by this provider")
+            .with_diagnostic(
+                DeviceErrorCategory::Protocol,
+                ContractLocation::InstanceDiscoveryUnsupported,
+            )
+            .with_diagnostic_context(
+                "execution_backend_registry",
+                ContractLocation::DiscoverInstances,
+                DeviceErrorSensitivity::Sensitive,
+            ),
+    })
+}
+
+impl InstanceRegistry for ExecutionBackendRegistry {
+    fn stage_instance(&self, spec: InstanceSpec) -> RuntimeHostResult<StagedInstance> {
+        let InstanceSpec {
+            alias,
+            instance_id,
+            mode,
+        } = spec;
+        refuse_registered(&self.entries(), &alias, instance_id)?;
+        let entry = match mode {
+            InstanceMode::Real(registration) => {
+                RegistryEntry::Real(Box::new(ExecutionBackendEntry::new(*registration)?))
+            }
+            #[cfg(feature = "fixture-backends")]
+            InstanceMode::Fixture(fixture) => {
+                RegistryEntry::Fixture(fixtures::FixtureEntry::new(instance_id, fixture))
+            }
+        };
+        let resolved = match &entry {
+            RegistryEntry::Real(entry) => entry.resolve(),
+            #[cfg(feature = "fixture-backends")]
+            RegistryEntry::Fixture(fixture) => fixture.resolve(),
+        };
+        Ok(StagedInstance {
+            alias,
+            instance_id,
+            resolved,
+            entry: Some(Arc::new(entry)),
+        })
+    }
+
+    fn register_staged(&self, staged: StagedInstance) -> RuntimeHostResult<()> {
+        let StagedInstance {
+            alias,
+            instance_id,
+            entry,
+            ..
+        } = staged;
+        // A staged instance of another table holds no entry of this one.
+        let entry = entry.ok_or_else(|| {
+            RuntimeHostError::fatal(
+                SharedCode::ExecutionBackendRegistryIncomplete,
+                HostLocation::BuildExecutionBackendRegistry,
+                RuntimeErrorCode::RuntimeHalted,
+            )
+        })?;
+        let mut entries = self.entries();
+        refuse_registered(&entries, &alias, instance_id)?;
+        entries.insert(alias, entry);
+        Ok(())
+    }
+
+    fn discover_for_change(&self) -> Result<MumuDiscoveryReport, Box<InstanceDiscoveryFailure>> {
+        match &self.discovery {
+            Some(discovery) => discovery.discover(),
+            None => Err(discovery_unsupported()),
         }
     }
 }
@@ -2374,19 +2537,7 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
         &self,
     ) -> Result<ProviderInstanceDiscovery, Box<InstanceDiscoveryFailure>> {
         let Some(discovery) = &self.discovery else {
-            return Err(Box::new(InstanceDiscoveryFailure {
-                code: SharedCode::InstanceDiscoveryUnavailable.as_str(),
-                error: DeviceError::fatal("instance discovery unsupported by this provider")
-                    .with_diagnostic(
-                        DeviceErrorCategory::Protocol,
-                        ContractLocation::InstanceDiscoveryUnsupported,
-                    )
-                    .with_diagnostic_context(
-                        "execution_backend_registry",
-                        ContractLocation::DiscoverInstances,
-                        DeviceErrorSensitivity::Sensitive,
-                    ),
-            }));
+            return Err(discovery_unsupported());
         };
         let report = discovery.discover()?;
         Ok(ProviderInstanceDiscovery {
