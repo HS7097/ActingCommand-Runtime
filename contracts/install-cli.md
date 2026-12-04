@@ -38,9 +38,9 @@ and its configuration `actingd.config.json`. The installer owns `<root>\install\
 | `install\identity.json` | `actingcommand.installation-identity.v1`, the installation's number (Workflow #453 S11, [state-root-installation.md](state-root-installation.md)); not the installer's: no installer command writes, moves, renames, keeps or lists it, so an update, a rollback, an undo, `status`, `leftovers` and `place` leave it as it is | the Runtime: the first start of the installation that finds none (`.part`, flush, then a hard link that fails when the file is there, or an exclusive create where hard links are not supported; once) |
 
 **Kept files.** On a single-location root Tools deletes nothing but what the step `prune` that ends
-an update that succeeded removes: the oldest kept builds beyond 10 and the renamed program files of
-the operations beyond the newest 2 ("What an update keeps", #503 INST-KEEP, since 0.12.133);
-`install leftovers` lists what is kept. The single-location kept files:
+an update that succeeded removes: the kept builds beyond the 10 listed last and the renamed program
+files of the operations before the update but the newest one ("What an update keeps", #503
+INST-KEEP, since 0.12.133); `install leftovers` lists what is kept. The single-location kept files:
 
 - `<file>.old-<ms>`: a replaced program file, game-root item or game root;
 - `<file>.rolledback-<ms>`: a file an undo moved aside;
@@ -48,6 +48,8 @@ the operations beyond the newest 2 ("What an update keeps", #503 INST-KEEP, sinc
 - `<name>.new-<ms>.part`: a file or folder an operation is staging; `<name>.abandoned-<ms>` when an
   undo abandoned it; the rescue module's `instance add` (INST-5) writes its candidate so before its
   operation opens, `<ms>` the command's own milliseconds;
+- `install\builds\<commit>.pruning-<ms>`: a kept build's folder an update's `prune` set aside and
+  could not wholly remove; the next update's `prune` removes it (#503 INST-KEEP fix round 1);
 - `install\current.json.finished-<ms>`: the marker of a finished operation.
 
 `<ms>` is the operation's Unix milliseconds (`op-<ms>`), so each kept name says which operation
@@ -494,7 +496,8 @@ whole gate toward the previous build.
 
 **Leftovers** (done, `count`) lists every kept file and folder with its
 operation id and size. It deletes nothing; after an update it lists what that update's `prune`
-left ("What an update keeps"). The operation is the one whose journal records the
+left ("What an update keeps"), a folder it set aside and could not remove included. The operation
+is the one whose journal records the
 item (an undo's `kept`, an abandoned part), the one a `current.json.finished-<ms>` names, or
 `op-<ms>` of the name's `<ms>` when the root keeps that journal. An item no journalled operation
 of the root made has `operation_id: null`: a deploy kit's `<file>.old-<stamp>` or
@@ -528,7 +531,9 @@ S2). Alice's decisions: 74 A (an automatic rollback only between the new start a
 every deferred action, switches, and hands the recorded work back; `schedule_near` only lists,
 `install.guard.blocked_windows` is retired). Every command here is one journalled operation
 (`kind` `stop`, `start`, `release_hold`; the composite is the update's or rollback's own), every
-step resumable with `install resume`; nothing is killed or deleted. Each operation journals the
+step resumable with `install resume`; nothing is killed, and nothing is deleted but by the step
+`prune` that ends an update that succeeded (#503 INST-KEEP, "What an update keeps"). Each operation
+journals the
 configuration file's SHA-256 when it began (`inputs.config_sha256`), which the check `config`
 judges against. Run `install` from the newest kept build (`install\builds\<commit>\runtime\`):
 after an automatic rollback to a build before INST-2, the root's own `runtime\actingctl.exe`
@@ -2423,10 +2428,11 @@ looks at the state disk first.
 ### What an update keeps (#503 INST-KEEP, since 0.12.133)
 
 The coordinator's work order after a root kept every build it had installed and every program file
-its updates had renamed aside until the state disk was full and the Runtime could not start. An
-update that succeeded ends with the step `prune`. Its two limits, 10 kept builds and the renamed
-program files of 2 operations, are constants of this contract, not configuration keys; no interface
-revision changes.
+its updates had renamed aside until the state disk was full and the Runtime could not start; fix
+round 1 (0.12.133 still), the coordinator's rulings of 2026-12-04 after its review. An update that
+succeeded ends with the step `prune`. Its two limits, 10 kept builds and the renamed program files
+of 2 operations (the update's own and the newest before it), are constants of this contract, not
+configuration keys; no interface revision changes.
 
 - **When.** Once every other step of an `update apply` is done and no automatic rollback began: in
   a composite after the start, the post-start checks and, when it is planned, the release of the
@@ -2434,44 +2440,85 @@ revision changes.
   not with the plan, so an update refused, interrupted or rolled back has none and removes nothing;
   `resume` runs it again from the disk; `undo` reverses nothing of it (nothing it removes is one an
   undo reads). A `rollback apply` has none: the next update prunes. The rescue module's `deploy`
-  runs it inside its apply, before its own `alive`.
-- **Kept builds.** The listing is `state.json`'s `builds`; a build is kept when its entry and its
-  folder `install\builds\<commit>` are both there. An entry whose folder is gone is dropped from the
+  runs it inside its apply, before its own `alive`, and without a running Runtime its apply is an
+  update without `--start`. So it does not wait for a confirmed start of the build: not in an update
+  without `--start`, not before the rescue module's `alive`, and a post-start check that only
+  mismatches (`post_check_mismatch`) counts as passed. The builds it keeps whatever their rank and
+  the renamed files it keeps whatever the clock (below) leave the rollback to the build replaced and
+  the undo of the update possible after any of these.
+- **Stopped while it runs.** A process ended while the step runs, or a journal that cannot be
+  written, leaves the update unfinished: `current.json` names it, the watchdog and `actingctl
+  start` do not start the Runtime, and every other installer command refuses
+  `operation_unfinished`, until `install resume` runs the step again from the disk and ends the
+  update (or `install undo` undoes it). The step keeps that window short: a build's folder is set
+  aside by one rename before it is removed.
+- **Kept builds.** The listing is `state.json`'s `builds`, an entry appended when its build is kept
+  (`release stage`, `adopt`, `new`); a build is kept when its entry and its folder
+  `install\builds\<commit>` are both there. An entry whose folder is gone is dropped from the
   listing, the caveat `build_folder_missing` (`count`, `names` the commits); it is no rollback
-  target and no error. Of the others the 10 newest by the operation that kept each (the entry's
-  `operation_id`, its `release stage`, `adopt` or `new`; one that does not read counts as the
-  newest; a tie by the listing's order) stay, and beyond them the live build, the build it replaced
-  (the rollback target, the one the gate passes toward), and the live build of the state before the
-  live build's operation with the build that one replaced (what an undo of that operation makes live,
-  and then its rollback target). Every other folder is removed, then its entry. An entry whose commit
-  is not 40 lowercase hex digits, and a folder of `install\builds\` no entry lists, stay as they are.
-  An undo of the update writes the listing back as it was before it; an entry whose folder the
-  update removed is then dropped by the next update.
+  target and no error. An entry whose name holds no folder is left as it is with its entry
+  (`prune_item_failed`, the cause's `io_kind` `not_a_directory`) and takes no rank. Of the others
+  the 10 listed last stay (the listing's order, not the clock of the operation an entry names), and
+  beyond them the live build, the build it replaced (the rollback target, the one the gate passes
+  toward), and the live build of the state before the live build's operation with the build that
+  one replaced (what an undo of that operation makes live, and then its rollback target). Every
+  other folder is set aside first, renamed `install\builds\<commit>.pruning-<ms>` (`<ms>` the
+  update's, or the first free one after it), its entry dropped once the renames are done, then the
+  folder set aside is removed; one not wholly removed keeps that name (`prune_item_failed`),
+  `install leftovers` lists it, and the next update's `prune` removes it, as it removes every
+  `<commit>.pruning-<ms>` folder it finds. A build's own name is free again at once. While
+  `install\` or `install\builds\` is a junction or another reparse point, is no folder or cannot be
+  read, no build is set aside, nothing of `install\builds\` is removed and no entry is dropped
+  (`prune_build_linked` or `prune_item_failed`, `path` that folder). An entry whose commit is not
+  40 lowercase hex digits, and any other folder of `install\builds\`, stay as they are. An undo of
+  the update writes the listing back as it was before it; an entry whose folder the update removed
+  is then dropped by the next update.
 - **Renamed program files.** `<file>.old-<ms>` and `<file>.rolledback-<ms>` (`<file>` not empty,
-  `<ms>` decimal digits alone), plain files directly in `runtime\` and `tools\`, not in their
-  subfolders. A file belongs to the newest journalled operation that began at or before its `<ms>`:
-  an update's `.old-<ms>` is its own (`op-<ms>`), an undo's or an automatic rollback's
-  `.rolledback-<ms2>` the operation undone or rolled back; a `<ms>` before the first journal is an
-  operation of its own. The files of the 2 newest operations that left any stay; every other one is
-  removed. An undo reverses only the last operation, from that operation's own `.old-<ms>`, and a
-  rollback copies from a kept build, so neither reads a file removed.
+  `<ms>` 1 to 20 decimal digits alone), plain files directly in `runtime\` and `tools\`, not in
+  their subfolders; a program folder that is a junction or another reparse point, or no folder, is
+  not read and its files stay (`prune_build_linked` or `prune_item_failed`, `path` the folder). A
+  file belongs to the newest journalled operation that began at or before its `<ms>`: an update's
+  `.old-<ms>` is its own (`op-<ms>`), an undo's or an automatic rollback's `.rolledback-<ms2>` the
+  operation undone or rolled back; a `<ms>` before the first journal is an operation of its own.
+  Whatever the clock, the files of the update itself stay, those of every operation whose `<ms>` is
+  not before the update's (a clock set back), and those of the operation that installed the live
+  build; of the operations before the update, the files of the newest that left any stay too, and
+  every other one is removed. An undo reverses only the last operation, from that operation's own
+  `.old-<ms>`, and a rollback copies from a kept build, so neither reads a file removed. A deploy
+  kit's 14-digit stamp (`yyyyMMddHHmmss`) reads as a time after every operation, so such a file is
+  never removed.
 - **Never touched.** Any other name (`.abandoned-`, `.prev-`, `.new-<ms>.part`,
   `current.json.finished-`, a stamp that is not digits alone), any other file or folder of the
-  root, `install\` or `install\builds\`, the state root, the ledger.
-- **What stays, noted, the update done.** A build folder that is or holds a junction or another
-  reparse point, read without following one (`prune_build_linked`, `path` the point, `commit_sha`),
-  and every build while `install\` or `install\builds\` is one; an item a running process's image
-  is or lies below, by the process probe of "Running state" (`prune_item_held`, `path`,
-  `commit_sha` of a build); an item whose removal fails (`prune_item_failed`, `path`, the OS
-  failure as the cause; a build's folder may then be partly removed and keeps its entry, which the
-  next update tries again); every item while that probe fails (`prune_unprobed`, `count` the items
-  left, its failure as the cause). The probe runs only when there is something to remove. Each is
-  a `note` of the update's done: the update stands, exit 0.
+  root, of `install\` or of `install\builds\` (but a build's folder and `<commit>.pruning-<ms>`
+  above), the state root, the ledger.
+- **What stays, noted, the update done.** A build folder, or one set aside, that is or holds a
+  junction or another reparse point, read without following one (`prune_build_linked`, `path` the
+  point, `commit_sha`); an item a running process's image is or lies below, by the process probe of
+  "Running state" (`prune_item_held`, `path`, `commit_sha` of a build); an item whose removal, or a
+  read it needed, fails (`prune_item_failed`, `path`, the OS failure as the cause; a build's folder
+  whose rename fails keeps its name and its entry, which the next update tries again); every item
+  while that probe fails (`prune_unprobed`, `count` the items left, its failure as the cause: none
+  is set aside). The probe runs only when there is something to remove. Each is a `note` of the
+  update's done: the update stands, exit 0.
 - **The record.** The step's evidence holds `keep_builds`, `keep_operations`, `protected`,
-  `builds_removed`, `builds_unlisted`, `files_removed`, `left` (each `{path, why: held | failed |
-  linked, commit, failure}`) and `unprobed` (`{count, failure}` or `null`); `install status
-  --operation` answers it, the notes are read from it (a resumed update answers them too), and the
-  update's answer has no new member. `install leftovers` lists what stayed.
+  `builds_removed` (set aside, their entries dropped unless the listing's write failed, noted),
+  `builds_unlisted`, `folders_removed` (the folders set aside that were removed, an earlier
+  update's included), `files_removed`, `left` (each `{path, why: held | failed | linked, commit,
+  failure}`) and `unprobed` (`{count, failure}` or `null`). Each list but `protected` (at most six
+  builds) holds its first 64 items, and `<list>_total` its length when it is longer;
+  `build_folder_missing`'s `count` is all the entries dropped, its `names` the first 64, and a note
+  is made of each item `left` holds. `install status --operation` answers it, the notes are read
+  from it (a resumed update answers them too), and the update's answer has no new member. `install
+  leftovers` lists what stayed.
+- **Older installers.** An installer before 0.12.133 does not read the journal of any update that
+  succeeded with one from 0.12.133 on: the step `prune` is unknown to it. So after an update to a
+  build before 0.12.133 (a downgrade), the root's own installer refuses `install undo` of it,
+  `install status --check-rollback` and the rollback gate (it cannot read the operation that
+  installed the live build); and an undo of an update from such a build that stopped once `tools\`
+  held that build's programs again leaves an installer that cannot `install resume` or `install
+  undo` it. Run those commands with the installer of a kept build of 0.12.133 or later, below
+  `install\builds\<commit>\`: an update keeps the build it installed and the build it replaced
+  whatever their rank. The journal's shape does not change for older readers.
 
 ### Secrets, identifiers, digests
 
@@ -2530,7 +2577,9 @@ its `record_state` step's undo sets `state.json` aside (there is no previous sta
 0.12.132) the step `apply_change` of a `config_replace` ("Without a restart"), and (#503 INST-KEEP,
 since 0.12.133) the step `prune` that ends an update that succeeded ("What an update keeps"). An
 older reader that refuses unknown members does not read such a journal; `install-root` does not
-change (lab-two-entries.md, open point 5).
+change (lab-two-entries.md, open point 5). Every update that succeeds with an installer of 0.12.133
+or later journals `prune`, so an installer before it reads none of them; "What an update keeps",
+Older installers, says which installer to run then.
 LAB-3 fix 1: the evidence of the module's `pause` step carries `"own_pauses": {"reason",
 "owner_epoch", "revisions": {"<alias>": <revision>}}`, the pauses it set; with the step's
 `drained` it names the instances the module's release may hand back, matched by reason and alias
@@ -2578,7 +2627,7 @@ state alone, so a step repeated after a crash is either already true or done aga
 | `create_vision_root` | Workflow #453 S4 fix round 1 (`new`): `<root>\vision` is there | create it | the folder → `vision.rolledback-<ms2>` |
 | `vision_file` | Workflow #453 S9: `<dst>` holds the pin's SHA-256; a file of before is kept as `<dst>.old-<ms>` | a part that is not the file set aside `.abandoned-<ms>` and written again; finish whichever half is missing | `<dst>` holding the pin → `.rolledback-<ms2>`; `.old-<ms>` → `<dst>`; a part → `.abandoned-<ms2>` |
 | `apply_change` | Workflow #513 B1-2 (`instance add` without a restart): the Runtime uses the file (`config.selection`), the alias registered and held `instance.added` | fix round 1: the first run's record kept, each later run's added to `resumed`; a refusal recorded: put the file back and end refused; else read the Runtime: none answering, the stopped rule, done unchecked; the file in use, check; else apply again | — before it is sent, after a refusal, or once no Runtime runs (the stopped rule; then the swap is put back); after it is sent while a Runtime answers, refused `change_applied` |
-| `prune` | #503 INST-KEEP (an update that succeeded, its last step): no kept build beyond the limits but those that stay noted, the listing without entries whose folder is gone, no renamed program file of an operation beyond the newest 2 but those that stay noted | run again from the disk | — (nothing put back) |
+| `prune` | #503 INST-KEEP (an update that succeeded, its last step): no kept build beyond the limits and no folder set aside (`<commit>.pruning-<ms>`) but those that stay noted, the listing without entries whose folder is gone, no renamed program file of an operation it does not keep (fix round 1: the update's own, those not before it, the live build's operation's and the newest before it stay) but those that stay noted | run again from the disk | — (nothing put back) |
 
 Workflow #479 INST-H: a `stage_file` or `swap_file` step whose `dst`, `part`, `source` or `old`
 is absolute (the private binding file of `instance add --handset` and `instance device`, outside

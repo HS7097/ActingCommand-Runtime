@@ -21,23 +21,26 @@ use std::path::Path;
 /// How many finished operations `status` lists, the newest first.
 const LAST_OPERATIONS: usize = 5;
 /// The markers of the names the installer keeps (`contracts/install-cli.md`, "Layout"); a deploy
-/// kit's `.old-<stamp>` and `.rolledback-<stamp>` files carry the same markers.
-const KEPT_MARKERS: [&str; 6] = [
+/// kit's `.old-<stamp>` and `.rolledback-<stamp>` files carry the same markers. #503 INST-KEEP fix
+/// round 1: and a build folder an update's `prune` set aside and has not removed yet.
+const KEPT_MARKERS: [&str; 7] = [
     ".old-",
     ".rolledback-",
     ".abandoned-",
     ".prev-",
     ".finished-",
     ".part",
+    super::keep::SET_ASIDE,
 ];
 /// The markers whose `<ms>` names the operation that kept the item.
-const OPERATION_MARKERS: [&str; 6] = [
+const OPERATION_MARKERS: [&str; 7] = [
     ".old-",
     ".rolledback-",
     ".abandoned-",
     ".prev-",
     ".finished-",
     ".new-",
+    super::keep::SET_ASIDE,
 ];
 
 /// One kept file or folder.

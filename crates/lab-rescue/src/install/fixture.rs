@@ -488,6 +488,12 @@ impl FakeHost {
             probe_fails: Rc::new(Cell::new(false)),
         }
     }
+
+    /// #503 INST-KEEP fix round 1: sets the clock to `ms`, as a wall clock set back or forward
+    /// does; it moves 1 ms per call from there.
+    pub(super) fn set_clock(&self, ms: u64) {
+        self.clock.set(ms);
+    }
 }
 
 /// The failure of a crash at a test hook: the operation stops there as if the process died.

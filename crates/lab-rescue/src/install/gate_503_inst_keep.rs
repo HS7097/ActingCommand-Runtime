@@ -2,14 +2,18 @@
 
 // #503 INST-KEEP (0.12.133; contracts/install-cli.md, "What an update keeps"; the coordinator's
 // work order after a root kept every build and every renamed program file until its state disk was
-// full): the step `prune` that ends an update that succeeded. On the fake host of `fixture.rs` and
-// temporary roots whose listing of kept builds each test extends with neutral entries and folders:
-// - t1: the ten newest kept builds stay; beyond them the live build, the build it replaced and,
-//   after a second update, the build an undo of that update makes the rollback target stay; an
-//   older one goes, folder and entry; entries whose folder is gone are dropped, one note, no error;
-// - t2: of the renamed program files those of the two newest operations stay (an update's own
-//   `.old-<ms>`, a `.rolledback-<ms>` by the operation it falls after, a stamp before every journal
-//   an operation of its own); the others go, and `leftovers` lists exactly what stayed;
+// full; fix round 1, the coordinator's rulings of 2026-12-04): the step `prune` that ends an update
+// that succeeded. On the fake host of `fixture.rs` and temporary roots whose listing of kept builds
+// each test extends with neutral entries and folders:
+// - t1: the ten kept builds listed last stay, whatever operation their entries name; beyond them
+//   the live build, the build it replaced and, after a second update, the build an undo of that
+//   update makes the rollback target stay; an older one is set aside and goes, folder and entry; a
+//   folder an earlier update set aside, which `leftovers` lists, goes; entries whose folder is
+//   gone are dropped, one note, no error;
+// - t2: of the renamed program files those of the update and of the newest operation before it
+//   stay (an update's own `.old-<ms>`, a `.rolledback-<ms>` by the operation it falls after, a
+//   stamp before every journal an operation of its own); the others go, and `leftovers` lists
+//   exactly what stayed;
 // - t3: a file and a build a running process's image is or lies below stay, noted; the update
 //   stands;
 // - t4: a file whose removal fails (held open without sharing its deletion) stays, noted with the
@@ -21,7 +25,15 @@
 //   subfolders, the root, `install\` and the state root are not touched;
 // - t7: while the running processes cannot be read nothing is removed, noted; the update stands;
 // - t8: a composite update prunes last: after its start, its post-start check and, when planned,
-//   the release of its hold.
+//   the release of its hold;
+// - t9: after a prune, the undo of the update makes the build before it live again;
+// - t10: after a prune, the rollback to the build the update replaced applies; it journals no
+//   `prune` and removes nothing an update would;
+// - t11: while `install\builds\` is a junction no build goes and no entry is dropped, noted;
+// - t12: a program folder that is a junction is not entered, noted; the other one is pruned;
+// - t13: with the clock set back before the operations that left renamed files, the update's own
+//   files stay, and the update, stopped after its `prune`, is undone to the build before it;
+// - t14: an update stopped right after its `prune` answers that step's notes once resumed.
 // No device, no sleep.
 
 use super::fixture::{BuildSpec, C1, C2, FakeHost, code, live_root, run, tree, word, write_json};
@@ -36,13 +48,24 @@ use std::rc::Rc;
 use tempfile::TempDir;
 
 const C3: &str = "3333333333333333333333333333333333333333";
-/// The operations that kept the neutral builds a test lists: after every operation of the fake
-/// clock.
+/// The operations the neutral entries a test lists name: after every operation of the fake clock
+/// (the listing's order ranks the entries, not these).
 const LATER: u64 = 1_900_000_000_000;
+/// The operations t1's neutral entries name: before every operation of the fake clock, though
+/// they are listed after C1 and C2.
+const EARLIER: u64 = 1_700_000_000_000;
 /// The hold's reason of the composites.
 const HOLD: &str = "deploy-keep";
 /// `FILE_SHARE_READ`: a handle that lets others read the file, not delete it.
 const SHARE_READ: u32 = 0x1;
+/// The caveats of the step `prune`.
+const PRUNE_CAVEATS: [&str; 5] = [
+    "build_folder_missing",
+    "prune_item_held",
+    "prune_item_failed",
+    "prune_build_linked",
+    "prune_unprobed",
+];
 
 /// A neutral kept build's commit.
 fn neutral(index: u64) -> String {
@@ -162,8 +185,56 @@ fn composite(host: &FakeHost, root: &Path) -> super::Answer {
     )
 }
 
-/// Lists `commit` in the root's `state.json`, kept by the operation of `ms`, with a folder that
-/// holds one file when `folder`.
+/// `rollback plan` then `rollback apply` to `C1`.
+fn rollback(host: &FakeHost, root: &Path) -> super::Answer {
+    let planned = run(
+        host,
+        &["rollback", "plan", "--root", word(root), "--to", C1],
+    );
+    assert_eq!(code(&planned), "install_command_done", "{planned:?}");
+    let plan = plan_id(&planned);
+    run(
+        host,
+        &[
+            "rollback",
+            "apply",
+            "--root",
+            word(root),
+            "--to",
+            C1,
+            "--plan",
+            plan.as_str(),
+        ],
+    )
+}
+
+/// `undo` of the operation `id`.
+fn undo(host: &FakeHost, root: &Path, id: &str) -> super::Answer {
+    run(host, &["undo", "--root", word(root), "--operation", id])
+}
+
+/// The commit of the build the root's program folders hold, when they hold one whole.
+fn root_build(root: &Path) -> Option<String> {
+    super::manifest::verify_build(root)
+        .ok()
+        .map(|build| build.commit)
+}
+
+/// The number of the step `prune` of an update from `C1` to `C2` on a root [`prepared`] makes:
+/// that of the same update on a twin root.
+fn prune_number(base: &Path) -> usize {
+    let host = FakeHost::new(&base.join("work-twin"));
+    let root = prepared(base, "twin", &host);
+    let applied = update(&host, &root, C2);
+    assert_eq!(code(&applied), "install_command_done", "{applied:?}");
+    prune_step(&journal_of(&root, &operation_id(&applied)))["n"]
+        .as_u64()
+        .and_then(|n| usize::try_from(n).ok())
+        .expect("the step prune's number")
+}
+
+/// Lists `commit` in the root's `state.json`, its entry naming the operation of `ms`, with a
+/// folder that holds one file when `folder`.
 fn keep_build(root: &Path, commit: &str, ms: u64, folder: bool) {
     if folder {
         let base = build_folder(root, commit).join("runtime");
@@ -187,13 +258,15 @@ fn build_folder(root: &Path, commit: &str) -> PathBuf {
     root.join("install").join("builds").join(commit)
 }
 
+/// The root's `state.json`.
+fn state_of(root: &Path) -> Value {
+    serde_json::from_slice(&fs::read(root.join("install").join("state.json")).expect("state.json"))
+        .expect("state JSON")
+}
+
 /// The commits `state.json` lists, in its order.
 fn listed(root: &Path) -> Vec<String> {
-    let state: Value = serde_json::from_slice(
-        &fs::read(root.join("install").join("state.json")).expect("state.json"),
-    )
-    .expect("state JSON");
-    state["builds"]
+    state_of(root)["builds"]
         .as_array()
         .into_iter()
         .flatten()
@@ -237,6 +310,11 @@ fn renamed(root: &Path, relative: &str) -> PathBuf {
     path
 }
 
+/// `install/builds/<commit>.pruning-<ms>`: the folder the step sets aside, relative to the root.
+fn set_aside(commit: &str, ms: u64) -> String {
+    format!("install/builds/{commit}{}{ms}", super::keep::SET_ASIDE)
+}
+
 fn journal_of(root: &Path, operation_id: &str) -> Value {
     serde_json::from_slice(
         &fs::read(
@@ -278,10 +356,24 @@ fn step_kinds(journal: &Value) -> Vec<String> {
         .collect()
 }
 
+/// The strings of a JSON list, as a set.
+fn set_of(list: &Value) -> BTreeSet<String> {
+    list.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect()
+}
+
 /// Every `install_caveat_noted` note of the answer's outcome.
 fn notes(answer: &super::Answer) -> Vec<&Outcome> {
-    answer
-        .outcome
+    caveats_of(&answer.outcome)
+}
+
+/// Every `install_caveat_noted` note of `outcome`.
+fn caveats_of(outcome: &Outcome) -> Vec<&Outcome> {
+    outcome
         .causes()
         .iter()
         .map(|link| link.outcome())
@@ -294,6 +386,23 @@ fn text<'a>(note: &'a Outcome, key: &str) -> Option<&'a str> {
     note.value(key).and_then(Value::as_str)
 }
 
+/// A note's caveat, `path` and `commit_sha`.
+type Described<'a> = (Option<&'a str>, Option<&'a str>, Option<&'a str>);
+
+/// Each note's caveat, `path` and `commit_sha`.
+fn described<'a>(notes: &[&'a Outcome]) -> Vec<Described<'a>> {
+    notes
+        .iter()
+        .map(|&note| {
+            (
+                text(note, "install_caveat"),
+                text(note, "path"),
+                text(note, "commit_sha"),
+            )
+        })
+        .collect()
+}
+
 /// The code of a note's first cause.
 fn cause_code(note: &Outcome) -> Option<&str> {
     note.causes()
@@ -301,8 +410,8 @@ fn cause_code(note: &Outcome) -> Option<&str> {
         .map(|link| link.outcome().code().as_str())
 }
 
-/// The renamed program files the root's `leftovers` lists, by their path.
-fn leftover_renamed(host: &FakeHost, root: &Path) -> BTreeSet<String> {
+/// The paths the root's `leftovers` lists.
+fn leftover_paths(host: &FakeHost, root: &Path) -> BTreeSet<String> {
     let leftovers = run(host, &["leftovers", "--root", word(root)]);
     assert_eq!(code(&leftovers), "install_command_done", "{leftovers:?}");
     leftovers.members["leftovers"]
@@ -310,8 +419,15 @@ fn leftover_renamed(host: &FakeHost, root: &Path) -> BTreeSet<String> {
         .into_iter()
         .flatten()
         .filter_map(|row| row["path"].as_str())
-        .filter(|path| path.contains(".old-") || path.contains(".rolledback-"))
         .map(str::to_owned)
+        .collect()
+}
+
+/// The renamed program files the root's `leftovers` lists, by their path.
+fn leftover_renamed(host: &FakeHost, root: &Path) -> BTreeSet<String> {
+    leftover_paths(host, root)
+        .into_iter()
+        .filter(|path| path.contains(".old-") || path.contains(".rolledback-"))
         .collect()
 }
 
@@ -350,32 +466,45 @@ fn junction(link: &Path, target: &Path) {
     );
 }
 
-// t1: the ten newest kept builds stay; the live build and its rollback targets beyond them too;
-// an older one goes, folder and entry; entries whose folder is gone are dropped and noted.
+// t1: the ten kept builds listed last stay; the live build and its rollback targets beyond them
+// too; an older one is set aside and goes, folder and entry; a folder an earlier update set aside
+// goes; entries whose folder is gone are dropped and noted.
 #[test]
 fn instkeep_t1_the_ten_newest_builds_stay_and_the_live_one_and_its_rollback_targets_beyond_them() {
     let temp = TempDir::new().expect("tempdir");
     let host = FakeHost::new(&temp.path().join("work"));
     let root = prepared(temp.path(), "builds", &host);
-    // Eleven kept builds newer than C1 and C2, and three entries whose folder is gone.
+    // Eleven kept builds listed after C1 and C2, though their entries name operations before
+    // every one of the fake clock (the listing's order ranks them), and three entries whose folder
+    // is gone.
     for index in 0..11 {
-        keep_build(&root, &neutral(index), LATER + index, true);
+        keep_build(&root, &neutral(index), EARLIER + index, true);
     }
     let missing = (100..103).map(neutral).collect::<Vec<_>>();
     for (offset, commit) in (0..).zip(&missing) {
-        keep_build(&root, commit, LATER + 50 + offset, false);
+        keep_build(&root, commit, EARLIER + 50 + offset, false);
     }
+    // A folder an earlier update set aside and could not remove: `leftovers` lists it.
+    let earlier = set_aside(&neutral(90), EARLIER);
+    renamed(&root, &format!("{earlier}/runtime/neutral.bin"));
+    let before = leftover_paths(&host, &root);
+    assert!(before.contains(&plain_below(&root, &earlier)), "{before:?}");
 
     let applied = update(&host, &root, C2);
     assert_eq!(code(&applied), "install_command_done", "{applied:?}");
-    // The ten newest stay, and beyond them C2 (live) and C1 (the build it replaced); the oldest
-    // neutral build goes, folder and entry; the entries without a folder are dropped.
+    // The ten listed last stay, and beyond them C2 (live) and C1 (the build it replaced); the
+    // first neutral build goes, folder and entry; the entries without a folder are dropped.
     let mut expected = vec![C1.to_owned(), C2.to_owned()];
     expected.extend((1..11).map(neutral));
     assert_eq!(listed(&root), expected);
     assert!(!build_folder(&root, &neutral(0)).exists());
     for commit in &expected {
         assert!(build_folder(&root, commit).is_dir(), "{commit}");
+    }
+    let ms = super::journal::operation_ms(&operation_id(&applied)).expect("the update's ms");
+    let aside = set_aside(&neutral(0), ms);
+    for relative in [&aside, &earlier] {
+        assert!(!below(&root, relative).exists(), "{relative}");
     }
     let noted = notes(&applied);
     assert_eq!(noted.len(), 1, "{applied:?}");
@@ -397,27 +526,37 @@ fn instkeep_t1_the_ten_newest_builds_stay_and_the_live_one_and_its_rollback_targ
     assert_eq!(prune["evidence"]["protected"], json!([C1, C2]));
     assert_eq!(prune["evidence"]["builds_removed"], json!([neutral(0)]));
     assert_eq!(prune["evidence"]["builds_unlisted"], json!(missing));
+    assert_eq!(
+        set_of(&prune["evidence"]["folders_removed"]),
+        [plain_below(&root, &aside), plain_below(&root, &earlier)]
+            .into_iter()
+            .collect::<BTreeSet<_>>()
+    );
     assert_eq!(prune["evidence"]["left"], json!([]));
     assert_eq!(journal["result"]["code"], "install_command_done");
 
-    // A second update, to C3: C1 is neither live nor the build C3 replaced, and beyond the ten
-    // newest; an undo of this update makes C2 live again, whose rollback target it is: it stays.
+    // A second update, to C3, listed last: C1 is neither live nor the build C3 replaced, and
+    // beyond the ten listed last; an undo of this update makes C2 live again, whose rollback
+    // target it is: it stays. The first neutral build left is beyond them and goes.
     stage(&host, temp.path(), &root, &BuildSpec::new(C3));
     let applied = update(&host, &root, C3);
     assert_eq!(code(&applied), "install_command_done", "{applied:?}");
+    let mut expected = vec![C1.to_owned(), C2.to_owned()];
+    expected.extend((2..11).map(neutral));
     expected.push(C3.to_owned());
     assert_eq!(listed(&root), expected);
     for commit in &expected {
         assert!(build_folder(&root, commit).is_dir(), "{commit}");
     }
+    assert!(!build_folder(&root, &neutral(1)).exists());
     let prune = prune_step(&journal_of(&root, &operation_id(&applied)));
     assert_eq!(prune["evidence"]["protected"], json!([C1, C2, C3]));
-    assert_eq!(prune["evidence"]["builds_removed"], json!([]));
+    assert_eq!(prune["evidence"]["builds_removed"], json!([neutral(1)]));
     assert!(notes(&applied).is_empty(), "{applied:?}");
 }
 
-// t2: the renamed program files of the two newest operations stay, every other one goes, and
-// `leftovers` lists exactly what stayed.
+// t2: the renamed program files of the update and of the newest operation before it stay, every
+// other one goes, and `leftovers` lists exactly what stayed.
 #[test]
 fn instkeep_t2_the_renamed_program_files_of_the_two_newest_operations_stay() {
     let temp = TempDir::new().expect("tempdir");
@@ -455,15 +594,8 @@ fn instkeep_t2_the_renamed_program_files_of_the_two_newest_operations_stay() {
     }
     assert!(below(&root, &stays).is_file());
     let prune = prune_step(&journal_of(&root, &operation_id(&applied)));
-    let removed = prune["evidence"]["files_removed"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .map(str::to_owned)
-        .collect::<BTreeSet<_>>();
     assert_eq!(
-        removed,
+        set_of(&prune["evidence"]["files_removed"]),
         goes.iter()
             .map(|relative| plain_below(&root, relative))
             .collect::<BTreeSet<_>>()
@@ -567,7 +699,7 @@ fn instkeep_t4_a_failed_removal_and_a_junction_leave_what_they_hold_and_the_upda
     let host = FakeHost::new(&temp.path().join("work"));
     let root = prepared(temp.path(), "linked", &host);
     let adopted = operations(&root)[0];
-    // Thirteen neutral builds: beyond the ten newest, 2 goes, 1 is a junction and 0 holds one.
+    // Thirteen neutral builds: beyond the ten listed last, 2 goes, 1 is a junction and 0 holds one.
     for index in 0..13 {
         keep_build(&root, &neutral(index), LATER + index, index != 1);
     }
@@ -651,7 +783,7 @@ fn instkeep_t4_a_failed_removal_and_a_junction_leave_what_they_hold_and_the_upda
     );
 }
 
-/// A root crowded beyond both limits: eleven neutral builds newer than C1 and C2, an entry whose
+/// A root crowded beyond both limits: eleven neutral builds listed after C1 and C2, an entry whose
 /// folder is gone, and renamed program files of four operations (the adopt's, two before every
 /// journal, and the update's to come), of which `beyond` are those of the two oldest.
 struct Crowded {
@@ -941,4 +1073,287 @@ fn instkeep_t8_a_composite_update_prunes_after_its_start_and_its_post_start_chec
         };
         assert_eq!(at(before_prune), Some(kinds.len() - 2), "{name}: {kinds:?}");
     }
+}
+
+// t9: after a prune, the undo of the update makes the build before it live again, its program
+// files whole; the listing is written back as it was before the update.
+#[test]
+fn instkeep_t9_after_a_prune_the_undo_of_the_update_restores_the_build_before_it() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let crowded = crowded(temp.path(), "undone", &host, &BuildSpec::new(C2));
+    let applied = update(&host, &crowded.root, C2);
+    assert_eq!(code(&applied), "install_command_done", "{applied:?}");
+    assert_pruned(&crowded, "updated");
+    assert_eq!(root_build(&crowded.root).as_deref(), Some(C2));
+
+    let undone = undo(&host, &crowded.root, &operation_id(&applied));
+    assert_eq!(code(&undone), "install_command_done", "{undone:?}");
+    assert_eq!(
+        root_build(&crowded.root).as_deref(),
+        Some(C1),
+        "the build before the update, whole"
+    );
+    assert_eq!(state_of(&crowded.root)["live"]["commit"], json!(C1));
+    assert!(!crowded.root.join("install").join("current.json").exists());
+    // The listing as it was before the update; the next update drops the entry it set aside.
+    let listing = listed(&crowded.root);
+    assert!(listing.contains(&neutral(0)), "{listing:?}");
+    assert!(!build_folder(&crowded.root, &neutral(0)).exists());
+}
+
+// t10: after a prune, the rollback to the build the update replaced applies, journals no `prune`
+// and removes nothing an update would.
+#[test]
+fn instkeep_t10_after_a_prune_the_rollback_to_the_build_replaced_applies_and_prunes_nothing() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let crowded = crowded(temp.path(), "rolled-back", &host, &BuildSpec::new(C2));
+    let adopted = operations(&crowded.root)[0];
+    let applied = update(&host, &crowded.root, C2);
+    assert_eq!(code(&applied), "install_command_done", "{applied:?}");
+    assert_pruned(&crowded, "updated");
+    host.programs.ledger_head.set(150);
+    // What an update would now remove: one more build listed puts the first neutral build left
+    // beyond the ten listed last; a renamed file of an operation before every journal.
+    keep_build(&crowded.root, &neutral(11), LATER + 11, true);
+    let older = renamed(
+        &crowded.root,
+        &format!("runtime/actingctl.exe.old-{}", adopted - 11),
+    );
+
+    let rolled = rollback(&host, &crowded.root);
+    assert_eq!(code(&rolled), "install_command_done", "{rolled:?}");
+    assert_eq!(
+        root_build(&crowded.root).as_deref(),
+        Some(C1),
+        "the build the update replaced, whole"
+    );
+    let journal = journal_of(&crowded.root, &operation_id(&rolled));
+    assert_eq!(journal["kind"], "rollback", "{journal}");
+    assert_eq!(prune_step(&journal), Value::Null, "{journal}");
+    assert!(listed(&crowded.root).contains(&neutral(1)));
+    assert!(build_folder(&crowded.root, &neutral(1)).is_dir());
+    assert!(older.is_file());
+    let noted = notes(&rolled);
+    assert!(
+        noted.iter().all(|note| !text(note, "install_caveat")
+            .is_some_and(|caveat| PRUNE_CAVEATS.contains(&caveat))),
+        "{rolled:?}"
+    );
+}
+
+// t11: while `install\builds\` is a junction no build goes and no entry is dropped, noted; the
+// renamed program files are pruned all the same.
+#[test]
+fn instkeep_t11_while_install_builds_is_a_junction_no_build_goes_and_the_listing_stays() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let crowded = crowded(temp.path(), "linked-builds", &host, &BuildSpec::new(C2));
+    let builds = crowded.root.join("install").join("builds");
+    let elsewhere = temp.path().join("builds-elsewhere");
+    fs::rename(&builds, &elsewhere).expect("move the kept builds elsewhere");
+    junction(&builds, &elsewhere);
+    let before = listed(&crowded.root);
+    assert!(before.contains(&neutral(100)), "{before:?}");
+
+    let applied = update(&host, &crowded.root, C2);
+    assert_eq!(code(&applied), "install_command_done", "{applied:?}");
+    assert_eq!(listed(&crowded.root), before, "the listing stays");
+    assert!(fs::symlink_metadata(&builds).is_ok(), "the junction stays");
+    for index in 0..11 {
+        assert!(
+            elsewhere
+                .join(neutral(index))
+                .join("runtime")
+                .join("neutral.bin")
+                .is_file(),
+            "{index}"
+        );
+    }
+    let names = fs::read_dir(&elsewhere)
+        .expect("the kept builds")
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
+    assert!(
+        names
+            .iter()
+            .all(|name| !name.contains(super::keep::SET_ASIDE)),
+        "{names:?}"
+    );
+    for path in &crowded.beyond {
+        assert!(!path.exists(), "{}", path.display());
+    }
+    let linked = plain_below(&crowded.root, "install/builds");
+    assert_eq!(
+        described(&notes(&applied)),
+        [(Some("prune_build_linked"), Some(linked.as_str()), None)]
+    );
+    let prune = prune_step(&journal_of(&crowded.root, &operation_id(&applied)));
+    assert_eq!(prune["evidence"]["builds_removed"], json!([]));
+    assert_eq!(prune["evidence"]["builds_unlisted"], json!([]));
+}
+
+// t12: a program folder that is a junction is not entered, noted; the other one is pruned.
+#[test]
+fn instkeep_t12_a_program_folder_that_is_a_junction_is_not_entered() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let crowded = crowded(temp.path(), "linked-tools", &host, &BuildSpec::new(C2));
+    let adopted = operations(&crowded.root)[0];
+    // A file of the adopt in `runtime\` too, so that the newest operation before the update that
+    // left a file there is the adopt.
+    renamed(
+        &crowded.root,
+        &format!("runtime/actinglab.exe.old-{adopted}"),
+    );
+    let tools = crowded.root.join("tools");
+    let elsewhere = temp.path().join("tools-elsewhere");
+    fs::rename(&tools, &elsewhere).expect("move tools elsewhere");
+    junction(&tools, &elsewhere);
+
+    let applied = update(&host, &crowded.root, C2);
+    assert_eq!(code(&applied), "install_command_done", "{applied:?}");
+    assert!(fs::symlink_metadata(&tools).is_ok(), "the junction stays");
+    // `runtime\`'s file of an operation before every journal goes; `tools\`' stay, behind it.
+    let gone = format!("runtime/actingctl.exe.old-{}", adopted - 7);
+    assert!(!below(&crowded.root, &gone).exists());
+    for name in [
+        format!("actingledger.exe.rolledback-{}", adopted - 9),
+        format!("actingwatch.exe.old-{adopted}"),
+    ] {
+        assert!(elsewhere.join(&name).is_file(), "{name}");
+    }
+    let prune = prune_step(&journal_of(&crowded.root, &operation_id(&applied)));
+    assert_eq!(
+        prune["evidence"]["files_removed"],
+        json!([plain_below(&crowded.root, &gone)])
+    );
+    let linked = plain_below(&crowded.root, "tools");
+    assert_eq!(
+        described(&notes(&applied)),
+        [
+            (Some("build_folder_missing"), None, None),
+            (Some("prune_build_linked"), Some(linked.as_str()), None),
+        ]
+    );
+}
+
+// t13: with the clock set back before the operations that left renamed files, the update's own
+// files stay, and the update, stopped right after its `prune`, is undone to the build before it.
+#[test]
+fn instkeep_t13_with_the_clock_set_back_the_updates_own_files_stay_and_its_undo_restores() {
+    let temp = TempDir::new().expect("tempdir");
+    let prune_n = prune_number(temp.path());
+    let host = FakeHost::new(&temp.path().join("work"));
+    let root = prepared(temp.path(), "set-back", &host);
+    let journalled = operations(&root);
+    let (adopted, staged) = (journalled[0], journalled[1]);
+    // Files of the adopt and of the stage, which both began after the clock the update reads.
+    let later = [
+        format!("tools/actingwatch.exe.old-{adopted}"),
+        format!("runtime/actingctl.exe.rolledback-{}", staged + 1),
+    ];
+    for relative in &later {
+        renamed(&root, relative);
+    }
+    host.set_clock(adopted - 1_000_000);
+    host.crash_after.set(Some(prune_n));
+
+    let stopped = update(&host, &root, C2);
+    assert_eq!(
+        code(&stopped),
+        "install_operation_interrupted",
+        "{stopped:?}"
+    );
+    let id = operation_id(&stopped);
+    let ms = super::journal::operation_ms(&id).expect("the update's ms");
+    assert!(ms < adopted, "the clock was set back: {ms} {adopted}");
+    let prune = prune_step(&journal_of(&root, &id));
+    assert_eq!(prune["state"], "done", "{prune}");
+    assert_eq!(prune["evidence"]["files_removed"], json!([]), "{prune}");
+    assert!(
+        !own_files(&root, ms).is_empty(),
+        "the update's own files stay"
+    );
+    for relative in &later {
+        assert!(below(&root, relative).is_file(), "{relative}");
+    }
+
+    let undone = undo(&host, &root, &id);
+    assert_eq!(code(&undone), "install_command_done", "{undone:?}");
+    assert_eq!(
+        root_build(&root).as_deref(),
+        Some(C1),
+        "the build before the update, whole"
+    );
+    assert!(own_files(&root, ms).is_empty(), "put back");
+    assert!(!root.join("install").join("current.json").exists());
+}
+
+// t14: an update stopped right after its `prune` answers that step's notes once resumed, and the
+// step does not run again.
+#[test]
+fn instkeep_t14_an_update_stopped_after_its_prune_answers_the_notes_when_resumed() {
+    let temp = TempDir::new().expect("tempdir");
+    let prune_n = prune_number(temp.path());
+    let host = FakeHost::new(&temp.path().join("work"));
+    let crowded = crowded(temp.path(), "resumed", &host, &BuildSpec::new(C2));
+    let adopted = operations(&crowded.root)[0];
+    let held = format!("runtime/actingctl.exe.old-{}", adopted - 7);
+    host.processes.borrow_mut().push(RunningImage {
+        pid: 4_300,
+        path: plain_below(&crowded.root, &held),
+        mcp_serve: false,
+        parent_pid: None,
+    });
+    host.crash_after.set(Some(prune_n));
+
+    let stopped = update(&host, &crowded.root, C2);
+    assert_eq!(
+        code(&stopped),
+        "install_operation_interrupted",
+        "{stopped:?}"
+    );
+    let id = operation_id(&stopped);
+    assert_eq!(prune_step(&journal_of(&crowded.root, &id))["state"], "done");
+    assert!(crowded.root.join("install").join("current.json").is_file());
+
+    let resumed = run(
+        &host,
+        &[
+            "resume",
+            "--root",
+            word(&crowded.root),
+            "--operation",
+            id.as_str(),
+        ],
+    );
+    assert_eq!(code(&resumed), "install_command_done", "{resumed:?}");
+    let ended = resumed
+        .outcome
+        .causes()
+        .first()
+        .map(|link| link.outcome())
+        .unwrap_or_else(|| panic!("the update's own answer: {resumed:?}"));
+    assert_eq!(ended.code().as_str(), "install_command_done", "{resumed:?}");
+    assert_eq!(text(ended, "operation"), Some("install_update_apply"));
+    let noted = caveats_of(ended);
+    let path = plain_below(&crowded.root, &held);
+    assert_eq!(
+        described(&noted),
+        [
+            (Some("build_folder_missing"), None, None),
+            (Some("prune_item_held"), Some(path.as_str()), None),
+        ]
+    );
+    assert_eq!(noted[0].value("names"), Some(&json!([neutral(100)])));
+    let kinds = step_kinds(&journal_of(&crowded.root, &id));
+    assert_eq!(
+        kinds.iter().filter(|kind| kind.as_str() == "prune").count(),
+        1,
+        "{kinds:?}"
+    );
+    assert!(!crowded.root.join("install").join("current.json").exists());
 }
