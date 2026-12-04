@@ -35,10 +35,11 @@ use crate::instance_selector::{self, SelectorMiss};
 use crate::material_export;
 use actingcommand_contract::outcome::{Code, Detail as OutcomeDetail, Outcome};
 use actingcommand_contract::{
-    CorrelationId, EventQuery, EventSeverity, EventType, InstanceId, LedgerView,
-    MAX_RUNTIME_EVENT_QUERY_EVENTS, OriginModule, ProjectedEvent, ProjectionPayload,
-    ProjectionProfile, RequestId, RunId, RuntimeEventQueryCursor, RuntimeEventQueryPage,
-    RuntimeEventQueryPageRequest, SanitizationError, TaskId,
+    CorrelationId, EVENT_QUERY_POLICY_TASK_PREFIX_INSTANCE_RULE, EventQuery, EventSeverity,
+    EventType, InstanceId, LedgerView, MAX_RUNTIME_EVENT_QUERY_EVENTS, OriginModule,
+    ProjectedEvent, ProjectionPayload, ProjectionProfile, RequestId, RunId,
+    RuntimeEventQueryCursor, RuntimeEventQueryPage, RuntimeEventQueryPageRequest,
+    SanitizationError, TaskId,
 };
 use actingcommand_runtime_client::{ClientCode, RuntimeClient, RuntimeClientError};
 use serde::de::DeserializeOwned;
@@ -57,8 +58,9 @@ pub const PROFILE: ProjectionProfile = ProjectionProfile::Forensic;
 /// The subcommand; its flags are `flags_of`'s (Workflow #382 A1-FLAG, #389 MCP-2).
 pub const COMMAND: &str = "events";
 /// Every parameter: the MCP argument names, which are the CLI flag names without `--` and with
-/// `_` for `-` (#389 R2). Workflow #389 MCP-2 adds `event_types` and `fact_key` (§4.2).
-pub const PARAMETERS: [&str; 21] = [
+/// `_` for `-` (#389 R2). Workflow #389 MCP-2 adds `event_types` and `fact_key` (§4.2);
+/// Workflow #512 `task_prefix`, the query's `policy_task_prefix`, named as `runs` names it.
+pub const PARAMETERS: [&str; 22] = [
     "instance",
     "view",
     "since_unix_ms",
@@ -76,6 +78,7 @@ pub const PARAMETERS: [&str; 21] = [
     "run_id",
     "request_id",
     "correlation_id",
+    "task_prefix",
     "detail",
     "limit",
     "cursor",
@@ -102,7 +105,7 @@ pub const MAX_WAIT_S: u64 = 20;
 pub const MAX_INTEGER: u64 = i64::MAX.unsigned_abs();
 /// An empty first page is read again this often while the wait lasts.
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
-const CLI_USAGE: &str = "usage: actingctl events --state-root <dir> [--instance <alias|instance_id|ADB port>] [--view events|observation|changes|errors|health|lab] [--since-unix-ms <ms>] [--until-unix-ms <ms>] [--after-sequence <seq> | --cursor <cursor>] [--through-sequence <seq>] [--event-type <type> | --event-types <type,...>] [--exclude-event-types <type,...>] [--fact-key <key>] [--min-severity <severity>] [--max-severity <severity>] [--origin-module <module>] [--task-id <id>] [--run-id <id>] [--request-id <id>] [--correlation-id <id>] [--detail brief|summary|payload] [--limit 1-256] [--wait-s 0-20]\nwith none of --after-sequence, --cursor, --through-sequence, --since-unix-ms, --until-unix-ms, --run-id, --request-id and --correlation-id the page is the newest records, oldest first: read the records before them with --through-sequence <first_sequence - 1>\npage on with --after-sequence <last_sequence>: the next_cursor one call prints answers cursor_invalid in any later call";
+const CLI_USAGE: &str = "usage: actingctl events --state-root <dir> [--instance <alias|instance_id|ADB port>] [--view events|observation|changes|errors|health|lab] [--since-unix-ms <ms>] [--until-unix-ms <ms>] [--after-sequence <seq> | --cursor <cursor>] [--through-sequence <seq>] [--event-type <type> | --event-types <type,...>] [--exclude-event-types <type,...>] [--fact-key <key>] [--min-severity <severity>] [--max-severity <severity>] [--origin-module <module>] [--task-id <id>] [--run-id <id>] [--request-id <id>] [--correlation-id <id>] [--task-prefix <prefix>] [--detail brief|summary|payload] [--limit 1-256] [--wait-s 0-20]\n--task-prefix keeps the records of the scheduled runs whose policy task id starts with it, and needs --instance\nwith none of --after-sequence, --cursor, --through-sequence, --since-unix-ms, --until-unix-ms, --run-id, --request-id and --correlation-id the page is the newest records, oldest first: read the records before them with --through-sequence <first_sequence - 1>\npage on with --after-sequence <last_sequence>: the next_cursor one call prints answers cursor_invalid in any later call";
 
 /// Workflow #434 CLI-EV (ruling 3; register §1.306): the windows of a read that names no position
 /// and no window, in sequences, each ending at the ledger's head: the first, the factor of each of
@@ -438,11 +441,23 @@ pub fn parse(arguments: &Map<String, Value>, max_limit: u16) -> Result<Request, 
             "correlation_id",
             "a Runtime correlation_id",
         )?,
+        // Workflow #512: the records of the scheduled runs whose policy task id starts with it.
+        policy_task_prefix: text(arguments, "task_prefix")?.map(str::to_owned),
         ..EventQuery::default()
     };
-    filters.validate().map_err(EventsError::Query)?;
+    let instance = text(arguments, "instance")?.map(str::to_owned);
+    match filters.validate() {
+        Ok(()) => {}
+        // Workflow #512: the instance condition a task prefix needs is the `instance` argument,
+        // which the caller resolves after this check into the query it sends. The rule refused
+        // last, every other rule of the query holds.
+        Err(error)
+            if error.field() == EVENT_QUERY_POLICY_TASK_PREFIX_INSTANCE_RULE
+                && instance.is_some() => {}
+        Err(error) => return Err(EventsError::Query(error)),
+    }
     Ok(Request {
-        instance: text(arguments, "instance")?.map(str::to_owned),
+        instance,
         filters,
         after_sequence,
         detail,

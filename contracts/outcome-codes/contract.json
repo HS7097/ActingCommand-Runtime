@@ -10458,6 +10458,26 @@
       "common_causes": "TBD",
       "handling": "TBD"
     },
+    "invalid_event_query_policy_task_prefix_filter": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.130",
+      "description": "The result: an event query's policy_task_prefix (Workflow #512, the records of the scheduled runs whose policy task id starts with it) is refused: it is empty, longer than 256 bytes, or the query names no instance (neither instance_id nor a non-empty instance_ids). The operation: the query's validation (EventQuery::validate), before any record is read: the Runtime's view page, the offline view page, actingctl events, ac_events and the Lab's events refuse such a query and read nothing.",
+      "common_causes": "A task prefix given without the instance whose runs it reads, or an empty prefix.",
+      "handling": "Give the instance (instance_id, or the instances in instance_ids) beside a prefix of 1 to 256 bytes, and read again."
+    },
     "fingerprinter_failed": {
       "category": "error",
       "ladder_class": "none",

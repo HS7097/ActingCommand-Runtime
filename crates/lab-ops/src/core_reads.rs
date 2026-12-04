@@ -289,6 +289,8 @@ pub static HANDED: [Handed; 16] = [
             flag("origin_module", "--origin-module"),
             flag("task_id", "--task-id"),
             flag("correlation_id", "--correlation-id"),
+            // Workflow #512: the query's policy task prefix, named as `runs` names its own.
+            flag("task_prefix", "--task-prefix"),
             flag("detail", "--detail"),
             flag("wait_s", "--wait-s"),
             Part::Param(

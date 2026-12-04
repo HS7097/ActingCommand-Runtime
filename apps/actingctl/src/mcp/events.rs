@@ -174,6 +174,8 @@ pub(super) fn input_schema() -> Value {
             "run_id": id("A Runtime run_id."),
             "request_id": id("A Runtime request_id."),
             "correlation_id": id("A Runtime correlation_id."),
+            // Workflow #512: the query's policy task prefix, named as ac_runs names its own.
+            "task_prefix": id("Only the records of the scheduled runs whose policy task id starts with this text (1 to 256 bytes), as ac_runs's task_prefix compares it; a manual run's records never. Needs instance."),
             "detail": {
                 "type": "string",
                 "enum": ["brief", "summary", "payload"],

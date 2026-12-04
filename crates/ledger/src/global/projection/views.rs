@@ -84,6 +84,7 @@ impl EventIndexes {
         let selected = if let Some(sequences) = selection.sequences {
             let mut previous = after;
             let mut selected = Vec::with_capacity(sequences.len());
+            let mut runs = PolicyTaskRuns::of(query, snapshot);
             for sequence in sequences {
                 let event = events
                     .binary_search_by_key(sequence, E::sequence)
@@ -92,7 +93,7 @@ impl EventIndexes {
                 let Some(event) = event.filter(|event| {
                     *sequence > previous
                         && *sequence <= snapshot
-                        && self.matches(query, *event, snapshot)
+                        && self.matches(events, query, *event, snapshot, &mut runs)
                 }) else {
                     return Err(GlobalLedgerError::fatal(
                         LedgerCode::LedgerSqlSelectionMismatch.code(),
