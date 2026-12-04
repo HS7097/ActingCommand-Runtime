@@ -20,8 +20,8 @@ use crate::codes::InstanceChangeProblem;
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
     ConfigParameter, ConfigParameterSource, ConfigSelection, ConfigSettingChange, ConfigSubsystem,
-    FactScalar, INSTANCE_ADDED_PAUSE_REASON, InstanceChangeKind, InstancePauseStage,
-    RuntimePayload,
+    FactScalar, INSTANCE_ADDED_PAUSE_REASON, InstanceChangeKind, InstancePauseStage, RequestId,
+    RuntimeConfigManifest, RuntimePayload,
 };
 use actingcommand_device::{
     AdbConfig, CaptureBackendChoice, CaptureBackendConfig, DeviceTarget, MaaTouchConfig,
