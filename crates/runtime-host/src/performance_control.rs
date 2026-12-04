@@ -15,6 +15,12 @@ use std::time::Duration;
 
 const BASIS_POINTS_MAX: u16 = 10_000;
 
+/// #503 PERF-GATE (since 0.12.133; the coordinator's rulings of 12-05, 10): at a tick without a
+/// fresh sample, a lease on any instance and an admitted policy dispatch count as owned work only
+/// while a pipeline sample lies within this many milliseconds before the tick. The controller's
+/// own value, like its hysteresis; no configuration key sets it.
+pub(crate) const OWNED_WORK_PIPELINE_WINDOW_MS: u64 = 60_000;
+
 #[derive(Debug, Clone)]
 pub struct PerformanceControlConfig {
     escalation_samples: u16,
@@ -318,11 +324,7 @@ impl PerformanceBalanceController {
         self.last_observed_at_unix_ms = Some(observation.observed_at_unix_ms);
         self.last_observation = Some(observation.clone());
 
-        let Some(target) = target_level(&observation) else {
-            self.candidate_level = None;
-            self.candidate_samples = 0;
-            return Ok(Vec::new());
-        };
+        let target = target_level(&observation);
         self.apply_target(target, &observation)
     }
 
@@ -384,8 +386,10 @@ impl PerformanceBalanceController {
         if owned_work || !self.raised() {
             return Ok(Vec::new());
         }
-        // No lease, no admitted dispatch, no recent pipeline sample: every workload has ended
-        // (contract: an instance raised above the global level keeps its level without one).
+        // No pipeline sample in the freshness window, and no lease or admitted dispatch beside a
+        // pipeline sample within `OWNED_WORK_PIPELINE_WINDOW_MS` (#503 PERF-GATE): every workload
+        // has ended (contract: an instance raised above the global level keeps its level without
+        // one).
         self.sync_workloads(&[])?;
         self.apply_target(PerformanceControlLevel::Normal, &tick)
     }
@@ -849,17 +853,14 @@ impl PerformanceBalanceController {
 /// ruling and the Friday review item 7: pressure alone only enters S1 and never pauses).
 /// Third-party pressure and a full-screen foreground stay evidence: the transition events and
 /// `perf_context` record them and the pacing pressure floor reads them, but they never raise a
-/// level. A sample that carries third-party pressure and no responsiveness score targets Normal:
-/// it never escalates, and it still recovers a raised level once no device work is scored.
-fn target_level(observation: &PerformanceControlObservation) -> Option<PerformanceControlLevel> {
-    match (
-        observation.host_responsiveness_basis_points,
-        observation.third_party_pressure_basis_points,
-    ) {
-        (Some(responsiveness), _) => Some(responsiveness_level(responsiveness)),
-        (None, Some(_)) => Some(PerformanceControlLevel::Normal),
-        (None, None) => None,
-    }
+/// level. #503 PERF-GATE (since 0.12.133; the coordinator's rulings of 12-05, 7 to 9): an
+/// observation without a responsiveness score (a fresh system sample, whether or not its
+/// third-party pressure could be read) targets Normal: it never escalates, it counts as a
+/// measured recovery sample also while work runs, and it breaks a run of low scores.
+fn target_level(observation: &PerformanceControlObservation) -> PerformanceControlLevel {
+    observation
+        .host_responsiveness_basis_points
+        .map_or(PerformanceControlLevel::Normal, responsiveness_level)
 }
 
 fn responsiveness_level(value: u16) -> PerformanceControlLevel {

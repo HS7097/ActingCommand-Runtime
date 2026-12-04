@@ -239,6 +239,8 @@ fn observation(
         action_id,
         touch_response_us: None,
         capture_acquire_us: None,
+        tap: false,
+        handset: false,
     }
 }
 

@@ -50,6 +50,10 @@ pub(crate) use pacing::{
 // host hands over, and an application step's completion.
 #[cfg(test)]
 mod gate_503_noise_a;
+// #503 PERF-GATE (0.12.133; the coordinator's rulings of 12-05): what scores host responsiveness,
+// a fresh sample with no score as a recovery, and the newest pipeline sample's window.
+#[cfg(test)]
+mod gate_503_perf_gate;
 
 const BASIS_POINTS_MAX: u16 = 10_000;
 const DEFAULT_SAMPLE_INTERVAL: Duration = Duration::from_secs(2);
@@ -374,6 +378,13 @@ pub struct PipelinePerformanceSignal {
     action_effect_latency_ms: Option<u64>,
     touch_response_us: Option<u64>,
     capture_acquire_us: Option<u64>,
+    /// #503 PERF-GATE (since 0.12.133; the coordinator's rulings of 12-05, 1 and 2): whether
+    /// `touch_response_us` scores host responsiveness: a tap's (`input.tap`) on an instance that is
+    /// no handset. A gesture's or a handset's stays in the sample all the same.
+    touch_response_scores: bool,
+    /// #503 PERF-GATE (ruling 2): whether `capture_acquire_us` scores: not on a handset, whose
+    /// acquisition is the phone's own time; it stays in the sample all the same.
+    capture_acquire_scores: bool,
 }
 
 impl PipelinePerformanceSignal {
@@ -391,6 +402,8 @@ impl PipelinePerformanceSignal {
             action_effect_latency_ms: None,
             touch_response_us: None,
             capture_acquire_us: None,
+            touch_response_scores: true,
+            capture_acquire_scores: true,
         };
         signal.validate()?;
         Ok(signal)
@@ -398,6 +411,7 @@ impl PipelinePerformanceSignal {
 
     /// A signal built only from typed payload spans; `frame_gap_ms` is never forced.
     /// Recording it without any `with_*` value fails `validate` like every all-`None` signal.
+    /// Its spans are an emulator instance's, its touch response a tap's.
     pub fn measured(instance_id: impl Into<String>, observed_at_unix_ms: u64) -> Self {
         Self {
             instance_id: instance_id.into(),
@@ -408,9 +422,12 @@ impl PipelinePerformanceSignal {
             action_effect_latency_ms: None,
             touch_response_us: None,
             capture_acquire_us: None,
+            touch_response_scores: true,
+            capture_acquire_scores: true,
         }
     }
 
+    /// A tap's touch response (`input.tap`) on an instance that is no handset.
     pub fn with_touch_response(mut self, touch_response_us: u64) -> RuntimeHostResult<Self> {
         self.touch_response_us = Some(touch_response_us);
         self.validate()?;
@@ -477,6 +494,8 @@ impl PipelinePerformanceSignal {
             action_effect_latency_ms,
             touch_response_us: None,
             capture_acquire_us: None,
+            touch_response_scores: true,
+            capture_acquire_scores: true,
         };
         signal.validate()?;
         Ok(signal)
@@ -494,6 +513,24 @@ pub(crate) struct PipelineEventObservation {
     pub(crate) touch_response_us: Option<u64>,
     /// Typed `capture.completed` span in microseconds; `None` when the event carries none.
     pub(crate) capture_acquire_us: Option<u64>,
+    /// #503 PERF-GATE (the coordinator's rulings of 12-05, 1): the event's action is `input.tap`,
+    /// judged as the shadow measurement judges a touch response's.
+    pub(crate) tap: bool,
+    /// #503 PERF-GATE (ruling 2): the instance is a handset (a phone, of any device system) by its
+    /// registration (`RegisteredInstance::handset_system`); an emulator and a fixture are not.
+    pub(crate) handset: bool,
+}
+
+/// What the pipeline samples say at a tick without a fresh sample (performance-control.md,
+/// "Recovery without evidence").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PipelineActivity {
+    /// No pipeline sample lies within the control freshness window before the tick.
+    pub(crate) quiet: bool,
+    /// #503 PERF-GATE (the coordinator's rulings of 12-05, 10): a pipeline sample lies within the
+    /// latest `OWNED_WORK_PIPELINE_WINDOW_MS` before the tick; only then do a lease and an admitted
+    /// dispatch count as owned work.
+    pub(crate) recent: bool,
 }
 
 #[derive(Clone)]
@@ -1048,6 +1085,8 @@ impl PerformanceMonitor {
                     None,
                 )?;
                 signal.capture_acquire_us = observation.capture_acquire_us;
+                // #503 PERF-GATE (ruling 2): a handset's acquisition is kept, never scored.
+                signal.capture_acquire_scores = !observation.handset;
                 self.record_pipeline_signal(signal)
             }
             EventType::CaptureFailed => {
@@ -1153,13 +1192,18 @@ impl PerformanceMonitor {
                 )?)
             }
             EventType::InputCommitted => match observation.touch_response_us {
-                Some(touch_response_us) => self.record_pipeline_signal(
-                    PipelinePerformanceSignal::measured(
+                Some(touch_response_us) => {
+                    let mut signal = PipelinePerformanceSignal::measured(
                         observation.instance_id,
                         observation.observed_at_unix_ms,
                     )
-                    .with_touch_response(touch_response_us)?,
-                ),
+                    .with_touch_response(touch_response_us)?;
+                    // #503 PERF-GATE (rulings 1 and 2): a gesture's span holds its own declared
+                    // duration and a handset's the phone's time; both are kept, only an emulator's
+                    // or a fixture's tap scores.
+                    signal.touch_response_scores = observation.tap && !observation.handset;
+                    self.record_pipeline_signal(signal)
+                }
                 None => Ok(Vec::new()),
             },
             EventType::TaskStepFinished => {
@@ -1388,7 +1432,10 @@ impl PerformanceMonitor {
             });
             process_metrics_available.then(|| third_party_pressure_basis_points(sample))
         });
-        if responsiveness.is_none() && third_party_pressure.is_none() {
+        // #503 PERF-GATE (since 0.12.133; the coordinator's rulings of 12-05, 7 and 8): a fresh
+        // system sample is an observation whether or not its process metrics could be read; with
+        // no fresh score it targets Normal. Its unknown pressure stays `None`, never 0.
+        if responsiveness.is_none() && latest_system.is_none() {
             return Ok(None);
         }
         let source_sample_unix_ms = latest_system
@@ -1435,6 +1482,22 @@ impl PerformanceMonitor {
         Ok(self.pipeline_samples.back().is_none_or(|sample| {
             observed_at_unix_ms.saturating_sub(sample.observed_at_unix_ms) > freshness_ms
         }))
+    }
+
+    /// #503 PERF-GATE (since 0.12.133; the coordinator's rulings of 12-05, 10): what the newest
+    /// pipeline sample says at a tick without a fresh sample. The ring only drops from its front
+    /// and never its newest sample, so its last entry is the newest the monitor ever took.
+    pub(crate) fn pipeline_activity(
+        &self,
+        observed_at_unix_ms: u64,
+    ) -> RuntimeHostResult<PipelineActivity> {
+        Ok(PipelineActivity {
+            quiet: self.pipeline_quiet(observed_at_unix_ms)?,
+            recent: self.pipeline_samples.back().is_some_and(|sample| {
+                observed_at_unix_ms.saturating_sub(sample.observed_at_unix_ms)
+                    <= crate::performance_control::OWNED_WORK_PIPELINE_WINDOW_MS
+            }),
+        })
     }
 
     /// The control freshness window: `control_freshness_multiplier` sample intervals.
@@ -2158,13 +2221,15 @@ fn pipeline_responsiveness_basis_points(signal: &PipelinePerformanceSignal) -> O
     // contribute to responsiveness. A cadence-only signal therefore has no score. The
     // event-to-event capture latency includes backend open and reopen, so it stays in stutter
     // events and the context but scores nothing either (Workflow #385 P-0).
+    // #503 PERF-GATE (since 0.12.133; the coordinator's rulings of 12-05, 1 to 4): only the
+    // host's own work scores. `action_effect_latency_ms` is the game's reaction to an input and
+    // the package's declared waits, so it scores on no instance; a gesture's touch response holds
+    // its own declared duration, and a handset's touch response and acquisition the phone's
+    // time. Every one of them stays in the samples, the context and the summary.
     [
         signal
             .recognition_latency_ms
             .map(|value| latency_score(value, 1_000)),
-        signal
-            .action_effect_latency_ms
-            .map(|value| latency_score(value, 1_500)),
         // Typed payload spans in microseconds (`latency_score` only compares like units).
         // Touch response is the host-side input backend call: MaaTouch/Minitouch write+flush,
         // AdbShellInput child exit, plus the host→kernel round-trip until the kernel span lands;
@@ -2172,9 +2237,11 @@ fn pipeline_responsiveness_basis_points(signal: &PipelinePerformanceSignal) -> O
         // Capture acquire is one backend frame acquisition alone (250 ms target).
         signal
             .touch_response_us
+            .filter(|_| signal.touch_response_scores)
             .map(|value| latency_score(value, 100_000)),
         signal
             .capture_acquire_us
+            .filter(|_| signal.capture_acquire_scores)
             .map(|value| latency_score(value, 250_000)),
     ]
     .into_iter()
@@ -3372,6 +3439,8 @@ mod tests {
                 action_id: None,
                 touch_response_us: None,
                 capture_acquire_us: None,
+                tap: false,
+                handset: false,
             },
             PipelineEventObservation {
                 event_type: EventType::CaptureCompleted,
@@ -3382,6 +3451,8 @@ mod tests {
                 action_id: None,
                 touch_response_us: None,
                 capture_acquire_us: None,
+                tap: false,
+                handset: false,
             },
             PipelineEventObservation {
                 event_type: EventType::CaptureRequested,
@@ -3392,6 +3463,8 @@ mod tests {
                 action_id: None,
                 touch_response_us: None,
                 capture_acquire_us: None,
+                tap: false,
+                handset: false,
             },
         ] {
             assert!(
@@ -3411,6 +3484,8 @@ mod tests {
                 action_id: None,
                 touch_response_us: None,
                 capture_acquire_us: None,
+                tap: false,
+                handset: false,
             })
             .expect("capture complete");
         assert!(matches!(
@@ -3428,6 +3503,8 @@ mod tests {
                 action_id: None,
                 touch_response_us: None,
                 capture_acquire_us: None,
+                tap: false,
+                handset: false,
             },
             PipelineEventObservation {
                 event_type: EventType::RecognitionCompleted,
@@ -3438,6 +3515,8 @@ mod tests {
                 action_id: None,
                 touch_response_us: None,
                 capture_acquire_us: None,
+                tap: false,
+                handset: false,
             },
             PipelineEventObservation {
                 event_type: EventType::TaskEffectIntent,
@@ -3448,6 +3527,8 @@ mod tests {
                 action_id: Some(action_id),
                 touch_response_us: None,
                 capture_acquire_us: None,
+                tap: false,
+                handset: false,
             },
             PipelineEventObservation {
                 event_type: EventType::TaskEffectCompleted,
@@ -3458,6 +3539,8 @@ mod tests {
                 action_id: Some(action_id),
                 touch_response_us: None,
                 capture_acquire_us: None,
+                tap: false,
+                handset: false,
             },
         ] {
             assert!(
@@ -3543,6 +3626,8 @@ mod tests {
                 action_id: None,
                 touch_response_us: None,
                 capture_acquire_us: None,
+                tap: false,
+                handset: false,
             })
             .expect_err("missing capture start");
         let degraded = monitor

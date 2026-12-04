@@ -6461,6 +6461,20 @@ impl RuntimeHost {
             .reconcile_performance_control(observation)
     }
 
+    /// #503 PERF-GATE, test only: the controller's step of one performance tick at
+    /// `observed_at_unix_ms`, as the monitor's tick takes it from what the monitor read there:
+    /// `observation` (a fresh system sample or a fresh score), else `pipeline`.
+    #[cfg(test)]
+    pub(crate) fn performance_tick_for_test(
+        &self,
+        observed_at_unix_ms: u64,
+        observation: Option<crate::PerformanceControlObservation>,
+        pipeline: crate::performance::PipelineActivity,
+    ) -> RuntimeHostResult<()> {
+        self.shared_ref(crate::codes::test_spellings::TestLocation::PerformanceTickForTest)?
+            .reconcile_tick_control(observed_at_unix_ms, observation, Some(pipeline))
+    }
+
     /// Workflow #386 SR-2a, test only: the next live policy settlement records `condition`, as
     /// SR-2b's writer will.
     #[cfg(test)]

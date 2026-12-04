@@ -67,7 +67,10 @@ two typed fields from the persisted payload and folds them into the same
 per-instance sample queue. The host responsiveness score gains two entries,
 `touch_response_us` against a 100 ms target and `capture_acquire_us` against a
 250 ms target (the capture acquisition alone sits under the existing 500 ms
-event-to-event capture latency target).
+event-to-event capture latency target). #503 PERF-GATE (since 0.12.133): only a
+tap's touch response scores, and neither span on a handset; the others are kept
+and score nothing ([performance-control.md](performance-control.md),
+"Responsiveness input").
 
 ## Pipeline observation
 
