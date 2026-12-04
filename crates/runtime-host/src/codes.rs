@@ -3138,6 +3138,9 @@ actingcommand_contract::outcome_vocabulary! {
         OtherInstancesAffected => "other_instances_affected",
         /// The comparison of the files and that of the rows in effect do not agree.
         ChecksDisagree => "checks_disagree",
+        /// The candidate's subsystems are not those in use: one is there on one side only, or is
+        /// on or off, or for a reason, otherwise.
+        SubsystemsChanged => "subsystems_changed",
         /// A change this Runtime does not make.
         UnsupportedChange => "unsupported_change",
     }
@@ -3450,7 +3453,9 @@ actingcommand_contract::outcome_codes! {
     /// (`actingcommand_runtime_config::ConfigCode`).
     pub(crate) enum ConfigHostCode {
         /// Error. At start the recorded `host.config_overrides` is not of the shape this build
-        /// writes; the start fails, and every later start until the ledger is repaired.
+        /// writes; the start fails, and every later start until the ledger is repaired. Workflow
+        /// #513 B1-1a: also the Runtime's own instruction values that do not restore over the
+        /// candidate of an `ApplyInstanceChange` (fatal, never the candidate's refusal).
         OverridesFactInvalid => "host_config_overrides_fact_invalid": error / none,
         /// Error. A `ConfigureSettings` change could not record `host.config_overrides`; nothing
         /// changed and the request is refused (`caused_by`: the ledger's refusal).

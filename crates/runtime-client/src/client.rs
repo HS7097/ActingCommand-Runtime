@@ -1953,7 +1953,7 @@ impl RuntimeClient {
     }
 
     /// Asks the Runtime which one instance a configuration file changes against the configuration
-    /// in use (`ApplyInstanceChange`, Workflow #513 B1-1a, `runtime-client` 20): with `dry_run`,
+    /// in use (`ApplyInstanceChange`, Workflow #513 B1-1a, `runtime-client` 21): with `dry_run`,
     /// the candidate `part` (a file name beside the configuration file, never a path) whose sha256
     /// is `config_sha256`, and nothing changes; without it the change is applied, which a Runtime
     /// that applies no change refuses. A refusal (`instance_change_refused` with its

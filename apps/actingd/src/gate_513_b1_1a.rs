@@ -2,31 +2,42 @@
 
 // Workflow #513 B1-1a (the coordinator's shape for changing instances while the Runtime runs): the
 // daemon's reader of its own configuration file (`instance_change.rs`), on real files. A
-// configuration of two fixture entries, A and B (B naming `start_paused` `false`), is read and
-// assembled as a start reads and assembles it; candidates are written beside it as
-// `actingd.config.json.new-<ms>.part` and judged against it: an instance added, removed or changed;
-// two instances changed; a top-level key changed, alone and beside one instance's change; the
-// entries' order; a changed `instance_id`; a hash that is not the file's; a name that is no
-// candidate's; a missing candidate; a candidate a start refuses; and the file itself. The ids,
-// names and paths are made up; no Runtime runs and no device is touched.
+// configuration of fixture entries (A and B, B naming `start_paused` `false`, unless a test names
+// its own) is read and assembled as a start reads and assembles it; candidates are written beside
+// it as `actingd.config.json.new-<ms>.part` and judged against it: an instance added, removed or
+// changed; two instances changed; a top-level key changed, alone and beside one instance's change;
+// the entries' order; an entry moved and changed, added before another, removed between two; a
+// changed `instance_id`; a handset's entry; two entries of one alias or one id; a hash that is not
+// the file's; a name that is no candidate's; a missing candidate; a candidate a start refuses; and
+// the file itself. After every judgement the files under the temporary root are the files that
+// were there before it: the reader writes nothing. The last test runs a Runtime host with the
+// reader and sends the dry run through the client, so that the reader's candidate passes the
+// host's own checks. The ids, names and paths are made up; no device is touched.
 
 use crate::config;
 use crate::instance_change::{ConfigReassembler, ReadConfig};
 use actingcommand_contract::{
-    IdentifierIssuer, InstallConfigPurpose, InstanceChangeKind, InstanceId,
+    EventActor, EventSource, IdentifierIssuer, InstallConfigPurpose, InstanceChangeKind,
+    InstanceId, RuntimeFactRecord,
 };
+use actingcommand_runtime_client::{RuntimeChannel, RuntimeClient, RuntimeClientConfig};
 use actingcommand_runtime_host::codes::InstanceChangeProblem;
 use actingcommand_runtime_host::{
-    InstanceChangeRefusal, InstanceReassembler, ReassembledCandidate,
+    HostCode, InstanceChangeRefusal, InstanceReassembler, ReassembledCandidate, RuntimeHost,
+    RuntimeHostConfig,
 };
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use tempfile::TempDir;
 
 const A: &str = "b1_1a.a";
 const B: &str = "b1_1a.b";
 const C: &str = "b1_1a.c";
+const D: &str = "b1_1a.d";
+const E: &str = "b1_1a.e";
 /// The configuration file's name, which a candidate's name begins with.
 const LIVE: &str = "actingd.config.json";
 
@@ -58,11 +69,36 @@ fn entry(alias: &str, id: InstanceId) -> Value {
     })
 }
 
-/// The configuration file's JSON around `entries`.
-fn file(root: &TempDir, entries: Vec<Value>) -> Value {
+/// An emulator entry of `alias` and `id` bound by discovery to the emulator of `index`.
+fn discovered(alias: &str, id: InstanceId, index: u16) -> Value {
+    json!({
+        "alias": alias,
+        "instance_id": id,
+        "application_id": "com.example.fixture",
+        "instance_index": index,
+        "touch_backend": "adb_shell_input",
+        "capture_backend": "adb"
+    })
+}
+
+/// A handset entry on USB of `alias` and `id`.
+fn handset(alias: &str, id: InstanceId) -> Value {
+    json!({
+        "alias": alias,
+        "instance_id": id,
+        "application_id": "com.example.fixture",
+        "adb_path": "neutral-adb",
+        "touch_backend": "adb_shell_input",
+        "capture_backend": "adb",
+        "device": {"kind": "handset", "transport": "usb"}
+    })
+}
+
+/// The configuration file's JSON around `entries`, its state root under `root`.
+fn file(root: &Path, entries: Vec<Value>) -> Value {
     json!({
         "schema_version": "actingcommand.actingd.config.v1",
-        "state_root": root.path().join("state"),
+        "state_root": root.join("state"),
         "bind_host": "127.0.0.1",
         "bind_port": 0,
         "secret_fingerprint_salt": "0123456789abcdef",
@@ -77,10 +113,27 @@ fn write(path: &Path, value: &Value) -> String {
     actingcommand_runtime_config::sha256_text(&bytes)
 }
 
-/// The configuration in use, A and B, as a start reads and assembles it, and its reader.
+/// Every path under `root`, at any depth.
+fn listing(root: &Path) -> BTreeSet<PathBuf> {
+    let mut paths = BTreeSet::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        for listed in fs::read_dir(&directory).expect("list the directory") {
+            let path = listed.expect("a directory entry").path();
+            if path.is_dir() {
+                pending.push(path.clone());
+            }
+            paths.insert(path);
+        }
+    }
+    paths
+}
+
+/// The configuration in use as a start reads and assembles it, and its reader.
 struct InUse {
     root: TempDir,
-    ids: [InstanceId; 2],
+    ids: Vec<InstanceId>,
+    json: Value,
     reader: ConfigReassembler,
 }
 
@@ -94,12 +147,13 @@ fn has_row(candidate: &ReassembledCandidate, id: InstanceId, member: &str) -> bo
         .any(|row| row.key == key)
 }
 
-fn in_use() -> InUse {
+/// The configuration of `entries` (their ids `ids`) written as `actingd.config.json` under a new
+/// root, read and assembled as a start reads and assembles it, and its reader.
+fn in_use_of(ids: Vec<InstanceId>, entries: Vec<Value>) -> InUse {
     let root = TempDir::new().expect("tempdir");
-    let ids = [instance_id(), instance_id()];
-    let in_use_json = file(&root, entries(ids));
+    let json = file(root.path(), entries);
     let live = root.path().join(LIVE);
-    write(&live, &in_use_json);
+    write(&live, &json);
     let read_file =
         config::load_for(&live, InstallConfigPurpose::CandidateCheck).expect("the file reads");
     let read = ReadConfig::of(&read_file);
@@ -108,20 +162,27 @@ fn in_use() -> InUse {
     let reader = read
         .reassembler(assembly.device_bindings, &assembly.device_groups)
         .expect("a file the start's reader read has a canonical form");
-    InUse { root, ids, reader }
+    InUse {
+        root,
+        ids,
+        json,
+        reader,
+    }
 }
 
-/// A's and B's entries, B naming `start_paused` `false`.
-fn entries(ids: [InstanceId; 2]) -> Vec<Value> {
+/// A and B, B naming `start_paused` `false`.
+fn in_use() -> InUse {
+    let ids = vec![instance_id(), instance_id()];
     let mut b = entry(B, ids[1]);
     b["start_paused"] = json!(false);
-    vec![entry(A, ids[0]), b]
+    let entries = vec![entry(A, ids[0]), b];
+    in_use_of(ids, entries)
 }
 
 impl InUse {
     /// The configuration in use's JSON.
     fn json(&self) -> Value {
-        file(&self.root, entries(self.ids))
+        self.json.clone()
     }
 
     /// `value` written as the candidate `actingd.config.json.new-<ms>.part`, judged with its own
@@ -129,7 +190,23 @@ impl InUse {
     fn judge(&self, ms: u64, value: &Value) -> Result<ReassembledCandidate, InstanceChangeRefusal> {
         let part = format!("{LIVE}.new-{ms}.part");
         let sha256 = write(&self.root.path().join(&part), value);
-        self.reader.reassemble_candidate(&part, &sha256)
+        self.judge_part(&part, &sha256)
+    }
+
+    /// The candidate `part` judged with `sha256`; the files under the root are as they were.
+    fn judge_part(
+        &self,
+        part: &str,
+        sha256: &str,
+    ) -> Result<ReassembledCandidate, InstanceChangeRefusal> {
+        let before = listing(self.root.path());
+        let judged = self.reader.reassemble_candidate(part, sha256);
+        assert_eq!(
+            listing(self.root.path()),
+            before,
+            "the reader writes nothing: {part}"
+        );
+        judged
     }
 }
 
@@ -259,7 +336,7 @@ fn b1_1a_actingd_the_candidates_name_hash_and_start_are_judged_before_it_is_comp
         format!("../{LIVE}.new-1.part"),
         format!("{LIVE}.new-{}.part", "1".repeat(21)),
     ] {
-        let refusal = refused(in_use.reader.reassemble_candidate(&part, &sha256));
+        let refusal = refused(in_use.judge_part(&part, &sha256));
         assert_eq!(
             refusal.problem(),
             InstanceChangeProblem::CandidateNameInvalid,
@@ -267,11 +344,7 @@ fn b1_1a_actingd_the_candidates_name_hash_and_start_are_judged_before_it_is_comp
         );
     }
 
-    let refusal = refused(
-        in_use
-            .reader
-            .reassemble_candidate(&format!("{LIVE}.new-10.part"), &sha256),
-    );
+    let refusal = refused(in_use.judge_part(&format!("{LIVE}.new-10.part"), &sha256));
     assert_eq!(
         refusal.problem(),
         InstanceChangeProblem::CandidateUnreadable
@@ -282,11 +355,186 @@ fn b1_1a_actingd_the_candidates_name_hash_and_start_are_judged_before_it_is_comp
     let mut other = written.clone();
     let last = if written.ends_with('0') { "1" } else { "0" };
     other.replace_range(other.len() - 1.., last);
-    let refusal = refused(in_use.reader.reassemble_candidate(&part, &other));
+    let refusal = refused(in_use.judge_part(&part, &other));
     assert_eq!(refusal.problem(), InstanceChangeProblem::ConfigChanged);
 
     let mut not_loopback = in_use.json();
     not_loopback["bind_host"] = json!("192.0.2.1");
     let refusal = refused(in_use.judge(12, &not_loopback));
     assert_eq!(refusal.problem(), InstanceChangeProblem::CandidateInvalid);
+}
+
+// (4) An instance's place is its configuration order (the coordinator's ruling). Of A, B and C: B
+// moved before A and changed is no one instance's change (`not_single_instance`, `instances`), and
+// so is D added between A and B; B removed from between A and C is B's `remove`.
+#[test]
+fn b1_1a_actingd_an_entry_keeps_its_place_and_an_added_one_is_the_last() {
+    let ids = vec![instance_id(), instance_id(), instance_id()];
+    let entries = vec![entry(A, ids[0]), entry(B, ids[1]), entry(C, ids[2])];
+    let in_use = in_use_of(ids, entries);
+
+    let mut moved = in_use.json();
+    let list = moved["instances"].as_array_mut().expect("the entries");
+    list.swap(0, 1);
+    list[0]["start_paused"] = json!(true);
+    let refusal = refused(in_use.judge(13, &moved));
+    assert_eq!(refusal.problem(), InstanceChangeProblem::NotSingleInstance);
+    assert_eq!(refusal.keys(), ["instances".to_owned()]);
+
+    let mut between = in_use.json();
+    between["instances"]
+        .as_array_mut()
+        .expect("the entries")
+        .insert(1, entry(D, instance_id()));
+    let refusal = refused(in_use.judge(14, &between));
+    assert_eq!(refusal.problem(), InstanceChangeProblem::NotSingleInstance);
+    assert_eq!(refusal.keys(), ["instances".to_owned()]);
+
+    let mut without_b = in_use.json();
+    without_b["instances"]
+        .as_array_mut()
+        .expect("the entries")
+        .remove(1);
+    let judged = in_use.judge(15, &without_b).expect("B removed");
+    assert_eq!(judged.kind, InstanceChangeKind::Remove);
+    assert_eq!(judged.instance, Some((B.to_owned(), in_use.ids[1])));
+}
+
+// (5) A handset's entry added is a change this slice does not make (`unsupported_change`, its
+// alias); two entries of one alias, and two of one id, are what a start's registry refuses
+// (`candidate_invalid`, caused by `duplicate_instance_alias` and `duplicate_instance_id`).
+#[test]
+fn b1_1a_actingd_a_handset_and_two_entries_of_one_alias_or_id_are_refused() {
+    let in_use = in_use();
+    let mut with_handset = in_use.json();
+    with_handset["instances"]
+        .as_array_mut()
+        .expect("the entries")
+        .push(handset(C, instance_id()));
+    let refusal = refused(in_use.judge(16, &with_handset));
+    assert_eq!(refusal.problem(), InstanceChangeProblem::UnsupportedChange);
+    assert_eq!(refusal.alias(), Some(C));
+
+    for (ms, duplicate, cause) in [
+        (
+            17,
+            entry(A, instance_id()),
+            HostCode::DuplicateInstanceAlias,
+        ),
+        (18, entry(C, in_use.ids[0]), HostCode::DuplicateInstanceId),
+    ] {
+        let mut twice = in_use.json();
+        twice["instances"]
+            .as_array_mut()
+            .expect("the entries")
+            .push(duplicate);
+        let refusal = refused(in_use.judge(ms, &twice));
+        assert_eq!(refusal.problem(), InstanceChangeProblem::CandidateInvalid);
+        assert_eq!(
+            refusal.cause().map(|behind| behind.code().as_str()),
+            Some(cause.as_str()),
+            "{ms}"
+        );
+    }
+}
+
+/// What a dry run leaves as it was on a running host: the files under the temporary root, the
+/// ledger's position and the Runtime's facts.
+#[derive(Debug, PartialEq, Eq)]
+struct Untouched {
+    files: BTreeSet<PathBuf>,
+    ledger_position: u64,
+    facts: Vec<RuntimeFactRecord>,
+}
+
+fn untouched(root: &Path, host: &RuntimeHost) -> Untouched {
+    let snapshot = host.runtime_fact_snapshot().expect("the Runtime's facts");
+    Untouched {
+        files: listing(root),
+        ledger_position: snapshot.ledger_position,
+        facts: snapshot.records,
+    }
+}
+
+// (6) The reader and the host together, a dry run sent through the client to a running host. The
+// configuration in use holds the fixture A and the emulator D bound by discovery; the host runs it
+// with A alone registered (no discovery runs here), so a check that asked the registry which
+// instances are bound by discovery would find none. An emulator E added after D, bound by
+// discovery and naming `start_emulator` `true` (as `instance add --like` copies it), is E's `add`,
+// judged with the candidate's own instances bound by discovery; a fixture C added is C's `add`.
+// After each, the files under the temporary root, the ledger's position and the Runtime's facts
+// are as they were.
+#[test]
+fn b1_1a_actingd_the_readers_candidate_passes_the_hosts_checks_on_a_running_host() {
+    let root = TempDir::new().expect("tempdir");
+    let state_root = root.path().join("state");
+    let (a, d) = (instance_id(), instance_id());
+    let live = root.path().join(LIVE);
+    let in_use_json = file(root.path(), vec![entry(A, a), discovered(D, d, 2)]);
+    write(&live, &in_use_json);
+    let read_file =
+        config::load_for(&live, InstallConfigPurpose::CandidateCheck).expect("the file reads");
+    let read = ReadConfig::of(&read_file);
+    let assembly = crate::assemble_configuration(read_file)
+        .unwrap_or_else(|error| panic!("the file assembles: {}", error.outcome()));
+    let reader = read
+        .reassembler(assembly.device_bindings, &assembly.device_groups)
+        .expect("a file the start's reader read has a canonical form");
+    // The registry of A alone, assembled from a file of A beside no candidate.
+    let elsewhere = TempDir::new().expect("tempdir");
+    let fixture_only = elsewhere.path().join(LIVE);
+    write(&fixture_only, &file(root.path(), vec![entry(A, a)]));
+    let registry = crate::assemble_configuration(
+        config::load_for(&fixture_only, InstallConfigPurpose::CandidateCheck)
+            .expect("the file of A reads"),
+    )
+    .unwrap_or_else(|error| panic!("the file of A assembles: {}", error.outcome()))
+    .provider
+    .into_registry()
+    .expect("the registry of A");
+    let host = RuntimeHost::start(
+        RuntimeHostConfig::new(&state_root, b"0123456789abcdef")
+            .with_frame_cleaner_held_for_test()
+            .with_config_manifest(assembly.manifest)
+            .with_instance_reassembler(Arc::new(reader)),
+        Arc::new(registry),
+    )
+    .expect("the host starts");
+    let client = RuntimeClient::connect(RuntimeClientConfig::new(
+        state_root.as_path(),
+        RuntimeChannel::Cli,
+        EventActor::Cli,
+        EventSource::Cli,
+    ))
+    .expect("connect a client");
+
+    let e = instance_id();
+    let mut emulator = discovered(E, e, 3);
+    emulator["start_emulator"] = json!(true);
+    emulator["start_paused"] = json!(true);
+    let c = instance_id();
+    let mut fixture = entry(C, c);
+    fixture["start_paused"] = json!(true);
+    for (ms, alias, id, added) in [(21, E, e, emulator), (22, C, c, fixture)] {
+        let mut candidate = in_use_json.clone();
+        candidate["instances"]
+            .as_array_mut()
+            .expect("the entries")
+            .push(added);
+        let part = format!("{LIVE}.new-{ms}.part");
+        let sha256 = write(&root.path().join(&part), &candidate);
+        let before = untouched(root.path(), &host);
+        let change = client
+            .apply_instance_change(&sha256, Some(part.as_str()), true)
+            .unwrap_or_else(|error| panic!("{alias} is answered: {}", error.outcome()));
+        assert_eq!(untouched(root.path(), &host), before, "{alias}");
+        assert!(change.dry_run);
+        assert_eq!(change.config_sha256, sha256);
+        assert_eq!(change.kind, InstanceChangeKind::Add, "{alias}");
+        assert_eq!(change.instance_alias.as_deref(), Some(alias));
+        assert_eq!(change.instance_id, Some(id));
+    }
+    drop(client);
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close the host");
 }

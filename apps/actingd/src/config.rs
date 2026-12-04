@@ -1809,7 +1809,19 @@ pub(super) fn load_for(
     }
     let bytes = match installation {
         Some(selected) => selected.config_bytes().map_err(|error| error.code())?,
-        None => fs::read(path).map_err(|_| SharedCode::ConfigReadFailed.code())?,
+        // Workflow #513 B1-1a: a bounded read, one byte past the bound at most, since a running
+        // Runtime reads a candidate at each dry run and the file may grow after its size was read.
+        None => {
+            use std::io::Read as _;
+            let mut bytes = Vec::new();
+            fs::File::open(path)
+                .and_then(|file| file.take(MAX_CONFIG_BYTES + 1).read_to_end(&mut bytes))
+                .map_err(|_| SharedCode::ConfigReadFailed.code())?;
+            if bytes.is_empty() || bytes.len() as u64 > MAX_CONFIG_BYTES {
+                return Err(ActingdCode::ConfigSizeInvalid.code());
+            }
+            bytes
+        }
     };
     let mut config = serde_json::from_slice::<ActingdConfigFile>(&bytes)
         .map_err(|_| SharedCode::ConfigDecodeFailed.code())?;
@@ -3494,6 +3506,16 @@ impl ConfiguredProvider {
                 .or_insert(ScheduledExecutionMode::DeviceRegistry);
         }
         modes
+    }
+
+    /// Workflow #513 B1-1a: the ids of the instances bound by discovery (`instance_index` or
+    /// `instance_name`), the ones a start registers as such (the dry run of a change of one
+    /// instance checks a candidate with them, `instance_change.rs`).
+    pub(super) fn discovery_bound(&self) -> BTreeSet<InstanceId> {
+        self.deferred
+            .iter()
+            .map(|entry| entry.stand_in.instance_id())
+            .collect()
     }
 
     /// The binding keys of the instances still waiting for discovery (`check-config`).

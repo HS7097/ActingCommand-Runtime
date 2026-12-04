@@ -13,7 +13,9 @@
 //!   assembled by the start's own steps, in the start's order: the assembly with the start's
 //!   refusals, the install root's adb, the admission of the resource packages, the recognition
 //!   bindings (`candidate_invalid`, the start's refusal its cause). What a start does to its own
-//!   process or tells its log (the process priority, the binding warnings) is not done.
+//!   process or tells its log (the process priority, the binding warnings) is not done. The
+//!   reader hands the host the instances the candidate's assembly binds by discovery, with which
+//!   the host answers every check of the candidate that asks for them.
 //! - **The canonical form.** A file's canonical form is its bytes read as one JSON value: the
 //!   members of an object compared as a set (their order and the file's spacing are not the
 //!   configuration's), arrays in order, every value as written. Nothing is filled in: a member the
@@ -28,9 +30,17 @@
 //!   included); then the change is that instance's: added, removed, or changed in the members
 //!   that differ. Otherwise the candidate is no one instance's change (`not_single_instance`),
 //!   and the key paths that differ are named, the entries and rows by alias.
+//! - **Its place** (the coordinator's ruling: an instance's place in the file is only its
+//!   configuration order). A changed instance's entry keeps its index in `instances` and its row
+//!   its index in `policy.facts.instances`; an added instance's entry and row are the last of
+//!   their lists; a removed instance's may be anywhere. Otherwise the candidate is no one
+//!   instance's change either (`not_single_instance`, the key `instances` or
+//!   `policy.facts.instances`): moved, or moved and changed.
 //! - **What this slice does not make** (`unsupported_change`): a change of a handset's entry, a
-//!   changed `instance_id`, and a private binding row that differs. A change that moves another
-//!   instance's device key is refused too (`other_instances_affected`).
+//!   changed `instance_id`, and a private binding row that differs (the rows are compared whole,
+//!   so a handset bound again after the start makes every later dry run this refusal until the
+//!   Runtime restarts). A change that moves another instance's device key is refused too
+//!   (`other_instances_affected`).
 
 use crate::config::{self, ActingdConfigFile, DeviceGroups};
 use actingcommand_contract::outcome::Outcome;
@@ -146,7 +156,7 @@ impl ConfigReassembler {
 
     /// The candidate read and assembled by the start's steps (module documentation): its
     /// canonical form, its handsets, its manifest with the recognition row, the private binding
-    /// rows it bound and its device keys.
+    /// rows it bound, its device keys and the instances it binds by discovery.
     fn read_candidate(
         &self,
         part: &str,
@@ -175,6 +185,7 @@ impl ConfigReassembler {
             &assembly.recognition_packages,
             &assembly.host,
         );
+        let discovery_bound = assembly.provider.discovery_bound();
         let mut manifest = assembly.manifest;
         manifest.subsystems.extend(recognition);
         Ok(Candidate {
@@ -183,6 +194,7 @@ impl ConfigReassembler {
             manifest,
             device_bindings: assembly.device_bindings,
             device_keys: assembly.device_groups.device_keys_by_alias(),
+            discovery_bound,
         })
     }
 }
@@ -194,6 +206,7 @@ struct Candidate {
     manifest: actingcommand_contract::RuntimeConfigManifest,
     device_bindings: Option<DeviceBindings>,
     device_keys: BTreeMap<String, InstanceId>,
+    discovery_bound: BTreeSet<InstanceId>,
 }
 
 impl InstanceReassembler for ConfigReassembler {
@@ -253,6 +266,7 @@ impl InstanceReassembler for ConfigReassembler {
             instance,
             changed_members: change.changed_members,
             manifest: candidate.manifest,
+            discovery_bound: candidate.discovery_bound,
         })
     }
 }
@@ -404,6 +418,17 @@ pub(crate) fn single_instance_change(
         // A row without an entry, or two entries of one alias: no instance's change.
         _ => return Err(not_single(in_use, candidate)),
     };
+    // Its place (module documentation): the entries' and the rows' lists named where it is not.
+    let mut misplaced = Vec::new();
+    if !in_place(entries(in_use), entries(candidate), entry_alias, alias) {
+        misplaced.push(INSTANCES.to_owned());
+    }
+    if !in_place(rows(in_use), rows(candidate), row_alias, alias) {
+        misplaced.push(POLICY_ROWS_PATH.to_owned());
+    }
+    if !misplaced.is_empty() {
+        return Err(refusal(InstanceChangeProblem::NotSingleInstance).with_keys(misplaced));
+    }
     let mut changed_members = Vec::new();
     if let ([Value::Object(was_entry)], [Value::Object(is_entry)]) =
         (was.entries.as_slice(), is.entries.as_slice())
@@ -430,6 +455,31 @@ pub(crate) fn single_instance_change(
             Vec::new()
         },
     })
+}
+
+/// The indexes of `alias`'s items in `items`, in order.
+fn places(items: &[Value], alias_of: AliasOf, alias: &str) -> Vec<usize> {
+    items
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| alias_of(item) == Some(alias))
+        .map(|(place, _)| place)
+        .collect()
+}
+
+/// Whether `alias`'s items keep their place from `was` to `is` (module documentation): at the
+/// same indexes when both lists hold them, the last of `is` when only `is` does, anywhere in `was`
+/// when only `was` does.
+fn in_place(was: &[Value], is: &[Value], alias_of: AliasOf, alias: &str) -> bool {
+    let (before, after) = (places(was, alias_of, alias), places(is, alias_of, alias));
+    match (before.is_empty(), after.is_empty()) {
+        (false, false) => before == after,
+        (true, false) => {
+            let first = is.len() - after.len();
+            after.into_iter().eq(first..is.len())
+        }
+        _ => true,
+    }
 }
 
 /// `path` with the member `key`: `None` when the key holds a control character or the path
@@ -643,5 +693,54 @@ mod tests {
                 "instances[b].start_paused".to_owned()
             ]
         );
+    }
+
+    /// `instances` with a `policy.facts.instances` row of each alias of `rows`, in that order.
+    fn with_rows(instances: Vec<Value>, rows: &[&str]) -> Value {
+        let mut value = file(instances);
+        value["policy"] = json!({
+            "facts": {
+                "instances": rows
+                    .iter()
+                    .map(|alias| json!({"instance_id": alias, "server_id": "s"}))
+                    .collect::<Vec<_>>()
+            }
+        });
+        value
+    }
+
+    // An instance's row of `policy.facts.instances` is its part: a change of the row alone is
+    // that instance's change, the row named among its members; the row keeps its index when the
+    // instance changes and an added instance's row is the last; a row moved and changed, and an
+    // added instance's row before another's, are no one instance's change, the rows' list named.
+    #[test]
+    fn b1_1a_unit_a_policy_row_is_the_instances_part_and_keeps_its_place() {
+        let in_use = with_rows(vec![entry("a", "1"), entry("b", "2")], &["a", "b"]);
+        let mut row_only = in_use.clone();
+        row_only["policy"]["facts"]["instances"][1]["server_id"] = json!("t");
+        let changed = single_instance_change(&in_use, &row_only).expect("the row alone");
+        assert_eq!(changed.kind, InstanceChangeKind::Change);
+        assert_eq!(changed.alias.as_deref(), Some("b"));
+        assert_eq!(changed.changed_members, [POLICY_ROWS_PATH.to_owned()]);
+
+        let mut moved = with_rows(vec![entry("a", "1"), entry("b", "2")], &["b", "a"]);
+        moved["policy"]["facts"]["instances"][0]["server_id"] = json!("t");
+        let refused = single_instance_change(&in_use, &moved).expect_err("a row moved and changed");
+        assert_eq!(refused.problem(), InstanceChangeProblem::NotSingleInstance);
+        assert_eq!(refused.keys(), [POLICY_ROWS_PATH.to_owned()]);
+
+        let added = with_rows(
+            vec![entry("a", "1"), entry("b", "2"), entry("c", "3")],
+            &["a", "b", "c"],
+        );
+        let judged = single_instance_change(&in_use, &added).expect("an instance added last");
+        assert_eq!(judged.kind, InstanceChangeKind::Add);
+        let early = with_rows(
+            vec![entry("a", "1"), entry("b", "2"), entry("c", "3")],
+            &["a", "c", "b"],
+        );
+        let refused = single_instance_change(&in_use, &early).expect_err("a row added early");
+        assert_eq!(refused.problem(), InstanceChangeProblem::NotSingleInstance);
+        assert_eq!(refused.keys(), [POLICY_ROWS_PATH.to_owned()]);
     }
 }

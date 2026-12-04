@@ -3,20 +3,21 @@
 // Workflow #513 B1-1a (the coordinator's shape for changing instances while the Runtime runs):
 // `ApplyInstanceChange`, its dry run (`instance_change.rs`). The host is started with a scripted
 // reader of the daemon's configuration (the daemon's own reader is actingd's, tested on real files
-// there), which answers each request as the test sets it and notes what it was asked. Two
-// instances, A and B, on default fake devices; the manifest has each one's stuck-recovery rows at
-// their defaults and `bind_port`; before each request B's cool-down is set by an instruction, so
-// that `host.config_overrides` holds a row of B. After every request, answered or refused, the
-// instance state summary and the ledger's head are what they were before it: nothing is recorded
-// and nothing changes. No test reads a clock.
+// there, and with a running host there too), which answers each request as the test sets it and
+// notes what it was asked. Two instances, A and B, on default fake devices; the manifest has each
+// one's stuck-recovery rows at their defaults and `bind_port` (and, for the subsystems' test, two
+// subsystems); before each request B's cool-down is set by an instruction, so that
+// `host.config_overrides` holds a row of B. After every request, answered or refused, the instance
+// state summary and the ledger's head are what they were before it: nothing is recorded and nothing
+// changes. No test reads a clock.
 
 use super::gate_369_s6c::head;
 use super::*;
 use crate::codes::InstanceChangeProblem;
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
-    ConfigParameter, ConfigParameterSource, ConfigSettingChange, FactScalar, InstanceChange,
-    InstanceChangeKind, RuntimeConfigManifest, RuntimeOperationKind,
+    ConfigParameter, ConfigParameterSource, ConfigSettingChange, ConfigSubsystem, FactScalar,
+    InstanceChange, InstanceChangeKind, RuntimeConfigManifest, RuntimeOperationKind,
 };
 use actingcommand_runtime_config::{STUCK_RECOVERY, STUCK_RECOVERY_COOLDOWN_SECS, instance_key};
 use std::sync::Mutex;
@@ -141,13 +142,24 @@ fn candidate(
             .map(|member| (*member).to_owned())
             .collect(),
         manifest,
+        discovery_bound: BTreeSet::new(),
     }
 }
 
 /// A host of A and B (`ids`) on `root` with `reader` (none without), B's cool-down set to 120 by
 /// an instruction.
 fn start(root: &TempDir, ids: [InstanceId; 2], reader: Option<Arc<Scripted>>) -> RuntimeHost {
-    let config = config(root).with_config_manifest(in_use(ids));
+    start_with(root, ids, in_use(ids), reader)
+}
+
+/// [`start`] with the manifest `in_use`.
+fn start_with(
+    root: &TempDir,
+    ids: [InstanceId; 2],
+    in_use: RuntimeConfigManifest,
+    reader: Option<Arc<Scripted>>,
+) -> RuntimeHost {
+    let config = config(root).with_config_manifest(in_use);
     let config = match reader {
         Some(reader) => config.with_instance_reassembler(reader),
         None => config,
@@ -201,6 +213,16 @@ fn dry_run(
     part: Option<&str>,
     dry_run: bool,
 ) -> (RuntimeReceipt, Option<Outcome>) {
+    dry_run_of(host, SHA256, part, dry_run)
+}
+
+/// [`dry_run`] with the hash `config_sha256`.
+fn dry_run_of(
+    host: &RuntimeHost,
+    config_sha256: &str,
+    part: Option<&str>,
+    dry_run: bool,
+) -> (RuntimeReceipt, Option<Outcome>) {
     let before = host
         .instance_state_summary_for_test()
         .expect("the summary before");
@@ -208,7 +230,7 @@ fn dry_run(
     let answered = ask(
         host,
         RuntimeOperation::ApplyInstanceChange {
-            config_sha256: SHA256.to_owned(),
+            config_sha256: config_sha256.to_owned(),
             part: part.map(str::to_owned),
             dry_run,
         },
@@ -371,9 +393,10 @@ fn b1_1a_2_the_readers_refusals_are_denied_with_their_key_paths_and_record_nothi
 
 // (3) The host's own refusals, each Denied with no record and before the reader is asked: an
 // apply (`dry_run` false) and a host started without a reader are `unsupported_change`; a dry run
-// that names no part is `candidate_name_invalid`.
+// that names no part is `candidate_name_invalid`; one whose hash is not `sha256:` and 64 lowercase
+// hexadecimal digits is `config_changed`, no file read.
 #[test]
-fn b1_1a_3_an_apply_a_missing_part_and_a_host_without_a_reader_are_refused_before_any_read() {
+fn b1_1a_3_an_apply_no_part_a_hash_out_of_form_and_no_reader_are_refused_before_any_read() {
     let root = TempDir::new().expect("tempdir");
     let ids = [instance_id(), instance_id()];
     let reader = Scripted::new();
@@ -396,6 +419,21 @@ fn b1_1a_3_an_apply_a_missing_part_and_a_host_without_a_reader_are_refused_befor
         refusal(outcome, "keys").0,
         InstanceChangeProblem::CandidateNameInvalid.as_str()
     );
+    let upper = SHA256.replace('0', "A");
+    for out_of_form in [
+        "",
+        "sha256:00",
+        SHA256.trim_start_matches("sha256:"),
+        upper.as_str(),
+    ] {
+        let (receipt, outcome) = dry_run_of(&host, out_of_form, Some(PART), true);
+        assert_eq!(receipt.state(), RuntimeReceiptState::Denied, "{receipt:?}");
+        assert_eq!(
+            refusal(outcome, "keys").0,
+            InstanceChangeProblem::ConfigChanged.as_str(),
+            "{out_of_form}"
+        );
+    }
     assert!(reader.asked().is_empty(), "the reader was not asked");
     host.close().expect("close the host");
 
@@ -410,40 +448,44 @@ fn b1_1a_3_an_apply_a_missing_part_and_a_host_without_a_reader_are_refused_befor
     host.close().expect("close the host");
 }
 
-// (4) The host's two checks of a change the reader names as A's alone. Over a candidate whose
-// file names B's cool-down, B's instruction would be superseded: `other_instances_affected` with
-// B's key. Over a candidate whose `bind_port` differs, a row outside A's differs although the
-// files differ in A alone: `checks_disagree` with that row. Each Denied with no record.
+// (4) The host's checks of a change the reader names as A's alone. Over a candidate whose file
+// names B's cool-down, B's instruction would be superseded, and over one without B's rows it would
+// be dropped: each `other_instances_affected` with B's key. Over a candidate whose `bind_port`
+// differs, a row outside A's differs although the files differ in A alone: `checks_disagree` with
+// that row. Each Denied with no record.
 #[test]
-fn b1_1a_4_another_instances_instruction_dropped_or_a_row_outside_the_instance_refuses() {
+fn b1_1a_4_another_instances_instruction_superseded_or_dropped_or_a_row_outside_refuses() {
     let root = TempDir::new().expect("tempdir");
     let ids = [instance_id(), instance_id()];
     let reader = Scripted::new();
     let host = start(&root, ids, Some(Arc::clone(&reader)));
     let b_cooldown = instance_key(&id_text(ids[1]), STUCK_RECOVERY_COOLDOWN_SECS);
 
-    let mut rows = instance_rows(ids[0], (900, ConfigParameterSource::Explicit));
-    rows.extend(instance_rows(
+    let mut superseding = instance_rows(ids[0], (900, ConfigParameterSource::Explicit));
+    superseding.extend(instance_rows(
         ids[1],
         (300, ConfigParameterSource::Explicit),
     ));
-    reader.answer(Ok(candidate(
-        InstanceChangeKind::Change,
-        Some((A, ids[0])),
-        &[STUCK_RECOVERY_COOLDOWN_SECS],
-        manifest(rows, (0, ConfigParameterSource::Default)),
-    )));
-    let (receipt, outcome) = dry_run(&host, Some(PART), true);
-    assert_eq!(receipt.state(), RuntimeReceiptState::Denied, "{receipt:?}");
-    assert_eq!(
-        refusal(outcome, "keys"),
-        (
-            InstanceChangeProblem::OtherInstancesAffected
-                .as_str()
-                .to_owned(),
-            vec![b_cooldown]
-        )
-    );
+    let dropping = instance_rows(ids[0], (900, ConfigParameterSource::Explicit));
+    for rows in [superseding, dropping] {
+        reader.answer(Ok(candidate(
+            InstanceChangeKind::Change,
+            Some((A, ids[0])),
+            &[STUCK_RECOVERY_COOLDOWN_SECS],
+            manifest(rows, (0, ConfigParameterSource::Default)),
+        )));
+        let (receipt, outcome) = dry_run(&host, Some(PART), true);
+        assert_eq!(receipt.state(), RuntimeReceiptState::Denied, "{receipt:?}");
+        assert_eq!(
+            refusal(outcome, "keys"),
+            (
+                InstanceChangeProblem::OtherInstancesAffected
+                    .as_str()
+                    .to_owned(),
+                vec![b_cooldown.clone()]
+            )
+        );
+    }
 
     let mut rows = instance_rows(ids[0], (900, ConfigParameterSource::Explicit));
     rows.extend(instance_rows(ids[1], DEFAULT));
@@ -462,6 +504,100 @@ fn b1_1a_4_another_instances_instruction_dropped_or_a_row_outside_the_instance_r
             vec!["bind_port".to_owned()]
         )
     );
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close the host");
+}
+
+/// The subsystem `name`, on when `enabled`, for the reason `outcome`.
+fn subsystem(name: &str, enabled: bool, outcome: Outcome) -> ConfigSubsystem {
+    ConfigSubsystem {
+        name: name.to_owned(),
+        enabled,
+        outcome,
+    }
+}
+
+/// The two subsystems of the instances bound by discovery as the daemon's manifest names them:
+/// on, for `count` such instances; off for none.
+fn discovery_subsystems(count: usize) -> Vec<ConfigSubsystem> {
+    ["mumu_discovery", "emulator_control"]
+        .into_iter()
+        .map(|name| {
+            if count > 0 {
+                subsystem(
+                    name,
+                    true,
+                    Outcome::relayed("config_subsystem_discovery_bound").count(count),
+                )
+            } else {
+                subsystem(
+                    name,
+                    false,
+                    Outcome::relayed("config_subsystem_discovery_unbound"),
+                )
+            }
+        })
+        .collect()
+}
+
+// (5) The candidate's subsystems against those in use, on a host whose manifest names the two
+// subsystems of the instances bound by discovery, on for one such instance. A change the reader
+// names as A's whose subsystems are on for two (their count alone differs) is answered; one whose
+// subsystems are off is `subsystems_changed` naming both, and one that names a third subsystem is
+// `subsystems_changed` naming it. Each refusal Denied with no record.
+#[test]
+fn b1_1a_5_a_subsystem_turned_on_off_or_added_refuses_and_its_count_alone_does_not() {
+    let root = TempDir::new().expect("tempdir");
+    let ids = [instance_id(), instance_id()];
+    let reader = Scripted::new();
+    let mut in_use_manifest = in_use(ids);
+    in_use_manifest.subsystems = discovery_subsystems(1);
+    let host = start_with(&root, ids, in_use_manifest, Some(Arc::clone(&reader)));
+    let a_changed = |subsystems: Vec<ConfigSubsystem>| {
+        let mut rows = instance_rows(ids[0], (900, ConfigParameterSource::Explicit));
+        rows.extend(instance_rows(ids[1], DEFAULT));
+        let mut candidate_manifest = manifest(rows, (0, ConfigParameterSource::Default));
+        candidate_manifest.subsystems = subsystems;
+        candidate(
+            InstanceChangeKind::Change,
+            Some((A, ids[0])),
+            &[STUCK_RECOVERY_COOLDOWN_SECS],
+            candidate_manifest,
+        )
+    };
+
+    reader.answer(Ok(a_changed(discovery_subsystems(2))));
+    let (receipt, outcome) = dry_run(&host, Some(PART), true);
+    assert_eq!(
+        receipt.state(),
+        RuntimeReceiptState::Completed,
+        "{outcome:?}"
+    );
+
+    let mut third = discovery_subsystems(1);
+    third.push(subsystem(
+        "recognition_packages",
+        true,
+        Outcome::relayed("config_subsystem_configured"),
+    ));
+    for (subsystems, named) in [
+        (
+            discovery_subsystems(0),
+            vec!["emulator_control".to_owned(), "mumu_discovery".to_owned()],
+        ),
+        (third, vec!["recognition_packages".to_owned()]),
+    ] {
+        reader.answer(Ok(a_changed(subsystems)));
+        let (receipt, outcome) = dry_run(&host, Some(PART), true);
+        assert_eq!(receipt.state(), RuntimeReceiptState::Denied, "{receipt:?}");
+        assert_eq!(
+            refusal(outcome, "keys"),
+            (
+                InstanceChangeProblem::SubsystemsChanged.as_str().to_owned(),
+                named
+            )
+        );
+    }
     assert!(host.fatal_error().expect("runtime health").is_none());
     host.close().expect("close the host");
 }

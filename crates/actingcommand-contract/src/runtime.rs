@@ -86,7 +86,7 @@ pub use goals::*;
 // runs, the status member `emulator_host`.
 mod emulator_host;
 pub use emulator_host::*;
-// Workflow #513 B1-1a (since 0.12.131; `runtime-client` 20): a change of one instance's entry while
+// Workflow #513 B1-1a (since 0.12.131; `runtime-client` 21): a change of one instance's entry while
 // the Runtime runs, the answer of `ApplyInstanceChange`.
 mod instance_change;
 pub use instance_change::*;
@@ -4672,8 +4672,8 @@ pub enum RuntimeOperation {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         limit: Option<u32>,
     },
-    // Workflow #513 B1-1a (since 0.12.131; `runtime-client` 20; `instance_change.rs`): a change of
-    // one instance's entry while the Runtime runs, a request no client of revision 19 sends.
+    // Workflow #513 B1-1a (since 0.12.131; `runtime-client` 21; `instance_change.rs`): a change of
+    // one instance's entry while the Runtime runs, a request no client of revision 20 sends.
     /// Compares a configuration file with the configuration in use and answers the one instance
     /// whose entry differs (`ApplyInstanceChange`): with `dry_run` the file is the candidate
     /// `part` names (a file name beside the configuration file, of the form the Lab writes its
@@ -6196,7 +6196,7 @@ pub enum RuntimeResult {
     GoalPageViewed {
         page: Box<GoalPageView>,
     },
-    /// Workflow #513 B1-1a (`runtime-client` 20): `ApplyInstanceChange`: the one instance whose
+    /// Workflow #513 B1-1a (`runtime-client` 21): `ApplyInstanceChange`: the one instance whose
     /// entry the named configuration changes, and how.
     InstanceChangeApplied {
         change: InstanceChange,
