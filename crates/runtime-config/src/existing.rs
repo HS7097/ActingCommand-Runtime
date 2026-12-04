@@ -88,34 +88,8 @@ pub(crate) static ROWS: &[KeyRow] = &[
         NoDefault,
         ReadAtAssembly,
     ),
-    row(
-        "policy.monitor.io_timeout_ms",
-        Key,
-        DurationMs,
-        Code,
-        ReadAtAssembly,
-    ),
-    row(
-        "policy.monitor.retry_limit",
-        Key,
-        Integer,
-        Code,
-        ReadAtAssembly,
-    ),
-    row(
-        "policy.monitor.retry_backoff_ms",
-        Key,
-        DurationMs,
-        Code,
-        ReadAtAssembly,
-    ),
-    row(
-        "policy.monitor.retry_backoff_max_ms",
-        Key,
-        DurationMs,
-        Code,
-        ReadAtAssembly,
-    ),
+    // Workflow #513 A2 (`actingd-config` revision 45): `policy.monitor.io_timeout_ms`,
+    // `.retry_limit`, `.retry_backoff_ms` and `.retry_backoff_max_ms` are retired and have no row.
     row("mumu_root", Key, Text, NoDefault, ReadAtAssembly),
     row(
         "device_paths.nemu_folder",

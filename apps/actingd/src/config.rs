@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::codes::ActingdCode;
-use crate::monitor_retry::{self, PolicyMonitorSettings};
 use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::{Code, Outcome};
 use actingcommand_contract::resource_declaration::{
@@ -1003,74 +1002,10 @@ struct PolicyConfigFile {
     // revision in distribution/windows/component-interfaces.json when older readers refuse this.
     #[serde(default)]
     catalog_transition: Option<CatalogTransitionConfigFile>,
-    /// Workflow #397: the policy monitor's connection to its Runtime and its retry of a
-    /// transient request failure; absent means every default.
-    // Interface anchor `actingd-config` revision 5 (contracts/component-interfaces.md): an
-    // earlier Runtime refuses a file that names it, because `policy` denies unknown fields.
-    #[serde(default)]
-    monitor: Option<PolicyMonitorConfigFile>,
-}
-
-/// `policy.monitor` (Workflow #397). Each field is optional; an absent one is its default
-/// (`monitor_retry::DEFAULT_*`), and an absent `retry_backoff_max_ms` is at least
-/// `retry_backoff_ms`.
-#[derive(Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PolicyMonitorConfigFile {
-    #[serde(default)]
-    io_timeout_ms: Option<u64>,
-    #[serde(default)]
-    retry_limit: Option<u16>,
-    #[serde(default)]
-    retry_backoff_ms: Option<u64>,
-    #[serde(default)]
-    retry_backoff_max_ms: Option<u64>,
-}
-
-/// Workflow #397: the bounds of `policy.monitor`. The I/O timeout stays inside the runtime
-/// client's own bound (60 s); a wait between two retries is at most 10 min.
-const MIN_POLICY_MONITOR_IO_TIMEOUT_MS: u64 = 1_000;
-const MAX_POLICY_MONITOR_IO_TIMEOUT_MS: u64 = 60_000;
-const MAX_POLICY_MONITOR_RETRY_LIMIT: u16 = 100;
-const MAX_POLICY_MONITOR_BACKOFF_MS: u64 = 600_000;
-
-impl PolicyMonitorConfigFile {
-    /// The effective settings and which of them the file named; a value outside its bounds is
-    /// `policy_monitor_config_invalid`.
-    fn parameters(&self) -> Result<manifest::PolicyMonitorParameters, Code> {
-        let io_timeout_ms = self
-            .io_timeout_ms
-            .unwrap_or(monitor_retry::DEFAULT_IO_TIMEOUT_MS);
-        let retry_limit = self
-            .retry_limit
-            .unwrap_or(monitor_retry::DEFAULT_RETRY_LIMIT);
-        let retry_backoff_ms = self
-            .retry_backoff_ms
-            .unwrap_or(monitor_retry::DEFAULT_RETRY_BACKOFF_MS);
-        let retry_backoff_max_ms = self
-            .retry_backoff_max_ms
-            .unwrap_or(monitor_retry::DEFAULT_RETRY_BACKOFF_MAX_MS.max(retry_backoff_ms));
-        if !(MIN_POLICY_MONITOR_IO_TIMEOUT_MS..=MAX_POLICY_MONITOR_IO_TIMEOUT_MS)
-            .contains(&io_timeout_ms)
-            || retry_limit > MAX_POLICY_MONITOR_RETRY_LIMIT
-            || !(1..=MAX_POLICY_MONITOR_BACKOFF_MS).contains(&retry_backoff_ms)
-            || !(retry_backoff_ms..=MAX_POLICY_MONITOR_BACKOFF_MS).contains(&retry_backoff_max_ms)
-        {
-            return Err(ActingdCode::PolicyMonitorConfigInvalid.code());
-        }
-        Ok(manifest::PolicyMonitorParameters {
-            settings: PolicyMonitorSettings {
-                io_timeout: Duration::from_millis(io_timeout_ms),
-                retry_limit,
-                retry_backoff: Duration::from_millis(retry_backoff_ms),
-                retry_backoff_max: Duration::from_millis(retry_backoff_max_ms),
-            },
-            io_timeout_explicit: self.io_timeout_ms.is_some(),
-            retry_limit_explicit: self.retry_limit.is_some(),
-            retry_backoff_explicit: self.retry_backoff_ms.is_some(),
-            retry_backoff_max_explicit: self.retry_backoff_max_ms.is_some(),
-        })
-    }
+    // Workflow #513 A2 (`actingd-config` revision 45): `policy.monitor`, the policy monitor's
+    // connection to its own Runtime and its retry (Workflow #397), is retired with the retry; a
+    // file that names it is refused as an unknown member. The monitor has sent no request to its
+    // Runtime since Workflow #383 AO-7.
 }
 
 /// `policy.catalog_transition` (Workflow #361 A): `kind` is `replace`, and the transition is
@@ -2299,7 +2234,6 @@ impl ActingdConfigFile {
             catalog_transition: policy
                 .as_ref()
                 .and_then(|policy| policy.catalog_transition.as_ref()),
-            policy_monitor: policy.as_ref().map(|policy| policy.monitor),
             vision_provider_configured: provider.vision.is_some(),
             instances_count: provider.instance_count(),
             instances_deferred_count: provider.deferred.len(),
@@ -2615,8 +2549,6 @@ struct PolicyAssembly {
     catalog_transition: Option<CatalogTransitionRequest>,
     scheduled_tasks: BTreeMap<String, ScheduledProcedureTask>,
     scheduled_instance_scopes: Vec<(String, String)>,
-    /// Workflow #397: `policy.monitor`, resolved.
-    monitor: manifest::PolicyMonitorParameters,
 }
 
 impl PolicyConfigFile {
@@ -2633,7 +2565,6 @@ impl PolicyConfigFile {
             if self.catalog_transition.is_some() {
                 return Err(ActingdCode::CatalogTransitionInvalid.code());
             }
-            let monitor = self.monitor.unwrap_or_default().parameters()?;
             return Ok(PolicyAssembly {
                 inputs: PolicyInputSnapshot::new(self.facts, self.resources),
                 procedure_manifest: None,
@@ -2642,7 +2573,6 @@ impl PolicyConfigFile {
                 catalog_transition: None,
                 scheduled_tasks: BTreeMap::new(),
                 scheduled_instance_scopes: Vec::new(),
-                monitor,
             });
         };
         if self.procedure_manifest.is_empty() || self.procedure_manifest.len() > MAX_TASKS {
@@ -2720,7 +2650,6 @@ impl PolicyConfigFile {
             .as_ref()
             .map(CatalogTransitionConfigFile::request)
             .transpose()?;
-        let monitor = self.monitor.unwrap_or_default().parameters()?;
         let scheduled_instance_scopes = compiled
             .catalog()
             .tasks
@@ -2747,7 +2676,6 @@ impl PolicyConfigFile {
             catalog_transition,
             scheduled_tasks,
             scheduled_instance_scopes,
-            monitor,
         })
     }
 }
@@ -4189,6 +4117,94 @@ mod tests {
                     "{purpose:?}: {key} {value}"
                 );
             }
+            assert!(
+                actingcommand_runtime_config::find_row(key).is_none(),
+                "{key} has no key table row"
+            );
+        }
+    }
+
+    // Workflow #513 A2 (`actingd-config` revision 45): the section `policy.monitor` is retired with
+    // the policy monitor's retry of its own request, with no compatibility path. A configuration
+    // whose `policy` still names it, empty, with one key or with its four keys at their former
+    // defaults, is refused as an unknown member when it is loaded, by a start and by check-config
+    // alike; the same `policy` without it loads, and the key table has no row for any of its keys.
+    #[test]
+    fn a2_a_configuration_naming_policy_monitor_is_refused_as_unknown() {
+        let root = TempDir::new().expect("tempdir");
+        let path = root.path().join("actingd.config.json");
+        let base = json!({
+            "schema_version": CONFIG_SCHEMA_VERSION,
+            "state_root": "state",
+            "bind_host": "127.0.0.1",
+            "secret_fingerprint_salt": "0123456789abcdef",
+            "instances": [],
+            "policy": {
+                "facts": {
+                    "ledger_position": 0,
+                    "fact_snapshot_id": "first",
+                    "facts": [],
+                    "outcomes": [],
+                    "tasks": [],
+                    "instances": []
+                },
+                "resources": {
+                    "pools": [],
+                    "hosts": [{
+                        "host_id": "local",
+                        "cpu_available_milli": 1000,
+                        "gpu_available_milli": 1000,
+                        "io_available_milli": 1000
+                    }]
+                }
+            }
+        });
+        let purposes = [
+            actingcommand_contract::InstallConfigPurpose::Running,
+            actingcommand_contract::InstallConfigPurpose::CandidateCheck,
+        ];
+        fs::write(
+            &path,
+            serde_json::to_vec(&base).expect("configuration JSON"),
+        )
+        .expect("write the configuration");
+        for purpose in purposes {
+            assert!(
+                load_for(&path, purpose).is_ok(),
+                "{purpose:?}: the policy section without policy.monitor loads"
+            );
+        }
+        for monitor in [
+            json!({}),
+            json!({"io_timeout_ms": 15_000}),
+            json!({
+                "io_timeout_ms": 15_000,
+                "retry_limit": 5,
+                "retry_backoff_ms": 1_000,
+                "retry_backoff_max_ms": 30_000
+            }),
+        ] {
+            let mut named = base.clone();
+            named["policy"]["monitor"] = monitor.clone();
+            fs::write(
+                &path,
+                serde_json::to_vec(&named).expect("configuration JSON"),
+            )
+            .expect("write the configuration");
+            for purpose in purposes {
+                assert_eq!(
+                    load_for(&path, purpose).err(),
+                    Some(SharedCode::ConfigDecodeFailed.code()),
+                    "{purpose:?}: policy.monitor {monitor}"
+                );
+            }
+        }
+        for key in [
+            "policy.monitor.io_timeout_ms",
+            "policy.monitor.retry_limit",
+            "policy.monitor.retry_backoff_ms",
+            "policy.monitor.retry_backoff_max_ms",
+        ] {
             assert!(
                 actingcommand_runtime_config::find_row(key).is_none(),
                 "{key} has no key table row"

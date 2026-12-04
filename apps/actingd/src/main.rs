@@ -10,7 +10,6 @@ mod config;
 // Workflow #453 S10: `actingd discover`, this machine's emulator instances without a Runtime.
 mod discover;
 mod ledger_maintenance;
-mod monitor_retry;
 mod owner_unlock;
 // RB-2: the memory and I/O priority the start gives its own process.
 mod process_priority;
@@ -37,9 +36,8 @@ mod gate_382_a4;
 // cycle against an in-process Runtime.
 #[cfg(test)]
 mod gate_382_a4_cycle;
-// Test-only: Workflow #397 MON-1, a receipt-header timeout of the policy monitor's own request.
-#[cfg(test)]
-mod gate_397;
+// Workflow #513 A2 (0.12.130): `gate_397`, the tests of the policy monitor's retry of its own
+// request (Workflow #397 MON-1), went with the retry and `policy.monitor`.
 // Test-only: Workflow #378 A2a, registered refusal codes and the env-override warning.
 #[cfg(test)]
 mod gate_a2a;
