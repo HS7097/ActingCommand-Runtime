@@ -13,8 +13,9 @@
 //! process exiting by the top outcome's category. The outcome is one of the family's folded codes
 //! (ruling 54): `install_command_done`, `install_caveat_noted` or `install_command_refused`, its
 //! `operation` the command; a step that fails after a change on disk is
-//! `install_operation_interrupted`. Nothing here deletes anything: replaced and abandoned files
-//! are renamed aside and kept.
+//! `install_operation_interrupted`. Replaced and abandoned files are renamed aside and kept; only
+//! the `prune` step that ends an update that succeeded (#503 INST-KEEP, `keep`) removes the
+//! oldest kept builds and renamed program files beyond their limits.
 //!
 //! Workflow #434 LAB-3 (`contracts/lab-two-entries.md` §5 to §7): this module moved from
 //! `apps/actingctl` unchanged; [`dispatch`] answers `actingctl install` with the `install-cli`
@@ -40,6 +41,8 @@ pub(crate) mod instance_change;
 // Workflow #479 INST-H: the rescue module's `instance device`, its candidate.
 pub(crate) mod instance_device;
 pub(crate) mod journal;
+// #503 INST-KEEP: the `prune` step that ends an update that succeeded.
+pub(crate) mod keep;
 pub(crate) mod launch;
 pub(crate) mod lock;
 pub(crate) mod manifest;
@@ -247,6 +250,10 @@ mod gate_513_b1_2;
 // plan of such an update or rollback, refuses a state disk below the soft line before anything.
 #[cfg(test)]
 mod gate_503_inst_disk;
+// Test-only: #503 INST-KEEP, the `prune` step that ends an update that succeeded: the kept builds
+// and the renamed program files beyond their limits, and nothing else.
+#[cfg(test)]
+mod gate_503_inst_keep;
 
 pub(crate) use host::{Host, SystemHost};
 // Workflow #421 INST-1, watchdog row 7a″: what the watchdog and `actingctl start` read.

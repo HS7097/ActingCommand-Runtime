@@ -466,7 +466,9 @@ pub(crate) fn reverse_step(
         StepKind::VisionFile => super::vision::reverse_file(step, ms2)?,
         // Workflow #421 INST-2: the hold, the close, the start, the checks, the release and
         // a rollback's reversal change no file; a pause stays until `release-hold`. Workflow #513
-        // B1-2: an apply changes no file (an undo after it was sent is judged before this).
+        // B1-2: an apply changes no file (an undo after it was sent is judged before this). #503
+        // INST-KEEP: what an update's `prune` removed is nothing an undo needs, and nothing of it
+        // is put back.
         StepKind::VerifyTree
         | StepKind::LedgerVerify
         | StepKind::Pause
@@ -475,7 +477,8 @@ pub(crate) fn reverse_step(
         | StepKind::PostCheck
         | StepKind::ReleaseHold
         | StepKind::ReverseFiles
-        | StepKind::ApplyChange => Vec::new(),
+        | StepKind::ApplyChange
+        | StepKind::Prune => Vec::new(),
     })
 }
 

@@ -786,6 +786,19 @@ actingcommand_contract::outcome_vocabulary! {
         // known (that failure as the cause). Each a note; the undo goes on.
         UndoEntersScheduling => "undo_enters_scheduling",
         UndoSchedulingUnknown => "undo_scheduling_unknown",
+        // #503 INST-KEEP (since 0.12.133; contracts/install-cli.md, "What an update keeps"): the
+        // `prune` step that ends an update that succeeded dropped entries of the listing of kept
+        // builds whose folder is gone (`count`, `names` the commits); left an item it would remove
+        // because a running process's image is it or lies below it (`path`, `commit_sha` of a
+        // build), because its removal failed (`path`, the OS failure as the cause), or because a
+        // build's folder is or holds a junction or another reparse point (`path` that point,
+        // `commit_sha`); removed nothing because the running processes could not be read (`count`
+        // the items left, the probe's failure as the cause). Each a note; the update stands.
+        BuildFolderMissing => "build_folder_missing",
+        PruneItemHeld => "prune_item_held",
+        PruneItemFailed => "prune_item_failed",
+        PruneBuildLinked => "prune_build_linked",
+        PruneUnprobed => "prune_unprobed",
     }
 }
 

@@ -6,7 +6,8 @@
 //! evaluates a rollback's gate again, reads S0, then journals its steps: the ledger verification
 //! when the `ledger` ranges differ, each changed file staged as `<dst>.new-<ms>.part`, swapped
 //! (`tools\` first, a replaced file kept as `<dst>.old-<ms>`), every manifest file verified in
-//! place, and the state recorded. Unchanged files are never touched; nothing is deleted.
+//! place, and the state recorded. Unchanged files are never touched; nothing is deleted but by
+//! the `prune` step that ends an update that succeeded (#503 INST-KEEP, `super::keep`).
 //!
 //! The rollback gate's open-time part (INST-1b-F, #421 deploy design §4 and §8 S1) judges the
 //! target build's own last ledger open on this root: the start logs are attributed to builds by
@@ -853,7 +854,18 @@ pub(crate) fn run(mut operation: Operation<'_>, loaded: &Loaded) -> Result<Answe
     };
     let (mut replaced, mut added) = (0_usize, 0_usize);
     let mut n = 1;
-    while n <= operation.journal().steps.len() {
+    loop {
+        if n > operation.journal().steps.len() {
+            // #503 INST-KEEP: an update whose every step is done, with no automatic rollback, ends
+            // with its `prune` step, journalled here and not with the plan: an update refused,
+            // interrupted or rolled back never reaches it.
+            if !super::keep::due(operation.journal()) {
+                break;
+            }
+            operation
+                .append_steps(vec![super::keep::planned()])
+                .map_err(|cause| operation.interrupted(cause))?;
+        }
         let step = operation.journal().steps[n - 1].clone();
         if step.kind == StepKind::SwapFile {
             let intent: SwapIntent = operation
@@ -880,6 +892,7 @@ pub(crate) fn run(mut operation: Operation<'_>, loaded: &Loaded) -> Result<Answe
                 | StepKind::PackItem
                 | StepKind::VisionFile
                 | StepKind::ApplyChange
+                | StepKind::Prune
         ) {
             let ended = super::deploy::step(&mut operation, n, loaded, &mut notes)
                 .map_err(|cause| operation.interrupted(cause))?;

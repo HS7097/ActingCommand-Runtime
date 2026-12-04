@@ -3416,6 +3416,21 @@ tests = [
 ]
 incident = ["#503 INST-DISK"]
 
+# #503 INST-KEEP (0.12.133; the coordinator's work order on board #503 after a root kept every build and every renamed program file until its state disk was full; contracts/install-cli.md, "What an update keeps"), the installer on the fake host of fixture.rs and temporary roots whose listing of kept builds each test extends with neutral entries and folders: the step prune that ends an update that succeeded keeps the ten newest kept builds and, beyond them, the live build, the build it replaced and the build an undo of the live build's operation makes the rollback target, removes an older one folder and entry, and drops entries whose folder is gone with one note (t1); keeps the renamed program files of the two newest operations, by the newest journal at or before each stamp, removes the others, and leftovers lists what stayed (t2); leaves what a running process's image is or lies below, noted (t3), a file whose removal fails and a build folder that is or holds a junction, noted, nothing behind them touched (t4), the update done each time; an update refused after it opened, rolled back by itself or interrupted removes nothing and journals no prune, and resume of the interrupted one prunes (t5); names that are not a renamed program file or a kept build's folder, a program folder's subfolders, the root, install\ and the state root are not touched (t6); nothing is removed while the process probe fails, noted (t7); a composite prunes last, after its start, its post-start check and the release it plans (t8). No device, no sleep.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-rescue::lib::install::gate_503_inst_keep::instkeep_t1_the_ten_newest_builds_stay_and_the_live_one_and_its_rollback_targets_beyond_them",
+    "actingcommand-lab-rescue::lib::install::gate_503_inst_keep::instkeep_t2_the_renamed_program_files_of_the_two_newest_operations_stay",
+    "actingcommand-lab-rescue::lib::install::gate_503_inst_keep::instkeep_t3_what_a_running_process_holds_stays_and_the_update_stands",
+    "actingcommand-lab-rescue::lib::install::gate_503_inst_keep::instkeep_t4_a_failed_removal_and_a_junction_leave_what_they_hold_and_the_update_stands",
+    "actingcommand-lab-rescue::lib::install::gate_503_inst_keep::instkeep_t5_an_update_refused_rolled_back_or_interrupted_removes_nothing",
+    "actingcommand-lab-rescue::lib::install::gate_503_inst_keep::instkeep_t6_names_that_are_not_the_installers_to_remove_are_not_touched",
+    "actingcommand-lab-rescue::lib::install::gate_503_inst_keep::instkeep_t7_while_the_running_processes_cannot_be_read_nothing_is_removed",
+    "actingcommand-lab-rescue::lib::install::gate_503_inst_keep::instkeep_t8_a_composite_update_prunes_after_its_start_and_its_post_start_check",
+]
+incident = ["#503 INST-KEEP"]
+
 # #479 TPL-OFFLINE (0.12.120; brief rd-1123/brief-479-tpl-offline.md; contracts/runtime-config.md, "Template allowance", "Offline"; contracts/lab-operations.json, the parameter template_allowance_milli), actinglab on a synthetic neutral package and saved frame, no Runtime: every offline reading of a saved frame that judges templates takes --template-allowance-milli (MCP template_allowance_milli), an instance's template allowance, and judges by the evaluator's own rule a run takes. One frame and one template whose threshold is 0.024 above its score there: recognize and is-visible fail without it, with 0 and with 20 (reached neither) and pass with 30 (reached allowance, the declared threshold kept); detect-page, current-page and observe see the page that forbids the template without it and the page that requires it with 30; layout probe probes under it. The eleven rows (observe, do, ensure, wait on their --scene paths, recognize, is-visible, detect-page, current-page, tap-target, navigate, layout probe) answer template_allowance_milli only when given, recognize otherwise the same; 81 is validation_failed out_of_range with range_min 0 and range_max 80 (the instance key's range), a word wrong_type, 80 taken, and the --capture forms refuse it conflicting; without it recognize keeps its members and no reader's answer mentions an allowance; the MCP face takes the member and refuses 81.
 [[gate]]
 coverage = "Y"
