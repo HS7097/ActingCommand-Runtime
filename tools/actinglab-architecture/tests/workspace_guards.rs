@@ -2181,6 +2181,10 @@ const RUNTIME_OPEN_ORIGIN_OPERATIONS: &[&str] = &[
     // Workflow #455 RR4b-1 (register §1.557): the goal page in pages, a general read that takes
     // no origin gate here; the channel decides at the door (the UI list holds it).
     "GoalPageView",
+    // Workflow #513 B1-1a: a change of one instance's configuration entry while the Runtime runs,
+    // a general instruction that takes no origin gate here; the channel decides at the door (the
+    // UI list does not hold it).
+    "ApplyInstanceChange",
     // Workflow #384 D2-S5 (register §1.68): the fact refresh's waiting keys, a general read from
     // memory like Status.
     "FactRefreshStatus",

@@ -1952,6 +1952,44 @@ impl RuntimeClient {
         }
     }
 
+    /// Asks the Runtime which one instance a configuration file changes against the configuration
+    /// in use (`ApplyInstanceChange`, Workflow #513 B1-1a, `runtime-client` 21): with `dry_run`,
+    /// the candidate `part` (a file name beside the configuration file, never a path) whose sha256
+    /// is `config_sha256`, and nothing changes; without it the change is applied, which a Runtime
+    /// that applies no change refuses. A refusal (`instance_change_refused` with its
+    /// `instance_change_problem`) is the error with the receipt. An answer for another hash or
+    /// another `dry_run`, or one that does not hold together, is unexpected. A Runtime that does
+    /// not know the request drops the connection, which this call reports as
+    /// `runtime_operation_unsupported`.
+    pub fn apply_instance_change(
+        &self,
+        config_sha256: &str,
+        part: Option<&str>,
+        dry_run: bool,
+    ) -> RuntimeClientResult<actingcommand_contract::InstanceChange> {
+        const OPERATION: Location = ClientLocation::RuntimeApplyInstanceChange.location();
+        match self.send_or_dropped(
+            OPERATION,
+            RuntimeOperation::ApplyInstanceChange {
+                config_sha256: config_sha256.to_owned(),
+                part: part.map(str::to_owned),
+                dry_run,
+            },
+        )? {
+            SentOutcome::Answered(result) => match *result {
+                RuntimeResult::InstanceChangeApplied { change }
+                    if change.config_sha256 == config_sha256
+                        && change.dry_run == dry_run
+                        && change.is_well_formed() =>
+                {
+                    Ok(change)
+                }
+                _ => Err(self.unexpected_result(OPERATION)),
+            },
+            SentOutcome::Dropped(error) => Err(self.unsupported_after_drop(OPERATION, error)),
+        }
+    }
+
     /// Sets or clears one value of `instance_alias`'s goal page by its name (`EditGoal`, Workflow
     /// #463 V3, register §1.383, `runtime-client` 9), only while the goal record's version is
     /// `expected_version` when one is given (absent from the request when `None`). Returns the

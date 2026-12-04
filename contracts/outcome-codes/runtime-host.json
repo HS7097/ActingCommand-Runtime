@@ -10638,6 +10638,30 @@
       "common_causes": "The instance was running a task, a ladder, a lease or a Lab operation for longer than the switch claim's wait; a player holds it; it is fenced; its emulator is stopped or its handset unbound; the new backend does not open on this device (a missing tool, a Nemu touch whose application is not running).",
       "handling": "To switch mid-task, pause the instance, let it drain, switch, then resume it. Release the player hold, run a self-check for a fence, start the emulator or bind the handset first. After open_failed the previous backends are in effect; choose a backend the device has. After restore_failed run a self-check of the instance."
     },
+    "instance_change_refused": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "instance_change_problem": "required",
+        "alias": "optional",
+        "aliases": "optional",
+        "keys": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.131",
+      "description": "An ApplyInstanceChange was refused (Workflow #513 B1-1a; contracts/runtime-interface.md, Changing one instance while the Runtime runs); instance_change_problem says why, alias names the instance a refusal is about, keys the key paths or configuration keys that differ or would be dropped (or, for subsystems_changed, the subsystems that differ), aliases the other instances a change would reach, and a refusal behind it (the candidate's read, the start's refusal of it) is its caused_by. Denied. Nothing was recorded and nothing changed: no ledger record, the instances, their pauses and the configuration in effect as they were. A failure of the Runtime's own while it judges (its configuration's lock, its own instruction rows) is not this refusal: it fails the request as any request's own failure does.",
+      "common_causes": "The candidate changes more than one instance or a top-level key, or moves the one instance's entry or row; it changed after its hash was taken; it does not read or a start would refuse it; a subsystem would turn on or off (the first instance bound by discovery); another instance's device group or instruction value would change; an apply, a handset or a changed instance_id, which this Runtime does not make.",
+      "handling": "Take the restart path for a change that is not one instance's (the keys say what else differs); write the candidate again and send its new hash after config_changed; fix what the cause names after candidate_unreadable or candidate_invalid."
+    },
     "nemu_input_task_deadline_missing": {
       "category": "error",
       "ladder_class": "none",
@@ -21992,8 +22016,8 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "At start the recorded host.config_overrides fact is not of the shape this build writes; the start fails, and every later start until the ledger is repaired.",
-      "common_causes": "A ledger written by another build.",
+      "description": "At start the recorded host.config_overrides fact is not of the shape this build writes; the start fails, and every later start until the ledger is repaired. Workflow #513 B1-1a: also an ApplyInstanceChange whose restore of the Runtime's own instruction values over the candidate refuses them as not of that shape, the Runtime's own failure (fatal), never the candidate's.",
+      "common_causes": "A ledger written by another build; for an ApplyInstanceChange, instruction values in effect that this build cannot restore, a defect of the Runtime.",
       "handling": "Restore a ledger this build wrote, or move the state root aside."
     },
     "host_config_overrides_persist_failed": {
@@ -32799,6 +32823,14 @@
       "status": "active",
       "since": "0.12.39",
       "description": "A Runtime host operation (#402 HS-2): the switch of an instance's touch and capture backends by a ConfigureSettings, from its control gates through the registration's new backends, their preparation and the commit, or the restore of the previous backends."
+    },
+    "apply_instance_change": {
+      "owner": "runtime-host",
+      "layer": "host",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.131",
+      "description": "A Runtime host operation (Workflow #513 B1-1a, ApplyInstanceChange): the reading of the named configuration file as the start reads it, and its comparisons with the configuration in use."
     },
     "apply_restored_backends": {
       "owner": "runtime-host",

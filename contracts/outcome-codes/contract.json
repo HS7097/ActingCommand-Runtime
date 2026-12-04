@@ -18356,6 +18356,20 @@
       "common_causes": "The request succeeded.",
       "handling": "Nothing to do; for the rest of the part send the result's next as the cursor of the same part, and the result's version as the next EditGoal's expected_version."
     },
+    "request_apply_instance_change_completed": {
+      "category": "success",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {},
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.131",
+      "description": "A completed receipt of an ApplyInstanceChange request (Workflow #513 B1-1a, runtime-client 21): the configuration file the request names, read and assembled as the start reads its configuration, differs from the configuration in use in at most one instance's part (its instances[] entry and its policy.facts.instances row), and the result says which instance and how (unchanged, add, remove, change, with the entry's members that differ). With dry_run nothing is recorded and nothing changes. Workflow #378 A4: one success code per request kind.",
+      "common_causes": "The request succeeded.",
+      "handling": "Nothing to do; the result carries the answer."
+    },
     "invalid_contained_task_variable_count": {
       "category": "error",
       "ladder_class": "none",

@@ -273,6 +273,8 @@ actingcommand_contract::outcome_locations! {
         RuntimeEditGoal => "runtime_edit_goal",
         // Workflow #455 RR4b-1 (register §1.557): the goal page in pages, `runtime-client` 15.
         RuntimeGoalPageView => "runtime_goal_page_view",
+        // Workflow #513 B1-1a: a change of one instance's entry, `runtime-client` 21.
+        RuntimeApplyInstanceChange => "runtime_apply_instance_change",
         RuntimeMonitorConfigure => "runtime_monitor_configure",
         RuntimeMonitorClear => "runtime_monitor_clear",
         RuntimeConfigureSettings => "runtime_configure_settings",

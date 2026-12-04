@@ -1837,6 +1837,10 @@
       "type": "vocab:backend_switch_problem",
       "description": "Why backend_switch_refused did not switch an instance's touch and capture backends (#402 HS-2)."
     },
+    "instance_change_problem": {
+      "type": "vocab:instance_change_problem",
+      "description": "Why instance_change_refused refused an ApplyInstanceChange (Workflow #513 B1-1a)."
+    },
     "nemu_app_index_problem": {
       "type": "vocab:nemu_app_index_problem",
       "description": "Why nemu_app_index_missing found no Nemu application index for a paired Nemu open whose configuration names none (#402 HS-3)."
@@ -8247,6 +8251,38 @@
         },
         "restore_failed": {
           "description": "The new backends did not open, and the previous backends did not open again either: the instance is unavailable and no other instance is touched. The causes are both failures."
+        }
+      }
+    },
+    "instance_change_problem": {
+      "description": "Why an ApplyInstanceChange was refused (Workflow #513 B1-1a; contracts/runtime-interface.md, Changing one instance while the Runtime runs).",
+      "tokens": {
+        "candidate_name_invalid": {
+          "description": "The request names no part, or its part is not a file name of the form the Lab writes its candidates in beside the configuration file the Runtime runs from: that file's name, .new-, 1 to 20 decimal digits and .part. The Runtime makes the path itself and takes no other."
+        },
+        "candidate_unreadable": {
+          "description": "The candidate could not be read or decoded as the start reads its configuration file (missing, empty, too large, not the configuration's form); the read's refusal is the cause."
+        },
+        "config_changed": {
+          "description": "The sha256 of the file the Runtime read is not the request's config_sha256 (sha256: and 64 lowercase hexadecimal digits): the file changed since its hash was taken, or the hash is not of that form, which is refused before anything is read."
+        },
+        "candidate_invalid": {
+          "description": "A start would refuse the candidate: its assembly, the install root's adb, the admission of a resource package, two entries of one alias or one instance id, or the whole-section checks of its file layer, each check that asks which instances are bound by discovery answered with the candidate's own; that refusal is the cause."
+        },
+        "not_single_instance": {
+          "description": "Outside one instance's part (its instances[] entry and its policy.facts.instances row) the candidate differs from the configuration in use: several instances' parts, a top-level key, or the order of the entries; or the one instance's part is out of place: a changed instance's entry or row at another index of its list, an added instance's not the last of its list (a removed instance's may be anywhere). keys names the key paths that differ, instances or policy.facts.instances for a place."
+        },
+        "other_instances_affected": {
+          "description": "The change of the one instance would change another: another instance's device key (aliases names those instances), or an instruction value of another instance or of no instance would be dropped or superseded over the candidate (keys names those configuration keys)."
+        },
+        "checks_disagree": {
+          "description": "The comparison of the two files and the comparison of the configuration rows in effect over them do not agree: a row outside the one instance's rows and the counts of instances differs although the files differ in that instance alone, or in none; keys names the rows."
+        },
+        "subsystems_changed": {
+          "description": "The candidate's subsystems (config.subsystems) are not those in use: a subsystem on one side only, or one on or off, or for a reason (its outcome's code), otherwise; the counts and notes a subsystem's outcome carries are not compared. keys names the subsystems. The first instance bound by discovery, which turns mumu_discovery and emulator_control on, is such a change: it takes the restart."
+        },
+        "unsupported_change": {
+          "description": "A change this Runtime does not make: an apply (dry_run false), a change of a handset's entry, a private binding row that differs, a changed instance_id, or a Runtime started without the daemon's configuration reader; keys names a changed instance_id."
         }
       }
     },

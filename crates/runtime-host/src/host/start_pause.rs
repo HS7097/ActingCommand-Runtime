@@ -301,7 +301,12 @@ impl HostShared {
         // No configured entry declares the member (every installation without it): return before
         // any other lock, so that a release takes exactly the locks it takes without this slice
         // but the instance table's short read (Workflow #513 B1-0, a leaf lock).
-        if !start_pause_entries_on() || self.start_paused_instances()?.is_empty() {
+        if !start_pause_entries_on()
+            || self
+                .start_paused_instances()
+                .map_err(RequestFailure::poison_without_terminal)?
+                .is_empty()
+        {
             return Ok(None);
         }
         {

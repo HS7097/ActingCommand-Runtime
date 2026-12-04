@@ -210,6 +210,9 @@ crate::outcome_codes! {
         EditGoalCompleted => "request_edit_goal_completed": success / none,
         // Workflow #455 RR4b-1 (register §1.557): the goal page in pages.
         GoalPageViewCompleted => "request_goal_page_view_completed": success / none,
+        // Workflow #513 B1-1a: a change of one instance's configuration entry, assessed (a dry
+        // run) or applied.
+        ApplyInstanceChangeCompleted => "request_apply_instance_change_completed": success / none,
     }
 }
 

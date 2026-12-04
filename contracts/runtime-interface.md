@@ -1014,6 +1014,44 @@ that answered it, and so are a pool row's `goal` numbers (`stock`, `held`, `gap`
 pages under one identity may show the holdings of two evaluations. A moved declaration is
 `goal_page_view_declaration_moved` as for every part.
 
+### Changing one instance while the Runtime runs
+
+Workflow #513 B1-1a (since 0.12.131; `runtime-client` revision 21; the coordinator's shape):
+`ApplyInstanceChange {config_sha256, part?, dry_run}`, a general instruction not on the `ui` list,
+answers `InstanceChangeApplied {change}`: `{dry_run, config_sha256, kind, instance_alias?,
+instance_id?, changed_members?}`, `kind` one of `unchanged`, `add`, `remove`, `change`. The Runtime
+reads the file as its start reads its configuration (the same reader, assembly, adb requirement,
+resource package admission and recognition bindings) and compares it with the configuration in use:
+each file's canonical form (its JSON, members unordered, nothing filled in), each without the one
+instance's `instances[]` entry and its `policy.facts.instances` row, must be equal; a changed
+instance's entry and row keep their indexes, an added instance's are the last of their lists, a
+removed instance's may be anywhere (the place is the configuration order alone; else
+`not_single_instance` with `instances` or `policy.facts.instances`). Every check of the candidate
+that asks which instances are bound by discovery is answered with the candidate's own, as a start of
+it would answer, never with the instances running. Its subsystems must be those in use, each on or
+off for the same reason's code (their counts and notes are not compared; else `subsystems_changed`,
+so the first instance bound by discovery takes the restart); over its file layer the instruction
+values in effect are restored as a start restores them, and none of another instance or of no
+instance may be dropped or superseded; the rows in effect outside that instance's rows and the
+counts of instances must stay as they are. A dry run (`dry_run` `true`) names the candidate `part`,
+a file name beside the configuration file of the form the Lab writes (`<file>.new-<digits>.part`;
+never a path), whose sha256 must be `config_sha256` (a hash not of the form `sha256:` and 64
+lowercase hexadecimal digits is refused `config_changed` before anything is read); it records
+nothing and changes nothing. It is the exception to its class, whose requests G14 records with their
+refusals: a dry run and its refusals write no record, while a connection bound to `ui` is refused at
+the door and that refusal is recorded as G14 records every refusal there. Runtime 0.12.131 serves
+only the dry run: an apply, a handset's entry, a changed `instance_id` and a private binding row that
+differs are refused `unsupported_change`; the private binding file is compared whole, so once a
+handset is bound again after the start every dry run answers `unsupported_change` until the Runtime
+restarts. Every refusal is Denied `instance_change_refused` with `instance_change_problem`
+(`candidate_name_invalid`, `candidate_unreadable`, `config_changed`, `candidate_invalid`,
+`not_single_instance`, `other_instances_affected`, `checks_disagree`, `subsystems_changed`,
+`unsupported_change`) and, as the problem names them, `alias`, `keys` (the key paths or
+configuration keys; the subsystems for `subsystems_changed`) and `aliases` (other instances a change
+would reach), and records nothing. A failure of the Runtime's own while it judges (its
+configuration's lock, its own instruction values) is no refusal of the candidate: it fails the
+request as any request's own failure does.
+
 ### The variable values of a contained run
 
 Workflow #463 S3-8, S3-9 (register §1.444, since 0.12.68; `runtime-client` revision 11;

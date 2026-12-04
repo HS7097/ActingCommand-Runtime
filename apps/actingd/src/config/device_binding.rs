@@ -30,8 +30,8 @@ use super::InstanceConfig;
 use crate::codes::{ActingdCode, DeviceConfigProblem};
 use actingcommand_contract::outcome::{Code, Outcome};
 use actingcommand_contract::{
-    BoundDeviceKey, DeviceBindingProblem, DeviceSystem, MAX_HANDSET_ALIAS_BYTES, Sha256Fingerprint,
-    device_bindings_path, read_device_bindings, read_device_bindings_file,
+    BoundDeviceKey, DeviceBindingProblem, DeviceBindings, DeviceSystem, MAX_HANDSET_ALIAS_BYTES,
+    Sha256Fingerprint, device_bindings_path, read_device_bindings, read_device_bindings_file,
 };
 use actingcommand_device::{CaptureBackendChoice, DeviceKind, DeviceSerial, TouchBackendChoice};
 use actingcommand_runtime_host::{HandsetBinding, HandsetEndpoint, KeyedHandsetBinding};
@@ -259,6 +259,9 @@ pub(super) struct HandsetBindings {
     /// Workflow #479 G1: per bound handset alias, the device its row binds it to, which the device
     /// group rules compare (compared, never shown).
     pub(super) devices: BTreeMap<String, BoundDeviceKey>,
+    /// Workflow #513 B1-1a: the file's rows as read, which a dry run of an instance change
+    /// compares with the rows the start bound by (compared, never shown).
+    pub(super) rows: DeviceBindings,
 }
 
 /// Reads the private binding file of `state_root` once and binds each handset of `handsets`
@@ -360,6 +363,7 @@ pub(super) fn bind_handsets(
         unused,
         mismatched,
         devices,
+        rows: bindings,
     })
 }
 

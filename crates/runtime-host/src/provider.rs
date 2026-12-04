@@ -1982,9 +1982,12 @@ fn merge_capability_profile(
 
 impl fmt::Debug for ExecutionBackendRegistry {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Workflow #513 B1-1a: the count is read and the map's lock let go before anything is
+        // written to the formatter, so the lock is held only to read (the type's rule).
+        let instance_count = self.entries().len();
         formatter
             .debug_struct("ExecutionBackendRegistry")
-            .field("instance_count", &self.entries().len())
+            .field("instance_count", &instance_count)
             .field("vision_provider", &self.vision_provider.is_some())
             .field("discovery", &self.discovery.is_some())
             .finish()

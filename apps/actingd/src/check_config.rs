@@ -128,6 +128,9 @@ pub(super) fn run(arguments: Vec<std::ffi::OsString>) -> Result<Reported, Acting
         unbound_handsets,
         unused_device_bindings,
         mismatched_handsets,
+        // Workflow #513 B1-1a: the rows the binding is judged by are the dry run's, not
+        // check-config's.
+        device_bindings: _,
         acib_missing,
         emulator_autostart,
         // RB-2: check-config checks the `host` section (its rows are in the manifest) and

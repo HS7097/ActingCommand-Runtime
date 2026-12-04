@@ -401,6 +401,13 @@ pub(super) struct ActingdConfigFile {
     /// in place of the state root's private file; a start never sets it.
     #[serde(skip)]
     device_bindings_override: Option<PathBuf>,
+    /// Workflow #513 B1-1a: the file `load_for` read, after the installation's selection.
+    #[serde(skip)]
+    config_path: PathBuf,
+    /// Workflow #513 B1-1a (`instance_change.rs`): the file's canonical form, its bytes as one JSON
+    /// value, as `load_for` read them; `None` for a file `load_for` did not read.
+    #[serde(skip)]
+    canonical: Option<serde_json::Value>,
 }
 
 /// Workflow #375 R5c: the frame classes' dedup switches the file names, else their defaults
@@ -1296,6 +1303,9 @@ pub(super) struct RuntimeAssembly {
     /// start registers them unbound and warns of each ([`binding_mismatch_warnings`]); check-config
     /// refuses the file (`device_binding_file_invalid` `system_mismatch`).
     pub(super) mismatched_handsets: Vec<String>,
+    /// Workflow #513 B1-1a: the private binding file's rows the assembly bound the handsets by;
+    /// `None` without a handset, when the file is not read.
+    pub(super) device_bindings: Option<actingcommand_contract::DeviceBindings>,
     /// Workflow #479 F-3a: the configured iOS handsets when `acib` is not where their captures run
     /// it from (`check-config` notes it, `device_acib_missing`; a start goes on).
     pub(super) acib_missing: Option<AcibMissing>,
@@ -1799,10 +1809,28 @@ pub(super) fn load_for(
     }
     let bytes = match installation {
         Some(selected) => selected.config_bytes().map_err(|error| error.code())?,
-        None => fs::read(path).map_err(|_| SharedCode::ConfigReadFailed.code())?,
+        // Workflow #513 B1-1a: a bounded read, one byte past the bound at most, since a running
+        // Runtime reads a candidate at each dry run and the file may grow after its size was read.
+        None => {
+            use std::io::Read as _;
+            let mut bytes = Vec::new();
+            fs::File::open(path)
+                .and_then(|file| file.take(MAX_CONFIG_BYTES + 1).read_to_end(&mut bytes))
+                .map_err(|_| SharedCode::ConfigReadFailed.code())?;
+            if bytes.is_empty() || bytes.len() as u64 > MAX_CONFIG_BYTES {
+                return Err(ActingdCode::ConfigSizeInvalid.code());
+            }
+            bytes
+        }
     };
     let mut config = serde_json::from_slice::<ActingdConfigFile>(&bytes)
         .map_err(|_| SharedCode::ConfigDecodeFailed.code())?;
+    // Workflow #513 B1-1a: the same bytes as one JSON value, nothing filled in.
+    config.canonical = Some(
+        serde_json::from_slice::<serde_json::Value>(&bytes)
+            .map_err(|_| SharedCode::ConfigDecodeFailed.code())?,
+    );
+    config.config_path = path.to_path_buf();
     config.config_sha256 = Some(actingcommand_runtime_config::sha256_text(&bytes));
     config.config_generation = installation.map(|selected| selected.selection().generation);
     config.source_root = path
@@ -1841,6 +1869,39 @@ impl ActingdConfigFile {
     pub(super) fn with_device_bindings(mut self, file: PathBuf) -> Self {
         self.device_bindings_override = Some(file);
         self
+    }
+
+    /// Workflow #513 B1-1a: the file `load_for` read (empty for a file it did not read).
+    pub(super) fn config_path(&self) -> &Path {
+        &self.config_path
+    }
+
+    /// Workflow #513 B1-1a: the file's canonical form (`instance_change.rs`); `None` for a file
+    /// `load_for` did not read.
+    pub(super) fn canonical(&self) -> Option<&serde_json::Value> {
+        self.canonical.as_ref()
+    }
+
+    /// Workflow #387 D1b: the file's `sha256:<hex>` as `load_for` read it.
+    pub(super) fn config_sha256(&self) -> Option<&str> {
+        self.config_sha256.as_deref()
+    }
+
+    /// Workflow #513 B1-1a: the aliases of the entries that drive a handset, by the check the
+    /// assembly makes of each entry's `device` (an entry it refuses is no handset here; the
+    /// assembly refuses it).
+    pub(super) fn handset_aliases(&self) -> BTreeSet<String> {
+        self.instances
+            .iter()
+            .filter(|instance| {
+                instance.fixture_backend.is_none()
+                    && matches!(
+                        device_binding::check_device(instance),
+                        Ok(DeviceKind::Handset)
+                    )
+            })
+            .map(|instance| instance.alias.clone())
+            .collect()
     }
 
     pub(super) fn maintenance_config(self) -> Result<RuntimeHostConfig, Code> {
@@ -2051,25 +2112,32 @@ impl ActingdConfigFile {
         // and only when a handset is configured.
         // Workflow #479 F-2 fix round 1: a row of another device system than its handset's binds
         // nothing; that handset alone is unbound (`mismatched_handsets`).
-        let (unbound_handsets, unused_device_bindings, mismatched_handsets) = if handsets.is_empty()
-        {
-            (Vec::new(), Vec::new(), Vec::new())
-        } else {
-            let mut bound = device_binding::bind_handsets(
-                &self.state_root,
-                self.device_bindings_override.as_deref(),
-                &handsets,
-            )
-            .map_err(|refused| refused.code())?;
-            for instance in &mut instances {
-                instance.handset = bound.endpoints.remove(&instance.alias);
-            }
-            // Workflow #479 G1: the group rules compare each handset by the device it is bound to.
-            for entry in &mut group_entries {
-                entry.bind_handset(&bound.devices);
-            }
-            (bound.unbound, bound.unused, bound.mismatched)
-        };
+        // Workflow #513 B1-1a: and the rows it bound by.
+        let (unbound_handsets, unused_device_bindings, mismatched_handsets, device_bindings) =
+            if handsets.is_empty() {
+                (Vec::new(), Vec::new(), Vec::new(), None)
+            } else {
+                let mut bound = device_binding::bind_handsets(
+                    &self.state_root,
+                    self.device_bindings_override.as_deref(),
+                    &handsets,
+                )
+                .map_err(|refused| refused.code())?;
+                for instance in &mut instances {
+                    instance.handset = bound.endpoints.remove(&instance.alias);
+                }
+                // Workflow #479 G1: the group rules compare each handset by the device it is bound
+                // to.
+                for entry in &mut group_entries {
+                    entry.bind_handset(&bound.devices);
+                }
+                (
+                    bound.unbound,
+                    bound.unused,
+                    bound.mismatched,
+                    Some(bound.rows),
+                )
+            };
         // Workflow #479 F-3a (`contracts/device-binding.md`, "An iOS handset"): an iOS handset's
         // frames come from the install root's `acib`, the contract's one place (`acib_path`, the
         // Lab's too), its key made under the installation's own secret; no configuration member
@@ -2431,6 +2499,7 @@ impl ActingdConfigFile {
             unbound_handsets,
             unused_device_bindings,
             mismatched_handsets,
+            device_bindings,
             acib_missing,
             emulator_autostart,
             process_priority,
@@ -3437,6 +3506,16 @@ impl ConfiguredProvider {
                 .or_insert(ScheduledExecutionMode::DeviceRegistry);
         }
         modes
+    }
+
+    /// Workflow #513 B1-1a: the ids of the instances bound by discovery (`instance_index` or
+    /// `instance_name`), the ones a start registers as such (the dry run of a change of one
+    /// instance checks a candidate with them, `instance_change.rs`).
+    pub(super) fn discovery_bound(&self) -> BTreeSet<InstanceId> {
+        self.deferred
+            .iter()
+            .map(|entry| entry.stand_in.instance_id())
+            .collect()
     }
 
     /// The binding keys of the instances still waiting for discovery (`check-config`).

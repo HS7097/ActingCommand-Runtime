@@ -2077,3 +2077,19 @@ test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_de
 ruling = "Workflow #512 (Runtime 0.12.130; contracts/component-interfaces.md, the runtime-client row of revision 20: the query member EventQuery.policy_task_prefix takes runtime-client 20, declared [12, 20])"
 reason = "Renamed: the name gave the range [12, 19] and the row of revision 19, while the test asserts the declaration [12, 20] and the rows of revision 12 (its floor 12) and 20 (the range), so the name said a range the build no longer declares."
 covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_12_to_20_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [12, 20], the row of revision 12 says min is 12 and the row of revision 20 declares [12, 20]."
+
+# apps.toml, the row of Workflow #429 R-0b (the build's runtime-client range; Workflow #513 B1-1a).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_12_to_20"
+ruling = "Workflow #513 B1-1a (Runtime 0.12.131; contracts/component-interfaces.md, the runtime-client row of revision 21: the request kind ApplyInstanceChange takes runtime-client 21, declared [12, 21])"
+reason = "Renamed: the name gave the range [12, 20] the build declared at Workflow #512, while the test asserts [12, 21] since Workflow #513 B1-1a (runtime-client max 21), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_12_to_21, in the apps.toml row of Workflow #429 R-0b: the build's own declaration speaks runtime-client [12, 21]."
+
+# apps.toml, the row of #480 PG-2e (the build's runtime-client range and the rows that state it; Workflow #513 B1-1a).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_12_to_20_and_its_rows_say_so"
+ruling = "Workflow #513 B1-1a (Runtime 0.12.131; contracts/component-interfaces.md, the runtime-client row of revision 21: the request kind ApplyInstanceChange takes runtime-client 21, declared [12, 21])"
+reason = "Renamed: the name gave the range [12, 20] and the row of revision 20, while the test asserts the declaration [12, 21] and the rows of revision 12 (its floor 12) and 21 (the range), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_12_to_21_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [12, 21], the row of revision 12 says min is 12 and the row of revision 21 declares [12, 21]."

@@ -9,6 +9,9 @@ mod codes;
 mod config;
 // Workflow #453 S10: `actingd discover`, this machine's emulator instances without a Runtime.
 mod discover;
+// Workflow #513 B1-1a: the daemon's reader of its own configuration file for the dry run of a
+// change of one instance (`ApplyInstanceChange`).
+mod instance_change;
 mod ledger_maintenance;
 mod owner_unlock;
 // RB-2: the memory and I/O priority the start gives its own process.
@@ -100,6 +103,10 @@ mod gate_503_cyc1;
 // Test-only: #503 CYC-2, the line's slowest calls of the evaluation's setup.
 #[cfg(test)]
 mod gate_503_cyc2;
+// Test-only: Workflow #513 B1-1a, the daemon's reader of its own configuration file for the dry
+// run of a change of one instance, on real files.
+#[cfg(test)]
+mod gate_513_b1_1a;
 // #486 ASLEEP-5: the daemon's line of each evaluated policy cycle.
 mod policy_cycle_line;
 
@@ -658,10 +665,9 @@ fn start_daemon(
 ) -> Result<(RuntimeHost, Option<PolicyBootstrap>), ActingdError> {
     let config_path = parse_arguments(arguments)?;
     let file = config::load(&config_path).map_err(ActingdError::config)?;
-    // Workflow #398 RD-1b: a device refusal names its instance or file in its outcome.
-    let device_refusal = file.device_refusal();
-    // Workflow #369 S6a: the instance a `start_emulator` refusal names.
-    let start_emulator = file.start_emulator_refusal();
+    // Workflow #513 B1-1a: what the daemon keeps of the file it read, for the dry run of a change
+    // of one instance (`instance_change.rs`).
+    let read = instance_change::ReadConfig::of(&file);
     let RuntimeAssembly {
         host,
         provider,
@@ -672,16 +678,10 @@ fn start_daemon(
         emulator_autostart,
         process_priority: priorities,
         mismatched_handsets,
+        device_bindings,
+        device_groups,
         ..
-    } = file.assemble_or_refusal().map_err(|(code, refusal)| {
-        match device_refusal.filter(|refused| refused.code() == code) {
-            Some(refused) => {
-                ActingdError::refused(code, refused.outcome()).with_detail(refused.to_string())
-            }
-            None => start_emulator_refused(code, start_emulator)
-                .unwrap_or_else(|| ActingdError::refused(code, refusal)),
-        }
-    })?;
+    } = assemble_configuration(file)?;
     // RB-2 (Alice 2026-10-29 「设回正常」): right after the configuration is read, the process's
     // own memory and I/O priority, before the ledger opens; the CPU priority class stays as
     // started. The one outcome is a daemon line at once; a failure is a warning and the start
@@ -698,20 +698,19 @@ fn start_daemon(
         write_stderr(&daemon_lines(&warning, None));
     }
     // Workflow #337: the install root's adb check of `check-config`, before any side effect.
-    config::ac_adb::require(&adb_requirement).map_err(|rejection| {
-        ActingdError::refused(rejection.code(), rejection.outcome())
-            .with_detail(rejection.to_string())
-    })?;
+    require_adb(&adb_requirement)?;
     // The same resource package admission as `check-config`, before any side effect.
-    let resource_packages =
-        config::validate_resource_packages(&resource_packages).map_err(|rejection| {
-            ActingdError::refused(rejection.code, rejection.outcome())
-                .with_detail(rejection.to_string())
-        })?;
+    let resource_packages = admit_resource_packages(&resource_packages)?;
     let host = host.with_resource_packages(resource_packages);
     // Workflow #369 S6c: the instances whose stopped emulator the daemon starts (S6a's
     // `start_emulator`, off unless an instance names it), in configuration order.
     let host = host.with_emulator_autostart(emulator_autostart);
+    // Workflow #513 B1-1a: the reader of the configuration in use, which reads a candidate as this
+    // start read its file and compares the two.
+    let host = match read.reassembler(device_bindings, &device_groups) {
+        Some(reassembler) => host.with_instance_reassembler(Arc::new(reassembler)),
+        None => host,
+    };
     // Workflow #383 AO-1: the ledger's retried writes and its fatal stop after a dump; the
     // commit actingd was built from names the dump's header.
     let host = host.with_ledger_failure_sink(Arc::new(DaemonLedgerFailure));
@@ -747,6 +746,48 @@ fn start_daemon(
         RuntimeHost::start_with_provider(host, |startup| provider.assemble_provider(startup))
             .map_err(state_root_refusal)?;
     Ok((host, policy))
+}
+
+/// The start's assembly of a read configuration file, with its refusal as the start reports it:
+/// Workflow #398 RD-1b, a device refusal names its instance or file in its outcome; Workflow #369
+/// S6a, a `start_emulator` refusal its instance. Workflow #513 B1-1a: the dry run of a change of
+/// one instance assembles its candidate through it too (`instance_change.rs`).
+fn assemble_configuration(
+    file: config::ActingdConfigFile,
+) -> Result<RuntimeAssembly, ActingdError> {
+    let device_refusal = file.device_refusal();
+    let start_emulator = file.start_emulator_refusal();
+    file.assemble_or_refusal().map_err(|(code, refusal)| {
+        match device_refusal.filter(|refused| refused.code() == code) {
+            Some(refused) => {
+                ActingdError::refused(code, refused.outcome()).with_detail(refused.to_string())
+            }
+            None => start_emulator_refused(code, start_emulator)
+                .unwrap_or_else(|| ActingdError::refused(code, refusal)),
+        }
+    })
+}
+
+/// Workflow #337: the install root's adb check of `check-config`, as the start makes it (and,
+/// Workflow #513 B1-1a, the dry run of a change of one instance).
+fn require_adb(requirement: &config::ac_adb::AdbRequirement) -> Result<(), ActingdError> {
+    config::ac_adb::require(requirement)
+        .map(|_| ())
+        .map_err(|rejection| {
+            ActingdError::refused(rejection.code(), rejection.outcome())
+                .with_detail(rejection.to_string())
+        })
+}
+
+/// The same resource package admission as `check-config`, as the start makes it (and, Workflow
+/// #513 B1-1a, the dry run of a change of one instance).
+fn admit_resource_packages(
+    configured: &BTreeMap<String, PathBuf>,
+) -> Result<BTreeMap<String, actingcommand_contract::InstanceResourcePackage>, ActingdError> {
+    config::validate_resource_packages(configured).map_err(|rejection| {
+        ActingdError::refused(rejection.code, rejection.outcome())
+            .with_detail(rejection.to_string())
+    })
 }
 
 /// Workflow #453 S11: a host error as actingd's, with the text of a refusal of the state root's

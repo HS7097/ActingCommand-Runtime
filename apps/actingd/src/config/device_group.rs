@@ -440,6 +440,23 @@ impl DeviceGroups {
             .collect()
     }
 
+    /// Workflow #513 B1-1a: each entry's device key ([`Self::device_keys`]) by its alias, which a
+    /// dry run of an instance change compares for every other instance.
+    pub(crate) fn device_keys_by_alias(&self) -> BTreeMap<String, InstanceId> {
+        let keys = self.device_keys();
+        self.entries
+            .iter()
+            .map(|entry| {
+                (
+                    entry.alias.clone(),
+                    keys.get(&entry.instance_id)
+                        .copied()
+                        .unwrap_or(entry.instance_id),
+                )
+            })
+            .collect()
+    }
+
     /// The group each entry that names one names, by alias: check-config's report member.
     pub(crate) fn names(&self) -> BTreeMap<String, String> {
         self.entries

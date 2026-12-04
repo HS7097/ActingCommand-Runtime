@@ -227,6 +227,9 @@ pub(crate) use installation::{
 };
 // Workflow #429 R-0b: what each instance does now (`RuntimeInstanceStatus.activity`, memory only).
 mod instance_activity;
+// Workflow #513 B1-1a: `ApplyInstanceChange`, the dry run of a change of one instance's entry.
+mod instance_change;
+pub use instance_change::{InstanceChangeRefusal, InstanceReassembler, ReassembledCandidate};
 mod instance_discovery;
 // Workflow #389 MCP-4: the instance fact read (register W2).
 mod instance_fact_read;
@@ -608,6 +611,10 @@ pub struct RuntimeHostConfig {
     /// instance's place in it (`instance_table.rs`). Empty by default (module documentation of
     /// `instance_table.rs`: the configured emulator starts first, then by alias).
     instance_order: Vec<String>,
+    /// Workflow #513 B1-1a (`instance_change.rs`): the daemon's reader of its own configuration
+    /// file, which an `ApplyInstanceChange` calls; `None` (a host started without the daemon)
+    /// refuses every such request `unsupported_change`.
+    instance_reassembler: Option<Arc<dyn InstanceReassembler>>,
     /// Workflow #437 MAPP-1 (`contracts/device-group.md`, "Derived, never stored"): the member →
     /// device key map actingd derives at assembly; an instance it does not name keys its own id
     /// (a group of one). Memory only: the scheduler and the evaluator take it at the start.
@@ -783,6 +790,7 @@ impl RuntimeHostConfig {
             startup_packages: BTreeMap::new(),
             emulator_autostart: Vec::new(),
             instance_order: Vec::new(),
+            instance_reassembler: None,
             device_keys: BTreeMap::new(),
             device_group_names: BTreeMap::new(),
             start_paused: BTreeSet::new(),
@@ -1241,6 +1249,15 @@ impl RuntimeHostConfig {
         self
     }
 
+    /// Workflow #513 B1-1a (`instance_change.rs`): installs the daemon's reader of its own
+    /// configuration file, which reads a candidate file as the start read its file and compares
+    /// it with the configuration in use; the host does not know the file's format. Without one
+    /// every `ApplyInstanceChange` is refused `unsupported_change`.
+    pub fn with_instance_reassembler(mut self, reassembler: Arc<dyn InstanceReassembler>) -> Self {
+        self.instance_reassembler = Some(reassembler);
+        self
+    }
+
     /// Workflow #437 MAPP-1 (`contracts/device-group.md`, "Derived, never stored"): installs the
     /// member → device key map actingd derived at assembly. The start hands it to the scheduler,
     /// whose state, queue and lease are then one per device and whose takeover cooldown covers a
@@ -1582,6 +1599,7 @@ impl std::fmt::Debug for RuntimeHostConfig {
                 &self.startup_packages.keys().collect::<Vec<_>>(),
             )
             .field("emulator_autostart", &self.emulator_autostart)
+            .field("instance_reassembler", &self.instance_reassembler.is_some())
             .field(
                 "resource_packages",
                 &self.resource_packages.keys().collect::<Vec<_>>(),
@@ -2369,6 +2387,7 @@ impl RuntimeHost {
             scheduling_pause: Mutex::new(SchedulingPauseTable::default()),
             scheduling_pause_persist_gate: Mutex::new(()),
             instance_table: Mutex::new(instance_table::InstanceTable::default()),
+            instance_reassembler: config.instance_reassembler.clone(),
             emulator_autostart_turn: Mutex::new(emulator_autostart::AutostartTurn::default()),
             emulator_autostart_reports: EmulatorAutostartReports::default(),
             emulator_host_placement: Mutex::new(emulator_host::PlacementAttempts::default()),
@@ -7695,6 +7714,9 @@ struct HostShared {
     // and its place in the configuration file), admitted once per instance at the start. A leaf
     // lock: nothing else is taken while it is held, and it is held only to copy out of it.
     instance_table: Mutex<instance_table::InstanceTable>,
+    // Workflow #513 B1-1a (`instance_change.rs`): the daemon's reader of its own configuration
+    // file, called under no lock of the host's.
+    instance_reassembler: Option<Arc<dyn InstanceReassembler>>,
     // Workflow #369 S6c: the start turn of the configured emulator starts' claims, and their
     // report lines.
     emulator_autostart_turn: Mutex<emulator_autostart::AutostartTurn>,
