@@ -155,6 +155,25 @@ follow the rule of an instance fact key or of a runtime fact key; any other is
 rejected with `invalid_event_query_fact_key_filter`. Both selectors read the key
 from the typed payload, the SQLite one as it reads the diagnostic code.
 
+`EventQuery.policy_task_prefix` (Workflow #512, `runtime-client` 20) keeps only
+the records of the scheduled runs whose policy task id starts with it, byte for
+byte: a record whose `run_id` link names a run whose first
+`policy.dispatch_intent` at or before the page's snapshot has a `task_id` that
+starts with the prefix, the same id the run list's `task_prefix` compares. A
+record of no run, or of a run without a dispatch intent (a manual run), never
+matches. It is AND with every other condition; pages, cursors, sequence and time
+bounds are as before, and a page stays in ledger order. It takes 1 to 256 bytes
+and needs an instance condition (`instance_id` or a non-empty `instance_ids`);
+anything else is rejected with `invalid_event_query_policy_task_prefix_filter`.
+A view page evaluates it in the one selection the Runtime's pages, its reader
+pool's and an offline snapshot's (`ledger-forensics` `query_view_page`) share:
+the statement keeps the rows of a run (`+l.run_id IS NOT NULL`, the instance
+condition's index driving it), and each run a page meets is looked up once, its
+first dispatch intent by the run's link index; a lookup the read budget stops
+ends the page before its row, as a cut Lab relation read does. The in-memory
+indexes judge it the same way. A subscription does not take it
+(`invalid_runtime_subscription_request`).
+
 `RuntimeEventQueryPage.read_scope` separates source completeness from `has_more`.
 It gives the formal Runtime/offline source, material read state, actual
 `scanned_through_position` and event-count, response-byte or incomplete-source

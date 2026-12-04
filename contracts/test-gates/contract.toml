@@ -1097,3 +1097,13 @@ tests = [
     "actingcommand-contract::lib::runtime::gate_479_person::person_a_resume_without_the_word_is_revision_18s_and_one_with_it_round_trips",
 ]
 incident = ["#479 PERSON"]
+
+# Workflow #512 (0.12.130; the coordinator's shape; contracts/global-ledger-query.md, the paragraph of EventQuery.policy_task_prefix; contracts/component-interfaces.md, the runtime-client row 20): the default event query encodes byte for byte as under revision 19 and a query with filters but no prefix names no policy_task_prefix; one with the prefix adds that member alone and round-trips. An empty prefix or one of 257 bytes is refused invalid_event_query_policy_task_prefix_filter (rule policy_task_prefix), one of 256 bytes on an instance is taken; a prefix with no instance condition, the instance set empty included, is refused with the same code (rule policy_task_prefix_instance), with instance_ids taken; that rule is checked last, so a query that also has its time bounds out of order is refused invalid_event_query_bounds. A subscription with the prefix, with an instance or without, is refused invalid_runtime_subscription_request; the same subscription without it is taken.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::event::gate_512::t512_a_query_without_the_prefix_is_revision_19s_and_one_with_it_round_trips",
+    "actingcommand-contract::lib::event::gate_512::t512_a_prefix_is_non_empty_within_256_bytes_and_on_an_instance",
+    "actingcommand-contract::lib::event::gate_512::t512_a_subscription_takes_no_prefix",
+]
+incident = ["#512"]

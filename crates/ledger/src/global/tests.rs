@@ -3303,3 +3303,7 @@ mod gate_463_s110;
 // own links; statement C answers only what was recorded after its head.
 #[path = "tests/gate_503_fr1.rs"]
 mod gate_503_fr1;
+// Workflow #512: an event query's policy task prefix, judged alike by the in-memory indexes and the
+// writer's history read on both stores (the SQLite view pages are the forensics crate's gate).
+#[path = "tests/gate_512.rs"]
+mod gate_512;

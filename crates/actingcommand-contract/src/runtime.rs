@@ -137,9 +137,11 @@ pub use instance_change::*;
 // PERSON fix round 1, since 0.12.116): the request member `ResumeScheduling.person_dealt_with`, a
 // person's word that ends an instance's wait for a person, which only a resume with the word
 // sends; a request without it is byte for byte that of 18, declared [12, 19]. Revision 20
-// (Workflow #513 B1-1a, since 0.12.131): the request kind `ApplyInstanceChange` with its result
-// `InstanceChangeApplied` (`instance_change.rs`), which no client of 19 sends; every earlier request
-// is answered as before, declared [12, 20].
+// (Workflow #512, since 0.12.130): the query member `EventQuery.policy_task_prefix`, which only a
+// read by a task prefix sends; a query without it is byte for byte that of 19, declared [12, 20].
+// Revision 21 (Workflow #513 B1-1a, since 0.12.131): the request kind `ApplyInstanceChange` with
+// its result `InstanceChangeApplied` (`instance_change.rs`), which no client of 20 sends; every
+// earlier request is answered as before, declared [12, 21].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";
@@ -3636,6 +3638,13 @@ impl RuntimeSubscriptionRequest {
     }
 
     pub fn validate(&self) -> RuntimeContractResult<()> {
+        // Workflow #512: a subscription matches each record alone, so it takes no policy task
+        // prefix, which reads the record's run (a view page evaluates it).
+        if self.query.policy_task_prefix.is_some() {
+            return Err(RuntimeContractError::new(
+                RuntimeContractCode::InvalidRuntimeSubscriptionRequest,
+            ));
+        }
         self.query
             .validate()
             .map_err(|_| RuntimeContractError::new(RuntimeContractCode::InvalidEventQueryBounds))?;

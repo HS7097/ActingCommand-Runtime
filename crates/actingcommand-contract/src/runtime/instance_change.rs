@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! A change of one instance's configuration entry while the Runtime runs (Workflow #513 B1-1a, the
-//! coordinator's shape; `runtime-client` revision 20; `contracts/runtime-interface.md`, "Changing
+//! coordinator's shape; `runtime-client` revision 21; `contracts/runtime-interface.md`, "Changing
 //! one instance while the Runtime runs"): what `ApplyInstanceChange` answers. The Runtime reads
 //! the file the request names as its start reads its configuration and compares it with the
 //! configuration in use; the answer is the one instance whose part of the file differs, and how.

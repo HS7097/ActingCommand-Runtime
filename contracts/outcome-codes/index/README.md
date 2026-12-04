@@ -22,9 +22,9 @@ here.
 
 | Status | Codes |
 |---|---:|
-| active | 4048 |
+| active | 4049 |
 | retired | 95 |
-| all | 4143 |
+| all | 4144 |
 
 ## Active codes by category
 
@@ -33,19 +33,19 @@ here.
 | success | 126 |
 | info | 256 |
 | warning | 213 |
-| error | 3438 |
+| error | 3439 |
 | fatal | 15 |
 
 ## Text and review of the active codes
 
 | Active codes | Codes |
 |---|---:|
-| `common_causes` and `handling` both written | 906 |
+| `common_causes` and `handling` both written | 907 |
 | one of the two written, the other `TBD` or empty | 4 |
 | neither written (`TBD` or empty) | 3138 |
 | `settled` | 153 |
-| `pending` | 3895 |
-| all active codes | 4048 |
+| `pending` | 3896 |
+| all active codes | 4049 |
 
 ## By owner
 
@@ -57,7 +57,7 @@ here.
 | [actinglab-mcp](actinglab-mcp.md) | 3 | 2 | 2 | 0 |
 | [actingledger](actingledger.md) | 4 | 4 | 0 | 0 |
 | [artifact-store](artifact-store.md) | 78 | 78 | 3 | 0 |
-| [contract](contract.md) | 931 | 907 | 167 | 32 |
+| [contract](contract.md) | 932 | 908 | 168 | 32 |
 | [device](device.md) | 34 | 34 | 28 | 23 |
 | [display-adapter](display-adapter.md) | 2 | 2 | 1 | 0 |
 | [execution-kernel](execution-kernel.md) | 216 | 213 | 43 | 0 |
@@ -81,4 +81,4 @@ here.
 | [scheduler](scheduler.md) | 14 | 14 | 0 | 0 |
 | [selection-policy](selection-policy.md) | 27 | 27 | 0 | 0 |
 | [vision-ffi](vision-ffi.md) | 4 | 4 | 1 | 0 |
-| all | 4143 | 4048 | 906 | 153 |
+| all | 4144 | 4049 | 907 | 153 |
