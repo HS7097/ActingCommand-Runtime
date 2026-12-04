@@ -65,6 +65,10 @@ pub(crate) enum StepKind {
     // Workflow #513 B1-2: the running Runtime asked to apply the instance the rescue module's
     // `instance add` swapped in (`ApplyInstanceChange`), then checked (`super::instance_change`).
     ApplyChange,
+    // #503 INST-KEEP: the last step of an update that succeeded, journalled when it is reached:
+    // the kept builds and the renamed program files beyond their limits removed, the listing of
+    // kept builds aligned with their folders (`super::keep`).
+    Prune,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

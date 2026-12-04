@@ -32,7 +32,8 @@
 //! review S2 M4) and still ends refused; one that already closed the Runtime names `install
 //! start` in `next`. Every answer reports the runs its drain cut (`runs_not_continued`) and the
 //! idle wakes the Runtime derives again (`idle_wakes_rederived`), never silently (review S2 M6).
-//! Every step is journalled and resumable (`install resume`); nothing is killed or deleted.
+//! Every step is journalled and resumable (`install resume`); nothing is killed, and nothing is
+//! deleted but by the `prune` step that ends an update that succeeded (#503 INST-KEEP).
 //!
 //! Workflow #434 LAB-3 fix 1: with the rescue face ([`super::Face::Rescue`]) a hold refuses a
 //! reason an instance shows (`hold_not_owned`), keeps a global pause, records the pauses it set
@@ -193,6 +194,8 @@ pub(crate) fn step(
         StepKind::VisionFile => super::vision::file_step(operation, n),
         // Workflow #513 B1-2: the apply of the rescue module's `instance add` without a restart.
         StepKind::ApplyChange => super::instance_change::apply_step(operation, n, loaded),
+        // #503 INST-KEEP: the end of an update that succeeded.
+        StepKind::Prune => super::keep::step(operation, n),
         _ => Err(state_invalid(
             operation.journal().kind.location(),
             operation.paths().journal(operation.id()),
@@ -1495,6 +1498,8 @@ pub(crate) fn finish(
 ) -> Result<Answer, Outcome> {
     hold_caveats(&operation, &loaded.config, &mut notes);
     guard_caveats(&operation, &mut notes);
+    // #503 INST-KEEP: what an update's `prune` left or dropped, read from its evidence.
+    notes.extend(super::keep::notes(operation.journal()));
     let journal = operation.journal().clone();
     let paths = operation.paths().clone();
     let command = journal.kind.location();

@@ -9968,6 +9968,21 @@
         },
         "undo_scheduling_unknown": {
           "description": "The Lab's rescue module's undo of a pack_place operation could not read the game root as the undo leaves it (a root file the contract crate's reader refuses, a schedule.json the reader or the composer's reference check refuses, a file that cannot be read or is beyond the bound, a journal whose game root this build cannot read), so its schedule_changes carries packages and unread and none of the three lists: what the undo changes of scheduling is not known. The failure of that side, unread's undone entry, is the caused_by link; game names the placement's game when known; operation is install_undo. A note under install_command_done of the undo done, and of its plan form; the undo is not refused and goes on as before. Fix round 1: an undo run again after it stopped, its plan form and op resume of an undo that ended its steps answer it from the undo record, whose two lists are null, with no caused_by link (the record keeps no failure; the first run's answer carried it). Exit 0. (Workflow #463 S3-18, since 0.12.69)"
+        },
+        "build_folder_missing": {
+          "description": "The step prune that ends an update that succeeded found entries of state.json's builds whose folder install\\builds\\<commit> is gone, and dropped them from the listing (contracts/install-cli.md, \"What an update keeps\"): count of them, names their commits in the listing's order (fix round 1: the first 64; count is all of them). No such entry is a rollback target. While install\\ or install\\builds\\ is a reparse point, no folder or cannot be read, no entry is dropped (prune_build_linked, prune_item_failed). A note under install_command_done of install_update_apply; nothing to do. (#503 INST-KEEP, since 0.12.133)"
+        },
+        "prune_item_held": {
+          "description": "The step prune that ends an update that succeeded left an item it would remove, because the image of a running process is it or lies below it, by the installer's process probe (contracts/install-cli.md, \"What an update keeps\"): path names the item, a renamed program file, a kept build's folder (it keeps its name and its entry) or (fix round 1) a folder an update set aside, install\\builds\\<commit>.pruning-<ms>, commit_sha the build of a folder. A note under install_command_done of install_update_apply; the next update removes it once the process has ended. (#503 INST-KEEP, since 0.12.133)"
+        },
+        "prune_item_failed": {
+          "description": "The step prune that ends an update that succeeded could not remove an item, or read what it needed to judge one (contracts/install-cli.md, \"What an update keeps\"): path names it (a renamed program file; fix round 1: a kept build's folder whose rename aside failed, which keeps its name and its entry; a folder set aside, install\\builds\\<commit>.pruning-<ms>, not wholly removed, which keeps that name, its entry already dropped, and which install leftovers lists; a name the listing or the step reads as a folder that is none, the cause's io_kind not_a_directory, left as it is with its entry; state.json, install\\, install\\builds\\, a program folder or the operations folder), commit_sha the build of a folder, the OS failure is the caused_by link. A note under install_command_done of install_update_apply; the next update tries again. (#503 INST-KEEP, since 0.12.133)"
+        },
+        "prune_build_linked": {
+          "description": "The step prune that ends an update that succeeded left a kept build's folder (or, fix round 1, a folder an update set aside) that is or holds a junction or another reparse point, read without following one, or every kept build while install\\ or install\\builds\\ is one, no entry dropped then; fix round 1: or did not read a program folder runtime\\ or tools\\ that is one, whose renamed program files stay (contracts/install-cli.md, \"What an update keeps\"): path names the reparse point, commit_sha the build of a folder. Nothing behind the point is touched. A note under install_command_done of install_update_apply; a person removes the point, then the next update removes the folder. (#503 INST-KEEP, since 0.12.133)"
+        },
+        "prune_unprobed": {
+          "description": "The step prune that ends an update that succeeded removed and set aside nothing because the running processes could not be read (contracts/install-cli.md, \"What an update keeps\"): count of the items it left, the probe's failure is the caused_by link. Entries whose folder is gone are dropped all the same. A note under install_command_done of install_update_apply; the next update tries again. (#503 INST-KEEP, since 0.12.133)"
         }
       }
     },
@@ -10187,6 +10202,9 @@
         },
         "vision_file": {
           "description": "One file of the rescue module's vision place: copied from the folder given to its part and checked, a file in its place kept as .old-<ms>, the part renamed in and checked again. (Workflow #453 S9, since 0.12.60)"
+        },
+        "prune": {
+          "description": "Phase 5, the last step of an update that succeeded: the kept builds beyond the 10 listed last (the live build and its rollback targets kept) set aside as install\\builds\\<commit>.pruning-<ms>, taken off the listing and removed, with any folder an earlier update set aside; the renamed program files removed but those of the update, of every operation not before it, of the live build's operation and of the newest operation before it; the listing of kept builds aligned with their folders. (#503 INST-KEEP, since 0.12.133; fix round 1)"
         }
       }
     },

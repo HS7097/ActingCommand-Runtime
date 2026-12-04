@@ -352,6 +352,10 @@ pub(super) struct FakeHost {
     /// fails), 1 TiB by default, above any soft line; and the path of each read, in order.
     pub(super) disk_free: Cell<Option<u64>>,
     pub(super) disk_reads: RefCell<Vec<PathBuf>>,
+    /// #503 INST-KEEP: while set, every process probe fails as the real one does when its query
+    /// does not answer (`process_probe_failed`); shared, so that a test's step hook can set it
+    /// (unset by default).
+    pub(super) probe_fails: Rc<Cell<bool>>,
 }
 
 /// Workflow #479 INST-H fix round 1: per `acib` run, its variables and the variables removed.
@@ -481,7 +485,14 @@ impl FakeHost {
             on_retire: RefCell::new(None),
             disk_free: Cell::new(Some(1_u64 << 40)),
             disk_reads: RefCell::new(Vec::new()),
+            probe_fails: Rc::new(Cell::new(false)),
         }
+    }
+
+    /// #503 INST-KEEP fix round 1: sets the clock to `ms`, as a wall clock set back or forward
+    /// does; it moves 1 ms per call from there.
+    pub(super) fn set_clock(&self, ms: u64) {
+        self.clock.set(ms);
     }
 }
 
@@ -557,6 +568,9 @@ impl Host for FakeHost {
     }
 
     fn processes_under(&self, root: &Path) -> Result<Vec<RunningImage>, Outcome> {
+        if self.probe_fails.get() {
+            return Err(Outcome::new(ActingctlCode::ProcessProbeFailed));
+        }
         let mut images = self.processes.borrow().clone();
         // Workflow #421 INST-2: a running fake Runtime is an actingd under the root.
         if self.runtime.running.get() {
