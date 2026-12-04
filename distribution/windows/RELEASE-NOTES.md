@@ -9,6 +9,38 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.132
+
+本版是 v0.12.131 之后的 4 张 PR：#513 B1-1b #2059、#513 B1-2 #2062、#479 ACIB-DEFAULT #2063、#503 INST-DISK #2064。
+接口：都不变（`actingd-config` [5, 45]、`ledger` [3, 12]、`runtime-client` [12, 21]、`package` [3, 41]）。退回 v0.12.131 不需要改配置。
+新的码和词：没有新码。词表 `instance_change_problem` 多一个词 `discovery_failed`；词表 `install_refusal` 多三个词 `change_applied`、`state_disk_low`、`state_disk_unreadable`。
+**使用中的安装会碰到的**：
+- **Runtime 跑着时加一台模拟器实例不再重启**（`instance add`，命令行和 MCP 是同一个操作）：新实例暂停着进来，别的实例不暂停、不受影响。手机、从安装选择启动的安装、这台 Runtime 不做的改动，照旧走重启。
+- **状态盘空闲低于软线（`capacity_thresholds.soft_bytes`，默认 2 GiB）时，会停 Runtime 的安装操作一律拒绝**（更新、回退、走重启的配置替换和实例操作，只看计划的那一步也一样）：先腾出空间再做。
+- **`acib launch`、`acib stop` 不带 `--via` 时改走应用服务**，原来的默认要明写才走。Runtime 自己每次都点名，不受影响。
+- **退回 v0.12.131 之前**先让在线加实例的操作收尾：更早的 Lab 读不了带 `apply_change` 步骤的操作日志。
+
+- **#513 在线加一台模拟器实例：Runtime 一侧（#2059）**
+  - **为什么**：加一台实例原来要把所有实例暂停、关掉再起 Runtime。0.12.131 只让 Runtime 会判断「这次改动只涉及哪一台」，这一片让它真的把那一台加进来。
+  - **改了什么**：`ApplyInstanceChange` 的应用（`dry_run` 为假）放开「加一台模拟器实例或夹具实例」。所有可能拒绝的事做完之前什么都不写（重读现文件并核哈希、判单台差、按需发现这一台、资源包准入、识别包绑定、把要写的每条记录预先拼好校验）；然后先记这台的暂停（`instance.added`），再记别的，再换内存，最后记完成。记账开始以后的失败按 Runtime 自己的故障处理：停下，下次按新文件启动得到同样的状态。评估要么看到加之前的全部、要么看到加之后的全部。发现不到这一台答新词 `discovery_failed`。
+  - **不变的**：启动时写的记录和先后；手机、删、改、从安装选择启动的安装，应用和试算都答 `unsupported_change`；`runtime-client` 的修订（形状在修订 21 里本来就有）。
+
+- **#513 在线加一台模拟器实例：Lab 一侧（#2062）**
+  - **为什么**：让 `instance add` 用上面那条路。
+  - **改了什么**：Runtime 在跑、声明 `runtime-client` 21 及以上、加的是模拟器时，候选的新条目带 `start_paused`，Lab 先发试算，再换文件、发应用，最后读 Runtime 核三样（新别名已登记、被 `instance.added` 扣着、在用的配置是新文件）；全程不暂停别的实例、不关不起 Runtime。试算答「不是单台」「子系统变了」「不做这种改动」或 Runtime 不认识这个请求时，回到原来的重启路（用同一份候选，新 Runtime 启动时自己扣住新实例）；别的拒绝说明候选不对，操作拒绝。拿到写锁以后先核现文件还是组候选时读到的那一份，不是就拒 `config_base_changed`。应用被拒时先把拒绝写进日志、再把文件换回；应用时只有 `unsupported_change` 会回到重启路。回执等待：试算 30 秒、应用 180 秒。`op resume`、`op undo` 认得这种操作：应用发出以后 Runtime 在跑时撤销被拒（`change_applied`，要靠以后的删实例）；Runtime 没在跑时可以把文件换回。
+  - **已知的限制**：应用的中途 Runtime 要是停了，操作留在未完成，在有人跑 `op resume` 之前看门狗不会把 Runtime 起起来。
+  - **不变的**：Runtime 停着时的 `instance add`；`instance device`；声明不到 21 的 Runtime 上的行为逐字节同前。
+
+- **#479 `acib launch`、`acib stop` 的默认改成应用服务（#2063）**
+  - **为什么**：经调试用的进程控制拉起的应用，在一台手机上几分钟后会冻住；经应用服务拉起的不冻。Runtime 从 0.12.131 起每次都点名应用服务，但手敲命令的人默认走的还是会冻的那条路。
+  - **改了什么**：两个子命令不带 `--via` 时走应用服务，`stop` 不带 `--signal` 时发 `kill`。原来的各条路照旧可用，要明写。
+  - **不变的**：回答的形状；Runtime 和 Lab 的行为（它们都点名了方式）。
+
+- **#503 安装器在停 Runtime 之前先看状态盘的空闲（#2064）**
+  - **为什么**：状态盘满的时候，一次更新照常把 Runtime 停了、换了文件，新旧两版启动都被 Runtime 自己的容量准入拒绝，Runtime 就此起不来，直到有人腾出空间。
+  - **改了什么**：会停掉再起 Runtime 的安装操作（更新、回退、走重启的 `config replace`、`instance add`、`instance device`，以及 Lab 的 deploy、rollback），在暂停任何实例、关 Runtime、换任何文件之前，用 Runtime 自己认卷和读空闲的办法读状态根所在卷的空闲；低于配置的软线就拒 `state_disk_low`（带读到的空闲和下限），读不出就拒 `state_disk_unreadable`。只看计划的那一步给出同样的判断。这不是能放过的 guard。
+  - **不变的**：Runtime 自己的容量准入；不清理任何文件；操作内部的自动回退不受这项检查拦。
+
 ## v0.12.131
 
 本版是 v0.12.130 之后的 2 张 PR：#513 B1-1a #2057、#479 IOS-APPSVC-RT #2060。
