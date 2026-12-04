@@ -9,6 +9,30 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.130
+
+本版是 v0.12.129 之后的 3 张 PR：#513 A2 #2054、#513 B1-0 #2055、#512 #2056。
+接口：`actingd-config` 升到 [5, 45]（退役 `policy.monitor` 一节，见下）；`runtime-client` 升到 [12, 20]（账本查询多一个可选成员，见下）；其余不变（`ledger` [3, 12]、`package` [3, 41]）。退回 v0.12.129 不需要改配置。
+新的码和词：新码 `invalid_event_query_policy_task_prefix_filter`；四个码退役（`policy_monitor_request_retried`、`policy_monitor_retries_exhausted`、`policy_monitor_runtime_identity_changed`、`policy_monitor_config_invalid`）；`events` 操作（命令行、`ac_events`、`actingctl events`）多一个参数 `task_prefix`／`--task-prefix`。
+**使用中的安装会碰到的**：
+- **升级前要看配置文件**：`policy` 一节里写了 `monitor` 的，本版拒绝读（和别的未知成员一样，`config_decode_failed`），Runtime 起不来。升级之前把它去掉；它在整个 0.12 系列里都没有任何作用。
+- 别的行为不变。
+
+- **#513 退役 `policy.monitor` 和它的重试（#2054）**
+  - **为什么**：这四个键（`io_timeout_ms`、`retry_limit`、`retry_backoff_ms`、`retry_backoff_max_ms`）管的是策略监视向自己的 Runtime 发请求时的超时和重试。策略监视早就改成由宿主的通知叫醒、不再发请求，这套重试只有它自己的测试还在调。
+  - **改了什么**：这一节从配置文件的结构、键表、check-config 的参数行里拿掉；重试的代码和它的两条测试删掉；四个码在码表里标成退役（条目留着，带这些码的旧记录照样读得出）。
+  - **不变的**：策略监视的循环本身；生命周期失败阶段 `runtime_lifecycle_policy_monitor`；每台实例的 monitor 策略（`monitor set`、`monitor clear`）是另一件东西，没动。
+
+- **#513 实例表的重构，给「加、删、改实例不用重启」铺路（#2055）**
+  - **为什么**：一台实例的启动包、开机自启、卡死恢复设置、资源包、设备键和组名、首启暂停，原来是启动时一次定死、之后改不了的几张表。要在线加、删、改实例，先得把它们变成能按台增删的一张表。
+  - **改了什么**：这几样合成宿主里一张带锁的实例表，读的地方改成短锁取值；设备后端表放进锁里；策略循环判断排到的实例是哪一种后端时，改成每次从宿主现读。
+  - **不变的**：行为。启动时写进账本的记录和先后、开机自启的顺序、设备组、首启暂停都和上一版一样。这一版还不能在线加实例。
+
+- **#512 账本查询可以按任务筛（#2056）**
+  - **为什么**：想只看某一个任务的记录时，账本里能筛的 `task_id` 是每次执行临时生成的号，人用不上。
+  - **改了什么**：查询多一个可选成员 `policy_task_prefix`：只留属于「派发时的任务号以它开头的调度运行」的记录。必须同时带实例条件（`instance_id` 或非空的 `instance_ids`）；手动跑的运行和不属于任何运行的记录不在里面。在线查询和离线读快照用同一个判法。命令行是 `events --task-prefix <前缀> --instance <实例>`。
+  - **不变的**：不带这个成员的查询逐字节照旧；回答的形状没变；订阅不收这个成员。声明到修订 19 为止的 Runtime 解不了带它的查询，会断开连接。
+
 ## v0.12.129
 
 本版是 v0.12.128 之后的 2 张 PR：#513 A1 #2052、#513 B0 #2051。
