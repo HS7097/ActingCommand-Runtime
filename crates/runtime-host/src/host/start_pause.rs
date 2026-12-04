@@ -224,7 +224,12 @@ impl HostShared {
     ///
     /// Then one record of the fact with the applied rows, after every pause record.
     pub(super) fn hold_start_paused_instances(&self) -> RuntimeHostResult<()> {
-        if !start_pause_entries_on() || self.start_paused.is_empty() {
+        if !start_pause_entries_on() {
+            return Ok(());
+        }
+        // Workflow #513 B1-0: the entries that declare the member, from the instance table.
+        let start_paused = self.start_paused_instances()?;
+        if start_paused.is_empty() {
             return Ok(());
         }
         let location = HostLocation::HoldStartInstancePause;
@@ -237,7 +242,7 @@ impl HostShared {
             .collect::<BTreeSet<_>>();
         let declared = lock(&self.registered_instances, location)?
             .values()
-            .filter(|instance| self.start_paused.contains(&instance.instance_id))
+            .filter(|instance| start_paused.contains(&instance.instance_id))
             .map(|instance| (instance.instance_alias.clone(), instance.instance_id))
             .collect::<Vec<_>>();
         let pause_reason = instance_added()?;
@@ -294,8 +299,9 @@ impl HostShared {
         prospective: &mut SchedulingPauseTable,
     ) -> Result<Option<u64>, RequestFailure> {
         // No configured entry declares the member (every installation without it): return before
-        // any lock, so that a release takes exactly the locks it takes without this slice.
-        if !start_pause_entries_on() || self.start_paused.is_empty() {
+        // any other lock, so that a release takes exactly the locks it takes without this slice
+        // but the instance table's short read (Workflow #513 B1-0, a leaf lock).
+        if !start_pause_entries_on() || self.start_paused_instances()?.is_empty() {
             return Ok(None);
         }
         {

@@ -230,6 +230,9 @@ mod instance_activity;
 mod instance_discovery;
 // Workflow #389 MCP-4: the instance fact read (register W2).
 mod instance_fact_read;
+// Workflow #513 B1-0: the instance table, what the configuration gives each registered instance,
+// admitted once per instance at the start.
+mod instance_table;
 mod lab_operation;
 // #411 A35-S5: a recovery ladder that holds instead of climbing is visible in the status.
 mod ladder_busy_hold;
@@ -601,6 +604,10 @@ pub struct RuntimeHostConfig {
     /// Workflow #369 S6c: the aliases whose stopped emulator the daemon starts at its start, in
     /// configuration order (actingd's `start_emulator`, S6a). Empty by default: nothing starts.
     emulator_autostart: Vec<String>,
+    /// Workflow #513 B1-0: every entry's alias in the order of the configuration file, each
+    /// instance's place in it (`instance_table.rs`). Empty by default (module documentation of
+    /// `instance_table.rs`: the configured emulator starts first, then by alias).
+    instance_order: Vec<String>,
     /// Workflow #437 MAPP-1 (`contracts/device-group.md`, "Derived, never stored"): the member →
     /// device key map actingd derives at assembly; an instance it does not name keys its own id
     /// (a group of one). Memory only: the scheduler and the evaluator take it at the start.
@@ -775,6 +782,7 @@ impl RuntimeHostConfig {
             config_selection: None,
             startup_packages: BTreeMap::new(),
             emulator_autostart: Vec::new(),
+            instance_order: Vec::new(),
             device_keys: BTreeMap::new(),
             device_group_names: BTreeMap::new(),
             start_paused: BTreeSet::new(),
@@ -1221,6 +1229,15 @@ impl RuntimeHostConfig {
     /// order comes first in the start turn.
     pub fn with_emulator_autostart(mut self, emulator_autostart: Vec<String>) -> Self {
         self.emulator_autostart = emulator_autostart;
+        self
+    }
+
+    /// Workflow #513 B1-0: every entry's alias in the order of the configuration file, as actingd
+    /// read them at assembly; each registered instance's record in the instance table carries its
+    /// place in it, and what the host keeps in configuration order (the configured emulator
+    /// starts) is ordered by it. Never stored.
+    pub fn with_instance_order(mut self, instance_order: Vec<String>) -> Self {
+        self.instance_order = instance_order;
         self
     }
 
@@ -2351,8 +2368,7 @@ impl RuntimeHost {
             routine_summary: routine_summary::RoutineSummaryShared::new(started_at_unix_ms),
             scheduling_pause: Mutex::new(SchedulingPauseTable::default()),
             scheduling_pause_persist_gate: Mutex::new(()),
-            startup_packages: OnceLock::new(),
-            emulator_autostart: OnceLock::new(),
+            instance_table: Mutex::new(instance_table::InstanceTable::default()),
             emulator_autostart_turn: Mutex::new(emulator_autostart::AutostartTurn::default()),
             emulator_autostart_reports: EmulatorAutostartReports::default(),
             emulator_host_placement: Mutex::new(emulator_host::PlacementAttempts::default()),
@@ -2464,14 +2480,9 @@ impl RuntimeHost {
             switch_steps_failure_for_test: AtomicBool::new(false),
             #[cfg(test)]
             direct_run_terminal_release_off_for_test: AtomicBool::new(false),
-            resource_packages: config.resource_packages,
-            device_keys: config.device_keys,
-            device_group_names: config.device_group_names,
-            start_paused: config.start_paused,
             start_pause_unapplied: Mutex::new(BTreeSet::new()),
             switch_cooldowns: Mutex::new(BTreeMap::new()),
             device_fronts: Mutex::new(BTreeMap::new()),
-            stuck_recovery: OnceLock::new(),
             recovery_ladders: Mutex::new(BTreeMap::new()),
             ladder_busy_holds: Mutex::new(BTreeMap::new()),
             resource_fences: Mutex::new(BTreeMap::new()),
@@ -2704,6 +2715,22 @@ impl RuntimeHost {
                 &config.stuck_recovery,
                 &registered_instances,
             )?;
+            // Workflow #513 B1-0 (`instance_table.rs`): what the configuration gives each
+            // registered instance, from which the start takes each one's record when it admits it.
+            let instance_settings = instance_table::StartInstanceSettings {
+                file_positions: instance_table::file_positions(
+                    &config.instance_order,
+                    &config.emulator_autostart,
+                    &registered_instances,
+                ),
+                startup_packages,
+                emulator_autostart,
+                stuck_recovery,
+                resource_packages: &config.resource_packages,
+                device_keys: &config.device_keys,
+                device_group_names: &config.device_group_names,
+                start_paused: &config.start_paused,
+            };
             let agent_instance_ids = registered_instances
                 .values()
                 .map(|instance| (instance.instance_alias.clone(), instance.instance_id))
@@ -2957,13 +2984,14 @@ impl RuntimeHost {
             }
             installation::set_prepared(&shared.policy, Mutex::new(policy))?;
             installation::set_prepared(&shared.monitor_registry, Mutex::new(monitor_registry))?;
-            installation::set_prepared(&shared.startup_packages, startup_packages)?;
-            installation::set_prepared(&shared.emulator_autostart, emulator_autostart)?;
-            installation::set_prepared(&shared.stuck_recovery, stuck_recovery)?;
-            *lock(
-                &shared.registered_instances,
-                HostLocation::PrepareRegisteredInstances,
-            )? = registered_instances;
+            // Workflow #513 B1-0 (`instance_table.rs`): each registered instance admitted once, in
+            // id order, its record into the instance table and its registration into the
+            // registered set, where the start set the separate maps before; nothing is recorded.
+            for instance in registered_instances.into_values() {
+                let record = instance_settings.record_of(&instance);
+                shared.admit_instance_on_start(instance, record)?;
+            }
+            shared.end_instance_admission_on_start()?;
             *lock(
                 &shared.authoritative_policy_outcomes,
                 HostLocation::PreparePolicyOutcomes,
@@ -3536,6 +3564,23 @@ impl RuntimeHost {
             .standard_pack_request(procedure_ref)
     }
 
+    /// Workflow #513 B1-0: the provenance of the registered instance `instance_alias` as the
+    /// registered set holds it now (one short read of it); `None` for an alias it does not hold.
+    /// actingd's policy loop reads a scheduled run's instance here at each dispatch.
+    pub fn instance_provenance(
+        &self,
+        instance_alias: &str,
+    ) -> RuntimeHostResult<Option<ExecutionBackendProvenance>> {
+        let shared = self.shared_ref(HostLocation::AdmitPolicyDispatch)?;
+        Ok(lock(
+            &shared.registered_instances,
+            HostLocation::ReadPolicyInstanceRegistry,
+        )?
+        .values()
+        .find(|instance| instance.instance_alias == instance_alias)
+        .map(RegisteredInstance::provenance))
+    }
+
     /// Workflow #463 V2 fix round 2 (register §1.382; `contracts/package-variables.md`, "What
     /// the next slice reads"): what the scheduler workbench keeps of each game root it read, from
     /// one check to the next, read from memory and never from a file: the root's parsed
@@ -3598,6 +3643,18 @@ impl RuntimeHost {
             self.shared_ref(crate::codes::test_spellings::TestLocation::ReadStuckRecoveryForTest)?;
         let ladder = shared.ladder_config()?;
         shared.instance_stuck_recovery(instance_id, &ladder)
+    }
+
+    /// Workflow #513 B1-0: the instance state summary (`instance_table.rs`), which two starts of
+    /// one state root with one configuration leave alike.
+    #[cfg(test)]
+    pub(crate) fn instance_state_summary_for_test(
+        &self,
+    ) -> RuntimeHostResult<instance_table::InstanceStateSummary> {
+        self.shared_ref(
+            crate::codes::test_spellings::TestLocation::ReadInstanceStateSummaryForTest,
+        )?
+        .instance_state_summary()
     }
 
     /// Workflow #429 R-1: how many blackout entries of its own the instance `alias` has in the
@@ -7631,11 +7688,15 @@ struct HostShared {
     /// Workflow #361 B1: orders each pause, resume and restore with the record of the pauses
     /// it leads to.
     scheduling_pause_persist_gate: Mutex<()>,
-    // Slice #316-B3: startup packages by registered instance.
-    startup_packages: OnceLock<BTreeMap<InstanceId, ContainedTaskRequest>>,
-    // Workflow #369 S6c: the configured emulator starts (registered instance and alias) in
-    // configuration order, the start turn of their claims, and their report lines.
-    emulator_autostart: OnceLock<Vec<(InstanceId, String)>>,
+    // Workflow #513 B1-0 (`instance_table.rs`): what the configuration gives each registered
+    // instance (slice #316-B3: its startup package; #369 S6c: whether the daemon starts its
+    // emulator, in configuration order; #316-B4: its stuck-recovery settings; #324-r1: its
+    // resource package; #437 MAPP-1b: its device key and group name; #453 S2: its `start_paused`;
+    // and its place in the configuration file), admitted once per instance at the start. A leaf
+    // lock: nothing else is taken while it is held, and it is held only to copy out of it.
+    instance_table: Mutex<instance_table::InstanceTable>,
+    // Workflow #369 S6c: the start turn of the configured emulator starts' claims, and their
+    // report lines.
     emulator_autostart_turn: Mutex<emulator_autostart::AutostartTurn>,
     emulator_autostart_reports: EmulatorAutostartReports,
     // Workflow #511 HOSTDESK-3: when the latest placement of the emulator host program was
@@ -7841,19 +7902,6 @@ struct HostShared {
     // a failure keeps its lease, as before the fix (`execute_contained_task_with_lease`).
     #[cfg(test)]
     direct_run_terminal_release_off_for_test: AtomicBool,
-    // Slice #324-r1: the admitted default resource package by instance alias (status only).
-    resource_packages: BTreeMap<String, actingcommand_contract::InstanceResourcePackage>,
-    // Workflow #437 MAPP-1b (`contracts/device-group.md`, "Derived, never stored"): the member →
-    // device key map of this start's configuration, as the scheduler keys its state (an instance it
-    // does not name is alone on its device), and the `device_group` each entry that names one
-    // names, by alias. Read only; the workers, the admission guards, the occupancy and the gates of
-    // a group read them (`device_group.rs`).
-    device_keys: BTreeMap<InstanceId, InstanceId>,
-    device_group_names: BTreeMap<String, String>,
-    // Workflow #453 S2 (`contracts/scheduling-pause.md`, "Pauses held at a first start"): the
-    // instance ids of the entries that declare `start_paused`; read once by the start
-    // (`start_pause.rs`).
-    start_paused: BTreeSet<InstanceId>,
     // Workflow #453 S2 fix 1: the entries of `start_paused` this start found held by a pause of
     // another reason, so their member is not applied yet; the release of that pause holds them
     // with `instance.added` instead (`start_pause.rs`). Memory only; empty without the member.
@@ -7867,9 +7915,8 @@ struct HostShared {
     // left it (`switch.rs`, `HostShared::note_front`, its one writer). Memory only, never stored: a
     // start begins with none. A wrong entry is only a preference of the order within one device.
     device_fronts: Mutex<BTreeMap<InstanceId, InstanceId>>,
-    // Slice #316-B4: stuck-recovery settings by registered instance (absent = defaults) and the
-    // per-instance ladder window.
-    stuck_recovery: OnceLock<BTreeMap<InstanceId, actingcommand_contract::InstanceStuckRecovery>>,
+    // Slice #316-B4: the per-instance ladder window (each instance's stuck-recovery settings are
+    // in the instance table).
     recovery_ladders: Mutex<BTreeMap<InstanceId, recovery_ladder::RecoveryLadderWindow>>,
     // #411 A35-S5: the ladders whose busy hold waits, by instance, as the status shows them
     // (memory only). A leaf lock.

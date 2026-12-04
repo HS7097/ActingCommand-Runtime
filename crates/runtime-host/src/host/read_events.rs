@@ -585,6 +585,11 @@ impl HostShared {
         let agent_wake = self
             .agent_wake_status()
             .map_err(RequestFailure::poison_without_terminal)?;
+        // Slice #324-r1: the admitted resource packages, by alias; Workflow #513 B1-0: read from
+        // the instance table before the registry lock.
+        let resource_packages = self
+            .instance_resource_packages()
+            .map_err(RequestFailure::poison_without_terminal)?;
         // Resolve only metadata before taking the scheduler lock. Identity checks and the
         // registered instance set are shared with device-facing admission; they run under
         // the registry lock so an endpoint rebinding is never observed half-applied.
@@ -635,10 +640,7 @@ impl HostShared {
                 .bound_adb_endpoint()
                 .filter(|endpoint| !endpoint.serial_configured())
                 .map(ResolvedAdbEndpoint::port);
-            let resource_package = self
-                .resource_packages
-                .get(&instance.instance_alias)
-                .cloned();
+            let resource_package = resource_packages.get(&instance.instance_alias).cloned();
             let game_id = configured_games.get(&instance.instance_alias).cloned();
             // #480 PG-2e (register §1.485): the instance's pause with its mode and, before stage
             // `released`, what its own latest check noted in its way, from the copy of the pause

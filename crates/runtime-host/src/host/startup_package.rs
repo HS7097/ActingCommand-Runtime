@@ -683,7 +683,7 @@ impl HostShared {
         causation_id: actingcommand_contract::IssuedCausationId,
     ) -> Result<Option<PendingStartupPackage>, RequestFailure> {
         let instance_id = resolved.instance_id();
-        let Some(request) = self.startup_packages()?.get(&instance_id) else {
+        let Some(request) = self.startup_packages()?.remove(&instance_id) else {
             return Ok(None);
         };
         self.append_event(
@@ -701,7 +701,7 @@ impl HostShared {
         Ok(Some(PendingStartupPackage {
             instance_id,
             instance_alias: resolved.instance_alias.clone(),
-            request: request.clone(),
+            request,
             causation_id,
             control_request_id,
             run: HostPackageRun::StartupPackage,

@@ -347,11 +347,7 @@ impl HostShared {
         alias: &str,
         gate: ClaimGate,
     ) -> RuntimeHostResult<ClaimGate> {
-        let startup_ms = self
-            .startup_packages
-            .get()
-            .and_then(|packages| packages.get(&instance_id))
-            .map(ContainedTaskRequest::response_deadline_ms);
+        let startup_ms = self.startup_package_deadline_ms(instance_id)?;
         let silence = match startup_ms {
             Some(limit_ms) => self.blackout_within(instance_id, alias, limit_ms)?,
             None => self.blackout_covering(instance_id, alias)?,

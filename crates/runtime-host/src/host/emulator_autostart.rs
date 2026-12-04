@@ -873,7 +873,7 @@ impl HostShared {
         &self,
         at: Location,
     ) -> RuntimeHostResult<Vec<(InstanceId, String)>> {
-        let mut candidates = self.emulator_autostart()?.to_vec();
+        let mut candidates = self.emulator_autostart()?;
         // By alias: the registry's aliases are unique.
         let others = lock(&self.registered_instances, at)?
             .values()

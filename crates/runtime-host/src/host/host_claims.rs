@@ -165,6 +165,17 @@ pub(super) struct InstanceWorkers {
     failures_for_test: BTreeMap<InstanceId, RuntimeHostError>,
 }
 
+impl InstanceWorkers {
+    /// Workflow #513 B1-0, tests only: the names of the workers' threads.
+    #[cfg(test)]
+    pub(super) fn names_for_test(&self) -> BTreeSet<String> {
+        self.threads
+            .iter()
+            .filter_map(|thread| thread.thread().name().map(str::to_owned))
+            .collect()
+    }
+}
+
 /// W-2: creates one worker per registered device. It runs at host start, before the
 /// daemon-start preparation, so a preparation's ladder already has a worker. Workflow #437
 /// MAPP-1b (`contracts/device-group.md`, "One queue, one worker, one lease per device"): the
@@ -195,6 +206,8 @@ pub(super) fn spawn_instance_workers(shared: &Arc<HostShared>) -> RuntimeHostRes
             RuntimeErrorCode::RuntimeHalted,
         )
     };
+    // Workflow #513 B1-0: the group names, read from the instance table before the workers' lock.
+    let group_names = shared.device_group_names()?;
     let mut workers = lock(&shared.instance_workers, HostLocation::SpawnInstanceWorkers)?;
     for (device, aliases) in devices {
         let name = match aliases.as_slice() {
@@ -202,7 +215,7 @@ pub(super) fn spawn_instance_workers(shared: &Arc<HostShared>) -> RuntimeHostRes
             members => {
                 let group = members
                     .iter()
-                    .find_map(|alias| shared.device_group_names.get(alias))
+                    .find_map(|alias| group_names.get(alias))
                     .ok_or_else(spawn_failed)?;
                 format!("actingd-device-{group}")
             }

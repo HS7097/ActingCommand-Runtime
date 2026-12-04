@@ -662,15 +662,6 @@ pub(super) fn start_with(
                 )
             })
             .collect(),
-        registry_modes: instances
-            .iter()
-            .map(|instance| {
-                (
-                    instance.alias.to_owned(),
-                    ScheduledExecutionMode::DeviceRegistry,
-                )
-            })
-            .collect(),
         cadence: PolicyCadence::default(),
     };
     (host, policy, clock)
