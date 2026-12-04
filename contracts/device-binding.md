@@ -741,10 +741,16 @@ preparation").
 - **The application commands** (Workflow #479 IOS-APP, since 0.12.111). A bound iOS handset's
   application command (launch, stop, restart of the configured bundle) runs one `acib` child per
   command, from the program, under the salt and through the launcher of "The capture": `acib
-  launch ... --bundle <bundle> --timeout-ms 15000` (no `--relaunch`); `acib stop ... --bundle
-  <bundle> --via archived --timeout-ms 15000`, the way always named; a restart a stop, then a
-  launch, no launch after a failed stop. A stop is done only when its answer says the application
-  does not run. A failure is `application_backend_operation_failed` caused by
+  launch ... --bundle <bundle> --via appservice --timeout-ms 15000` (no `--relaunch`); `acib stop
+  ... --bundle <bundle> --via appservice --signal kill --timeout-ms 15000`; a restart a stop, then
+  a launch, no launch after a failed stop. Since Workflow #479 IOS-APPSVC-RT (0.12.131, the
+  coordinator's ruling) both take `acib`'s application service way in place of the instruments
+  server's process control, through which a launched application hung on a phone some minutes
+  later; the way and the signal are always named, and no setting brings the earlier way back. A
+  stop is done only when its answer says the application does not run (`acib`'s looks at the
+  instruments server's list after the signals); a launch's `service_*` words are the application
+  service's (`ios_application_service_failed`), a stop's the instruments server's
+  (`ios_instruments_server_failed`). A failure is `application_backend_operation_failed` caused by
   `application_ios_failed` (required `ios_application_problem`; `acib`'s word and stage in
   `acib_problem`, `acib_application_stage`), not fatal: that command alone fails and nothing is
   fenced, but a child whose end cannot be confirmed (`acib_not_ended`) fences that instance alone,

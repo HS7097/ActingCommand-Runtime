@@ -98,7 +98,7 @@ fn released() -> Child {
 fn stopped() -> Child {
     Child::answering(
         format!(
-            "{{\"command\":\"stop\",\"device\":3,\"bundle\":\"{BUNDLE}\",\"via\":\"archived\",\"installed\":true,\"was_running\":true,\"signalled\":[2357],\"remaining\":[],\"running\":false,\"extension_pids\":[],\"located\":181}}\n"
+            "{{\"command\":\"stop\",\"device\":3,\"bundle\":\"{BUNDLE}\",\"via\":\"appservice\",\"signal\":\"kill\",\"installed\":true,\"was_running\":true,\"signalled\":[2357],\"replies\":[{{\"pid\":2357,\"reply\":\"answered\"}}],\"remaining\":[],\"running\":false,\"extension_pids\":[],\"located\":181,\"reached\":{{\"kill_requests\":true,\"look_connection\":true,\"looks_after_kills\":true}}}}\n"
         )
         .into_bytes(),
         true,
@@ -108,7 +108,7 @@ fn stopped() -> Child {
 fn launched() -> Child {
     Child::answering(
         format!(
-            "{{\"command\":\"launch\",\"device\":3,\"bundle\":\"{BUNDLE}\",\"relaunch\":false,\"installed\":true,\"pid\":2358}}\n"
+            "{{\"command\":\"launch\",\"device\":3,\"bundle\":\"{BUNDLE}\",\"via\":\"appservice\",\"relaunch\":false,\"installed\":true,\"pid\":2358}}\n"
         )
         .into_bytes(),
         true,

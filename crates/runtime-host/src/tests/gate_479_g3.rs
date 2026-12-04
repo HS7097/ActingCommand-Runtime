@@ -56,9 +56,8 @@ const OTHER_SHAPE: &str = "{\"command\":\"front\",\"device\":3,\"front\":\"not_i
 /// `acib front`'s answer when the application's state was not heard (status 1).
 const UNHEARD: &str =
     "{\"command\":\"front\",\"device\":3,\"front\":\"unknown\",\"problem\":\"state_not_heard\"}";
-const STOPPED: &str = "{\"command\":\"stop\",\"device\":3,\"via\":\"archived\",\"installed\":true,\"was_running\":true,\"running\":false}";
-const LAUNCHED: &str =
-    "{\"command\":\"launch\",\"device\":3,\"relaunch\":false,\"installed\":true,\"pid\":2358}";
+const STOPPED: &str = "{\"command\":\"stop\",\"device\":3,\"via\":\"appservice\",\"signal\":\"kill\",\"installed\":true,\"was_running\":true,\"running\":false}";
+const LAUNCHED: &str = "{\"command\":\"launch\",\"device\":3,\"via\":\"appservice\",\"relaunch\":false,\"installed\":true,\"pid\":2358}";
 const TAPPED: &str = "{\"command\":\"tap\",\"device\":3,\"gesture\":{\"cleared\":true,\"pressed\":true,\"reports\":1,\"ended\":\"completed\",\"released\":true}}";
 const RELEASED: &str = "{\"command\":\"release\",\"device\":3,\"cleared\":true,\"stream\":{\"start_sent\":true,\"stopped\":true}}";
 

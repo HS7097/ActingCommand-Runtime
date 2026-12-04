@@ -2067,7 +2067,7 @@
     },
     "acib_problem": {
       "type": "vocab:acib_problem",
-      "description": "acib's own word for a refused or failed screenshot, kept beside the cause it maps to; never its error text (Workflow #479 F-3a). Workflow #479 IOS-APP: also beside application_ios_failed, acib's word of the device, the tunnel or the instruments server for a launch or a stop. Workflow #479 IOS-RUN: also beside input_ios_failed (its word of the device, the tunnel or the display and HID services) and beside application_foreground_unknown of an iOS handset (its word of the device, the tunnel or the instruments server for acib front)."
+      "description": "acib's own word for a refused or failed screenshot, kept beside the cause it maps to; never its error text (Workflow #479 F-3a). Workflow #479 IOS-APP: also beside application_ios_failed, acib's word of the device, the tunnel or a service inside it (Workflow #479 IOS-APPSVC-RT: the application service of a launch, the instruments server of a stop) for a launch or a stop. Workflow #479 IOS-RUN: also beside input_ios_failed (its word of the device, the tunnel or the display and HID services) and beside application_foreground_unknown of an iOS handset (its word of the device, the tunnel or the instruments server for acib front)."
     },
     "acib_stage": {
       "type": "vocab:acib_stage",
@@ -2075,7 +2075,7 @@
     },
     "ios_application_problem": {
       "type": "vocab:ios_application_problem",
-      "description": "Why an iOS handset's application command through acib launch or acib stop --via archived failed, the one cause beside application_ios_failed (Workflow #479 IOS-APP)."
+      "description": "Why an iOS handset's application command through acib launch or acib stop failed (Workflow #479 IOS-APPSVC-RT: both --via appservice, a stop --signal kill), the one cause beside application_ios_failed (Workflow #479 IOS-APP)."
     },
     "acib_application_stage": {
       "type": "vocab:acib_application_stage",
@@ -7920,7 +7920,7 @@
       }
     },
     "ios_application_problem": {
-      "description": "Why an iOS handset's application command through acib failed, the one cause beside application_ios_failed: a word of acib's of the device, the tunnel or the instruments server mapped to the cause its step names (the word kept in acib_problem), a word of the application's own steps a cause of its own, or what the Runtime saw of the child, each word one cause (Workflow #479 IOS-APP, contracts/device-binding.md, An iOS handset, The application commands).",
+      "description": "Why an iOS handset's application command through acib failed, the one cause beside application_ios_failed: a word of acib's of the device, the tunnel or a service inside it mapped to the cause its step names (the word kept in acib_problem), a word of the application's own steps a cause of its own, or what the Runtime saw of the child, each word one cause (Workflow #479 IOS-APP, contracts/device-binding.md, An iOS handset, The application commands).",
       "tokens": {
         "ios_device_not_listed": {
           "description": "No phone usbmuxd lists has the handset's key (acib: device_key_unknown, device_not_listed)."
@@ -7935,7 +7935,10 @@
           "description": "A lockdown session, a service it starts, the tunnel or its remote service discovery failed (acib: lockdown_unreachable, lockdown_read_failed, lockdown_value_unexpected, session_refused, service_refused, tunnel_failed, rsd_unreachable, rsd_handshake_failed)."
         },
         "ios_instruments_server_failed": {
-          "description": "The instruments server is not listed, could not be reached or its first message failed (acib: service_not_listed, service_unreachable, service_handshake_failed; acib answers service_unreachable also for a service a lockdown session starts, which the Runtime cannot tell apart)."
+          "description": "The instruments server, whose list a stop looks at, is not listed, could not be reached or its first message failed (acib: service_not_listed, service_unreachable, service_handshake_failed of a stop; acib answers a stop's service_not_listed also when the handshake lists no application service, and service_unreachable also for a service a lockdown session starts, which the Runtime cannot tell apart)."
+        },
+        "ios_application_service_failed": {
+          "description": "The application service, which a launch asks, is not listed, could not be reached or its handshake failed (acib: service_not_listed, service_unreachable, service_handshake_failed of a launch; acib answers service_unreachable also for a service a lockdown session starts, which the Runtime cannot tell apart) (Workflow #479 IOS-APPSVC-RT)."
         },
         "ios_application_lookup_failed": {
           "description": "The installation proxy's lookup of the bundle failed (acib: application_lookup_failed)."
@@ -7956,7 +7959,7 @@
           "description": "A stop's first look did not tell which entry is the application itself, and nothing was sent (acib: application_entry_ambiguous)."
         },
         "ios_application_launch_failed": {
-          "description": "The instruments server's launch failed; it may still have started the application (acib: launch_failed)."
+          "description": "The application service's launch failed; it may still have started the application (acib: launch_failed)."
         },
         "ios_application_still_running": {
           "description": "After a stop the application still runs: acib's still_running, or a stop whose answer says it runs; a restart sends no launch then."
@@ -8015,7 +8018,7 @@
           "description": "The remote service discovery handshake."
         },
         "service_connection": {
-          "description": "The connection inside the tunnel to the instruments server's port."
+          "description": "The connection inside the tunnel to the instruments server's port (of a launch, to the application service's port, and its handshake)."
         },
         "server_first_message": {
           "description": "The instruments server's first message."
@@ -8024,10 +8027,10 @@
           "description": "The device information channel's request and the list of running processes (a stop's first look)."
         },
         "launch_request": {
-          "description": "The process control channel's request, the launch request and its answer."
+          "description": "The application service's launch request and its answer."
         },
         "kill_requests": {
-          "description": "The process control channel's request and one kill request per process of the application."
+          "description": "The connection to the application service, its handshake, and one signal request per process of the application, each answer waited for."
         },
         "kill_replies": {
           "description": "The server's answer to each kill request."

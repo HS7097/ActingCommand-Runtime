@@ -1230,8 +1230,9 @@ impl ExecutionBackendEntry {
 
     /// Workflow #479 IOS-APP (`contracts/device-binding.md`, "An iOS handset", "The application
     /// commands"): `action` on the configured application (its bundle) of an iOS handset bound by
-    /// its key (`binding`), through the registration's `acib`: `acib launch`, `acib stop --via
-    /// archived`, a restart a stop then a launch. An unbound one is refused as every unbound
+    /// its key (`binding`), through the registration's `acib`: `acib launch --via appservice`,
+    /// `acib stop --via appservice --signal kill`, a restart a stop then a launch (Workflow #479
+    /// IOS-APPSVC-RT, 0.12.131). An unbound one is refused as every unbound
     /// handset is; a registration that names no source knows no `acib` (`acib_missing`).
     fn control_ios_application(
         &self,
@@ -1825,7 +1826,7 @@ fn device_system_capability_profile(
                 return EmulatorCapabilityEvidence::new(
                     capability,
                     EmulatorCapabilityAvailability::Unverified,
-                    "Implementation selected: one acib child per command, from the install root's tools\\acib.exe: acib launch, acib stop --via archived, a restart a stop then a launch (a stop that leaves the application running fails). Version, assets, connection and device availability have not been verified. Execution requires the existing Runtime admission and backend checks.",
+                    "Implementation selected: one acib child per command, from the install root's tools\\acib.exe: acib launch --via appservice, acib stop --via appservice --signal kill, a restart a stop then a launch (a stop that leaves the application running fails). Version, assets, connection and device availability have not been verified. Execution requires the existing Runtime admission and backend checks.",
                     IOS_APPLICATION_LIFECYCLE,
                 )?
                 .with_implementation(EmulatorCapabilityImplementation::Supported);
