@@ -2333,6 +2333,12 @@ pub(crate) struct PolicyHost {
     /// replaced with its explanation ([`Self::kept_goal_needs`]). Memory only; a host starts with
     /// none.
     goal_needs: Option<crate::goal_page_needs::KeptGoalNeeds>,
+    /// #503 REFRESH-MISS (the coordinator's rulings of 12-05, rule 3): the ledger sequence of the
+    /// latest admission the dispatch journal held when the scheduler workbench's check last found
+    /// a game in use's package files changed ([`Self::note_package_files_changed`]); the fact
+    /// refresh runs admitted at or before it are none of the runs a key's wait counts
+    /// ([`Self::refresh_runs`]). Memory only; a host starts with none.
+    refresh_files_changed_through: Option<u64>,
 }
 
 /// #455 RR3e ruling 2: the task a scheduled run of which published a list record, and that
@@ -2947,6 +2953,7 @@ impl PolicyHost {
             remedy_window_ends: Mutex::new(BTreeMap::new()),
             list_readers: BTreeMap::new(),
             goal_needs: None,
+            refresh_files_changed_through: None,
         };
         match tagged {
             // Workflow #422 LN-4 (§11.6): no record counts as written, so the start's
@@ -5946,6 +5953,7 @@ impl PolicyHost {
         let profiles = &catalog.catalog().activity.profiles;
         let mut readers = Vec::new();
         let mut instance_holds = BTreeMap::new();
+        let mut refresh_runs = self.refresh_runs(facts.ledger_position)?;
         for instance in &facts.instances {
             // Workflow #437 MAPP-1b: a member another member keeps from its device is held too;
             // MAPP-2b: and a member in its switch cooldown (position 2, no fact refresh demand).
@@ -5999,6 +6007,10 @@ impl PolicyHost {
                 last_failure_code: self
                     .control
                     .latest_failure_code(FACT_REFRESH_TASK_ID, &instance.instance_id),
+                // #503 REFRESH-MISS: its settled runs, which tell the keys they left unknown.
+                runs: refresh_runs
+                    .remove(&instance.instance_id)
+                    .unwrap_or_default(),
             });
         }
         Ok(FactRefreshInputs {
@@ -6008,6 +6020,69 @@ impl PolicyHost {
             instance_holds,
             idle_closed: context.idle_closed.clone(),
         })
+    }
+
+    /// #503 REFRESH-MISS (the coordinator's rulings of 12-05; `contracts/scheduling/README.md`,
+    /// "Fact refresh", "A key a reading left unknown"): by instance alias, the settled runs of the
+    /// instance's recognition maintenance package the dispatch journal holds at the ledger
+    /// position `through` (each pair's latest admitted dispatches), in the order of their admission
+    /// ([`admission_order`]): each one's admission instant, its run's end (its execution's
+    /// observation), whether it succeeded, and the keys its recorded reasons requested
+    /// (`fact_refresh_requested`). A dispatch admitted at or before the latest check of the
+    /// scheduler workbench that found a game in use's package files changed
+    /// ([`Self::note_package_files_changed`]) ran the files of before and is left out: the keys
+    /// such runs left unknown are read again at the reading's own pace. Memory only; nothing is
+    /// recorded. A completed dispatch without its admission or execution stops the Runtime, as
+    /// the task snapshots' projection does.
+    fn refresh_runs(
+        &self,
+        through: u64,
+    ) -> RuntimeHostResult<BTreeMap<String, Vec<actingcommand_policy::RefreshRun>>> {
+        let mut settled = self
+            .seen_dispatches
+            .values()
+            .filter(|dispatch| {
+                dispatch.data.task_id == FACT_REFRESH_TASK_ID
+                    && dispatch
+                        .completed_sequence
+                        .is_some_and(|sequence| sequence <= through)
+                    && dispatch.admitted_sequence.is_some_and(|sequence| {
+                        self.refresh_files_changed_through
+                            .is_none_or(|changed| sequence > changed)
+                    })
+            })
+            .map(|dispatch| (admission_order(dispatch), dispatch))
+            .collect::<Vec<_>>();
+        settled.sort_by_key(|(order, _)| *order);
+        let mut runs = BTreeMap::<String, Vec<actingcommand_policy::RefreshRun>>::new();
+        for (_, dispatch) in settled {
+            let admission = dispatch.admission.as_ref().ok_or_else(|| {
+                fatal(
+                    HostCode::PolicyDispatchAdmissionMissing,
+                    HostLocation::ProjectPolicyTaskState,
+                )
+            })?;
+            let execution = dispatch.execution.as_ref().ok_or_else(|| {
+                fatal(
+                    HostCode::PolicyExecutionOutcomeMissing,
+                    HostLocation::ProjectPolicyTaskState,
+                )
+            })?;
+            runs.entry(dispatch.data.instance_id.clone())
+                .or_default()
+                .push(actingcommand_policy::RefreshRun {
+                    dispatched_at_unix_ms: admission.activity.admitted_at_unix_ms,
+                    ended_at_unix_ms: execution.observed_at_unix_ms,
+                    succeeded: matches!(
+                        execution.outcome,
+                        PolicyExecutionOutcome::Succeeded { .. }
+                    ),
+                    requested_keys: crate::fact_refresh::keys_requested(
+                        dispatch.data.reasons.iter().map(|reason| &reason.0),
+                    ),
+                });
+        }
+        Ok(runs)
     }
 
     /// Workflow #411 B15 R4 (model-b15 §9.2): the remedy plan at `time` on `facts` (an
@@ -6364,9 +6439,17 @@ impl PolicyHost {
 
     /// #503 PLACE-R (register §1.569, ruling 2): the scheduler workbench's check found the files of
     /// a game in use's packages changed, the catalogue activated or not, so the remedy table is
-    /// built again by the next evaluation (`RemedyState::note_package_files_changed`).
+    /// built again by the next evaluation (`RemedyState::note_package_files_changed`). #503
+    /// REFRESH-MISS (rule 3): and every fact refresh run admitted so far ran the files of before,
+    /// so no key's wait counts it any more ([`Self::refresh_runs`]).
     pub(crate) fn note_package_files_changed(&mut self) {
         self.remedies.note_package_files_changed();
+        self.refresh_files_changed_through = self
+            .seen_dispatches
+            .values()
+            .filter_map(|dispatch| dispatch.admitted_sequence)
+            .max()
+            .max(self.refresh_files_changed_through);
     }
 
     /// Workflow #513 B1-1b (the coordinator's ruling): an instance was added while the Runtime

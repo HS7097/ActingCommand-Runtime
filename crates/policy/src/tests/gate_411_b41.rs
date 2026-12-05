@@ -525,6 +525,7 @@ fn refresh_inputs() -> FactRefreshInputs {
             dispatched_today: 0,
             last_failure_code: None,
             problem: None,
+            runs: Vec::new(),
         }],
         instance_facts_loaded_at_unix_ms: None,
         instance_holds: BTreeMap::new(),

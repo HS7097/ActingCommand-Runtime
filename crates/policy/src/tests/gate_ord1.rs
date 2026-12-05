@@ -642,6 +642,7 @@ fn ord1b_t9_a_waiting_members_fact_refresh_takes_the_default() {
             dispatched_today: 0,
             last_failure_code: None,
             problem: None,
+            runs: Vec::new(),
         }];
         let evaluation = world.round().0;
         assert_eq!(dispatched(&evaluation), [(A1, A)], "{default_ms:?}");

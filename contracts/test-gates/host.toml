@@ -5830,3 +5830,12 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_479_ios_black::ios_black_h7_a_hops_arrival_wait_goes_on_across_black_pictures",
 ]
 incident = ["#479 IOS-BLACK"]
+
+# #503 REFRESH-MISS (0.12.136; the coordinator's rulings of 12-05; contracts/scheduling/README.md, "Fact refresh", "A key a reading left unknown"), the host's half, on gate_384_d2s4's chain fixture (the catalog's task reads a key the instance never had), a manual Runtime clock and a fake device, no clock read: the reading is dispatched, admitted and settled as a success that publishes nothing, and the host hands the scheduler its settled runs from the dispatch journal (admission, end, the keys its recorded reasons requested). After the first such run the key waits the minimum interval from the run's end: a millisecond before nothing is dispatched and the task waits fact_refresh_unresolved (fix round 1) with that end as next_eligible_unix_ms, no gate_code and no failure_code, and at it the reading is dispatched; after the second in a row the key waits twice the minimum interval from that run's end: past the reading's own minimum interval nothing is dispatched, and at the wait's end it is (h1). After two such runs, what a check of the scheduler workbench notes when it finds a game in use's package files changed starts the count again: the reading is dispatched at its own minimum interval's end (h2).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_503_refresh_miss::refresh_miss_h1_a_reading_that_leaves_its_key_unknown_waits_longer_after_each_run",
+    "actingcommand-runtime-host::lib::tests::gate_503_refresh_miss::refresh_miss_h2_a_check_that_finds_the_package_files_changed_starts_the_count_again",
+]
+incident = ["#503 REFRESH-MISS"]
