@@ -498,6 +498,17 @@ impl HostShared {
         .is_some_and(|run| !run.abandoned))
     }
 
+    /// Workflow #513 B1-3a: whether a policy run of `instance_id` is registered at all, held by
+    /// its worker or abandoned until the reconciliation settles it: a removal waits for neither.
+    pub(super) fn policy_run_registered(&self, instance_id: InstanceId) -> RuntimeHostResult<bool> {
+        Ok(lock(
+            &self.policy_runs_in_flight,
+            HostLocation::ReadPolicyRunsInFlight,
+        )?
+        .runs
+        .contains_key(&instance_id))
+    }
+
     /// Workflow #427-A: whether a worker still holds any policy run: an install drain and a
     /// shutdown decision wait for it.
     pub(super) fn any_policy_run_working(&self) -> RuntimeHostResult<bool> {

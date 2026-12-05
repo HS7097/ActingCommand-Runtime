@@ -211,6 +211,14 @@ pub(crate) struct FailurePairs {
 }
 
 impl FailurePairs {
+    /// Workflow #513 B1-3a: every pair of `instance_id`, an instance removed while the Runtime
+    /// runs, and its successes, as a start (with none) holds nothing of it.
+    pub(crate) fn forget_instance(&mut self, instance_id: InstanceId) {
+        self.succeeded.remove(&instance_id);
+        self.pairs
+            .retain(|(instance, _), _| *instance != instance_id);
+    }
+
     /// The pair of `task_id` on `instance_id` settled as `settlement` under `rule`; `config` gives
     /// the intervals. Returns the record the settlement writes: the wait a failure after the first
     /// in a row set, or the pair's being set aside, said once per window.

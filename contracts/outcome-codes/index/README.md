@@ -22,16 +22,16 @@ here.
 
 | Status | Codes |
 |---|---:|
-| active | 4049 |
+| active | 4050 |
 | retired | 95 |
-| all | 4144 |
+| all | 4145 |
 
 ## Active codes by category
 
 | Category | Codes |
 |---|---:|
 | success | 126 |
-| info | 256 |
+| info | 257 |
 | warning | 213 |
 | error | 3439 |
 | fatal | 15 |
@@ -40,12 +40,12 @@ here.
 
 | Active codes | Codes |
 |---|---:|
-| `common_causes` and `handling` both written | 907 |
+| `common_causes` and `handling` both written | 908 |
 | one of the two written, the other `TBD` or empty | 4 |
 | neither written (`TBD` or empty) | 3138 |
 | `settled` | 153 |
-| `pending` | 3896 |
-| all active codes | 4049 |
+| `pending` | 3897 |
+| all active codes | 4050 |
 
 ## By owner
 
@@ -76,9 +76,9 @@ here.
 | [runtime-client](runtime-client.md) | 211 | 209 | 5 | 0 |
 | [runtime-config](runtime-config.md) | 11 | 11 | 11 | 0 |
 | [runtime-database](runtime-database.md) | 51 | 51 | 2 | 0 |
-| [runtime-host](runtime-host.md) | 1242 | 1195 | 279 | 6 |
+| [runtime-host](runtime-host.md) | 1243 | 1196 | 280 | 6 |
 | [runtime-state](runtime-state.md) | 176 | 176 | 0 | 0 |
 | [scheduler](scheduler.md) | 14 | 14 | 0 | 0 |
 | [selection-policy](selection-policy.md) | 27 | 27 | 0 | 0 |
 | [vision-ffi](vision-ffi.md) | 4 | 4 | 1 | 0 |
-| all | 4144 | 4049 | 907 | 153 |
+| all | 4145 | 4050 | 908 | 153 |

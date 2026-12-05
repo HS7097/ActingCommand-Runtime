@@ -335,6 +335,16 @@ impl InstanceRegistry for Table {
             })
         })
     }
+
+    /// Workflow #513 B1-3a: the fake provider keeps every instance it holds; a retirement is
+    /// noted as the alias prefixed with `-` among the registrations.
+    fn retire_registered(&self, alias: &str, _instance_id: InstanceId) -> RuntimeHostResult<()> {
+        self.registered
+            .lock()
+            .expect("the registrations")
+            .push(format!("-{alias}"));
+        Ok(())
+    }
 }
 
 /// One host of the test with its reader and its table.
@@ -829,8 +839,9 @@ fn assert_refusal_records_alone(host: &RuntimeHost, request_id: RequestId, label
 // recorded as its client command, `command.received` and `command.rejected` alone, and the summary,
 // the Runtime's facts and the backend table as they were: a part named (`candidate_name_invalid`);
 // a hash out of form, and one the read file does not have (`config_changed`); a change that is no
-// add (C changed, B removed, no change), and an add whose entry the first-start rule does not hold
-// (`unsupported_change`); the reader's refusals as they are (`not_single_instance`, and
+// add (C changed, no change; Workflow #513 B1-3a: a removal is applied, `remove.rs`), and an add
+// whose entry the first-start rule does not hold (`unsupported_change`); the reader's refusals as
+// they are (`not_single_instance`, and
 // `candidate_invalid` for a resource package a start refuses); an add bound by discovery whose
 // discovery fails (`discovery_failed`); an add over which B's instruction value would be
 // superseded (`other_instances_affected`); an add whose subsystems are not those in use
@@ -889,12 +900,6 @@ fn b1_1b_4_a_refused_apply_records_its_refusal_alone_and_changes_nothing() {
             APPLIED,
             None,
             kind_of(InstanceChangeKind::Change, Some((A, 0))),
-            InstanceChangeProblem::UnsupportedChange,
-        ),
-        (
-            APPLIED,
-            None,
-            kind_of(InstanceChangeKind::Remove, Some((B, 1))),
             InstanceChangeProblem::UnsupportedChange,
         ),
         (
@@ -1643,3 +1648,5 @@ fn b1_1b_5_an_added_games_new_generation_leaves_a_dispatched_run_and_dispatches_
 
 // Workflow #513 B1-H1 (0.12.134): a bound Android handset added on this module's bench.
 mod handset;
+// Workflow #513 B1-3a (0.12.137): one instance removed, on this module's bench.
+mod remove;

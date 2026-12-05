@@ -303,6 +303,85 @@ impl HostShared {
         Ok(())
     }
 
+    /// Workflow #513 B1-3a (`instance_remove.rs`): the retirement of one instance removed while
+    /// the Runtime runs, the reverse of [`Self::admit_instance_live`]. The caller holds the
+    /// policy's lock (`policy`); under it the policy inputs' and then the registered set's (lock
+    /// order `policy` -> `policy_inputs` -> `registered_instances`, the instance table and the
+    /// backend table's map leaves under them, all let go on return): its backend entry retired
+    /// from `registry`, its registration out of the registered set and its record out of the
+    /// table, the place of each record left numbered again by the applied file's order
+    /// (`instance_order`, `emulator_autostart`) as a start of that file numbers it (the
+    /// coordinator's ruling: numbering again is no change of another instance), and the policy
+    /// inputs replaced by `policy_inputs`, the applied file's; the remedy table, with its variable
+    /// table, is marked to be built again by the next evaluation over the instances those inputs
+    /// name. An evaluation reads the inputs and the registered set under the policy's lock, so it
+    /// sees both before the change or both after it. An instance the registered set or the table
+    /// does not hold, and a retirement before the start's admission ended, are the Runtime's own
+    /// failures. Nothing is recorded.
+    pub(super) fn retire_instance_live(
+        &self,
+        policy: &mut PolicyHost,
+        instance_id: InstanceId,
+        registry: &dyn crate::InstanceRegistry,
+        order: (&[String], &[String]),
+        policy_inputs: Option<PolicyInputSnapshot>,
+    ) -> RuntimeHostResult<()> {
+        let (instance_order, emulator_autostart) = order;
+        let mut inputs = lock(
+            &self.policy_inputs,
+            HostLocation::PrepareRegisteredInstances,
+        )?;
+        let mut registered = lock(
+            &self.registered_instances,
+            HostLocation::PrepareRegisteredInstances,
+        )?;
+        let not_held = || {
+            RuntimeHostError::fatal(
+                HostCode::RuntimeInstanceIdentityMismatch,
+                HostLocation::PrepareRegisteredInstances,
+                RuntimeErrorCode::RuntimeHalted,
+            )
+        };
+        let alias = registered
+            .get(&instance_id)
+            .map(|known| known.instance_alias.clone())
+            .ok_or_else(not_held)?;
+        {
+            let table = self.instance_table(HostLocation::PrepareRegisteredInstances)?;
+            if !table.admitted || !table.records.contains_key(&instance_id) {
+                return Err(not_held());
+            }
+        }
+        registry.retire_registered(&alias, instance_id)?;
+        registered.remove(&instance_id);
+        {
+            let positions = file_positions(instance_order, emulator_autostart, &registered);
+            let mut table = self.instance_table(HostLocation::PrepareRegisteredInstances)?;
+            table.records.remove(&instance_id);
+            for (kept, record) in &mut table.records {
+                if let Some(position) = positions.get(kept) {
+                    record.file_position = *position;
+                }
+            }
+        }
+        if let Some(applied) = &policy_inputs {
+            policy.note_instances_changed(&applied.facts().instances);
+        }
+        *inputs = policy_inputs;
+        Ok(())
+    }
+
+    /// Workflow #513 B1-3a: whether `instance_id` is a member of a device group: its entry names a
+    /// `device_group`, its device key is another instance's id, or another instance keys its
+    /// device.
+    pub(super) fn in_device_group(&self, instance_id: InstanceId) -> RuntimeHostResult<bool> {
+        let table = self.instance_table(HostLocation::ApplyInstanceChange)?;
+        let named = table.records.get(&instance_id).is_some_and(|record| {
+            record.device_group_name.is_some() || record.device_key != instance_id
+        });
+        Ok(named || table.device_members(table.device_key(instance_id)).len() > 1)
+    }
+
     /// Workflow #513 B1-0: the end of the start's admission, once every registered instance was
     /// admitted; from here on the start's settings are read from the table.
     pub(super) fn end_instance_admission_on_start(&self) -> RuntimeHostResult<()> {

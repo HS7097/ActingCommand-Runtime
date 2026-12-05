@@ -192,11 +192,22 @@ impl HostShared {
 
     fn run_monitor_probe(&self, probe: &DueMonitorProbe) -> RuntimeHostResult<()> {
         let started_at_unix_ms = unix_ms_now()?;
-        let instance = self.monitor_instance(&probe.instance_alias)?;
+        // Workflow #513 B1-3a: a probe read due before its instance was removed while the Runtime
+        // runs (the removal retires the monitor's alias before the instance's registration, both
+        // under the instance's admission guard) finds the alias gone, before or under the guard:
+        // nothing is probed or recorded.
+        let instance = match self.monitor_instance(&probe.instance_alias) {
+            Ok(instance) => instance,
+            Err(_) if !self.monitor_admits(&probe.instance_alias)? => return Ok(()),
+            Err(error) => return Err(error),
+        };
         let instance_guard = self
             .instance_guard(instance.instance_id())
             .map_err(|failure| *failure.error)?;
         let admission = lock(&instance_guard, HostLocation::LockInstanceAdmission)?;
+        if !self.monitor_admits(&probe.instance_alias)? {
+            return Ok(());
+        }
         if instance.provenance() != ExecutionBackendProvenance::PhysicalDevice {
             return Err(RuntimeHostError::fatal(
                 HostCode::FixtureMonitorScopeForbidden,
@@ -798,6 +809,11 @@ impl HostShared {
             }
             Err(_) => Ok(()),
         }
+    }
+
+    /// Workflow #513 B1-3a: whether the monitor registry still admits `instance_alias`.
+    fn monitor_admits(&self, instance_alias: &str) -> RuntimeHostResult<bool> {
+        Ok(lock(self.monitor_registry()?, HostLocation::ReadDueMonitors)?.allows(instance_alias))
     }
 
     fn monitor_instance(&self, instance_alias: &str) -> RuntimeHostResult<RegisteredInstance> {

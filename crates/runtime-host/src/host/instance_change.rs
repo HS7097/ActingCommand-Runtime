@@ -2,7 +2,11 @@
 
 //! Workflow #513 B1-1a (the coordinator's shape for changing instances while the Runtime runs):
 //! `ApplyInstanceChange`, its dry run. Workflow #513 B1-1b: its apply, of one instance added
-//! (`instance_add.rs`).
+//! (`instance_add.rs`). Workflow #513 B1-3a: and of one instance removed (`instance_remove.rs`);
+//! a dry run of a removal answers it as of any change, but a removal of a handset, of a member of
+//! a device group, or of an instance the Runtime does not hold is `unsupported_change` naming it
+//! (`HostShared::removal_refusal`), in a dry run and an apply alike, so it takes the restart path.
+//! A dry run is not refused because the instance is not quiet: only an apply judges that.
 //!
 //! - **The file is the one source.** The host does not know the daemon's configuration format.
 //!   The daemon hands it an [`InstanceReassembler`] (`RuntimeHostConfig::with_instance_reassembler`)
@@ -375,7 +379,7 @@ impl HostShared {
     /// nothing and changes nothing: the completed receipt carries the change and no terminal;
     /// every refusal is Denied `instance_change_refused` with no record, and a failure of the
     /// host's own fails the request as any request's own failure does. Workflow #513 B1-1b: an
-    /// apply is `instance_add.rs`'s.
+    /// apply is `instance_add.rs`'s (Workflow #513 B1-3a: a removal's, `instance_remove.rs`'s).
     pub(super) fn apply_instance_change(
         &self,
         original: &RuntimeRequest,
@@ -385,7 +389,7 @@ impl HostShared {
         dry_run: bool,
     ) -> Result<OperationSuccess, RequestFailure> {
         if !dry_run {
-            return self.apply_added_instance(original, validated, config_sha256, part);
+            return self.apply_instance_change_live(original, validated, config_sha256, part);
         }
         let _gate = lock(
             &self.instance_change_gate,
@@ -410,6 +414,13 @@ impl HostShared {
             .map_err(InstanceChangeRefusal::denied)?;
         if candidate.config_sha256 != config_sha256 {
             return Err(InstanceChangeRefusal::new(InstanceChangeProblem::ConfigChanged).denied());
+        }
+        // Workflow #513 B1-3a: a removal this Runtime does not make takes the restart path.
+        if candidate.kind == InstanceChangeKind::Remove
+            && let Some((alias, instance_id)) = &candidate.instance
+            && let Some(refused) = self.removal_refusal(alias, *instance_id)?
+        {
+            return Err(refused.denied());
         }
         let target = candidate
             .instance

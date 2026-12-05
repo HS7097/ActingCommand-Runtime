@@ -538,6 +538,10 @@ fn run_daemon(arguments: Vec<std::ffi::OsString>, process_started_at: Instant) -
     for pause in host.scheduling_pause_restore() {
         lines.push_str(&daemon_lines(pause, None));
     }
+    // Workflow #513 B1-3a: each alias whose monitor records the start dropped, as a pause's.
+    for dropped in host.monitor_registry_restore() {
+        lines.push_str(&daemon_lines(dropped, None));
+    }
     write_stderr(&lines);
     let stopped = Outcome::new(ActingdCode::RuntimeStopped);
     let served = serve(host, policy);

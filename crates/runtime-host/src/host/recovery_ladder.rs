@@ -810,6 +810,18 @@ impl StabilityCounter {
         self.config = Some(config);
     }
 
+    /// Workflow #513 B1-3a: everything of `instance_id`, an instance removed while the Runtime
+    /// runs, as a start (with empty windows) holds nothing of it: its climb, its key's holder, its
+    /// windows and failures, its bursts not admitted yet and its blackout.
+    pub(super) fn forget_instance(&mut self, instance_id: InstanceId) {
+        self.climbing.remove(&instance_id);
+        self.key_holders.remove(&instance_id);
+        self.windows.remove(&instance_id);
+        self.failures.remove(&instance_id);
+        self.bursts.retain(|burst| burst.instance_id != instance_id);
+        self.silenced.remove(&instance_id);
+    }
+
     /// A ladder starts or ends its climb on `instance_id`.
     pub(super) fn set_climbing(&mut self, instance_id: InstanceId, climbing: bool) {
         if climbing {

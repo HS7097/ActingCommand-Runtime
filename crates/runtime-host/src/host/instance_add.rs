@@ -14,8 +14,9 @@
 //!   no `part` (`candidate_name_invalid`): the daemon's reader reads the configuration file
 //!   itself, as the start reads it, its sha256 the request's (`config_changed`), and judges it
 //!   with the dry run's own steps; the host makes the dry run's own checks with the same function
-//!   (`check_over_candidate`). The change must be one instance added (`unsupported_change`
-//!   otherwise: a removal, a change, no change, an iOS handset, an Android handset the private
+//!   (`check_over_candidate`). The change must be one instance added (Workflow #513 B1-3a: or one
+//!   removed, which goes on as `instance_remove.rs` says once the file is read; `unsupported_change`
+//!   otherwise: a change, no change, an iOS handset, an Android handset the private
 //!   binding file binds no device to; Workflow #513 B1-H1) whose entry the first-start rule holds
 //!   (`start_paused` true, its id not in `host.start_pause_applied`, no pause of its alias;
 //!   `unsupported_change` naming the member otherwise), alone on its device
@@ -117,6 +118,12 @@ pub(crate) enum ApplyStep {
     /// Workflow #513 B1-H1: a bound Android handset joined the device-link watch's machine (any
     /// other instance: nothing joined), before `command.validated`.
     Joined,
+    /// Workflow #513 B1-3a (`instance_remove.rs`): a removal's session closed (or it had none),
+    /// before its first record. A removal stops at `Paused` after its pause rows without the
+    /// instance are recorded, and at `Configured` after the configuration facts.
+    Closed,
+    /// Workflow #513 B1-3a: a removal's memory changed, before `command.validated`.
+    Retired,
 }
 
 /// What an apply took before its first record (module documentation).
@@ -146,11 +153,20 @@ fn refusal(problem: InstanceChangeProblem) -> InstanceChangeRefusal {
 /// The refusal or the plan of an apply; the outer error is the Runtime's own failure.
 type Planned = Result<Result<AddPlan, InstanceChangeRefusal>, RequestFailure>;
 
+/// The refusal of an apply's read of the configuration file, or what it read with the backend
+/// table that takes the change; the outer error is the Runtime's own failure.
+type ReadChange = Result<
+    Result<(AppliedConfiguration, Arc<dyn crate::InstanceRegistry>), InstanceChangeRefusal>,
+    RequestFailure,
+>;
+
 impl HostShared {
     /// Workflow #513 B1-1b (module documentation): an apply. A refusal is Denied
     /// `instance_change_refused` with its `command.rejected` and changes nothing; a completed apply
-    /// answers the change (`dry_run` false) with `command.validated` as its terminal.
-    pub(super) fn apply_added_instance(
+    /// answers the change (`dry_run` false) with `command.validated` as its terminal. Workflow
+    /// #513 B1-3a: the file read, a removal goes on as `instance_remove.rs` says, under the same
+    /// command and the same gate.
+    pub(super) fn apply_instance_change_live(
         &self,
         original: &RuntimeRequest,
         validated: &ValidatedRuntimeRequest<'_>,
@@ -168,7 +184,14 @@ impl HostShared {
             &self.instance_change_gate,
             HostLocation::ApplyInstanceChange,
         )?;
-        let plan = match self.plan_added_instance(config_sha256, part)? {
+        let (applied, registry) = match self.read_applied_change(config_sha256, part)? {
+            Ok(read) => read,
+            Err(refused) => return Err(self.refuse_instance_change(links, refused)),
+        };
+        if applied.candidate.kind == InstanceChangeKind::Remove {
+            return self.apply_removed_instance(links, applied, registry, config_sha256);
+        }
+        let plan = match self.plan_added_instance(applied, registry)? {
             Ok(plan) => plan,
             Err(refused) => return Err(self.refuse_instance_change(links, refused)),
         };
@@ -248,7 +271,7 @@ impl HostShared {
     }
 
     /// The refusal of an apply: its `command.rejected` carrying `refused`, Denied.
-    fn refuse_instance_change(
+    pub(super) fn refuse_instance_change(
         &self,
         links: EventLinksDraft,
         refused: InstanceChangeRefusal,
@@ -342,15 +365,17 @@ impl HostShared {
         .collect())
     }
 
-    /// Everything an apply does before its first record (module documentation): every refusal,
-    /// and what the records and memory take. Nothing is written.
-    fn plan_added_instance(&self, config_sha256: &str, part: Option<&str>) -> Planned {
-        let unsupported = || refusal(InstanceChangeProblem::UnsupportedChange);
+    /// An apply's read of the configuration file (module documentation), before anything that
+    /// depends on the change's kind: a Runtime without the daemon's reader or a backend table
+    /// that takes a change (`unsupported_change`), a `part` named (`candidate_name_invalid`), a
+    /// hash out of form or not the file's (`config_changed`), and the reader's own refusals.
+    /// Nothing is written.
+    fn read_applied_change(&self, config_sha256: &str, part: Option<&str>) -> ReadChange {
         let (Some(reassembler), Some(registry)) = (
             self.instance_reassembler.as_ref(),
             self.instance_registry.get(),
         ) else {
-            return Ok(Err(unsupported()));
+            return Ok(Err(refusal(InstanceChangeProblem::UnsupportedChange)));
         };
         // An apply reads the configuration file itself, never a candidate.
         if part.is_some() {
@@ -367,6 +392,18 @@ impl HostShared {
         if applied.candidate.config_sha256 != config_sha256 {
             return Ok(Err(refusal(InstanceChangeProblem::ConfigChanged)));
         }
+        Ok(Ok((applied, Arc::clone(registry))))
+    }
+
+    /// Everything an apply that adds does before its first record (module documentation), on the
+    /// file `applied` the apply read: every refusal, and what the records and memory take.
+    /// Nothing is written.
+    fn plan_added_instance(
+        &self,
+        applied: AppliedConfiguration,
+        registry: Arc<dyn crate::InstanceRegistry>,
+    ) -> Planned {
+        let unsupported = || refusal(InstanceChangeProblem::UnsupportedChange);
         let AppliedConfiguration {
             candidate,
             host,
@@ -523,7 +560,7 @@ impl HostShared {
             registered,
             record,
             binding,
-            registry: Arc::clone(registry),
+            registry,
             seed,
             new_game,
             handset,
@@ -676,7 +713,7 @@ impl HostShared {
 
     /// The process images every registered instance runs as, handed over again as the start
     /// hands them over (#503 NOISE-A).
-    fn hand_over_owned_images_of_registered(&self) -> RuntimeHostResult<()> {
+    pub(super) fn hand_over_owned_images_of_registered(&self) -> RuntimeHostResult<()> {
         let aliases = lock(
             &self.registered_instances,
             HostLocation::ApplyInstanceChange,
@@ -760,7 +797,7 @@ impl HostShared {
 
     /// Tests: the apply stops after `step` when a test armed it, as a Runtime that ends there.
     #[cfg(test)]
-    fn stop_apply_after_for_test(&self, step: ApplyStep) -> RuntimeHostResult<()> {
+    pub(super) fn stop_apply_after_for_test(&self, step: ApplyStep) -> RuntimeHostResult<()> {
         if *lock(
             &self.instance_change_stop_for_test,
             HostLocation::ApplyInstanceChange,

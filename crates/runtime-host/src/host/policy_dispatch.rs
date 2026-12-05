@@ -985,10 +985,27 @@ impl SchedulingPauseTable {
         Ok(())
     }
 
-    fn awaits_client_reset(&self, instance_alias: &str) -> bool {
+    pub(super) fn awaits_client_reset(&self, instance_alias: &str) -> bool {
         self.client_resets
             .get(instance_alias)
             .is_some_and(|connections| !connections.is_empty())
+    }
+
+    /// Workflow #513 B1-3a (`instance_remove.rs`): everything of `instance_alias`, an instance
+    /// removed while the Runtime runs, as a start of a configuration without it holds nothing of
+    /// it: its pause with its origin, mode, marks and links, its revision count, the resets its
+    /// clients owe and a player's hold. No other alias's entry and no revision of another scope
+    /// changes.
+    pub(super) fn forget_instance(&mut self, instance_alias: &str) {
+        self.instances.remove(instance_alias);
+        self.instance_revisions.remove(instance_alias);
+        self.origins.remove(&Some(instance_alias.to_owned()));
+        self.client_resets.remove(instance_alias);
+        self.player_held.remove(instance_alias);
+        self.modes.remove(instance_alias);
+        self.hand_backs.remove(instance_alias);
+        self.stage_checks.remove(instance_alias);
+        self.pause_links.remove(instance_alias);
     }
 
     pub(super) fn install_cleanup_pending(&self) -> bool {

@@ -3610,3 +3610,11 @@ tests = [
     "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::ag1_a4_a_member_added_beside_another_difference_still_takes_the_restart_path",
 ]
 incident = ["#437 AG-1"]
+
+# #513 B1-3a (0.12.137; the coordinator's ruling 67 of 12-05; contracts/runtime-interface.md, Changing one instance while the Runtime runs, "A removal"): the daemon's reader refuses the removal of a device group's member before the file's assembly, so it takes the restart path. A in no group, B and C in group g: B removed is unsupported_change naming B, keys its entry's device_group and aliases C, beside another difference of the files too; B, alone in its group, removed names no other member; A removed passes.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actingd::bin:actingcommand-actingd::instance_change::tests::b1_3a_unit_a_removed_group_member_takes_the_restart_path",
+]
+incident = ["#513 B1-3a"]

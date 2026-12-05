@@ -243,6 +243,11 @@ impl RoutineSummaryMemory {
         }
     }
 
+    /// Workflow #513 B1-3a: the buckets of `alias`, an instance removed while the Runtime runs.
+    pub(crate) fn forget_instance(&mut self, alias: &str) {
+        self.instances.remove(alias);
+    }
+
     /// Counts `run` in its instance's hour and day buckets of its settle time: one change, so
     /// the revision is raised once and both buckets carry it. `offset_ms` is the host's local
     /// offset from UTC, in milliseconds east, at an instant.

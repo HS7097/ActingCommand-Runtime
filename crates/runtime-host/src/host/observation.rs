@@ -35,6 +35,13 @@ struct ObserveMarker {
 }
 
 impl ObserveMarks {
+    /// Workflow #513 B1-3a: the latest observe frames of `instance_id`, an instance removed while
+    /// the Runtime runs, as a start (with none) holds none.
+    pub(super) fn forget_instance(&mut self, instance_id: InstanceId) {
+        self.latest
+            .retain(|(instance, _), _| *instance != instance_id);
+    }
+
     fn marker(&self, key: (InstanceId, bool), current: &ObserveMark) -> Option<ObserveMarker> {
         let previous = self.latest.get(&key)?;
         let gap = current

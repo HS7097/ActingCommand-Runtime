@@ -1376,6 +1376,17 @@ impl IdlePlanner {
         }
     }
 
+    /// Workflow #513 B1-3a: everything of `alias`, an instance removed while the Runtime runs, as a
+    /// start of a configuration without it holds nothing of it: its idle state, a startup package
+    /// kept queued and a rest's warning. Whether it held any idle state or queued package (what
+    /// the host keeps changed).
+    pub(crate) fn forget(&mut self, alias: &str) -> bool {
+        let known = self.instances.remove(alias).is_some();
+        let queued = self.startup_queued.remove(alias);
+        self.rest_undeclared.remove(alias);
+        known || queued
+    }
+
     /// W2-B: a start restores `alias` as an instance whose startup package waits queued behind a
     /// scheduling pause; the start queues it again.
     pub(crate) fn restore_startup_queued(&mut self, alias: &str) {

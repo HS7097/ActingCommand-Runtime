@@ -106,6 +106,12 @@ fn waited_for(evaluation: &PolicyEvaluation) -> BTreeMap<(String, String), &Outc
 }
 
 impl FactRefreshRecorder {
+    /// Workflow #513 B1-3a: the waits of `instance`, an instance removed while the Runtime runs,
+    /// as a start (with none) holds none; no transition is reported for them.
+    pub(crate) fn forget_instance(&mut self, instance: &str) {
+        self.waiting.retain(|(waiting, _), _| waiting != instance);
+    }
+
     /// #486 ASLEEP-5 (register §1.524): the number of the latest evaluated cycle it observed
     /// (`cycle_seq`), which the daemon's line of that cycle names.
     pub(crate) const fn cycle_seq(&self) -> u64 {

@@ -3103,6 +3103,30 @@ impl SeedScheduler {
         changed
     }
 
+    /// Workflow #513 B1-3a (an instance removed while the Runtime runs): forgets the device
+    /// `device_key` of an instance alone on its device, as a start of a configuration without it
+    /// never builds its state: its state (last release, takeover cooldown) when it holds no lease
+    /// and no queued entry, and its own entry of the member map when it keys itself. Nothing else
+    /// changes; no other device key is touched. Returns whether a state was forgotten (`false`
+    /// also when the device holds a lease or an entry, which keeps its state).
+    pub fn forget_idle_device(&mut self, device_key: InstanceId) -> bool {
+        let idle = self
+            .instances
+            .get(&device_key)
+            .is_some_and(|state| state.lease.is_none() && state.queue.is_empty());
+        if idle {
+            self.instances.remove(&device_key);
+        }
+        if self
+            .device_keys
+            .get(&device_key)
+            .is_some_and(|key| *key == device_key)
+        {
+            self.device_keys.remove(&device_key);
+        }
+        idle
+    }
+
     fn replay_queue_request(
         &self,
         request_id: RequestId,

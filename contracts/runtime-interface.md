@@ -1071,9 +1071,10 @@ file itself, where its start read it, with the same reader, its sha256 `config_s
 it with the dry run's steps and checks. It applies one change: one emulator or fixture instance
 (Workflow #513 B1-H1, since 0.12.134: or one Android handset the private binding file binds)
 added whose entry declares `start_paused` (the first-start rule holds it: its id is not in
-`host.start_pause_applied` and no pause holds its alias), alone on its device; anything else
-(a removal, a change of an entry, no change, an iOS handset, an Android handset the file binds to
-no device) is `unsupported_change`. A Runtime started
+`host.start_pause_applied` and no pause holds its alias), alone on its device, or (Workflow #513
+B1-3a, since 0.12.137) one removed, as "A removal" below says; anything else (a change of an entry,
+no change, an iOS handset, an Android handset the file binds to no device) is
+`unsupported_change`. A Runtime started
 from an installation's selection (its configuration a generation's file, the selection pinning its
 hash) refuses a dry run and an apply alike, `unsupported_change` with `generation` naming that
 generation; how a change is applied there is set by a later slice, before the Lab sends an apply.
@@ -1130,10 +1131,53 @@ the commit of a backend switch and a versioned read of the Runtime's facts wait 
 there for an evaluation in progress to let the policy's lock go; nothing it does under that gate
 reaches a device.
 
+**A removal** (Workflow #513 B1-3a, since 0.12.137; the coordinator's rulings of 12-05; no
+revision changes, no record kind or claim kind is new). An apply whose file differs from the
+configuration in use by one instance's entry and row removed (anywhere in their lists) takes that
+instance out of the running Runtime, without a restart and without touching another instance; the
+standard is a start of the file, which holds nothing of it. Only an emulator or fixture instance in
+no device group is removed so: a handset's removal, the removal of a group's member (its entry names
+a `device_group`; `keys` that member, `aliases` the group's other members, judged by the entries
+before the file's assembly), and an instance the Runtime does not hold under that alias are
+`unsupported_change` naming it, in a dry run and an apply alike, so they take the restart path. A
+dry run answers the removal as any change; it never judges quiet. Every refusal comes before
+anything is written or closed: the dry run's checks (the removed instance's instruction values are
+dropped as a start drops them, and another instance's dropped or superseded refuses); then, under
+the instance's admission guard, taken without waiting, the instance must be quiet, else
+`instance_not_quiet` naming it, nothing waited for: paused at stage `released`, no client's reset
+owed, no lease of its device, no queued entry, no ladder, no contained run, no policy run registered
+(held by its worker or left for the reconciliation), and, with a session open, its device out of
+the takeover cool-down; then, under the
+configuration's gate, the checks once more and every configuration fact built and checked as the
+ledger takes it (`candidate_invalid`). From there nothing turns back: the instance's session is
+closed under its guard by the fenced close a dedicated close lease takes (a close that fails is
+recorded as the current rules say, an unconfirmed one fencing it, and the instance goes all the
+same), so a removal reaches its device under the configuration's gate; then the records,
+`host.scheduling_pause` without its pause, then the file's configuration facts (`config.subsystems`,
+`config.selection`, a `config_override_dropped` note per instruction value of it,
+`host.config_overrides` when its rows changed, each `config.parameters.<section>` that changed);
+`host.start_pause_applied` is not recorded again (a start keeps the row of an id it does not
+configure until the fact's next record drops it). Then memory: the monitor registry's alias (a
+probe read due before finds it gone and records nothing); under the policy's lock, so an evaluation
+sees the instance whole or not at all, the configuration in effect, its backend entry, its
+registration and instance table record (the others' places numbered again by the file's order) and
+the policy inputs, the remedy table and its variable table marked to be built again; then every
+other memory of it (its pause, the first-start rule's, the idle planner's with `host.idle_state`
+when what it keeps changed, its recognition binding, its worker, its device's scheduler state, a
+person's wait, a fence, an unavailability, an entry block, the failure pairs, the ladder windows,
+the emulator watch's counts, the observe marks, the touch history, a stopped run, the routine
+summary, the fact refresh recorder, the performance measurement) and the process images handed
+over again. The fact store, the ledger's history and the decision memory are not touched, as a
+restart does not touch them; the emulator is not stopped. From the session's close on a failure is
+the Runtime's own: it stops, and the next start of the file reaches the state the removal would
+have left. A later instance on the same emulator is a new instance: nothing of the removed one, a
+fence included, comes with it.
+
 Every refusal is Denied `instance_change_refused` with `instance_change_problem`
 (`candidate_name_invalid`, `candidate_unreadable`, `config_changed`, `candidate_invalid`,
 `not_single_instance`, `other_instances_affected`, `checks_disagree`, `subsystems_changed`,
-`unsupported_change`, `discovery_failed`) and, as the problem names them, `alias`, `keys` (the key
+`unsupported_change`, `discovery_failed`, `instance_not_quiet`) and, as the problem names them,
+`alias`, `keys` (the key
 paths or configuration keys; the subsystems for `subsystems_changed`), `aliases` (other instances
 a change would reach) and `generation` (an installed Runtime's); a dry run's refusal records
 nothing. A failure of the Runtime's own while it

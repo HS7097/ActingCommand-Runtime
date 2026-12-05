@@ -897,7 +897,16 @@ time L that D2 needs (D2 A-7) is the end of step 7.
       it. Then only the dispatch records after the records' position are read;
     - **monitor registry**: the `monitor_import` record, then each `monitor/<alias>` change;
       the revision is the largest the records carry, and the journal file is compared with the
-      import as before;
+      import as before. Workflow #513 B1-3a (since 0.12.137; the coordinator's rulings of
+      12-05): a change of an alias the start's configuration does not register, and an
+      imported status of one, is dropped (its revision still counted), and the start says it
+      once per alias, `monitor_record_dropped` (info, `alias`) as a daemon line after the
+      pauses', as a pause of such an alias is dropped (`scheduling_pause_dropped`); the replay
+      of a start without the marker drops them alike. The records stay in the ledger, so each
+      later start without the alias drops them again. The journal file is compared with a
+      recorded import without the configured aliases' check, which a new import still makes
+      (an alias it names that is not registered makes the file invalid). An instance removed
+      while the Runtime runs leaves the registry with its alias, nothing recorded;
     - **agent dispatcher**: the `wake/` rows give the obligations. A completed one is not
       loaded. A session escalated to a person is loaded with its status and its wake. For the
       live ones the Agent records are read from the earliest live wake's own record on, and only

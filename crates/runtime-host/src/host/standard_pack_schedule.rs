@@ -2086,6 +2086,23 @@ impl HostShared {
         Ok(())
     }
 
+    /// Workflow #513 B1-3a (`instance_remove.rs`): the binding of an instance removed while the
+    /// Runtime runs (`alias`'s) taken out of the map in one hold of the map's lock, every other
+    /// binding as the map holds it at that moment. A reread that read the files before writes
+    /// only the bindings the map still holds, so it never puts this one back.
+    pub(super) fn remove_fact_refresh_binding(&self, alias: &str) -> RuntimeHostResult<()> {
+        let mut held = lock(
+            &self.fact_refresh_bindings,
+            HostLocation::ApplyInstanceChange,
+        )?;
+        if held.contains_key(alias) {
+            let mut bindings = (**held).clone();
+            bindings.remove(alias);
+            *held = Arc::new(bindings);
+        }
+        Ok(())
+    }
+
     /// Workflow #384 D2-S4: the recognition maintenance packages the start kept, by instance alias,
     /// with their marks as last read; #503 PLACE-R (register §1.569): read again by
     /// [`Self::reread_fact_refresh_bindings`]; Workflow #513 B1-1b: an instance added while the

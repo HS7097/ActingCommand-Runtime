@@ -67,6 +67,12 @@
 //!   Fix round 1 (the coordinator's ruling 16): an entry is added when the configuration in use
 //!   has no entry of its alias, whatever else the file changes, so a file that is no one
 //!   instance's change answers so too rather than its assembly's `device_mismatch`.
+//! - **A member of a group removed** (Workflow #513 B1-3a, the coordinator's ruling 67): an entry
+//!   in use that names a `device_group` and that the file no longer has is `unsupported_change`
+//!   (`alias` it, `keys` its entry's `device_group`, `aliases` the group's other members in use),
+//!   judged with the added member's rule above, before the assembly and whatever else the files
+//!   differ in, so the removal takes the restart path rather than a refusal for the device key it
+//!   leaves to another member. A removal of an entry in no group is a removal as any other.
 //! - **An installed Runtime** (Workflow #513 B1-1b, the coordinator's ruling). A Runtime started
 //!   from an installation's selection runs the file of the generation the selection names, its
 //!   hash pinned there: a dry run and an apply both refuse at once (`unsupported_change`, the
@@ -266,6 +272,7 @@ impl ConfigReassembler {
         };
         duplicates(&canonical)?;
         joins_group(in_use, &canonical)?;
+        leaves_group(in_use, &canonical)?;
         let handsets = file.handset_systems();
         let assembly = crate::assemble_configuration(file).map_err(|error| invalid(&error))?;
         crate::require_adb(&assembly.adb_requirement).map_err(|error| invalid(&error))?;
@@ -374,6 +381,43 @@ fn joins_group(in_use: &Value, candidate: &Value) -> Result<(), InstanceChangeRe
                 ))
                 .with_aliases(members));
         }
+    }
+    Ok(())
+}
+
+/// Workflow #513 B1-3a (module documentation; the coordinator's ruling 67): the first entry of
+/// `in_use`, in its order, of an alias `candidate` has no entry of, that names a `device_group`:
+/// `unsupported_change` naming it (`alias`), its entry's `device_group` (`keys`) and the group's
+/// other members in use (`aliases`, none when it was alone in its group). Judged by the entries'
+/// declarations alone, before the comparison, whatever else the two differ in, so a removed member
+/// takes the restart path rather than a refusal for the device key it leaves to another member.
+fn leaves_group(in_use: &Value, candidate: &Value) -> Result<(), InstanceChangeRefusal> {
+    let kept = entries(candidate)
+        .iter()
+        .filter_map(entry_alias)
+        .collect::<BTreeSet<_>>();
+    let listed = entries(in_use);
+    for entry in listed {
+        let (Some(alias), Some(group)) = (entry_alias(entry), entry_group(entry)) else {
+            continue;
+        };
+        if kept.contains(alias) {
+            continue;
+        }
+        let members = listed
+            .iter()
+            .filter(|other| entry_alias(other) != Some(alias))
+            .filter(|other| entry_group(other) == Some(group))
+            .filter_map(entry_alias)
+            .map(str::to_owned)
+            .collect::<BTreeSet<_>>();
+        return Err(refusal(InstanceChangeProblem::UnsupportedChange)
+            .with_alias(alias)
+            .with_keys(key_path(
+                &entry_path(alias),
+                actingcommand_runtime_config::DEVICE_GROUP,
+            ))
+            .with_aliases(members));
     }
     Ok(())
 }
@@ -1020,6 +1064,36 @@ mod tests {
         let refused = single_instance_change(&in_use, &early).expect_err("a row added early");
         assert_eq!(refused.problem(), InstanceChangeProblem::NotSingleInstance);
         assert_eq!(refused.keys(), [POLICY_ROWS_PATH.to_owned()]);
+    }
+
+    // Workflow #513 B1-3a (the coordinator's ruling 67): an entry removed that names a
+    // `device_group` is `unsupported_change` naming it, its entry's `device_group` and the group's
+    // other members, whatever else the files differ in; the last member of its group removed names
+    // no other member; an entry removed that names no group passes.
+    #[test]
+    fn b1_3a_unit_a_removed_group_member_takes_the_restart_path() {
+        let grouped = |alias: &str, id: &str| {
+            let mut member = entry(alias, id);
+            member["device_group"] = json!("g");
+            member
+        };
+        let in_use = file(vec![entry("a", "1"), grouped("b", "2"), grouped("c", "3")]);
+        let without_b = file(vec![entry("a", "1"), grouped("c", "3")]);
+        let refused = leaves_group(&in_use, &without_b).expect_err("a member removed");
+        assert_eq!(refused.problem(), InstanceChangeProblem::UnsupportedChange);
+        assert_eq!(refused.alias(), Some("b"));
+        assert_eq!(refused.keys(), ["instances[b].device_group".to_owned()]);
+        assert_eq!(refused.aliases(), ["c".to_owned()]);
+        let mut changed_too = without_b.clone();
+        changed_too["state_root"] = json!("t");
+        let refused = leaves_group(&in_use, &changed_too).expect_err("beside another difference");
+        assert_eq!(refused.alias(), Some("b"));
+        let alone = file(vec![entry("a", "1"), grouped("b", "2")]);
+        let refused = leaves_group(&alone, &file(vec![entry("a", "1")])).expect_err("the last one");
+        assert_eq!(refused.alias(), Some("b"));
+        assert!(refused.aliases().is_empty());
+        let without_a = file(vec![grouped("b", "2"), grouped("c", "3")]);
+        assert!(leaves_group(&in_use, &without_a).is_ok());
     }
 
     // Workflow #513 B1-1b (the coordinator's ruling): a Runtime started from an installation's

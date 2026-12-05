@@ -240,6 +240,8 @@ pub use instance_change::{
     InstanceChangeRefusal, InstanceReassembler, ReassembledCandidate,
 };
 mod instance_discovery;
+// Workflow #513 B1-3a: the apply of an `ApplyInstanceChange` that removes one instance.
+mod instance_remove;
 // Workflow #389 MCP-4: the instance fact read (register W2).
 mod instance_fact_read;
 // Workflow #513 B1-0: the instance table, what the configuration gives each registered instance,
@@ -1652,6 +1654,9 @@ pub struct RuntimeHost {
     /// Workflow #361 B1: one outcome per scheduling pause this start restored or dropped
     /// (Workflow #378 A6a: was one line each).
     scheduling_pause_restore: Vec<Outcome>,
+    /// Workflow #513 B1-3a: one `monitor_record_dropped` per alias whose monitor records this
+    /// start dropped, the alias not configured.
+    monitor_registry_restore: Vec<Outcome>,
     /// Workflow #369 S6c: the report lines of the configured emulator starts; valid after close.
     emulator_autostart_reports: EmulatorAutostartReports,
     shared: Option<Arc<HostShared>>,
@@ -2654,6 +2659,7 @@ impl RuntimeHost {
                 .filter(|claim| claim.placed)
                 .map(|_| Outcome::new(HostCode::StateRootClaimed).path(&config.state_root)),
             scheduling_pause_restore: Vec::new(),
+            monitor_registry_restore: Vec::new(),
             emulator_autostart_reports: shared.emulator_autostart_reports(),
             shared: Some(Arc::clone(&shared)),
             accept_thread: None,
@@ -3045,6 +3051,9 @@ impl RuntimeHost {
                 ));
             }
             installation::set_prepared(&shared.policy, Mutex::new(policy))?;
+            // Workflow #513 B1-3a: each alias whose monitor records the load dropped, the alias
+            // not configured, as a daemon line (as the restore's dropped pauses are).
+            host.monitor_registry_restore = monitor_registry.dropped_outcomes();
             installation::set_prepared(&shared.monitor_registry, Mutex::new(monitor_registry))?;
             // Workflow #513 B1-0 (`instance_table.rs`): each registered instance admitted once, in
             // id order, its record into the instance table and its registration into the
@@ -3419,6 +3428,13 @@ impl RuntimeHost {
     /// Workflow #378 A6a: actingd writes each as a daemon line.
     pub fn scheduling_pause_restore(&self) -> &[Outcome] {
         &self.scheduling_pause_restore
+    }
+
+    /// Workflow #513 B1-3a: one `monitor_record_dropped` (`alias`) per alias whose monitor
+    /// records this start's load dropped, its instance not registered, in alias order; actingd
+    /// writes each as a daemon line, after the pauses'.
+    pub fn monitor_registry_restore(&self) -> &[Outcome] {
+        &self.monitor_registry_restore
     }
 
     /// Workflow #378 A6a (model section 7.4, N1): `ledger_opened` (info) with the phases of

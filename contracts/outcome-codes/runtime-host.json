@@ -10659,9 +10659,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.131",
-      "description": "An ApplyInstanceChange was refused (Workflow #513 B1-1a; contracts/runtime-interface.md, Changing one instance while the Runtime runs); instance_change_problem says why, alias names the instance a refusal is about, keys the key paths or configuration keys that differ or would be dropped (or, for subsystems_changed, the subsystems that differ), aliases the other instances a change would reach (Workflow #513 B1-H1, unsupported_change: or whose private binding rows are not those in use), generation (Workflow #513 B1-1b, unsupported_change) the installation's generation an installed Runtime runs from, and a refusal behind it (the candidate's read, the start's refusal of it, the discovery's) is its caused_by. Denied. Nothing changed: the instances, their pauses and the configuration in effect as they were; a dry run's refusal records nothing, and (Workflow #513 B1-1b) an apply's records its command and its command.rejected alone. A failure of the Runtime's own while it judges (its configuration's lock, its own instruction rows) is not this refusal: it fails the request as any request's own failure does, and so does any failure once an apply began to record.",
-      "common_causes": "The candidate changes more than one instance or a top-level key, or moves the one instance's entry or row; it changed after its hash was taken; it does not read or a start would refuse it; a subsystem would turn on or off (the first instance bound by discovery); another instance's device group or instruction value would change; a removal, a change of an entry, a handset or a changed instance_id, which this Runtime does not apply (it applies one emulator or fixture instance added whose entry declares start_paused); a Runtime started from an installation's selection, which applies no change of an instance yet (unsupported_change with generation); an added entry bound by discovery that the discovery does not find, or whose discovered name or version a record does not take (discovery_failed).",
-      "handling": "Take the restart path for a change that is not one instance's (the keys say what else differs) and on an installed Runtime (generation); write the candidate again and send its new hash after config_changed; fix what the cause names after candidate_unreadable or candidate_invalid."
+      "description": "An ApplyInstanceChange was refused (Workflow #513 B1-1a; contracts/runtime-interface.md, Changing one instance while the Runtime runs); instance_change_problem says why, alias names the instance a refusal is about, keys the key paths or configuration keys that differ or would be dropped (or, for subsystems_changed, the subsystems that differ), aliases the other instances a change would reach (Workflow #513 B1-H1, unsupported_change: or whose private binding rows are not those in use), generation (Workflow #513 B1-1b, unsupported_change) the installation's generation an installed Runtime runs from, and a refusal behind it (the candidate's read, the start's refusal of it, the discovery's) is its caused_by. Denied. Nothing changed: the instances, their pauses and the configuration in effect as they were; a dry run's refusal records nothing, and (Workflow #513 B1-1b) an apply's records its command and its command.rejected alone (Workflow #513 B1-3a: and a removal refused closed no session). A failure of the Runtime's own while it judges (its configuration's lock, its own instruction rows) is not this refusal: it fails the request as any request's own failure does, and so does any failure once an apply began to record (a removal: once it began to close the instance's session).",
+      "common_causes": "The candidate changes more than one instance or a top-level key, or moves the one instance's entry or row; it changed after its hash was taken; it does not read or a start would refuse it; a subsystem would turn on or off (the first instance bound by discovery, or the last one removed); another instance's device group or instruction value would change; a change of an entry, a handset or a changed instance_id, which this Runtime does not apply (it applies one emulator or fixture instance added whose entry declares start_paused and, Workflow #513 B1-3a, one emulator or fixture instance in no device group removed; the removal of a handset or of a group's member is unsupported_change); a Runtime started from an installation's selection, which applies no change of an instance yet (unsupported_change with generation); an added entry bound by discovery that the discovery does not find, or whose discovered name or version a record does not take (discovery_failed); an instance removed that is not quiet (instance_not_quiet).",
+      "handling": "Take the restart path for a change that is not one instance's (the keys say what else differs) and on an installed Runtime (generation); write the candidate again and send its new hash after config_changed; fix what the cause names after candidate_unreadable or candidate_invalid; after instance_not_quiet, pause the instance and let what runs on it end, then apply again."
     },
     "nemu_input_task_deadline_missing": {
       "category": "error",
@@ -10856,6 +10856,27 @@
       "description": "The start dropped an instance's scheduling pause because the instance (alias) is not registered in the new configuration. actingd writes it as a daemon line.",
       "common_causes": "An instance removed or renamed in the configuration while it was paused.",
       "handling": "None; pause the instance again under its new alias if needed."
+    },
+    "monitor_record_dropped": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.137",
+      "description": "The start's load of the monitor registry dropped the records of an instance (alias) that is not registered in the configuration it started with: its monitor and its configuration version are not loaded, as the pause of such an instance is dropped (scheduling_pause_dropped); its records stay in the ledger and the registry's revision counts them, so a start of each later configuration without the instance drops them again and says so once (Workflow #513 B1-3a; contracts/ledger-observer.md, 11.5). actingd writes it as a daemon line, after the pauses'. Before 0.12.137 such a record failed the start (monitor_instance_unknown).",
+      "common_causes": "An instance whose monitor was configured removed from the configuration, while the Runtime ran (ApplyInstanceChange) or across a restart.",
+      "handling": "None; configure the monitor again under the instance's new alias if it was renamed."
     },
     "suspended_frame_missing": {
       "category": "info",

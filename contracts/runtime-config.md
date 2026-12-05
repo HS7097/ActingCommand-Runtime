@@ -28,7 +28,12 @@ runs"): it reads the candidate as its start reads the file and records and chang
 Workflow #513 B1-1b (since 0.12.132): the apply of one instance added to the configuration file
 takes that file's layer into effect while the Runtime runs (`ApplyInstanceChange` without
 `dry_run`), as a start of it would: the instruction values in effect restored over it, its
-configuration facts recorded. Any other change of the file still takes effect at the next start.
+configuration facts recorded. Workflow #513 B1-3a (since 0.12.137): so does the apply of one
+emulator or fixture instance in no device group removed from the file, once the instance is paused
+at `released` and quiet: its instruction values are dropped as a start of the file drops them
+(`config_override_dropped`), `host.config_overrides` recorded again without them, and the
+instance's rows leave `config.parameters.instance`. Any other change of the file still takes effect
+at the next start.
 
 - **Defaults file.** `distribution/windows/actingd.defaults.json`, compiled into the program and
   shipped in the Runtime artifact beside the example configuration; the exact-SHA build checks
@@ -2361,7 +2366,9 @@ configuration loses its row at the next record of the fact, so if it comes back 
 is held again. Workflow #513 B1-1b: an instance added while the Runtime runs
 (`ApplyInstanceChange`, [runtime-interface.md](runtime-interface.md)) is seen first by that apply,
 which holds it so and records its row as the start does; the apply refuses an added entry the rule
-would not hold (`unsupported_change`).
+would not hold (`unsupported_change`). Workflow #513 B1-3a: an instance removed while the Runtime
+runs keeps its row, as across a start of the file without it, until the fact's next record drops
+it; the apply does not record the fact again.
 
 - **The key** is a row of the key table (`instance::ROWS`, `START_PAUSED`): boolean, no default
   (no row for an entry that does not name it), `NotSettable::ReadAtAssembly`, console tier

@@ -794,7 +794,7 @@ impl HostShared {
     /// IDLE-1P (#405): records `host.idle_state` when the planner's closed instances changed since
     /// it was last recorded. The caller holds the planner, so the records follow its changes in
     /// order.
-    fn keep_idle_state(&self, planner: &mut IdlePlanner) -> RuntimeHostResult<()> {
+    pub(super) fn keep_idle_state(&self, planner: &mut IdlePlanner) -> RuntimeHostResult<()> {
         #[cfg(test)]
         if self.idle_state_unkept_for_test {
             return Ok(());
