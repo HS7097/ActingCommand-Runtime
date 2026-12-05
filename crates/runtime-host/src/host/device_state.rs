@@ -32,7 +32,10 @@
 //!   12-05; [`add_handset`]). A bound Android handset an `ApplyInstanceChange` adds joins the
 //!   machine as a start's handsets do, its first sample one interval later, so its runs pass the
 //!   start gate and the keepalive; the first one starts the sampler, as a start with one does. A
-//!   sampler that cannot start is fatal, as at the start.
+//!   sampler that cannot start is fatal, as at the start. Fix round 1 (the coordinator's ruling
+//!   56): it joins right after its registration, before its worker starts and before the
+//!   device-link watch takes it in, so a person's direct run on it meets the start gate from the
+//!   first.
 
 use super::*;
 use crate::codes::{DeviceHold, DeviceStateHostCode, DeviceStateLocation};
@@ -447,10 +450,11 @@ impl DeviceStates {
         self.machine.aliases()
     }
 
-    /// Workflow #513 B1-H1, tests only: whether the sampler was started.
+    /// Workflow #513 B1-H1, tests only: the sampler's thread, once one was started (fix round 1:
+    /// its id, so a test sees whether another one replaced it).
     #[cfg(test)]
-    pub(super) fn samples(&self) -> bool {
-        self.sampler.is_some()
+    pub(super) fn sampler_thread(&self) -> Option<thread::ThreadId> {
+        self.sampler.as_ref().map(|sampler| sampler.thread().id())
     }
 }
 
@@ -506,11 +510,13 @@ pub(super) fn add_handset(
 /// Workflow #513 B1-H1, tests only.
 #[cfg(test)]
 impl RuntimeHost {
-    /// Whether the device-state sampler was started (at the start, or by the first handset an
-    /// apply added).
-    pub(crate) fn device_state_sampler_started_for_test(&self) -> RuntimeHostResult<bool> {
+    /// The device-state sampler's thread, once one was started (at the start, or by the first
+    /// handset an apply added); `None` before.
+    pub(crate) fn device_state_sampler_for_test(
+        &self,
+    ) -> RuntimeHostResult<Option<thread::ThreadId>> {
         let shared = self.shared_ref(DeviceStateLocation::Read)?;
-        Ok(lock(&shared.device_states, DeviceStateLocation::Read)?.samples())
+        Ok(lock(&shared.device_states, DeviceStateLocation::Read)?.sampler_thread())
     }
 }
 

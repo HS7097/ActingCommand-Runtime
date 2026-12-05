@@ -1046,7 +1046,9 @@ changed `instance_id` and a private binding row that differs are refused `unsupp
 Workflow #513 B1-H1 (since 0.12.134; the coordinator's rulings of 12-05): but an Android handset
 added is not (an iOS handset added, and a handset changed or removed, are), and the rows are
 compared by alias outside the one instance's: every other alias's row as in use (a file not read,
-without a handset, binds nothing), that instance's row the same or one more on the file's side. A
+without a handset, binds nothing), that instance's row the same or one more on the file's side;
+rows that differ are named by alias (`aliases`). A completed apply's rows and handsets are those in
+use from then on. A
 dry run reads the private binding file as it stands and takes no binding of its own, so it passes
 an Android handset added before the file binds it; check-config and the apply judge the row, and an
 apply may refuse what its dry run passed. Known limitation: `devices bind` and `devices unbind`
@@ -1093,18 +1095,21 @@ seeds (they name it by alias, so their `fact.published` names no instance yet; n
 invalidated by an event, so nothing reads that list for them), its registration with the policy
 inputs and registered set, the remedy table and its variable table marked to be built again by the
 next evaluation over those inputs, the configuration in effect, and its availability withheld for a
-device. Then the monitor alias, the worker, the recognition binding and the process images. It is
-not prepared (a person's resume reconnects it), and no other instance is paused or touched.
-Workflow #513 B1-H1: an Android handset then joins the device-link watch and the device state as a
-start's handsets do, with the configuration's gate let go and before `command.validated`, held as a
-start holds its handsets (its link's restore prepares it as theirs does): the first handset opens
-the watch and starts the sampler; with a watch running, a watch that lists the handset is started
-first and the running one stopped once it runs, and one that cannot start leaves the running watch
-and only that handset `unwatched` (`device_watch_failed` naming it by `device_label`) until a
-person's self-check of it; a watch restarting lists it at its restart, and a failed watch leaves it
-`unwatched` with the others. A running watch whose stop cannot be confirmed, and a reader or a
-sampler that cannot start, stop the Runtime; its next start of the two files reaches the same
-state. A game
+device. Workflow #513 B1-H1: an Android handset then joins the device state as a start's handsets
+do (the first one starts the sampler), with the policy's lock let go and before its worker starts,
+so a person's direct run on it, which reads no pause, passes the start gate from the first. Then
+the monitor alias, the worker, the recognition binding and the process images. It is not prepared
+(a person's resume reconnects it), and no other instance is paused or touched. Workflow #513 B1-H1:
+the Android handset then joins the device-link watch as a start's handsets do, with the
+configuration's gate let go and before `command.validated`, held as a start holds its handsets (its
+link's restore prepares it as theirs does): the first handset opens the watch; with a watch
+running, a watch that lists the handset is started first and the running one stopped once it runs,
+and one that cannot start (or that the provider does not open) leaves the running watch and only
+that handset `unwatched` (`device_watch_failed` naming it by `device_label`) until a person's
+self-check of it; a watch restarting lists it at its restart, and a failed watch leaves it
+`unwatched` with the others. A running watch whose stop cannot be confirmed (the new watch is
+stopped first), and a reader or a sampler that cannot start, stop the Runtime; its next start of the
+two files reaches the same state. A game
 no instance ran has its packages admitted once in the background, once a check of the scheduler
 workbench composes with the instance (while a game root cannot be composed it keeps waiting, one
 waiting admission per such apply, until a check does or the Runtime stops). A completed apply

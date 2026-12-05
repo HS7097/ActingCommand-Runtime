@@ -56,27 +56,34 @@
 //!   then the backend table's registration, the instance table's record and the registered set
 //!   with the policy inputs replaced, the remedy table and its variable table marked to be built
 //!   again over the new inputs, the configuration over the file in effect with the instance's
-//!   restored backends, and its availability withheld (a device instance). Then a person's wait
-//!   loaded, the monitor registry's alias, the instance's worker, its recognition binding (put
-//!   into the bindings' map in one hold of its lock), the process images owned. It is paused, so
-//!   it is not prepared: a person's resume reconnects and self-checks it. A game no instance ran
-//!   before has its packages admitted once in the background, once a check of the scheduler
-//!   workbench composes with the instance (until one does, or the Runtime stops).
+//!   restored backends, and its availability withheld (a device instance). Workflow #513 B1-H1
+//!   fix round 1 (the coordinator's ruling 56): then, the policy's lock let go and nothing between,
+//!   a bound Android handset joins the device-state machine as a start's handsets do
+//!   (`device_state::add_handset`; the first one starts the sampler, whose first sample is one
+//!   interval later; nothing reaches the device). Then a person's wait loaded, the monitor
+//!   registry's alias, the instance's worker, its recognition binding (put into the bindings' map
+//!   in one hold of its lock), the process images owned. It is paused, so it is not prepared: a
+//!   person's resume reconnects and self-checks it. A game no instance ran before has its packages
+//!   admitted once in the background, once a check of the scheduler workbench composes with the
+//!   instance (until one does, or the Runtime stops).
 //!   Then the daemon's reader takes the file as the configuration in use. Workflow #513 B1-H1
-//!   (the coordinator's rulings 41 and 45 to 48): with the configuration's gate let go, a bound
-//!   Android handset joins the device-link watch's machine and the device-state machine, as a
-//!   start's handsets do, paused like a handset a start holds (its link's restore prepares it as
-//!   theirs does; `device_link::add_handset`, `device_state::add_handset`): the first handset
-//!   opens the watch and starts the sampler; with a watch running, one that lists it is started
-//!   first and the running one stopped once it runs, and one that cannot start leaves the running
-//!   one and only this handset `unwatched`; a watch restarting lists it at its restart, a failed
-//!   one leaves it `unwatched`. A running watch whose stop cannot be confirmed, and a reader or a
-//!   sampler that cannot start, are the Runtime's own failure (fatal), as at a start or a tick;
-//!   the next start of the two files reaches the same state. The join is outside the policy's
-//!   lock (the coordinator's ruling: what cannot be in it is written down): between the
-//!   registration and the join no evaluation dispatches the handset, which is paused at
-//!   `released` with its availability withheld; only a person's direct run on it in that window
-//!   would meet neither machine. Then `command.validated` is
+//!   (the coordinator's rulings 41 and 45 to 48): with the configuration's gate let go, the bound
+//!   Android handset joins the device-link watch's machine, as a start's handsets do, paused like
+//!   a handset a start holds (its link's restore prepares it as theirs does;
+//!   `device_link::add_handset`): the first handset opens the watch; with a watch running, one that
+//!   lists it is started first and the running one stopped once it runs, and one that cannot start
+//!   (or that the provider does not open) leaves the running one and only this handset
+//!   `unwatched`; a watch restarting lists it at its restart, a failed one leaves it `unwatched`. A
+//!   running watch whose stop cannot be confirmed, and a reader or a sampler that cannot start, are
+//!   the Runtime's own failure (fatal), as at a start or a tick; the next start of the two files
+//!   reaches the same state. Both joins are outside the policy's lock (the coordinator's ruling:
+//!   what cannot be in it is written down): between the registration and the joins no evaluation
+//!   dispatches the handset, which is paused at `released` with its availability withheld. A
+//!   person's direct run on it, which reaches its start gate only after reading its package,
+//!   recording its request and taking its lease, all after the registration, meets the
+//!   device-state machine (the start gate, the keepalive) whether or not the watch has taken it in
+//!   yet; until then the link machine holds nothing of it, as of a start's handset before the
+//!   watch's first list. Then `command.validated` is
 //!   recorded and the policy driver is woken. Only the added instance's resource package is
 //!   admitted again; the reader reads every recognition binding's marks again for the row of
 //!   `config.subsystems` the apply records, but no other instance's binding in memory is replaced
@@ -104,10 +111,11 @@ pub(crate) enum ApplyStep {
     Bound,
     /// The configuration facts recorded.
     Configured,
-    /// Memory changed, before `command.validated`.
+    /// Memory changed, before `command.validated` (Workflow #513 B1-H1 fix round 1: a bound
+    /// Android handset in the device-state machine among it).
     Admitted,
-    /// Workflow #513 B1-H1: a bound Android handset joined the device-link watch's machine and
-    /// the device-state machine (any other instance: nothing joined), before `command.validated`.
+    /// Workflow #513 B1-H1: a bound Android handset joined the device-link watch's machine (any
+    /// other instance: nothing joined), before `command.validated`.
     Joined,
 }
 
@@ -564,7 +572,11 @@ impl HostShared {
     /// takes it before the fact gate; under it, one after the other and each let go before the
     /// next, the seeds' publications (the fact gate's chain), the registration (the policy inputs,
     /// then the registered set), the configuration in effect (its own lock and its readers' leaf
-    /// locks) and the withholding (the availability gate's chain).
+    /// locks) and the withholding (the availability gate's chain). Workflow #513 B1-H1 fix round
+    /// 1: then, the policy's lock let go, a handset's device-state step: the configuration in
+    /// effect's lock, then the device-state machine's, each let go before the next, under the
+    /// configuration's gate the apply holds. No lock is taken under either (the machine's is held
+    /// only while the sampler's thread is spawned), so no path can take them the other way round.
     fn admit_added_instance(
         &self,
         plan: AddPlan,
@@ -581,9 +593,21 @@ impl HostShared {
             registry,
             seed,
             new_game,
+            handset,
             ..
         } = plan;
         let device_self_checked = registered.device_self_checked();
+        let shared = self
+            .own_handle
+            .get()
+            .and_then(std::sync::Weak::upgrade)
+            .ok_or_else(|| {
+                RuntimeHostError::fatal(
+                    HostCode::InstanceWorkerSpawnFailed,
+                    HostLocation::ApplyInstanceChange,
+                    RuntimeErrorCode::RuntimeHalted,
+                )
+            })?;
         {
             // The coordinator's ruling: an evaluation sees all of the instance or none of it.
             let mut policy = lock(self.policy()?, HostLocation::ApplyInstanceChange)?;
@@ -606,19 +630,18 @@ impl HostShared {
                 self.withhold_policy_instance_availability(instance_id)?;
             }
         }
+        // Workflow #513 B1-H1 fix round 1 (the coordinator's ruling 56): a bound Android handset
+        // joins the device-state machine as soon as the policy's lock is let go, before anything
+        // else of the apply and before its worker starts, so a person's direct run on it meets
+        // the start gate from the first. Only the configuration in effect's lock and the
+        // machine's are taken, one after the other (the first handset starts the sampler, whose
+        // first sample is one interval later); nothing reaches the device. The device-link watch
+        // takes it in once the configuration's gate is let go.
+        if handset {
+            super::device_state::add_handset(&shared, instance_id, &alias)?;
+        }
         self.load_person_wait_of(instance_id, &alias)?;
         lock(self.monitor_registry()?, HostLocation::ApplyInstanceChange)?.allow_alias(&alias)?;
-        let shared = self
-            .own_handle
-            .get()
-            .and_then(std::sync::Weak::upgrade)
-            .ok_or_else(|| {
-                RuntimeHostError::fatal(
-                    HostCode::InstanceWorkerSpawnFailed,
-                    HostLocation::ApplyInstanceChange,
-                    RuntimeErrorCode::RuntimeHalted,
-                )
-            })?;
         super::host_claims::spawn_added_instance_worker(&shared, instance_id, &alias)?;
         if let Some(binding) = binding {
             self.insert_fact_refresh_binding(alias.clone(), binding)?;
@@ -633,8 +656,9 @@ impl HostShared {
     }
 
     /// Workflow #513 B1-H1 (module documentation): the bound Android handset `instance_id`
-    /// (`alias`) joins the device-link watch's machine, then the device-state machine, in the
-    /// start's order; every failure returned is the Runtime's own.
+    /// (`alias`), already in the device-state machine (fix round 1, the coordinator's ruling 56:
+    /// `admit_added_instance`), joins the device-link watch's machine; every failure returned is
+    /// the Runtime's own.
     fn join_added_handset(&self, instance_id: InstanceId, alias: &str) -> RuntimeHostResult<()> {
         let shared = self
             .own_handle
@@ -647,8 +671,7 @@ impl HostShared {
                     RuntimeErrorCode::RuntimeHalted,
                 )
             })?;
-        super::device_link::add_handset(&shared, instance_id, alias)?;
-        super::device_state::add_handset(&shared, instance_id, alias)
+        super::device_link::add_handset(&shared, instance_id, alias)
     }
 
     /// The process images every registered instance runs as, handed over again as the start

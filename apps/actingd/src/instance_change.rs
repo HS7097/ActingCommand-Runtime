@@ -51,8 +51,10 @@
 //!   judged by check-config and by the apply (the host adds only a handset the file binds), so a
 //!   dry run may pass where the apply is refused. A handset bound again after the start, or a row
 //!   left of an alias no instance has when the first handset is added, still makes this refusal
-//!   until the Runtime restarts. A change that moves another instance's device key is refused too
-//!   (`other_instances_affected`).
+//!   until the Runtime restarts; fix round 1 (the coordinator's ruling 57): the refusal names the
+//!   aliases whose rows differ (`aliases`). An apply's rows and handsets become those in use with
+//!   its file (`adopt`), so the next dry run compares with them. A change that moves another
+//!   instance's device key is refused too (`other_instances_affected`).
 //! - **An installed Runtime** (Workflow #513 B1-1b, the coordinator's ruling). A Runtime started
 //!   from an installation's selection runs the file of the generation the selection names, its
 //!   hash pinned there: a dry run and an apply both refuse at once (`unsupported_change`, the
@@ -293,12 +295,13 @@ fn judge(in_use: &ConfigInUse, candidate: &Candidate) -> Result<Judged, Instance
             Some((alias.clone(), entry_instance_id(source, alias)?))
         }
     };
-    if !rows_agree(
+    let rebound = rows_differing(
         in_use.device_bindings.as_ref(),
         candidate.assembly.device_bindings.as_ref(),
         change.alias.as_deref(),
-    ) {
-        return Err(refusal(InstanceChangeProblem::UnsupportedChange));
+    );
+    if !rebound.is_empty() {
+        return Err(refusal(InstanceChangeProblem::UnsupportedChange).with_aliases(rebound));
     }
     let candidate_keys = candidate.assembly.device_groups.device_keys_by_alias();
     let moved = in_use
@@ -319,29 +322,35 @@ fn judge(in_use: &ConfigInUse, candidate: &Candidate) -> Result<Judged, Instance
     Ok(Judged { change, instance })
 }
 
-/// Workflow #513 B1-H1 (module documentation; the coordinator's ruling 44): whether the private
-/// binding rows the file's assembly bound by (`candidate`) agree with those in use: by alias, every
-/// row of another alias than `target` equal (`None`, a file not read, binds nothing); `target`'s
-/// row the same on both sides, or on the file's side alone.
-fn rows_agree(
+/// Workflow #513 B1-H1 (module documentation; the coordinator's ruling 44): the aliases whose
+/// private binding rows the file's assembly bound (`candidate`) do not agree with those in use,
+/// none when all do: by alias, every row of another alias than `target` equal (`None`, a file not
+/// read, binds nothing); `target`'s row the same on both sides, or on the file's side alone. Fix
+/// round 1 (the coordinator's ruling 57): the refusal names them.
+fn rows_differing(
     in_use: Option<&DeviceBindings>,
     candidate: Option<&DeviceBindings>,
     target: Option<&str>,
-) -> bool {
+) -> BTreeSet<String> {
     let by_alias = |rows: Option<&DeviceBindings>| -> BTreeMap<String, DeviceBinding> {
         rows.into_iter()
             .flat_map(DeviceBindings::iter)
             .map(|row| (row.alias.clone(), row.clone()))
             .collect()
     };
-    let (mut was, mut is) = (by_alias(in_use), by_alias(candidate));
-    if let Some(target) = target {
-        let (was_row, is_row) = (was.remove(target), is.remove(target));
-        if was_row.is_some() && was_row != is_row {
-            return false;
-        }
-    }
-    was == is
+    let (was, is) = (by_alias(in_use), by_alias(candidate));
+    was.keys()
+        .chain(is.keys())
+        .filter(|alias| {
+            let (was_row, is_row) = (was.get(*alias), is.get(*alias));
+            if target == Some(alias.as_str()) {
+                was_row.is_some() && was_row != is_row
+            } else {
+                was_row != is_row
+            }
+        })
+        .cloned()
+        .collect()
 }
 
 /// The start's remaining steps of a judged file (module documentation): the admission of the one

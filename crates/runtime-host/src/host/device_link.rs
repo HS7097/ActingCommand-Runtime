@@ -41,9 +41,10 @@
 //!   paused at a start (its link's restore prepares it as theirs does). No watch runs (the first
 //!   handset): one is opened as the start opens it. One runs: its process lists the handsets
 //!   registered when it started, so a watch that lists the new one is started first and the running
-//!   one is stopped only once the new one runs; a new one that cannot start leaves the running one
-//!   as it is and only the new handset `unwatched` (`device_watch_failed` naming it), until a
-//!   person's self-check of it asks again at the next tick; no other handset changes. The watch
+//!   one is stopped only once the new one runs; a new one that cannot start (or that the provider
+//!   does not open, fix round 1) leaves the running one as it is and only the new handset
+//!   `unwatched` (`device_watch_failed` naming it), until a person's self-check of it asks again at
+//!   the next tick; no other handset changes. The watch
 //!   restarting: its restart lists the handset. The watch failed: the handset is `unwatched` with
 //!   the others, until a person's self-check. A running watch whose stop cannot be confirmed, and a
 //!   reader that cannot start, are fatal, as at a tick. One gate orders every opening of a watch.
@@ -725,7 +726,8 @@ fn open_watch_held(
 /// running one does not, under the watch's gate: the new watch is started first, and the running
 /// one is stopped only once the new one runs. A new one that cannot start leaves the running one
 /// as it is and only the unlisted handsets `unwatched`, each with `device_watch_failed`
-/// (`spawn_failed`, its `device_label`, the OS text the cause). A running one whose stop cannot be
+/// (`spawn_failed`, its `device_label`, the OS text the cause); so does a provider that opens no
+/// watch (fix round 1, the coordinator's ruling 58; no cause). A running one whose stop cannot be
 /// confirmed is fatal, as at a tick, the new one stopped first; so is a reader that cannot start.
 /// Nothing when no watch runs or every handset is listed (a restart listed them meanwhile).
 fn relist_watch(shared: &Arc<HostShared>) -> RuntimeHostResult<()> {
@@ -744,13 +746,19 @@ fn relist_held(shared: &Arc<HostShared>) -> RuntimeHostResult<()> {
     }
     let watch = match shared.execution()?.open_device_link_watch() {
         Ok(Some(watch)) => watch,
-        Ok(None) => return Ok(()),
-        Err(error) => {
+        // Fix round 1 (the coordinator's ruling 58): a provider that opens no watch, while the
+        // machine has a handset the running one does not list, fails as one that cannot start.
+        opened => {
+            let error = opened.err();
             let (actions, unwatched) = lock(&shared.device_links, HostLocation::DeviceLinkWatch)?
                 .machine
                 .relist_failed();
             for (instance_id, alias) in &unwatched {
-                shared.record_relist_failed(*instance_id, alias, spawn_cause(&error))?;
+                shared.record_relist_failed(
+                    *instance_id,
+                    alias,
+                    error.as_ref().map(spawn_cause),
+                )?;
             }
             return shared.apply_link_actions(&actions.links);
         }
@@ -1282,19 +1290,23 @@ impl HostShared {
     /// Workflow #513 B1-H1 (the coordinator's ruling 45): `device_watch_failed` (`spawn_failed`)
     /// of the watch that would list the handset `alias`, which the running watch does not list:
     /// its `device_label` names that handset, the only one left `unwatched`, under its links; the
-    /// OS text is the cause.
+    /// OS text is the cause (fix round 1, the coordinator's ruling 58: none when the provider
+    /// opened no watch).
     fn record_relist_failed(
         &self,
         instance_id: InstanceId,
         alias: &str,
-        cause: Outcome,
+        cause: Option<Outcome>,
     ) -> RuntimeHostResult<()> {
+        let outcome = Outcome::new(HostCode::DeviceWatchFailed)
+            .device_watch_problem(DeviceWatchProblem::SpawnFailed)
+            .device_label(handset_label(alias));
         self.record_device_link_observed(
             self.device_link_links(instance_id)?,
-            Outcome::new(HostCode::DeviceWatchFailed)
-                .device_watch_problem(DeviceWatchProblem::SpawnFailed)
-                .device_label(handset_label(alias))
-                .caused_by(cause),
+            match cause {
+                Some(cause) => outcome.caused_by(cause),
+                None => outcome,
+            },
         )
     }
 

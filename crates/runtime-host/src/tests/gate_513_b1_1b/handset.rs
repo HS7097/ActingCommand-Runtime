@@ -8,7 +8,9 @@
 // device state from a fake handset, and opens device-link watches that report nothing by
 // themselves: a test hands the host a watch's list as its reader would
 // (`device_link_event_for_test`). B is such a handset too where a test says so; A, and B
-// otherwise, run on default fake devices. Every device's opens pass their self-check.
+// otherwise, run on default fake devices. Every device's opens pass their self-check. Fix round 1:
+// the watches log their opens and stops in order, and a test can hold an open, have the provider
+// open none, or have a stop answer a failure.
 
 use super::super::gate_398_rd1b::{bound, resolved_handset};
 use super::super::gate_398_rd2::{fact, instance_facts};
@@ -197,6 +199,12 @@ fn aliases(aliases: &[&str]) -> BTreeSet<String> {
     aliases.iter().map(|alias| (*alias).to_owned()).collect()
 }
 
+/// The device-state sampler's thread, once one was started.
+fn sampler(host: &RuntimeHost) -> Option<thread::ThreadId> {
+    host.device_state_sampler_for_test()
+        .expect("the device-state sampler")
+}
+
 // (1) A and B drive no handset, so no watch runs and no sampler: C, a bound Android handset, is
 // added (the coordinator's rulings 40, 41 and 45). The apply completes with C's add; C is in as
 // `gate_513_b1_1b` has an added instance in (registered once, held by `instance.added` at
@@ -214,11 +222,7 @@ fn b1_h1_1_the_first_bound_handset_added_opens_the_watch_and_starts_the_sampler(
     assert!(before.link_handsets.is_empty(), "{before:?}");
     assert!(before.state_handsets.is_empty(), "{before:?}");
     assert_eq!(phones.opened(), (0, 0));
-    assert!(
-        !host
-            .device_state_sampler_started_for_test()
-            .expect("sampler")
-    );
+    assert!(sampler(host).is_none());
 
     let (receipt, outcome, _) = apply(host, APPLIED, None);
     assert!(outcome.is_none(), "{outcome:?}");
@@ -229,10 +233,7 @@ fn b1_h1_1_the_first_bound_handset_added_opens_the_watch_and_starts_the_sampler(
     assert_eq!(after.state_handsets, aliases(&[C]));
     assert_eq!(*bench.table.registered.lock().expect("the table"), [C]);
     assert_eq!(phones.opened(), (1, 0), "the watch opened, none stopped");
-    assert!(
-        host.device_state_sampler_started_for_test()
-            .expect("sampler")
-    );
+    assert!(sampler(host).is_some());
     assert!(link_records(host, HostCode::DeviceWatchFailed).is_empty());
     assert!(host.fatal_error().expect("runtime health").is_none());
     bench.host.close().expect("close the host");
@@ -240,7 +241,8 @@ fn b1_h1_1_the_first_bound_handset_added_opens_the_watch_and_starts_the_sampler(
 }
 
 // (2) B is a bound handset, its watch opened at the start; C is added (ruling 45). A watch that
-// lists C is started and then the running one stopped (two opened, one stopped); both machines
+// lists C is started and then the running one stopped (two opened, one stopped; fix round 1,
+// ruling 59: the fake's log has the new watch opened before the old one stopped); both machines
 // have B and C; nothing names B unwatched and no watch failed. The new watch's list then moves
 // both: B and C at `device`.
 #[test]
@@ -261,6 +263,15 @@ fn b1_h1_2_a_handset_added_beside_a_watched_one_starts_a_new_watch_before_the_ol
         phones.opened(),
         (2, 1),
         "the new watch first, then the old one stopped"
+    );
+    assert_eq!(
+        phones.watches.log(),
+        [
+            FakeWatchStep::Opened(1),
+            FakeWatchStep::Opened(2),
+            FakeWatchStep::Stopped(1)
+        ],
+        "the new watch opened before the old one stopped"
     );
     let after = summary(host);
     assert_eq!(after.link_handsets, aliases(&[B, C]));
@@ -477,9 +488,10 @@ fn b1_h1_6_a_restart_after_a_handset_was_added_leaves_the_summary_the_apply_left
 }
 
 // (7) The apply of C stopped after each of its steps from its first record on, the handset's
-// joining of the two machines the last: the Runtime halts, and a start of the same root with the
-// applied file leaves the summary of a restart after the completed apply (ruling 47), C's
-// applied row recorded once.
+// joining of the device-link watch's machine the last (fix round 1, ruling 56: it joined the
+// device-state machine with its memory, before `Admitted`): the Runtime halts, and a start of the
+// same root with the applied file leaves the summary of a restart after the completed apply
+// (ruling 47), C's applied row recorded once.
 #[test]
 fn b1_h1_7_a_handsets_apply_stopped_after_any_step_restarts_to_the_completed_applys_state() {
     let ids = [instance_id(), instance_id(), instance_id()];
@@ -606,4 +618,194 @@ fn b1_h1_9_a_handset_the_binding_file_binds_to_no_device_is_refused() {
     assert_eq!(phones.opened(), (0, 0));
     assert!(host.fatal_error().expect("runtime health").is_none());
     bench.host.close().expect("close the host");
+}
+
+/// Lets the held opens of a fake provider's watches go on when dropped, so a test that fails while
+/// an apply waits in an open does not leave the apply's thread waiting.
+struct LetGo<'a>(&'a FakeLinkWatches);
+
+impl Drop for LetGo<'_> {
+    fn drop(&mut self) {
+        self.0.release_opens();
+    }
+}
+
+// (10) Fix round 1, the coordinator's ruling 56: C, the first handset, is added with a dark screen
+// while its watch's process is slow to start. The apply waits in the watch's open with C
+// registered, held by `instance.added` and already in the device-state machine. A direct run on C
+// meanwhile (a direct run reads no pause) passes the device-state start gate first: exactly one
+// wake key reaches C before its run goes on (how the run ends is not this test's). Then the open
+// goes on: the apply completes with C's add, one watch opened.
+#[test]
+fn b1_h1_10_a_direct_run_while_the_added_handsets_watch_opens_passes_the_start_gate() {
+    let root = TempDir::new().expect("tempdir");
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let states = devices();
+    let phones = Phones::c();
+    phones.c.script(|state| state.screen = "Asleep");
+    let bench = start_phones(&root, ids, &states, &phones, None);
+    let host = &bench.host;
+    let package = direct_run_package(&root, &states[2]);
+    let run_ids = IdentifierIssuer::new().expect("identifier issuer");
+    let run = runtime_request(
+        &run_ids,
+        RuntimeOperation::run_contained_task(
+            C,
+            run_ids.mint_holder_id().expect("holder"),
+            ContainedTaskRequest::new(package).expect("task request"),
+        ),
+    );
+    let connection = ConnectionId::new(5135).expect("connection");
+    phones.watches.hold_opens();
+    let (applied, waiting, ran, actions) = thread::scope(|scope| {
+        let let_go = LetGo(&phones.watches);
+        let applying = scope.spawn(|| apply(host, APPLIED, None));
+        wait_until(GATE_WAIT, || phones.watches.held() == 1);
+        let waiting = host.instance_state_summary_for_test();
+        let ran = host.process_request_for_test(&run, connection);
+        let actions = phones.c.actions();
+        drop(let_go);
+        let applied = applying.join().expect("the apply's thread");
+        (applied, waiting, ran, actions)
+    });
+    let waiting = waiting.expect("the summary while the apply waits in the watch's open");
+    assert_eq!(waiting.state_handsets, aliases(&[C]), "{waiting:?}");
+    assert_eq!(waiting.instance_pauses[C].0, INSTANCE_ADDED_PAUSE_REASON);
+    let ran = ran.expect("C's run");
+    assert_eq!(
+        actions,
+        [DeviceStateAction::Wake],
+        "the start gate ran: {ran:?}"
+    );
+    assert_c_added(&applied.0, ids);
+    assert_eq!(phones.opened(), (1, 0));
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    bench.host.close().expect("close the host");
+}
+
+// (11) Fix round 1, the coordinator's ruling 58: B is a bound handset at `device`; then the
+// provider opens no watch (it answers none), and C is added. The relist fails as one that cannot
+// start: the apply completes, the running watch stays (one opened, none stopped), one
+// `device_watch_failed` (`spawn_failed`) names C, C's `device.link` is `unwatched`, B's is
+// `device` and no `device_link_waiting` names B. Nothing is fatal.
+#[test]
+fn b1_h1_11_a_new_watch_the_provider_does_not_open_unwatches_the_added_handset() {
+    let root = TempDir::new().expect("tempdir");
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let states = devices();
+    let phones = Phones::b_and_c();
+    let bench = start_phones(&root, ids, &states, &phones, None);
+    let host = &bench.host;
+    list(host, &[(B, DeviceLinkState::Device)]);
+    phones.watches.no_watch.store(true, Ordering::Release);
+
+    let (receipt, outcome, _) = apply(host, APPLIED, None);
+    assert!(outcome.is_none(), "{outcome:?}");
+    assert_c_added(&receipt, ids);
+    assert_eq!(phones.opened(), (1, 0), "the running watch stays");
+    let failed = link_records(host, HostCode::DeviceWatchFailed);
+    let [failed] = failed.as_slice() else {
+        panic!("one failed watch: {failed:?}");
+    };
+    assert_eq!(
+        outcome_str(failed, "device_label"),
+        Some(handset_label(C).as_str())
+    );
+    assert_eq!(
+        outcome_str(failed, "device_watch_problem"),
+        Some("spawn_failed")
+    );
+    assert_eq!(
+        link_of(host, ids[2]),
+        link_state(DeviceLinkState::Unwatched)
+    );
+    assert_eq!(link_of(host, ids[1]), link_state(DeviceLinkState::Device));
+    assert!(records_of(host, HostCode::DeviceLinkWaiting, B).is_empty());
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    bench.host.close().expect("close the host");
+}
+
+// (12) Fix round 1, the coordinator's ruling 59: B is a bound handset; C is added and a watch that
+// lists C replaced B's. A person's self-check of C then asks for no other watch: after a tick, and
+// until the close stops the running one, nothing else is opened or stopped (the lease sweep's own
+// ticks included, which the close joins first).
+#[test]
+fn b1_h1_12_a_self_check_of_the_added_handset_after_its_relist_relists_nothing() {
+    let root = TempDir::new().expect("tempdir");
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let states = devices();
+    let phones = Phones::b_and_c();
+    let bench = start_phones(&root, ids, &states, &phones, None);
+    let host = &bench.host;
+    let (receipt, _, _) = apply(host, APPLIED, None);
+    assert_c_added(&receipt, ids);
+    assert_eq!(phones.opened(), (2, 1));
+
+    let _ = ask(
+        host,
+        RuntimeOperation::SelfCheckInstance {
+            instance_alias: C.to_owned(),
+        },
+    );
+    host.device_link_tick_for_test().expect("tick");
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    bench.host.close().expect("close the host");
+    assert_eq!(
+        phones.watches.log(),
+        [
+            FakeWatchStep::Opened(1),
+            FakeWatchStep::Opened(2),
+            FakeWatchStep::Stopped(1),
+            FakeWatchStep::Stopped(2)
+        ]
+    );
+}
+
+// (13) Fix round 1, the coordinator's ruling 59: B, a bound handset, started the sampler at the
+// start; C, a second handset, added joins the device-state machine and starts no other: the
+// sampler's thread is the start's before and after.
+#[test]
+fn b1_h1_13_a_second_handset_added_starts_no_second_sampler() {
+    let root = TempDir::new().expect("tempdir");
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let states = devices();
+    let phones = Phones::b_and_c();
+    let bench = start_phones(&root, ids, &states, &phones, None);
+    let host = &bench.host;
+    let started = sampler(host);
+    assert!(started.is_some(), "B's start started the sampler");
+
+    let (receipt, _, _) = apply(host, APPLIED, None);
+    assert_c_added(&receipt, ids);
+    assert_eq!(summary(host).state_handsets, aliases(&[B, C]));
+    assert_eq!(sampler(host), started);
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    bench.host.close().expect("close the host");
+}
+
+// (14) Fix round 1, the coordinator's ruling 59 (47): B's watch, the running one, cannot be
+// confirmed stopped once the watch that lists C runs. The new watch is stopped first, then the
+// apply fails as the Runtime's own failure: the Runtime halts, and the close stops nothing more.
+#[test]
+fn b1_h1_14_an_old_watch_whose_stop_fails_has_the_new_one_stopped_and_halts() {
+    let root = TempDir::new().expect("tempdir");
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let states = devices();
+    let phones = Phones::b_and_c();
+    let bench = start_phones(&root, ids, &states, &phones, None);
+    let host = &bench.host;
+    phones.watches.fail_next_stop.store(true, Ordering::Release);
+
+    let (receipt, _, _) = apply(host, APPLIED, None);
+    assert_eq!(receipt.state(), RuntimeReceiptState::Failed, "{receipt:?}");
+    let steps = [
+        FakeWatchStep::Opened(1),
+        FakeWatchStep::Opened(2),
+        FakeWatchStep::StopFailed(1),
+        FakeWatchStep::Stopped(2),
+    ];
+    assert_eq!(phones.watches.log(), steps, "the new watch stopped first");
+    assert!(host.fatal_error().expect("runtime health").is_some());
+    assert!(bench.host.close().is_err(), "the Runtime halted");
+    assert_eq!(phones.watches.log(), steps);
 }

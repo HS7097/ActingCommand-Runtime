@@ -1950,9 +1950,13 @@ pub enum RuntimeLifecyclePhase {
     /// Workflow #398 RD-2 (model-398 v1.1 §4.2, §4.3, §4.7): the wired device link of a handset
     /// changed, or the device-link watch did. `outcome` is `device_link_waiting` (warning; the
     /// handset left `device`, linked to its instance), `device_link_restored` (info; it is back
-    /// and its preparation passed, linked to its instance), `device_watch_restarted` (warning)
-    /// or `device_watch_failed` (error; every handset is then `unwatched`), the last two with
-    /// system links. No value names a device serial: a handset is its label `handset:<alias>`.
+    /// and its preparation passed, linked to its instance), `device_watch_restarted` (warning,
+    /// with system links) or `device_watch_failed` (error): without `device_label`, the watch
+    /// failed and every handset is then `unwatched`, with system links; Workflow #513 B1-H1 (since
+    /// 0.12.134), with `device_label`, the watch that would list that handset, added while the
+    /// Runtime runs, could not start: the running watch goes on and that handset alone is
+    /// `unwatched`, linked to its instance. No value names a device serial: a handset is its label
+    /// `handset:<alias>`.
     DeviceLinkObserved {
         outcome: Outcome,
     },

@@ -157,6 +157,11 @@ impl InstanceChangeRefusal {
         self.alias.as_deref()
     }
 
+    /// Workflow #513 B1-H1 fix round 1: the other instances the refusal names, in order.
+    pub fn aliases(&self) -> &[String] {
+        &self.aliases
+    }
+
     /// The refusal behind this one, if there is one.
     pub fn cause(&self) -> Option<&Outcome> {
         self.cause.as_ref()
@@ -179,7 +184,8 @@ impl InstanceChangeRefusal {
         self
     }
 
-    /// The refusal naming the other instances `aliases` the change would reach.
+    /// The refusal naming the other instances `aliases` the change would reach (Workflow #513 B1-H1
+    /// fix round 1: or whose private binding rows are not those in use).
     pub fn with_aliases(mut self, aliases: impl IntoIterator<Item = String>) -> Self {
         self.aliases = aliases.into_iter().collect();
         self
