@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use super::agent_control::append_agent_wake;
 use super::*;
 use crate::codes::HostCode;
 use crate::codes::HostLocation;
@@ -129,47 +128,8 @@ impl HostShared {
                 .observe_device_diagnostics_under_fact_gate(&persisted)
                 .and_then(|()| self.synchronize_fact_store_under_gate());
             drop(fact_gate);
-            observed.and_then(|()| self.observe_pipeline_event(&persisted))?;
-            let Some(config) = &self.agent_dispatcher_config else {
-                return Ok(());
-            };
-            let kind = match signal.kind {
-                actingcommand_contract::PolicyPlanningSignalKind::TimelineReached => {
-                    AgentWakeKind::TimelineReached
-                }
-                actingcommand_contract::PolicyPlanningSignalKind::DriftPredicted => {
-                    AgentWakeKind::DriftPredicted
-                }
-                _ => return Ok(()),
-            };
-            let instance_id = lock(
-                &self.registered_instances,
-                HostLocation::ResolveAgentWakeInstance,
-            )?
-            .values()
-            .find(|instance| instance.instance_alias == signal.instance_id)
-            .map(|instance| instance.instance_id)
-            .ok_or_else(|| {
-                RuntimeHostError::fatal(
-                    HostCode::AgentWakeInstanceUnknown,
-                    HostLocation::RecordPolicyPlanningSignal,
-                    RuntimeErrorCode::RuntimeHalted,
-                )
-            })?;
-            let _gate = lock(&self.agent_write_gate, HostLocation::RecordAgentWake)?;
-            let mut agent = lock(&self.agent_dispatcher, HostLocation::RecordAgentWake)?;
-            if !agent.has_wake_for_trigger(persisted.event_id()) {
-                append_agent_wake(
-                    &mut agent,
-                    &self.ledger,
-                    &self.events,
-                    config,
-                    &persisted,
-                    instance_id,
-                    kind,
-                )?;
-            }
-            Ok(())
+            // Workflow #513 A3: a timeline or drift signal wakes no agent dispatcher (retired).
+            observed.and_then(|()| self.observe_pipeline_event(&persisted))
         })()
         .map_err(|error| {
             if let Some((event_id, sequence)) = committed_signal {

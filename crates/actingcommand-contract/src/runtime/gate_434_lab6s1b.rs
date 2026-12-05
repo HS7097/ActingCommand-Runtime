@@ -213,12 +213,6 @@ fn operations(ids: &IdentifierIssuer) -> Vec<(&'static str, RuntimeOperation)> {
         ),
         (
             "invalid_agent_dispatcher_origin",
-            RuntimeOperation::StartAgentSession {
-                wake_id: *ids.mint_agent_wake_id().expect("wake id").transport(),
-            },
-        ),
-        (
-            "invalid_agent_dispatcher_origin",
             RuntimeOperation::ProjectPolicyInputIdentity {
                 as_of_ledger_position: 17,
             },

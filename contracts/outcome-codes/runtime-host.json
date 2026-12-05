@@ -1346,11 +1346,12 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The Runtime host reports agent context invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and RecordAgentResponse, its start-up recovery and the configuration section agent_dispatcher, so nothing emits this code; the ledger's agent.* records it wrote stay readable. Was: the Runtime host reports agent context invalid.",
+      "common_causes": "None since 0.12.137: nothing emits it.",
+      "handling": "None in 0.12.137 and later: the code is no longer emitted."
     },
     "agent_dispatcher_config_missing": {
       "category": "error",
@@ -1366,11 +1367,12 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The Runtime host reports agent dispatcher config missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137): the start-up check that refused a ledger holding a live agent obligation when the configuration had no agent_dispatcher section went with the agent dispatcher; a start reads no agent.* record any more, so such a ledger starts as any other and its records are history. Was: the Runtime host reports agent dispatcher config missing.",
+      "common_causes": "None since 0.12.137: nothing emits it.",
+      "handling": "None in 0.12.137 and later: the code is no longer emitted."
     },
     "agent_dispatcher_disabled": {
       "category": "error",
@@ -1386,11 +1388,12 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The Runtime host reports agent dispatcher disabled.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and RecordAgentResponse, its start-up recovery and the configuration section agent_dispatcher, so nothing emits this code; the ledger's agent.* records it wrote stay readable. Was: the Runtime host reports agent dispatcher disabled.",
+      "common_causes": "None since 0.12.137: nothing emits it.",
+      "handling": "None in 0.12.137 and later: the code is no longer emitted."
     },
     "agent_event_family_invalid": {
       "category": "error",
@@ -1406,11 +1409,12 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The Runtime host reports agent event family invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and RecordAgentResponse, its start-up recovery and the configuration section agent_dispatcher, so nothing emits this code; the ledger's agent.* records it wrote stay readable. Was: the Runtime host reports agent event family invalid.",
+      "common_causes": "None since 0.12.137: nothing emits it.",
+      "handling": "None in 0.12.137 and later: the code is no longer emitted."
     },
     "agent_ledger_failure": {
       "category": "error",
@@ -1426,11 +1430,12 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The Runtime host reports agent ledger failure.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and RecordAgentResponse, its start-up recovery and the configuration section agent_dispatcher, so nothing emits this code; the ledger's agent.* records it wrote stay readable. Was: the Runtime host reports agent ledger failure.",
+      "common_causes": "None since 0.12.137: nothing emits it.",
+      "handling": "None in 0.12.137 and later: the code is no longer emitted."
     },
     "agent_response_request_conflict": {
       "category": "error",
@@ -1446,11 +1451,12 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The Runtime host reports agent response request conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and RecordAgentResponse, its start-up recovery and the configuration section agent_dispatcher, so nothing emits this code; the ledger's agent.* records it wrote stay readable. Was: the Runtime host reports agent response request conflict.",
+      "common_causes": "None since 0.12.137: nothing emits it.",
+      "handling": "None in 0.12.137 and later: the code is no longer emitted."
     },
     "agent_response_request_missing": {
       "category": "error",
@@ -1466,11 +1472,12 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The Runtime host reports agent response request missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and RecordAgentResponse, its start-up recovery and the configuration section agent_dispatcher, so nothing emits this code; the ledger's agent.* records it wrote stay readable. Was: the Runtime host reports agent response request missing.",
+      "common_causes": "None since 0.12.137: nothing emits it.",
+      "handling": "None in 0.12.137 and later: the code is no longer emitted."
     },
     "agent_resume_correlation_missing": {
       "category": "error",
@@ -1486,11 +1493,12 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The Runtime host reports agent resume correlation missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and RecordAgentResponse, its start-up recovery and the configuration section agent_dispatcher, so nothing emits this code; the ledger's agent.* records it wrote stay readable. Was: the Runtime host reports agent resume correlation missing.",
+      "common_causes": "None since 0.12.137: nothing emits it.",
+      "handling": "None in 0.12.137 and later: the code is no longer emitted."
     },
     "agent_resume_request_conflict": {
       "category": "error",
@@ -1506,11 +1514,12 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The Runtime host reports agent resume request conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and RecordAgentResponse, its start-up recovery and the configuration section agent_dispatcher, so nothing emits this code; the ledger's agent.* records it wrote stay readable. Was: the Runtime host reports agent resume request conflict.",
+      "common_causes": "None since 0.12.137: nothing emits it.",
+      "handling": "None in 0.12.137 and later: the code is no longer emitted."
     },
     "agent_resume_request_missing": {
       "category": "error",
@@ -1526,11 +1535,12 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The Runtime host reports agent resume request missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and RecordAgentResponse, its start-up recovery and the configuration section agent_dispatcher, so nothing emits this code; the ledger's agent.* records it wrote stay readable. Was: the Runtime host reports agent resume request missing.",
+      "common_causes": "None since 0.12.137: nothing emits it.",
+      "handling": "None in 0.12.137 and later: the code is no longer emitted."
     },
     "agent_session_event_invalid": {
       "category": "error",
@@ -1546,11 +1556,12 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The Runtime host reports agent session event invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and RecordAgentResponse, its start-up recovery and the configuration section agent_dispatcher, so nothing emits this code; the ledger's agent.* records it wrote stay readable. Was: the Runtime host reports agent session event invalid.",
+      "common_causes": "None since 0.12.137: nothing emits it.",
+      "handling": "None in 0.12.137 and later: the code is no longer emitted."
     },
     "agent_session_expired": {
       "category": "error",
@@ -1566,11 +1577,12 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The Runtime host reports agent session expired.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and RecordAgentResponse, its start-up recovery and the configuration section agent_dispatcher, so nothing emits this code; the ledger's agent.* records it wrote stay readable. Was: the Runtime host reports agent session expired.",
+      "common_causes": "None since 0.12.137: nothing emits it.",
+      "handling": "None in 0.12.137 and later: the code is no longer emitted."
     },
     "agent_session_invalid": {
       "category": "error",
@@ -1586,11 +1598,12 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The Runtime host reports agent session invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and RecordAgentResponse, its start-up recovery and the configuration section agent_dispatcher, so nothing emits this code; the ledger's agent.* records it wrote stay readable. Was: the Runtime host reports agent session invalid.",
+      "common_causes": "None since 0.12.137: nothing emits it.",
+      "handling": "None in 0.12.137 and later: the code is no longer emitted."
     },
     "agent_session_links_invalid": {
       "category": "error",
@@ -1606,11 +1619,12 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The Runtime host reports agent session links invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and RecordAgentResponse, its start-up recovery and the configuration section agent_dispatcher, so nothing emits this code; the ledger's agent.* records it wrote stay readable. Was: the Runtime host reports agent session links invalid.",
+      "common_causes": "None since 0.12.137: nothing emits it.",
+      "handling": "None in 0.12.137 and later: the code is no longer emitted."
     },
     "agent_session_response_invalid": {
       "category": "error",
@@ -1626,11 +1640,12 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The Runtime host reports agent session response invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and RecordAgentResponse, its start-up recovery and the configuration section agent_dispatcher, so nothing emits this code; the ledger's agent.* records it wrote stay readable. Was: the Runtime host reports agent session response invalid.",
+      "common_causes": "None since 0.12.137: nothing emits it.",
+      "handling": "None in 0.12.137 and later: the code is no longer emitted."
     },
     "agent_session_response_missing": {
       "category": "error",
@@ -1646,11 +1661,12 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The Runtime host reports agent session response missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and RecordAgentResponse, its start-up recovery and the configuration section agent_dispatcher, so nothing emits this code; the ledger's agent.* records it wrote stay readable. Was: the Runtime host reports agent session response missing.",
+      "common_causes": "None since 0.12.137: nothing emits it.",
+      "handling": "None in 0.12.137 and later: the code is no longer emitted."
     },
     "agent_session_resume_invalid": {
       "category": "error",
@@ -1666,11 +1682,12 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The Runtime host reports agent session resume invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and RecordAgentResponse, its start-up recovery and the configuration section agent_dispatcher, so nothing emits this code; the ledger's agent.* records it wrote stay readable. Was: the Runtime host reports agent session resume invalid.",
+      "common_causes": "None since 0.12.137: nothing emits it.",
+      "handling": "None in 0.12.137 and later: the code is no longer emitted."
     },
     "agent_session_resume_missing": {
       "category": "error",
@@ -1686,11 +1703,12 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The Runtime host reports agent session resume missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and RecordAgentResponse, its start-up recovery and the configuration section agent_dispatcher, so nothing emits this code; the ledger's agent.* records it wrote stay readable. Was: the Runtime host reports agent session resume missing.",
+      "common_causes": "None since 0.12.137: nothing emits it.",
+      "handling": "None in 0.12.137 and later: the code is no longer emitted."
     },
     "agent_session_scope_conflict": {
       "category": "error",
@@ -1706,11 +1724,12 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The Runtime host reports agent session scope conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and RecordAgentResponse, its start-up recovery and the configuration section agent_dispatcher, so nothing emits this code; the ledger's agent.* records it wrote stay readable. Was: the Runtime host reports agent session scope conflict.",
+      "common_causes": "None since 0.12.137: nothing emits it.",
+      "handling": "None in 0.12.137 and later: the code is no longer emitted."
     },
     "agent_session_start_conflict": {
       "category": "error",
@@ -1726,11 +1745,12 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The Runtime host reports agent session start conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and RecordAgentResponse, its start-up recovery and the configuration section agent_dispatcher, so nothing emits this code; the ledger's agent.* records it wrote stay readable. Was: the Runtime host reports agent session start conflict.",
+      "common_causes": "None since 0.12.137: nothing emits it.",
+      "handling": "None in 0.12.137 and later: the code is no longer emitted."
     },
     "agent_session_terminal_invalid": {
       "category": "error",
@@ -1746,11 +1766,12 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The Runtime host reports agent session terminal invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and RecordAgentResponse, its start-up recovery and the configuration section agent_dispatcher, so nothing emits this code; the ledger's agent.* records it wrote stay readable. Was: the Runtime host reports agent session terminal invalid.",
+      "common_causes": "None since 0.12.137: nothing emits it.",
+      "handling": "None in 0.12.137 and later: the code is no longer emitted."
     },
     "agent_session_terminal_missing": {
       "category": "error",
@@ -1766,11 +1787,12 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The Runtime host reports agent session terminal missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and RecordAgentResponse, its start-up recovery and the configuration section agent_dispatcher, so nothing emits this code; the ledger's agent.* records it wrote stay readable. Was: the Runtime host reports agent session terminal missing.",
+      "common_causes": "None since 0.12.137: nothing emits it.",
+      "handling": "None in 0.12.137 and later: the code is no longer emitted."
     },
     "agent_session_transition_invalid": {
       "category": "error",
@@ -1786,11 +1808,12 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The Runtime host reports agent session transition invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and RecordAgentResponse, its start-up recovery and the configuration section agent_dispatcher, so nothing emits this code; the ledger's agent.* records it wrote stay readable. Was: the Runtime host reports agent session transition invalid.",
+      "common_causes": "None since 0.12.137: nothing emits it.",
+      "handling": "None in 0.12.137 and later: the code is no longer emitted."
     },
     "agent_session_unknown": {
       "category": "error",
@@ -1806,11 +1829,12 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The Runtime host reports agent session unknown.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and RecordAgentResponse, its start-up recovery and the configuration section agent_dispatcher, so nothing emits this code; the ledger's agent.* records it wrote stay readable. Was: the Runtime host reports agent session unknown.",
+      "common_causes": "None since 0.12.137: nothing emits it.",
+      "handling": "None in 0.12.137 and later: the code is no longer emitted."
     },
     "agent_timeout_response_invalid": {
       "category": "error",
@@ -1826,11 +1850,12 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The Runtime host reports agent timeout response invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and RecordAgentResponse, its start-up recovery and the configuration section agent_dispatcher, so nothing emits this code; the ledger's agent.* records it wrote stay readable. Was: the Runtime host reports agent timeout response invalid.",
+      "common_causes": "None since 0.12.137: nothing emits it.",
+      "handling": "None in 0.12.137 and later: the code is no longer emitted."
     },
     "agent_timeout_status_invalid": {
       "category": "error",
@@ -1846,11 +1871,12 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The Runtime host reports agent timeout status invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and RecordAgentResponse, its start-up recovery and the configuration section agent_dispatcher, so nothing emits this code; the ledger's agent.* records it wrote stay readable. Was: the Runtime host reports agent timeout status invalid.",
+      "common_causes": "None since 0.12.137: nothing emits it.",
+      "handling": "None in 0.12.137 and later: the code is no longer emitted."
     },
     "agent_wake_identity_conflict": {
       "category": "error",
@@ -1866,11 +1892,12 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The Runtime host reports agent wake identity conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and RecordAgentResponse, its start-up recovery and the configuration section agent_dispatcher, so nothing emits this code; the ledger's agent.* records it wrote stay readable. Was: the Runtime host reports agent wake identity conflict.",
+      "common_causes": "None since 0.12.137: nothing emits it.",
+      "handling": "None in 0.12.137 and later: the code is no longer emitted."
     },
     "agent_wake_instance_unknown": {
       "category": "error",
@@ -1886,11 +1913,12 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The Runtime host reports agent wake instance unknown.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and RecordAgentResponse, its start-up recovery and the configuration section agent_dispatcher, so nothing emits this code; the ledger's agent.* records it wrote stay readable. Was: the Runtime host reports agent wake instance unknown.",
+      "common_causes": "None since 0.12.137: nothing emits it.",
+      "handling": "None in 0.12.137 and later: the code is no longer emitted."
     },
     "agent_wake_issue_failed": {
       "category": "error",
@@ -1906,11 +1934,12 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The Runtime host reports agent wake issue failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and RecordAgentResponse, its start-up recovery and the configuration section agent_dispatcher, so nothing emits this code; the ledger's agent.* records it wrote stay readable. Was: the Runtime host reports agent wake issue failed.",
+      "common_causes": "None since 0.12.137: nothing emits it.",
+      "handling": "None in 0.12.137 and later: the code is no longer emitted."
     },
     "agent_wake_links_invalid": {
       "category": "error",
@@ -1926,11 +1955,12 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The Runtime host reports agent wake links invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and RecordAgentResponse, its start-up recovery and the configuration section agent_dispatcher, so nothing emits this code; the ledger's agent.* records it wrote stay readable. Was: the Runtime host reports agent wake links invalid.",
+      "common_causes": "None since 0.12.137: nothing emits it.",
+      "handling": "None in 0.12.137 and later: the code is no longer emitted."
     },
     "agent_wake_source_invalid": {
       "category": "error",
@@ -1946,11 +1976,12 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The Runtime host reports agent wake source invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and RecordAgentResponse, its start-up recovery and the configuration section agent_dispatcher, so nothing emits this code; the ledger's agent.* records it wrote stay readable. Was: the Runtime host reports agent wake source invalid.",
+      "common_causes": "None since 0.12.137: nothing emits it.",
+      "handling": "None in 0.12.137 and later: the code is no longer emitted."
     },
     "agent_wake_trigger_conflict": {
       "category": "error",
@@ -1966,11 +1997,12 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The Runtime host reports agent wake trigger conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and RecordAgentResponse, its start-up recovery and the configuration section agent_dispatcher, so nothing emits this code; the ledger's agent.* records it wrote stay readable. Was: the Runtime host reports agent wake trigger conflict.",
+      "common_causes": "None since 0.12.137: nothing emits it.",
+      "handling": "None in 0.12.137 and later: the code is no longer emitted."
     },
     "agent_wake_trigger_invalid": {
       "category": "error",
@@ -1986,11 +2018,12 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The Runtime host reports agent wake trigger invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and RecordAgentResponse, its start-up recovery and the configuration section agent_dispatcher, so nothing emits this code; the ledger's agent.* records it wrote stay readable. Was: the Runtime host reports agent wake trigger invalid.",
+      "common_causes": "None since 0.12.137: nothing emits it.",
+      "handling": "None in 0.12.137 and later: the code is no longer emitted."
     },
     "agent_wake_unknown": {
       "category": "error",
@@ -2006,11 +2039,12 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The Runtime host reports agent wake unknown.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and RecordAgentResponse, its start-up recovery and the configuration section agent_dispatcher, so nothing emits this code; the ledger's agent.* records it wrote stay readable. Was: the Runtime host reports agent wake unknown.",
+      "common_causes": "None since 0.12.137: nothing emits it.",
+      "handling": "None in 0.12.137 and later: the code is no longer emitted."
     },
     "application_foreground_unknown": {
       "category": "error",
@@ -20795,11 +20829,12 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "An agent session reached its deadline without a response: the Runtime answers it NeedsHuman with this code as the response code (formerly the unregistered spelling session_timeout).",
-      "common_causes": "An agent session the Runtime opened for an instance stayed active past agent_dispatcher.max_session_ms from its start without an agent response that ended it.",
-      "handling": "The Runtime answers the session NeedsHuman with this code, and the session waits for a person (paused needs human). If the agent answers but needs longer, raise agent_dispatcher.max_session_ms in actingd.config.json (read at the start)."
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137): the response the agent dispatcher recorded for a session past agent_dispatcher.max_session_ms went with the dispatcher and its section; an agent.session_escalated record that carries it stays readable as it came. Was: an agent session reached its deadline without a response: the Runtime answers it NeedsHuman with this code as the response code (formerly the unregistered spelling session_timeout).",
+      "common_causes": "None since 0.12.137: nothing emits it.",
+      "handling": "None in 0.12.137 and later: the code is no longer emitted."
     },
     "recovery_ladder_exhausted": {
       "category": "error",
@@ -25901,9 +25936,10 @@
       "owner": "runtime-host",
       "layer": "host",
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: append agent wake."
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137) with the agent dispatcher, its requests, its start-up recovery and the configuration section agent_dispatcher; nothing runs here. Was: a Runtime host operation or stage: append agent wake."
     },
     "append_approval_transaction": {
       "owner": "runtime-host",
@@ -26085,9 +26121,10 @@
       "owner": "runtime-host",
       "layer": "host",
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: apply agent event."
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137) with the agent dispatcher, its requests, its start-up recovery and the configuration section agent_dispatcher; nothing runs here. Was: a Runtime host operation or stage: apply agent event."
     },
     "apply_forward_performance_control": {
       "owner": "runtime-host",
@@ -26758,33 +26795,37 @@
       "owner": "runtime-host",
       "layer": "host",
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: commit agent response."
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137) with the agent dispatcher, its requests, its start-up recovery and the configuration section agent_dispatcher; nothing runs here. Was: a Runtime host operation or stage: commit agent response."
     },
     "commit_agent_session_resume": {
       "owner": "runtime-host",
       "layer": "host",
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: commit agent session resume."
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137) with the agent dispatcher, its requests, its start-up recovery and the configuration section agent_dispatcher; nothing runs here. Was: a Runtime host operation or stage: commit agent session resume."
     },
     "commit_agent_session_start": {
       "owner": "runtime-host",
       "layer": "host",
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: commit agent session start."
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137) with the agent dispatcher, its requests, its start-up recovery and the configuration section agent_dispatcher; nothing runs here. Was: a Runtime host operation or stage: commit agent session start."
     },
     "commit_agent_timeout": {
       "owner": "runtime-host",
       "layer": "host",
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: commit agent timeout."
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137) with the agent dispatcher, its requests, its start-up recovery and the configuration section agent_dispatcher; nothing runs here. Was: a Runtime host operation or stage: commit agent timeout."
     },
     "commit_capture_input_frame": {
       "owner": "runtime-host",
@@ -26950,9 +26991,10 @@
       "owner": "runtime-host",
       "layer": "host",
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: configure agent dispatcher."
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137) with the agent dispatcher, its requests, its start-up recovery and the configuration section agent_dispatcher; nothing runs here. Was: a Runtime host operation or stage: configure agent dispatcher."
     },
     "configure_contained_task_deadline": {
       "owner": "runtime-host",
@@ -27278,9 +27320,10 @@
       "owner": "runtime-host",
       "layer": "host",
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: expire agent sessions."
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137) with the agent dispatcher, its requests, its start-up recovery and the configuration section agent_dispatcher; nothing runs here. Was: a Runtime host operation or stage: expire agent sessions."
     },
     "fence_instance_resources": {
       "owner": "runtime-host",
@@ -28390,9 +28433,10 @@
       "owner": "runtime-host",
       "layer": "host",
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: prepare agent dispatcher."
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137) with the agent dispatcher, its requests, its start-up recovery and the configuration section agent_dispatcher; nothing runs here. Was: a Runtime host operation or stage: prepare agent dispatcher."
     },
     "prepare_application_resources": {
       "owner": "runtime-host",
@@ -28606,17 +28650,19 @@
       "owner": "runtime-host",
       "layer": "host",
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: project agent context."
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137) with the agent dispatcher, its requests, its start-up recovery and the configuration section agent_dispatcher; nothing runs here. Was: a Runtime host operation or stage: project agent context."
     },
     "project_agent_session": {
       "owner": "runtime-host",
       "layer": "host",
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: project agent session."
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137) with the agent dispatcher, its requests, its start-up recovery and the configuration section agent_dispatcher; nothing runs here. Was: a Runtime host operation or stage: project agent session."
     },
     "project_evidence_events": {
       "owner": "runtime-host",
@@ -28862,9 +28908,10 @@
       "owner": "runtime-host",
       "layer": "host",
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: query agent wake sources."
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137) with the agent dispatcher, its requests, its start-up recovery and the configuration section agent_dispatcher; nothing runs here. Was: a Runtime host operation or stage: query agent wake sources."
     },
     "query_client_fact_replay": {
       "owner": "runtime-host",
@@ -29030,9 +29077,10 @@
       "owner": "runtime-host",
       "layer": "host",
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: read agent session."
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137) with the agent dispatcher, its requests, its start-up recovery and the configuration section agent_dispatcher; nothing runs here. Was: a Runtime host operation or stage: read agent session."
     },
     "read_application_foreground": {
       "owner": "runtime-host",
@@ -30126,9 +30174,10 @@
       "owner": "runtime-host",
       "layer": "host",
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: reconcile agent wakes."
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137) with the agent dispatcher, its requests, its start-up recovery and the configuration section agent_dispatcher; nothing runs here. Was: a Runtime host operation or stage: reconcile agent wakes."
     },
     "reconcile_performance_control": {
       "owner": "runtime-host",
@@ -30190,9 +30239,10 @@
       "owner": "runtime-host",
       "layer": "host",
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: record agent wake."
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137) with the agent dispatcher, its requests, its start-up recovery and the configuration section agent_dispatcher; nothing runs here. Was: a Runtime host operation or stage: record agent wake."
     },
     "record_backend_selfcheck_facts": {
       "owner": "runtime-host",
@@ -30422,9 +30472,10 @@
       "owner": "runtime-host",
       "layer": "host",
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: recover agent dispatcher."
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137) with the agent dispatcher, its requests, its start-up recovery and the configuration section agent_dispatcher; nothing runs here. Was: a Runtime host operation or stage: recover agent dispatcher."
     },
     "recover_application_lifecycle": {
       "owner": "runtime-host",
@@ -30846,9 +30897,10 @@
       "owner": "runtime-host",
       "layer": "host",
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: resolve agent wake instance."
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137) with the agent dispatcher, its requests, its start-up recovery and the configuration section agent_dispatcher; nothing runs here. Was: a Runtime host operation or stage: resolve agent wake instance."
     },
     "resolve_catalog_generation": {
       "owner": "runtime-host",

@@ -898,11 +898,10 @@ time L that D2 needs (D2 A-7) is the end of step 7.
     - **monitor registry**: the `monitor_import` record, then each `monitor/<alias>` change;
       the revision is the largest the records carry, and the journal file is compared with the
       import as before;
-    - **agent dispatcher**: the `wake/` rows give the obligations. A completed one is not
-      loaded. A session escalated to a person is loaded with its status and its wake. For the
-      live ones the Agent records are read from the earliest live wake's own record on, and only
-      the records of live wakes are folded. With no live obligation, only the rows and the
-      escalated wakes' records are read.
+    - **agent dispatcher**: retired by Workflow #513 A3 (0.12.137). No start reads the `wake/`
+      rows or the `agent.*` records any more; they stay in the ledger as history, readable as
+      they came. Until then the `wake/` rows gave the obligations, and the live ones' Agent
+      records were folded.
   - A re-alignment of the dispatch journal after an append error (`refresh_dispatches`) no
     longer reads the whole history. It rebuilds the decision memory from the latest value
     records, then applies the dispatch records after the records' position. Every dispatch
@@ -933,12 +932,14 @@ time L that D2 needs (D2 A-7) is the end of step 7.
     - the monitor registry records its import again when no `monitor_import` row names it (a
       replay of the same import changes nothing), then one applied change of every alias whose
       state moved since the import;
-    - each live wake without a `wake/` row gets its `agent.wake_obligation_recorded`;
+    - each live wake without a `wake/` row got its `agent.wake_obligation_recorded` until
+      Workflow #513 A3 (0.12.137) retired the agent dispatcher; a seeding writes none now;
     - then the marker, whose report is `ledger_tagged_state_seeded` with `count`, the keys
       seeded. A root's first start (the ledger holds no `runtime.started` or
       `runtime.takeover` before it) has no earlier epoch to seed and writes no marker; the
       root's next start seeds what that epoch recorded.
-  - The agent dispatcher keeps no ended session (§11.2). At a session's end its request records
+  - Until Workflow #513 A3 (0.12.137) retired it, the agent dispatcher kept no ended session
+    (§11.2). At a session's end its request records
     leave memory. A completed session's wake, trigger and session leave too. A session escalated
     to a person keeps its status and its wake for the person who reads them. A resent response
     of an ended session is answered from the ledger's record of the request. A planning signal without its wake is looked for

@@ -15,8 +15,7 @@
 use crate::codes::{ReceiptCode, RuntimeContractCode, SharedCode};
 use crate::outcome::{Category, Code, Detail, Location, Outcome, OutcomeEnvelope};
 use crate::{
-    ActionId, AgentSessionContext, AgentSessionId, AgentSessionResponse, AgentSessionStatus,
-    AgentWakeId, ArtifactKind, ArtifactLinksDraft, ArtifactMediaType, ArtifactRedactionState,
+    ActionId, ArtifactKind, ArtifactLinksDraft, ArtifactMediaType, ArtifactRedactionState,
     CatalogProposal, CausationId, ClientActionRecord, CorrelationId, EffectDisposition, EventActor,
     EventId, EventLinksDraft, EventQuery, EventSource, EventType, EvidenceCompleteness, FactRecord,
     FactScope, FrameId, HolderId, IdentifierIssuanceError, IdentifierIssuer, InstanceId,
@@ -141,7 +140,11 @@ pub use instance_change::*;
 // read by a task prefix sends; a query without it is byte for byte that of 19, declared [12, 20].
 // Revision 21 (Workflow #513 B1-1a, since 0.12.131): the request kind `ApplyInstanceChange` with
 // its result `InstanceChangeApplied` (`instance_change.rs`), which no client of 20 sends; every
-// earlier request is answered as before, declared [12, 21].
+// earlier request is answered as before, declared [12, 21]. Revision 22 (since 0.12.137): Workflow
+// #513 A3 removes the agent dispatcher's request kinds `StartAgentSession`, `ResumeAgentSession`,
+// `AgentSessionStatus` and `RecordAgentResponse` with their results `AgentSessionOpened`,
+// `AgentSessionObserved` and `AgentResponseRecorded`, which no client sends; every other request
+// is answered as before, declared [12, 22].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";
@@ -4470,18 +4473,9 @@ pub enum RuntimeOperation {
     RecordClientAction {
         action: ClientActionRecord,
     },
-    StartAgentSession {
-        wake_id: AgentWakeId,
-    },
-    ResumeAgentSession {
-        session_id: AgentSessionId,
-    },
-    AgentSessionStatus {
-        session_id: AgentSessionId,
-    },
-    RecordAgentResponse {
-        response: AgentSessionResponse,
-    },
+    // Workflow #513 A3 (0.12.137, `runtime-client` 22): `StartAgentSession`,
+    // `ResumeAgentSession`, `AgentSessionStatus` and `RecordAgentResponse` are retired with the
+    // agent dispatcher.
     PrepareStrategicReport {
         request: Box<RuntimeStrategicReportRequest>,
     },
@@ -4803,12 +4797,6 @@ impl RuntimeOperation {
             Self::PublishFacts { observation } => observation
                 .validate()
                 .map_err(|error| RuntimeContractError::new(error.code())),
-            Self::StartAgentSession { .. }
-            | Self::ResumeAgentSession { .. }
-            | Self::AgentSessionStatus { .. } => Ok(()),
-            Self::RecordAgentResponse { response } => response
-                .validate()
-                .map_err(|_| RuntimeContractError::new(RuntimeContractCode::InvalidAgentResponse)),
             Self::PrepareStrategicReport { request } => request.validate(),
             Self::ProjectPolicyForward { request } => request.validate(),
             Self::AssessPredictiveMaintenance { query } => query.validate(),
@@ -5168,16 +5156,6 @@ impl fmt::Debug for RuntimeOperation {
             Self::ReleaseLabPin { .. } => "RuntimeOperation::ReleaseLabPin(<typed-target>)",
             Self::RecordClientAction { .. } => {
                 "RuntimeOperation::RecordClientAction(<typed-redacted-action>)"
-            }
-            Self::StartAgentSession { .. } => "RuntimeOperation::StartAgentSession(<opaque-wake>)",
-            Self::ResumeAgentSession { .. } => {
-                "RuntimeOperation::ResumeAgentSession(<opaque-session>)"
-            }
-            Self::AgentSessionStatus { .. } => {
-                "RuntimeOperation::AgentSessionStatus(<opaque-session>)"
-            }
-            Self::RecordAgentResponse { .. } => {
-                "RuntimeOperation::RecordAgentResponse(<typed-response>)"
             }
             Self::PrepareStrategicReport { .. } => {
                 "RuntimeOperation::PrepareStrategicReport(<typed-planning-document>)"
@@ -6087,15 +6065,8 @@ pub enum RuntimeResult {
         release: Box<crate::LabPinReleaseResult>,
     },
     ClientActionRecorded,
-    AgentSessionOpened {
-        context: Box<AgentSessionContext>,
-    },
-    AgentSessionObserved {
-        context: Box<AgentSessionContext>,
-    },
-    AgentResponseRecorded {
-        status: AgentSessionStatus,
-    },
+    // Workflow #513 A3 (0.12.137, `runtime-client` 22): `AgentSessionOpened`,
+    // `AgentSessionObserved` and `AgentResponseRecorded` are retired with their requests.
     StrategicPlanPrepared {
         plan: Box<RuntimeStrategicPlanResult>,
     },
@@ -7014,17 +6985,6 @@ impl RuntimeReceipt {
                         RuntimeContractCode::InvalidLabPinReleaseReceipt,
                     ));
                 }
-            }
-            Some(
-                RuntimeResult::AgentSessionOpened { context }
-                | RuntimeResult::AgentSessionObserved { context },
-            ) => context.validate().map_err(|_| {
-                RuntimeContractError::new(RuntimeContractCode::InvalidAgentSessionContext)
-            })?,
-            Some(RuntimeResult::AgentResponseRecorded { status }) => {
-                status.validate().map_err(|_| {
-                    RuntimeContractError::new(RuntimeContractCode::InvalidAgentSessionStatus)
-                })?
             }
             Some(RuntimeResult::StrategicPlanPrepared { plan }) => plan.validate()?,
             Some(RuntimeResult::PolicyForwardProjected { projection }) => {

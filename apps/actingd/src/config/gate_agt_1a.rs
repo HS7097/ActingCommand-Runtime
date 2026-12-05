@@ -140,7 +140,8 @@ fn agent_wake_section_absent_keys_are_unknown_and_no_subsystem_row() {
         .expect_err("no section, no key");
     assert_eq!(refused.failure_code(), ConfigCode::ConfigKeyUnknown);
 
-    // With the section: the row beside `agent_dispatcher`, and the keys as the file wrote them.
+    // With the section: the row right after `frame_retention` (beside `agent_dispatcher` until
+    // Workflow #513 A3 retired that row), and the keys as the file wrote them.
     let assembly = configuration(&root, Some(whole(json!([]))))
         .assemble()
         .expect("runtime assembly");
@@ -152,9 +153,10 @@ fn agent_wake_section_absent_keys_are_unknown_and_no_subsystem_row() {
         .collect::<Vec<_>>();
     let at = names
         .iter()
-        .position(|name| *name == "agent_dispatcher")
-        .expect("the dispatcher's row");
+        .position(|name| *name == "frame_retention")
+        .expect("the frame cleaner's row");
     assert_eq!(names.get(at + 1), Some(&"agent_wake"));
+    assert!(!names.contains(&"agent_dispatcher"), "{names:?}");
     let row = subsystem_row(&assembly).expect("the row");
     assert!(row.enabled);
     assert!(

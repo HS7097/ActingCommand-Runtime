@@ -2117,3 +2117,54 @@ test = "actingcommand-lab-rescue::lib::install::gate_479_inst_h::instha_a4_an_an
 ruling = "Workflow #437 AG-2 (Runtime 0.12.135; the coordinator's rulings of 12-05: an Android handset joins a device group, the refusal device_group_unsupported retired with no compatibility)"
 reason = "The behaviour it pinned is gone: the rescue module's instance add and instance device no longer refuse --device-group beside --handset android, and the word device_group_unsupported left the install_refusal vocabulary."
 covered_by = "actingcommand-lab-rescue::lib::install::gate_437_ag2, in the apps.toml row of Workflow #437 AG-2: ag2_t1 (the first member added without a restart), ag2_t2 (a second member on the restart path), ag2_t3 (a phone bound outside the group refused before anything is written), ag2_t4 (an older check-config's refusal writes nothing) and ag2_t5 (instance device into a group and out of it)."
+
+# host.toml, row 46 (startup recovery reads bounded pages) and the row of Workflow #422 LN-4; the row of Workflow #422 LN-3 (Workflow #513 A3).
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::agent_sessions::startup_recovery_reads_bounded_pages_and_no_whole_ledger_query"
+ruling = "Workflow #513 A3 (Runtime 0.12.137; the coordinator's work order on board #513, under the owner's approach that a retirement checks each side effect first and writes no compatibility path)"
+reason = "Moved: agent_sessions.rs went with the agent dispatcher, so the test moved to tests/startup_recovery.rs; the start it reads has no agent dispatcher's step and the test no longer configures one, and its bound (no whole-ledger query, no read above one recovery page) is unchanged."
+covered_by = "actingcommand-runtime-host::lib::tests::startup_recovery::startup_recovery_reads_bounded_pages_and_no_whole_ledger_query, in host.toml row 46."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::agent_sessions::agent_dispatcher_paged_recovery_matches_the_whole_ledger_fold"
+ruling = "Workflow #513 A3 (Runtime 0.12.137; the coordinator's work order on board #513, under the owner's approach that a retirement checks each side effect first and writes no compatibility path)"
+reason = "Its feature is retired: it pinned that the agent dispatcher's paged recovery equals its whole-ledger fold. The agent dispatcher, its state and its start-up recovery are retired; no start reads the agent.* records any more."
+covered_by = "None: there is no agent dispatcher state left to recover. The start's bounded reads stay covered by host.toml row 46 (tests::startup_recovery), and the agent.* records stay readable through the contract's payload tests."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::agent_sessions::ln4_d_the_agent_maps_are_pruned_at_session_end"
+ruling = "Workflow #513 A3 (Runtime 0.12.137; the coordinator's work order on board #513, under the owner's approach that a retirement checks each side effect first and writes no compatibility path)"
+reason = "Its feature is retired: it pinned that the agent dispatcher's seven maps leave an ended session behind (StartAgentSession, RecordAgentResponse). The dispatcher, its maps and the two requests are retired."
+covered_by = "None: there is no agent dispatcher state left to prune. The LN-4 row keeps the decision memory, the dispatch journal and the monitor registry (gate_422_ln4)."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::agent_sessions::ln4_e_an_agent_ledger_failure_keeps_the_ledgers_failure_as_its_native_detail"
+ruling = "Workflow #513 A3 (Runtime 0.12.137; the coordinator's work order on board #513, under the owner's approach that a retirement checks each side effect first and writes no compatibility path)"
+reason = "Its feature is retired: it pinned the native detail of agent_ledger_failure, the agent dispatcher's recovery failure. The dispatcher's recovery and the code are retired."
+covered_by = "None: no start reads the agent.* records any more, so no agent_ledger_failure is emitted. A ledger read failure of the start's other recoveries keeps the ledger's own failure as before (#411 A65 R2, ledger_error_caused_by)."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_422_ln3::ln3_a_each_wake_obligation_writes_one_value_record_its_state_row_names"
+ruling = "Workflow #513 A3 (Runtime 0.12.137; the coordinator's work order on board #513, under the owner's approach that a retirement checks each side effect first and writes no compatibility path)"
+reason = "Its feature is retired: it pinned that a timeline signal, with the agent_dispatcher section configured, wrote one agent.wake_obligation_recorded whose wake/ row names it. The agent dispatcher and its section are retired, so no signal wakes it and nothing writes a wake obligation; a ledger's earlier records stay readable."
+covered_by = "None: nothing writes a wake obligation any more. The LN-3 row keeps the decision memory's value records (gate_422_ln3) and the monitor registry's (monitor::tests)."
+
+# apps.toml, the rows of Workflow #429 R-0b and #480 PG-2e (the build's runtime-client range; Workflow #513 A3).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_12_to_21"
+ruling = "Workflow #513 A3 (Runtime 0.12.137; contracts/component-interfaces.md, the runtime-client row of revision 22: the agent dispatcher's request kinds removed, declared [12, 22])"
+reason = "Renamed: the name gave the range [12, 21] the build declared at Workflow #513 B1-1a, while the test asserts [12, 22] since Workflow #513 A3 (runtime-client max 22), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_12_to_22, in the apps.toml row of Workflow #429 R-0b: the build's own declaration speaks runtime-client [12, 22]."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_12_to_21_and_its_rows_say_so"
+ruling = "Workflow #513 A3 (Runtime 0.12.137; contracts/component-interfaces.md, the runtime-client row of revision 22: the agent dispatcher's request kinds removed, declared [12, 22])"
+reason = "Renamed: the name gave the range [12, 21] and the row of revision 21, while the test asserts the declaration [12, 22] and the rows of revision 12 (its floor 12) and 22 (the range), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_12_to_22_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [12, 22], the row of revision 12 says min is 12 and the row of revision 22 declares [12, 22]."
