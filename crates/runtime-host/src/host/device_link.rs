@@ -59,15 +59,16 @@ use super::*;
 use crate::codes::{HostCode, HostLocation};
 use actingcommand_contract::codes::ContractCode;
 use actingcommand_contract::outcome::RawSource;
+// The runtime fact of a handset's link state (instance scope, string, model-398 §4.7): the
+// contract's key, which the Lab reads too (Workflow #513 B1-H2 fix round 1).
 use actingcommand_contract::{
-    DeviceLinkState, DeviceWatchProblem, FactValue as RuntimeFactValue, LeasePriority,
+    DEVICE_LINK_FACT_KEY, DeviceLinkState, DeviceWatchProblem, FactValue as RuntimeFactValue,
+    LeasePriority,
 };
 use actingcommand_device::handset_label;
 use actingcommand_execution_kernel::{DeviceLinkWatch, DeviceLinkWatchEvent, DeviceLinkWatchStop};
 use actingcommand_runtime_config::{DeviceLinkConfig, OfflineAction};
 
-/// The runtime fact of a handset's link state (instance scope, string, model-398 §4.7).
-pub(super) const DEVICE_LINK_FACT_KEY: &str = "device.link";
 /// Workflow #479 F-2 (`contracts/device-binding.md`, "An iOS handset"): the runtime fact of an
 /// iOS handset's device system (instance scope, string `ios`), recorded at the start; an Android
 /// handset and an emulator have none.

@@ -246,6 +246,10 @@ mod gate_503_sd1;
 // without a restart, its way back to the restart, `op resume` and `undo`.
 #[cfg(test)]
 mod gate_513_b1_2;
+// Test-only: Workflow #513 B1-H2, the rescue module's `instance add --handset android` applied by a
+// running Runtime with its binding file swapped in first, its ways back, `op resume` and `undo`.
+#[cfg(test)]
+mod gate_513_b1_h2;
 // Test-only: #503 INST-DISK, every operation that stops the Runtime and starts it again, and the
 // plan of such an update or rollback, refuses a state disk below the soft line before anything.
 #[cfg(test)]

@@ -45,6 +45,21 @@
 //!   (the file put back, or not taken as applied), or once it was sent while no Runtime runs, the
 //!   swap is put back as any swap; once it is sent, while a Runtime answers, the undo is refused
 //!   `change_applied` (`alias`): only removing the instance takes it back.
+//! - **An Android handset** (Workflow #513 B1-H2; the coordinator's rulings of 12-05, 40 to 61;
+//!   `contracts/install-cli.md`, "An Android handset without a restart"): the operation also
+//!   stages and swaps the private binding file, its swap before the configuration's
+//!   (`config_swap::BindingsSwap`), and the step names it (`bindings_swap`). The checks stay three
+//!   (ruling 50: with the binding file swapped first, the three passing say it is in place too). A
+//!   refused apply puts both back, the configuration first ([`refused_apply`]). Fix round 1 (ruling
+//!   62): a binding file another hand replaced is left as it is and the configuration put back all
+//!   the same; a configuration another hand replaced leaves both as they are; either ends refused,
+//!   its answer listing both files as they are now (`files`) and naming the undo (`next`). Every
+//!   stop resumes and undoes as above: between the two swaps `op resume` swaps the configuration in
+//!   and sends the apply, `undo` puts the binding file back. The checks also read the handset's
+//!   link (`device.link` of the fact snapshot, `super::runtime::config_seen`); `unwatched`, which
+//!   only a person's self-check opens again (ruling 61), has the answer's `next` name `emu
+//!   selfcheck <alias>` ([`finished`]). `next` naming `instance add` again names the command and
+//!   the alias alone (ruling 52: the journal keeps no device key).
 
 use super::config_swap::{self, Candidate};
 use super::deploy::StepEnd;
@@ -57,7 +72,9 @@ use super::runtime::{ChangeFailed, ConfigSeen};
 use super::state::{KindLocation, Paths};
 use crate::codes::{InstallLocation, InstallRefusal};
 use actingcommand_contract::outcome::{CauseRelation, Detail, Outcome, OutcomeEnvelope};
-use actingcommand_contract::{INSTANCE_ADDED_PAUSE_REASON, InstanceChange, InstanceChangeKind};
+use actingcommand_contract::{
+    DeviceLinkState, INSTANCE_ADDED_PAUSE_REASON, InstanceChange, InstanceChangeKind,
+};
 use actingcommand_runtime_client::ClientCode;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -91,6 +108,16 @@ const REFUSED: &str = "refused";
 const PUT_BACK: &str = "put_back";
 const VERIFIED: &str = "verified";
 const RESUMED: &str = "resumed";
+/// Workflow #513 B1-H2: the intent member naming the binding file's swap, and the member of the
+/// checks' record that holds the handset's link as the fact snapshot showed it.
+const BINDINGS_SWAP: &str = "bindings_swap";
+const LINK: &str = "link";
+/// Workflow #513 B1-H2 (ruling 52): the member of a handset's record (`instance_add`'s input) that
+/// tells it from an emulator's; its record holds no device key.
+const DEVICE_MEMBER: &str = "device";
+/// Workflow #513 B1-H2 (ruling 61): the `next` form that names the self-check of an instance (the
+/// Lab's row `emu selfcheck`).
+const SELF_CHECK: &str = "selfcheck";
 
 /// Whether the root's Runtime applies an added instance: its Runtime manifest declares
 /// `runtime-client` [`APPLY_REVISION`] or later. A manifest or a declaration that cannot be read
@@ -193,28 +220,50 @@ pub(crate) fn dry_run(
 }
 
 /// The step `apply_change` of the operation that swaps `candidate` in for the instance `added`
-/// records, the configuration's swap its step `swap`.
-pub(crate) fn planned(candidate: &Candidate, added: &Value, swap: usize) -> PlannedStep {
-    (
-        StepKind::ApplyChange,
-        "runtime".to_owned(),
-        json!({
-            "config_sha256": format!("sha256:{}", candidate.sha256),
-            "replaced_sha256": format!("sha256:{}", candidate.live_sha256),
-            "alias": added.get("alias"),
-            "instance_id": added.get("instance_id"),
-            "swap": swap,
-        }),
-    )
+/// records, the configuration's swap its step `swap`. Workflow #513 B1-H2: the binding file's swap
+/// its step `bindings_swap`, when the operation has one (an Android handset's; the member is
+/// absent otherwise).
+pub(crate) fn planned(
+    candidate: &Candidate,
+    added: &Value,
+    swap: usize,
+    bindings_swap: Option<usize>,
+) -> PlannedStep {
+    let mut intent = json!({
+        "config_sha256": format!("sha256:{}", candidate.sha256),
+        "replaced_sha256": format!("sha256:{}", candidate.live_sha256),
+        "alias": added.get("alias"),
+        "instance_id": added.get("instance_id"),
+        "swap": swap,
+    });
+    if let Some(bindings_swap) = bindings_swap {
+        intent[BINDINGS_SWAP] = json!(bindings_swap);
+    }
+    (StepKind::ApplyChange, "runtime".to_owned(), intent)
 }
 
-/// The intent members the step reads; the others (`replaced_sha256`, `instance_id`) are the
-/// record's.
+/// The intent members the step reads; the other (`replaced_sha256`) is the record's. Workflow
+/// #513 B1-H2: `instance_id`, whose link the checks read, and `bindings_swap`, the binding file's
+/// swap put back after the configuration's.
 #[derive(Debug, Deserialize)]
 struct ApplyIntent {
     config_sha256: String,
     alias: String,
     swap: usize,
+    #[serde(default)]
+    instance_id: Option<String>,
+    #[serde(default)]
+    bindings_swap: Option<usize>,
+}
+
+impl ApplyIntent {
+    /// Workflow #513 B1-H2 (ruling 51): the swaps a refused apply puts back, in that order: the
+    /// configuration's, then the binding file's.
+    fn swaps(&self) -> Vec<usize> {
+        std::iter::once(self.swap)
+            .chain(self.bindings_swap)
+            .collect()
+    }
 }
 
 /// Whether a journal is a hot one: it has a step `apply_change`.
@@ -400,6 +449,15 @@ fn verify(
         "selection": config.selection,
         "failed": failed,
     });
+    // Workflow #513 B1-H2 (ruling 61): a handset's link as the same snapshot shows it, no check of
+    // its own; an instance with none (an emulator) records none.
+    if let Some(link) = intent
+        .instance_id
+        .as_deref()
+        .and_then(|id| config.links.get(id))
+    {
+        evidence[VERIFIED][LINK] = json!(link);
+    }
     if failed.is_empty() {
         return Ok(StepEnd::Done(Some(evidence)));
     }
@@ -419,6 +477,16 @@ fn verify(
 /// (`config_swap::replaced`); otherwise the swap is put back and recorded undone. Either way the
 /// operation ends `config_refused_by_target` caused by the refusal; found by `op resume` with the
 /// problem the restart path answers and the file put back, its `next` names `instance add` again.
+/// Workflow #513 B1-H2 (the coordinator's rulings of 12-05, 51): an Android handset's two swaps,
+/// the configuration's first, then the binding file's ([`ApplyIntent::swaps`]); a swap recorded
+/// undone (by an earlier run stopped between the two) is not put back again. Fix round 1 (ruling
+/// 62): a binding file another hand replaced is left as it is and the configuration is put back
+/// all the same (what stays is a row of no instance in that other file, which a start only notes);
+/// a configuration another hand replaced leaves both as they are (that configuration may hold the
+/// entry the binding file binds). Either way the operation ends refused with nothing unfinished and
+/// no restart, each such file named, the refusal's `files` listing both files as they are now and
+/// `next` naming the undo. Each swap put back and recorded undone lets the host stop there
+/// (`Host::after_undone`, a test's crash).
 fn refused_apply(
     operation: &mut Operation<'_>,
     n: usize,
@@ -449,17 +517,54 @@ fn refused_apply(
     let refusal = super::refusal(command, InstallRefusal::ConfigRefusedByTarget)
         .path(operation.paths().config())
         .joined(CauseRelation::CausedBy, refused.clone());
-    if let Some(replaced) = config_swap::replaced(operation, intent.swap)? {
+    let swaps = intent.swaps();
+    let mut replaced = Vec::new();
+    for &swap in &swaps {
+        if let Some(found) = config_swap::replaced(operation, swap)? {
+            replaced.push((swap, found));
+        }
+    }
+    // Fix round 1 (ruling 62): a configuration another hand replaced keeps both files as they are;
+    // otherwise each swap still the operation's own is put back, the configuration's first.
+    let configuration_replaced = replaced.iter().any(|(swap, _)| *swap == intent.swap);
+    if !configuration_replaced {
+        for &swap in &swaps {
+            let left = replaced.iter().any(|(other, _)| *other == swap);
+            let undone = operation
+                .journal()
+                .steps
+                .get(swap.saturating_sub(1))
+                .is_some_and(|step| step.state == StepState::Undone);
+            if left || undone {
+                continue;
+            }
+            config_swap::put_back(operation, swap)
+                .map_err(|failure| failure.joined(CauseRelation::CausedBy, refused.clone()))?;
+            operation.undone(swap, Some(json!({"put_back": true})))?;
+            host.after_undone(operation.id(), swap)?;
+        }
+    }
+    if !replaced.is_empty() {
+        let mut refusal = replaced.into_iter().fold(refusal, |refusal, (_, found)| {
+            refusal.joined(CauseRelation::Related, found)
+        });
+        let mut members = Map::new();
+        // Ruling 62: an Android handset's two files as they are now, and the undo.
+        if intent.bindings_swap.is_some() {
+            let mut files = Vec::new();
+            for &swap in &swaps {
+                files.extend(config_swap::swap_files(operation, swap)?);
+            }
+            refusal = refusal.files(files);
+            members.insert(
+                "next".to_owned(),
+                json!({"undo": undo_words(operation.paths(), operation.id())}),
+            );
+        }
         evidence[PUT_BACK] = Value::Bool(false);
         operation.close_with_end(n, evidence);
-        return Ok(StepEnd::Ends(
-            refusal.joined(CauseRelation::Related, replaced),
-            Map::new(),
-        ));
+        return Ok(StepEnd::Ends(refusal, members));
     }
-    config_swap::put_back(operation, intent.swap)
-        .map_err(|failure| failure.joined(CauseRelation::CausedBy, refused.clone()))?;
-    operation.undone(intent.swap, Some(json!({"put_back": true})))?;
     evidence[PUT_BACK] = Value::Bool(true);
     operation.close_with_end(n, evidence);
     let mut members = Map::new();
@@ -476,13 +581,18 @@ fn refused_apply(
 }
 
 /// Fix round 1 (ruling 36): the rescue module's `instance add` of the emulator `record` records
-/// (the journal's input `instance_add`), as the words that run it again.
+/// (the journal's input `instance_add`), as the words that run it again. Workflow #513 B1-H2
+/// (the coordinator's rulings of 12-05, 52): of a handset's record, which holds no device key, the
+/// command and the alias alone.
 fn add_again(record: &Value) -> Value {
     let mut words = vec![
         json!("instance"),
         json!("add"),
         record.get("alias").cloned().unwrap_or(Value::Null),
     ];
+    if record.get(DEVICE_MEMBER).is_some() {
+        return Value::Array(words);
+    }
     for (flag, member) in [
         ("--game", "game"),
         ("--server", "server"),
@@ -564,11 +674,27 @@ pub(crate) fn applied(host: &dyn Host, paths: &Paths, operation_id: &str) -> Val
         .unwrap_or(Value::Null)
 }
 
+/// The undo of the operation `operation_id` of the root `paths`, as `next` names it (the rescue
+/// module answers it in its own words, `undo <id>`).
+fn undo_words(paths: &Paths, operation_id: &str) -> Value {
+    json!([
+        "install",
+        "undo",
+        "--root",
+        paths.plain,
+        "--operation",
+        operation_id
+    ])
+}
+
 /// Fix round 1 (ruling 35): what the end of the `config_replace` `journal` (the operation
 /// `operation_id` of the root `paths`) whose step `apply_change` is done answers beside its
 /// members: what that step recorded, as the checks after the change (`post_check`), and, when it
 /// was done with no Runtime to check it, how to go on (`next`): the start, and the undo should the
-/// Runtime not come up. `None` for an operation with no apply.
+/// Runtime not come up. `None` for an operation with no apply. Workflow #513 B1-H2 (the
+/// coordinator's rulings of 12-05, 61): checked with the handset's link `unwatched`, its
+/// self-check (`emu selfcheck <alias>`): only a person's self-check opens its watch again, a
+/// resume does not.
 pub(crate) fn finished(
     journal: &Journal,
     paths: &Paths,
@@ -579,11 +705,26 @@ pub(crate) fn finished(
         .iter()
         .find(|step| step.kind == StepKind::ApplyChange)?;
     let record = step.evidence.clone().unwrap_or(Value::Null);
-    let next = record.get(VERIFIED).is_none().then(|| {
-        json!({
-            "up": ["install", "start", "--root", paths.plain],
-            "undo": ["install", "undo", "--root", paths.plain, "--operation", operation_id],
-        })
-    });
+    let mut next = Map::new();
+    match record.get(VERIFIED) {
+        None => {
+            next.insert(
+                "up".to_owned(),
+                json!(["install", "start", "--root", paths.plain]),
+            );
+            next.insert("undo".to_owned(), undo_words(paths, operation_id));
+        }
+        Some(verified) => {
+            if verified.get(LINK).and_then(Value::as_str)
+                == Some(DeviceLinkState::Unwatched.as_str())
+            {
+                next.insert(
+                    SELF_CHECK.to_owned(),
+                    json!(["emu", "selfcheck", step.intent.get("alias")]),
+                );
+            }
+        }
+    }
+    let next = (!next.is_empty()).then_some(Value::Object(next));
     Some((record, next))
 }

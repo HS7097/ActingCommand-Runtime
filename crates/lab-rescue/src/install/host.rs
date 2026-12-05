@@ -143,7 +143,9 @@ pub(crate) trait Host {
     /// Workflow #463 S3-18 fix round 1: called after `install undo` records the step `step` of
     /// `operation_id` undone. Production never fails here; a test returns the failure of a crash
     /// at that point, and the undo stops there as if the process had died (the journal, its undo
-    /// record and `current.json` stay).
+    /// record and `current.json` stay). Workflow #513 B1-H2 fix round 1: also after a refused
+    /// apply of `instance add` records a swap it put back undone (`instance_change`), where a
+    /// crash leaves the apply's step started for `op resume`.
     fn after_undone(&self, _operation_id: &str, _step: usize) -> Result<(), Outcome> {
         Ok(())
     }

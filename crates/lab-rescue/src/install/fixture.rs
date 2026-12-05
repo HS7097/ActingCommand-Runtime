@@ -321,7 +321,8 @@ pub(super) struct FakeHost {
     pub(super) crash_between_renames: Cell<Option<usize>>,
     pub(super) crash_before_retire: Cell<bool>,
     /// Workflow #463 S3-18 fix round 1: stops an `install undo` after it records the step it
-    /// names undone, once (none by default).
+    /// names undone, once (none by default). Workflow #513 B1-H2 fix round 1: or a refused apply
+    /// after it records the swap it names put back.
     pub(super) crash_after_undone: Cell<Option<usize>>,
     pub(super) stopped: RefCell<Vec<(String, usize)>>,
     pub(super) processes: RefCell<Vec<RunningImage>>,
@@ -1183,6 +1184,11 @@ pub(super) struct FakeRuntime {
     pub(super) change_root: RefCell<Option<PathBuf>>,
     pub(super) changes: RefCell<VecDeque<FakeChange>>,
     pub(super) selection: RefCell<Option<String>>,
+    /// Workflow #513 B1-H2: the `device.link` facts the fact snapshot shows, the state by instance
+    /// id (none by default), and whether an apply that registers its instance records its link
+    /// `unwatched` (a handset whose watch could not start; unset by default).
+    pub(super) links: RefCell<BTreeMap<String, String>>,
+    pub(super) unwatches_added: Cell<bool>,
 }
 
 /// Workflow #513 B1-2: what an apply judged as the Runtime judges it leaves undone, for the checks
@@ -1287,6 +1293,8 @@ impl FakeRuntime {
             change_root: RefCell::new(None),
             changes: RefCell::new(VecDeque::new()),
             selection: RefCell::new(None),
+            links: RefCell::new(BTreeMap::new()),
+            unwatches_added: Cell::new(false),
         }
     }
 
@@ -1540,6 +1548,7 @@ impl RuntimeLink for FakeRuntime {
             start,
             instruction_rows,
             selection: self.selection.borrow().clone(),
+            links: self.links.borrow().clone(),
         })
     }
 
@@ -1840,6 +1849,17 @@ impl RuntimeLink for FakeRuntime {
             if !dry_run {
                 if skip != Skip::Registration {
                     self.register(&alias);
+                    // Workflow #513 B1-H2: a handset whose watch could not start.
+                    if self.unwatches_added.get()
+                        && let Some(id) = entry["instance_id"].as_str()
+                    {
+                        self.links.borrow_mut().insert(
+                            id.to_owned(),
+                            actingcommand_contract::DeviceLinkState::Unwatched
+                                .as_str()
+                                .to_owned(),
+                        );
+                    }
                 }
                 if skip != Skip::Hold {
                     self.pause_as(&alias, actingcommand_contract::INSTANCE_ADDED_PAUSE_REASON);

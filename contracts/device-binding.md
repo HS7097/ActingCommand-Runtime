@@ -195,7 +195,15 @@ No record, key, code or word is added; the switch's refusal no longer names `dis
   one is taken away), which a start registers unbound and goes on (the table below), never a row
   of an alias no handset has. In a device group of several the other members are bound, so that
   state is `device_group_config_invalid` `device_mismatch` at a start as well; the operation is
-  unfinished, so no start of the Lab or the watchdog runs before `op resume` or `undo`.
+  unfinished, so no start of the Lab or the watchdog runs before `op resume` or `undo`. Workflow
+  #513 B1-H2 (since 0.12.134; the coordinator's rulings of 12-05): the one exception is
+  `instance add --handset android` while a Runtime runs that applies it without a restart: that
+  path swaps the file first and the configuration after it ([install-cli.md](install-cli.md),
+  "An Android handset without a restart"), so a stop between the two leaves a row of an alias no
+  handset has yet, which a start notes (`device_binding_unused`) and binds nothing, and `op
+  resume` swaps the configuration in and asks the Runtime to apply both; never a handset a
+  running Runtime would hold unbound until its next start. The restart path of the same command
+  keeps the order above.
 - Readers: actingd's configuration assembly, once per start and per check-config, and only when
   the configuration has a handset. A change takes effect at the next start. Workflow #513 B1-H1
   (since 0.12.134; the coordinator's rulings of 12-05): and each `ApplyInstanceChange` the
