@@ -11,7 +11,7 @@ and artifact names bind the complete source SHA.
 
 ## v0.12.137
 
-本版是 v0.12.136 之后的 4 张 PR：#513 A3 #2084、#437 IB-S0 #2085、#392 #2082、#513 B1-3a #2083。
+本版是 v0.12.136 之后的 5 张 PR：#513 A3 #2084、#437 IB-S0 #2085、#392 #2082、#513 B1-3a #2083 和它的测试修正 #2088。
 接口：`actingd-config` [5, 46]（原 [5, 45]）、`runtime-client` [12, 22]（原 [12, 21]）；`ledger` [3, 12]、`package` [3, 41] 不变。退回 v0.12.136 不需要改配置。
 新的码和词：新码 `request_display_rule_view_completed`（成功）、`monitor_record_dropped`（信息，守护进程日志一行）。`display_problem` 多三个词 `base_undeclared`、`base_not_unique`、`rotation_unknown`；`instance_change_refused` 的问题值多一个 `instance_not_quiet`。退役 43 个码、21 个位置（都是 `agent_dispatcher` 那一套的），照码表合同标成退役，不从码表里删。
 **使用中的安装会碰到的**：
@@ -42,6 +42,7 @@ and artifact names bind the complete source SHA.
   - **关门以后不回头**：关门以后的任何失败都停下 Runtime，重启按新文件起、落到删完的状态。会话关不干净、资源确认不了时，先照现行规则把记录写下，再停下。
   - **判据**：和用新文件重启一次以后的状态相同。删掉某款游戏的最后一台时，组合模式下这款游戏的包挂起状态一并去掉。Runtime 不替人停模拟器；同一个模拟器编号以后再加回来是一台新实例。
   - **不变的**：`runtime-client`（修订 21 的形状里本来就有「删」）、`ledger`、`package`；Lab 的任何命令。
+  - **测试修正（#2088）**：这一片有一条测试用夹具往队列里放一条没有上下文的等待项，后台清扫的一拍落上去测试就红。加了一个只在测试构建里有的开关挡住；产品代码不变。
 
 - **#437 InputBridge 的封闭命令集、执行器、解析器（#2085）**
   - **为什么**：接下来的安卓手机经设备端的 InputBridge 模块做触控和取图，这是那条路的第一片。
