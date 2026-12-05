@@ -366,6 +366,7 @@ fn with_reader() -> FactRefreshInputs {
         dispatched_today: 0,
         last_failure_code: None,
         problem: None,
+        runs: Vec::new(),
     }])
 }
 

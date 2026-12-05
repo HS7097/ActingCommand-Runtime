@@ -4226,6 +4226,16 @@ impl RuntimeHost {
             .cloned())
     }
 
+    /// #503 REFRESH-MISS, test only: what the scheduler workbench's check notes in the policy host
+    /// when it finds a game in use's package files changed
+    /// (`PolicyHost::note_package_files_changed`), without a game root on disk.
+    #[cfg(test)]
+    pub(crate) fn note_package_files_changed_for_test(&self) -> RuntimeHostResult<()> {
+        let shared = self.shared_ref(HostLocation::StandardPackRead)?;
+        lock(shared.policy()?, HostLocation::StandardPackRead)?.note_package_files_changed();
+        Ok(())
+    }
+
     /// ROUT-L RL-1b, test only (acceptance A3): what the catalog memory holds, and a handle that
     /// upgrades only while the active generation's compiled catalog is still in memory.
     #[cfg(test)]

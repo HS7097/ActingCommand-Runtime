@@ -72,20 +72,32 @@ pub(crate) fn read_binding(alias: &str, path: &Path) -> FactRefreshBinding {
 /// (`fact_refresh_requested`, D2 model §3.4); `None` for any other run, which reads every mark.
 pub(crate) fn requested_keys(context: &PolicyRunContext) -> Option<BTreeSet<String>> {
     (context.catalog_task_id() == FACT_REFRESH_TASK_ID).then(|| {
-        context
-            .reason_chain()
-            .reasons
-            .iter()
-            .filter(|reason| reason.outcome.is(PolicyCode::FactRefreshRequested))
-            .filter_map(|reason| {
-                reason
-                    .outcome
-                    .value("fact_key")
-                    .and_then(serde_json::Value::as_str)
-                    .map(str::to_owned)
-            })
-            .collect()
+        keys_requested(
+            context
+                .reason_chain()
+                .reasons
+                .iter()
+                .map(|reason| &reason.outcome),
+        )
     })
+}
+
+/// The keys `reasons` request (each `fact_refresh_requested`'s `fact_key`): a fact refresh run's
+/// requested key set, read from its reason chain or (#503 REFRESH-MISS) from its dispatch's
+/// recorded reasons.
+pub(crate) fn keys_requested<'r>(
+    reasons: impl IntoIterator<Item = &'r Outcome>,
+) -> BTreeSet<String> {
+    reasons
+        .into_iter()
+        .filter(|outcome| outcome.is(PolicyCode::FactRefreshRequested))
+        .filter_map(|outcome| {
+            outcome
+                .value("fact_key")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        })
+        .collect()
 }
 
 /// What a policy run reads from its own dispatch's `policy_dispatch_parameters`
