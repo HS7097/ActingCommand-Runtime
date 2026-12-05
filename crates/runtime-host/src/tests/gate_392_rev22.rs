@@ -4,9 +4,8 @@
 //! `contracts/display-adapter.md` section 11, "The rule in effect"): `DisplayRuleView` answers how
 //! the Runtime's own frame gate judges a frame of a size on an instance for a package of a game,
 //! of the base the caller names or else of the coordinate space of the game's admitted packages:
-//! where the
-//! rule comes from (the game root's declaration, the instance's rule, none) and the kind of the
-//! frame's map, or the gate's refusal with its code and `display_problem`.
+//! where the rule comes from (the game root's declaration, the instance's rule, none) and the kind
+//! of the frame's map, or (item 18) the gate's refusal itself, the outcome it gives.
 //!
 //! The tests ask it on a Lab host of Workflow #392 DA-2b-C1 (`gate_392_da2b_c1`: one instance
 //! whose frames and display are the test's size, the synthetic `neutral` game and its 1280x720
@@ -17,6 +16,7 @@
 //! device frame is not; under a translation it is the scale frame, not the base; a frame the gate
 //! refuses refuses the observation with the answer's code and word. No clock is read.
 
+use super::gate_369_s6c::GATE_WAIT;
 use super::gate_392_da2b_b as da2b_b;
 use super::gate_392_da2b_c1 as c1;
 use super::gate_412_b3_s2 as lab;
@@ -24,8 +24,13 @@ use super::*;
 use crate::codes::HostCode;
 use crate::pack_admission::PackAdmissionHold;
 use actingcommand_contract::codes::RuntimeContractCode;
-use actingcommand_contract::{DisplayMapKind, DisplayRuleSource, DisplayRuleView, RuntimeChannel};
-use actingcommand_display_adapter::{DisplayCode, DisplayProblem};
+use actingcommand_contract::outcome::{Outcome, VocabularyToken};
+use actingcommand_contract::{
+    CaptureExtent, DisplayMapKind, DisplayRuleSource, DisplayRuleView, RuntimeChannel,
+};
+use actingcommand_display_adapter::{
+    DisplayCode, DisplayLocation, DisplayMapUnresolved, DisplayProblem,
+};
 use actingcommand_runtime_client::{RuntimeClientResult, VerifiedPageObservation};
 use serde_json::{Value, json};
 
@@ -33,8 +38,6 @@ use serde_json::{Value, json};
 const ABSENT_GAME: &str = "neutral-absent";
 /// The coordinate space of the neutral fixture packages the admission tests bind (their 2x1).
 const PACKAGE_BASE: (u32, u32) = (2, 1);
-/// Bounds only a broken run: the admission after the start answers on a channel.
-const ADMISSION_WAIT: Duration = Duration::from_secs(30);
 
 /// How the gate judged a frame: the kind of its map, or its refusal's code and word.
 #[derive(Debug, PartialEq, Eq)]
@@ -48,11 +51,20 @@ impl Judgement {
     fn of(view: &DisplayRuleView) -> Self {
         match (&view.map_kind, &view.unresolved) {
             (Some(kind), None) => Self::Mapped(*kind),
-            (None, Some(unresolved)) => {
-                Self::Refused(unresolved.code.clone(), unresolved.display_problem.clone())
-            }
+            (None, Some(unresolved)) => Self::refused(unresolved),
             _ => panic!("an answer that does not hold together: {view:?}"),
         }
+    }
+
+    /// A refusal's code and its word of `display_problem`.
+    fn refused(outcome: &Outcome) -> Self {
+        Self::Refused(
+            outcome.code().as_str().to_owned(),
+            outcome
+                .value(DisplayProblem::VOCABULARY)
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+        )
     }
 
     /// The refusal `display_map_unresolved` with `problem`.
@@ -82,20 +94,24 @@ impl Judgement {
                     Self::Mapped(DisplayMapKind::Scale)
                 }
             }
-            Err(refused) => {
-                let outcome = refused
+            Err(refused) => Self::refused(
+                refused
                     .receipt_outcome()
-                    .unwrap_or_else(|| panic!("a refusal with the Runtime's outcome: {refused:?}"));
-                Self::Refused(
-                    outcome.code().as_str().to_owned(),
-                    outcome
-                        .value(DisplayProblem::VOCABULARY)
-                        .and_then(Value::as_str)
-                        .map(str::to_owned),
-                )
-            }
+                    .unwrap_or_else(|| panic!("a refusal with the Runtime's outcome: {refused:?}")),
+            ),
         }
     }
+}
+
+/// The coordinator's rulings of 12-05 (item 18): the outcome a request without a base answers
+/// when the registry gives no one base, `display_map_unresolved` with `problem` at stage
+/// `display_map_build` and the frame's size `frame`, without a base's size.
+fn without_a_base(problem: DisplayProblem, frame: (u32, u32)) -> Outcome {
+    Outcome::new(DisplayCode::MapUnresolved)
+        .display_problem(problem)
+        .stage(DisplayLocation::MapBuild)
+        .frame_width(frame.0)
+        .frame_height(frame.1)
 }
 
 /// The instance's rule by width on the screen, as its `instances[]` entry writes it.
@@ -246,7 +262,9 @@ fn rev22_a_translation_is_answered_with_its_rules_source_as_the_gate_judges_the_
 
 /// A frame the gate refuses: on 1560x720 without a rule, another ratio (`layout_undeclared`). The
 /// answer names the gate's code and word, and the observation is refused with the same; an alias
-/// no instance has is refused `instance_unknown`.
+/// no instance has is refused `instance_unknown`. The coordinator's rulings of 12-05 (item 18): the
+/// answer's `unresolved` is the gate's refusal itself, the adapter's `display_map_unresolved` with
+/// its `display_problem`, its stage `display_map_build` and the frame's and the base's sizes.
 #[test]
 fn rev22_a_frame_the_gate_refuses_is_answered_with_its_code_and_word() {
     let (view, judged) = ask_and_observe("undeclared", (1560, 720), false, (None, None));
@@ -256,6 +274,19 @@ fn rev22_a_frame_the_gate_refuses_is_answered_with_its_code_and_word() {
         Judgement::unresolved(DisplayProblem::LayoutUndeclared)
     );
     assert_eq!(Judgement::of(&view), judged);
+    let extent = |(width, height): (u32, u32)| CaptureExtent::new(width, height).expect("extent");
+    assert_eq!(
+        view.unresolved,
+        Some(
+            DisplayMapUnresolved {
+                problem: DisplayProblem::LayoutUndeclared,
+                stage: DisplayLocation::MapBuild,
+                frame: extent((1560, 720)),
+                base: extent(c1::BASE),
+            }
+            .outcome()
+        )
+    );
 
     let temp = TempDir::new().expect("tempdir");
     let (host, _) = c1::lab_host(&temp, (1560, 720), None, None, None);
@@ -366,11 +397,33 @@ fn rev22_without_a_base_the_admitted_packages_coordinate_space_is_judged_as_if_g
         Judgement::of(&before),
         Judgement::unresolved(DisplayProblem::BaseUndeclared)
     );
+    // The coordinator's rulings of 12-05 (item 18): the outcome itself, serialized as an outcome
+    // is: the frame's size and no base's.
+    assert_eq!(
+        before.unresolved,
+        Some(without_a_base(DisplayProblem::BaseUndeclared, PACKAGE_BASE))
+    );
+    assert_eq!(
+        serde_json::to_value(&before).expect("the answer's JSON"),
+        json!({
+            "rule_source": "instance",
+            "unresolved": {
+                "code": "display_map_unresolved",
+                "category": "error",
+                "values": {
+                    "display_problem": "base_undeclared",
+                    "stage": "display_map_build",
+                    "frame_width": 2,
+                    "frame_height": 1
+                }
+            }
+        })
+    );
     release
         .send(())
         .expect("release the admission after the start");
     finished
-        .recv_timeout(ADMISSION_WAIT)
+        .recv_timeout(GATE_WAIT)
         .expect("the admission after the start finishes");
     for (frame, kind) in [
         (PACKAGE_BASE, DisplayMapKind::Identity),
@@ -430,7 +483,7 @@ fn rev22_without_a_base_admitted_packages_of_two_coordinate_spaces_are_not_uniqu
         .send(())
         .expect("release the admission after the start");
     finished
-        .recv_timeout(ADMISSION_WAIT)
+        .recv_timeout(GATE_WAIT)
         .expect("the admission after the start finishes");
     let taken = ask(&host, lab::ALIAS, PACKAGE_BASE, None);
     let given = ask(&host, lab::ALIAS, (16, 9), Some((16, 9)));
@@ -451,6 +504,10 @@ fn rev22_without_a_base_admitted_packages_of_two_coordinate_spaces_are_not_uniqu
         Judgement::of(&taken),
         Judgement::unresolved(DisplayProblem::BaseNotUnique)
     );
+    assert_eq!(
+        taken.unresolved,
+        Some(without_a_base(DisplayProblem::BaseNotUnique, PACKAGE_BASE))
+    );
     assert_eq!(given.map_kind, Some(DisplayMapKind::Identity));
     let Some(RuntimeResult::DisplayRuleViewed { view }) = absent.result() else {
         panic!("the answer for a game without packages: {absent:?}");
@@ -458,6 +515,10 @@ fn rev22_without_a_base_admitted_packages_of_two_coordinate_spaces_are_not_uniqu
     assert_eq!(
         Judgement::of(view),
         Judgement::unresolved(DisplayProblem::BaseUndeclared)
+    );
+    assert_eq!(
+        view.unresolved,
+        Some(without_a_base(DisplayProblem::BaseUndeclared, (2, 1)))
     );
 }
 

@@ -1173,18 +1173,26 @@ reader the console) that records nothing and touches no device, answers `Display
   takes that registry's lock alone, collects the coordinate spaces of the entries of `game`, and
   waits for no admission and starts none: one coordinate space is the base, and the answer is
   exactly the one given that base; none (no package of the game admitted yet, the admission after
-  the start not having reached it included) is `unresolved` `{code: display_map_unresolved,
-  display_problem: base_undeclared}`; more than one is `unresolved` with `base_not_unique`; each
-  with its `rule_source`. No game root file declares a game's coordinate space. With a base the
-  read is as given.
+  the start not having reached it included) is `unresolved` `display_map_unresolved` with
+  `display_problem` `base_undeclared`; more than one is `unresolved` with `base_not_unique`; each
+  at `stage` `display_map_build` with the frame's size (`frame_width`, `frame_height`) and no
+  base's size, and with its `rule_source`. No game root file declares a game's coordinate space.
+  With a base the read is as given.
 - **The rule and the map.** The Runtime settles the rule as it settles a Lab request's for a
   package of `game` on the instance (the game root's own `display-layout.json`, else the instance's
   three keys, else none: `rule_source` `game_root`, `instance` or `none`) and builds the map of a
   frame of `frame_width` x `frame_height` for the base with the frame gate's own function, for a
   frame that shows itself (no rotation, no crop) with the insets a Lab request's frame of the
   instance takes: `map_kind` `identity`, `scale` or `translate` when the gate takes it, else
-  `unresolved` `{code, display_problem?}`, the gate's refusal (`display_map_unresolved` and its
-  word). So the answer is what `observe --capture` concludes of such a frame.
+  `unresolved`, the gate's refusal itself (the coordinator's rulings of 12-05, item 18): the outcome
+  the gate gives, serialized as an outcome always is, `{code, category, values}`, here
+  `display_map_unresolved` (`error`) with its `display_problem`, its `stage` and the frame's and
+  the base's sizes (`frame_width`, `frame_height`, `base_width`, `base_height`). For example, a
+  request without a base before any package of the game is admitted answers
+  `{"rule_source": "instance", "unresolved": {"code": "display_map_unresolved", "category":
+  "error", "values": {"display_problem": "base_undeclared", "stage": "display_map_build",
+  "frame_width": 2, "frame_height": 1}}}`. So the answer is what `observe --capture` concludes of
+  such a frame.
 - **Insets.** Every source is the configuration ([display-adapter.md](display-adapter.md) section
   9.3), read without a device: under a rule on the safe area an emulator that declares no device
   model takes 0 (the map is as on the screen), and a handset that declares none takes none, which

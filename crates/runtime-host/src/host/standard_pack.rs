@@ -212,23 +212,27 @@ pub(super) struct LabDisplay {
     pub(super) safe_insets: Option<actingcommand_contract::CaptureInsets>,
 }
 
-/// Workflow #392 (`runtime-client` 22; the coordinator's rulings of 12-05): the answer of a
-/// `DisplayRuleView` that names no base and takes none from the task package registry: the rule's
-/// source and `display_map_unresolved` with `problem` (`base_undeclared` when the registry holds
-/// no package of the game, `base_not_unique` when its packages have several coordinate spaces).
+/// Workflow #392 (`runtime-client` 22; the coordinator's rulings of 12-05, items 16 and 18): the
+/// answer of a `DisplayRuleView` that names no base and takes none from the task package registry:
+/// the rule's source and the outcome `display_map_unresolved` with `problem` (`base_undeclared`
+/// when the registry holds no package of the game, `base_not_unique` when its packages have several
+/// coordinate spaces) at stage `display_map_build`, where the map of the frame is built, and the
+/// frame's size `frame`; no base, so no base's size.
 fn base_unresolved(
     rule_source: actingcommand_contract::DisplayRuleSource,
     problem: actingcommand_display_adapter::DisplayProblem,
+    (frame_width, frame_height): (u32, u32),
 ) -> actingcommand_contract::DisplayRuleView {
     actingcommand_contract::DisplayRuleView {
         rule_source,
         map_kind: None,
-        unresolved: Some(actingcommand_contract::DisplayRuleUnresolved {
-            code: actingcommand_display_adapter::DisplayCode::MapUnresolved
-                .as_str()
-                .to_owned(),
-            display_problem: Some(problem.as_str().to_owned()),
-        }),
+        unresolved: Some(
+            Outcome::new(actingcommand_display_adapter::DisplayCode::MapUnresolved)
+                .display_problem(problem)
+                .stage(actingcommand_display_adapter::DisplayLocation::MapBuild)
+                .frame_width(frame_width)
+                .frame_height(frame_height),
+        ),
     }
 }
 
@@ -843,10 +847,11 @@ impl HostShared {
     /// request that names no base takes the coordinate space of the packages of `game` the task
     /// package registry holds as admitted (`PackAdmission::coordinate_spaces`, under that
     /// registry's lock alone; it admits nothing and waits for nothing): one is the base; none is
-    /// answered `display_map_unresolved` with `base_undeclared`, several with `base_not_unique`.
-    /// The frame's map is the frame gate's own (`lab_display_map_under`), of a frame that shows
-    /// itself; the answer is the map's kind, or the gate's refusal with its code and its
-    /// `display_problem`. It touches no device, reads no package and records nothing. An alias no
+    /// answered `display_map_unresolved` with `base_undeclared`, several with `base_not_unique`
+    /// (at stage `display_map_build`, with the frame's size). The frame's map is the frame gate's
+    /// own (`lab_display_map_under`), of a frame that shows itself; the answer is the map's kind,
+    /// or (item 18) the gate's refusal itself, the outcome it gives. It touches no device, reads
+    /// no package and records nothing. An alias no
     /// instance has is Denied `instance_unknown`; a game root's `display-layout.json` that cannot
     /// be read or is not one, the root's code, as a Lab request is refused.
     pub(super) fn display_rule_view(
@@ -909,12 +914,14 @@ impl HostShared {
                         return Ok(base_unresolved(
                             rule_source,
                             actingcommand_display_adapter::DisplayProblem::BaseUndeclared,
+                            frame,
                         ));
                     }
                     (Some(_), Some(_)) => {
                         return Ok(base_unresolved(
                             rule_source,
                             actingcommand_display_adapter::DisplayProblem::BaseNotUnique,
+                            frame,
                         ));
                     }
                 }
@@ -932,20 +939,14 @@ impl HostShared {
                     map_kind: Some(map.kind()),
                     unresolved: None,
                 },
-                Err(refusal) => {
-                    let outcome = refusal.outcome();
-                    actingcommand_contract::DisplayRuleView {
-                        rule_source,
-                        map_kind: None,
-                        unresolved: Some(actingcommand_contract::DisplayRuleUnresolved {
-                            code: outcome.code().as_str().to_owned(),
-                            display_problem: outcome
-                                .value(actingcommand_display_adapter::DisplayProblem::VOCABULARY)
-                                .and_then(serde_json::Value::as_str)
-                                .map(str::to_owned),
-                        }),
-                    }
-                }
+                // The coordinator's rulings of 12-05 (item 18): the gate's refusal itself, the
+                // outcome it gives (`display_map_unresolved` with its `display_problem`, `stage`
+                // and the frame's and the base's sizes).
+                Err(refusal) => actingcommand_contract::DisplayRuleView {
+                    rule_source,
+                    map_kind: None,
+                    unresolved: Some(refusal.outcome()),
+                },
             },
         )
     }

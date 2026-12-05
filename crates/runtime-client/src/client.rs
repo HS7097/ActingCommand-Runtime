@@ -1993,13 +1993,13 @@ impl RuntimeClient {
     /// Asks how the Runtime's own frame gate judges a frame of `frame` size (width, height, device
     /// pixels) on `instance_alias` for a package of `game` whose base is `base` (`DisplayRuleView`,
     /// Workflow #392, `runtime-client` 22; `None`: the one coordinate space of the game's packages
-    /// the Runtime holds as admitted):
-    /// where the display layout rule comes from (the game root's declaration, the instance's rule,
-    /// none) and the kind of the frame's map, or the gate's refusal with its code and
-    /// `display_problem`. Read-only; the Runtime touches no device. An answer that does not hold
-    /// together is unexpected. Send it only to a Runtime whose manifest declares `runtime-client` 22
-    /// or later: one that does not know the request drops the connection, which this call reports
-    /// as `runtime_operation_unsupported`.
+    /// the Runtime holds as admitted): where the display layout rule comes from (the game root's
+    /// declaration, the instance's rule, none) and the kind of the frame's map, or the gate's
+    /// refusal itself, an outcome (`display_map_unresolved` with its `display_problem`, `stage`
+    /// and sizes). Read-only; the Runtime touches no device. An answer that does not hold together
+    /// is unexpected. Send it only to a Runtime whose manifest declares `runtime-client` 22 or
+    /// later: one that does not know the request drops the connection, which this call reports as
+    /// `runtime_operation_unsupported`.
     pub fn display_rule_view(
         &self,
         instance_alias: &str,

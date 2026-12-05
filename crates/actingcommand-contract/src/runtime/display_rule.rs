@@ -8,10 +8,12 @@
 //! frame gate's own function, for a frame that shows itself (no producer geometry) with the insets
 //! a Lab request's frame of the instance takes, for the base asked or else the one coordinate space
 //! of the game's packages the Runtime holds as admitted; the answer is where the rule came from and
-//! the map's kind, or the gate's refusal (`base_undeclared` or `base_not_unique` when no base was
-//! asked and the admitted packages give none or several).
+//! the map's kind, or the gate's refusal itself, an outcome (`display_map_unresolved` with its
+//! `display_problem`, `stage` and sizes; `base_undeclared` or `base_not_unique` when no base was
+//! asked and the admitted packages give none or several, without a base's size).
 
 use crate::DisplayMapKind;
+use crate::outcome::Outcome;
 use serde::{Deserialize, Serialize};
 
 /// Where the display layout rule a frame of the instance is judged under comes from.
@@ -26,19 +28,11 @@ pub enum DisplayRuleSource {
     None,
 }
 
-/// The gate's refusal of the frame: its code (`display_map_unresolved` for every map the gate
-/// refuses) and, when the refusal carries one, its word of the vocabulary `display_problem`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct DisplayRuleUnresolved {
-    pub code: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub display_problem: Option<String>,
-}
-
 /// `DisplayRuleView`'s answer (`RuntimeResult::DisplayRuleViewed`): where the rule comes from
 /// (`rule_source`), and either the kind of the frame's map (`map_kind`: `identity`, `scale` or
-/// `translate`) when the gate takes the frame, or its refusal (`unresolved`) when it does not.
+/// `translate`) when the gate takes the frame, or (the coordinator's rulings of 12-05, item 18)
+/// the gate's refusal itself (`unresolved`), the outcome the gate gives, serialized as an outcome
+/// always is (`{code, category, values}`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DisplayRuleView {
@@ -46,23 +40,12 @@ pub struct DisplayRuleView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub map_kind: Option<DisplayMapKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub unresolved: Option<DisplayRuleUnresolved>,
+    pub unresolved: Option<Outcome>,
 }
 
 impl DisplayRuleView {
-    /// Whether the answer holds together: exactly one of `map_kind` and `unresolved`, and a
-    /// refusal names a code and no empty word.
+    /// Whether the answer holds together: exactly one of `map_kind` and `unresolved`.
     pub fn is_well_formed(&self) -> bool {
-        match (&self.map_kind, &self.unresolved) {
-            (Some(_), None) => true,
-            (None, Some(unresolved)) => {
-                !unresolved.code.is_empty()
-                    && unresolved
-                        .display_problem
-                        .as_deref()
-                        .is_none_or(|word| !word.is_empty())
-            }
-            _ => false,
-        }
+        self.map_kind.is_some() != self.unresolved.is_some()
     }
 }

@@ -1006,8 +1006,12 @@ translation", below).
   a package of a game, of the base the caller names or else of the one coordinate space of the
   game's packages the Runtime has admitted (`DisplayRuleView`,
   [runtime-interface.md](runtime-interface.md), "The rule a frame is judged under"): the rule settled as a Lab request's is and where it came from (the game root,
-  the instance, none), and the map's kind or the gate's refusal, by the gate's own function
-  (`lab_display_map_under`) for a frame read back from its picture, with the insets a Lab
+  the instance, none), and the map's kind or the gate's refusal itself (`unresolved`, the outcome
+  the gate gives, as outcomes serialize: `display_map_unresolved` with its `display_problem`,
+  `stage` and the frame's and the base's sizes; without a base the registry gives none or several
+  of, `base_undeclared` or `base_not_unique` at `display_map_build` with the frame's size alone),
+  by the gate's own function (`lab_display_map_under`) for a frame read back from its picture,
+  with the insets a Lab
   request's frame of the instance takes (above), so that it answers as `observe --capture` judges
   such a frame. Every source of those insets is the configuration (section 9.3): an emulator that
   declares no device model takes 0 and a rule on the safe area maps there; a handset that declares
