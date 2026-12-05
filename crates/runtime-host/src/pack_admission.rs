@@ -303,6 +303,43 @@ impl PackAdmission {
         Ok(std::mem::take(&mut self.state()?.signals))
     }
 
+    /// Workflow #513 B1-3a (the coordinator's ruling 78): the instance `alias` removed while the
+    /// Runtime runs. The task packages at `paths` (in composer mode, those of a game the removal
+    /// left without an instance, which a start of the file without it never admits) are
+    /// forgotten: the `package_id` read at each, the one a preparation admitted there, and the
+    /// suspension of each such package no other location still names. `alias` leaves what every
+    /// suspension was copied for, so no lift is copied for it.
+    pub(crate) fn forget_removed(
+        &self,
+        paths: &BTreeSet<String>,
+        alias: &str,
+    ) -> RuntimeHostResult<()> {
+        let mut guard = self.state()?;
+        let state = &mut *guard;
+        let mut left = BTreeSet::new();
+        for path in paths {
+            if let Some(package_id) = state.ids.remove(path) {
+                left.insert(package_id);
+            }
+            state.prepared.remove(path);
+        }
+        for package_id in left {
+            if !state.ids.values().any(|named| *named == package_id) {
+                state.suspended.remove(&package_id);
+            }
+        }
+        for suspension in state.suspended.values_mut() {
+            suspension.recorded.remove(alias);
+        }
+        Ok(())
+    }
+
+    /// Workflow #513 B1-3a, tests only: the suspended task packages, by `package_id`.
+    #[cfg(test)]
+    pub(crate) fn suspended_ids_for_test(&self) -> RuntimeHostResult<BTreeSet<String>> {
+        Ok(self.state()?.suspended.keys().cloned().collect())
+    }
+
     /// Position 3 of the evaluation (`scheduling-blackout.md`, "Order of the deferrals"): the
     /// deferral of `intent` when its procedure locates a suspended task package, after the lift
     /// check of that package (at most once per interval, PKG-S3's measurements); `None` when the

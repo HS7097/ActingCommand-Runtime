@@ -930,6 +930,17 @@ fn games_in_use(identities: &[(String, String, String)]) -> BTreeMap<String, Sta
         .collect()
 }
 
+/// Workflow #513 B1-1b and B1-3a: the procedures of `game_id` the workbench's composition holds,
+/// by reference.
+fn game_procedures(state: &WorkbenchState, game_id: &str) -> BTreeSet<String> {
+    state
+        .procedures
+        .values()
+        .filter(|procedure| procedure.game_id == game_id)
+        .map(|procedure| procedure.procedure_ref.clone())
+        .collect()
+}
+
 fn sha256(bytes: &[u8]) -> String {
     format!("sha256:{:x}", Sha256::digest(bytes))
 }
@@ -1285,14 +1296,35 @@ impl HostShared {
                 .map_err(|_| lock_poison_error(HostLocation::CheckPackAdmission))?
                 .0;
         }
-        let procedures = state
-            .procedures
-            .values()
-            .filter(|procedure| procedure.game_id == game_id)
-            .map(|procedure| procedure.procedure_ref.clone())
-            .collect::<BTreeSet<_>>();
+        let procedures = game_procedures(&state, game_id);
         drop(state);
-        Ok(Some(
+        self.bound_package_paths(&procedures).map(Some)
+    }
+
+    /// Workflow #513 B1-3a (the coordinator's ruling 78): in composer mode, the package locations
+    /// of the procedures of `game_id` the workbench's composition binds now, as
+    /// [`Self::await_composed_game_packages`] reads them, without waiting for a check; none in
+    /// configured mode, whose bindings are the configuration's.
+    pub(super) fn composed_game_packages(
+        &self,
+        game_id: &str,
+    ) -> RuntimeHostResult<BTreeSet<String>> {
+        let Some(workbench) = self.standard_packs.schedule.as_ref() else {
+            return Ok(BTreeSet::new());
+        };
+        let procedures = game_procedures(
+            &lock(&workbench.state, HostLocation::CheckPackAdmission)?,
+            game_id,
+        );
+        self.bound_package_paths(&procedures)
+    }
+
+    /// The package locations the host's procedure manifest binds `procedures` to.
+    fn bound_package_paths(
+        &self,
+        procedures: &BTreeSet<String>,
+    ) -> RuntimeHostResult<BTreeSet<String>> {
+        Ok(
             lock(&self.procedure_manifest, HostLocation::CheckPackAdmission)?
                 .as_ref()
                 .map(|manifest| {
@@ -1304,7 +1336,7 @@ impl HostShared {
                         .collect()
                 })
                 .unwrap_or_default(),
-        ))
+        )
     }
 
     /// Workflow #442 REM-1 (register §1.326; `contracts/remedies.md` section 7.1): at start, in

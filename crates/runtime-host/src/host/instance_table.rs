@@ -675,6 +675,8 @@ impl HostShared {
         // watch's machine and of the device-state machine, not their link states or holds.
         let link_handsets = lock(&self.device_links, AT)?.handset_aliases();
         let state_handsets = lock(&self.device_states, AT)?.handset_aliases();
+        // Workflow #513 B1-3a (the coordinator's ruling 78): the suspended task packages.
+        let suspended_packages = self.pack_admission.suspended_ids_for_test()?;
         Ok(InstanceStateSummary {
             registered,
             global_pause,
@@ -695,6 +697,7 @@ impl HostShared {
             seeded_facts,
             link_handsets,
             state_handsets,
+            suspended_packages,
         })
     }
 }
@@ -711,8 +714,9 @@ impl HostShared {
 /// planner holds stopped, closed and queued; the configured emulator starts in configuration order
 /// (B1-1a); the instance table; (Workflow #513 B1-1b) `config.subsystems` with the
 /// configuration facts, the recognition bindings, the persons' waits and the seeded facts of each
-/// configured policy instance; and (Workflow #513 B1-H1) the handsets of the device-link watch's
-/// machine and of the device-state machine.
+/// configured policy instance; (Workflow #513 B1-H1) the handsets of the device-link watch's
+/// machine and of the device-state machine; and (Workflow #513 B1-3a, the coordinator's ruling
+/// 78) the suspended task packages, by `package_id`.
 #[cfg(test)]
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct InstanceStateSummary {
@@ -745,6 +749,9 @@ pub(crate) struct InstanceStateSummary {
     pub(crate) link_handsets: BTreeSet<String>,
     /// Workflow #513 B1-H1: the aliases of the handsets the device-state machine has.
     pub(crate) state_handsets: BTreeSet<String>,
+    /// Workflow #513 B1-3a (the coordinator's ruling 78): the suspended task packages, by
+    /// `package_id`.
+    pub(crate) suspended_packages: BTreeSet<String>,
 }
 
 /// Workflow #513 B1-1b, tests only: an active record of the summary's seeded facts: its content,

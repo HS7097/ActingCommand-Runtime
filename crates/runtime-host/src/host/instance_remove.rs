@@ -15,26 +15,39 @@
 //!   (`HostShared::removal_refusal`, a dry run's check too), so they take the restart path; a
 //!   removal names no added registration. The dry run's checks (`check_over_candidate`, the
 //!   removed instance the target, so its instruction values are dropped as a start drops them and
-//!   another's dropped or superseded refuses). Then, under the instance's admission guard, taken
-//!   without waiting, the instance must be quiet (`instance_not_quiet` otherwise, nothing waited
-//!   for): paused at stage `released`, no client's reset owed, no lease of its device, no queued
-//!   entry, no ladder, no contained run, no policy run registered (held by its worker or left for
-//!   the reconciliation), and, when a session is
-//!   open, its device out of the takeover cool-down (the session's close lease would be refused
-//!   then). Under the configuration's gate, held to the end, the dry run's checks once more, and
-//!   every configuration fact the apply records built and checked as the ledger takes it
+//!   another's dropped or superseded refuses). Then the instance's admission guard, taken without
+//!   waiting (`instance_not_quiet` when it is held: something works on the instance). Under the
+//!   configuration's gate, held to the end, the dry run's checks once more, and every
+//!   configuration fact the apply records built and checked as the ledger takes it
 //!   (`candidate_invalid`, the record's refusal its cause); the pause rows it records are those
 //!   recorded before less the instance's.
+//! - **The door, the last refusal** (the coordinator's ruling 77). The instance's quiet is judged
+//!   and its door closed in one step (`close_removal_door`), under the queue-order lock of its
+//!   device, which every request takes as it queues or is granted there: paused at stage
+//!   `released`, no client's reset owed, no contained run, no policy run registered (held by its
+//!   worker or left for the reconciliation), and then, under the scheduler's lock, its device
+//!   retired when it holds no lease and no queued entry (so no ladder) and, when a session is open,
+//!   is out of the takeover cool-down (the removal's close lease waits that out). A device that is
+//!   not quiet is `instance_not_quiet`, nothing waited for and nothing changed. From the door on
+//!   the scheduler refuses every request of the device `instance_unknown`, as it refuses one
+//!   naming an instance the Runtime does not hold, a request that resolved the alias before the
+//!   removal and reaches the scheduler after it among them: nothing is queued, prepared or granted
+//!   there and no state of it is built again (`DeviceRetired`), the removal's own close lease
+//!   aside. An instance of the id added again later opens its device again.
 //! - **Then nothing turns back.** The instance's session is closed, under its admission guard,
-//!   through the fenced close every dedicated close takes (a resource-close lease, its record and,
-//!   unconfirmed, its fence, as the current rules say); a close that fails is recorded so and the
-//!   instance goes all the same. Then the records: `host.scheduling_pause` without the instance's
-//!   pause (a restart drops it too), then the configuration facts of the file (`config.subsystems`,
-//!   `config.selection`, a `config_override_dropped` note of each of its instruction values,
-//!   `host.config_overrides` when its rows changed, each `config.parameters.<section>` that
-//!   changed). `host.start_pause_applied` is not recorded again: a start of the file keeps the row
-//!   of an id it does not configure until the fact's next record, which drops it (`start_pause.rs`),
-//!   so the apply leaves it as such a start does. No record kind is new.
+//!   through the fenced close every dedicated close takes, on the one lease its retired device is
+//!   granted (a resource-close lease, its record and, unconfirmed, its fence, as the current rules
+//!   say); a close that fails is recorded so and the instance goes all the same, and the lease is
+//!   always released before the instance leaves the registered set. Then the records:
+//!   `host.scheduling_pause` without the instance's pause (a restart drops it too), then the
+//!   configuration facts of the file (`config.subsystems`, `config.selection`, a
+//!   `config_override_dropped` note of each of its instruction values, `host.config_overrides`
+//!   when its rows changed, each `config.parameters.<section>` that changed).
+//!   `host.start_pause_applied` is not recorded again (the coordinator's ruling 76): a start of
+//!   the file keeps the row of an id it does not configure until the fact's next record, which
+//!   drops it (`start_pause.rs`), so the apply leaves it as such a start does; recording it again
+//!   would make a start after a removal stopped halfway differ from a start after the completed
+//!   one. Only the first-start rule's memory of the id is forgotten. No record kind is new.
 //! - **Memory.** The monitor registry's alias first (a probe read due before finds it gone,
 //!   `monitor_control.rs`); then, under the policy's lock, which every evaluation reads its inputs
 //!   under, so an evaluation sees all of the instance or none of it: the configuration over the
@@ -48,19 +61,25 @@
 //!   the failure pairs, the ladder windows and their counter, the emulator watch's counts, the
 //!   observe marks, the touch history, a stopped run, the routine summary, the fact refresh
 //!   recorder, the performance measurement, its admission guard and queue-order lock), and the
-//!   process images handed over again. What a restart does not touch is not touched: the fact
-//!   store, the ledger's history, the decision memory and the goal pages. The emulator is not
-//!   stopped. From the session's close on, a failure is the Runtime's own (fatal); the next start
-//!   of the file reaches the state the apply would have left.
-//! - **Lock order**: `instance_change_gate` -> the instance's admission guard -> the
-//!   configuration's gate -> (the close's own locks; the pause persist gate -> the pause table;
-//!   the monitor registry; `policy` -> `policy_inputs` -> `registered_instances` -> the instance
-//!   table and the backend table's map; then each leaf alone). No path takes the instance's guard
-//!   under the policy's lock blocking: an evaluation dispatches only an instance that is not
-//!   paused and asks a guard without waiting.
+//!   process images handed over again. The task packages (the coordinator's ruling 78): in
+//!   composer mode, when no instance of the file plays the instance's game any more, the packages
+//!   the workbench's composition binds for that game are forgotten with their suspensions, as a
+//!   start of the file composes without the game and never admits them; in configured mode the
+//!   bindings are the configuration's, which a start admits again, so their suspensions stay. The
+//!   instance is taken out of what every suspension was copied for. What a restart does not touch
+//!   is not touched: the fact store, the ledger's history, the decision memory and the goal pages.
+//!   The emulator is not stopped. From the door on, a failure is the Runtime's own (fatal); the
+//!   next start of the file reaches the state the apply would have left.
+//! - **Lock order**: `instance_change_gate` -> (the workbench's state, alone, at the plan) -> the
+//!   instance's admission guard -> the configuration's gate -> the device's queue-order lock ->
+//!   (the pause table, the contained runs, the policy runs, each alone; the scheduler) -> (the
+//!   close's own locks; the pause persist gate -> the pause table; the monitor registry; `policy`
+//!   -> `policy_inputs` -> `registered_instances` -> the instance table and the backend table's
+//!   map; then each leaf alone). No path takes the instance's guard under the policy's lock
+//!   blocking: an evaluation dispatches only an instance that is not paused and asks a guard
+//!   without waiting.
 
 use super::instance_change::{CheckedCandidate, instance_change};
-use super::resource_close::RetainedClose;
 use super::runtime_config::AppliedConfigFacts;
 use super::*;
 use crate::codes::InstanceChangeProblem;
@@ -74,6 +93,9 @@ struct RemovePlan {
     alias: String,
     instance_id: InstanceId,
     registry: Arc<dyn crate::InstanceRegistry>,
+    /// The coordinator's ruling 78: the package locations of the instance's game the composition
+    /// binds, when no instance of the file plays that game any more (composer mode); else none.
+    left_packages: BTreeSet<String>,
 }
 
 /// The refusal or the plan of a removal; the outer error is the Runtime's own failure.
@@ -139,7 +161,7 @@ impl HostShared {
             Ok(plan) => plan,
             Err(refused) => return Err(self.refuse_instance_change(links, refused)),
         };
-        // The coordinator's ruling: quiet under the instance's admission guard, never waited for.
+        // The coordinator's ruling: the instance's admission guard, never waited for.
         let instance_guard = self.instance_guard(plan.instance_id)?;
         let admission = match instance_guard.try_lock() {
             Ok(admission) => admission,
@@ -152,10 +174,6 @@ impl HostShared {
                 )));
             }
         };
-        if !self.removed_instance_quiet(&plan.alias, plan.instance_id)? {
-            drop(admission);
-            return Err(self.refuse_instance_change(links, not_quiet(&plan.alias)));
-        }
         // Held to the end: no instruction commits between the checks and the configuration in
         // effect over the file.
         let config_gate = lock(
@@ -182,9 +200,19 @@ impl HostShared {
             drop(admission);
             return Err(self.refuse_instance_change(links, refused));
         }
-        // From the session's close on nothing turns back: every failure is the Runtime's own.
+        // The coordinator's ruling 77: the quiet and the door in one step, the last refusal.
+        let Some(needs_close) = self.close_removal_door(&plan.alias, plan.instance_id)? else {
+            drop(config_gate);
+            drop(admission);
+            return Err(self.refuse_instance_change(links, not_quiet(&plan.alias)));
+        };
+        // From the door on nothing turns back: every failure is the Runtime's own.
         let fatal = RuntimeHostError::into_fatal;
-        self.close_removed_session(plan.instance_id, links.clone(), &admission)
+        #[cfg(test)]
+        self.run_removal_door_hook_for_test()?;
+        #[cfg(test)]
+        self.stop_apply_after_for_test(ApplyStep::DoorClosed)?;
+        self.close_removed_session(plan.instance_id, needs_close, links.clone(), &admission)
             .map_err(fatal)?;
         #[cfg(test)]
         self.stop_apply_after_for_test(ApplyStep::Closed)?;
@@ -262,87 +290,147 @@ impl HostShared {
         if let Err(refused) = self.check_over_candidate(&candidate, Some(target.as_str()))? {
             return Ok(Err(refused));
         }
+        let left_packages = self.left_game_packages(&alias, &host)?;
         Ok(Ok(RemovePlan {
             candidate,
             host,
             alias,
             instance_id,
             registry,
+            left_packages,
         }))
     }
 
-    /// Whether `instance_id` (`alias`) is quiet for its removal (module documentation), read under
-    /// its admission guard, which the caller holds.
-    fn removed_instance_quiet(
+    /// The coordinator's ruling 78 (module documentation): the package locations the workbench's
+    /// composition binds for the game of `alias` when no instance of the applied file (`host`)
+    /// plays it; none when one does, when `alias` names no policy instance, and in configured mode.
+    fn left_game_packages(
+        &self,
+        alias: &str,
+        host: &RuntimeHostConfig,
+    ) -> RuntimeHostResult<BTreeSet<String>> {
+        let game = lock(&self.policy_inputs, HostLocation::ApplyInstanceChange)?
+            .as_ref()
+            .and_then(|inputs| {
+                inputs
+                    .instance_identities()
+                    .find(|identity| identity.instance_id == alias)
+                    .map(|identity| identity.game_id.to_owned())
+            });
+        let Some(game) = game else {
+            return Ok(BTreeSet::new());
+        };
+        let played = host.policy_inputs.as_ref().is_some_and(|inputs| {
+            inputs
+                .instance_identities()
+                .any(|identity| identity.game_id == game.as_str())
+        });
+        if played {
+            return Ok(BTreeSet::new());
+        }
+        self.composed_game_packages(&game)
+    }
+
+    /// The coordinator's ruling 77 (module documentation): the removal's last refusal, its quiet
+    /// and its door in one step, under the queue-order lock of the device of `instance_id`
+    /// (`alias`, alone on its device), which every request takes as it queues or is granted there,
+    /// the caller holding its admission guard: paused at stage `released`, no client's reset owed,
+    /// no contained run, no policy run registered, and then, under the scheduler's lock, its device
+    /// retired when it holds no lease and no queued entry and, when a session is open, is out of
+    /// its takeover cool-down. Answers whether the session is to be closed once the door closed,
+    /// `None` when the instance is not quiet (nothing changed).
+    fn close_removal_door(
         &self,
         alias: &str,
         instance_id: InstanceId,
-    ) -> RuntimeHostResult<bool> {
+    ) -> Result<Option<bool>, RequestFailure> {
         let at = HostLocation::ApplyInstanceChange;
+        let order_lock = self.queue_order_lock(instance_id)?;
+        let _order = lock(&order_lock, HostLocation::LockInstanceQueueOrder)?;
         {
             let pauses = lock(&self.scheduling_pause, at)?;
             let released = pauses
                 .instance_state(alias)
                 .is_some_and(|pause| pause.stage == InstancePauseStage::Released);
             if !released || pauses.awaits_client_reset(alias) {
-                return Ok(false);
+                return Ok(None);
             }
         }
-        let session = self
+        let contained = lock(&self.contained_runs, at)?
+            .values()
+            .any(|control| control.instance_id == instance_id);
+        if contained || self.policy_run_registered(instance_id)? {
+            return Ok(None);
+        }
+        // Nothing opens a session without a lease of the device, and none is granted from here on.
+        let needs_close = self
             .execution()?
             .has_owned_resources(instance_id)
             .map_err(|error| {
                 RuntimeHostError::execution(HostLocation::InspectRetainedSession, &error)
             })?;
         let now_monotonic_ms = self.monotonic_ms()?;
-        {
-            let scheduler = lock(&self.scheduler, at)?;
-            if scheduler.active_lease(instance_id).is_some()
-                || scheduler.queued_count(instance_id) > 0
-                || scheduler.ladder_active(instance_id)
-                || (session && scheduler.cooldown_active(instance_id, now_monotonic_ms))
-            {
-                return Ok(false);
-            }
-        }
-        if lock(&self.contained_runs, at)?
-            .values()
-            .any(|control| control.instance_id == instance_id)
-        {
-            return Ok(false);
-        }
-        Ok(!self.policy_run_registered(instance_id)?)
+        let retired = lock(&self.scheduler, at)?.retire_quiet_device(
+            instance_id,
+            needs_close,
+            now_monotonic_ms,
+        );
+        Ok(retired.then_some(needs_close))
     }
 
-    /// The instance's session closed through the fenced close a dedicated close lease takes,
-    /// under its admission guard (`admission`); nothing when it has none. A close that failed is
-    /// recorded as the close path records it (an unconfirmed one fences the instance, which its
-    /// removal then forgets); the removal goes on. A close lease refused is the Runtime's own
-    /// failure: the instance was found quiet.
+    /// The instance's session closed under its admission guard (`admission`) through the fenced
+    /// close a dedicated close takes, on the one lease its retired device is granted
+    /// (`prepare_retiring_close`); nothing when the door found none open (`needs_close`). A close
+    /// that failed is recorded as the close path records it (an unconfirmed one fences the
+    /// instance, which its removal then forgets) and the removal goes on. The lease is released
+    /// whatever the close's end, before the instance leaves the registered set: a lease of an
+    /// instance the Runtime does not hold is the Runtime's own failure. Every failure is the
+    /// Runtime's own: the device was retired quiet and nothing else can hold it.
     fn close_removed_session(
         &self,
         instance_id: InstanceId,
+        needs_close: bool,
         links: EventLinksDraft,
         admission: &MutexGuard<'_, ()>,
     ) -> RuntimeHostResult<()> {
-        match self.close_retained_instance_with(
-            instance_id,
-            links,
-            false,
-            LeaseReleaseReason::InstancePaused,
-            false,
-            admission,
-        )? {
-            RetainedClose::Ran(Ok(())) => Ok(()),
-            RetainedClose::Ran(Err(close_error)) => self
-                .settle_retained_close_failure(
-                    HostLocation::ApplyInstanceChange,
-                    instance_id,
-                    &close_error,
-                )
-                .map(|_| ()),
-            RetainedClose::LeaseRefused(error) => Err(error),
+        if !needs_close {
+            return Ok(());
         }
+        let (token, connection_id, _) = self.grant_runtime_lease(
+            instance_id,
+            RESOURCE_CLOSE_CONNECTION_VALUE,
+            |request_id, holder_id, connection_id| {
+                let now_monotonic_ms = self.monotonic_ms()?;
+                lock(&self.scheduler, HostLocation::PrepareResourceCloseLease)?
+                    .prepare_retiring_close(
+                        request_id,
+                        instance_id,
+                        holder_id,
+                        connection_id,
+                        now_monotonic_ms,
+                    )
+                    .map_err(|error| {
+                        RuntimeHostError::scheduler(HostLocation::PrepareResourceCloseLease, &error)
+                    })
+            },
+        )?;
+        let closed = self
+            .close_instance_resources_result(&token, connection_id, links)
+            .map_err(|failure| *failure.error)?;
+        if let Err(close_error) = closed {
+            self.settle_retained_close_failure(
+                HostLocation::ApplyInstanceChange,
+                instance_id,
+                &close_error,
+            )?;
+        }
+        self.cleanup_token_inner(
+            &token,
+            connection_id,
+            LeaseReleaseReason::InstancePaused,
+            None,
+            Some(admission),
+        )
     }
 
     /// The records of a removal (module documentation); every failure is the Runtime's own.
@@ -381,6 +469,7 @@ impl HostShared {
             alias,
             instance_id,
             registry,
+            left_packages,
             ..
         } = plan;
         lock(self.monitor_registry()?, HostLocation::ApplyInstanceChange)?.retire_alias(&alias);
@@ -400,6 +489,8 @@ impl HostShared {
             )?;
         }
         self.forget_removed_instance(instance_id, &alias)?;
+        // The coordinator's ruling 78: the packages of a game no instance plays any more.
+        self.pack_admission.forget_removed(&left_packages, &alias)?;
         self.hand_over_owned_images_of_registered()?;
         #[cfg(test)]
         self.stop_apply_after_for_test(ApplyStep::Retired)?;
@@ -479,7 +570,125 @@ fn refused_removal_record(
 
 /// Workflow #513 B1-3a, tests only.
 #[cfg(test)]
+impl HostShared {
+    /// The coordinator's ruling 77, tests: runs the hook armed for the next removal, once, right
+    /// after its door closed (`RuntimeHost::run_after_removal_door_for_test`).
+    fn run_removal_door_hook_for_test(&self) -> RuntimeHostResult<()> {
+        let hook = lock(
+            &self.removal_door_hook_for_test,
+            HostLocation::ApplyInstanceChange,
+        )?
+        .take();
+        if let Some(hook) = hook {
+            hook();
+        }
+        Ok(())
+    }
+}
+
+/// Workflow #513 B1-3a, tests only.
+#[cfg(test)]
 impl RuntimeHost {
+    /// The coordinator's ruling 77: `hook` runs once in the next removal right after its door
+    /// closed, before its session's close, the removal holding the instance's admission guard and
+    /// the configuration's gate (no queue-order lock and no scheduler lock).
+    pub(crate) fn run_after_removal_door_for_test(
+        &self,
+        hook: Box<dyn FnOnce() + Send>,
+    ) -> RuntimeHostResult<()> {
+        let at = HostLocation::ApplyInstanceChange;
+        *lock(&self.shared_ref(at)?.removal_door_hook_for_test, at)? = Some(hook);
+        Ok(())
+    }
+
+    /// The coordinator's ruling 77: the scheduler's answers to the requests a client's or the
+    /// Runtime's own request makes of the device of `instance_id` once it resolved the alias, each
+    /// under the device's queue-order lock and the scheduler's lock as the request takes them: an
+    /// immediate try of a claim, a claim queued, a client's queued lease and a session close ahead.
+    /// `None` for one the scheduler took.
+    pub(crate) fn resolved_requests_for_test(
+        &self,
+        instance_id: InstanceId,
+    ) -> RuntimeHostResult<Vec<Option<SchedulerError>>> {
+        use actingcommand_contract::{HolderId, LeasePriority};
+        let at = HostLocation::ApplyInstanceChange;
+        let shared = self.shared_ref(at)?;
+        let issuer = shared.events.issuer();
+        let minted = || -> RuntimeHostResult<(RequestId, HolderId)> {
+            Ok((
+                *issuer
+                    .mint_request_id()
+                    .map_err(|_| runtime_identifier_error())?
+                    .transport(),
+                *issuer
+                    .mint_holder_id()
+                    .map_err(|_| runtime_identifier_error())?
+                    .transport(),
+            ))
+        };
+        let connection_id = ConnectionId::new(u64::MAX - 65)
+            .map_err(|error| RuntimeHostError::scheduler(at, &error))?;
+        let claim = |(request_id, holder_id): (RequestId, HolderId)| ClaimRequest {
+            request_id,
+            instance_id,
+            holder_id,
+            connection_id,
+            kind: ClaimKind::Ladder,
+            priority: LeasePriority::Normal,
+            lease_ttl_ms: 60_000,
+        };
+        let order_lock = shared
+            .queue_order_lock(instance_id)
+            .map_err(|failure| *failure.error)?;
+        let _order = lock(&order_lock, HostLocation::LockInstanceQueueOrder)?;
+        let now_monotonic_ms = shared.monotonic_ms()?;
+        let mut scheduler = lock(&shared.scheduler, at)?;
+        let (close_request, close_holder) = minted()?;
+        let (queue_request, queue_holder) = minted()?;
+        Ok(vec![
+            scheduler
+                .prepare_claim_acquire(claim(minted()?), ClaimGate::Open, now_monotonic_ms)
+                .err(),
+            scheduler
+                .enqueue_claim(claim(minted()?), now_monotonic_ms)
+                .err(),
+            scheduler
+                .request_queued_gated(
+                    QueueLeaseRequest::new(
+                        queue_request,
+                        instance_id,
+                        queue_holder,
+                        connection_id,
+                        LeasePriority::Normal,
+                        2_000,
+                    ),
+                    ClaimGate::Open,
+                    true,
+                    now_monotonic_ms,
+                )
+                .err(),
+            scheduler
+                .prepare_session_close_ahead(
+                    close_request,
+                    instance_id,
+                    close_holder,
+                    connection_id,
+                    now_monotonic_ms,
+                )
+                .err(),
+        ])
+    }
+
+    /// The coordinator's ruling 77: whether the scheduler holds any state of the device
+    /// `device_key` (a lease, a queued entry, a last release or a cool-down).
+    pub(crate) fn scheduler_holds_device_for_test(
+        &self,
+        device_key: InstanceId,
+    ) -> RuntimeHostResult<bool> {
+        let at = HostLocation::ApplyInstanceChange;
+        Ok(lock(&self.shared_ref(at)?.scheduler, at)?.holds_device(device_key))
+    }
+
     /// What of the instance `instance_id` (`alias`) the host's stores keep, by store name: its
     /// pause, its monitor alias, its recognition binding, its worker, a person's wait, a fence, an
     /// unavailability, a ladder window or busy hold, a session death, the first-start rule's

@@ -118,6 +118,9 @@ pub(crate) enum ApplyStep {
     /// Workflow #513 B1-H1: a bound Android handset joined the device-link watch's machine (any
     /// other instance: nothing joined), before `command.validated`.
     Joined,
+    /// Workflow #513 B1-3a (the coordinator's ruling 77): a removal's door closed (its device
+    /// retired in the scheduler), before its session's close.
+    DoorClosed,
     /// Workflow #513 B1-3a (`instance_remove.rs`): a removal's session closed (or it had none),
     /// before its first record. A removal stops at `Paused` after its pause rows without the
     /// instance are recorded, and at `Configured` after the configuration facts.
@@ -645,6 +648,10 @@ impl HostShared {
                     RuntimeErrorCode::RuntimeHalted,
                 )
             })?;
+        // Workflow #513 B1-3a (the coordinator's ruling 77): an id a removal retired opens its
+        // device again, as a start of the file holds no such mark; the scheduler's lock alone,
+        // before the instance is registered.
+        lock(&self.scheduler, HostLocation::ApplyInstanceChange)?.reopen_device(instance_id);
         {
             // The coordinator's ruling: an evaluation sees all of the instance or none of it.
             let mut policy = lock(self.policy()?, HostLocation::ApplyInstanceChange)?;

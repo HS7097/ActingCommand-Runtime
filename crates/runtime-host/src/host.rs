@@ -2425,6 +2425,8 @@ impl RuntimeHost {
             instance_change_admissions: Mutex::new(Vec::new()),
             #[cfg(test)]
             instance_change_stop_for_test: Mutex::new(None),
+            #[cfg(test)]
+            removal_door_hook_for_test: Mutex::new(None),
             emulator_autostart_turn: Mutex::new(emulator_autostart::AutostartTurn::default()),
             emulator_autostart_reports: EmulatorAutostartReports::default(),
             emulator_host_placement: Mutex::new(emulator_host::PlacementAttempts::default()),
@@ -7833,6 +7835,10 @@ struct HostShared {
     // that ends there.
     #[cfg(test)]
     instance_change_stop_for_test: Mutex<Option<instance_add::ApplyStep>>,
+    // Workflow #513 B1-3a, test only: the hook the next removal runs once right after its door
+    // closed, still holding the instance's admission guard and the configuration's gate.
+    #[cfg(test)]
+    removal_door_hook_for_test: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     // Workflow #369 S6c: the start turn of the configured emulator starts' claims, and their
     // report lines.
     emulator_autostart_turn: Mutex<emulator_autostart::AutostartTurn>,

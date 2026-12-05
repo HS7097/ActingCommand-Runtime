@@ -2368,7 +2368,9 @@ is held again. Workflow #513 B1-1b: an instance added while the Runtime runs
 which holds it so and records its row as the start does; the apply refuses an added entry the rule
 would not hold (`unsupported_change`). Workflow #513 B1-3a: an instance removed while the Runtime
 runs keeps its row, as across a start of the file without it, until the fact's next record drops
-it; the apply does not record the fact again.
+it; the apply does not record the fact again (the coordinator's ruling 76), only forgets the
+rule's memory of the id: recording it again would make a start after a removal that stopped
+halfway differ from a start after the completed one.
 
 - **The key** is a row of the key table (`instance::ROWS`, `START_PAUSED`): boolean, no default
   (no row for an entry that does not name it), `NotSettable::ReadAtAssembly`, console tier

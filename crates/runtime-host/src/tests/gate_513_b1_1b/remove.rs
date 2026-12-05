@@ -7,11 +7,16 @@
 // policy inputs and its order without that instance), written out on its own (`removes`), not by
 // the settings a restart of that file starts with (`file_of`). A restart of the applied file is a
 // start of the same root with that file's settings and the fake provider advertising the instance
-// left. Pauses are compared without their revision (the coordinator's shape).
+// left. Pauses are compared without their revision (the coordinator's shape). Fix round 1 (the
+// coordinator's rulings 76 to 79 of 12-05): the door a removal closes (77) and the task packages of
+// a game no instance plays any more (78, on the composer bench of B1-1b's test 5).
 
 use super::super::gate_369_s6c::pause;
+use super::super::gate_386_sr3::{REFUSED_ID, refused_package, write_package};
 use super::super::gate_398_rd1b::resolved_handset;
 use super::*;
+use crate::pack_admission::PackAdmissionHold;
+use actingcommand_scheduler::{ClaimKind, SchedulerError};
 
 /// The hash of the file without the removed instance, and of the file that then adds C.
 const REMOVED: &str = "sha256:3333333333333333333333333333333333333333333333333333333333333333";
@@ -457,16 +462,18 @@ fn b1_3a_2_a_restart_of_the_file_without_the_instance_leaves_the_summary_the_rem
 }
 
 // (3) The coordinator's design, the table of a removal's ends (4.2): the file replaced and no apply
-// (the Runtime stopped before it), and the apply stopped after each of its steps from the session's
-// close on (the close, the pause rows, the configuration facts, memory): the Runtime halts where an
-// apply stopped, and a start of the same root with the applied file leaves the summary a restart
-// after the completed removal leaves.
+// (the Runtime stopped before it), and the apply stopped after each of its steps from its door on
+// (fix round 1, ruling 77: the door; the close, the pause rows, the configuration facts, memory):
+// the Runtime halts where an apply stopped, and a start of the same root with the applied file
+// leaves the summary a restart after the completed removal leaves (ruling 76: whatever the stop,
+// `host.start_pause_applied` as the completed removal left it).
 #[test]
 fn b1_3a_3_a_removal_stopped_at_any_point_restarts_to_the_completed_removals_state() {
     let ids = [instance_id(), instance_id(), instance_id()];
     let reference = rootless(removed_and_restarted(ids, 0).1.without_pause_revisions());
     for step in [
         None,
+        Some(ApplyStep::DoorClosed),
         Some(ApplyStep::Closed),
         Some(ApplyStep::Paused),
         Some(ApplyStep::Configured),
@@ -836,7 +843,7 @@ fn b1_3a_8_a_difference_outside_the_removed_instance_is_refused() {
         ),
     ];
     for (paused, (answer, expected)) in [false, false, true, true].into_iter().zip(cases) {
-        if paused && summary(host).instance_pauses.get(B).is_none() {
+        if paused && !summary(host).instance_pauses.contains_key(B) {
             pause_released(host, B, 5200);
         }
         bench.reader.answer(answer);
@@ -861,4 +868,352 @@ fn b1_3a_8_a_difference_outside_the_removed_instance_is_refused() {
     assert!(bench.reader.adopted.lock().expect("the reader").is_empty());
     assert!(host.fatal_error().expect("runtime health").is_none());
     bench.host.close().expect("close the host");
+}
+
+/// `error` is the scheduler's refusal of a retired device: `instance_unknown`, not fatal.
+fn assert_instance_unknown(error: &RuntimeHostError, label: &str) {
+    assert_eq!(
+        error.projection().code,
+        RuntimeErrorCode::InstanceUnknown,
+        "{label}: {error:?}"
+    );
+    assert!(!error.is_fatal(), "{label}: {error:?}");
+}
+
+/// The summary `host` leaves, `host` then closed, against the summary a restart of the file that
+/// removes `IN_FILE[at]` leaves: equal, pauses without their revision.
+fn assert_restart_leaves(
+    host: RuntimeHost,
+    root: &TempDir,
+    ids: [InstanceId; 3],
+    states: &[Arc<FakeState>; 3],
+    at: usize,
+) {
+    let removed = summary(&host);
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close the host");
+    let restarted = restart_without(root, ids, states, at);
+    let again = summary(&restarted);
+    assert!(restarted.fatal_error().expect("runtime health").is_none());
+    restarted.close().expect("close the restarted host");
+    assert_eq!(
+        rootless(again.without_pause_revisions()),
+        rootless(removed.without_pause_revisions())
+    );
+}
+
+// (9) The coordinator's ruling 77, a request after the door: B paused, its removal held right after
+// its door closed (holding B's admission guard and the configuration's gate, B still registered).
+// A client's queued lease of B and the Runtime's own ladder claim of B, each resolving B as
+// registered then, reach the scheduler and are refused `instance_unknown`, not fatal, and B's device
+// has no lease and no queued entry. Let go, the removal completes, the scheduler holds nothing of
+// B's device, and a restart of the applied file leaves the summary the removal left.
+#[test]
+fn b1_3a_9_a_request_after_the_door_is_refused_and_leaves_nothing_in_the_scheduler() {
+    let root = TempDir::new().expect("tempdir");
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let states = [(); 3].map(|()| Arc::new(FakeState::default()));
+    let bench = start_removal(&root, ids, provider_of(ids, &states, &IN_FILE), 1, |s| s);
+    let host = &bench.host;
+    pause_released(host, B, 5210);
+    let (closed, door) = mpsc::channel();
+    let (go_on, gone_on) = mpsc::channel::<()>();
+    host.run_after_removal_door_for_test(Box::new(move || {
+        closed.send(()).expect("the door closed");
+        gone_on
+            .recv_timeout(GATE_WAIT)
+            .expect("the removal goes on");
+    }))
+    .expect("arm the door's hook");
+    let request_ids = IdentifierIssuer::new().expect("identifier issuer");
+    let queued = runtime_request(
+        &request_ids,
+        RuntimeOperation::queue_lease(
+            B,
+            request_ids.mint_holder_id().expect("holder"),
+            LeaseQueuePolicy::new(LeasePriority::Normal, 2_000).expect("queue policy"),
+        ),
+    );
+    let ((applied, _, _), queued_lease, ladder, during) = thread::scope(|scope| {
+        let removing = scope.spawn(|| apply(host, REMOVED, None));
+        door.recv_timeout(GATE_WAIT)
+            .expect("the removal closed its door");
+        let queued_lease = host
+            .process_request_for_test(&queued, ConnectionId::new(5211).expect("connection"))
+            .expect("the queued lease's receipt");
+        let ladder = host.request_host_claim_for_test(B, ClaimKind::Ladder).err();
+        let during = host.instance_claims_for_test(B).expect("B's claims");
+        go_on.send(()).expect("let the removal go on");
+        (
+            removing.join().expect("the removal's thread"),
+            queued_lease,
+            ladder,
+            during,
+        )
+    });
+    assert_eq!(
+        queued_lease.state(),
+        RuntimeReceiptState::Denied,
+        "{queued_lease:?}"
+    );
+    assert_eq!(
+        queued_lease
+            .error_projection()
+            .expect("the queued lease's refusal")
+            .code,
+        RuntimeErrorCode::InstanceUnknown
+    );
+    assert_instance_unknown(&ladder.expect("the ladder claim is refused"), "ladder");
+    assert_eq!(during, (None, Vec::new()), "nothing on B's device");
+    assert_removed(&applied, ids, 1, false);
+    assert!(
+        !host
+            .scheduler_holds_device_for_test(ids[1])
+            .expect("the scheduler")
+    );
+    assert_restart_leaves(bench.host, &root, ids, &states, 1);
+}
+
+// (10) The coordinator's ruling 77, a request that resolved the alias before the removal: B paused
+// and removed; then each request a client's or the Runtime's own request makes of B's device once it
+// resolved B (an immediate claim, a queued claim, a client's queued lease and a session close
+// ahead), asked under the device's queue-order lock and the scheduler's lock as such a request asks
+// it, is refused `DeviceRetired`, projected `instance_unknown` and not fatal, the scheduler holding
+// no state of B's device before them or after; a client's request naming B is refused
+// `instance_unknown`; and a restart of the applied file leaves the summary the removal left.
+#[test]
+fn b1_3a_10_a_request_that_resolved_the_alias_before_the_removal_is_refused_after_it() {
+    let root = TempDir::new().expect("tempdir");
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let states = [(); 3].map(|()| Arc::new(FakeState::default()));
+    let bench = start_removal(&root, ids, provider_of(ids, &states, &IN_FILE), 1, |s| s);
+    let host = &bench.host;
+    pause_released(host, B, 5220);
+    let (removed, _, _) = apply(host, REMOVED, None);
+    assert_removed(&removed, ids, 1, false);
+    let held = |label: &str| {
+        assert!(
+            !host
+                .scheduler_holds_device_for_test(ids[1])
+                .expect("the scheduler"),
+            "{label}"
+        );
+    };
+    held("after the removal");
+    let refused = host
+        .resolved_requests_for_test(ids[1])
+        .expect("the scheduler's answers");
+    assert_eq!(refused.len(), 4, "{refused:?}");
+    for refusal in &refused {
+        let error = refusal
+            .clone()
+            .unwrap_or_else(|| panic!("a request was taken: {refused:?}"));
+        assert_eq!(error, SchedulerError::DeviceRetired, "{refused:?}");
+        assert_instance_unknown(
+            &RuntimeHostError::scheduler(HostLocation::ApplyInstanceChange, &error),
+            "resolved before",
+        );
+    }
+    held("no state built again");
+    let request_ids = IdentifierIssuer::new().expect("identifier issuer");
+    let (named, _, _) = ask(
+        host,
+        RuntimeOperation::queue_lease(
+            B,
+            request_ids.mint_holder_id().expect("holder"),
+            LeaseQueuePolicy::new(LeasePriority::Normal, 2_000).expect("queue policy"),
+        ),
+    );
+    assert_eq!(named.state(), RuntimeReceiptState::Denied, "{named:?}");
+    assert_eq!(
+        named
+            .error_projection()
+            .expect("the refusal of B's name")
+            .code,
+        RuntimeErrorCode::InstanceUnknown
+    );
+    held("a request naming B");
+    assert_restart_leaves(bench.host, &root, ids, &states, 1);
+}
+
+/// The package file of game B's one rule, which this Runtime's kernel refuses with a suspend code.
+const REFUSED_PACKAGE: &str = "fixture.refused.zip";
+
+/// Game B's root: its bundle and `schedule.json` naming one rule of [`REFUSED_PACKAGE`], into pool
+/// B, and the package.
+fn place_refused_game_b(packs: &Path) {
+    let game = packs.join(GAME_B);
+    write_json(
+        &game.join("bundle.json"),
+        &bundle(GAME_B, SERVER_B, &[REFUSED_PACKAGE]),
+    );
+    write_json(
+        &game.join("schedule.json"),
+        &json!({
+            "schema_version": "actingcommand.schedule.v1",
+            "requires": [],
+            "rules": [rule(RULE_B, REFUSED_PACKAGE, 100, Some(POOL_B))],
+            "pools": [pool(POOL_B)],
+            "activity": profiles("-b", Some(POOL_B)),
+            "timeline": [],
+            "held": []
+        }),
+    );
+    write_package(&game.join(REFUSED_PACKAGE), &refused_package(100));
+}
+
+/// The fake provider of the composer bench's two instances, advertising `advertised`.
+fn composer_provider(ids: [InstanceId; 2], advertised: &[&str]) -> FakeProvider {
+    FakeProvider::from_entries([
+        (
+            POLICY_INSTANCE_ALIAS.to_owned(),
+            ids[0],
+            Arc::new(FakeState::default()),
+        ),
+        (
+            POLICY_INSTANCE_ALIAS_B.to_owned(),
+            ids[1],
+            Arc::new(FakeState::default()),
+        ),
+    ])
+    .with_inventory(advertised.iter().map(|alias| (*alias).to_owned()))
+}
+
+/// The first cycle of `host` on `clock` once its admission after start is let go (`release`), and
+/// the admission's end (`finished`).
+fn first_check(
+    host: &RuntimeHost,
+    clock: &ManualRuntimeClock,
+    release: &mpsc::Sender<()>,
+    finished: &mpsc::Receiver<()>,
+) {
+    release.send(()).expect("let the admission after start go");
+    cycle(host, clock, 0);
+    finished
+        .recv_timeout(GATE_WAIT)
+        .expect("the admission after start ends after the first check");
+}
+
+// (11) The coordinator's ruling 78, composer mode: A on game A and B on game B, game B's one rule
+// naming a package this Runtime's kernel refuses with a suspend code. Once the first check composed
+// both games and the admission after start ended, game B's package is suspended. B paused and
+// removed: no instance of the file plays game B any more, so the package and its suspension leave
+// with it (a start of the file composes without game B and never admits the package). The summary,
+// the suspended packages among it, equals the one a restart of the applied file leaves once its
+// first check and its admission after start have ended.
+#[test]
+fn b1_3a_11_the_suspension_of_a_game_no_instance_plays_any_more_leaves_with_it() {
+    let state = TempDir::new().expect("state root");
+    let packs = TempDir::new().expect("standard-pack root");
+    let (a, b) = (POLICY_INSTANCE_ALIAS, POLICY_INSTANCE_ALIAS_B);
+    let ids = [instance_id(), instance_id()];
+    place(
+        packs.path(),
+        GAME_A,
+        SERVER_A,
+        PACKAGE_1,
+        &schedule_a(&[(RULE_1, PACKAGE_1, 100)]),
+    );
+    place_refused_game_b(packs.path());
+    let both = composer_facts(&[(a, GAME_A, SERVER_A), (b, GAME_B, SERVER_B)]);
+    let alone = composer_facts(&[(a, GAME_A, SERVER_A)]);
+    let clock = Arc::new(ManualRuntimeClock::new(
+        POLICY_NOW_UNIX_MS,
+        POLICY_NOW_UNIX_MS,
+    ));
+    let answer: Answer = {
+        let (state_root, packs_root) = (state.path().to_owned(), packs.path().to_owned());
+        let (clock, alone) = (Arc::clone(&clock), alone.clone());
+        Box::new(move || {
+            Ok(AppliedConfiguration {
+                candidate: ReassembledCandidate {
+                    config_sha256: REMOVED.to_owned(),
+                    kind: InstanceChangeKind::Remove,
+                    instance: Some((b.to_owned(), ids[1])),
+                    changed_members: Vec::new(),
+                    manifest: composer_manifest(),
+                    discovery_bound: BTreeSet::new(),
+                },
+                host: composer_settings(
+                    RuntimeHostConfig::new(&state_root, SALT),
+                    &clock,
+                    &packs_root,
+                    &alone,
+                )
+                .with_config_selection(selection(REMOVED))
+                .with_instance_order(vec![a.to_owned()]),
+                added: None,
+            })
+        })
+    };
+    let reader = Arc::new(Remover {
+        answer: Mutex::new(answer),
+        adopted: Mutex::new(Vec::new()),
+    });
+    let provider = Arc::new(composer_provider(ids, &[a, b]));
+    let table = Arc::new(Table {
+        provider: Arc::clone(&provider),
+        registered: Mutex::new(Vec::new()),
+        report: None,
+    });
+    let offered: Arc<dyn InstanceRegistry> = Arc::clone(&table) as Arc<dyn InstanceRegistry>;
+    let provider: Arc<dyn ExecutionBackendProvider> = provider;
+    let (hold, release, finished) = PackAdmissionHold::open();
+    let host = RuntimeHost::start_with_provider(
+        composer_settings(config(&state), &clock, packs.path(), &both)
+            .with_config_selection(selection(IN_USE))
+            .with_instance_order(vec![a.to_owned(), b.to_owned()])
+            .with_instance_reassembler(Arc::clone(&reader) as Arc<dyn InstanceReassembler>)
+            .with_pack_admission_hold_for_test(hold),
+        move |startup| {
+            startup.offer_instance_registry(offered);
+            Ok(provider)
+        },
+    )
+    .expect("the composer host");
+    first_check(&host, &clock, &release, &finished);
+    assert_eq!(
+        summary(&host).suspended_packages,
+        BTreeSet::from([REFUSED_ID.to_owned()]),
+        "game B's package is suspended"
+    );
+
+    pause_released(&host, b, 5230);
+    let (receipt, outcome, _) = apply(&host, REMOVED, None);
+    assert_eq!(
+        receipt.state(),
+        RuntimeReceiptState::Completed,
+        "{receipt:?} {outcome:?}"
+    );
+    let removed = summary(&host);
+    assert!(!removed.registered.contains_key(b), "{removed:?}");
+    assert!(
+        removed.suspended_packages.is_empty(),
+        "the suspension left with game B: {removed:?}"
+    );
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close the host");
+
+    let restart_clock = Arc::new(ManualRuntimeClock::new(
+        POLICY_NOW_UNIX_MS,
+        POLICY_NOW_UNIX_MS,
+    ));
+    let (hold, release, finished) = PackAdmissionHold::open();
+    let restarted = RuntimeHost::start(
+        composer_settings(config(&state), &restart_clock, packs.path(), &alone)
+            .with_config_selection(selection(REMOVED))
+            .with_instance_order(vec![a.to_owned()])
+            .with_pack_admission_hold_for_test(hold),
+        Arc::new(composer_provider(ids, &[a])),
+    )
+    .expect("the restart of the applied file");
+    first_check(&restarted, &restart_clock, &release, &finished);
+    let again = summary(&restarted);
+    assert!(restarted.fatal_error().expect("runtime health").is_none());
+    restarted.close().expect("close the restarted host");
+    assert!(again.suspended_packages.is_empty(), "{again:?}");
+    assert_eq!(
+        rootless(again.without_pause_revisions()),
+        rootless(removed.without_pause_revisions())
+    );
 }

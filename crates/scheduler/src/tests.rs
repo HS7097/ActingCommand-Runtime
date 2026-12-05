@@ -9,6 +9,8 @@ mod gate_480_pg1;
 // #480 PG-2b (register §1.471): the close lease of an instance pause's hand-back passes only the
 // paused member's own entries that its pause holds back.
 mod gate_480_pg2b;
+// Workflow #513 B1-3a (the coordinator's ruling 77): the door an instance's removal closes.
+mod gate_513_b1_3a;
 mod gate_mapp1;
 // Workflow #437 MAPP-1c (register §1.350): the grant of the session close ahead.
 mod gate_mapp1c;
