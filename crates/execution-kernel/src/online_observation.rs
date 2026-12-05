@@ -136,6 +136,9 @@ pub struct PreparedPageObservation {
     /// #479 TPL-ALLOW: the template allowance of the instance whose frames the observation reads
     /// ([`Self::with_template_allowance`]); none by default.
     template_allowance: TemplateAllowance,
+    /// Workflow #392 DA-V: the template variants of the instance whose frames the observation
+    /// reads, in order ([`Self::with_template_variants`]); none by default.
+    template_variants: Vec<String>,
     /// Workflow #392 DA-2b-C1: the game the package's control names, whose standard-pack root a
     /// run's preparation reads its display declaration from.
     game: String,
@@ -476,6 +479,7 @@ impl PreparedPageObservation {
             frame_plan,
             series_plan,
             template_allowance: TemplateAllowance::NONE,
+            template_variants: Vec::new(),
             game,
             display_layout: None,
             safe_insets: None,
@@ -486,6 +490,13 @@ impl PreparedPageObservation {
     /// the template allowance of the instance whose frames it reads, as that instance's runs do.
     pub fn with_template_allowance(mut self, allowance: TemplateAllowance) -> Self {
         self.template_allowance = allowance;
+        self
+    }
+
+    /// Workflow #392 DA-V: the same observation reading the package's templates for the instance
+    /// whose frames it reads, which names `variants` in order, as that instance's runs read them.
+    pub fn with_template_variants(mut self, variants: &[String]) -> Self {
+        self.template_variants = variants.to_vec();
         self
     }
 
@@ -522,18 +533,21 @@ impl PreparedPageObservation {
     }
 
     /// #479 TPL-ALLOW: the package's evaluator under the observation's allowance: the admitted
-    /// one itself without an allowance, otherwise a copy that judges under it.
+    /// one itself without an allowance, otherwise a copy that judges under it. Workflow #392
+    /// DA-V: and reading its templates for the observation's template variants; without either the
+    /// admitted one itself.
     fn allowed_evaluator<'e>(
         &self,
         admitted: &'e RecognitionEvaluator,
     ) -> std::borrow::Cow<'e, RecognitionEvaluator> {
-        if self.template_allowance.is_none() {
+        if self.template_allowance.is_none() && self.template_variants.is_empty() {
             std::borrow::Cow::Borrowed(admitted)
         } else {
             std::borrow::Cow::Owned(
                 admitted
                     .clone()
-                    .with_template_allowance(self.template_allowance),
+                    .with_template_allowance(self.template_allowance)
+                    .with_template_variants(&self.template_variants),
             )
         }
     }

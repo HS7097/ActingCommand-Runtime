@@ -2789,12 +2789,13 @@ impl HostShared {
             && !fence_ladder
             && let Some(startup) = self.startup_package(pending.instance_id)?
         {
+            let templates = self.instance_templates(&pending.instance_alias)?;
             match super::contained_task::prepare_contained_task(
                 &pending.instance_alias,
                 &startup,
                 self.execution()?.vision_provider(),
                 Instant::now() + Duration::from_millis(startup.response_deadline_ms()),
-                self.template_allowance(&pending.instance_alias)?,
+                &templates,
             ) {
                 Ok(prepared) => {
                     if let Some(binding) = startup.recovery() {
@@ -4002,12 +4003,13 @@ impl HostShared {
                 ));
             }
         };
+        let templates = self.instance_templates(&pending.instance_alias)?;
         let prepared = match super::contained_task::prepare_contained_task(
             &pending.instance_alias,
             &request,
             self.execution()?.vision_provider(),
             Instant::now() + Duration::from_millis(request.response_deadline_ms()),
-            self.template_allowance(&pending.instance_alias)?,
+            &templates,
         ) {
             Ok(prepared) => prepared,
             Err(failure) => return not_compared(failure),
@@ -4249,12 +4251,13 @@ impl HostShared {
     ) -> RuntimeHostResult<RestartEntry> {
         let material_deadline =
             Instant::now() + Duration::from_millis(request.response_deadline_ms());
+        let templates = self.instance_templates(&pending.instance_alias)?;
         let prepared = match super::contained_task::prepare_contained_task(
             &pending.instance_alias,
             request,
             self.execution()?.vision_provider(),
             material_deadline,
-            self.template_allowance(&pending.instance_alias)?,
+            &templates,
         ) {
             Ok(prepared) => prepared,
             Err(failure) if failure.poison_runtime || failure.error.is_fatal() => {

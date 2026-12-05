@@ -2509,6 +2509,39 @@ writes it:
 - **Older Runtimes** refuse a file that names it (the entry denies unknown members): remove the
   member before going back below 0.12.123.
 
+## Template variants (Workflow #392 DA-V, since 0.12.138)
+
+`instance.<instance id>.execution.template_variants`, in the file the `instances[]` entry's member
+`execution.template_variants` (`actingd-config` revision 47,
+[component-interfaces.md](component-interfaces.md)): the template variants the instance reads, in
+order, the names under which a package carries another image of its templates
+([package-reference.md](package-reference.md), "Template variants"). A person or the resource
+side names them; the Runtime derives none from a device.
+
+```json
+{"instance_id": "...", "execution": {"template_variants": ["phone_a"]}}
+```
+
+- **The key** is a row of the key table (`execution::INSTANCE_TEMPLATE_VARIANTS_ROW`): a list of 1
+  to 4 variant names (`[a-z0-9_-]`, 1 to 32 bytes, not starting with `-`), none twice, in order; no
+  default row (an instance whose entry names none and no instruction sets has none), settable (an
+  instruction sets it over no base, and clearing it leaves none), no section key, console tier
+  `hidden`. A value that is no list, or an item that is no string, is `config_value_invalid`
+  (`wrong_type`) for the key; an empty list (write nothing instead), more than four names or a name
+  that breaks the rule `out_of_range`; a name written twice `duplicate_id`; at a start, in
+  check-config and in an instruction.
+- **What it changes.** The host reads it with the template allowance, whenever it prepares a
+  package or an observation for the instance (the same places "Template allowance" lists), so an
+  instruction takes effect at the instance's next preparation. Each template of the package is
+  read from the first variant, in the order written, under which the package holds an image of
+  it, and otherwise from its own path; a template no variant holds is read as before. Its rules,
+  thresholds, regions and clicks are the package's, unchanged. An instance without the key reads
+  every template as before, byte for byte.
+- **Records.** Nothing new is recorded: the instance's row in `config.parameters.instance` and the
+  run's admitted content hash say which image each template was read from.
+- **Older Runtimes** refuse a file that names it (the entry's `execution` member denies unknown
+  members): remove the member before going back below 0.12.138.
+
 ## Facts
 
 | Fact (scope `runtime`) | Rows | Recorded |

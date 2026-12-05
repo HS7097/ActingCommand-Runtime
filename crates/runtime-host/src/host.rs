@@ -308,6 +308,8 @@ mod run_duration;
 mod runtime_config;
 // #402 HS-1: the backends each kind of device has, which the configuration's check reads.
 pub use runtime_config::backend_kind_rules;
+// Workflow #392 DA-V: an instance's template allowance and variants, read in one place.
+use runtime_config::InstanceTemplates;
 mod runtime_facts;
 mod saved_artifact_ocr;
 // Workflow #489 AVAIL-1: an instance its device self-check made unavailable is probed again.

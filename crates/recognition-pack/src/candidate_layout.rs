@@ -1619,17 +1619,8 @@ impl SceneEvaluation<'_> {
                 }
             },
         };
-        let template_png = evaluator
-            .asset_resolver
-            .read_asset(&target.template_path)
-            .map_err(|err| {
-                RecognitionPackError::fatal(format!(
-                    "failed to read template '{}' for target '{}': {}",
-                    target.template_path,
-                    target.id,
-                    err.message()
-                ))
-            })?;
+        // Workflow #392 DA-V: through the one read of a template image.
+        let template_png = evaluator.read_template(target)?;
         let region = target_region(&target.id, &target.region)?;
         let threshold = evaluator.pack.template_threshold(target);
         // #479 TPL-ALLOW: every position is accepted at the bar the instance's allowance lowered.

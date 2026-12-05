@@ -240,12 +240,13 @@ impl HostShared {
         prerequisite_deadline: impl FnOnce() -> Result<Instant, RequestFailure>,
     ) -> Result<PreparedScheduledPackage, RequestFailure> {
         // Workflow #385 MEM-1: the main package's load, which the run's timing evidence carries.
+        let templates = self.instance_templates(instance_alias)?;
         let (prepared, package_load) = match prepare_measured_naming_refusal(
             instance_alias,
             task_request,
             self.execution()?.vision_provider(),
             material_deadline,
-            self.template_allowance(instance_alias)?,
+            &templates,
         ) {
             Ok(prepared) => prepared,
             Err((failure, refused)) => {

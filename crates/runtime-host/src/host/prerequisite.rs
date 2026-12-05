@@ -388,12 +388,13 @@ impl HostShared {
             let path = path.expect("shared prerequisite predicate checked the binding");
             let request = ContainedTaskRequest::new(path.to_string_lossy())
                 .map_err(|_| prerequisite_refusal(ADMISSION_FAILED, link.detail("")))?;
+            let templates = self.instance_templates(instance_alias)?;
             let admitted = prepare_contained_task(
                 instance_alias,
                 &request,
                 self.execution()?.vision_provider(),
                 deadline,
-                self.template_allowance(instance_alias)?,
+                &templates,
             )
             .map_err(|failure| prerequisite_admission_failure(failure, link.detail("")))?;
             qualification

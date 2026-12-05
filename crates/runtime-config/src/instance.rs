@@ -60,7 +60,9 @@
 //! settable, checked with the instance. Workflow #392 DA-2b-B adds `display_layout.scale.by`,
 //! `display_layout.scale.area` and `display_layout.anchor_area`, the entry's `display_layout`
 //! member: the instance's own display layout rule, no default (absent is none), settable, the
-//! three together or none (checked with the instance).
+//! three together or none (checked with the instance). Workflow #392 DA-V adds
+//! `execution.template_variants`, in the entry's `execution` member: the instance's template
+//! variants in order, no default (absent is none), settable, checked with the instance.
 
 use crate::codes::ConfigValueProblem;
 use crate::display_layout;
@@ -357,6 +359,11 @@ pub(crate) static ROWS: &[KeyRow] = &[
     display_layout::INSTANCE_ROWS[0],
     display_layout::INSTANCE_ROWS[1],
     display_layout::INSTANCE_ROWS[2],
+    // Workflow #392 DA-V (`actingd-config` revision 47): the instance's template variants, in
+    // order; reported only for an entry that names them or an instruction that sets them (no
+    // default row: absent is none), settable, so a configuration without them renders the rows it
+    // rendered before.
+    execution::INSTANCE_TEMPLATE_VARIANTS_ROW,
 ];
 
 /// Workflow #438 HELD-1: one instance's held-record member, named as the section-level key whose
@@ -655,6 +662,9 @@ pub(crate) fn check_instance(
     // #479 TPL-ALLOW: the instance's template allowance, when it names one, is an integer within
     // its range.
     execution::instance_template_allowance_milli(&read, instance)?;
+    // Workflow #392 DA-V: the instance's template variants, when it names them, are 1 to 4
+    // variant names, none twice.
+    execution::instance_template_variants(&read, instance)?;
     // Workflow #392 DA-2b-B: the instance's display layout rule, when it names one, is all three
     // keys, each one of its words.
     display_layout::instance_rule(&read, instance)?;

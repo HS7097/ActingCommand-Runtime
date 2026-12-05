@@ -1027,4 +1027,9 @@ outcome_keys! {
     instance_process_problem: vocab(instance_process_problem),
     ended_process_count: integer,
     virtual_machine_found: boolean,
+    // ---- Workflow #392 DA-V (contracts/package-reference.md "Template variants"): the variant a
+    // refused variant image of a package lies under, and which rule of variants it breaks
+    // (`package_template_variant_invalid`). ----
+    template_variant: name,
+    template_variant_problem: vocab(template_variant_problem),
 }

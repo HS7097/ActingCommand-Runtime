@@ -5722,3 +5722,7 @@ mod gate_411_b3;
 // Workflow #503 LIST-D: a layout's own budget of evaluations at the declaration gate and the parser.
 #[cfg(test)]
 mod gate_503_list_d;
+
+// Workflow #392 DA-V: a source pack's template variants, admitted with the pack.
+#[cfg(test)]
+mod gate_392_da_v;

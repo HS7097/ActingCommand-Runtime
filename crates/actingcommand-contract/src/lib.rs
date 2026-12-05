@@ -76,6 +76,8 @@ pub mod task_schema;
 pub mod taskflow;
 // #479 TPL-ALLOW (since 0.12.116): an instance's template score allowance and its one rule.
 pub mod template_allowance;
+// Workflow #392 DA-V (since 0.12.138): an instance's template variants, their names and places.
+pub mod template_variants;
 pub mod types;
 
 pub use agent::*;
@@ -119,6 +121,10 @@ pub use store_update::*;
 pub use task_schema::TaskSchema;
 pub use taskflow::*;
 pub use template_allowance::{TemplateAllowance, TemplateAllowanceEvidence, TemplateReach};
+pub use template_variants::{
+    MAX_INSTANCE_TEMPLATE_VARIANTS, MAX_TEMPLATE_VARIANT_NAME_BYTES, TEMPLATE_VARIANTS_DIRECTORY,
+    template_variant_name, template_variant_path,
+};
 pub use types::{
     AcquisitionCapture, ContractResult, DurationMillis, ENGINE_DELEGATED, ENGINE_NATIVE,
     EngineKind, GameKey, LogEvent, Metadata, ProfileId, ProfileSummary, RUNTIME_DEGRADED,

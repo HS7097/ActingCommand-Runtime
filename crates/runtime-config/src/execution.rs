@@ -31,6 +31,13 @@
 //!   cleared, has none (0). Settable: the host reads it when it prepares a package for the
 //!   instance, so an instruction takes effect at the instance's next run and next observation.
 //!
+//! - `template_variants` (Workflow #392 DA-V, `contracts/runtime-config.md`, "Template
+//!   variants"): per instance only (`instance.<instance id>.execution.template_variants`, in the
+//!   entry's `execution` member), the instance's template variants in order, a list of 1 to 4
+//!   variant names, none twice; no default row: an instance that names none, or whose instruction
+//!   is cleared, has none. Settable: the host reads it when it prepares a package for the
+//!   instance, as the allowance.
+//!
 //! Host-wide but for those per-instance keys. The host hands every key to the kernel with each
 //! step's pacing, so an instruction may change each while the Runtime runs: the ceiling takes
 //! effect at the next run, the back-off, the still limit and the loading mode at the next step.
@@ -43,7 +50,7 @@ use crate::effective::ConfigFailure;
 use crate::table::{
     DefaultSource, FilePath, KeyName, KeyRange, KeyRow, Settable, ValueType, instance_key,
 };
-use actingcommand_contract::FactScalar;
+use actingcommand_contract::{FactScalar, MAX_INSTANCE_TEMPLATE_VARIANTS, template_variant_name};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -70,6 +77,10 @@ pub const TEMPLATE_ALLOWANCE_MILLI: &str = "execution.template_allowance_milli";
 /// #479 TPL-ALLOW: the bounds of the allowance, in thousandths. Schema, and the only place a
 /// bound of it is written: 0 (none) to 80, eight points of a normalized score.
 pub const TEMPLATE_ALLOWANCE_RANGE: KeyRange = KeyRange::Integer { min: 0, max: 80 };
+/// Workflow #392 DA-V: an instance's template variants, in order, its entry's
+/// `execution.template_variants` (`instance.<instance id>.execution.template_variants`). Per
+/// instance only: no section key holds them for every instance.
+pub const TEMPLATE_VARIANTS: &str = "execution.template_variants";
 
 /// The bounds of `capture.max_interval_ms`. Schema: at least the 5 000 ms every package was held
 /// to before PERF-B1, so no configuration refuses a package that was admitted before; at most the
@@ -170,6 +181,12 @@ pub struct InstanceExecutionFile {
     // keeps its revision.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     template_allowance_milli: Option<Value>,
+    // Workflow #392 DA-V: the instance's template variants, in order. Interface anchor
+    // `actingd-config` revision 47 (contracts/component-interfaces.md): a Runtime before it refuses
+    // an entry that names it, because the member denies unknown members; an entry that does not
+    // keeps its revision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    template_variants: Option<Value>,
 }
 
 /// STILL-1: the `execution.capture` member of an `instances[]` entry.
@@ -357,6 +374,61 @@ pub(crate) fn instance_template_allowance_milli(
         return Err(invalid(ConfigValueProblem::OutOfRange));
     }
     u32::try_from(number).map_err(|_| invalid(ConfigValueProblem::OutOfRange))
+}
+
+/// Workflow #392 DA-V: the instance's template variants. No default: an instance whose entry names
+/// none and that no instruction sets reports no row and has none; settable (an instruction sets
+/// them over no base), read when the host prepares a package for the instance.
+pub(crate) const INSTANCE_TEMPLATE_VARIANTS_ROW: KeyRow = KeyRow {
+    name: KeyName::PerInstance(TEMPLATE_VARIANTS),
+    file_path: FilePath::InstanceMember,
+    value_type: ValueType::List,
+    range: KeyRange::Any,
+    default: DefaultSource::None,
+    settable: Settable::Yes,
+    reader: "#392 DA-V",
+    since: "0.12.138",
+};
+
+/// Workflow #392 DA-V (`contracts/runtime-config.md`, "Template variants"): the template variants
+/// in effect for the instance whose registry id is `instance_id`, in order: its own
+/// `instance.<instance_id>.execution.template_variants`, 1 to [`MAX_INSTANCE_TEMPLATE_VARIANTS`]
+/// names, each a variant name (`template_variant_name`) and none twice; none (empty) when the
+/// configuration carries none. A value that is no list, or an item that is no string, is
+/// `config_value_invalid` (`wrong_type`) for the key; an empty list, more than
+/// [`MAX_INSTANCE_TEMPLATE_VARIANTS`] names or a name that breaks the rule `out_of_range`; a name
+/// written twice `duplicate_id`.
+pub(crate) fn instance_template_variants(
+    value: &dyn Fn(&str) -> Option<FactScalar>,
+    instance_id: &str,
+) -> Result<Vec<String>, ConfigFailure> {
+    let key = instance_key(instance_id, TEMPLATE_VARIANTS);
+    let invalid = |problem| ConfigFailure::invalid_value(key.clone(), problem);
+    let text = match value(&key) {
+        None => return Ok(Vec::new()),
+        Some(FactScalar::String(text)) => text,
+        Some(_) => return Err(invalid(ConfigValueProblem::WrongType)),
+    };
+    let Ok(Value::Array(items)) = serde_json::from_str::<Value>(&text) else {
+        return Err(invalid(ConfigValueProblem::WrongType));
+    };
+    if items.is_empty() || items.len() > MAX_INSTANCE_TEMPLATE_VARIANTS {
+        return Err(invalid(ConfigValueProblem::OutOfRange));
+    }
+    let mut names: Vec<String> = Vec::with_capacity(items.len());
+    for item in items {
+        let Value::String(name) = item else {
+            return Err(invalid(ConfigValueProblem::WrongType));
+        };
+        if !template_variant_name(&name) {
+            return Err(invalid(ConfigValueProblem::OutOfRange));
+        }
+        if names.contains(&name) {
+            return Err(invalid(ConfigValueProblem::DuplicateId));
+        }
+        names.push(name);
+    }
+    Ok(names)
 }
 
 /// The `execution.capture` keys in effect: the kernel's capture cadence.

@@ -90,16 +90,19 @@ impl HostShared {
                     )
                 })?;
             // Workflow #336 PKG-S4: the request names its package by its path only.
-            let observer = PreparedPageObservation::load_path(
-                instance_alias,
-                path,
-                &[],
-                self.execution()?.vision_provider(),
-                deadline,
-            )
-            .map_err(observation_kernel_error)?
-            // #479 TPL-ALLOW: the instance's template allowance, as its runs judge.
-            .with_template_allowance(self.template_allowance(instance_alias)?);
+            // #479 TPL-ALLOW: the instance's template allowance, as its runs judge; Workflow #392
+            // DA-V: and its template variants, as its runs read its templates.
+            let templates = self.instance_templates(instance_alias)?;
+            let observer = templates.observation(
+                PreparedPageObservation::load_path(
+                    instance_alias,
+                    path,
+                    &[],
+                    self.execution()?.vision_provider(),
+                    deadline,
+                )
+                .map_err(observation_kernel_error)?,
+            );
             // Workflow #392 DA-2b-C1 (`contracts/display-adapter.md` section 11): the display
             // layout rule a run of the instance maps its frames under, settled now as a run's
             // preparation settles it, and nothing recorded; the operation's observations read
@@ -695,12 +698,13 @@ impl HostShared {
                 })?;
             let provider = self.execution()?.vision_provider();
             // #479 TPL-ALLOW: the declared operation's run and its observations judge the
-            // instance's frames under its template allowance, as its runs do.
-            let allowance = self.template_allowance(instance_alias)?;
-            let task =
+            // instance's frames under its template allowance, as its runs do; Workflow #392
+            // DA-V: and read its templates for its template variants.
+            let templates = self.instance_templates(instance_alias)?;
+            let task = templates.task(
                 PreparedContainedTask::load_path(instance_alias, path, provider.clone(), deadline)
-                    .map_err(lab_declared_admission_error)?
-                    .with_template_allowance(allowance);
+                    .map_err(lab_declared_admission_error)?,
+            );
             let declared = task
                 .declared_operation(operation_id)
                 .map_err(lab_declared_admission_error)?;
@@ -712,11 +716,18 @@ impl HostShared {
             // insets a run's frames of the instance take under it,
             // [`LabOperationRuntime::read_back_safe_insets`]).
             let display = self.lab_display_layout(instance_alias, task.game())?;
-            let observer =
-                PreparedPageObservation::load_path(instance_alias, path, &[], provider, deadline)
-                    .map_err(observation_kernel_error)?
-                    .with_template_allowance(allowance)
-                    .with_display_layout(display.layout, display.safe_insets);
+            let observer = templates
+                .observation(
+                    PreparedPageObservation::load_path(
+                        instance_alias,
+                        path,
+                        &[],
+                        provider,
+                        deadline,
+                    )
+                    .map_err(observation_kernel_error)?,
+                )
+                .with_display_layout(display.layout, display.safe_insets);
             Ok((task, declared, observer))
         })();
         let (task, declared, observer) = admitted.map_err(|error| {

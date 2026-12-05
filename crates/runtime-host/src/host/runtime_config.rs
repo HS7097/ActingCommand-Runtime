@@ -1755,11 +1755,14 @@ impl HostShared {
     /// allowance in effect for the instance `instance_alias` (`EffectiveConfig::
     /// template_allowance_milli` by its registry id; an alias the registry does not hold reads its
     /// own key, which no configuration carries, so none), read each time the host prepares a
-    /// package or an observation for the instance.
-    pub(super) fn template_allowance(
+    /// package or an observation for the instance. Workflow #392 DA-V (`contracts/runtime-config.md`,
+    /// "Template variants"): with the instance's template variants in effect
+    /// (`EffectiveConfig::template_variants`, read the same way at the same moment), so every place
+    /// that prepares a package for the instance takes both from this one read.
+    pub(super) fn instance_templates(
         &self,
         instance_alias: &str,
-    ) -> RuntimeHostResult<actingcommand_recognition_pack::TemplateAllowance> {
+    ) -> RuntimeHostResult<InstanceTemplates> {
         let instance_id = lock(
             &self.registered_instances,
             ConfigHostLocation::ReadRuntimeConfig,
@@ -1768,17 +1771,24 @@ impl HostShared {
         .find(|instance| instance.instance_alias == instance_alias)
         .map(|instance| crate::failure_identity::identifier_text(&instance.instance_id));
         let config = lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?;
-        config
-            .template_allowance_milli(instance_id.as_deref().unwrap_or(instance_alias))
+        let id = instance_id.as_deref().unwrap_or(instance_alias);
+        let refused = |failure: actingcommand_runtime_config::ConfigFailure| {
+            RuntimeHostError::fatal(
+                failure.failure_code(),
+                ConfigHostLocation::ReadRuntimeConfig,
+                RuntimeErrorCode::RuntimeHalted,
+            )
+            .with_outcome_values(|outcome| failure.with_values(outcome))
+        };
+        let allowance = config
+            .template_allowance_milli(id)
             .map(actingcommand_recognition_pack::TemplateAllowance::from_milli)
-            .map_err(|failure| {
-                RuntimeHostError::fatal(
-                    failure.failure_code(),
-                    ConfigHostLocation::ReadRuntimeConfig,
-                    RuntimeErrorCode::RuntimeHalted,
-                )
-                .with_outcome_values(|outcome| failure.with_values(outcome))
-            })
+            .map_err(refused)?;
+        let variants = config.template_variants(id).map_err(refused)?;
+        Ok(InstanceTemplates {
+            allowance,
+            variants,
+        })
     }
 
     /// Workflow #392 DA-2b-B (`contracts/runtime-config.md`, "An instance's display layout"): the
@@ -2180,6 +2190,37 @@ pub(super) fn ladder_profile(
         InstanceDeviceKind::Emulator
     };
     Ok(ladder.profile_for(&instance, kind).cloned())
+}
+
+/// Workflow #392 DA-V: what the host reads of an instance's configuration each time it prepares a
+/// package or an observation for it, in one read ([`HostShared::instance_templates`]): its
+/// template allowance (#479 TPL-ALLOW) and its template variants, in order. Every place that
+/// prepares a package for an instance hands both on through [`Self::task`] or
+/// [`Self::observation`]; an instance with neither prepares as before, byte for byte.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct InstanceTemplates {
+    pub(super) allowance: actingcommand_recognition_pack::TemplateAllowance,
+    pub(super) variants: Vec<String>,
+}
+
+impl InstanceTemplates {
+    /// `prepared`, a package prepared for the instance, judging every template comparison under
+    /// its allowance and reading its templates for its variants.
+    pub(super) fn task(&self, prepared: PreparedContainedTask) -> PreparedContainedTask {
+        prepared
+            .with_template_allowance(self.allowance)
+            .with_template_variants(&self.variants)
+    }
+
+    /// `observer`, an observation prepared for the instance, likewise.
+    pub(super) fn observation(
+        &self,
+        observer: actingcommand_execution_kernel::PreparedPageObservation,
+    ) -> actingcommand_execution_kernel::PreparedPageObservation {
+        observer
+            .with_template_allowance(self.allowance)
+            .with_template_variants(&self.variants)
+    }
 }
 
 /// The canonical text of an opaque identifier (an owner epoch, a request or instance id).

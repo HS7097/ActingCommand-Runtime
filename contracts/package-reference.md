@@ -243,6 +243,29 @@ memory. A source tree containing those generated output
 paths is rejected. All operations and shared dependencies in the self-contained bundle
 are parsed together; references to missing resources fail before any input.
 
+## Template variants
+
+Workflow #392 DA-V (since 0.12.138; the coordinator's rulings of 12-06): a package may carry
+another image of any of its templates for the instances that name a variant
+([runtime-config.md](runtime-config.md), "Template variants"), at
+`resources/template_variants/<name>/<template_path>`, `<template_path>` the template's path as its
+rules write it below `resources/`. `<name>` is 1 to 32 bytes of `[a-z0-9_-]`, not starting with
+`-`. No rule changes, and a template without a variant image is read at its own path. Admission
+checks the directory whichever instance the package is prepared for, file by file in path order,
+and refuses the package at the first file that breaks a rule, `package_template_variant_invalid`
+with `template_variant_problem`: `name_invalid` (the directory is no variant name),
+`shadows_nothing` (the path below it is no template of the package, or the template's own file is
+not there) or `size_differs` (not the template's width and height). Each variant's images then
+pass the template admission that reads pixels (a mask, the `ccorr_normed` flat-field floor,
+scales; [resource-declarations.md](resource-declarations.md)) as the templates do, refused with
+that rule's code (`resource_declaration_invalid`, its text naming the variant); an image that does
+not decode is refused as a template that cannot be read. A variant image is cut with its
+template's own box from a frame brought to the package's base (the Lab's frames are), never from
+the device's own frame; its box cannot be checked, only its size. Variant images are part of the
+package's content hash, and each package carries its own: a template shared by several packages
+takes its variant in each. `package` does not move: an earlier Runtime admits such a package and
+reads its templates alone.
+
 ## Content-directory tools and the bundle index
 
 Workflow #336 PKG-S5 retired `actinglab package digest`: it is an unknown package command. No

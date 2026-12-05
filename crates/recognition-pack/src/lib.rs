@@ -27,6 +27,10 @@ mod candidate_consensus;
 mod candidate_identity;
 mod candidate_layout;
 mod codes;
+// Workflow #392 DA-V: an evaluator reads each template from an instance's first variant that
+// holds it.
+#[cfg(test)]
+mod gate_392_da_v;
 // Workflow #411 B3.
 #[cfg(test)]
 mod gate_411_b3;
@@ -682,6 +686,10 @@ pub struct RecognitionEvaluator {
     /// ([`Self::with_template_allowance`]); none by default. Every template comparison of the
     /// evaluator takes its bar from it ([`TemplateAllowance::bar`]).
     template_allowance: TemplateAllowance,
+    /// Workflow #392 DA-V: the variant each template is read from, by its `template_path`, as
+    /// [`Self::with_template_variants`] chose it for the instance whose frames this evaluator
+    /// judges; empty by default, when every template is read at its own path.
+    template_variants: std::collections::BTreeMap<String, String>,
     /// Workflow #392 DA-2b-A: the layout this evaluator's regions were placed for
     /// ([`Self::on_scene`]); `None` for the package's own evaluator, whose regions are the base's.
     placed_for: Option<SceneLayoutKey>,
@@ -1859,6 +1867,7 @@ impl RecognitionEvaluator {
             unsupported_targets,
             search_clock: recognition::SearchClock::system(),
             template_allowance: TemplateAllowance::NONE,
+            template_variants: std::collections::BTreeMap::new(),
             placed_for: None,
             placed: PlacedEvaluators::default(),
         })
@@ -1882,6 +1891,80 @@ impl RecognitionEvaluator {
         // Workflow #392 DA-2b-A: copies placed before keep the allowance they were placed with.
         self.placed = PlacedEvaluators::default();
         self
+    }
+
+    /// Workflow #392 DA-V (`contracts/runtime-config.md`, "Template variants"): the same evaluator
+    /// reading its templates for an instance that names `variants`, in order. Each template is
+    /// judged alone, once, here: it is read from `template_variants/<name>/<template_path>` (below
+    /// the resource root its asset resolver reads) of the first name whose image of it the
+    /// resolver holds, else from its own `template_path`; targets that share a template read it
+    /// alike. A name that breaks the rule of variant names (`template_variant_name`) holds no image
+    /// (the configuration refuses such a name before). Every read of a template image then takes
+    /// its path from the table this builds ([`Self::template_variant`]); with no names, or none
+    /// that holds an image, the table is empty and every template is read as before, byte for byte.
+    /// It replaces the table of an earlier call, and copies placed before are dropped.
+    pub fn with_template_variants(mut self, variants: &[String]) -> Self {
+        let mut chosen = std::collections::BTreeMap::new();
+        for target in &self.pack.targets {
+            let RecognitionTarget::Template(target) = target else {
+                continue;
+            };
+            if variants.is_empty() || chosen.contains_key(&target.template_path) {
+                continue;
+            }
+            let held = variants.iter().find(|name| {
+                actingcommand_contract::template_variant_name(name)
+                    && self.asset_resolver.contains_asset(
+                        &actingcommand_contract::template_variant_path(name, &target.template_path),
+                    )
+            });
+            if let Some(name) = held {
+                chosen.insert(target.template_path.clone(), name.clone());
+            }
+        }
+        self.template_variants = chosen;
+        // Workflow #392 DA-2b-A: copies placed before read the templates they were placed with.
+        self.placed = PlacedEvaluators::default();
+        self
+    }
+
+    /// Workflow #392 DA-V: the variant the template target `target_id` is read from
+    /// ([`Self::with_template_variants`]); `None` for a target read at its own `template_path`,
+    /// and for a target that is not a template.
+    pub fn template_variant(&self, target_id: &str) -> Option<&str> {
+        match self.target(target_id).ok()? {
+            RecognitionTarget::Template(target) => self
+                .template_variants
+                .get(&target.template_path)
+                .map(String::as_str),
+            _ => None,
+        }
+    }
+
+    /// Workflow #392 DA-V: the one place every read of a template target's image goes through
+    /// (a target's evaluation, its regions' batch, a candidate layout's anchor and the template
+    /// admission that reads pixels): the bytes at the path [`Self::with_template_variants`] chose
+    /// for its `template_path`, its own path without a variant. A refusal names the target and its
+    /// declared `template_path`, as before.
+    pub(crate) fn read_template(&self, target: &TemplateTarget) -> RecognitionPackResult<Vec<u8>> {
+        let read = match self.template_variants.get(&target.template_path) {
+            Some(name) => {
+                self.asset_resolver
+                    .read_asset(&actingcommand_contract::template_variant_path(
+                        name,
+                        &target.template_path,
+                    ))
+            }
+            None => self.asset_resolver.read_asset(&target.template_path),
+        };
+        read.map_err(|err| {
+            RecognitionPackError::fatal(format!(
+                "failed to read template '{}' for target '{}': {}",
+                target.template_path,
+                target.id,
+                err.message()
+            ))
+        })
     }
 
     /// Workflow #392 DA-2b-A (`contracts/display-adapter.md` sections 4 and 8): this evaluator as
@@ -2061,17 +2144,8 @@ impl RecognitionEvaluator {
             }
         }
 
-        let template_png = self
-            .asset_resolver
-            .read_asset(&target.template_path)
-            .map_err(|err| {
-                RecognitionPackError::fatal(format!(
-                    "failed to read template '{}' for target '{}': {}",
-                    target.template_path,
-                    target.id,
-                    err.message()
-                ))
-            })?;
+        // Workflow #392 DA-V: through the one read of a template image.
+        let template_png = self.read_template(target)?;
         let metric = self.pack.defaults.match_metric;
         let threshold = self.pack.template_threshold(target);
         let mut rows = Vec::with_capacity(regions.len());
@@ -2418,17 +2492,8 @@ impl RecognitionEvaluator {
         target: &TemplateTarget,
     ) -> RecognitionPackResult<TargetEvaluation> {
         let scene = context.scene;
-        let template_png = self
-            .asset_resolver
-            .read_asset(&target.template_path)
-            .map_err(|err| {
-                RecognitionPackError::fatal(format!(
-                    "failed to read template '{}' for target '{}': {}",
-                    target.template_path,
-                    target.id,
-                    err.message()
-                ))
-            })?;
+        // Workflow #392 DA-V: through the one read of a template image.
+        let template_png = self.read_template(target)?;
         let region = target_region(&target.id, &target.region)?;
         // Workflow #396 REC-2, REC-7 and REC-5: a unique, masked or scaled template is scored
         // exactly.

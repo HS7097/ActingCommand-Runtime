@@ -22,9 +22,9 @@ here.
 
 | Status | Codes |
 |---|---:|
-| active | 4009 |
+| active | 4010 |
 | retired | 138 |
-| all | 4147 |
+| all | 4148 |
 
 ## Active codes by category
 
@@ -33,19 +33,19 @@ here.
 | success | 123 |
 | info | 257 |
 | warning | 213 |
-| error | 3401 |
+| error | 3402 |
 | fatal | 15 |
 
 ## Text and review of the active codes
 
 | Active codes | Codes |
 |---|---:|
-| `common_causes` and `handling` both written | 905 |
+| `common_causes` and `handling` both written | 906 |
 | one of the two written, the other `TBD` or empty | 4 |
 | neither written (`TBD` or empty) | 3100 |
 | `settled` | 153 |
-| `pending` | 3856 |
-| all active codes | 4009 |
+| `pending` | 3857 |
+| all active codes | 4010 |
 
 ## By owner
 
@@ -67,7 +67,7 @@ here.
 | [ledger-forensics](ledger-forensics.md) | 52 | 52 | 0 | 0 |
 | [mcp-entry](mcp-entry.md) | 3 | 3 | 3 | 0 |
 | [mcp-entry-g2](mcp-entry-g2.md) | 3 | 3 | 3 | 0 |
-| [pack-containment](pack-containment.md) | 40 | 40 | 0 | 0 |
+| [pack-containment](pack-containment.md) | 41 | 41 | 1 | 0 |
 | [page-detector](page-detector.md) | 2 | 2 | 2 | 0 |
 | [policy](policy.md) | 135 | 132 | 72 | 0 |
 | [recognition](recognition.md) | 6 | 6 | 0 | 0 |
@@ -81,4 +81,4 @@ here.
 | [scheduler](scheduler.md) | 14 | 14 | 0 | 0 |
 | [selection-policy](selection-policy.md) | 27 | 27 | 0 | 0 |
 | [vision-ffi](vision-ffi.md) | 4 | 4 | 1 | 0 |
-| all | 4147 | 4009 | 905 | 153 |
+| all | 4148 | 4010 | 906 | 153 |
