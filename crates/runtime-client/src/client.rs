@@ -1989,6 +1989,48 @@ impl RuntimeClient {
         }
     }
 
+    /// Asks how the Runtime's own frame gate judges a frame of `frame` size (width, height, device
+    /// pixels) on `instance_alias` for a package of `game` whose base is `base` (`DisplayRuleView`,
+    /// Workflow #392, `runtime-client` 22; `None`: the one coordinate space of the game's packages
+    /// the Runtime holds as admitted): where the display layout rule comes from (the game root's
+    /// declaration, the instance's rule, none) and the kind of the frame's map, or the gate's
+    /// refusal itself, an outcome (`display_map_unresolved` with its `display_problem`, `stage`
+    /// and sizes). `rotation` (the coordinator's rulings of 12-05, item 19) is the display's
+    /// rotation as a frame's capture geometry records it; `None` (or `not_provided_by_source`):
+    /// unknown, which an instance that declares a device model under a rule on the safe area is
+    /// answered `rotation_unknown` for. Read-only; the Runtime touches no device. An answer that
+    /// does not hold together is unexpected. Send it only to a Runtime whose manifest declares
+    /// `runtime-client` 22 or later: one that does not know the request drops the connection,
+    /// which this call reports as `runtime_operation_unsupported`.
+    pub fn display_rule_view(
+        &self,
+        instance_alias: &str,
+        game: &str,
+        frame: (u32, u32),
+        base: Option<(u32, u32)>,
+        rotation: Option<actingcommand_contract::CaptureRotationObservation>,
+    ) -> RuntimeClientResult<actingcommand_contract::DisplayRuleView> {
+        const OPERATION: Location = ClientLocation::RuntimeDisplayRuleView.location();
+        match self.send_or_dropped(
+            OPERATION,
+            RuntimeOperation::DisplayRuleView {
+                instance_alias: instance_alias.to_owned(),
+                game: game.to_owned(),
+                frame_width: frame.0,
+                frame_height: frame.1,
+                base_width: base.map(|base| base.0),
+                base_height: base.map(|base| base.1),
+                rotation,
+            },
+        )? {
+            SentOutcome::Answered(result) => match *result {
+                RuntimeResult::DisplayRuleViewed { view } if view.is_well_formed() => Ok(view),
+                _ => Err(self.unexpected_result(OPERATION)),
+            },
+            SentOutcome::Dropped(error) => Err(self.unsupported_after_drop(OPERATION, error)),
+        }
+    }
+
     /// Sets or clears one value of `instance_alias`'s goal page by its name (`EditGoal`, Workflow
     /// #463 V3, register §1.383, `runtime-client` 9), only while the goal record's version is
     /// `expected_version` when one is given (absent from the request when `None`). Returns the

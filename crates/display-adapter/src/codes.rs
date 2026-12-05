@@ -102,6 +102,23 @@ actingcommand_contract::outcome_vocabulary! {
         /// in its longest part that has a base box, a `target_center` tap at the point of it
         /// nearest its centre that has a base point.
         BetweenZones => "between_zones",
+        /// Workflow #392 (`runtime-client` 22; the coordinator's rulings of 12-05): a
+        /// `DisplayRuleView` names no base and the task package registry holds no admitted
+        /// package of its game (none admitted yet, the admission after the start included): there
+        /// is no base to judge the frame by. No map refuses with it.
+        BaseUndeclared => "base_undeclared",
+        /// Workflow #392 (`runtime-client` 22; the coordinator's rulings of 12-05): a
+        /// `DisplayRuleView` names no base and the admitted packages of its game the task package
+        /// registry holds have more than one coordinate space: no one base to judge the frame by.
+        /// No map refuses with it.
+        BaseNotUnique => "base_not_unique",
+        /// Workflow #392 (`runtime-client` 22; the coordinator's rulings of 12-05, item 19): a
+        /// `DisplayRuleView` states no known rotation of the frame's display (none, or
+        /// `not_provided_by_source`), and the instance declares a device model under a rule on
+        /// the safe area, whose declaration gives insets by the display's size and rotation: the
+        /// Runtime cannot judge the frame. It does not say a run would be refused. No map refuses
+        /// with it.
+        RotationUnknown => "rotation_unknown",
     }
 }
 

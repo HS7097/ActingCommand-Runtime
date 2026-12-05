@@ -223,6 +223,13 @@ The crate's registry is `crates/display-adapter/src/codes.rs`, its fragment
   a part outside it being clicked in its longest part that has a base box; and `collapsed` names
   an input box only when it has no width or no height, a box with no whole device pixel inward
   taking the pixel holding its centre (section 5; section 10, "Points").
+  Workflow #392 (0.12.137, `runtime-client` 22; the coordinator's rulings of 12-05) adds
+  `base_undeclared` and `base_not_unique`, which no map gives: a `DisplayRuleView` that names no
+  base for a game of which the task package registry holds no admitted package, or admitted
+  packages of more than one coordinate space (section 11, "The rule in effect"); and (item 19)
+  `rotation_unknown`, which no map gives either: a `DisplayRuleView` that states no known rotation
+  of the display for an instance that declares a device model under a rule on the safe area; it
+  does not say a run would be refused.
   Workflow #479 IOS-ENTRY (0.12.119): on an iOS handset, a run's first frame refused at
   `display_map_build` with `orientation_mismatch` before its main package started ends the run as
   `contained_task_page_unknown`, this refusal its cause ([device-binding.md](device-binding.md),
@@ -996,12 +1003,36 @@ translation", below).
   Workflow #392 DA-2b-C1 left to the next slice the client's own evaluating forms (`do --capture
   --dry-run`, `ensure --capture`, `wait --capture`), the frame files, `frame_coordinates` and the
   MCP front's descriptions, which Workflow #392 DA-2b-C1b does (above). Still left: the stored
-  scenes and the layout probe (section 14), which read no rule; the recording's refusals. A game
-  root that declares its own layout while its instance declares no rule: the three client forms
-  still evaluate as with no rule (the client reads its instance's rule alone, and where both
-  declare one it judges by the instance's), until the Runtime answers the rule in effect, which it
-  settles with its own function (the coordinator's ruling: a later slice, with an interface
-  revision).
+  scenes and the layout probe (section 14), which read no rule; the recording's refusals.
+- **The rule in effect** (Workflow #392, 0.12.137, `runtime-client` 22; the coordinator's rulings
+  of 12-05). The Runtime answers how its own frame gate judges a frame of a size on an instance for
+  a package of a game, of the base the caller names or else of the one coordinate space of the
+  game's packages the Runtime has admitted (`DisplayRuleView`,
+  [runtime-interface.md](runtime-interface.md), "The rule a frame is judged under"): the rule settled as a Lab request's is and where it came from (the game root,
+  the instance, none), and the map's kind or the gate's refusal itself (`unresolved`, the outcome
+  the gate gives, as outcomes serialize: `display_map_unresolved` with its `display_problem`,
+  `stage` and the frame's and the base's sizes; without a base the registry gives none or several
+  of, `base_undeclared` or `base_not_unique` at `display_map_build` with the frame's size alone),
+  by the gate's own function (`lab_display_map_under`) for a frame read back from its picture,
+  with the insets a Lab
+  request's frame of the instance takes (above), so that it answers as `observe --capture` judges
+  such a frame. Every source of those insets is the configuration (section 9.3): an emulator that
+  declares no device model takes 0 and a rule on the safe area maps there; a handset that declares
+  none takes none, which the gate itself refuses (`safe_area_unavailable`). Only an instance that
+  declares a model needs what a device gives: its declaration's forms are named by the display's
+  rotation, which only a device's frame records. The coordinator's rulings of 12-05 (item 19): the
+  request may state that rotation (`rotation`, as a run's capture geometry records it); stated, the
+  Runtime takes the insets the declaration gives such a frame, as a run's frame takes them (section
+  9), and answers as the gate judges that frame, or the declaration's refusal; unstated (or
+  `not_provided_by_source`), a rule on the safe area there is answered `rotation_unknown`, which
+  does not say a run would be refused, while `observe --capture`, whose frame records no rotation,
+  is still refused `safe_area_unavailable`. The three client forms do not ask it in
+  this slice: they still read their instance's rule alone, so a game root that declares its own
+  layout while its instance declares no rule is still evaluated as with no rule, and where both
+  declare one it is judged by the instance's. A later slice has them ask it of a Runtime whose
+  manifest declares `runtime-client` 22 or later (the identity and a pure scale evaluated as now, a
+  translation refused `translation_unsupported`, a refusal refused with the answer's code) and read
+  the instance's three keys as now of one that declares less.
 
 ## 12 The Lab's offline scenes and the recording's size (DA-5cd)
 

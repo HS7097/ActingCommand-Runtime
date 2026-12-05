@@ -877,6 +877,24 @@ impl HostShared {
                 part.as_deref(),
                 *dry_run,
             ),
+            // Workflow #392 (`runtime-client` 22; `standard_pack.rs`): how the frame gate judges a
+            // frame of a size on an instance, read from the configuration and the game root's
+            // declaration; it touches no device and records nothing.
+            RuntimeOperation::DisplayRuleView {
+                instance_alias,
+                game,
+                frame_width,
+                frame_height,
+                base_width,
+                base_height,
+                rotation,
+            } => self.display_rule_view(
+                instance_alias,
+                game,
+                (*frame_width, *frame_height),
+                base_width.zip(*base_height),
+                *rotation,
+            ),
         }
     }
 }

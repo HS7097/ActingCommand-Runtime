@@ -437,6 +437,9 @@ runtime_operation_kinds! {
     GoalPageView,
     // Workflow #513 B1-1a: a change of one instance's configuration entry while the Runtime runs.
     ApplyInstanceChange,
+    // Workflow #392 (`runtime-client` 22): how the frame gate judges a frame of a size on an
+    // instance.
+    DisplayRuleView,
 }
 
 impl RuntimeOperationKind {
@@ -471,7 +474,10 @@ impl RuntimeOperationKind {
             // Workflow #463 V3: the goal page, a general read that records nothing.
             | Self::GoalView
             // Workflow #455 RR4b-1: the goal page in pages, a general read that records nothing.
-            | Self::GoalPageView => GENERAL_QUERY,
+            | Self::GoalPageView
+            // Workflow #392: the rule a frame is judged under, a general read that records
+            // nothing; on the UI list.
+            | Self::DisplayRuleView => GENERAL_QUERY,
             // General reads that record: looking at frames, instance discovery.
             Self::ObserveReadonly | Self::CaptureSequence | Self::DiscoverInstances => {
                 GENERAL_RECORDED_READ
@@ -556,7 +562,8 @@ impl RuntimeOperationKind {
 /// (0.12.60): `ApplyResourceTargets` joins the list, the one write of the resource target
 /// document that `ResourceTargetView` reads. Workflow #463 V3 (0.12.61): `GoalView` and
 /// `EditGoal` join it, the goal page the console's Goals tab reads and writes. Workflow #455 RR4b-1
-/// (0.12.104): `GoalPageView` joins it, the goal page's records and options in pages.
+/// (0.12.104): `GoalPageView` joins it, the goal page's records and options in pages. Workflow #392
+/// (0.12.137): `DisplayRuleView` joins it, how the frame gate judges a frame of a size.
 pub const fn ui_allows(kind: RuntimeOperationKind) -> bool {
     use RuntimeOperationKind as Kind;
     matches!(
@@ -600,6 +607,10 @@ pub const fn ui_allows(kind: RuntimeOperationKind) -> bool {
             // Workflow #455 RR4b-1: the goal page in pages, on the list before the console sends
             // it.
             | Kind::GoalPageView
+            // Workflow #392 (`runtime-client` 22; the coordinator's rulings of 12-05): how the
+            // frame gate judges a frame of a size, a read that records nothing, whose first
+            // reader is the console.
+            | Kind::DisplayRuleView
             // Writes on the list before they are built.
             | Kind::RunInstanceTask
             | Kind::EditResourceTarget
@@ -723,6 +734,8 @@ impl RuntimeOperationKind {
             Self::GoalPageView => Some(ReceiptCode::GoalPageViewCompleted.code()),
             // Workflow #513 B1-1a.
             Self::ApplyInstanceChange => Some(ReceiptCode::ApplyInstanceChangeCompleted.code()),
+            // Workflow #392 (`runtime-client` 22).
+            Self::DisplayRuleView => Some(ReceiptCode::DisplayRuleViewCompleted.code()),
         }
     }
 }
@@ -819,6 +832,7 @@ impl RuntimeOperation {
             Self::EditGoal { .. } => Kind::EditGoal,
             Self::GoalPageView { .. } => Kind::GoalPageView,
             Self::ApplyInstanceChange { .. } => Kind::ApplyInstanceChange,
+            Self::DisplayRuleView { .. } => Kind::DisplayRuleView,
         }
     }
 
@@ -980,6 +994,9 @@ mod tests {
             // Workflow #513 B1-1a: a change of one instance's entry, a general instruction
             // recorded through G14 when it is applied.
             K::ApplyInstanceChange => (General, Some(Instruction), true),
+            // Workflow #392 (`runtime-client` 22): the rule a frame is judged under, a general read
+            // that records nothing.
+            K::DisplayRuleView => (General, Some(Read), false),
         }
     }
 

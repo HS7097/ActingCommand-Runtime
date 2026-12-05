@@ -18377,6 +18377,20 @@
       "common_causes": "The request succeeded.",
       "handling": "Nothing to do; the result carries the answer."
     },
+    "request_display_rule_view_completed": {
+      "category": "success",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {},
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.137",
+      "description": "A completed receipt of a DisplayRuleView request (Workflow #392, runtime-client 22): the display layout rule a frame of the instance is judged under, settled as a Lab request's is (the game root's display-layout.json, else the instance's rule, else none), and the frame gate's judgement of a frame of the size asked that shows itself, with the insets a Lab request's frame of the instance takes, for the base asked or else the one coordinate space of the game's packages the task package registry holds as admitted: the kind of its map (identity, scale, translate) or (the coordinator's rulings of 12-05, item 18) the gate's refusal itself, the outcome the gate gives as outcomes serialize (display_map_unresolved with its display_problem, its stage and the frame's and the base's sizes; when no base was asked, base_undeclared for a game with no admitted package and base_not_unique for one whose admitted packages have several coordinate spaces, at stage display_map_build with the frame's size and no base's; item 19: for an instance that declares a device model under a rule on the safe area, the insets its declaration gives the frame at the display's rotation the request states, as a run's frame takes them, or the declaration's refusal, and rotation_unknown at display_map_build with the frame's size when it states none, which does not say a run would be refused). Nothing is recorded and no device is touched. Workflow #378 A4: one success code per request kind.",
+      "common_causes": "The request succeeded.",
+      "handling": "Nothing to do; the result carries the answer."
+    },
     "invalid_contained_task_variable_count": {
       "category": "error",
       "ladder_class": "none",

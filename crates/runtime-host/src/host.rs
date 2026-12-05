@@ -6946,7 +6946,8 @@ impl RuntimeHost {
     }
 
     /// SCH-M ED-2, test only: a scheduled run's preparation admitted `package_id` at `path`, as
-    /// the first preparation of a package since the start records it.
+    /// the first preparation of a package since the start records it. Workflow #392: with a place
+    /// no game names (an empty game), which no `DisplayRuleView` reads.
     #[cfg(test)]
     pub(crate) fn learn_package_for_test(
         &self,
@@ -6955,7 +6956,14 @@ impl RuntimeHost {
     ) -> RuntimeHostResult<()> {
         self.shared_ref(crate::codes::RunDurationLocation::Project)?
             .pack_admission
-            .learn_prepared(path, package_id)
+            .learn_prepared(
+                path,
+                package_id,
+                crate::pack_admission::AdmittedPlace {
+                    game: String::new(),
+                    resolution: (1, 1),
+                },
+            )
     }
 
     /// Workflow #422 LN-4, test only: the monitor registry's state, and the same rebuilt by

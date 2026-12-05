@@ -1058,3 +1058,12 @@ tests = [
     "actingcommand-ledger::lib::global::tests::gate_512::t512_the_in_memory_indexes_and_the_history_read_judge_a_task_prefix_alike",
 ]
 incident = ["#512"]
+
+# Workflow #392 (0.12.137; the coordinator's rulings of 12-05; runtime-client 22; contracts/global-ledger-query.md, the paragraph of with_sampling): a view page asked with_sampling gives each effect intent's public payload the input sampling evidence its record keeps, as recorded, and a page asked without it is the page as before. One run's records (a command received, an effect intent sampled uniformly in its box, one recorded without evidence, one sampled around its box's centre, a command rejected), on the Runtime's view page of a formal root and on the offline one (query_view_page on an opened snapshot), and on the segment store, whose rows the in-memory indexes select: a request without the member serializes without it and reads back as before; without it every ui row's public payload is its record's public_projection and none carries sampling; with it every row is that row but the sampled intents', whose public payload is their record's public_projection_with_sampling carrying the record's evidence exactly, the page's snapshot, count, cursor and read scope the same; the lab profile's page is the same with the member or without (its rows carry the whole payload, the evidence in it); the offline rows are the online rows.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger-forensics::lib::views::gate_392_rev22::rev22_a_page_with_sampling_carries_each_effect_intents_evidence_online_and_offline",
+    "actingcommand-ledger::lib::global::tests::gate_392_rev22::rev22_the_in_memory_indexes_page_carries_an_effect_intents_sampling_when_asked",
+]
+incident = ["#392"]

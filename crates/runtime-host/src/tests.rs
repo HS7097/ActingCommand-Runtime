@@ -733,6 +733,9 @@ mod gate_392_da2b_r;
 // Workflow #392 DA-2b-C1: the Lab's observation and presses under the rule a run of the instance
 // takes, in the scale frame on a translation.
 mod gate_392_da2b_c1;
+// Workflow #392 (`runtime-client` 22): `DisplayRuleView` answers as the frame gate judges a frame
+// of that size in the same fixture.
+mod gate_392_rev22;
 mod gate_398_rd1a;
 mod gate_398_rd1b;
 // Workflow #398 RD-2: a handset's wired device link through the host.

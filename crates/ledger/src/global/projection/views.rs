@@ -199,6 +199,14 @@ pub(in crate::global) fn project_selected<E: LedgerEventRead>(
         .iter()
         .map(|event| {
             let mut row = project_at(event, profile, snapshot);
+            // Workflow #392 (`runtime-client` 22): a page asked with sampling gives each public
+            // payload the sampling evidence its effect intent keeps; a full payload has it already,
+            // and a page asked without it is projected as before.
+            if request.carries_sampling()
+                && let ProjectionPayload::Public(public) = &mut row.payload
+            {
+                **public = event.payload().public_projection_with_sampling();
+            }
             if let Some(retention) = context.retention {
                 row.artifact_evictions = retention.observations(event, snapshot);
             }
