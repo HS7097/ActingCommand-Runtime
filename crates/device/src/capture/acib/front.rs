@@ -109,11 +109,14 @@ pub fn observe_acib_front(
 ) -> DeviceResult<IosFront> {
     let answer = ask_acib_front(source, device_key, bundle, width > height, touch)?;
     if let IosFront::InFront(orientation) = answer {
-        touch.note_front(FrontReading {
-            width,
-            height,
-            orientation,
-        });
+        touch.note_front(
+            FrontReading {
+                width,
+                height,
+                orientation,
+            },
+            bundle,
+        );
     }
     Ok(answer)
 }
@@ -139,8 +142,9 @@ pub fn observe_acib_application_front(
 
 /// One `acib front` for `bundle`, asked about a frame that is landscape when `landscape`: the
 /// reading an earlier check left is forgotten first, and none is left; a handset whose press is not
-/// known to have ended asks nothing.
-fn ask_acib_front(
+/// known to have ended asks nothing. Workflow #479 IOS-INPUT fix round 1: an input's read again
+/// before an ask again is this one, after the input took its own reading.
+pub(super) fn ask_acib_front(
     source: &AcibCaptureSource,
     device_key: &str,
     bundle: &str,

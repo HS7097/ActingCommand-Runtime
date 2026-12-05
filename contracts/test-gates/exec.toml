@@ -5248,3 +5248,25 @@ tests = [
     "actingcommand-execution-kernel::lib::contained_task::gate_479_ios_black::ios_black_an_agreement_frame_with_no_picture_ends_the_run_after_a_tap",
 ]
 incident = ["#479 IOS-BLACK"]
+
+# Workflow #479 IOS-INPUT (0.12.136; the coordinator's rulings of 12-05; contracts/device-binding.md, "An iOS handset", "An ask that pressed nothing is asked again" and "The preparation"): acib scripted as a child behind its launcher, whose time moves by each child's own time and each pause (nothing sleeps). A tap whose first child answered stream_start_failed (no gesture) is asked again by the same command on the gate's one reading after 200 ms and is done, one input_ios_retried line (attempts 2, the cause); a child not started is asked again the same way (t1). Three asks that pressed nothing (no_time_left with no gesture, service_unreachable, release_all_failed with a gesture not pressed) end with the last ask's cause and text, settled, no fourth ask and no release, waits 200 and 400 ms, lines attempts 2 and 3 with each failed ask's cause and word (t2). release_failed, touch_send_failed with no report counted, a gone child, a child past its wait, stream_stop_failed after a whole gesture and no_time_left on a line that says pressed are each one gesture child ending as before, no wait, no line (t3). A tap whose two asks each took 6.5 s asks no third (used more than 11 s); a long tap whose first ask answered at 11.5 s asks no second (t4). The open's probe that built its tunnel with a service not answering is asked again and opens on the next, one line with its part; a refused probe, no touchscreen, and the same unanswered probe past 3 s are one child each (t5).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-device::lib::capture::acib::input::gate_479_ios_run::ios_input_t1_an_ask_that_pressed_nothing_is_asked_again_and_the_input_is_done",
+    "actingcommand-device::lib::capture::acib::input::gate_479_ios_run::ios_input_t2_three_asks_that_pressed_nothing_end_with_the_last_asks_cause",
+    "actingcommand-device::lib::capture::acib::input::gate_479_ios_run::ios_input_t3_an_ask_whose_press_is_not_known_or_was_made_is_never_asked_again",
+    "actingcommand-device::lib::capture::acib::input::gate_479_ios_run::ios_input_t4_an_input_that_used_more_than_eleven_seconds_asks_no_more",
+    "actingcommand-device::lib::capture::acib::input::gate_479_ios_run::ios_input_t5_a_probe_whose_service_did_not_answer_is_asked_again",
+]
+incident = ["#479 IOS-INPUT"]
+
+# Workflow #479 IOS-INPUT fix round 1 (0.12.136; the coordinator's rulings of 12-05, 6 to 9; contracts/device-binding.md, "An iOS handset", "An ask that pressed nothing is asked again"): acib scripted behind its launcher, each verb answered from its own answers, its time moved by each child's own time and each pause. A tap whose first child answered stream_start_failed reads the foreground again after the 200 ms wait, the same acib front as the gate's (key, bundle, frame shape), which answers in front as the gate read, so the second ask presses: two taps, one press, one line, no reading left; a read again that took 7.5 s counts in the input, so the second ask failing at 11.7 s is the last (t6). A read again answering not_in_front (suspended) or in front turned (landscape_left for landscape_right) asks no more: the first ask's failure and text, settled, no second gesture child, no release, no line (t7). A read again whose child ended with no answer does the same; one whose child answers nothing and cannot be ended adds its unconfirmed resources to that failure (t8).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-device::lib::capture::acib::input::gate_479_ios_run::ios_input_t6_an_ask_again_follows_a_read_again_that_finds_the_application_in_front",
+    "actingcommand-device::lib::capture::acib::input::gate_479_ios_run::ios_input_t7_a_read_again_not_in_front_or_turned_asks_no_more",
+    "actingcommand-device::lib::capture::acib::input::gate_479_ios_run::ios_input_t8_a_read_again_that_tells_nothing_asks_no_more_and_keeps_a_child_not_ended",
+]
+incident = ["#479 IOS-INPUT"]

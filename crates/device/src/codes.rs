@@ -505,6 +505,22 @@ actingcommand_contract::outcome_codes! {
 }
 // Workflow #503 IOS-SHOT-RETRY (end).
 
+// Workflow #479 IOS-INPUT: an iOS handset's input that pressed nothing asked again (begin).
+actingcommand_contract::outcome_codes! {
+    /// Workflow #479 IOS-INPUT (`contracts/device-binding.md`, "An iOS handset", "The input" and
+    /// "The preparation"; the coordinator's rulings of 12-05): the warning of an iOS handset's
+    /// input, or of its open's probe, that asks `acib` again. Every entry is pending.
+    pub enum IosInputCode {
+        /// An ask of the input failed before anything was pressed (of the probe: its tunnel built,
+        /// a service in it not answering) and the input asks a new child (values `attempts`, the
+        /// number of the ask it starts, 2 or 3, and the failed ask's `ios_input_problem`, with its
+        /// `acib_problem` and `acib_probe_part` where it had them). A warning given where the
+        /// source's warnings go (the daemon's log); nothing is recorded and nothing failed.
+        InputIosRetried => "input_ios_retried": warning / none,
+    }
+}
+// Workflow #479 IOS-INPUT (end).
+
 actingcommand_contract::outcome_locations! {
     /// The device layer's own operations and steps that a device error's diagnostic context or
     /// developer text names: the adb shell input backend's connect steps, the Nemu capture

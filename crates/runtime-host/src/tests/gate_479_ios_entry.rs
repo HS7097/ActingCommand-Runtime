@@ -863,13 +863,14 @@ fn ios_entry_h9_a_refused_input_probe_records_why_and_nothing_of_acibs_text() {
 /// writes the open's failure as h9's does, `input_backend_open_failed` caused by `input_ios_failed`
 /// with the cause it had before, `ios_input_problem` `ios_touch_service_failed` and no
 /// `acib_problem`, and beside it that part and `acib`'s word for it, `acib_probe_part`
-/// `stream_status:no_answer`.
+/// `stream_status:no_answer`. Workflow #479 IOS-INPUT (the coordinator's ruling 3 of 12-05): such a
+/// probe is asked three times, each ask answering the same, and the open's failure is the last's.
 #[test]
 fn ios_entry_h12_an_input_probe_with_an_unanswered_part_records_that_part_and_its_word() {
     const UNANSWERED: &[u8] = b"{\"command\":\"hid_probe\",\"device\":3,\"wait_ms\":4000,\"media_support\":{\"outcome\":\"answered\"},\"stream_status\":{\"outcome\":\"no_answer\"},\"hid_surfaces\":{\"outcome\":\"answered\",\"surfaces\":[],\"touchscreen\":true}}\n";
     let root = TempDir::new().expect("tempdir");
     let acib = ScriptedAcib::scripted(
-        vec![Child::answering(UNANSWERED.to_vec(), false)],
+        vec![Child::answering(UNANSWERED.to_vec(), false); 3],
         Vec::new(),
         Some(Child::answering(
             answer(&picture([10, 20, 30, 40, 50, 60])),

@@ -215,6 +215,10 @@ pub(super) struct ScriptedAcib {
     fallback: Option<Child>,
     /// Fix round 2: the verb and the own time of each child the Runtime ended, when it ended it.
     ends: Arc<Mutex<Vec<(String, Duration)>>>,
+    /// Workflow #479 IOS-INPUT: the launcher's time, moved on only by the pauses between two asks
+    /// of one capture, input or probe, which are kept in turn: nothing sleeps.
+    moved: Mutex<Duration>,
+    pub(super) pauses: Mutex<Vec<Duration>>,
 }
 
 impl ScriptedAcib {
@@ -281,6 +285,15 @@ impl AcibLauncher for ScriptedAcib {
             verb,
             ends: Arc::clone(&self.ends),
         }))
+    }
+
+    fn now(&self) -> Duration {
+        *self.moved.lock().expect("time")
+    }
+
+    fn pause(&self, span: Duration) {
+        self.pauses.lock().expect("pauses").push(span);
+        *self.moved.lock().expect("time") += span;
     }
 }
 
