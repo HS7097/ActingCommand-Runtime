@@ -1312,10 +1312,10 @@ impl HostShared {
         let Some(workbench) = self.standard_packs.schedule.as_ref() else {
             return Ok(BTreeSet::new());
         };
-        let procedures = game_procedures(
-            &lock(&workbench.state, HostLocation::CheckPackAdmission)?,
-            game_id,
-        );
+        let procedures = {
+            let state = lock(&workbench.state, HostLocation::CheckPackAdmission)?;
+            game_procedures(&state, game_id)
+        };
         self.bound_package_paths(&procedures)
     }
 
