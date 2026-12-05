@@ -20,12 +20,12 @@
 //!   producing `V` units of `pool.out`, every `V/c` below 1 (below the cap none is worth its
 //!   cost), in their `V/c` order: `closed_c` (25 for 20) and `closed_b` (20 for 15), their
 //!   packages closed on the instance with no end; `small_9` (9 for 6, `benefit_limited`);
-//!   `windowed` (25 for 16), due also only while the fact `neutral.window_open` is true;
+//!   `windowed` (25 for 16), due also only while the fact `session.neutral.window_open` is true;
 //!   `small_21` (21 for 13, `benefit_limited`), `small_12` (12 for 7) and `small_36` (36 for 20),
 //!   the four small ones' packages closed from 16:00 to 19:50; `full` (the whole capacity, 120 for
 //!   60), closed with no end;
 //! - `neutral.home`, unmarked (so in the maintenance tier, before every judged candidate), spending
-//!   and producing nothing, due while the fact `neutral.home_due` is true;
+//!   and producing nothing, due while the fact `session.neutral.home_due` is true;
 //! - each task bound to a package of its own, `neutral.pack.<name>`; the activity profile open all
 //!   day with no run count bound and its interval fixed (`minimum_interval_ms` equal to
 //!   `maximum_interval_ms`): each probe runs its script twice, under 1 ms and under 90 s.
@@ -62,8 +62,8 @@ const POOL: &str = "pool.neutral";
 const READING_KEY: &str = "resource.neutral";
 const OUT: &str = "pool.out";
 /// The facts that make `neutral.home` and `neutral.windowed` due.
-const HOME_DUE_KEY: &str = "neutral.home_due";
-const WINDOW_KEY: &str = "neutral.window_open";
+const HOME_DUE_KEY: &str = "session.neutral.home_due";
+const WINDOW_KEY: &str = "session.neutral.window_open";
 /// The pool's capacity and its three lines, the capacity less 20, 40 and 76.
 const CAPACITY: u64 = 120;
 const TRIGGER_LINE: u64 = CAPACITY - 20;
