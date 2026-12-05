@@ -585,6 +585,9 @@ pub struct RuntimeHostConfig {
     /// Workflow #513 A1, tests only: see [`RuntimeHostConfig::with_frame_cleaner_held_for_test`].
     #[cfg(any(test, feature = "test-hooks"))]
     frame_cleaner_held_for_test: bool,
+    /// #503 PERF-GATE-T, tests only: see `RuntimeHostConfig::with_performance_ticks_held_for_test`.
+    #[cfg(test)]
+    performance_ticks_held_for_test: bool,
     /// Workflow #375 R5c: whether the error windows and the Lab output lose their interior
     /// near-duplicates (`frame_retention_dedup_error`, `frame_retention_dedup_lab`).
     frame_retention_dedup_error: bool,
@@ -781,6 +784,8 @@ impl RuntimeHostConfig {
             capacity_thresholds: actingcommand_contract::CapacityThresholds::default(),
             #[cfg(any(test, feature = "test-hooks"))]
             frame_cleaner_held_for_test: false,
+            #[cfg(test)]
+            performance_ticks_held_for_test: false,
             frame_retention_dedup_error: true,
             frame_retention_dedup_lab: false,
             performance_control: PerformanceControlConfig::default(),
@@ -1122,6 +1127,15 @@ impl RuntimeHostConfig {
     #[cfg(not(any(test, feature = "test-hooks")))]
     const fn frame_cleaner_runs(&self) -> bool {
         true
+    }
+
+    /// #503 PERF-GATE-T, tests: the host starts no performance loop, so no tick of the wall clock
+    /// reads the monitor; the test takes each tick itself at the time it names
+    /// (`RuntimeHost::sample_performance_for_test`). The Runtime itself always runs its loop.
+    #[cfg(test)]
+    pub(crate) fn with_performance_ticks_held_for_test(mut self) -> Self {
+        self.performance_ticks_held_for_test = true;
+        self
     }
 
     /// Workflow #375 R5c: the dedup switches of the frame classes; ordinary frames are always
@@ -2193,6 +2207,10 @@ impl RuntimeHost {
             let performance_interval = performance
                 .sample_interval()
                 .or_else(|| frame_cleaner_runs.then_some(Duration::from_secs(2)));
+            // #503 PERF-GATE-T, tests: a host whose test takes every tick itself starts no loop.
+            #[cfg(test)]
+            let performance_interval =
+                performance_interval.filter(|_| !config.performance_ticks_held_for_test);
             let performance_control =
                 PerformanceBalanceController::new(config.performance_control.clone())?;
             let info = RuntimeInfo::new(

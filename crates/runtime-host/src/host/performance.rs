@@ -865,6 +865,55 @@ pub(super) fn performance_monitor_loop(
     Ok(())
 }
 
+/// #503 PERF-GATE-T, tests: on a host whose test holds its performance loop
+/// (`RuntimeHostConfig::with_performance_ticks_held_for_test`), the test appends a pipeline record
+/// through the host's own append, reads the monitor as a tick reads it and takes each tick itself.
+#[cfg(test)]
+impl RuntimeHost {
+    /// One record appended through the host's own append (`append_event_raw`), which hands the
+    /// persisted record to the pipeline monitor (`observe_pipeline_event`) as every producer's
+    /// append does.
+    pub(crate) fn append_pipeline_event_for_test(
+        &self,
+        source: EventSource,
+        module: OriginModule,
+        links: EventLinksDraft,
+        payload: impl Into<actingcommand_contract::EventPayloadDraft>,
+    ) -> RuntimeHostResult<PersistedEvent> {
+        self.shared_ref(crate::codes::test_spellings::TestLocation::AppendPipelineEventForTest)?
+            .append_event_raw(
+                EventSeverity::Info,
+                source,
+                module,
+                EventActor::Runtime,
+                links,
+                payload,
+            )
+    }
+
+    /// The monitor's read for the controller at `observed_at_unix_ms` (`control_observation`), as
+    /// a performance tick takes it.
+    pub(crate) fn performance_control_observation_for_test(
+        &self,
+        observed_at_unix_ms: u64,
+    ) -> RuntimeHostResult<Option<crate::PerformanceControlObservation>> {
+        let location =
+            crate::codes::test_spellings::TestLocation::PerformanceControlObservationForTest;
+        lock(&self.shared_ref(location)?.performance, location)?
+            .control_observation(observed_at_unix_ms)
+    }
+
+    /// One performance tick at `observed_at_unix_ms`, the one the monitor's loop takes
+    /// (`sample_performance`): the monitor's reads and the controller's step from them.
+    pub(crate) fn sample_performance_for_test(
+        &self,
+        observed_at_unix_ms: u64,
+    ) -> RuntimeHostResult<bool> {
+        self.shared_ref(crate::codes::test_spellings::TestLocation::SamplePerformanceForTest)?
+            .sample_performance(observed_at_unix_ms)
+    }
+}
+
 /// #422 W1-8 (P29): the reader pool's pages as the performance status shows them, in
 /// milliseconds (a time past `u64::MAX` milliseconds shows as `u64::MAX`).
 fn ledger_read_pages(
