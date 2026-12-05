@@ -636,8 +636,8 @@ impl PreparedContainedTask {
             let observed =
                 match self.capture_page_loading(runtime, ocr_collector, frame_timing, loading) {
                     Ok(observed) => observed,
-                    Err(failure) => {
-                        retries.retry(runtime, failure, budget)?;
+                    Err(observation) => {
+                        retries.retry(runtime, observation.into(), budget)?;
                         latest = false;
                         held = 0;
                         continue;

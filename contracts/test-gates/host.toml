@@ -5790,3 +5790,24 @@ tests = [
     "actingcommand-runtime-host::lib::host::device_link::tests::ag1_one_offline_episode_of_a_device_sends_one_reconnect_whatever_its_members",
 ]
 incident = ["#437 AG-1"]
+
+# Workflow #479 IOS-BLACK (0.12.135; the coordinator's rulings of 12-05 on brief rd-1123/brief-479-ios-black.md; contracts/device-binding.md, "The black picture"): on gate_479_ios_entry's bound iOS handset alone on its device (the host's fake provider, the neutral package its startup package, the switch before a person's run), the fake answering the first captures after each application command with a picture its backend refuses as all black and keeps its session (FrameRefusal::AllBlack, holding nothing). Fix round 1 (the coordinator's rulings 8 and 9 of 12-05), h1 on gate_mapp2b's device group of several instead (members A and B, the neutral startup package, a person's run of B with A's application in front): three of them after B's restart, then the home: B's startup run waits across them and the switch and the run succeed, A stopped and B restarted only, no cooldown, every task terminal a success, no runtime.failed naming application_switch_failed, and exactly three capture.failed records of B, each capture_backend_operation_failed caused by capture_frame_all_black (ruling 4); the open of B's capture the first of them made is recorded with its capture check failed, but B's backend.selfcheck.capture.status is not failed, no session.instance.available false is published for B, and the next evaluation dispatches B's task (h1); every capture after the restart black: the startup run's wait ends with its own page_confirmation_failed, which names capture_frame_all_black among its causes, and the switch fails at startup_package with it, the cooldown running (h2); two black pictures and then a capture that fails for another cause: the switch fails at startup_package with capture_backend_operation_failed, naming no capture_frame_all_black and no page_confirmation_failed, no capture after the failed one (h3).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_479_ios_black::ios_black_h1_a_startup_run_waits_across_black_pictures_and_the_switch_succeeds",
+    "actingcommand-runtime-host::lib::tests::gate_479_ios_black::ios_black_h2_a_window_of_black_pictures_fails_the_switch_with_the_waits_own_code",
+    "actingcommand-runtime-host::lib::tests::gate_479_ios_black::ios_black_h3_another_capture_failure_still_ends_the_startup_run",
+]
+incident = ["#479 IOS-BLACK"]
+
+# Workflow #479 IOS-BLACK fix round 1 (0.12.135; the coordinator's rulings 3, 6, 7 and 9 of 12-05; contracts/device-binding.md, "The black picture"): the host's fake answering chosen captures with a picture its backend refuses as all black and keeps its session (FrameRefusal::AllBlack, holding nothing): places after the instance's first input, or the next captures. On gate_411_bt_b1's reading package (a guarded tap from page_home to page_a): its mark on page_a declaring an agreement of three frames and the second capture after the tap (the agreement's frame after the confirmation's) black: the run fails capture_backend_operation_failed caused by capture_frame_all_black, not fatal, the Runtime holds no fatal error, and the next run of the package, no black picture, completes (h4); the run's first capture (its entry wait's) black, the next one page_home, and the device staying on page_home after the tap: the run fails with a code other than capture_backend_operation_failed that names no capture_frame_all_black, one black capture.failed in its records (h5); every capture after the tap a black picture beside an unconfirmed pipe reader (gate_479_f3a's h10): the run does not complete, one capture asked after the tap, no fatal error (h6). On gate_373_nav5's world, the step plan starting on shop with one hop shop to home: the second and third captures after the hop's tap black: the hop's arrival wait goes on across them, the run succeeds with two inputs, no contained_task_navigation_hop_unconfirmed, one matched navigation-target check and two black capture.failed records; every capture from the second on black: one hop_unconfirmed warning, one unmatched navigation-target check, the run fails capture_backend_operation_failed at its next locate with one input (h7).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_479_ios_black::ios_black_h4_a_black_agreement_frame_ends_the_run_and_the_runtime_goes_on",
+    "actingcommand-runtime-host::lib::tests::gate_479_ios_black::ios_black_h5_a_picture_after_a_black_one_leaves_no_black_cause_on_a_later_failure",
+    "actingcommand-runtime-host::lib::tests::gate_479_ios_black::ios_black_h6_a_black_picture_beside_an_unconfirmed_resource_ends_the_wait",
+    "actingcommand-runtime-host::lib::tests::gate_479_ios_black::ios_black_h7_a_hops_arrival_wait_goes_on_across_black_pictures",
+]
+incident = ["#479 IOS-BLACK"]

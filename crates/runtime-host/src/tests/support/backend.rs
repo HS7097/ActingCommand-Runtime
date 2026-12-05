@@ -167,6 +167,20 @@ pub(super) struct FakeState {
     turned_after_application: AtomicUsize,
     // Workflow #479 IOS-ENTRY: the captures made when the last application command came.
     captures_at_application: AtomicUsize,
+    // Workflow #479 IOS-BLACK: after each application command, how many captures answer a picture
+    // their backend refuses as all black (`FrameRefusal::AllBlack`, holding nothing), as an iOS
+    // handset's capture does while a started application shows a black screen; 0, none.
+    black_after_application: AtomicUsize,
+    // Workflow #479 IOS-BLACK: after each application command, the capture of this number (from
+    // 1) fails for another cause than a black picture; 0, none.
+    fail_after_application_on: AtomicUsize,
+    // Workflow #479 IOS-BLACK fix round 1: after the instance's first input, the captures of
+    // `count` places from this one (from 1) answer a black picture as above; 0, none.
+    black_after_first_input_from: AtomicUsize,
+    black_after_first_input_count: AtomicUsize,
+    // Workflow #479 IOS-BLACK fix round 1: how many of the next captures answer a black picture as
+    // above, each one taking one; 0, none.
+    black_next: AtomicUsize,
 }
 
 /// Workflow #437 MAPP-1c: one device's session log, shared by its members' fake states: each
@@ -199,6 +213,13 @@ pub(super) trait FakePairedDevice: Send + Sync {
     fn application(&self, action: ApplicationLifecycleAction);
     /// A capture of the session: fails as the paired session's capture fails.
     fn capture(&self) -> DeviceResult<()>;
+}
+
+/// Workflow #479 IOS-BLACK: a picture whose every byte is zero, which its backend refuses as no
+/// frame and holds nothing for (`FrameRefusal::AllBlack`), as an iOS handset's capture answers it.
+fn black_picture() -> DeviceError {
+    DeviceError::transient("injected picture whose every byte is zero; it is no frame")
+        .with_frame_refused(actingcommand_device::FrameRefusal::AllBlack)
 }
 
 /// The paired device of `state`, when a test set one.
@@ -274,6 +295,29 @@ impl FakeState {
     fn turn_after_application(&self, captures: usize) {
         self.turned_after_application
             .store(captures, Ordering::Release);
+    }
+
+    /// Workflow #479 IOS-BLACK: after each application command, the first `captures` captures
+    /// answer an all-black picture their backend refuses as no frame, holding nothing.
+    fn black_pictures_after_application(&self, captures: usize) {
+        self.black_after_application
+            .store(captures, Ordering::Release);
+    }
+
+    /// Workflow #479 IOS-BLACK: after each application command, its `capture`-th capture (from 1)
+    /// fails for another cause than a black picture.
+    fn fail_capture_after_application(&self, capture: usize) {
+        self.fail_after_application_on
+            .store(capture, Ordering::Release);
+    }
+
+    /// Workflow #479 IOS-BLACK: the place, from 1, of the capture numbered `capture_number` among
+    /// the captures after the last application command; 0 before any.
+    fn capture_after_application(&self, capture_number: usize) -> usize {
+        if self.application_count.load(Ordering::Acquire) == 0 {
+            return 0;
+        }
+        capture_number.saturating_sub(self.captures_at_application.load(Ordering::Acquire))
     }
 }
 
@@ -481,6 +525,59 @@ impl CaptureBackend for FakeCapture {
         // #402 HS-5: a paired session's capture looks its application's display up first.
         if let Some(paired) = paired_device(&self.state) {
             paired.capture()?;
+        }
+        // Workflow #479 IOS-BLACK: a capture after an application command as the test scripts it:
+        // a failure for another cause at its place, an all-black picture refused as no frame
+        // within the first places.
+        let after_application = self.state.capture_after_application(capture_number);
+        if after_application > 0 {
+            if after_application == self.state.fail_after_application_on.load(Ordering::Acquire) {
+                return Err(DeviceError::transient(
+                    "injected capture failure after an application command",
+                )
+                .with_diagnostic(
+                    DeviceErrorCategory::Native,
+                    actingcommand_device::codes::DeviceStage::CaptureFrameLayout.location(),
+                ));
+            }
+            if after_application <= self.state.black_after_application.load(Ordering::Acquire) {
+                return Err(black_picture());
+            }
+        }
+        // Workflow #479 IOS-BLACK fix round 1: a black picture at its places after the first
+        // input, or one of the next ones the test asked for.
+        let from = self
+            .state
+            .black_after_first_input_from
+            .load(Ordering::Acquire);
+        let count = self
+            .state
+            .black_after_first_input_count
+            .load(Ordering::Acquire);
+        if from > 0
+            && let Some((_, before)) = self
+                .state
+                .inputs_completed
+                .lock()
+                .expect("completed inputs")
+                .first()
+                .copied()
+            && capture_number > before
+            && (capture_number - before)
+                .checked_sub(from)
+                .is_some_and(|past| past < count)
+        {
+            return Err(black_picture());
+        }
+        if self
+            .state
+            .black_next
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |left| {
+                left.checked_sub(1)
+            })
+            .is_ok()
+        {
+            return Err(black_picture());
         }
         if self.state.fail_capture.load(Ordering::Acquire)
             || self.state.fail_capture_on.load(Ordering::Acquire) == capture_number

@@ -758,6 +758,9 @@ mod gate_479_g3;
 // its own startup package before a run, a portrait first frame ends its run as a page the package
 // does not know, and a refused input probe records why.
 mod gate_479_ios_entry;
+// Workflow #479 IOS-BLACK (since 0.12.135): a startup run's wait goes on across black pictures an
+// iOS handset's capture refuses; a window of them fails it with the wait's own code, their cause.
+mod gate_479_ios_black;
 // STORE-FG-2 (0.12.29): a store update package's store tap goes to exactly its allowed store;
 // every other input expects the assigned application.
 mod gate_store_fg2;

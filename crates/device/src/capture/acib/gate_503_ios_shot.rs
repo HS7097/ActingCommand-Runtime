@@ -9,7 +9,7 @@
 // are the F-3a gate's (`answer`, `refused`). No identifier of a phone exists anywhere here: the
 // key is a neutral fake.
 
-use super::gate_479_f3a::{answer, refused, small_picture};
+use super::gate_479_f3a::{answer, black_picture, refused, small_picture};
 use super::*;
 use actingcommand_contract::outcome::Category;
 use serde_json::json;
@@ -333,4 +333,44 @@ fn ios_shot_6_a_first_picture_is_the_frame_as_before() {
     assert_eq!(launcher.launches(), 1, "one child");
     assert!(launcher.pauses().is_empty());
     assert!(warnings.lock().expect("warnings").is_empty());
+}
+
+/// Workflow #479 IOS-BLACK (since 0.12.135; the coordinator's ruling 5 of 12-05): a black picture
+/// takes none of the asks again. A first capture whose one ask gives an all-black picture is no
+/// frame (`FrameRefusal::AllBlack`), with no wait, no line and no cause of `acib`'s; the next
+/// capture on the same backend still asks three times: `screenshot_failed` twice, then the
+/// picture, its frame after waits of 200 and 400 ms and two lines with `attempts` 2 and 3.
+#[test]
+fn ios_black_1_a_black_picture_takes_none_of_the_next_captures_asks() {
+    let launcher = Launcher::with(vec![
+        Ask::picture(&black_picture()),
+        Ask::refusing("screenshot_failed", None),
+        Ask::refusing("screenshot_failed", None),
+        Ask::picture(&small_picture()),
+    ]);
+    let (mut backend, warnings) = backend(&launcher);
+    let black = backend.capture().expect_err("a black picture is no frame");
+    assert_eq!(black.frame_refused(), Some(FrameRefusal::AllBlack));
+    assert_eq!(black.ios_capture_failure(), None, "no cause of acib's");
+    assert_eq!(launcher.launches(), 1, "one child");
+    assert!(launcher.pauses().is_empty(), "no wait");
+    assert!(warnings.lock().expect("warnings").is_empty(), "no line");
+    let frame = backend.capture().expect("the third ask's frame");
+    assert_eq!(frame.pixels, [10, 20, 30, 40, 50, 60]);
+    assert_eq!(
+        launcher.launches(),
+        4,
+        "three children for the second capture"
+    );
+    assert_eq!(
+        launcher.pauses(),
+        [Duration::from_millis(200), Duration::from_millis(400)]
+    );
+    let numbers = warnings
+        .lock()
+        .expect("warnings")
+        .iter()
+        .map(|line| line.value("attempts").cloned())
+        .collect::<Vec<_>>();
+    assert_eq!(numbers, [Some(json!(2)), Some(json!(3))]);
 }

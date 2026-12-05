@@ -69,8 +69,10 @@ const UPDATE_REQUIRED: &str = "contained_task_application_update_required";
 const PERSON_REQUIRED: &str = "contained_task_person_required";
 const MAP_UNRESOLVED: &str = "display_map_unresolved";
 
+// Workflow #479 IOS-BLACK: the instance alone, its fixture and its checks are shared with
+// `gate_479_ios_black` (`pub(super)`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Device {
+pub(super) enum Device {
     /// A bound iOS handset, its entry naming a group of one.
     Ios,
     /// An emulator alone on its device.
@@ -157,9 +159,9 @@ fn ending_entry(result: &str) -> Value {
 }
 
 /// One instance alone on its device, on the host's fake provider.
-struct Lone {
-    host: RuntimeHost,
-    state: Arc<FakeState>,
+pub(super) struct Lone {
+    pub(super) host: RuntimeHost,
+    pub(super) state: Arc<FakeState>,
     package: PathBuf,
     _root: TempDir,
 }
@@ -168,7 +170,7 @@ impl Lone {
     /// `device` alone on its device; with `startup`, the neutral package is its startup package;
     /// with `interrupt`, the game root holds `gate_373_nav6`'s feature package and that one shared
     /// interrupt entry.
-    fn start(device: Device, startup: bool, interrupt: Option<Value>) -> Self {
+    pub(super) fn start(device: Device, startup: bool, interrupt: Option<Value>) -> Self {
         let root = TempDir::new().expect("tempdir");
         let package = home_package(root.path());
         let packs = interrupt.map(|entry| {
@@ -207,7 +209,7 @@ impl Lone {
 
     /// The fake's foreground answers `front` from now on (`None`: nothing of the instance's in
     /// front); each read is counted.
-    fn front(&self, front: Option<&'static str>) -> Arc<AtomicUsize> {
+    pub(super) fn front(&self, front: Option<&'static str>) -> Arc<AtomicUsize> {
         let reads = Arc::new(AtomicUsize::new(0));
         let counted = Arc::clone(&reads);
         *self
@@ -231,7 +233,7 @@ impl Lone {
     }
 
     /// A person's run of the neutral package on `connection`.
-    fn run(&self, connection: u64) -> RuntimeReceipt {
+    pub(super) fn run(&self, connection: u64) -> RuntimeReceipt {
         let ids = IdentifierIssuer::new().expect("identifier issuer");
         send(
             &self.host,
@@ -245,7 +247,7 @@ impl Lone {
         )
     }
 
-    fn events(&self) -> Vec<PersistedEvent> {
+    pub(super) fn events(&self) -> Vec<PersistedEvent> {
         self.host
             .query_persisted_events_for_test(EventQuery::default())
             .expect("ledger events")
@@ -275,7 +277,7 @@ impl Lone {
     }
 
     /// Every application command that reached the device.
-    fn actions(&self) -> Vec<ApplicationLifecycleAction> {
+    pub(super) fn actions(&self) -> Vec<ApplicationLifecycleAction> {
         self.state
             .application_actions
             .lock()
@@ -283,13 +285,13 @@ impl Lone {
             .clone()
     }
 
-    fn cooldowns(&self) -> usize {
+    pub(super) fn cooldowns(&self) -> usize {
         self.host
             .switch_cooldown_entries_for_test()
             .expect("the switch cooldowns")
     }
 
-    fn close(self) {
+    pub(super) fn close(self) {
         assert!(self.host.fatal_error().expect("runtime health").is_none());
         self.host.close().expect("close runtime host");
     }
@@ -297,7 +299,7 @@ impl Lone {
 
 /// The run of `receipt`, which reached its home.
 #[track_caller]
-fn completed_run(receipt: &RuntimeReceipt) -> RunId {
+pub(super) fn completed_run(receipt: &RuntimeReceipt) -> RunId {
     match receipt.result() {
         Some(RuntimeResult::ContainedTaskCompleted {
             run_id,
@@ -309,7 +311,7 @@ fn completed_run(receipt: &RuntimeReceipt) -> RunId {
 }
 
 /// The sequence of the first record among `events` that schedules a startup package, if any.
-fn startup_scheduled(events: &[PersistedEvent]) -> Option<u64> {
+pub(super) fn startup_scheduled(events: &[PersistedEvent]) -> Option<u64> {
     phases(events).into_iter().find_map(|(event, phase)| {
         matches!(phase, RuntimeLifecyclePhase::StartupPackageScheduled { .. })
             .then_some(event.sequence())
@@ -318,7 +320,7 @@ fn startup_scheduled(events: &[PersistedEvent]) -> Option<u64> {
 
 /// `receipt` is the run's failed switch at `startup_package`, its step's code `failure_code`.
 #[track_caller]
-fn assert_switch_failed(receipt: &RuntimeReceipt, failure_code: &str) {
+pub(super) fn assert_switch_failed(receipt: &RuntimeReceipt, failure_code: &str) {
     assert_eq!(receipt.state(), RuntimeReceiptState::Failed, "{receipt:?}");
     let outcome = receipt.outcome();
     assert_eq!(
@@ -856,7 +858,7 @@ fn ios_entry_h9_a_refused_input_probe_records_why_and_nothing_of_acibs_text() {
 }
 
 /// Whether `outcome` is `code` or names it among its causes, at any depth.
-fn names_code(outcome: &actingcommand_contract::outcome::Outcome, code: &str) -> bool {
+pub(super) fn names_code(outcome: &actingcommand_contract::outcome::Outcome, code: &str) -> bool {
     outcome.code().as_str() == code
         || outcome
             .causes()

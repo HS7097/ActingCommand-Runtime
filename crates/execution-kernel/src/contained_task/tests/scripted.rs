@@ -54,6 +54,10 @@
 // Workflow #463 KP-1: it answers that its input sends every key (`without_key_input`: that it sends
 // none, as a capability table that says `input.key` unsupported) and keeps each key it was asked
 // about.
+//
+// Workflow #479 IOS-BLACK: a frame of a script may be a capture that sees no picture
+// (`ScriptedFrame::no_picture`): the capture fails with `NO_PICTURE`, which the runtime classifies
+// as nonfatal and as a capture that saw no picture; every other error it gives stays unclassified.
 
 use super::super::*;
 use actingcommand_device::CaptureBackendName;
@@ -85,6 +89,8 @@ pub(crate) struct ScriptedFrame {
     pixels: Vec<u8>,
     latency: Duration,
     geometry: Option<actingcommand_contract::CaptureGeometryObservation>,
+    // Workflow #479 IOS-BLACK: false for a capture that sees no picture.
+    picture: bool,
 }
 
 impl ScriptedFrame {
@@ -101,6 +107,20 @@ impl ScriptedFrame {
             pixels: pixels.concat(),
             latency: Duration::ZERO,
             geometry: None,
+            picture: true,
+        }
+    }
+
+    // Workflow #479 IOS-BLACK: a capture that sees no picture: it fails with `NO_PICTURE` at once
+    // and shows no frame.
+    pub(crate) fn no_picture() -> Self {
+        Self {
+            width: 0,
+            height: 0,
+            pixels: Vec::new(),
+            latency: Duration::ZERO,
+            geometry: None,
+            picture: false,
         }
     }
 
@@ -189,6 +209,10 @@ pub(crate) struct ScriptedRuntime {
 // Workflow #463 U1, fix round 3: the operation error of a capture that `with_failing_capture_from`
 // makes fail.
 pub(crate) const INJECTED_CAPTURE_FAILURE: &str = "injected capture failure";
+
+// Workflow #479 IOS-BLACK: the error of a capture that sees no picture
+// (`ScriptedFrame::no_picture`).
+pub(crate) const NO_PICTURE: &str = "capture saw no picture";
 
 impl ScriptedRuntime {
     // A device that shows `screens[n]` after `n` inputs; its steps get no observe-only retry.
@@ -516,7 +540,24 @@ impl ContainedTaskRuntime for ScriptedRuntime {
         *shown += 1;
         self.captures += 1;
         self.offset += scripted.latency;
+        if !scripted.picture {
+            return Err(NO_PICTURE);
+        }
         Ok(scripted.frame().into())
+    }
+
+    // Workflow #479 IOS-BLACK: a capture that saw no picture is nonfatal; every other error stays
+    // unclassified, as before.
+    fn classify_error(error: &Self::Error) -> ContainedTaskRuntimeErrorClass {
+        if *error == NO_PICTURE {
+            ContainedTaskRuntimeErrorClass::Nonfatal
+        } else {
+            ContainedTaskRuntimeErrorClass::Unknown
+        }
+    }
+
+    fn capture_saw_no_picture(error: &Self::Error) -> bool {
+        *error == NO_PICTURE
     }
 
     fn display_layout(&self) -> Option<&StandardPackDisplayLayout> {

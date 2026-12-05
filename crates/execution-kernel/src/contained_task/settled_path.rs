@@ -369,8 +369,45 @@ impl PreparedContainedTask {
             );
             let observation = match captured {
                 Ok(observation) => observation,
-                Err(failure) => {
-                    retries.retry(runtime, failure, timeout)?;
+                // Workflow #479 IOS-BLACK (since 0.12.135; `contracts/device-binding.md`, "The
+                // black picture"): a capture that saw no picture (an all-black picture its backend
+                // refused as no frame) is a frame of no destination, of which nothing is offered:
+                // the reading goes on after its pause, and at its limit hands the step over to
+                // its confirmation as such frames do. Fix round 1 (ruling 6): the observation's
+                // first capture only.
+                Err(observation) if observation.no_picture => {
+                    settling.away();
+                    let elapsed = budget_elapsed_since(runtime, pace, started);
+                    if elapsed >= window.limit {
+                        return Ok(window.hand_over(runtime, pace, started));
+                    }
+                    let boundary = actingcommand_contract::TaskTimingBoundary::PostconditionWait;
+                    let identity = runtime.task_boundary_identity(boundary);
+                    let wait_started = runtime.monotonic_now();
+                    let task_left =
+                        task_deadline.saturating_duration_since(pace.budget(wait_started));
+                    pace_pause(
+                        runtime,
+                        pace,
+                        window
+                            .path
+                            .poll
+                            .min(window.limit.saturating_sub(elapsed))
+                            .min(task_left),
+                    );
+                    let wait_ended = runtime.monotonic_now();
+                    runtime.observe_task_boundary(ContainedTaskBoundaryTiming {
+                        boundary,
+                        identity,
+                        context: timing,
+                        started: wait_started,
+                        ended: wait_ended,
+                        succeeded: true,
+                    });
+                    continue;
+                }
+                Err(observation) => {
+                    retries.retry(runtime, observation.into(), timeout)?;
                     settling.away();
                     continue;
                 }
