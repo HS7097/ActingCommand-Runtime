@@ -160,8 +160,9 @@ impl HostShared {
                         "admission deadline overflow",
                     )
                 })?;
-            // #479 TPL-ALLOW: the instance's template allowance, as its runs judge.
-            let allowance = self.template_allowance(instance_alias)?;
+            // #479 TPL-ALLOW: the instance's template allowance, as its runs judge; Workflow #392
+            // DA-V: and its template variants, as its runs read its templates.
+            let templates = self.instance_templates(instance_alias)?;
             let observer = PreparedPageObservation::load_path(
                 instance_alias,
                 path,
@@ -169,7 +170,7 @@ impl HostShared {
                 self.execution()?.vision_provider(),
                 deadline,
             )
-            .map(|observer| observer.with_template_allowance(allowance))
+            .map(|observer| templates.observation(observer))
             .map_err(observation_kernel_error)?;
             // Workflow #392 DA-2b-C1 (`contracts/display-adapter.md` section 11): the display
             // layout rule a run of the instance maps its frames under, settled now as a run's

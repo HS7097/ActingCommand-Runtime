@@ -3139,6 +3139,14 @@
     "virtual_machine_found": {
       "type": "boolean",
       "description": "Whether a virtual machine process whose command line names the instance was running when its processes were read just before a Stop; it is only noted, never ended (#503 EMU-UNSTOP, contracts/emulator-control.md \"Restart\", since 0.12.128)."
+    },
+    "template_variant": {
+      "type": "name",
+      "description": "The variant a refused image of a package's template variants lies under, the directory below template_variants/ as the package names it, on package_template_variant_invalid; left out when it is no name the key table takes (Workflow #392 DA-V, contracts/package-reference.md \"Template variants\", since 0.12.138)."
+    },
+    "template_variant_problem": {
+      "type": "vocab:template_variant_problem",
+      "description": "Which rule of template variants a package's variant image breaks, the one cause beside package_template_variant_invalid (Workflow #392 DA-V, contracts/package-reference.md \"Template variants\", since 0.12.138)."
     }
   },
   "vocabularies": {
@@ -8894,7 +8902,7 @@
           "description": "The request names the key more than once."
         },
         "duplicate_id": {
-          "description": "Two trigger items of recovery_ladder.triggers share an id (Workflow #387 D1c), or two rules of agent_wake.rules do (Workflow #432 AGT-1a)."
+          "description": "Two trigger items of recovery_ladder.triggers share an id (Workflow #387 D1c), or two rules of agent_wake.rules do (Workflow #432 AGT-1a), or an instance's execution.template_variants names one variant twice (Workflow #392 DA-V)."
         },
         "stage_not_allowed": {
           "description": "A trigger item names no stage, a stage twice, or a stage no item may name (recovery_preparation, resource_fence)."
@@ -12088,6 +12096,25 @@
         },
         "still_running": {
           "description": "The one process was ended (ended_process_count), and the emulator status still read the instance running at emulator_control.restart_exit_wait_ms after it: its virtual machine, which is never ended, may hold it."
+        }
+      }
+    },
+    "template_variant_problem": {
+      "description": "Which rule of template variants a file below a package's template_variants/ breaks, the value template_variant_problem of package_template_variant_invalid (Workflow #392 DA-V, contracts/package-reference.md \"Template variants\", since 0.12.138). The package is refused whichever instance it is prepared for; a wrong variant image is never passed over.",
+      "review": "pending",
+      "source": {
+        "file": "crates/pack-containment/src/codes.rs",
+        "enum": "TemplateVariantProblem"
+      },
+      "tokens": {
+        "name_invalid": {
+          "description": "The directory the file lies in below template_variants/ is no variant name: 1 to 32 bytes of [a-z0-9_-], not starting with -."
+        },
+        "shadows_nothing": {
+          "description": "The file stands for no template of the package: the path below its variant's directory is the template_path of no template target of the package's recognition pack, or the template's own file is not in the package."
+        },
+        "size_differs": {
+          "description": "The image's width or height differs from the template it stands for."
         }
       }
     }

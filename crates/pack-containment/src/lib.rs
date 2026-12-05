@@ -31,8 +31,10 @@ mod container;
 mod content_dir;
 pub mod source;
 mod source_pack;
+// Workflow #392 DA-V: the admission of a package's template variants.
+mod template_variants;
 
-pub use codes::{ExpectedShape, PackContainmentCode};
+pub use codes::{ExpectedShape, PackContainmentCode, TemplateVariantProblem};
 pub use container::{CONTENT_JSON_V1, ContentContainer, expand_content_container};
 
 pub type ContainmentResult<T> = Result<T, ContainmentError>;
@@ -1337,6 +1339,9 @@ fn load_recognition_pipeline(
         if error_pages.is_some() {
             return Err(packaged_error_page_set_missing(&metadata.operation_path));
         }
+        // Workflow #392 DA-V: a package without a recognition pack has no template a variant
+        // could stand for.
+        template_variants::admit_template_variants(entries, metadata, None)?;
         return Ok((None, None));
     };
     let pack_json = decode_utf8_entry(entries, pack_path)?;
@@ -1362,6 +1367,12 @@ fn load_recognition_pipeline(
         evaluator
             .admit_template_assets()
             .map_err(|err| template_admission_error(pack_path, err))?;
+        // Workflow #392 DA-V: and the package's template variants.
+        template_variants::admit_template_variants(
+            entries,
+            metadata,
+            Some((pack_path.as_str(), &evaluator)),
+        )?;
         return Ok((Some(evaluator), None));
     };
     let pages_json = decode_utf8_entry(entries, pages_path)?;
@@ -1377,6 +1388,12 @@ fn load_recognition_pipeline(
     evaluator
         .admit_template_assets()
         .map_err(|err| template_admission_error(pack_path, err))?;
+    // Workflow #392 DA-V: and the package's template variants.
+    template_variants::admit_template_variants(
+        entries,
+        metadata,
+        Some((pack_path.as_str(), &evaluator)),
+    )?;
     validate_packaged_error_page_references(
         &metadata.operation_path,
         &metadata.operation,

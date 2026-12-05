@@ -230,17 +230,9 @@ impl RecognitionEvaluator {
             if mask.is_none() && !floored && target.scales.is_none() {
                 continue;
             }
-            let template_png = self
-                .asset_resolver
-                .read_asset(&target.template_path)
-                .map_err(|err| {
-                    RecognitionPackError::fatal(format!(
-                        "failed to read template '{}' for target '{}': {}",
-                        target.template_path,
-                        target.id,
-                        err.message()
-                    ))
-                })?;
+            // Workflow #392 DA-V: through the one read of a template image, so an evaluator given
+            // template variants admits the images it reads.
+            let template_png = self.read_template(target)?;
             // Workflow #396 REC-5: a target that declares scales is searched only as resampled.
             let search = crate::template_scales::search_size(pack, target);
             for (position, factor) in crate::template_scales::searched_factors(target)

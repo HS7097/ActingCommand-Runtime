@@ -5897,3 +5897,11 @@ tests = [
     "actingcommand-runtime-host::lib::pack_admission::gate_392_rev22::rev22_a_place_goes_with_its_entry",
 ]
 incident = ["#392"]
+
+# Workflow #392 DA-V (0.12.138; the coordinator's rulings of 12-06, item 8; contracts/runtime-config.md, "Template variants"; contracts/package-reference.md, "Template variants"): every place the host prepares a package for an instance hands it the instance's template variants in effect, read with its template allowance. One package on two instances of one host whose devices show the same 160x90 frames, the icon drawn as only the package's variant phone matches it and a plate no variant holds, neither instance running a recovery ladder: the instance whose entry names phone completes its run with its one tap (its guard verify_template found the icon through the variant; home matched through the plate read at its own path); the instance that names none is refused contained_task_guard_refused with no input; an instruction setting phone on it while the Runtime runs makes its next run complete with its one tap.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_392_da_v::da_v_the_same_package_reads_each_instances_own_variants_and_an_instruction_takes_effect_next",
+]
+incident = ["#392 DA-V"]

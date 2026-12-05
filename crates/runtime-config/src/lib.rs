@@ -272,6 +272,10 @@ mod gate_503_emu_unstop;
 #[cfg(test)]
 mod gate_392_da2b_b;
 
+// Workflow #392 DA-V: an instance's template variants, per instance only, none by default.
+#[cfg(test)]
+mod gate_392_da_v;
+
 // ACT-1, ACT-2 (Workflow #407, register §1.250): the `execution.action_gap` keys.
 #[cfg(test)]
 mod gate_act2;

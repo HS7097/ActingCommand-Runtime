@@ -736,6 +736,9 @@ mod gate_392_da2b_c1;
 // Workflow #392 (`runtime-client` 22): `DisplayRuleView` answers as the frame gate judges a frame
 // of that size in the same fixture.
 mod gate_392_rev22;
+// Workflow #392 DA-V: the same package reads each instance's own template variants, and an
+// instruction takes effect at the next preparation.
+mod gate_392_da_v;
 mod gate_398_rd1a;
 mod gate_398_rd1b;
 // Workflow #398 RD-2: a handset's wired device link through the host.

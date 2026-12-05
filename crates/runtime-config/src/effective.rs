@@ -685,6 +685,14 @@ impl EffectiveConfig {
         )
     }
 
+    /// Workflow #392 DA-V: the template variants in effect for the instance whose registry id is
+    /// `instance_id`, in order: its own `instance.<instance_id>.execution.template_variants` when
+    /// the configuration carries them, otherwise none (there is no section key and no shipped
+    /// default). The host reads them when it prepares a package for the instance.
+    pub fn template_variants(&self, instance_id: &str) -> Result<Vec<String>, ConfigFailure> {
+        execution::instance_template_variants(&|key: &str| self.value(key).cloned(), instance_id)
+    }
+
     /// Workflow #392 DA-2b-B: the display layout rule in effect for the instance whose registry
     /// id is `instance_id`: its own `instance.<instance_id>.display_layout.*` when the
     /// configuration carries them, otherwise none (there is no section key and no shipped

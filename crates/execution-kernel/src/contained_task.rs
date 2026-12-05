@@ -5415,6 +5415,23 @@ impl PreparedContainedTask {
         self.evaluator.template_allowance()
     }
 
+    /// Workflow #392 DA-V (`contracts/runtime-config.md`, "Template variants"): the same task
+    /// reading its templates for the instance it is prepared for, which names `variants` in order:
+    /// each template from the first variant of the package that holds an image of it, else from
+    /// its own path, through its one evaluator (its pages, checks, guards, waits and scans'
+    /// layouts alike). The runtime that prepares the task for an instance sets them once, before the
+    /// task runs; with none it reads as before, byte for byte.
+    pub fn with_template_variants(mut self, variants: &[String]) -> Self {
+        self.evaluator = self.evaluator.with_template_variants(variants);
+        self
+    }
+
+    /// Workflow #392 DA-V: the variant the template target `target_id` of this task's package is
+    /// read from; `None` for one read at its own path.
+    pub fn template_variant(&self, target_id: &str) -> Option<&str> {
+        self.evaluator.template_variant(target_id)
+    }
+
     pub fn run<R: ContainedTaskRuntime>(
         &self,
         runtime: &mut R,
