@@ -97,6 +97,12 @@ pub(crate) struct TouchHistory {
 }
 
 impl TouchHistory {
+    /// Workflow #513 B1-3a: the history of `instance`, an instance removed while the Runtime
+    /// runs, as a start (with none) holds none.
+    pub(crate) fn forget_instance(&mut self, instance: &str) {
+        self.instances.remove(instance);
+    }
+
     /// The candidate a press in `region` on `instance` lands on, among `candidates` in draw
     /// order, by the least-recent rule over the box's history; the chosen point is recorded as
     /// the instance's newest use, within `limits`.

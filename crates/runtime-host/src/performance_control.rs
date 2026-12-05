@@ -611,6 +611,15 @@ impl PerformanceBalanceController {
         })
     }
 
+    /// Workflow #513 B1-3a (the coordinator's ruling 87): forgets `instance_alias`, an instance
+    /// removed while the Runtime runs, as a start without it never holds it: its level and its
+    /// arbitration rank. A tick does not always prune them: a level raised above the global one
+    /// stays without a workload until a recovery lowers it (`sync_workloads`).
+    pub(crate) fn forget_instance(&mut self, instance_alias: &str) {
+        self.instance_levels.remove(instance_alias);
+        self.instance_arbitration.remove(instance_alias);
+    }
+
     fn sync_workloads(
         &mut self,
         workloads: &[PerformanceControlWorkload],

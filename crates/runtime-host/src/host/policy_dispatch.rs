@@ -985,10 +985,27 @@ impl SchedulingPauseTable {
         Ok(())
     }
 
-    fn awaits_client_reset(&self, instance_alias: &str) -> bool {
+    pub(super) fn awaits_client_reset(&self, instance_alias: &str) -> bool {
         self.client_resets
             .get(instance_alias)
             .is_some_and(|connections| !connections.is_empty())
+    }
+
+    /// Workflow #513 B1-3a (`instance_remove.rs`): everything of `instance_alias`, an instance
+    /// removed while the Runtime runs, as a start of a configuration without it holds nothing of
+    /// it: its pause with its origin, mode, marks and links, its revision count, the resets its
+    /// clients owe and a player's hold. No other alias's entry and no revision of another scope
+    /// changes.
+    pub(super) fn forget_instance(&mut self, instance_alias: &str) {
+        self.instances.remove(instance_alias);
+        self.instance_revisions.remove(instance_alias);
+        self.origins.remove(&Some(instance_alias.to_owned()));
+        self.client_resets.remove(instance_alias);
+        self.player_held.remove(instance_alias);
+        self.modes.remove(instance_alias);
+        self.hand_backs.remove(instance_alias);
+        self.stage_checks.remove(instance_alias);
+        self.pause_links.remove(instance_alias);
     }
 
     pub(super) fn install_cleanup_pending(&self) -> bool {
@@ -4216,14 +4233,20 @@ impl HostShared {
                 });
             }
             SchedulingPauseScope::Instance { instance_alias } => {
-                let instance_id = self.resolve_instance(instance_alias)?.instance_id();
+                self.resolve_instance(instance_alias)?;
                 // #480 PG-2c fix round 1: what can refuse the request for its own input is checked
                 // before its row is recorded; its deadlines too.
                 let deadlines = self.scheduling_pause_deadlines(drain_timeout_ms)?;
+                #[cfg(test)]
+                self.run_pause_persist_hook_for_test()?;
                 let _persist = lock(
                     &self.scheduling_pause_persist_gate,
                     HostLocation::PersistInstanceSchedulingPause,
                 )?;
+                // Workflow #513 B1-3a (the coordinator's ruling 85): under the gate the alias still
+                // names a registered instance; one removed meanwhile (a removal forgets its pause
+                // under this gate) is `instance_unknown`, and no row of it is recorded.
+                let instance_id = self.resolve_instance(instance_alias)?.instance_id();
                 let mut prospective = lock(
                     &self.scheduling_pause,
                     HostLocation::PauseInstanceScheduling,

@@ -16,7 +16,7 @@ use actingcommand_contract::{
     LeaseId, LeasePriority, LeaseQueueStatus, LeaseToken, MAX_LEASE_QUEUE_TIMEOUT_MS, OwnerEpoch,
     RequestId, RuntimeErrorCode, RuntimeErrorProjection, issue_fenced_write,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt;
 
@@ -522,6 +522,9 @@ pub struct PreparedLease {
     /// Workflow #437 MAPP-1c: a session close ahead of the device's queue and through its
     /// takeover cooldown ([`SeedScheduler::prepare_session_close_ahead`]).
     closes_ahead: bool,
+    /// Workflow #513 B1-3a: the close lease of the removal that retired its device
+    /// ([`SeedScheduler::prepare_retiring_close`]), the one lease a retired device is granted.
+    retiring: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -595,6 +598,11 @@ pub enum SchedulerError {
     /// gate); it is never granted at once and waits as a gated entry. Refused `lease_busy`, as a
     /// try that would jump an eligible entry is.
     GateHeld,
+    /// Workflow #513 B1-3a: a request of a device its instance's removal retired
+    /// ([`SeedScheduler::retire_quiet_device`]): nothing is queued, prepared or granted there
+    /// any more, and no state of it is built again. Refused `instance_unknown`, as a request
+    /// naming an instance the Runtime does not hold is.
+    DeviceRetired,
 }
 
 impl SchedulerError {
@@ -627,6 +635,7 @@ impl SchedulerError {
             Self::TransferNotSafe => SchedulerCode::LeaseTransferNotSafe.code(),
             Self::DestructiveStateMismatch => SchedulerCode::DestructiveStateMismatch.code(),
             Self::ResourceCloseOnly => SchedulerCode::ResourceCloseOnly.code(),
+            Self::DeviceRetired => RuntimeErrorCode::InstanceUnknown.code(),
         }
     }
 
@@ -705,6 +714,9 @@ impl SchedulerError {
             }
             Self::TransferNotSafe | Self::DestructiveStateMismatch | Self::ResourceCloseOnly => {
                 RuntimeErrorProjection::new(RuntimeErrorCode::TransferNotSafe, false)
+            }
+            Self::DeviceRetired => {
+                RuntimeErrorProjection::new(RuntimeErrorCode::InstanceUnknown, false)
             }
         }
     }
@@ -1084,6 +1096,10 @@ pub struct SeedScheduler {
     /// → device key map the configuration gave at the start, in memory only. An instance it does
     /// not name keys its own id.
     device_keys: BTreeMap<InstanceId, InstanceId>,
+    /// Workflow #513 B1-3a: the devices whose instance's removal closed them
+    /// ([`Self::retire_quiet_device`]): every request of one is refused `DeviceRetired` and builds
+    /// no state of it, the removal's own close lease aside. In memory only, as every state here.
+    retired: BTreeSet<InstanceId>,
     next_arrival_sequence: u64,
     next_step_id: u64,
 }
@@ -1155,6 +1171,7 @@ impl SeedScheduler {
             instances,
             lease_locations: BTreeMap::new(),
             device_keys,
+            retired: BTreeSet::new(),
             next_arrival_sequence: 1,
             next_step_id: 1,
         })
@@ -1363,6 +1380,7 @@ impl SeedScheduler {
         connection_id: ConnectionId,
         now_monotonic_ms: u64,
     ) -> SchedulerResult<LeasePreparation> {
+        self.refuse_retired(instance_id)?;
         {
             let device = self.device(instance_id);
             let state = self.instances.entry(device).or_default();
@@ -1401,6 +1419,7 @@ impl SeedScheduler {
             kind: ClaimKind::ResourceClose,
             from_queue: false,
             closes_ahead: true,
+            retiring: false,
         }))
     }
 
@@ -1417,6 +1436,7 @@ impl SeedScheduler {
         gate: &dyn MemberGates,
         now_monotonic_ms: u64,
     ) -> SchedulerResult<LeasePreparation> {
+        self.refuse_retired(instance_id)?;
         {
             let device = self.device(instance_id);
             let state = self.instances.entry(device).or_default();
@@ -1482,6 +1502,7 @@ impl SeedScheduler {
             kind: policy.kind,
             from_queue: false,
             closes_ahead: false,
+            retiring: false,
         }))
     }
 
@@ -1501,6 +1522,11 @@ impl SeedScheduler {
             return Err(SchedulerError::LeaseExpired);
         }
         let device = self.device(prepared.token.instance_id());
+        // Workflow #513 B1-3a: a preparation made before its device was retired is not granted
+        // after it; the removal's own close lease is.
+        if self.retired.contains(&device) && !prepared.retiring {
+            return Err(SchedulerError::DeviceRetired);
+        }
         let state = self
             .instances
             .get_mut(&device)
@@ -1579,6 +1605,7 @@ impl SeedScheduler {
         if timeout_ms == 0 || timeout_ms > self.config.maximum_queue_timeout_ms {
             return Err(SchedulerError::QueueTimeoutInvalid);
         }
+        self.refuse_retired(instance_id)?;
         if let Some(decision) =
             self.replay_queue_request(request_id, instance_id, holder_id, connection_id, priority)?
         {
@@ -1668,6 +1695,7 @@ impl SeedScheduler {
         _now_monotonic_ms: u64,
     ) -> SchedulerResult<QueuedLease> {
         self.validate_claim_ttl(claim.lease_ttl_ms)?;
+        self.refuse_retired(claim.instance_id)?;
         if self.instances.values().any(|state| {
             state
                 .lease
@@ -1707,6 +1735,7 @@ impl SeedScheduler {
     /// Queues `entry` on the device of the member it serves (Workflow #437 MAPP-1: one queue per
     /// device, its depth bound per device).
     fn insert_queue_entry(&mut self, mut entry: QueueEntry) -> SchedulerResult<QueuedLease> {
+        self.refuse_retired(entry.instance_id)?;
         let arrival_sequence = self.next_arrival_sequence;
         let next_arrival_sequence = self
             .next_arrival_sequence
@@ -1868,6 +1897,7 @@ impl SeedScheduler {
             kind: entry.kind,
             from_queue: true,
             closes_ahead: false,
+            retiring: false,
         })
     }
 
@@ -2148,7 +2178,7 @@ impl SeedScheduler {
                     .filter(|entry| entry.connection_id == connection_id)
                     .map(|entry| entry.instance_id)
             })
-            .collect::<std::collections::BTreeSet<_>>()
+            .collect::<BTreeSet<_>>()
             .into_iter()
             .collect()
     }
@@ -3101,6 +3131,135 @@ impl SeedScheduler {
             }
         }
         changed
+    }
+
+    /// Workflow #513 B1-3a (an instance removed while the Runtime runs): forgets the device
+    /// `device_key` of an instance alone on its device, as a start of a configuration without it
+    /// never builds its state: its state (last release, takeover cooldown) when it holds no lease
+    /// and no queued entry, and its own entry of the member map when it keys itself. Nothing else
+    /// changes; no other device key is touched. Returns whether a state was forgotten (`false`
+    /// also when the device holds a lease or an entry, which keeps its state).
+    pub fn forget_idle_device(&mut self, device_key: InstanceId) -> bool {
+        let idle = self
+            .instances
+            .get(&device_key)
+            .is_some_and(|state| state.lease.is_none() && state.queue.is_empty());
+        if idle {
+            self.instances.remove(&device_key);
+        }
+        if self
+            .device_keys
+            .get(&device_key)
+            .is_some_and(|key| *key == device_key)
+        {
+            self.device_keys.remove(&device_key);
+        }
+        idle
+    }
+
+    /// Workflow #513 B1-3a: `DeviceRetired` for a request of a device
+    /// [`Self::retire_quiet_device`] retired, before anything of it is read or built.
+    fn refuse_retired(&self, instance_id: InstanceId) -> SchedulerResult<()> {
+        if self.retired.contains(&self.device(instance_id)) {
+            return Err(SchedulerError::DeviceRetired);
+        }
+        Ok(())
+    }
+
+    /// Workflow #513 B1-3a (an instance removed while the Runtime runs): the scheduler's half of
+    /// the removal's last refusal, its quiet and its door in one step. The device of
+    /// `instance_id`, an instance alone on its device and paused (its host judged that first), is
+    /// retired when it is quiet: no lease; no queued entry but routine ones, which its pause holds
+    /// back ([`ClaimKind::gated_by_pause`]: a ladder, a startup package; the coordinator's ruling
+    /// 83), while any other entry (a person's or a client's request, a holder's continuation, the
+    /// Runtime's own operator or internal claim) keeps it not quiet; and, when `needs_close` (the
+    /// removal closes a session on it), out of its takeover cooldown, whose close lease would be
+    /// refused. The routine entries are taken out of the queue, in grant order, and answered for
+    /// the host to end them; from then on every request of the device is refused
+    /// `DeviceRetired` and builds no state of it, but the removal's own close lease
+    /// ([`Self::prepare_retiring_close`]). `None`: the device is not quiet and is left as it was.
+    pub fn retire_quiet_device(
+        &mut self,
+        instance_id: InstanceId,
+        needs_close: bool,
+        now_monotonic_ms: u64,
+    ) -> SchedulerResult<Option<Vec<CancelledQueuedLease>>> {
+        let device = self.device(instance_id);
+        let quiet = self.instances.get(&device).is_none_or(|state| {
+            state.lease.is_none()
+                && state.queue.iter().all(|entry| entry.kind.gated_by_pause())
+                && !(needs_close && state.cooldown_until_monotonic_ms > now_monotonic_ms)
+        });
+        if !quiet {
+            return Ok(None);
+        }
+        let dropped = self.remove_queued_for_instance(instance_id)?;
+        self.retired.insert(device);
+        Ok(Some(dropped))
+    }
+
+    /// Workflow #513 B1-3a: the resource-close-only lease of the removal that retired the device of
+    /// `instance_id` ([`Self::retire_quiet_device`]), the one lease such a device is granted: it
+    /// closes the instance's session before the instance leaves. A device not retired is
+    /// `InstanceMismatch`; a holder there (none can come after the retirement) is `Busy`.
+    pub fn prepare_retiring_close(
+        &mut self,
+        request_id: RequestId,
+        instance_id: InstanceId,
+        holder_id: HolderId,
+        connection_id: ConnectionId,
+        now_monotonic_ms: u64,
+    ) -> SchedulerResult<LeasePreparation> {
+        let device = self.device(instance_id);
+        if !self.retired.contains(&device) {
+            return Err(SchedulerError::InstanceMismatch);
+        }
+        let state = self.instances.entry(device).or_default();
+        if let Some(lease) = &state.lease {
+            return Err(SchedulerError::Busy {
+                holder_id: lease.token.holder_id(),
+                lease_id: lease.token.lease_id(),
+                expires_at_monotonic_ms: lease.token.expires_at_monotonic_ms(),
+            });
+        }
+        let expires_at_monotonic_ms =
+            self.expiry_from_ttl(now_monotonic_ms, self.config.lease_ttl_ms)?;
+        let lease_id = *self
+            .lease_issuer
+            .mint_lease_id()
+            .map_err(|_| SchedulerError::IdentifierIssuance)?
+            .transport();
+        let token = LeaseToken::new(
+            self.owner_epoch,
+            lease_id,
+            instance_id,
+            holder_id,
+            expires_at_monotonic_ms,
+        )
+        .map_err(|_| SchedulerError::InvalidConfig)?;
+        Ok(LeasePreparation::New(PreparedLease {
+            token,
+            connection_id,
+            acquire_request_id: request_id,
+            priority: LeasePriority::Normal,
+            resource_close_only: true,
+            kind: ClaimKind::ResourceClose,
+            from_queue: false,
+            closes_ahead: false,
+            retiring: true,
+        }))
+    }
+
+    /// Workflow #513 B1-3a: the device of `instance_id` taken out of the retired ones, for an
+    /// instance of that id added while the Runtime runs (a start of its file holds no mark).
+    pub fn reopen_device(&mut self, instance_id: InstanceId) {
+        self.retired.remove(&instance_id);
+    }
+
+    /// Workflow #513 B1-3a: whether the scheduler holds a state of the device `device_key` (its
+    /// lease, last release, cooldown or queue).
+    pub fn holds_device(&self, device_key: InstanceId) -> bool {
+        self.instances.contains_key(&device_key)
     }
 
     fn replay_queue_request(

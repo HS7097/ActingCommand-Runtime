@@ -245,6 +245,19 @@ enum RestartBudget {
 }
 
 impl EmulatorWatch {
+    /// Workflow #513 B1-3a: everything the watch keeps of `instance_id`, an instance removed while
+    /// the Runtime runs, as a start (with no restart, recognition or streak) holds nothing of it.
+    /// The watch reads the registered instances at each poll, so it watches it no more.
+    pub(super) fn forget_instance(&mut self, instance_id: InstanceId) {
+        self.restarts.remove(&instance_id);
+        self.exhausted.remove(&instance_id);
+        self.recognitions.remove(&instance_id);
+        self.recognitions_exhausted.remove(&instance_id);
+        self.paused_skips
+            .retain(|(instance, _), _| *instance != instance_id);
+        self.unreadable.remove(&instance_id);
+    }
+
     /// The bound of `kind` for `instance_id` at `now_ms`: the requests that left the window are
     /// dropped first; an allowed one is counted. EMU-BIND: restarts and recognitions are counted
     /// apart, each against `restart_attempts` within `restart_window_ms`.

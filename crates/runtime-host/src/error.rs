@@ -706,6 +706,17 @@ impl RuntimeHostError {
         self
     }
 
+    /// Workflow #513 B1-3a (the coordinator's ruling 80): fatal, and `Global` whatever its
+    /// constructor said of its scope: a failure after an instance removal's door stops the
+    /// Runtime even when it names the removed instance, which no boundary may fence instead
+    /// ([`Self::scope_at`]: an untagged fatal failure is `Global`). Its code, operation, causes
+    /// and the instance it names stay.
+    pub(crate) fn into_global_fatal(mut self) -> Self {
+        self.projection.fatal = true;
+        self.scope = ScopeTag::Untagged;
+        self
+    }
+
     pub(crate) fn diagnostic_detail(&self) -> Option<&DiagnosticDetailDraft> {
         self.diagnostics().diagnostic_detail()
     }

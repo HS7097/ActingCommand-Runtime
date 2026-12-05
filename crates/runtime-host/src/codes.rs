@@ -1103,6 +1103,10 @@ actingcommand_contract::outcome_codes! {
         /// Info. The start dropped an instance's scheduling pause because the instance is not
         /// registered (keys `alias`).
         SchedulingPauseDropped => "scheduling_pause_dropped": info / none,
+        /// Info. Workflow #513 B1-3a: the start's load of the monitor registry dropped the records
+        /// of an alias that is not registered (keys `alias`), as the pause of such an alias is
+        /// dropped.
+        MonitorRecordDropped => "monitor_record_dropped": info / none,
         /// Info. `actingd suspended` compares no error frames: a run of the pair recorded none
         /// (the comparison's `outcome`; was the text `frame_missing`).
         SuspendedFrameMissing => "suspended_frame_missing": info / none,
@@ -3105,6 +3109,10 @@ actingcommand_contract::outcome_vocabulary! {
         /// Workflow #513 B1-1b: the apply's discovery of the instance it adds, bound by
         /// discovery, failed or found it as a start would refuse it.
         DiscoveryFailed => "discovery_failed",
+        /// Workflow #513 B1-3a: the apply of a removal found the instance not quiet under its
+        /// admission guard (not paused at `released`, or a lease, a queued entry, a ladder, a run
+        /// or a policy run registered on it, or its guard taken); nothing waited.
+        InstanceNotQuiet => "instance_not_quiet",
     }
 }
 

@@ -385,6 +385,23 @@ fn bump(counts: &mut BTreeMap<InstanceId, u64>, instance_id: InstanceId) {
 }
 
 impl EntryBlocks {
+    /// Workflow #513 B1-3a: everything of `instance_id`, an instance removed while the Runtime
+    /// runs, as a start (with no block) holds nothing of it: its block, its counts, its stretch,
+    /// its pairs and a recovery the cool-down held for it. The runs' maps hold nothing of it: the
+    /// removal found no run of it in flight.
+    pub(super) fn forget_instance(&mut self, instance_id: InstanceId) {
+        self.blocked.remove(&instance_id);
+        self.ended.remove(&instance_id);
+        self.entered.remove(&instance_id);
+        self.let_in.remove(&instance_id);
+        self.ended_let_in.remove(&instance_id);
+        self.stretches.remove(&instance_id);
+        self.pairs
+            .retain(|(instance, _), _| *instance != instance_id);
+        self.cooled_down.remove(&instance_id);
+        self.admitting.remove(&instance_id);
+    }
+
     fn marks(&self, instance_id: InstanceId) -> EntryMarks {
         EntryMarks {
             ended: count(&self.ended, instance_id),

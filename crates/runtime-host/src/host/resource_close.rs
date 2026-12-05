@@ -1339,7 +1339,7 @@ impl HostShared {
     /// `prepare` with the grant's request id, holder id and connection and granted with
     /// `CapacityUse::Drain` under the grant's own links. Returns the token, its connection and the
     /// grant's request id.
-    fn grant_runtime_lease(
+    pub(super) fn grant_runtime_lease(
         &self,
         instance_id: InstanceId,
         connection_value: u64,

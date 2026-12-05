@@ -1894,6 +1894,14 @@ impl PerformanceMonitor {
 
 /// Workflow #385 P-m: the shadow measurement's entry points (PERF §3, §4.6).
 impl PerformanceMonitor {
+    /// Workflow #513 B1-3a: what the monitor keeps of `instance_alias`, an instance removed while
+    /// the Runtime runs, as a start (with none) holds none: its last frame and its shadow
+    /// measurement's scope and backends. The host-wide samples stay.
+    pub(crate) fn forget_instance(&mut self, instance_alias: &str) {
+        self.last_capture_completed.remove(instance_alias);
+        self.pacing.forget_instance(instance_alias);
+    }
+
     /// One evaluation of the shadow measurement at `now` over the registered `instances`, with
     /// the active pressures of the floor's kinds (§3.4); its stage transitions as
     /// `perf.pacing_changed` events. A monitor without counters evaluates nothing.

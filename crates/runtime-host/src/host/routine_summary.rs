@@ -34,6 +34,13 @@ impl RoutineSummaryShared {
         }
     }
 
+    /// Workflow #513 B1-3a: the buckets of `alias`, an instance removed while the Runtime runs, as
+    /// a start (with none) holds none; the revision and every other instance's buckets stay.
+    pub(super) fn forget_instance(&self, alias: &str) -> RuntimeHostResult<()> {
+        lock(&self.memory, HostLocation::RoutineSummary)?.forget_instance(alias);
+        Ok(())
+    }
+
     /// The host's offset from UTC at `unix_ms`, in milliseconds east, daylight saving time
     /// included; UTC when the system cannot convert the instant (a bucket opened then shows it
     /// by its bounds).

@@ -1761,6 +1761,12 @@ pub trait InstanceRegistry: Send + Sync {
     /// One run of the table's own discovery surface (the start's `DiscoverySpec`): binds,
     /// rebinds, registers and records nothing.
     fn discover_for_change(&self) -> Result<MumuDiscoveryReport, Box<InstanceDiscoveryFailure>>;
+
+    /// Workflow #513 B1-3a: takes the entry of `alias`, whose instance id is `instance_id`, out
+    /// of the table, as a start of a configuration without it never registers it; its session
+    /// was closed before. An alias the table does not hold with that id is the Runtime's own
+    /// failure.
+    fn retire_registered(&self, alias: &str, instance_id: InstanceId) -> RuntimeHostResult<()>;
 }
 
 /// Workflow #513 B1-1b: an instance [`InstanceRegistry::stage_instance`] built and did not
@@ -1903,6 +1909,22 @@ impl InstanceRegistry for ExecutionBackendRegistry {
             Some(discovery) => discovery.discover(),
             None => Err(discovery_unsupported()),
         }
+    }
+
+    fn retire_registered(&self, alias: &str, instance_id: InstanceId) -> RuntimeHostResult<()> {
+        let mut entries = self.entries();
+        if !entries
+            .get(alias)
+            .is_some_and(|entry| entry.instance_id() == instance_id)
+        {
+            return Err(RuntimeHostError::fatal(
+                SharedCode::ExecutionBackendRegistryIncomplete,
+                HostLocation::BuildExecutionBackendRegistry,
+                RuntimeErrorCode::RuntimeHalted,
+            ));
+        }
+        entries.remove(alias);
+        Ok(())
     }
 }
 

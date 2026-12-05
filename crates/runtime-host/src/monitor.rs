@@ -3,7 +3,7 @@
 use crate::codes::{HostCode, HostLocation};
 use crate::events::RuntimeEvents;
 use crate::{RuntimeHostError, RuntimeHostResult};
-use actingcommand_contract::outcome::{Code, Location};
+use actingcommand_contract::outcome::{Code, Location, Outcome};
 use actingcommand_contract::{
     AuditInput, CommandPayloadDraft, EffectDisposition, EventAction, EventActor, EventQuery,
     EventSeverity, EventSource, MAX_MONITOR_IMPORT_BYTES, MAX_RUNTIME_OBSERVED_INSTANCES,
@@ -65,6 +65,10 @@ pub(crate) struct MonitorRegistry {
     monitors: BTreeMap<String, RuntimeMonitorInstanceStatus>,
     configuration_versions: BTreeMap<String, u64>,
     allowed_aliases: BTreeSet<String>,
+    /// Workflow #513 B1-3a: the aliases whose monitor the start's load dropped, each not among
+    /// the aliases it was opened with (an instance no longer configured) and its latest applied
+    /// state a configured monitor (the coordinator's ruling 84: one cleared drops nothing).
+    dropped: BTreeSet<String>,
 }
 
 impl MonitorRegistry {
@@ -159,6 +163,7 @@ impl MonitorRegistry {
             monitors: BTreeMap::new(),
             configuration_versions: BTreeMap::new(),
             allowed_aliases,
+            dropped: BTreeSet::new(),
         })
     }
 
@@ -213,7 +218,14 @@ impl MonitorRegistry {
             .validate()
             .map_err(|_| invalid_monitor_record(HostLocation::ReplayMonitorEvent))?;
         let alias = change.status.instance_alias();
-        self.require_allowed(alias)?;
+        // Workflow #513 B1-3a: the change of an alias no longer configured is dropped, and noted
+        // when it is a monitor (ruling 84); its revision is still the registry's, and its
+        // configuration version is kept for the alias added again.
+        if !self.allowed_aliases.contains(alias) {
+            self.note_retired_change(alias, change);
+            self.revision = self.revision.max(change.revision);
+            return Ok(());
+        }
         if change.status.policy().is_some() {
             self.monitors
                 .insert(alias.to_owned(), change.status.clone());
@@ -226,9 +238,11 @@ impl MonitorRegistry {
         Ok(())
     }
 
-    /// The import must still match the journal file it was read from.
+    /// The import must still match the journal file it was read from. Workflow #513 B1-3a: the
+    /// file is read without the configured aliases' check, which the import met when it was
+    /// recorded; an alias of it no longer configured is dropped when the import is applied.
     fn check_import_source(&self, state_root: &Path) -> RuntimeHostResult<()> {
-        let original = read_legacy_snapshot(state_root, &self.allowed_aliases)?;
+        let original = read_legacy_snapshot(state_root, None)?;
         if self.imported.as_ref() != Some(&original) {
             return Err(monitor_error(
                 HostCode::MonitorImportSourceConflict,
@@ -334,9 +348,11 @@ impl MonitorRegistry {
     ) -> RuntimeHostResult<Self> {
         let mut registry = Self::empty(allowed_aliases, owner_epoch)?;
         registry.replay_runtime_records(ledger)?;
-        let original = read_legacy_snapshot(state_root, &registry.allowed_aliases)?;
-
+        // Workflow #513 B1-3a: a recorded import is compared with the file as it was recorded
+        // (its aliases no longer configured dropped when it was applied); a new import takes the
+        // file's aliases only when every one is configured, as before.
         if let Some(imported) = &registry.imported {
+            let original = read_legacy_snapshot(state_root, None)?;
             if imported != &original {
                 return Err(monitor_error(
                     HostCode::MonitorImportSourceConflict,
@@ -344,6 +360,7 @@ impl MonitorRegistry {
                 ));
             }
         } else {
+            let original = read_legacy_snapshot(state_root, Some(&registry.allowed_aliases))?;
             let fact = RuntimeStateFact::MonitorImported {
                 owner_epoch,
                 import: original,
@@ -435,6 +452,107 @@ impl MonitorRegistry {
         }
         self.allowed_aliases.insert(alias.to_owned());
         Ok(())
+    }
+
+    /// Workflow #513 B1-3a: retires `alias`, an instance removed while the Runtime runs, as a
+    /// start of a configuration without it does not admit it: the alias and its monitor leave
+    /// memory (its monitor cleared on record first, `clear_removed`); its configuration version
+    /// stays, as a start keeps it from the alias's records, for the alias added again. Nothing is
+    /// recorded and the revision stays, so the next change follows the last one recorded.
+    pub(crate) fn retire_alias(&mut self, alias: &str) {
+        self.allowed_aliases.remove(alias);
+        self.monitors.remove(alias);
+    }
+
+    /// Workflow #513 B1-3a (the coordinator's ruling 84): the removal of `alias` records an
+    /// applied clear of its monitor, the record `monitor clear` writes, when it has one, so neither
+    /// a start nor the alias added again (by an apply or by a start) brings the monitor back.
+    /// Returns whether one was recorded; nothing is recorded for an alias without a monitor.
+    pub(crate) fn clear_removed(
+        &mut self,
+        alias: &str,
+        ledger: &GlobalLedger,
+        events: &RuntimeEvents,
+    ) -> RuntimeHostResult<bool> {
+        if !self.monitors.contains_key(alias) {
+            return Ok(false);
+        }
+        self.record_clear(alias, ledger, events)?;
+        Ok(true)
+    }
+
+    /// Workflow #513 B1-3a (the coordinator's ruling 84): after the start's load, an applied clear
+    /// of each monitor it dropped (`dropped`, an alias no longer configured), so the next start
+    /// drops nothing of it and the alias added again has no monitor. The aliases stay noted for
+    /// this start's daemon lines (`dropped_outcomes`). Returns the clears recorded. A start whose
+    /// load dropped nothing records nothing, so a root without the marker starts as before.
+    pub(crate) fn clear_dropped(
+        &mut self,
+        ledger: &GlobalLedger,
+        events: &RuntimeEvents,
+    ) -> RuntimeHostResult<usize> {
+        let dropped = self.dropped.clone();
+        for alias in &dropped {
+            self.record_clear(alias, ledger, events)?;
+        }
+        self.dropped = dropped;
+        Ok(self.dropped.len())
+    }
+
+    /// One applied clear of `alias`'s monitor, recorded as the Runtime's own command and applied.
+    fn record_clear(
+        &mut self,
+        alias: &str,
+        ledger: &GlobalLedger,
+        events: &RuntimeEvents,
+    ) -> RuntimeHostResult<()> {
+        let status = RuntimeMonitorInstanceStatus::unconfigured(alias)
+            .map_err(|_| invalid_monitor_record(HostLocation::ClearMonitorPolicy))?;
+        let update = self.update(RuntimeMonitorChangeKind::Clear, status, true, None, None)?;
+        let event = append_runtime_state(
+            ledger,
+            events,
+            EventAction::MonitorClear,
+            EffectDisposition::Performed,
+            update.fact,
+            HostLocation::ClearMonitorPolicy,
+        )?;
+        self.apply(&event)
+    }
+
+    /// Workflow #513 B1-3a: an applied change of `alias`, an alias the registry does not admit,
+    /// as a load or a replay meets it: its configuration version kept, and the alias noted as
+    /// dropping a monitor while that change leaves one (ruling 84).
+    fn note_retired_change(&mut self, alias: &str, change: &RuntimeMonitorChange) {
+        if change.status.policy().is_some() {
+            self.dropped.insert(alias.to_owned());
+        } else {
+            self.dropped.remove(alias);
+        }
+        self.configuration_versions
+            .insert(alias.to_owned(), change.configuration_version);
+    }
+
+    /// Workflow #513 B1-3a, tests: the aliases whose monitor is configured.
+    #[cfg(test)]
+    pub(crate) fn monitored_for_test(&self) -> BTreeSet<String> {
+        self.monitors.keys().cloned().collect()
+    }
+
+    /// Workflow #513 B1-3a: whether the registry admits `alias` (a probe read due before its
+    /// instance was removed finds it gone).
+    pub(crate) fn allows(&self, alias: &str) -> bool {
+        self.allowed_aliases.contains(alias)
+    }
+
+    /// Workflow #513 B1-3a: one `monitor_record_dropped` per alias whose records the start's load
+    /// dropped (each not configured), in alias order; actingd writes each as a daemon line, as it
+    /// writes a dropped pause's.
+    pub(crate) fn dropped_outcomes(&self) -> Vec<Outcome> {
+        self.dropped
+            .iter()
+            .map(|alias| Outcome::new(HostCode::MonitorRecordDropped).alias(alias.as_str()))
+            .collect()
     }
 
     pub(crate) fn prepare_configure(
@@ -692,7 +810,16 @@ impl MonitorRegistry {
                     ));
                 }
                 for status in &import.instances {
-                    self.require_allowed(status.instance_alias())?;
+                    // Workflow #513 B1-3a: an alias no longer configured is dropped, and noted
+                    // when it brings a monitor (ruling 84); its configuration version is kept.
+                    if !self.allowed_aliases.contains(status.instance_alias()) {
+                        if status.policy().is_some() {
+                            self.dropped.insert(status.instance_alias().to_owned());
+                        }
+                        self.configuration_versions
+                            .insert(status.instance_alias().to_owned(), import.revision);
+                        continue;
+                    }
                     self.configuration_versions
                         .insert(status.instance_alias().to_owned(), import.revision);
                     self.monitors
@@ -706,7 +833,17 @@ impl MonitorRegistry {
                     return Err(invalid_monitor_record(HostLocation::ReplayMonitorRevision));
                 }
                 let alias = change.status.instance_alias();
-                self.require_allowed(alias)?;
+                // Workflow #513 B1-3a: the change of an alias no longer configured is dropped, and
+                // noted while its latest applied state is a monitor (ruling 84); its revision is
+                // the registry's, so the chain of revisions goes on.
+                if !self.allowed_aliases.contains(alias) {
+                    if change.applied {
+                        self.note_retired_change(alias, change);
+                    }
+                    self.revision = change.revision;
+                    self.last_sequence = event.sequence();
+                    return Ok(());
+                }
                 let current_version = self.configuration_version(alias);
                 if (!change.applied || change.kind == RuntimeMonitorChangeKind::Probe)
                     && current_version != change.configuration_version
@@ -762,9 +899,12 @@ impl MonitorRegistry {
     }
 }
 
+/// The legacy journal file's import. With `allowed_aliases` (a new import), an alias outside them
+/// makes the file invalid; without (Workflow #513 B1-3a: the source check of an import recorded
+/// before), the file's aliases are not checked against the configured ones.
 fn read_legacy_snapshot(
     state_root: &Path,
-    allowed_aliases: &BTreeSet<String>,
+    allowed_aliases: Option<&BTreeSet<String>>,
 ) -> RuntimeHostResult<RuntimeMonitorImport> {
     let file = match File::open(state_root.join(MONITOR_FILE_NAME)) {
         Ok(file) => file,
@@ -852,7 +992,7 @@ fn read_legacy_snapshot(
 
 fn validate_record(
     record: &MonitorRecord,
-    allowed_aliases: &BTreeSet<String>,
+    allowed_aliases: Option<&BTreeSet<String>>,
 ) -> RuntimeHostResult<()> {
     if record.schema_version != MONITOR_SCHEMA_VERSION || record.revision == 0 {
         return Err(invalid_monitor_record(
@@ -867,7 +1007,7 @@ fn validate_record(
             .map_err(|_| invalid_monitor_record(HostLocation::ValidateMonitorRegistry))?;
         let alias = status.instance_alias();
         if status.policy().is_none()
-            || !allowed_aliases.contains(alias)
+            || allowed_aliases.is_some_and(|allowed| !allowed.contains(alias))
             || !aliases.insert(alias)
             || previous_alias.is_some_and(|previous| previous >= alias)
         {

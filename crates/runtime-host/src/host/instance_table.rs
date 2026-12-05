@@ -303,6 +303,85 @@ impl HostShared {
         Ok(())
     }
 
+    /// Workflow #513 B1-3a (`instance_remove.rs`): the retirement of one instance removed while
+    /// the Runtime runs, the reverse of [`Self::admit_instance_live`]. The caller holds the
+    /// policy's lock (`policy`); under it the policy inputs' and then the registered set's (lock
+    /// order `policy` -> `policy_inputs` -> `registered_instances`, the instance table and the
+    /// backend table's map leaves under them, all let go on return): its backend entry retired
+    /// from `registry`, its registration out of the registered set and its record out of the
+    /// table, the place of each record left numbered again by the applied file's order
+    /// (`instance_order`, `emulator_autostart`) as a start of that file numbers it (the
+    /// coordinator's ruling: numbering again is no change of another instance), and the policy
+    /// inputs replaced by `policy_inputs`, the applied file's; the remedy table, with its variable
+    /// table, is marked to be built again by the next evaluation over the instances those inputs
+    /// name. An evaluation reads the inputs and the registered set under the policy's lock, so it
+    /// sees both before the change or both after it. An instance the registered set or the table
+    /// does not hold, and a retirement before the start's admission ended, are the Runtime's own
+    /// failures. Nothing is recorded.
+    pub(super) fn retire_instance_live(
+        &self,
+        policy: &mut PolicyHost,
+        instance_id: InstanceId,
+        registry: &dyn crate::InstanceRegistry,
+        order: (&[String], &[String]),
+        policy_inputs: Option<PolicyInputSnapshot>,
+    ) -> RuntimeHostResult<()> {
+        let (instance_order, emulator_autostart) = order;
+        let mut inputs = lock(
+            &self.policy_inputs,
+            HostLocation::PrepareRegisteredInstances,
+        )?;
+        let mut registered = lock(
+            &self.registered_instances,
+            HostLocation::PrepareRegisteredInstances,
+        )?;
+        let not_held = || {
+            RuntimeHostError::fatal(
+                HostCode::RuntimeInstanceIdentityMismatch,
+                HostLocation::PrepareRegisteredInstances,
+                RuntimeErrorCode::RuntimeHalted,
+            )
+        };
+        let alias = registered
+            .get(&instance_id)
+            .map(|known| known.instance_alias.clone())
+            .ok_or_else(not_held)?;
+        {
+            let table = self.instance_table(HostLocation::PrepareRegisteredInstances)?;
+            if !table.admitted || !table.records.contains_key(&instance_id) {
+                return Err(not_held());
+            }
+        }
+        registry.retire_registered(&alias, instance_id)?;
+        registered.remove(&instance_id);
+        {
+            let positions = file_positions(instance_order, emulator_autostart, &registered);
+            let mut table = self.instance_table(HostLocation::PrepareRegisteredInstances)?;
+            table.records.remove(&instance_id);
+            for (kept, record) in &mut table.records {
+                if let Some(position) = positions.get(kept) {
+                    record.file_position = *position;
+                }
+            }
+        }
+        if let Some(applied) = &policy_inputs {
+            policy.note_instances_changed(&applied.facts().instances);
+        }
+        *inputs = policy_inputs;
+        Ok(())
+    }
+
+    /// Workflow #513 B1-3a: whether `instance_id` is a member of a device group: its entry names a
+    /// `device_group`, its device key is another instance's id, or another instance keys its
+    /// device.
+    pub(super) fn in_device_group(&self, instance_id: InstanceId) -> RuntimeHostResult<bool> {
+        let table = self.instance_table(HostLocation::ApplyInstanceChange)?;
+        let named = table.records.get(&instance_id).is_some_and(|record| {
+            record.device_group_name.is_some() || record.device_key != instance_id
+        });
+        Ok(named || table.device_members(table.device_key(instance_id)).len() > 1)
+    }
+
     /// Workflow #513 B1-0: the end of the start's admission, once every registered instance was
     /// admitted; from here on the start's settings are read from the table.
     pub(super) fn end_instance_admission_on_start(&self) -> RuntimeHostResult<()> {
@@ -542,7 +621,10 @@ impl HostShared {
                     .collect()
             })
             .unwrap_or_default();
-        let monitor_aliases = lock(self.monitor_registry()?, AT)?.aliases_for_test();
+        let (monitor_aliases, monitored_aliases) = {
+            let registry = lock(self.monitor_registry()?, AT)?;
+            (registry.aliases_for_test(), registry.monitored_for_test())
+        };
         let worker_names = lock(&self.instance_workers, AT)?.names_for_test();
         let (idle_emulators_held_stopped, idle_applications_held_closed, idle_startup_queued) = {
             let idle = lock(&self.idle, AT)?;
@@ -596,6 +678,8 @@ impl HostShared {
         // watch's machine and of the device-state machine, not their link states or holds.
         let link_handsets = lock(&self.device_links, AT)?.handset_aliases();
         let state_handsets = lock(&self.device_states, AT)?.handset_aliases();
+        // Workflow #513 B1-3a (the coordinator's ruling 78): the suspended task packages.
+        let suspended_packages = self.pack_admission.suspended_ids_for_test()?;
         Ok(InstanceStateSummary {
             registered,
             global_pause,
@@ -605,6 +689,7 @@ impl HostShared {
             config_facts,
             policy_identities,
             monitor_aliases,
+            monitored_aliases,
             worker_names,
             idle_emulators_held_stopped,
             idle_applications_held_closed,
@@ -616,6 +701,7 @@ impl HostShared {
             seeded_facts,
             link_handsets,
             state_handsets,
+            suspended_packages,
         })
     }
 }
@@ -632,8 +718,10 @@ impl HostShared {
 /// planner holds stopped, closed and queued; the configured emulator starts in configuration order
 /// (B1-1a); the instance table; (Workflow #513 B1-1b) `config.subsystems` with the
 /// configuration facts, the recognition bindings, the persons' waits and the seeded facts of each
-/// configured policy instance; and (Workflow #513 B1-H1) the handsets of the device-link watch's
-/// machine and of the device-state machine.
+/// configured policy instance; (Workflow #513 B1-H1) the handsets of the device-link watch's
+/// machine and of the device-state machine; and (Workflow #513 B1-3a, the coordinator's rulings
+/// 78 and 84) the suspended task packages, by `package_id`, and the aliases whose monitor is
+/// configured.
 #[cfg(test)]
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct InstanceStateSummary {
@@ -648,6 +736,8 @@ pub(crate) struct InstanceStateSummary {
     pub(crate) config_facts: BTreeMap<String, ContractFactValue>,
     pub(crate) policy_identities: Vec<[String; 4]>,
     pub(crate) monitor_aliases: Vec<String>,
+    /// Workflow #513 B1-3a (the coordinator's ruling 84): the aliases whose monitor is configured.
+    pub(crate) monitored_aliases: BTreeSet<String>,
     pub(crate) worker_names: BTreeSet<String>,
     pub(crate) idle_emulators_held_stopped: BTreeSet<String>,
     pub(crate) idle_applications_held_closed: BTreeSet<String>,
@@ -666,6 +756,9 @@ pub(crate) struct InstanceStateSummary {
     pub(crate) link_handsets: BTreeSet<String>,
     /// Workflow #513 B1-H1: the aliases of the handsets the device-state machine has.
     pub(crate) state_handsets: BTreeSet<String>,
+    /// Workflow #513 B1-3a (the coordinator's ruling 78): the suspended task packages, by
+    /// `package_id`.
+    pub(crate) suspended_packages: BTreeSet<String>,
 }
 
 /// Workflow #513 B1-1b, tests only: an active record of the summary's seeded facts: its content,

@@ -159,6 +159,10 @@ impl WorkerJob {
 pub(super) struct InstanceWorkers {
     senders: BTreeMap<InstanceId, mpsc::Sender<WorkerJob>>,
     threads: Vec<JoinHandle<RuntimeHostResult<()>>>,
+    /// Workflow #513 B1-3a: the threads of the workers of instances removed while the Runtime
+    /// runs, whose senders are gone, so each ends once its channel is empty; the shutdown joins
+    /// them with the others. They are no worker of a configured instance.
+    retired: Vec<JoinHandle<RuntimeHostResult<()>>>,
     /// #503 ISO-A, tests: by device key, the failure the next host claim of that device's worker
     /// ends with instead of its work (`RuntimeHost::fail_next_host_claim_for_test`).
     #[cfg(test)]
@@ -173,6 +177,12 @@ impl InstanceWorkers {
             .iter()
             .filter_map(|thread| thread.thread().name().map(str::to_owned))
             .collect()
+    }
+
+    /// Workflow #513 B1-3a, tests only: whether a worker takes the jobs of the device `device`.
+    #[cfg(test)]
+    pub(super) fn has_sender_for_test(&self, device: InstanceId) -> bool {
+        self.senders.contains_key(&device)
     }
 }
 
@@ -280,6 +290,37 @@ pub(super) fn spawn_added_instance_worker(
         &group_names,
         HostLocation::ApplyInstanceChange,
     )
+}
+
+/// Workflow #513 B1-3a (`instance_remove.rs`): the worker of an instance removed while the
+/// Runtime runs, alone on its device (`instance_id` its own device key, `instance_alias` its
+/// name's alias): its sender dropped, so the worker ends as at the shutdown once its channel is
+/// empty (the removal found nothing queued, leased or handed to it), and its thread set apart
+/// from the workers of the configured instances, to be joined at the shutdown. Nothing waits for
+/// it here. A device without a worker is the Runtime's own failure.
+pub(super) fn retire_instance_worker(
+    shared: &HostShared,
+    instance_id: InstanceId,
+    instance_alias: &str,
+) -> RuntimeHostResult<()> {
+    let name = format!("actingd-instance-{instance_alias}");
+    let mut workers = lock(&shared.instance_workers, HostLocation::StopInstanceWorkers)?;
+    if workers.senders.remove(&instance_id).is_none() {
+        return Err(RuntimeHostError::fatal(
+            HostCode::InstanceWorkerUnavailable,
+            HostLocation::ApplyInstanceChange,
+            RuntimeErrorCode::RuntimeHalted,
+        ));
+    }
+    if let Some(at) = workers
+        .threads
+        .iter()
+        .position(|thread| thread.thread().name() == Some(name.as_str()))
+    {
+        let thread = workers.threads.remove(at);
+        workers.retired.push(thread);
+    }
+    Ok(())
 }
 
 /// W-2: one worker's thread root. A closed channel (shutdown) ends it normally; a panic follows
@@ -811,7 +852,10 @@ impl HostShared {
         let threads = {
             let mut workers = lock(&self.instance_workers, HostLocation::StopInstanceWorkers)?;
             workers.senders.clear();
-            std::mem::take(&mut workers.threads)
+            // Workflow #513 B1-3a: the workers of instances removed while the Runtime ran too.
+            let mut threads = std::mem::take(&mut workers.threads);
+            threads.append(&mut workers.retired);
+            threads
         };
         let mut failure = None;
         for thread in threads {
