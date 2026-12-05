@@ -2415,6 +2415,8 @@ impl RuntimeHost {
             #[cfg(test)]
             removal_instance_fault_for_test: AtomicBool::new(false),
             #[cfg(test)]
+            queue_grant_hold_for_test: AtomicBool::new(false),
+            #[cfg(test)]
             observation_guard_hook_for_test: Mutex::new(None),
             #[cfg(test)]
             pause_persist_hook_for_test: Mutex::new(None),
@@ -7761,6 +7763,12 @@ struct HostShared {
     // (ruling 86).
     #[cfg(test)]
     removal_instance_fault_for_test: AtomicBool,
+    // Workflow #513 B1-3a, test only: while set the queue's grant (`pump`) grants nothing. A test
+    // that queues a claim bare (`queue_bare_claim_for_test`: an entry with no context, which no
+    // request of the product makes) sets it under the device's queue-order lock with the entry,
+    // so that the sweep's pump, which reads the context of the entry it grants, never chooses it.
+    #[cfg(test)]
+    queue_grant_hold_for_test: AtomicBool,
     #[cfg(test)]
     observation_guard_hook_for_test: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     #[cfg(test)]
