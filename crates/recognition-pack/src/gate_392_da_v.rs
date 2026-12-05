@@ -182,7 +182,7 @@ fn evaluator(assets: &Arc<Assets>) -> RecognitionEvaluator {
         ]
     });
     let pack = load_pack_from_json_str(&pack.to_string()).expect("pack loads");
-    let resolver: Arc<dyn AssetResolver> = Arc::clone(assets);
+    let resolver = Arc::clone(assets) as Arc<dyn AssetResolver>;
     RecognitionEvaluator::with_asset_resolver(pack, resolver).expect("evaluator")
 }
 
