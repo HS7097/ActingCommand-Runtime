@@ -9,6 +9,45 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.137
+
+本版是 v0.12.136 之后的 4 张 PR：#513 A3 #2084、#437 IB-S0 #2085、#392 #2082、#513 B1-3a #2083。
+接口：`actingd-config` [5, 46]（原 [5, 45]）、`runtime-client` [12, 22]（原 [12, 21]）；`ledger` [3, 12]、`package` [3, 41] 不变。退回 v0.12.136 不需要改配置。
+新的码和词：新码 `request_display_rule_view_completed`（成功）、`monitor_record_dropped`（信息，守护进程日志一行）。`display_problem` 多三个词 `base_undeclared`、`base_not_unique`、`rotation_unknown`；`instance_change_refused` 的问题值多一个 `instance_not_quiet`。退役 43 个码、21 个位置（都是 `agent_dispatcher` 那一套的），照码表合同标成退役，不从码表里删。
+**使用中的安装会碰到的**：
+- **配置文件里要是有 `agent_dispatcher` 这一节，升级前先去掉**：这一节和它的三个键（`max_attempts`、`max_session_ms`、`max_projection_events`）退役了，新版本读到它会拒（和别的未知成员一样）。没有这一节的配置照旧。
+- **三个 agent 会话请求（`StartAgentSession`、`ResumeAgentSession`、`RecordAgentResponse`）和 `AgentSessionStatus` 退役**：本仓和监控台都没有发送方。账本里已有的 7 类 `agent.*` 记录和它们的来源模块照旧读得出；给已登记频道发消息的那一套（`agent_wake`）不受影响。启动不再读这些记录，账本里留着没了结的会话也不再让启动失败。
+- **账本里留着「别名已不在配置里」的 monitor 设置时，启动不再失败**：这样的设置在启动时丢掉、补记一条清除、在守护进程日志里说一行（`monitor_record_dropped`），以后的启动不再提。以前走重启的路删掉一台设过 monitor 的实例，下一次启动会起不来。
+- **Runtime 能在运行中删一台模拟器实例了，但还没有命令会发它**：Lab 的 `instance remove` 是下一片。现在没有任何行为因此改变。
+- **修订 22 的两样只在被问到时才有**：事件页请求的 `with_sampling`、新请求 `DisplayRuleView`。本版里没有客户端发它们，不问的请求和回答逐字节不变。
+
+- **#513 A3 退役 `agent_dispatcher` 整套（#2084）**
+  - **为什么**：这一套（Runtime 自己开 agent 会话、记回答、到时上交）早就没有任何调用方，生产配置里也没有这一节；留着的只有启动时的恢复、一处「有没了结的会话而配置里没有这一节就启动失败」的检查和一批没人产生的码。
+  - **改了什么**：去掉宿主里的状态、启动时的恢复和补写、清扫、那处启动检查；去掉四个请求和三个结果；去掉配置节和它在清单、子系统行、键表里的行；只由它们产生的码照码表合同退役。`runtime-client` 修订 22、`actingd-config` 修订 46。
+  - **不变的**：账本的修订；7 类 `agent.*` 事件的类型、载荷和来源模块 `agent-dispatcher` 的读法；`agent_wake`。
+
+- **#392 事件页带取样证据、Runtime 答一帧按什么规则判（#2082，`runtime-client` 22）**
+  - **为什么**：监控台读到的效果意图里没有取样框，在真正更宽的画面上画点会差一个区的偏移；游戏根声明了布局而实例自己没声明规则时，客户端自己评估的几种形式不知道生效的是哪条规则。
+  - **取样证据**：事件页请求多一个可选的 `with_sampling`（缺省为假、为假时不序列化）。为真时，页里每条效果意图的公开载荷多带账本里记着的取样证据（`sampling`，原样）；记录里没有的不带；别的记录、游标、页的范围都不变。在线页、读池、离线的 `query_view_page`、内存索引都认；订阅不带。
+  - **规则**：新只读请求 `DisplayRuleView {instance_alias, game, frame_width, frame_height, base_width?, base_height?, rotation?}`，在 `ui` 通道的名单上，不记账本、不碰设备。回答规则来自哪里（`game_root`、`instance`、`none`），以及映射的种类（`identity`、`scale`、`translate`）或者门的拒绝本身（`unresolved`，就是那条 `display_map_unresolved` 的 outcome，值里有 `display_problem`、`stage`、帧和底的大小）。用的是真判一帧时的同一个函数和同一套取内嵌量的办法。
+  - **坐标底可以不给**：不给时取这款游戏已经准入的包的坐标空间。只有一种就用它；一个都没有答 `base_undeclared`（Runtime 重启以后、后台准入跑完以前会暂时这样，过一会儿再问）；不止一种答 `base_not_unique`。为此准入登记在内存里多记了每个包的游戏和坐标空间，不进账本，不改任何别的决定。
+  - **朝向可以不给**：实例声明了设备型号、规则又量在安全区上时，内嵌量要靠帧的朝向去找。带了确定的朝向就照真跑的判法答；不带（或带的是「来源没给」）答 `rotation_unknown`，意思是判不了，不表示真跑会被拒。别的实例不受这个成员影响。
+  - **新旧搭配**：声明不到 22 的 Runtime 解不了这两样，会断开连接；客户端只对清单里声明到 22 的 Runtime 发。
+  - **还没做的**：Lab 那三种客户端自己评估的形式（`do --capture --dry-run`、`ensure --capture`、`wait --capture`）改问这个请求，是下一片。
+
+- **#513 B1-3a 运行中删一台实例：Runtime 这一半（#2083）**
+  - **为什么**：加一台已经不用重启，删一台还要。这一片让 `ApplyInstanceChange` 的试算和应用接受「删」，并修掉删过的实例留下 monitor 设置会让启动失败的隐患。
+  - **范围**：只删不在设备组里的模拟器实例或夹具实例。手机和设备组的成员照旧答 `unsupported_change`、走重启的路。
+  - **先后**：能拒的先做完，这期间什么都不写、不关。最后一步是「判安静并关门」，在同一把锁里做：这台必须已暂停到 `released`、没有租约、没有任务在跑、队里没有人的请求（被暂停扣在队里的例行请求随删除一起结束），否则拒 `instance_not_quiet`，不等。关门以后点名这台的请求一律照「实例不存在」拒，不再给它建任何状态。然后关会话、记账（暂停行去掉、给别名记一条 monitor 清除、配置事实）、在一段策略锁里换内存、记完成。
+  - **关门以后不回头**：关门以后的任何失败都停下 Runtime，重启按新文件起、落到删完的状态。会话关不干净、资源确认不了时，先照现行规则把记录写下，再停下。
+  - **判据**：和用新文件重启一次以后的状态相同。删掉某款游戏的最后一台时，组合模式下这款游戏的包挂起状态一并去掉。Runtime 不替人停模拟器；同一个模拟器编号以后再加回来是一台新实例。
+  - **不变的**：`runtime-client`（修订 21 的形状里本来就有「删」）、`ledger`、`package`；Lab 的任何命令。
+
+- **#437 InputBridge 的封闭命令集、执行器、解析器（#2085）**
+  - **为什么**：接下来的安卓手机经设备端的 InputBridge 模块做触控和取图，这是那条路的第一片。
+  - **改了什么**：只在设备层加了没有调用方的代码：Runtime 能向这种手机发的六条命令（一个触控会话、四条只读状态、单帧取图）的封闭枚举，起子进程的执行器，回答和帧头的解析，点按结果的三类分法。说明里没写明的回答一律当读不出。
+  - **不变的**：没有接进任何后端，没有新的配置取值，不改任何行为。
+
 ## v0.12.136
 
 本版是 v0.12.135 之后的 3 张 PR：#437 GROUP-PROBE #2077、#503 REFRESH-MISS #2080、#479 IOS-INPUT #2079。
