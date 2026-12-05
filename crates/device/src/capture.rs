@@ -37,6 +37,11 @@ use std::time::{Duration, Instant, SystemTime};
 
 // Workflow #479 F-3a: an iOS handset's frame, one `acib screenshot` child per frame.
 mod acib;
+// Workflow #437 InputBridge S0: the closed command set, the runner and the readers of an Android
+// handset's InputBridge module. No backend calls them yet, so the allowance below is this module's
+// alone; the slice that wires it into the touch backend (S1) takes the allowance away.
+#[allow(dead_code)]
+mod inputbridge;
 mod nemu_input;
 // #402 RD-3: the scrcpy continuous-stream backend for real devices.
 mod scrcpy;
