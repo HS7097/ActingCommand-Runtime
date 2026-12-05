@@ -1147,6 +1147,26 @@ the wait for an evaluation to let the policy's lock go, and the records), each p
 connection's IO timeout, as its other long requests do. A receipt that does not come in time is
 `runtime_receipt_timeout`: an unconfirmed result, never "not applied".
 
+### The rule a frame is judged under
+
+Workflow #392 (since 0.12.137; `runtime-client` revision 22; the coordinator's rulings of 12-05;
+[display-adapter.md](display-adapter.md) section 11): `DisplayRuleView {instance_alias, game,
+frame_width, frame_height, base_width, base_height}`, a general read not on the `ui` list that
+records nothing and touches no device, answers `DisplayRuleViewed {view}`: `{rule_source,
+map_kind?, unresolved?}`. The Runtime settles the display layout rule as it settles a Lab request's
+for a package of `game` on the instance (the game root's own `display-layout.json`, else the
+instance's three keys, else none: `rule_source` `game_root`, `instance` or `none`) and builds the map
+of a frame of `frame_width` x `frame_height` for the base `base_width` x `base_height` with the frame
+gate's own function, for a frame that shows itself (no rotation, crop or insets): `map_kind`
+`identity`, `scale` or `translate` when the gate takes it, else `unresolved` `{code,
+display_problem?}`, the gate's refusal (`display_map_unresolved` and its word). A rule measured on
+the safe area, whose insets only a device's frames give, is answered as the gate answers a frame
+without insets (`safe_area_unavailable`). An alias no instance has is Denied `instance_unknown`; a
+game root's declaration that cannot be read or is not one refuses the read with the root's code
+(`standard_pack_root_unreadable`, `standard_pack_root_invalid`); a game that is no identifier is
+`invalid_arguments` and a size with a side of 0 `invalid_frame_dimensions`, each before anything is
+read. A client sends it only to a Runtime whose manifest declares `runtime-client` 22 or later.
+
 ### The variable values of a contained run
 
 Workflow #463 S3-8, S3-9 (register §1.444, since 0.12.68; `runtime-client` revision 11;

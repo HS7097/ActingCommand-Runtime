@@ -213,6 +213,8 @@ crate::outcome_codes! {
         // Workflow #513 B1-1a: a change of one instance's configuration entry, assessed (a dry
         // run) or applied.
         ApplyInstanceChangeCompleted => "request_apply_instance_change_completed": success / none,
+        // Workflow #392 (`runtime-client` 22): how the frame gate judges a frame of a size.
+        DisplayRuleViewCompleted => "request_display_rule_view_completed": success / none,
     }
 }
 

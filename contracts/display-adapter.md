@@ -996,12 +996,20 @@ translation", below).
   Workflow #392 DA-2b-C1 left to the next slice the client's own evaluating forms (`do --capture
   --dry-run`, `ensure --capture`, `wait --capture`), the frame files, `frame_coordinates` and the
   MCP front's descriptions, which Workflow #392 DA-2b-C1b does (above). Still left: the stored
-  scenes and the layout probe (section 14), which read no rule; the recording's refusals. A game
-  root that declares its own layout while its instance declares no rule: the three client forms
-  still evaluate as with no rule (the client reads its instance's rule alone, and where both
-  declare one it judges by the instance's), until the Runtime answers the rule in effect, which it
-  settles with its own function (the coordinator's ruling: a later slice, with an interface
-  revision).
+  scenes and the layout probe (section 14), which read no rule; the recording's refusals.
+- **The rule in effect** (Workflow #392, 0.12.137, `runtime-client` 22; the coordinator's rulings
+  of 12-05). The Runtime answers how its own frame gate judges a frame of a size on an instance for
+  a package of a game and a base (`DisplayRuleView`, [runtime-interface.md](runtime-interface.md),
+  "The rule a frame is judged under"): the rule settled as a Lab request's is and where it came
+  from (the game root, the instance, none), and the map's kind or the gate's refusal, by the gate's
+  own function (`lab_display_map_under`) for a frame read back from its picture, with no insets, so
+  a rule on the safe area answers `safe_area_unavailable`. The three client forms do not ask it in
+  this slice: they still read their instance's rule alone, so a game root that declares its own
+  layout while its instance declares no rule is still evaluated as with no rule, and where both
+  declare one it is judged by the instance's. A later slice has them ask it of a Runtime whose
+  manifest declares `runtime-client` 22 or later (the identity and a pure scale evaluated as now, a
+  translation refused `translation_unsupported`, a refusal refused with the answer's code) and read
+  the instance's three keys as now of one that declares less.
 
 ## 12 The Lab's offline scenes and the recording's size (DA-5cd)
 

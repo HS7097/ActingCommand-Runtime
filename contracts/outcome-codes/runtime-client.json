@@ -3990,6 +3990,14 @@
       "status": "active",
       "since": "0.12.131",
       "description": "A runtime client operation: ask the Runtime which one instance a configuration file changes against the configuration in use, as a dry run, or apply that change (ApplyInstanceChange, Workflow #513 B1-1a)."
+    },
+    "runtime_display_rule_view": {
+      "owner": "runtime-client",
+      "layer": "client",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.137",
+      "description": "A runtime client operation: ask how the Runtime's frame gate judges a frame of a size on an instance for a package of a game and a base, where the rule comes from and the map's kind or the gate's refusal (DisplayRuleView, Workflow #392)."
     }
   }
 }

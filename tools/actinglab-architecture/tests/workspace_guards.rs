@@ -2185,6 +2185,10 @@ const RUNTIME_OPEN_ORIGIN_OPERATIONS: &[&str] = &[
     // a general instruction that takes no origin gate here; the channel decides at the door (the
     // UI list does not hold it).
     "ApplyInstanceChange",
+    // Workflow #392 (`runtime-client` 22): how the frame gate judges a frame of a size on an
+    // instance, a general read that takes no origin gate here; the channel decides at the door
+    // (the UI list does not hold it).
+    "DisplayRuleView",
     // Workflow #384 D2-S5 (register §1.68): the fact refresh's waiting keys, a general read from
     // memory like Status.
     "FactRefreshStatus",

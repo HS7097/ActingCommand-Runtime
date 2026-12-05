@@ -811,6 +811,95 @@ impl HostShared {
         })
     }
 
+    /// Workflow #392 (`runtime-client` 22; `contracts/display-adapter.md` section 11, "The rule in
+    /// effect"): `DisplayRuleView`, how the Runtime's own frame gate judges a frame of `frame` size
+    /// (width, height) on the instance `instance_alias` for a package of `game` whose base is
+    /// `base`. The rule is settled as a Lab request's is ([`Self::run_display_layout`] over the
+    /// game root's own declaration, [`Self::game_display_layout`]), and where it came from is
+    /// answered; the frame's map is the frame gate's own (`lab_display_map_under`), of a frame
+    /// that shows itself, with no insets, so a rule on the safe area is answered as the gate
+    /// answers it without insets (`safe_area_unavailable`). The answer is the map's kind, or the
+    /// gate's refusal with its code and its `display_problem`. It touches no device and records
+    /// nothing. An alias no instance has is Denied `instance_unknown`; a declaration that cannot be
+    /// read or is not one, the root's code, as a Lab request is refused.
+    pub(super) fn display_rule_view(
+        &self,
+        instance_alias: &str,
+        game: &str,
+        frame: (u32, u32),
+        base: (u32, u32),
+    ) -> Result<OperationSuccess, RequestFailure> {
+        self.display_rule_view_read(instance_alias, game, frame, base)
+            .map(|view| OperationSuccess {
+                state: RuntimeReceiptState::Completed,
+                terminal: None,
+                result: RuntimeResult::DisplayRuleViewed { view },
+                failure_outcome: None,
+            })
+            .map_err(super::planning::planning_request_failure)
+    }
+
+    /// [`Self::display_rule_view`]'s answer.
+    fn display_rule_view_read(
+        &self,
+        instance_alias: &str,
+        game: &str,
+        frame: (u32, u32),
+        base: (u32, u32),
+    ) -> RuntimeHostResult<actingcommand_contract::DisplayRuleView> {
+        let known = lock(
+            &self.registered_instances,
+            HostLocation::ResolveRuntimeInstance,
+        )?
+        .values()
+        .any(|registered| registered.instance_alias == instance_alias);
+        if !known {
+            return Err(RuntimeHostError::request(
+                RuntimeErrorCode::InstanceUnknown,
+                HostLocation::ResolveRuntimeInstance,
+                RuntimeErrorCode::InstanceUnknown,
+            ));
+        }
+        let game_layout = self
+            .game_display_layout(game)
+            .map_err(|failure| failure.request_error(game))?;
+        let declared_by_game = game_layout.is_some();
+        let layout = self.run_display_layout(instance_alias, game, game_layout)?;
+        let rule_source = match (&layout, declared_by_game) {
+            (None, _) => actingcommand_contract::DisplayRuleSource::None,
+            (Some(_), true) => actingcommand_contract::DisplayRuleSource::GameRoot,
+            (Some(_), false) => actingcommand_contract::DisplayRuleSource::Instance,
+        };
+        Ok(
+            match actingcommand_execution_kernel::lab_display_map_under(
+                base,
+                frame,
+                layout.as_ref(),
+                None,
+            ) {
+                Ok(map) => actingcommand_contract::DisplayRuleView {
+                    rule_source,
+                    map_kind: Some(map.kind()),
+                    unresolved: None,
+                },
+                Err(refusal) => {
+                    let outcome = refusal.outcome();
+                    actingcommand_contract::DisplayRuleView {
+                        rule_source,
+                        map_kind: None,
+                        unresolved: Some(actingcommand_contract::DisplayRuleUnresolved {
+                            code: outcome.code().as_str().to_owned(),
+                            display_problem: outcome
+                                .value(actingcommand_display_adapter::DisplayProblem::VOCABULARY)
+                                .and_then(serde_json::Value::as_str)
+                                .map(str::to_owned),
+                        }),
+                    }
+                }
+            },
+        )
+    }
+
     /// Workflow #392 DA-2b-C1 fix round 1 (review item 3): the game root's own display declaration
     /// alone, `<root>/<game>/display-layout.json`, checked as the root reader checks it
     /// (`parse_standard_pack_display_layout`): none without a root or without the file (the game

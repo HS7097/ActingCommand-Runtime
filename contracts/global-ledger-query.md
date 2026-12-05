@@ -248,6 +248,24 @@ its child about 10 s after `actingctl.exe` changes) or after a rollback while an
 MCP front end still runs the newer client. There is no compatibility code (test
 phase, Alice 10-11).
 
+Workflow #392 (since 0.12.137, `runtime-client` 22; the coordinator's rulings of
+12-05): a page request may ask for its effect intents' sampling evidence
+(`RuntimeEventQueryPageRequest::with_sampling`, the optional request member
+`with_sampling: true`). On such a page each effect intent's public payload carries
+the input sampling evidence its record keeps, as recorded, in the member
+`sampling` (`PublicPayload::sampling`); an effect intent recorded without one and
+every other record carry none. The profiles whose rows carry a public payload
+(`ui`, `normal`) take it; `lab`, `verbose` and `forensic` rows carry the whole
+payload, the evidence in it, and stay as they are; `cli` and `concise` rows carry
+no payload. The selection, rows, views, cursor and read scope are those of the
+same page without it (only the response-byte limit, which counts the evidence,
+may let it hold fewer rows). Absent, the member is `false`: the request
+serializes and the page answers byte for byte as before. The offline view page
+(`ledger-forensics`' `query_view_page`) takes it alike; a subscription does not
+(its page request is the Runtime's own). A Runtime of 21 or lower cannot decode a
+request that names it, so a client sends it only to a Runtime whose manifest
+declares `runtime-client` 22 or later.
+
 #422 P32 B-1 (defined in 0.12.27; served from the release that carries P32 B-3):
 a contained run's status is folded from its facts by one contract function,
 `actingcommand_contract::run_summary::RunFold` (with `RunListingFacts` for a

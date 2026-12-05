@@ -340,7 +340,10 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   query without it is byte for byte that of 19 and answered as before, so [12, 20]. Workflow
 ///   #513 B1-1a (0.12.131) raises `max` to 21: the request kind `ApplyInstanceChange` with its
 ///   result, which no client of 20 sends; every earlier request is answered as before, so
-///   [12, 21].
+///   [12, 21]. Workflow #392 (0.12.137) raises `max` to 22: the page request member
+///   `with_sampling`, which only a page asking for its effect intents' sampling evidence sends (a
+///   page without it is byte for byte that of 21, its answer too), and the request kind
+///   `DisplayRuleView` with its result, which no client of 21 sends, so [12, 22].
 /// - `runtime-outcomes` [1, 1]: the new interface of model-378 §10.
 const V0120: &[(&str, [u64; 2])] = &[
     ("actingd-config", [5, 45]),
@@ -348,7 +351,7 @@ const V0120: &[(&str, [u64; 2])] = &[
     ("install-selection", [1, 1]),
     ("ledger", [3, 12]),
     ("package", [3, 41]),
-    ("runtime-client", [12, 21]),
+    ("runtime-client", [12, 22]),
     ("runtime-outcomes", [1, 1]),
 ];
 

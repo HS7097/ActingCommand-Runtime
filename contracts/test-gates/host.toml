@@ -5839,3 +5839,14 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_503_refresh_miss::refresh_miss_h2_a_check_that_finds_the_package_files_changed_starts_the_count_again",
 ]
 incident = ["#503 REFRESH-MISS"]
+
+# Workflow #392 (0.12.137; the coordinator's rulings of 12-05; runtime-client 22; contracts/runtime-interface.md, The rule a frame is judged under; contracts/display-adapter.md section 11, The rule in effect): DisplayRuleView answers how the Runtime's own frame gate judges a frame of a size on an instance for a package of a game and a base, the rule settled as a Lab request's (the game root's declaration, else the instance's rule, else none) and the gate's own map of a frame that shows itself with no insets. On DA-2b-C1's Lab host (one instance whose frames are the test's size, the neutral game's 1280x720 package), each answer is compared in the same fixture with the gate's judgement of a real frame of that size, one observe --capture of the package: 1280x720 without a rule is none and identity (the projection the device frame, the base); 1920x1080 without a rule none and scale (the projection the base); 1560x720 under the instance's rule by height instance and translate, and 1334x750 under the game root's declaration by height beside the instance's rule by width game_root and translate (each projection a scale frame, not the base); 1560x720 without a rule none and display_map_unresolved with layout_undeclared, and under the instance's rule by height on the safe area with a device model declared instance and display_map_unresolved with safe_area_unavailable, each observation refused with the same code and word; an alias no instance has is refused instance_unknown.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_392_rev22::rev22_the_identity_is_answered_as_the_gate_judges_the_frame",
+    "actingcommand-runtime-host::lib::tests::gate_392_rev22::rev22_a_pure_scale_is_answered_as_the_gate_judges_the_frame",
+    "actingcommand-runtime-host::lib::tests::gate_392_rev22::rev22_a_translation_is_answered_with_its_rules_source_as_the_gate_judges_the_frame",
+    "actingcommand-runtime-host::lib::tests::gate_392_rev22::rev22_a_frame_the_gate_refuses_is_answered_with_its_code_and_word",
+]
+incident = ["#392"]

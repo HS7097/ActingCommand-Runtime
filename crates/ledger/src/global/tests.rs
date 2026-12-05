@@ -3307,3 +3307,7 @@ mod gate_503_fr1;
 // writer's history read on both stores (the SQLite view pages are the forensics crate's gate).
 #[path = "tests/gate_512.rs"]
 mod gate_512;
+// Workflow #392 (`runtime-client` 22): a page asked `with_sampling` on the segment store carries each
+// effect intent's sampling evidence (the SQLite view pages are the forensics crate's gate).
+#[path = "tests/gate_392_rev22.rs"]
+mod gate_392_rev22;

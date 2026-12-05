@@ -15,22 +15,22 @@ every code of its fragment, retired ones included, sorted by code, with its cate
 `since`, status (a retired code with the code that replaces it, where it names one), review, text
 (`written` when both texts are written, else `TBD`) and the first sentence of its description, cut
 at a space within 160 characters and then ending in `…`. The index holds codes only: the catalog's
-1786 locations are not in it, and 11 of the header's 41 owners have no fragment file and so no file
+1787 locations are not in it, and 11 of the header's 41 owners have no fragment file and so no file
 here.
 
 ## Codes by status
 
 | Status | Codes |
 |---|---:|
-| active | 4049 |
+| active | 4050 |
 | retired | 95 |
-| all | 4144 |
+| all | 4145 |
 
 ## Active codes by category
 
 | Category | Codes |
 |---|---:|
-| success | 126 |
+| success | 127 |
 | info | 256 |
 | warning | 213 |
 | error | 3439 |
@@ -40,12 +40,12 @@ here.
 
 | Active codes | Codes |
 |---|---:|
-| `common_causes` and `handling` both written | 907 |
+| `common_causes` and `handling` both written | 908 |
 | one of the two written, the other `TBD` or empty | 4 |
 | neither written (`TBD` or empty) | 3138 |
 | `settled` | 153 |
-| `pending` | 3896 |
-| all active codes | 4049 |
+| `pending` | 3897 |
+| all active codes | 4050 |
 
 ## By owner
 
@@ -57,7 +57,7 @@ here.
 | [actinglab-mcp](actinglab-mcp.md) | 3 | 2 | 2 | 0 |
 | [actingledger](actingledger.md) | 4 | 4 | 0 | 0 |
 | [artifact-store](artifact-store.md) | 78 | 78 | 3 | 0 |
-| [contract](contract.md) | 932 | 908 | 168 | 32 |
+| [contract](contract.md) | 933 | 909 | 169 | 32 |
 | [device](device.md) | 34 | 34 | 28 | 23 |
 | [display-adapter](display-adapter.md) | 2 | 2 | 1 | 0 |
 | [execution-kernel](execution-kernel.md) | 216 | 213 | 43 | 0 |
@@ -81,4 +81,4 @@ here.
 | [scheduler](scheduler.md) | 14 | 14 | 0 | 0 |
 | [selection-policy](selection-policy.md) | 27 | 27 | 0 | 0 |
 | [vision-ffi](vision-ffi.md) | 4 | 4 | 1 | 0 |
-| all | 4144 | 4049 | 907 | 153 |
+| all | 4145 | 4050 | 908 | 153 |
