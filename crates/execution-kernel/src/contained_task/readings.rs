@@ -1081,9 +1081,10 @@ impl PreparedContainedTask {
 }
 
 // SCH-M CF-2: a countdown mark (`timestamp_ms`) and its agreement over the frames' instants.
+// Workflow #479 IOS-BLACK fix round 1: `gate_479_ios_black` borrows its package and frames.
 #[cfg(test)]
 #[path = "gate_405_cf2.rs"]
-mod gate_405_cf2;
+pub(super) mod gate_405_cf2;
 
 // Workflow #506 S5: a declared word and a check of the page that stand for a mark's number, and a
 // sold-out card's 0 as a list and a select read it.

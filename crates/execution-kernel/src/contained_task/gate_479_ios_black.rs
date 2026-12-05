@@ -23,7 +23,7 @@
 // confirmation took, ends the run with that capture's failure as before, the run reaching no
 // `Finalizing` (`gate_405_cf2`'s countdown package and its agreement of three frames).
 
-use super::gate_405_cf2::{
+use super::readings::gate_405_cf2::{
     FRAMES, INTERVAL_MS, WIDTH, colour, countdown_mark, open_task, prepared as reading_task,
     timestamp_value,
 };
