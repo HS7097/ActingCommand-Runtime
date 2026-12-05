@@ -746,8 +746,16 @@ impl RuntimeHost {
             scheduler
                 .remove_queued_for_instance(instance_id)
                 .map_err(|error| RuntimeHostError::scheduler(at, &error))?;
+            shared
+                .queue_grant_hold_for_test
+                .store(false, Ordering::Release);
             return Ok(());
         };
+        // The entry has no context, which the queue's grant reads: no pump may choose it. Set
+        // under the queue-order lock, which a pump holds while it chooses and grants.
+        shared
+            .queue_grant_hold_for_test
+            .store(true, Ordering::Release);
         let issuer = shared.events.issuer();
         let claim = ClaimRequest {
             request_id: *issuer
