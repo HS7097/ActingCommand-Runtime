@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // Workflow #422 LN-4 (LEAN-L model §3.2 step 5, §3.6, §5.1 row LN-4; `contracts/ledger-observer.md`
-// §11.5, §11.6): the policy host's decision memory, the agent dispatcher and the monitor registry
-// load from their tagged records. A start without the marker replays once and writes one value
-// record per key, then the marker; a later start loads from the records the index names.
+// §11.5, §11.6): the policy host's decision memory and the monitor registry load from their
+// tagged records. A start without the marker replays once and writes one value record per key,
+// then the marker; a later start loads from the records the index names.
 // Workflow #422 LN-4 (coordinator ruling 2, 10-26): the dispatch journal is bounded, never by the
 // event count, and a loading start reads it from the dispatches the records name.
+// Workflow #513 A3 retired the agent dispatcher, the third tagged state these tests loaded, with
+// the live wake obligation the fixture wrote for it.
 //
 // The history is the ledger crate's synthetic ledger (LN-1) with the fixture's own records after
-// it: one settled run of a dispatch pair (its decision memory and its activity state), one live
-// wake obligation and the monitor registry's import.
+// it: one settled run of a dispatch pair (its decision memory and its activity state) and the
+// monitor registry's import.
 //
 // Workflow #454 fix 1 (register §1.348; brief rd-1113/brief-1685-fix1.md, point 3): on a new root,
 // what the Runtime says of its own start in its program fact `config.start`, start by start (the
@@ -17,7 +19,6 @@
 
 use super::lean_scale::{formal_root, scale_instance_id};
 use super::*;
-use crate::agent_dispatcher::AgentDispatcherState;
 use crate::monitor::MonitorRegistry;
 use actingcommand_contract::{
     CONFIG_START_FACT_KEY, ConfigParameter, ConfigParameterSource, FactScalar,
@@ -32,20 +33,17 @@ use actingcommand_runtime_database::{MaintenanceLimits, RuntimeDatabase};
 // The host test configuration's salt (`config`), also the State database's bootstrap seed.
 const SALT: &[u8] = b"runtime-host-test-salt";
 const SYNTHETIC_RECORDS: u64 = 2_000;
-// The `state` keys the three loads read.
-const TAGGED_PREFIXES: [&str; 5] = [
+// The `state` keys the loads read.
+const TAGGED_PREFIXES: [&str; 4] = [
     "decision_memory/",
     "activity_memory/",
-    "wake/",
     "monitor_import",
     "monitor/",
 ];
 
 fn start_host(root: &TempDir, clock: &Arc<ManualRuntimeClock>) -> RuntimeHost {
     RuntimeHost::start(
-        config(root)
-            .with_runtime_clock(clock.clone())
-            .with_agent_dispatcher(AgentDispatcherConfig::new(2, 60_000, 2).expect("agent config")),
+        config(root).with_runtime_clock(clock.clone()),
         Arc::new(FakeProvider::one(
             POLICY_INSTANCE_ALIAS,
             scale_instance_id(),
@@ -108,7 +106,7 @@ fn markers(host: &RuntimeHost) -> Vec<Option<String>> {
     .collect()
 }
 
-// The host's three tagged states equal what today's recoveries rebuild from the whole history.
+// The host's tagged states equal what today's recoveries rebuild from the whole history.
 fn assert_equals_todays_recovery(host: &RuntimeHost, start: &str) {
     let (held, replayed, _) = host
         .decision_memory_for_test()
@@ -119,11 +117,6 @@ fn assert_equals_todays_recovery(host: &RuntimeHost, start: &str) {
         2,
         "{start}: the pair's and its activity profile's state"
     );
-    let (agent_matches, agent_maps) = host
-        .agent_dispatcher_state_for_test()
-        .expect("the agent dispatcher");
-    assert!(agent_matches, "{start}: the agent dispatcher");
-    assert_eq!(agent_maps[0], 1, "{start}: the live wake");
     let (monitor, replayed_monitor) = host.monitor_state_for_test().expect("the monitor registry");
     assert_eq!(monitor, replayed_monitor, "{start}: the monitor registry");
     assert!(monitor.1.is_some(), "{start}: the import");
@@ -134,13 +127,13 @@ fn assert_equals_todays_recovery(host: &RuntimeHost, start: &str) {
 // earlier epoch to seed and writes no marker. The next start finds history and no marker: it
 // replays once, writes one value record per key and the marker (`ledger_tagged_state_seeded`).
 // The start after it loads: it writes no value record, and its decision memory, dispatch
-// journal, agent dispatcher and monitor registry equal today's whole-history recoveries.
+// journal and monitor registry equal today's whole-history recoveries.
 #[test]
 fn ln4_a_seed_then_load_equals_todays_recovery_on_the_synthetic_ledger() {
     let root = synthetic_root();
     let clock = Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0));
 
-    // The fixture's records: a settled run of one pair, a live wake and the registry's import.
+    // The fixture's records: a settled run of one pair and the registry's import.
     let host = start_host(&root, &clock);
     host.activate_policy_catalog(&budget_policy_sources(1))
         .expect("activate the catalog");
@@ -156,16 +149,6 @@ fn ln4_a_seed_then_load_equals_todays_recovery_on_the_synthetic_ledger() {
     clock.advance(75_000);
     host.record_policy_dispatch_outcome(&intent.decision_id, &PolicyExecutionInput::Succeeded)
         .expect("the settlement");
-    host.record_policy_planning_signal(PolicyPlanningSignalEventData {
-        signal_id: "signal:ln4-live-wake".to_owned(),
-        instance_id: POLICY_INSTANCE_ALIAS.to_owned(),
-        task_id: None,
-        kind: PolicyPlanningSignalKind::TimelineReached,
-        outcome: planning_signal_outcome(PolicyPlanningSignalKind::TimelineReached),
-        observed_at_unix_ms: POLICY_NOW_UNIX_MS + 75_000,
-        detection_budget: None,
-    })
-    .expect("the planning signal");
     assert!(
         markers(&host).is_empty(),
         "a root's first start has no earlier epoch to seed and writes no marker"
@@ -210,11 +193,12 @@ fn ln4_a_seed_then_load_equals_todays_recovery_on_the_synthetic_ledger() {
 }
 
 // LN-4 test row 2: a second start reads no typed history for the tagged state. On the root the
-// first test's history leaves (synthetic history, a settled run, a live wake, the import), the
-// four loads a marked start runs (the monitor registry, the decision memory, the dispatch journal
-// and the agent dispatcher) read nothing but the index rows, the records they name and the run's
-// execution between its admission and its completion: the writer's largest read is at most the
-// rows read (`writer_largest_read_events` <= index rows), and no read scans the whole ledger.
+// first test's history leaves (synthetic history, a settled run, the import), the three loads a
+// marked start runs (the monitor registry, the decision memory and the dispatch journal; Workflow
+// #513 A3 retired the agent dispatcher's) read nothing but the index rows, the records they name
+// and the run's execution between its admission and its completion: the writer's largest read is
+// at most the rows read (`writer_largest_read_events` <= index rows), and no read scans the whole
+// ledger.
 #[test]
 fn ln4_b_a_loading_start_reads_no_typed_history_for_the_tagged_state() {
     let root = synthetic_root();
@@ -234,16 +218,6 @@ fn ln4_b_a_loading_start_reads_no_typed_history_for_the_tagged_state() {
     clock.advance(75_000);
     host.record_policy_dispatch_outcome(&intent.decision_id, &PolicyExecutionInput::Succeeded)
         .expect("the settlement");
-    host.record_policy_planning_signal(PolicyPlanningSignalEventData {
-        signal_id: "signal:ln4-load-reads".to_owned(),
-        instance_id: POLICY_INSTANCE_ALIAS.to_owned(),
-        task_id: None,
-        kind: PolicyPlanningSignalKind::TimelineReached,
-        outcome: planning_signal_outcome(PolicyPlanningSignalKind::TimelineReached),
-        observed_at_unix_ms: POLICY_NOW_UNIX_MS + 75_000,
-        detection_budget: None,
-    })
-    .expect("the planning signal");
     host.close().expect("close the host");
 
     // The closed root's writer, with no Runtime around it.
@@ -283,8 +257,6 @@ fn ln4_b_a_loading_start_reads_no_typed_history_for_the_tagged_state() {
         crate::policy_host::load_decision_memory_for_test(&ledger).expect("the decision memory");
     let journal = crate::policy_host::load_dispatch_journal_for_test(root.path(), state, &ledger)
         .expect("the dispatch journal loads");
-    let agent = AgentDispatcherState::load(&ledger, crate::recovery_read::RECOVERY_PAGE_EVENTS)
-        .expect("the agent dispatcher loads");
     let peak = ledger.take_writer_peak();
 
     let rows = TAGGED_PREFIXES
@@ -299,8 +271,7 @@ fn ln4_b_a_loading_start_reads_no_typed_history_for_the_tagged_state() {
         .sum::<usize>();
     assert_eq!(decision_memory, 2, "the pair's and its activity's records");
     assert_eq!(journal, 1, "the pair's latest completed run");
-    assert_eq!(agent.map_sizes_for_test()[0], 1, "the live wake");
-    assert!(rows >= 4, "the rows read: {rows}");
+    assert!(rows >= 3, "the rows read: {rows}");
     assert!(
         peak.largest_read_events <= u64::try_from(rows).expect("rows"),
         "the largest read {} is within the {rows} index rows: {peak:?}",

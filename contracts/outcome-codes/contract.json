@@ -6348,11 +6348,12 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "Runtime contract validation refused a value: invalid agent session context.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137, runtime-client 22): the receipt check of the results AgentSessionOpened and AgentSessionObserved went with the results and their requests. Was: runtime contract validation refused a value: invalid agent session context.",
+      "common_causes": "None since 0.12.137: nothing emits it.",
+      "handling": "None in 0.12.137 and later: the code is no longer emitted."
     },
     "invalid_agent_session_status": {
       "category": "error",
@@ -6368,11 +6369,12 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "Runtime contract validation refused a value: invalid agent session status.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137, runtime-client 22): the receipt check of the result AgentResponseRecorded went with the result and its request. Was: runtime contract validation refused a value: invalid agent session status.",
+      "common_causes": "None since 0.12.137: nothing emits it.",
+      "handling": "None in 0.12.137 and later: the code is no longer emitted."
     },
     "invalid_proposal_preview": {
       "category": "error",
@@ -16245,11 +16247,12 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "A code several owners emit with one meaning (contract-owned, A2a D3): agent dispatcher config invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137, actingd-config revision 46): the section agent_dispatcher is retired, so no value of it is checked; a configuration that still names it is refused as an unknown member (config_decode_failed). Was: a code several owners emit with one meaning (contract-owned, A2a D3): agent dispatcher config invalid.",
+      "common_causes": "Before 0.12.137: an agent_dispatcher value outside its range.",
+      "handling": "None in 0.12.137 and later: the code is no longer emitted. Remove agent_dispatcher from the configuration before deploying 0.12.137 or later."
     },
     "execution_backend_registry_incomplete": {
       "category": "error",
@@ -17139,11 +17142,12 @@
       "uncertain": false,
       "values": {},
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "A completed receipt of a StartAgentSession request: the Runtime did what the request asked. Workflow #378 A4: one success code per request kind.",
-      "common_causes": "The request succeeded.",
-      "handling": "Nothing to do; the result carries the answer."
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137, runtime-client 22): the request kind StartAgentSession is removed with the agent dispatcher, so no receipt carries it. Was: a completed receipt of a StartAgentSession request: the Runtime did what the request asked. Workflow #378 A4: one success code per request kind.",
+      "common_causes": "None since 0.12.137: nothing emits it.",
+      "handling": "None in 0.12.137 and later: the code is no longer emitted."
     },
     "request_resume_agent_session_completed": {
       "category": "success",
@@ -17153,11 +17157,12 @@
       "uncertain": false,
       "values": {},
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "A completed receipt of a ResumeAgentSession request: the Runtime did what the request asked. Workflow #378 A4: one success code per request kind.",
-      "common_causes": "The request succeeded.",
-      "handling": "Nothing to do; the result carries the answer."
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137, runtime-client 22): the request kind ResumeAgentSession is removed with the agent dispatcher, so no receipt carries it. Was: a completed receipt of a ResumeAgentSession request: the Runtime did what the request asked. Workflow #378 A4: one success code per request kind.",
+      "common_causes": "None since 0.12.137: nothing emits it.",
+      "handling": "None in 0.12.137 and later: the code is no longer emitted."
     },
     "request_agent_session_status_completed": {
       "category": "success",
@@ -17167,11 +17172,12 @@
       "uncertain": false,
       "values": {},
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "A completed receipt of a AgentSessionStatus request: the Runtime did what the request asked. Workflow #378 A4: one success code per request kind.",
-      "common_causes": "The request succeeded.",
-      "handling": "Nothing to do; the result carries the answer."
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137, runtime-client 22): the request kind AgentSessionStatus is removed with the agent dispatcher, so no receipt carries it. Was: a completed receipt of a AgentSessionStatus request: the Runtime did what the request asked. Workflow #378 A4: one success code per request kind.",
+      "common_causes": "None since 0.12.137: nothing emits it.",
+      "handling": "None in 0.12.137 and later: the code is no longer emitted."
     },
     "request_record_agent_response_completed": {
       "category": "success",
@@ -17181,11 +17187,12 @@
       "uncertain": false,
       "values": {},
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "A completed receipt of a RecordAgentResponse request: the Runtime did what the request asked. Workflow #378 A4: one success code per request kind.",
-      "common_causes": "The request succeeded.",
-      "handling": "Nothing to do; the result carries the answer."
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137, runtime-client 22): the request kind RecordAgentResponse is removed with the agent dispatcher, so no receipt carries it. Was: a completed receipt of a RecordAgentResponse request: the Runtime did what the request asked. Workflow #378 A4: one success code per request kind.",
+      "common_causes": "None since 0.12.137: nothing emits it.",
+      "handling": "None in 0.12.137 and later: the code is no longer emitted."
     },
     "request_prepare_strategic_report_completed": {
       "category": "success",
@@ -18788,9 +18795,10 @@
       "owner": "contract",
       "layer": "contract",
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): record agent response."
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137, runtime-client 22) with the request kind RecordAgentResponse. Was: an operation several owners name with one meaning (contract-owned, A2a D3): record agent response."
     },
     "record_approval_decision": {
       "owner": "contract",
@@ -18876,9 +18884,10 @@
       "owner": "contract",
       "layer": "contract",
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): resume agent session."
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137, runtime-client 22) with the request kind ResumeAgentSession. Was: an operation several owners name with one meaning (contract-owned, A2a D3): resume agent session."
     },
     "resume_scheduling": {
       "owner": "contract",
@@ -18916,9 +18925,10 @@
       "owner": "contract",
       "layer": "contract",
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): start agent session."
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137, runtime-client 22) with the request kind StartAgentSession. Was: an operation several owners name with one meaning (contract-owned, A2a D3): start agent session."
     },
     "subscribe_runtime_events": {
       "owner": "contract",

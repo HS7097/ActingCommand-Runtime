@@ -61,7 +61,8 @@ actingcommand_contract::outcome_codes! {
         RuntimeContainedTaskCancelWaitInvalid => "runtime_contained_task_cancel_wait_invalid": error / none,
         RuntimeContainedTaskRecoveryRequired => "runtime_contained_task_recovery_required": error / none,
         RuntimeContainedTaskCancellationIdentityMismatch => "runtime_contained_task_cancellation_identity_mismatch": error / none,
-        AgentResponseInvalid => "agent_response_invalid": error / none,
+        // Workflow #513 A3 (0.12.137): `agent_response_invalid` is retired with
+        // `record_agent_response`.
         StrategicReportRequestInvalid => "strategic_report_request_invalid": error / none,
         ForwardProjectionConfigInvalid => "forward_projection_config_invalid": error / none,
         ForwardProjectionRequestInvalid => "forward_projection_request_invalid": error / none,
@@ -291,7 +292,7 @@ actingcommand_contract::outcome_locations! {
         ApplicationLifecycle => "application_lifecycle",
         RecoverContainedTaskTimeout => "recover_contained_task_timeout",
         RuntimeInput => "runtime_input",
-        AgentSessionStatus => "agent_session_status",
+        // Workflow #513 A3 (0.12.137): `agent_session_status` is retired with its request.
         SummarizeRun => "summarize_run",
         MatchDiagnosticSignatures => "match_diagnostic_signatures",
         BeginResourceAuthoring => "begin_resource_authoring",

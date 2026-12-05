@@ -406,10 +406,6 @@ runtime_operation_kinds! {
     RecordDebugEvent,
     ReleaseLabPin,
     RecordClientAction,
-    StartAgentSession,
-    ResumeAgentSession,
-    AgentSessionStatus,
-    RecordAgentResponse,
     PrepareStrategicReport,
     ProjectPolicyForward,
     AssessPredictiveMaintenance,
@@ -520,11 +516,9 @@ impl RuntimeOperationKind {
             // Workflow #513 B1-1a: the Runtime reads its own configuration again and changes one
             // instance by it, as `ConfigureSettings` changes a setting; not on the UI list.
             | Self::ApplyInstanceChange => GENERAL_INSTRUCTION,
-            // Option one, authoring: the agent planning session and the packaging tools.
-            Self::StartAgentSession
-            | Self::ResumeAgentSession
-            | Self::RecordAgentResponse
-            | Self::PromoteProposal
+            // Option one, authoring: the agent planning session and the packaging tools (Workflow
+            // #513 A3 retired the agent dispatcher's three instructions and its read).
+            Self::PromoteProposal
             | Self::PrepareStrategicReport
             | Self::AssessPredictiveMaintenance => AUTHORING_INSTRUCTION,
             Self::ProjectPolicyForward
@@ -533,9 +527,7 @@ impl RuntimeOperationKind {
             | Self::MatchDiagnosticSignatures
             | Self::DebugPackage
             | Self::ExportEvidence => AUTHORING_RECORDED_READ,
-            Self::AgentSessionStatus | Self::ProjectPolicyInputIdentity | Self::CompileProposal => {
-                AUTHORING_QUERY
-            }
+            Self::ProjectPolicyInputIdentity | Self::CompileProposal => AUTHORING_QUERY,
             Self::RecordAuthoringEvent => AUTHORING_OPERATION,
             // Option two, debugging: what only the Runtime itself could do before.
             Self::RunContainedTask
@@ -700,10 +692,6 @@ impl RuntimeOperationKind {
             Self::RecordDebugEvent => Some(ReceiptCode::RecordDebugEventCompleted.code()),
             Self::ReleaseLabPin => Some(ReceiptCode::ReleaseLabPinCompleted.code()),
             Self::RecordClientAction => Some(ReceiptCode::RecordClientActionCompleted.code()),
-            Self::StartAgentSession => Some(ReceiptCode::StartAgentSessionCompleted.code()),
-            Self::ResumeAgentSession => Some(ReceiptCode::ResumeAgentSessionCompleted.code()),
-            Self::AgentSessionStatus => Some(ReceiptCode::AgentSessionStatusCompleted.code()),
-            Self::RecordAgentResponse => Some(ReceiptCode::RecordAgentResponseCompleted.code()),
             Self::PrepareStrategicReport => {
                 Some(ReceiptCode::PrepareStrategicReportCompleted.code())
             }
@@ -820,10 +808,6 @@ impl RuntimeOperation {
             Self::RecordDebugEvent { .. } => Kind::RecordDebugEvent,
             Self::ReleaseLabPin { .. } => Kind::ReleaseLabPin,
             Self::RecordClientAction { .. } => Kind::RecordClientAction,
-            Self::StartAgentSession { .. } => Kind::StartAgentSession,
-            Self::ResumeAgentSession { .. } => Kind::ResumeAgentSession,
-            Self::AgentSessionStatus { .. } => Kind::AgentSessionStatus,
-            Self::RecordAgentResponse { .. } => Kind::RecordAgentResponse,
             Self::PrepareStrategicReport { .. } => Kind::PrepareStrategicReport,
             Self::ProjectPolicyForward { .. } => Kind::ProjectPolicyForward,
             Self::AssessPredictiveMaintenance { .. } => Kind::AssessPredictiveMaintenance,
@@ -940,14 +924,10 @@ mod tests {
             // instruction the three counters send, recorded through G14.
             K::ConfigureSettings => (General, Some(Instruction), true),
             // section 2.2 option one, authoring.
-            K::StartAgentSession => (Lab(Authoring), Some(Instruction), true),
-            K::ResumeAgentSession => (Lab(Authoring), Some(Instruction), true),
-            K::RecordAgentResponse => (Lab(Authoring), Some(Instruction), true),
             K::PromoteProposal => (Lab(Authoring), Some(Instruction), true),
             K::PrepareStrategicReport => (Lab(Authoring), Some(Instruction), true),
             K::AssessPredictiveMaintenance => (Lab(Authoring), Some(Instruction), true),
             K::ProjectPolicyForward => (Lab(Authoring), Some(Read), true),
-            K::AgentSessionStatus => (Lab(Authoring), Some(Read), false),
             K::ProjectPolicyInputIdentity => (Lab(Authoring), Some(Read), false),
             K::CompileProposal => (Lab(Authoring), Some(Read), false),
             K::ObserveContainedPage => (Lab(Authoring), Some(Read), true),

@@ -83,7 +83,6 @@ const fn global(family: GlobalFamily, code: Code) -> GlobalCode {
 pub(crate) const GLOBAL_CODES: &[GlobalCode] = &[
     // The ledger.
     global(GlobalFamily::Ledger, RuntimeErrorCode::LedgerFailure.code()),
-    global(GlobalFamily::Ledger, HostCode::AgentLedgerFailure.code()),
     global(GlobalFamily::Ledger, HostCode::MonitorLedgerFailure.code()),
     global(
         GlobalFamily::Ledger,
@@ -175,10 +174,6 @@ pub(crate) const GLOBAL_CODES: &[GlobalCode] = &[
     ),
     global(
         GlobalFamily::Configuration,
-        HostCode::AgentDispatcherConfigMissing.code(),
-    ),
-    global(
-        GlobalFamily::Configuration,
         HostCode::PolicyInputsUnconfigured.code(),
     ),
     global(
@@ -204,10 +199,6 @@ pub(crate) const GLOBAL_CODES: &[GlobalCode] = &[
     global(
         GlobalFamily::Configuration,
         SharedCode::EffectiveConfigurationTooLarge.code(),
-    ),
-    global(
-        GlobalFamily::Configuration,
-        SharedCode::AgentDispatcherConfigInvalid.code(),
     ),
     global(
         GlobalFamily::Configuration,
@@ -364,10 +355,6 @@ pub(crate) const GLOBAL_CODES: &[GlobalCode] = &[
     ),
     global(GlobalFamily::Identifier, HostCode::RunIdIssueFailed.code()),
     global(GlobalFamily::Identifier, HostCode::TaskIdIssueFailed.code()),
-    global(
-        GlobalFamily::Identifier,
-        HostCode::AgentWakeIssueFailed.code(),
-    ),
     global(
         GlobalFamily::Identifier,
         HostCode::ReadonlyCapabilityIssueFailed.code(),

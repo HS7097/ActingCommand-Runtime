@@ -164,10 +164,9 @@ crate::outcome_codes! {
         RecordDebugEventCompleted => "request_record_debug_event_completed": success / none,
         ReleaseLabPinCompleted => "request_release_lab_pin_completed": success / none,
         RecordClientActionCompleted => "request_record_client_action_completed": success / none,
-        StartAgentSessionCompleted => "request_start_agent_session_completed": success / none,
-        ResumeAgentSessionCompleted => "request_resume_agent_session_completed": success / none,
-        AgentSessionStatusCompleted => "request_agent_session_status_completed": success / none,
-        RecordAgentResponseCompleted => "request_record_agent_response_completed": success / none,
+        // Workflow #513 A3 (0.12.137): the success codes of `StartAgentSession`,
+        // `ResumeAgentSession`, `AgentSessionStatus` and `RecordAgentResponse` are retired with
+        // the four request kinds.
         PrepareStrategicReportCompleted => "request_prepare_strategic_report_completed": success / none,
         ProjectPolicyForwardCompleted => "request_project_policy_forward_completed": success / none,
         AssessPredictiveMaintenanceCompleted => "request_assess_predictive_maintenance_completed": success / none,
@@ -283,7 +282,8 @@ crate::outcome_codes! {
         /// #378 A6a: the runtime host emits it and the watchdog reads it from a start's terminal
         /// outcome (`panic_unrecovered`), so it is the contract's (it was the runtime host's).
         RuntimeRestartRequired => "runtime_restart_required": error / none,
-        AgentDispatcherConfigInvalid => "agent_dispatcher_config_invalid": error / none,
+        // Workflow #513 A3 (0.12.137): `agent_dispatcher_config_invalid` is retired with the
+        // `agent_dispatcher` section (`actingd-config` revision 46).
         AgentResponseSessionMismatch => "agent_response_session_mismatch": error / none,
         AgentSessionNotActive => "agent_session_not_active": error / none,
         ApplicationBackendOperationFailed => "application_backend_operation_failed": error / environment_fault,
@@ -718,8 +718,9 @@ crate::outcome_codes! {
         InvalidLabOperationReceipt => "invalid_lab_operation_receipt": error / none,
         InvalidContainedTaskResult => "invalid_contained_task_result": error / none,
         InvalidLabPinReleaseReceipt => "invalid_lab_pin_release_receipt": error / none,
-        InvalidAgentSessionContext => "invalid_agent_session_context": error / none,
-        InvalidAgentSessionStatus => "invalid_agent_session_status": error / none,
+        // Workflow #513 A3 (0.12.137): `invalid_agent_session_context` and
+        // `invalid_agent_session_status`, a receipt check of the retired agent session results,
+        // are retired with them.
         InvalidProposalPreview => "invalid_proposal_preview": error / none,
         InvalidProposalPromotion => "invalid_proposal_promotion": error / none,
         InvalidResourceTargetViewReceipt => "invalid_resource_target_view_receipt": error / none,
@@ -1351,7 +1352,6 @@ crate::outcome_locations! {
         ReadSuspensionConfig => "read_suspension_config",
         RebindDiscoveredEndpoint => "rebind_discovered_endpoint",
         RecognizeArtifact => "recognize_artifact",
-        RecordAgentResponse => "record_agent_response",
         RecordApprovalDecision => "record_approval_decision",
         RecordCaptureRecognition => "record_capture_recognition",
         RecordClientAction => "record_client_action",
@@ -1364,12 +1364,10 @@ crate::outcome_locations! {
         RenewLease => "renew_lease",
         RequestRuntimeShutdown => "request_runtime_shutdown",
         ResourceTargetView => "resource_target_view",
-        ResumeAgentSession => "resume_agent_session",
         ResumeScheduling => "resume_scheduling",
         RetireDiagnosticSignature => "retire_diagnostic_signature",
         RunContainedTask => "run_contained_task",
         SampleCapacity => "sample_capacity",
-        StartAgentSession => "start_agent_session",
         SubscribeRuntimeEvents => "subscribe_runtime_events",
         WriteStateDocument => "write_state_document",
         InstanceDiscoveryUnsupported => "instance_discovery_unsupported",

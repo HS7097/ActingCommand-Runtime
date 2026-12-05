@@ -733,11 +733,12 @@
         "operation": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "A runtime client call failed: agent response invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137, runtime-client 22): RuntimeClient::record_agent_response, which checked the response before sending it, is retired with its request. Was: a runtime client call failed: agent response invalid.",
+      "common_causes": "None since 0.12.137: nothing emits it.",
+      "handling": "None in 0.12.137 and later: the code is no longer emitted."
     },
     "strategic_report_request_invalid": {
       "category": "error",
@@ -3651,9 +3652,10 @@
       "owner": "runtime-client",
       "layer": "client",
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "A runtime client operation: agent session status."
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137, runtime-client 22) with the request kind AgentSessionStatus and RuntimeClient::agent_session_status. Was: a runtime client operation: agent session status."
     },
     "summarize_run": {
       "owner": "runtime-client",

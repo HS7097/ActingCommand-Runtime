@@ -7,7 +7,8 @@
 
 #![forbid(unsafe_code)]
 
-mod agent_dispatcher;
+// Workflow #513 A3 (0.12.137): the agent dispatcher (`agent_dispatcher.rs`) is retired; the
+// ledger's `agent.*` records it wrote stay readable as history.
 // Workflow #432 AGT-1a: the message to a registered channel and its body, pure; AGT-2 adds the
 // rules and the guards of the automatic wakes.
 #[allow(
@@ -130,7 +131,6 @@ pub use actingcommand_scheduler::SchedulerConfig;
 // Workflow #383 AO-1: actingd's side of the ledger's write path (`contracts/ledger-observer.md`
 // §9.2 step 4).
 pub use actingcommand_ledger::LedgerFailureSink;
-pub use agent_dispatcher::AgentDispatcherConfig;
 pub use catalog_plan::{
     CatalogApprovalPlan, CatalogTransitionPlan, CatalogTransitionPlanKind, CatalogTransitionRequest,
 };

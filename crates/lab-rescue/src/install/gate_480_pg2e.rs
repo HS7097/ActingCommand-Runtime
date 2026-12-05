@@ -54,10 +54,10 @@
 // keeps the floor: this build declares [12, 21]. The first test, renamed for the range it asserts,
 // reads it and the rows that state it (revision 12 its floor, revision 21 the range); the other
 // two ask the same edges on [12, 21] (I [12, 21] in the refused row).
-// Workflow #392 (0.12.137; the `runtime-client` row of revision 22) raises `max` to 22 and keeps
-// the floor: this build declares [12, 22]. The first test, renamed for the range it asserts, reads
-// it and the rows that state it (revision 12 its floor, revision 22 the range); the other two ask
-// the same edges on [12, 22] (I [12, 22] in the refused row).
+// Workflow #513 A3 with Workflow #392 (0.12.137; the `runtime-client` row of revision 22) raises
+// `max` to 22 and keeps the floor: this build declares [12, 22]. The first test, renamed for the
+// range it asserts, reads it and the rows that state it (revision 12 its floor, revision 22 the
+// range); the other two ask the same edges on [12, 22] (I [12, 22] in the refused row).
 // No Runtime, no clock.
 
 use super::manifest::{Speaks, parse_declaration};

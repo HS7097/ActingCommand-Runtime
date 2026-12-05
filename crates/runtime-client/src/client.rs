@@ -6,7 +6,6 @@ use crate::{RuntimeClientError, RuntimeClientResult};
 use actingcommand_contract::codes::{ContractLocation, RuntimeContractCode, SharedCode};
 use actingcommand_contract::outcome::{Code, Detail, Location, Outcome};
 use actingcommand_contract::{
-    AgentSessionContext, AgentSessionId, AgentSessionResponse, AgentSessionStatus, AgentWakeId,
     ApplicationLifecycleAction, ArtifactKind, ArtifactProducer, ArtifactRedactionState,
     CaptureSequenceSpec, CatalogProposal, ClientActionRecord, ContainedTaskCancellationReason,
     ContainedTaskCancellationStatus, ContainedTaskRequest, CorrelationId, DeclaredInitiator,
@@ -3255,63 +3254,9 @@ impl RuntimeClient {
         Ok(receipt)
     }
 
-    pub fn start_agent_session(
-        &self,
-        wake_id: AgentWakeId,
-    ) -> RuntimeClientResult<AgentSessionContext> {
-        match self.execute(
-            ContractLocation::StartAgentSession.location(),
-            RuntimeOperation::StartAgentSession { wake_id },
-        )? {
-            RuntimeResult::AgentSessionOpened { context } => Ok(*context),
-            _ => Err(self.unexpected_result(ContractLocation::StartAgentSession.location())),
-        }
-    }
-
-    pub fn resume_agent_session(
-        &self,
-        session_id: AgentSessionId,
-    ) -> RuntimeClientResult<AgentSessionContext> {
-        match self.execute(
-            ContractLocation::ResumeAgentSession.location(),
-            RuntimeOperation::ResumeAgentSession { session_id },
-        )? {
-            RuntimeResult::AgentSessionObserved { context } => Ok(*context),
-            _ => Err(self.unexpected_result(ContractLocation::ResumeAgentSession.location())),
-        }
-    }
-
-    pub fn agent_session_status(
-        &self,
-        session_id: AgentSessionId,
-    ) -> RuntimeClientResult<AgentSessionContext> {
-        match self.execute(
-            ClientLocation::AgentSessionStatus.location(),
-            RuntimeOperation::AgentSessionStatus { session_id },
-        )? {
-            RuntimeResult::AgentSessionObserved { context } => Ok(*context),
-            _ => Err(self.unexpected_result(ClientLocation::AgentSessionStatus.location())),
-        }
-    }
-
-    pub fn record_agent_response(
-        &self,
-        response: AgentSessionResponse,
-    ) -> RuntimeClientResult<AgentSessionStatus> {
-        response.validate().map_err(|_| {
-            RuntimeClientError::fatal(
-                ClientCode::AgentResponseInvalid,
-                ContractLocation::RecordAgentResponse.location(),
-            )
-        })?;
-        match self.execute(
-            ContractLocation::RecordAgentResponse.location(),
-            RuntimeOperation::RecordAgentResponse { response },
-        )? {
-            RuntimeResult::AgentResponseRecorded { status } => Ok(status),
-            _ => Err(self.unexpected_result(ContractLocation::RecordAgentResponse.location())),
-        }
-    }
+    // Workflow #513 A3 (0.12.137, `runtime-client` 22): `start_agent_session`,
+    // `resume_agent_session`, `agent_session_status` and `record_agent_response` are retired with
+    // the agent dispatcher's request kinds.
 
     pub fn prepare_strategic_report(
         &self,

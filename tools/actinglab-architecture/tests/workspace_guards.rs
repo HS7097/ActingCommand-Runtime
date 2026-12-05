@@ -2123,9 +2123,10 @@ const RUNTIME_REQUEST_ORIGIN_BRANCHES: &[(&[&str], &[&str], &[&str])] = &[
 /// fails the guard until it joins a refusal branch or this list. Since Workflow #434 LAB-6S1b
 /// that is every operation but the two fact publications, whose content rule is a branch.
 const RUNTIME_OPEN_ORIGIN_OPERATIONS: &[&str] = &[
-    // Workflow #434 LAB-6S1b: the kinds of the deleted origin gates.
+    // Workflow #434 LAB-6S1b: the kinds of the deleted origin gates. Workflow #513 A3 (0.12.137):
+    // `AgentSessionStatus`, `RecordAgentResponse`, `ResumeAgentSession` and `StartAgentSession`
+    // left the list with their kinds.
     "AcquirePlayerHold",
-    "AgentSessionStatus",
     "AgentWakeTest",
     "ApplyResourceTargets",
     "AssessPredictiveMaintenance",
@@ -2142,19 +2143,16 @@ const RUNTIME_OPEN_ORIGIN_OPERATIONS: &[&str] = &[
     "ProjectPolicyInputIdentity",
     "PromoteProposal",
     "RecognizeArtifact",
-    "RecordAgentResponse",
     "RecordAuthoringEvent",
     "RecordDebugEvent",
     "RegisterDiagnosticSignature",
     "ReleaseLabPin",
     "ReleasePlayerHold",
     "RequestShutdown",
-    "ResumeAgentSession",
     "ResumeScheduling",
     "RetireDiagnosticSignature",
     "RunContainedLabOperation",
     "SelfCheckInstance",
-    "StartAgentSession",
     // The operations that never had an origin gate.
     "AcquireLease",
     "ApplicationLifecycle",

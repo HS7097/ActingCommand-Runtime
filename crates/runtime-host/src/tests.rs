@@ -7,14 +7,13 @@ use crate::time::unix_ms_now;
 use actingcommand_artifact_store::{ArtifactStore, read_projected_verified};
 use actingcommand_contract::ArtifactProducer;
 use actingcommand_contract::{
-    AgentAttentionState, AgentPayload, AgentResponseDisposition, AgentSessionId,
-    AgentSessionResponse, AgentWakeKind, ApplicationLifecycleAction, ApprovalDecisionRecord,
-    ApprovalDisposition, ApprovalTarget, ArtifactKind, AuthoritativeSchedulingOutcome,
-    CapturePayload, CaptureSequenceSpec, CatalogDeclarationPatch, CatalogPayload, CatalogProposal,
-    ClientActionKind, ClientActionRecord, ClientActionValue, ContainedTaskRecoveryBinding,
-    ContainedTaskRequest, CorrelationId, EffectDisposition, EventActor, EventPayload, EventQuery,
-    EventSeverity, EventSource, EventType, FactContent, FactRecord, FactScope, FactTtlPolicy,
-    FactTtlSource, FactValue as ContractFactValue, INPUT_EXECUTION_PLAN_PROFILE_MAA_2_0,
+    ApplicationLifecycleAction, ApprovalDecisionRecord, ApprovalDisposition, ApprovalTarget,
+    ArtifactKind, AuthoritativeSchedulingOutcome, CapturePayload, CaptureSequenceSpec,
+    CatalogDeclarationPatch, CatalogPayload, CatalogProposal, ClientActionKind, ClientActionRecord,
+    ClientActionValue, ContainedTaskRecoveryBinding, ContainedTaskRequest, CorrelationId,
+    EffectDisposition, EventActor, EventPayload, EventQuery, EventSeverity, EventSource, EventType,
+    FactContent, FactRecord, FactScope, FactTtlPolicy, FactTtlSource,
+    FactValue as ContractFactValue, INPUT_EXECUTION_PLAN_PROFILE_MAA_2_0,
     INPUT_EXECUTION_PLAN_VERSION, IdentifierIssuer, InputAction, InputExecutionPlanEvent,
     InputPayload, InputSamplingAlgorithm, InstanceFactContext, InstanceId, IssuedCorrelationId,
     LeaseId, LeasePriority, LeaseQueuePolicy, LeaseQueueStatus, LeaseToken,
@@ -96,7 +95,6 @@ include!("tests/support/policy.rs");
 include!("tests/support/runtime.rs");
 include!("tests/support/vision.rs");
 
-mod agent_sessions;
 mod approvals;
 mod capture_failure;
 mod capture_floor;
@@ -1092,6 +1090,8 @@ mod scheduled_execution;
 mod scheduled_retry;
 mod signatures;
 mod stability;
+// Workflow #513 A3: the start's recovery reads, moved from `agent_sessions` (retired).
+mod startup_recovery;
 mod strategy;
 mod task_deadlines;
 mod task_replay;

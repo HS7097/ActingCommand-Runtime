@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Workflow #422 LN-4 (LEAN-L model §3.2 step 5, §3.6; `contracts/ledger-observer.md` §11.5,
-//! §11.6): whether a start loads the policy host's decision memory, the agent dispatcher and the
-//! monitor registry from their tagged records, or seeds those records once from today's
-//! recoveries. The seeding's marker is `runtime.lifecycle_observed` phase `tagged_state_enabled`;
+//! §11.6): whether a start loads the policy host's decision memory and the monitor registry from
+//! their tagged records, or seeds those records once from today's recoveries (Workflow #513 A3
+//! retired the agent dispatcher, whose `wake/` rows no start reads now). The seeding's marker is `runtime.lifecycle_observed` phase `tagged_state_enabled`;
 //! the index names it in its `lifecycle` row `tagged_state_enabled`, so the start reads one row to
 //! decide.
 

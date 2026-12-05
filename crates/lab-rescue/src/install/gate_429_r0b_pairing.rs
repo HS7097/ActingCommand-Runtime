@@ -38,8 +38,9 @@
 // renamed for the range it asserts, and the second's refused row, whose R* is that range.
 // Workflow #513 B1-1a (0.12.131) raises `max` to 21 and keeps the floor: [12, 21]; the first
 // test, renamed for the range it asserts, and the second's refused row, whose R* is that range.
-// Workflow #392 (0.12.137) raises `max` to 22 and keeps the floor: [12, 22]; the first test,
-// renamed for the range it asserts, and the second's refused row, whose R* is that range.
+// Workflow #513 A3 with Workflow #392 (0.12.137) raises `max` to 22 and keeps the floor: [12, 22];
+// the first test, renamed for the range it asserts, and the second's refused row, whose R* is that
+// range.
 
 use super::manifest::{Speaks, UiDeclaration, parse_declaration};
 use super::plan::{Edge, EdgeResult, ui_edges};
@@ -85,8 +86,8 @@ fn r0b_the_build_declares_runtime_client_12_to_22() {
     // #479 F-3b fix round 1 (§1.487) to 13, Workflow #489 AVAIL-1 (§1.493) to 14, Workflow
     // #455 RR4b-1 (§1.557) to 15, Workflow #455 RR4b-2 with #503 FACT-P (§1.562, §1.563) to 16,
     // Workflow #482 T to 17, Workflow #511 HOSTDESK-1 to 18, #479 PERSON fix round 1 to 19 and
-    // Workflow #512 to 20, then Workflow #513 B1-1a to 21 and Workflow #392 to 22; the floor this
-    // test is about stayed at 3 until #480 PG-2e (§1.485) raised it to 12.
+    // Workflow #512 to 20, then Workflow #513 B1-1a to 21 and Workflow #513 A3 with Workflow #392
+    // to 22; the floor this test is about stayed at 3 until #480 PG-2e (§1.485) raised it to 12.
     assert_eq!(own_speaks().get("runtime-client"), Some(&[12, 22]));
 }
 
