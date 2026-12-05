@@ -37,18 +37,36 @@
 //! killed child left on the phone; it changes nothing of the above, and its failure is kept beside
 //! the input's own. None follows while the gesture's child may still run (its end not confirmed).
 //! A drag goes through up to 32 points, every drag the Runtime prepares.
+//!
+//! **An ask that pressed nothing is asked again** (Workflow #479 IOS-INPUT, the coordinator's
+//! rulings of 12-05). A gesture whose child answered that it failed before its press (a step before
+//! the press named by its word, its line naming no `gesture` or one whose `pressed` is false), or
+//! whose child the system could not start, is asked again by a new child within the same input, on
+//! the same reading of its frame: three asks at most, [`ACIB_TOUCH_ASK_WAITS`] apart, and not once
+//! the input has used more than [`ACIB_TOUCH_ASK_AGAIN_WITHIN`]. Fix round 1 (the coordinator's
+//! rulings of 12-05, 6 and 7): the reading was the gate's for that input, so before each ask again
+//! the foreground is read once more as the gate reads it, of the application and the frame's shape
+//! of that reading, and leaves no reading for another input; only an application still in front in
+//! the reading's orientation is asked again, and any other answer, or any mishap of the read, ends
+//! the input with its last ask's failure. The open's probe asks again only
+//! when it built its tunnel and a service in it did not answer (`ios_touch_service_failed` with no
+//! `acib` word), and not once it has used more than [`ACIB_PROBE_ASK_AGAIN_WITHIN`]. Each ask again
+//! is one warning (`input_ios_retried`, where the source's warnings go); the kernel and the host
+//! see one input and one result. A press not known to have ended is never asked again.
 
-use super::front::IosOrientation;
+use super::front::{IosFront, IosOrientation, ask_acib_front};
 use super::{
     ACIB_ANSWER_LINE_LIMIT_BYTES, ACIB_KEY_SALT_VARIABLE, ACIB_POLL, AcibCaptureSource,
     AcibCommand, AcibLauncher, ChildEnded, ChildProblem, ChildRefused, Readers, StreamRead,
     end_with, run_child,
 };
+use crate::codes::IosInputCode;
 use crate::{
-    AcibProblem, DeviceCloseAuthority, DeviceError, DeviceResourceCloseOutcome, DeviceResult,
-    InputBackend, IosInputFailure, IosInputProblem, PreparedSegmentedSwipePlan,
-    SegmentedDragAction,
+    AcibProblem, DeviceCloseAuthority, DeviceError, DeviceResourceCloseOutcome,
+    DeviceResourceQuiescence, DeviceResult, InputBackend, IosInputFailure, IosInputProblem,
+    PreparedSegmentedSwipePlan, SegmentedDragAction,
 };
+use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
     ACIB_TOUCH_BACKEND, BackendObservationStatus, BackendOpenEntry, BackendOpenReport,
     BackendOpenSource, FencedWrite,
@@ -105,6 +123,35 @@ pub const fn acib_touch_wait_ms(planned_ms: u64) -> u64 {
 const _: () = assert!(acib_touch_wait_ms(0) > acib_touch_deadline_ms(0));
 const _: () = assert!(ACIB_PROBE_WAIT_MS > ACIB_PROBE_DEADLINE_MS);
 
+/// Workflow #479 IOS-INPUT: the waits before the second and the third ask of one input (or of the
+/// open's probe) whose ask failed before anything was pressed, on the launcher's time
+/// ([`AcibLauncher::pause`]): three asks at most. Constants of this build, not configuration.
+const ACIB_TOUCH_ASK_WAITS: [Duration; 2] =
+    [Duration::from_millis(200), Duration::from_millis(400)];
+/// Workflow #479 IOS-INPUT: an input that has used more than this when an ask fails asks no more:
+/// the wait of a gesture of no length (11 s). `acib` answers a tap by its own deadline (9.05 s),
+/// within it, so a tap's first ask that pressed nothing is asked again. Fix round 1: it is judged
+/// before the foreground is read again, and that read's time is the input's; so a tap with its
+/// asks ends within 32.45 s (this, the 400 ms wait, the wait of the `acib front` read again before
+/// the last ask, 10 s, and the last ask's own wait, 11.05 s), and the release after a last ask
+/// whose press is not known adds its own wait (11 s) as before: 43.45 s, after the gate's own read
+/// (10 s), far within a client's wait for a tap (125 s with its defaults).
+const ACIB_TOUCH_ASK_AGAIN_WITHIN: Duration = Duration::from_millis(acib_touch_wait_ms(0));
+/// Workflow #479 IOS-INPUT: the open's probe that has used more than this when it fails asks no
+/// more, so that a handset's preparation, its probe with its asks again and its first frame with
+/// theirs, ends within the bound a client waits for it (`CONNECTION_PREPARATION_WAIT_MS`).
+const ACIB_PROBE_ASK_AGAIN_WITHIN: Duration = Duration::from_secs(3);
+
+const _: () = assert!(
+    ACIB_PROBE_ASK_AGAIN_WITHIN.as_millis()
+        + ACIB_TOUCH_ASK_WAITS[1].as_millis()
+        + ACIB_PROBE_WAIT_MS as u128
+        + super::ACIB_SCREENSHOT_ASK_AGAIN_WITHIN.as_millis()
+        + super::ACIB_SCREENSHOT_ASK_WAITS[1].as_millis()
+        + super::ACIB_SCREENSHOT_WAIT_MS as u128
+        <= actingcommand_contract::CONNECTION_PREPARATION_WAIT_MS as u128
+);
+
 /// The frame and the interface orientation `acib front` read for one coordinate input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct FrontReading {
@@ -135,13 +182,17 @@ enum PressState {
 
 #[derive(Debug, Default)]
 struct TouchState {
-    front: Option<FrontReading>,
+    /// The reading for the next coordinate input, beside the application it was read of (Workflow
+    /// #479 IOS-INPUT fix round 1: the input reads the foreground of that application again before
+    /// an ask again).
+    front: Option<(FrontReading, String)>,
     press: PressState,
 }
 
 /// Workflow #479 IOS-RUN: what an iOS handset's foreground check, its input and its application
 /// commands share, the registration's own, in memory: the reading of `acib front` for the next
-/// coordinate input, and whether a gesture's press is not known to have ended.
+/// coordinate input (with the application it was read of), and whether a gesture's press is not
+/// known to have ended.
 #[derive(Debug, Default)]
 pub struct AcibTouchState {
     state: Mutex<TouchState>,
@@ -187,15 +238,17 @@ impl AcibTouchState {
         }
     }
 
-    pub(super) fn note_front(&self, reading: FrontReading) {
-        self.lock().front = Some(reading);
+    /// The gate's reading for the next coordinate input, of the application `bundle`.
+    pub(super) fn note_front(&self, reading: FrontReading, bundle: &str) {
+        self.lock().front = Some((reading, bundle.to_owned()));
     }
 
     pub(super) fn forget_front(&self) {
         self.lock().front = None;
     }
 
-    fn take_front(&self) -> Option<FrontReading> {
+    /// The reading for this coordinate input and the application it was read of, taken once.
+    fn take_front(&self) -> Option<(FrontReading, String)> {
         self.lock().front.take()
     }
 }
@@ -585,35 +638,102 @@ struct AcibProbeSurfaces {
     touchscreen: Option<bool>,
 }
 
-/// One read-only `acib hid-probe` of the phone whose key is `device_key`: it passes when it was
-/// answered whole and the HID service lists the main touchscreen.
-fn probe(source: &AcibCaptureSource, device_key: &str) -> DeviceResult<()> {
-    const VERB: &str = "hid-probe";
-    let Some(program) = source.program().filter(|program| program.is_file()) else {
-        return Err(refused(VERB, IosInputProblem::AcibMissing));
+/// Workflow #479 IOS-INPUT: the warning of an ask again, `input_ios_retried`: the number of the ask
+/// it starts (`attempts`) and the failed ask's cause with `acib`'s word and the probe's part where
+/// it had them; never a key, `acib`'s error text, its standard error, the command line or the salt.
+fn retried(attempts: u32, failure: IosInputFailure) -> Outcome {
+    let warning = Outcome::new(IosInputCode::InputIosRetried)
+        .attempts(attempts)
+        .ios_input_problem(failure.problem);
+    let warning = match failure.acib_problem {
+        Some(word) => warning.acib_problem(word),
+        None => warning,
     };
-    let mut command = command_base(source, program, VERB, device_key);
+    match failure.acib_probe_part {
+        Some(part) => warning.acib_probe_part(part.token()),
+        None => warning,
+    }
+}
+
+/// The verb of the open's probe.
+const PROBE_VERB: &str = "hid-probe";
+
+/// One read-only `acib hid-probe` of the phone whose key is `device_key`: it passes when it was
+/// answered whole and the HID service lists the main touchscreen. Workflow #479 IOS-INPUT (the
+/// coordinator's rulings of 12-05, 3): a probe that built its tunnel and found a service in it not
+/// answering ([`probe_asks_again`]) is asked again by a new child, after the waits of
+/// [`ACIB_TOUCH_ASK_WAITS`] on the launcher's time, three asks at most, unless the open has by then
+/// used more than [`ACIB_PROBE_ASK_AGAIN_WITHIN`]; each ask again is one warning
+/// (`input_ios_retried`). Any other end of an ask ends the open; one that still fails ends with its
+/// last ask's cause.
+fn probe(source: &AcibCaptureSource, device_key: &str) -> DeviceResult<()> {
+    let Some(program) = source.program().filter(|program| program.is_file()) else {
+        return Err(refused(PROBE_VERB, IosInputProblem::AcibMissing));
+    };
+    let mut command = command_base(source, program, PROBE_VERB, device_key);
     command.arguments.extend([
         "--wait-ms".to_owned(),
         ACIB_PROBE_STEP_WAIT_MS.to_string(),
         "--timeout-ms".to_owned(),
         ACIB_PROBE_DEADLINE_MS.to_string(),
     ]);
+    let launcher = &*source.launcher;
+    let started = launcher.now();
+    let mut waits = ACIB_TOUCH_ASK_WAITS.iter();
+    let mut asks = 1_u32;
+    loop {
+        let (failure, unconfirmed) = match ask_probe(launcher, &command) {
+            Ok(()) => return Ok(()),
+            Err(refused) => refused,
+        };
+        let again = unconfirmed.is_none()
+            && probe_asks_again(failure)
+            && launcher.now().saturating_sub(started) <= ACIB_PROBE_ASK_AGAIN_WITHIN;
+        match waits.next() {
+            Some(wait) if again => {
+                asks += 1;
+                source.warn(&retried(asks, failure));
+                launcher.pause(*wait);
+            }
+            _ => {
+                return Err(failed(
+                    PROBE_VERB,
+                    failure,
+                    unconfirmed.map(|cleanup| *cleanup),
+                ));
+            }
+        }
+    }
+}
+
+/// Workflow #479 IOS-INPUT (the coordinator's rulings of 12-05, 3): whether a probe that failed so
+/// is asked again: its tunnel was built and a service in it did not answer, the line naming no
+/// problem of `acib`'s (`ios_touch_service_failed` with no `acib_problem`). The probe presses
+/// nothing either way; every other failure of it ends the open as before.
+fn probe_asks_again(failure: IosInputFailure) -> bool {
+    failure.problem == IosInputProblem::IosTouchServiceFailed && failure.acib_problem.is_none()
+}
+
+/// One `acib hid-probe` child of `command`: done, or its failure and what of the child could not
+/// be confirmed.
+fn ask_probe(
+    launcher: &dyn AcibLauncher,
+    command: &AcibCommand,
+) -> Result<(), (IosInputFailure, Option<Box<DeviceError>>)> {
     let ended = run_child(
-        &*source.launcher,
-        &command,
+        launcher,
+        command,
         Duration::from_millis(ACIB_PROBE_WAIT_MS),
         ACIB_POLL,
         ACIB_ANSWER_LINE_LIMIT_BYTES.saturating_add(1),
     )
     .map_err(|refused| {
-        failed(
-            VERB,
+        (
             IosInputFailure::of(input_cause_of(refused.problem)),
-            refused.unconfirmed.map(|cleanup| *cleanup),
+            refused.unconfirmed,
         )
     })?;
-    read_probe(ended).map_err(|failure| failed(VERB, failure, None))
+    read_probe(ended).map_err(|failure| (failure, None))
 }
 
 /// Workflow #437 GROUP-PROBE: the parts of `acib hid-probe`'s line, in the order `acib` asks them
@@ -787,11 +907,13 @@ struct AcibGesture {
 }
 
 /// How one touching child ended: its failure (`None` when it is done), whether its press is not
-/// known to have ended, and what of the child could not be confirmed.
+/// known to have ended, and what of the child could not be confirmed. Workflow #479 IOS-INPUT:
+/// whether it is known to have pressed nothing at all (`pressed_nothing`).
 struct TouchEnd {
     failure: Option<IosInputFailure>,
     unsettled: bool,
     unconfirmed: Option<DeviceError>,
+    pressed_nothing: bool,
 }
 
 impl TouchEnd {
@@ -800,6 +922,7 @@ impl TouchEnd {
             failure: None,
             unsettled: false,
             unconfirmed: None,
+            pressed_nothing: false,
         }
     }
 
@@ -808,22 +931,81 @@ impl TouchEnd {
             failure: Some(IosInputFailure::of(problem)),
             unsettled,
             unconfirmed: None,
+            pressed_nothing: false,
         }
     }
 
-    /// A child that gave no answer: its press is not known to have ended, unless it never started.
+    /// A child that gave no answer: its press is not known to have ended, unless it never started
+    /// (Workflow #479 IOS-INPUT: then it is known to have pressed nothing).
     fn refused(refused: ChildRefused) -> Self {
+        let never_started = refused.problem == ChildProblem::NotStarted;
         Self {
             failure: Some(IosInputFailure::of(input_cause_of(refused.problem))),
-            unsettled: refused.problem != ChildProblem::NotStarted,
+            unsettled: !never_started,
             unconfirmed: refused.unconfirmed.map(|cleanup| *cleanup),
+            pressed_nothing: never_started,
         }
+    }
+
+    /// Workflow #479 IOS-INPUT (the coordinator's rulings of 12-05, 1 and 2): whether the input asks
+    /// again after this end: it failed, it is known to have pressed nothing, its press is settled
+    /// and nothing of its child is left unconfirmed. Every end whose press is not known never is.
+    fn asks_again(&self) -> bool {
+        self.failure.is_some()
+            && self.pressed_nothing
+            && !self.unsettled
+            && self.unconfirmed.is_none()
+    }
+}
+
+/// Workflow #479 IOS-INPUT (the coordinator's rulings of 12-05, 1): whether `acib`'s answer of a
+/// gesture with the cause `problem` says that nothing was pressed: a word of the device or the
+/// tunnel (`acib` refused the command before it started anything), of the display or the HID
+/// service, of the stream's start, of the list of surfaces, of the clearing (which lifts and
+/// presses nothing) or of the time left before the press (`apps/acib/README.md`, "Touching the
+/// screen", "Lines and problems" and "Deadlines": a `deadline_passed` of a touch comes only from the
+/// steps before the stream). A touch tried (`ios_gesture_cut`), a lift not sent, a stop after a
+/// whole gesture and every cause of the Runtime's own (what it saw of the child, or a refusal
+/// before any child) do not.
+const fn answered_before_the_press(problem: IosInputProblem) -> bool {
+    match problem {
+        IosInputProblem::IosDeviceNotListed
+        | IosInputProblem::IosDeviceServiceUnreachable
+        | IosInputProblem::IosNotPaired
+        | IosInputProblem::IosTunnelFailed
+        | IosInputProblem::IosTouchServiceFailed
+        | IosInputProblem::IosTouchscreenNotListed
+        | IosInputProblem::IosStreamStartFailed
+        | IosInputProblem::IosHidSurfacesFailed
+        | IosInputProblem::IosClearingFailed
+        | IosInputProblem::IosNoTimeLeft
+        | IosInputProblem::AcibDeadlinePassed
+        | IosInputProblem::AcibCallRefused => true,
+        IosInputProblem::IosGestureCut
+        | IosInputProblem::IosReleaseFailed
+        | IosInputProblem::IosStreamStopFailed
+        | IosInputProblem::IosPressUnsettled
+        | IosInputProblem::IosFrontUnread
+        | IosInputProblem::IosGestureTooLong
+        | IosInputProblem::IosPointOutsideFrame
+        | IosInputProblem::AcibNoAnswerInTime
+        | IosInputProblem::AcibAnswerIncomplete
+        | IosInputProblem::AcibAnswerUnreadable
+        | IosInputProblem::AcibErrorsUnreadable
+        | IosInputProblem::AcibAnswerTooLong
+        | IosInputProblem::AcibStateUnreadable
+        | IosInputProblem::AcibNotEnded
+        | IosInputProblem::AcibMissing
+        | IosInputProblem::AcibNotStarted
+        | IosInputProblem::AcibReadersNotStarted => false,
     }
 }
 
 /// A gesture's answer: done when it ended with status 0, its press made and lifted. Its press is
 /// settled only when the answer says it pressed nothing or lifted its press, or names a refusal of
-/// a known word before any gesture (no `gesture` member: nothing was pressed).
+/// a known word before any gesture (no `gesture` member: nothing was pressed). Workflow #479
+/// IOS-INPUT: it pressed nothing at all when its word is of a step before the press
+/// ([`answered_before_the_press`]) and its line names no `gesture` or one whose `pressed` is false.
 fn read_gesture(ended: ChildEnded, line_limit: usize) -> TouchEnd {
     let ChildEnded { output, success } = ended;
     let line = match one_line(&output, line_limit) {
@@ -842,6 +1024,8 @@ fn read_gesture(ended: ChildEnded, line_limit: usize) -> TouchEnd {
                 failure: Some(failure),
                 unsettled: !(lifted || answer.gesture.is_none()),
                 unconfirmed: None,
+                pressed_nothing: answered_before_the_press(failure.problem)
+                    && (answer.gesture.is_none() || pressed == Some(false)),
             },
             None => TouchEnd::failed(IosInputProblem::AcibAnswerUnreadable, !lifted),
         };
@@ -882,6 +1066,7 @@ fn read_release(ended: ChildEnded, line_limit: usize) -> TouchEnd {
             ),
             unsettled: false,
             unconfirmed: None,
+            pressed_nothing: false,
         };
     }
     match (success, answer.cleared) {
@@ -900,13 +1085,25 @@ pub struct AcibInputBackend {
 }
 
 impl AcibInputBackend {
-    /// One gesture on the frame the foreground gate read for it.
+    /// One gesture on the frame the foreground gate read for it. Workflow #479 IOS-INPUT (the
+    /// coordinator's rulings of 12-05, 1 and 2): an ask that is known to have pressed nothing
+    /// ([`TouchEnd::asks_again`]) is asked again by a new child of the same command, on the same
+    /// reading of the frame, after the waits of [`ACIB_TOUCH_ASK_WAITS`] on the launcher's time,
+    /// three asks at most, unless the input has by then used more than
+    /// [`ACIB_TOUCH_ASK_AGAIN_WITHIN`]; each ask again is one warning (`input_ios_retried`). The
+    /// last ask's end is the input's, handled as before: an ask whose press is not known to have
+    /// ended is the last one. Fix round 1 (the coordinator's rulings of 12-05, 6, 7 and 9): after
+    /// that judgement and the wait, and before the warning and the ask again, the foreground is
+    /// read once more ([`Self::still_in_front`]); an answer other than the application in front
+    /// in the reading's orientation, or any mishap of that read, makes the ask that failed the last
+    /// one, with nothing more given; a read whose child's end could not be confirmed leaves its
+    /// resources unconfirmed beside that ask's failure.
     fn gesture(&mut self, gesture: &Gesture) -> DeviceResult<()> {
         let verb = gesture.verb();
         if self.touch.press_unsettled() {
             return Err(refused(verb, IosInputProblem::IosPressUnsettled));
         }
-        let Some(front) = self.touch.take_front() else {
+        let Some((front, bundle)) = self.touch.take_front() else {
             return Err(refused(verb, IosInputProblem::IosFrontUnread));
         };
         let planned_ms = gesture.planned_ms();
@@ -931,17 +1128,33 @@ impl AcibInputBackend {
             "--timeout-ms".to_owned(),
             acib_touch_deadline_ms(planned_ms).to_string(),
         ]);
-        let (end, child_running) = match run_touch_child(
-            &*self.source.launcher,
-            &command,
-            Duration::from_millis(acib_touch_wait_ms(planned_ms)),
-            self.bounds.poll,
-            self.bounds.line_limit.saturating_add(1),
-        ) {
-            Ok(ended) => (read_gesture(ended, self.bounds.line_limit), false),
-            Err(refused) => {
-                let running = refused.problem == ChildProblem::NotEnded;
-                (TouchEnd::refused(refused), running)
+        let launcher = &*self.source.launcher;
+        let started = launcher.now();
+        let mut waits = ACIB_TOUCH_ASK_WAITS.iter();
+        let mut asks = 1_u32;
+        let (end, child_running) = loop {
+            let (end, child_running) = self.ask_gesture(&command, planned_ms);
+            let again = end.asks_again()
+                && launcher.now().saturating_sub(started) <= ACIB_TOUCH_ASK_AGAIN_WITHIN;
+            match (waits.next(), end.failure) {
+                (Some(wait), Some(failure)) if again => {
+                    launcher.pause(*wait);
+                    match self.still_in_front(&bundle, front) {
+                        Ok(true) => {
+                            asks += 1;
+                            self.source.warn(&retried(asks, failure));
+                        }
+                        Ok(false) => break (end, child_running),
+                        Err(unconfirmed) => {
+                            let end = TouchEnd {
+                                unconfirmed: Some(unconfirmed),
+                                ..end
+                            };
+                            break (end, child_running);
+                        }
+                    }
+                }
+                _ => break (end, child_running),
             }
         };
         // Fix round 2 (the coordinator's ruling): a gesture whose press is not known to have ended
@@ -957,6 +1170,52 @@ impl AcibInputBackend {
         }
         let follow_up = self.release_end();
         result.map_err(|error| with_follow_up(error, follow_up))
+    }
+
+    /// One child of the gesture `command`, planned to take `planned_ms`, run to its end: how it
+    /// ended, and whether the child may still run (its end not confirmed).
+    fn ask_gesture(&self, command: &AcibCommand, planned_ms: u64) -> (TouchEnd, bool) {
+        match run_touch_child(
+            &*self.source.launcher,
+            command,
+            Duration::from_millis(acib_touch_wait_ms(planned_ms)),
+            self.bounds.poll,
+            self.bounds.line_limit.saturating_add(1),
+        ) {
+            Ok(ended) => (read_gesture(ended, self.bounds.line_limit), false),
+            Err(refused) => {
+                let running = refused.problem == ChildProblem::NotEnded;
+                (TouchEnd::refused(refused), running)
+            }
+        }
+    }
+
+    /// Workflow #479 IOS-INPUT fix round 1 (the coordinator's rulings of 12-05, 6): before an ask
+    /// again, one `acib front` as the gate reads one for an input ([`ask_acib_front`]), of the
+    /// application `bundle` the input's reading `front` was read of and of that frame's shape; it
+    /// leaves no reading for another input. `Ok(true)` only when it answers the application in
+    /// front in the reading's orientation; `Ok(false)` for every other answer (not in front, not
+    /// known, another orientation) and every error of the read itself; the read's error when its
+    /// child's end could not be confirmed, which carries its unconfirmed resources (the gate's
+    /// fence).
+    fn still_in_front(&self, bundle: &str, front: FrontReading) -> Result<bool, DeviceError> {
+        let landscape = front.width > front.height;
+        match ask_acib_front(
+            &self.source,
+            &self.device_key,
+            bundle,
+            landscape,
+            &self.touch,
+        ) {
+            Ok(IosFront::InFront(orientation)) => Ok(orientation == front.orientation),
+            Ok(_) => Ok(false),
+            Err(error)
+                if error.resource_quiescence() == Some(DeviceResourceQuiescence::Unconfirmed) =>
+            {
+                Err(error)
+            }
+            Err(_) => Ok(false),
+        }
     }
 
     /// One `acib release`: every contact lifted and the stream stopped, nothing pressed.

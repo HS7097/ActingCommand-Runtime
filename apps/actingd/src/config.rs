@@ -2170,7 +2170,8 @@ impl ActingdConfigFile {
         for instance in &mut instances {
             if ios_handsets.contains(&instance.alias) {
                 // Workflow #503 IOS-SHOT-RETRY: each ask again of a capture is one warning line of
-                // the daemon's log (`capture_ios_retried`), as a skipped background step's is.
+                // the daemon's log (`capture_ios_retried`), as a skipped background step's is;
+                // Workflow #479 IOS-INPUT: and each of an input or its probe (`input_ios_retried`).
                 instance.ios_capture = Some(
                     AcibCaptureSource::new(
                         acib.clone(),
