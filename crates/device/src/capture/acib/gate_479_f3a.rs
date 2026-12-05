@@ -351,6 +351,11 @@ pub(super) fn small_picture() -> Vec<u8> {
     png(2, 1, 8, &[10, 20, 30, 40, 50, 60], Space::SrgbChunk)
 }
 
+/// Workflow #479 IOS-BLACK: a 2 x 1 8-bit sRGB picture whose every byte is zero.
+pub(super) fn black_picture() -> Vec<u8> {
+    png(2, 1, 8, &[0; 6], Space::SrgbChunk)
+}
+
 #[track_caller]
 fn cause(error: &DeviceError) -> IosCaptureFailure {
     error

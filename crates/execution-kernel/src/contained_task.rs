@@ -44,7 +44,9 @@ use actingcommand_contract::{
 use capture_cadence::{CaptureBackoff, MAX_DECLARED_INTERVAL_MS, StillLimitReached};
 use loading::{Charge, FrameRow, LoadingAllowance, LoadingFrame, LoadingLimit};
 use observation_window::{InputRecheck, RecheckedInput};
-use sample_retry::{ExtraRounds, SampleRetries, is_geometry_change, is_turned_frame};
+use sample_retry::{
+    ExtraRounds, SampleRetries, is_geometry_change, is_no_picture, is_turned_frame,
+};
 use still_wait::StillUnrecognised;
 use timing::PaceClock;
 use wait_step::{HeldFrame, HeldPage};
@@ -425,6 +427,10 @@ mod gate_hs5d;
 // across frames of the other orientation; after an input such a frame still ends the run.
 #[cfg(test)]
 mod gate_479_turned_arrival;
+// Workflow #479 IOS-BLACK (since 0.12.135): the arrival wait after a start goes on across captures
+// that see no picture; a window of them ends the wait with its own code.
+#[cfg(test)]
+mod gate_479_ios_black;
 // #479 TPL-ALLOW: a task's guards and its pages judge under the one template allowance it was
 // prepared with.
 #[cfg(test)]
@@ -695,6 +701,16 @@ impl ContainedTaskError {
         let cause = self.outcome();
         self.code = ContainedTaskCode::Registered(code);
         self.values = Some(Box::new(Outcome::new(code).caused_by(cause)));
+    }
+
+    /// Workflow #479 IOS-BLACK (since 0.12.135; `contracts/device-binding.md`, "The black
+    /// picture"): `cause` becomes a further cause of this failure (`caused_by`); its code, every
+    /// value and cause it carries, its detail, its timing and every other mark stay as they are.
+    /// The runtime names so the capture that saw no picture last, when the run's wait ended while
+    /// its captures saw none.
+    pub fn add_caused_by(&mut self, cause: Outcome) {
+        let outcome = self.outcome().caused_by(cause);
+        self.values = Some(Box::new(outcome));
     }
 
     /// Workflow #411 B1 (follow-up BT-B1-FIX): the sampling timeout `self` cut its observation's
@@ -2927,6 +2943,18 @@ pub trait ContainedTaskRuntime {
         ContainedTaskRuntimeErrorClass::Unknown
     }
 
+    /// Workflow #479 IOS-BLACK (since 0.12.135; `contracts/device-binding.md`, "The black
+    /// picture"): whether `error`, a failed [`Self::capture`], is a capture that saw no picture
+    /// this time: its backend refused the picture it took as no frame (an all-black picture),
+    /// nothing of it is unconfirmed and its session is kept. A wait for a page counts such a
+    /// capture, when the runtime also classifies it as nonfatal, as a frame on which no awaited
+    /// page passed and goes on in its own window; every other capture failure, and every capture
+    /// outside such a wait, ends the run as before. A runtime whose captures never answer so
+    /// (offline simulation, fixtures) answers `false`.
+    fn capture_saw_no_picture(_error: &Self::Error) -> bool {
+        false
+    }
+
     fn capture(&mut self) -> Result<ObservedFrame, Self::Error>;
 
     /// Workflow #392 DA-2a (model 392 v1.2 §4.1, §12.1 row DA-2a): the display declaration of the
@@ -4624,13 +4652,21 @@ impl PreparedContainedTask {
                 ended: capture_ended,
                 succeeded: matched.is_ok(),
             });
-            let scene = match matched? {
-                EntryFrame::Matched(page) => return Ok(Some(page)),
-                EntryFrame::Unmatched(scene) => scene,
+            // Workflow #479 IOS-BLACK (since 0.12.135; `contracts/device-binding.md`, "The black
+            // picture"): a capture that saw no picture (an all-black picture its backend refused
+            // as no frame) is a frame on which no page of the entry matched, with no scene to
+            // offer.
+            let scene = match matched {
+                Ok(EntryFrame::Matched(page)) => return Ok(Some(page)),
+                Ok(EntryFrame::Unmatched(scene)) => Some(scene),
+                Err(failure) if is_no_picture::<R>(&failure) => None,
+                Err(failure) => return Err(failure),
             };
             let mut elapsed = budget_elapsed_since(runtime, pace, started);
             if elapsed >= budget {
-                if self.offer_shared_interrupt(runtime, &scene)?.is_some() {
+                if let Some(scene) = &scene
+                    && self.offer_shared_interrupt(runtime, scene)?.is_some()
+                {
                     started = budget_now(runtime, pace);
                     timing = window(started, pace);
                     continue;
@@ -4836,7 +4872,12 @@ impl PreparedContainedTask {
                         unmatched: None,
                     });
                 }
-                Ok(EntryFrame::Unmatched(scene)) => scene,
+                Ok(EntryFrame::Unmatched(scene)) => Some(scene),
+                // Workflow #479 IOS-BLACK (since 0.12.135; `contracts/device-binding.md`, "The
+                // black picture"): a capture that saw no picture (an all-black picture its backend
+                // refused as no frame) is a frame on which no page of the entry matched, with no
+                // scene to offer.
+                Err(failure) if is_no_picture::<R>(&failure) => None,
                 Err(failure) => {
                     retries.retry(runtime, failure, budget)?;
                     started = budget_now(runtime, pace);
@@ -4852,7 +4893,11 @@ impl PreparedContainedTask {
             };
             // Workflow #373 NAV-6 (§6.2): the wait's budget is paused while a shared interrupt
             // page is handled.
-            if let Some(paused) = self.offer_shared_interrupt(runtime, &scene)? {
+            let paused = match &scene {
+                Some(scene) => self.offer_shared_interrupt(runtime, scene)?,
+                None => None,
+            };
+            if let Some(paused) = paused {
                 let paused = pace.budget_span(paused);
                 started += paused;
                 window_started += paused;
@@ -7802,6 +7847,50 @@ impl PreparedContainedTask {
             let observation =
                 match self.capture_page_loading(runtime, ocr_collector, timing, &mut loading) {
                     Ok(observation) => observation,
+                    // Workflow #479 IOS-BLACK (since 0.12.135; `contracts/device-binding.md`,
+                    // "The black picture"): a capture that saw no picture (an all-black picture
+                    // its backend refused as no frame) is a frame that gave no page of the
+                    // package, of which nothing is compared, offered or kept: the wait goes on in
+                    // its window after its pause, and a window it spends ends the wait as such
+                    // frames do.
+                    Err(failure) if is_no_picture::<R>(&failure) => {
+                        missed = true;
+                        still.observation_ended(runtime);
+                        backoff.reset();
+                        let now = budget_now(runtime, pace);
+                        if now.saturating_duration_since(started) >= still.limit(runtime, timeout) {
+                            if !rounds.another(runtime, Some((pace, task_deadline))) {
+                                break;
+                            }
+                            started = now;
+                            window_started = budget_observation_now(runtime, pace);
+                            missed = false;
+                            still.new_window(runtime);
+                        }
+                        let limit = still.limit(runtime, timeout);
+                        let boundary =
+                            actingcommand_contract::TaskTimingBoundary::PageRecognitionWait;
+                        let identity = runtime.task_boundary_identity(boundary);
+                        let wait_started = runtime.monotonic_now();
+                        let now = pace.budget(wait_started);
+                        still.pause(
+                            runtime,
+                            backoff
+                                .interval()
+                                .min(limit.saturating_sub(now.saturating_duration_since(started))),
+                            task_deadline.saturating_duration_since(now),
+                        );
+                        let wait_ended = runtime.monotonic_now();
+                        runtime.observe_task_boundary(ContainedTaskBoundaryTiming {
+                            boundary,
+                            identity,
+                            context: timing,
+                            started: wait_started,
+                            ended: wait_ended,
+                            succeeded: true,
+                        });
+                        continue;
+                    }
                     Err(failure) => {
                         retries.retry(runtime, failure, timeout)?;
                         started = budget_now(runtime, pace);
@@ -8036,7 +8125,12 @@ impl PreparedContainedTask {
                 window,
             ) {
                 Ok(Ok(observation)) => return Ok(observation),
-                Ok(Err(scene)) => scene,
+                Ok(Err(scene)) => Some(scene),
+                // Workflow #479 IOS-BLACK (since 0.12.135; `contracts/device-binding.md`, "The
+                // black picture"): in the bounded wait, a capture that saw no picture (an
+                // all-black picture its backend refused as no frame) is a frame on which the entry
+                // did not match, with no scene to offer.
+                Err(failure) if waits && is_no_picture::<R>(&failure) => None,
                 Err(failure) => {
                     retries.retry(runtime, failure, budget)?;
                     window = entry_window(budget_observation_now(runtime, pace));
@@ -8051,7 +8145,9 @@ impl PreparedContainedTask {
                 // Workflow #373 NAV-6 (§4.4, §6.1 point 1): the entry's verdict is unmatched; its
                 // last frame is offered to the shared interrupt pages, and after a handled one
                 // the entry check starts again.
-                if self.offer_shared_interrupt(runtime, &scene)?.is_some() {
+                if let Some(scene) = &scene
+                    && self.offer_shared_interrupt(runtime, scene)?.is_some()
+                {
                     deadline = (budget_now(runtime, pace) + budget).min(timing.deadline());
                     continue;
                 }
@@ -8908,9 +9004,12 @@ impl PreparedContainedTask {
                     // Workflow #479 IOS-ENTRY (0.12.119): so does, after a `launch` or a
                     // `restart`, a frame the frame gate refused for its other orientation (a
                     // phone's upright home screen while the application has not turned it yet).
+                    // Workflow #479 IOS-BLACK (since 0.12.135): and, after any effect, a capture
+                    // that saw no picture (an all-black picture its backend refused as no frame).
                     Err(failure)
                         if is_geometry_change(&failure)
-                            || (operation.starts_application() && is_turned_frame(&failure)) =>
+                            || (operation.starts_application() && is_turned_frame(&failure))
+                            || is_no_picture::<R>(&failure) =>
                     {
                         last_frame_page = None;
                         missed = true;

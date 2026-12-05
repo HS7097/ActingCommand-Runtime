@@ -130,7 +130,7 @@ use super::{
     PostAdmissionOcrCollector, PreparedContainedTask, RecheckedInput, SampleRetries,
     SharedInterruptShown, StepKey, StepPacing, TaskControl, TaskOperation, TaskProgram,
     UnrecordedScreenEnd, budget_elapsed_since, budget_now, budget_observation_now,
-    invariant_broken, is_geometry_change, is_turned_frame, pace_pause, paced_step,
+    invariant_broken, is_geometry_change, is_no_picture, is_turned_frame, pace_pause, paced_step,
     resolve_page_reference, runtime_touch_choice, sample_budget_invalid, selection,
     step_point_draw,
 };
@@ -3721,6 +3721,57 @@ impl PreparedContainedTask {
                 Some(&mut *loading),
             ) {
                 Ok(observation) => observation,
+                // Workflow #479 IOS-BLACK (since 0.12.135; `contracts/device-binding.md`, "The
+                // black picture"): a capture that saw no picture (an all-black picture its backend
+                // refused as no frame) is a frame on which nothing passed, of which nothing is
+                // compared or offered: the wait goes on to its end after its pause, as after such
+                // a frame, and an end it reaches is its miss.
+                Err(failure) if is_no_picture::<R>(&failure) => {
+                    backoff.reset();
+                    let mut limit =
+                        wait_end(started, seen, round_end).saturating_duration_since(started);
+                    let elapsed = budget_elapsed_since(runtime, pace, started);
+                    if elapsed >= limit && rounds.another(runtime, Some((pace, deadline))) {
+                        round_end = Some(started + elapsed + budget);
+                        limit = elapsed + budget;
+                    }
+                    if elapsed >= limit {
+                        return Ok(Err(LinearMiss {
+                            kind: miss,
+                            elapsed,
+                            limit,
+                            skip_target_seen: seen.is_some(),
+                            loading_limit: None,
+                        }));
+                    }
+                    let now = budget_now(runtime, pace);
+                    let settle_left = seen
+                        .and_then(|first| first.checked_add(settle))
+                        .and_then(|end| end.checked_duration_since(now))
+                        .filter(|left| !left.is_zero());
+                    let sleep = backoff
+                        .interval()
+                        .min(limit.saturating_sub(elapsed))
+                        .min(deadline.saturating_duration_since(now));
+                    let boundary = purpose.boundary();
+                    let identity = runtime.task_boundary_identity(boundary);
+                    let wait_started = runtime.monotonic_now();
+                    pace_pause(
+                        runtime,
+                        pace,
+                        settle_left.map_or(sleep, |left| sleep.min(left)),
+                    );
+                    let wait_ended = runtime.monotonic_now();
+                    runtime.observe_task_boundary(ContainedTaskBoundaryTiming {
+                        boundary,
+                        identity,
+                        context: run.timing,
+                        started: wait_started,
+                        ended: wait_ended,
+                        succeeded: true,
+                    });
+                    continue;
+                }
                 Err(failure) => {
                     // Workflow #386 SR-1 (scheduling model §2.1 item 1): a sampling timeout
                     // starts the wait over in a new window, without any input.
@@ -4063,11 +4114,16 @@ impl PreparedContainedTask {
                     // so does, after a `launch` or a `restart` (`run.after_application`), a frame
                     // the frame gate refused for its other orientation (a phone's upright home
                     // screen while the application has not turned it yet); after an input such a
-                    // frame still ends the run.
+                    // frame still ends the run. Workflow #479 IOS-BLACK (since 0.12.135): and, in
+                    // every wait of a step plan (its entry, after an input or an effect, a retry
+                    // decision), a capture that saw no picture (an all-black picture its backend
+                    // refused as no frame); a retry decision that saw only such captures inputs
+                    // nothing again.
                     Err(failure)
-                        if matches!(purpose, LinearWaitPurpose::AfterInput)
+                        if (matches!(purpose, LinearWaitPurpose::AfterInput)
                             && (is_geometry_change(&failure)
-                                || (run.after_application && is_turned_frame(&failure))) =>
+                                || (run.after_application && is_turned_frame(&failure))))
+                            || is_no_picture::<R>(&failure) =>
                     {
                         missed = true;
                         backoff.reset();

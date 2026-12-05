@@ -5775,3 +5775,13 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_503_perf_gate::perf_gate_11_the_host_scores_an_emulators_slow_tap_and_frame_and_no_swipe_or_handset_span",
 ]
 incident = ["#503 PERF-GATE-T"]
+
+# Workflow #479 IOS-BLACK (0.12.135; the coordinator's rulings of 12-05 on brief rd-1123/brief-479-ios-black.md; contracts/device-binding.md, "The black picture"): on gate_479_ios_entry's bound iOS handset alone on its device (the host's fake provider, the neutral package its startup package, the switch before a person's run), the fake answering the first captures after each application command with a picture its backend refuses as all black and keeps its session (FrameRefusal::AllBlack, holding nothing). Three of them, then the home: the switch's startup run waits across them and the switch and the run succeed, one restart, no cooldown, every task terminal a success, no runtime.failed naming application_switch_failed, and exactly three capture.failed records, each capture_backend_operation_failed caused by capture_frame_all_black (ruling 4) (h1); every capture after the restart black: the startup run's wait ends with its own page_confirmation_failed, which names capture_frame_all_black among its causes, and the switch fails at startup_package with it, the cooldown running (h2); two black pictures and then a capture that fails for another cause: the switch fails at startup_package with capture_backend_operation_failed, naming no capture_frame_all_black and no page_confirmation_failed, no capture after the failed one (h3).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_479_ios_black::ios_black_h1_a_startup_run_waits_across_black_pictures_and_the_switch_succeeds",
+    "actingcommand-runtime-host::lib::tests::gate_479_ios_black::ios_black_h2_a_window_of_black_pictures_fails_the_switch_with_the_waits_own_code",
+    "actingcommand-runtime-host::lib::tests::gate_479_ios_black::ios_black_h3_another_capture_failure_still_ends_the_startup_run",
+]
+incident = ["#479 IOS-BLACK"]

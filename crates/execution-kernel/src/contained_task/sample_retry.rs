@@ -195,6 +195,24 @@ pub(super) fn is_turned_frame<E>(failure: &ContainedTaskRunError<E>) -> bool {
     ) && says("stage", DisplayLocation::MapBuild.as_str())
 }
 
+/// Workflow #479 IOS-BLACK (since 0.12.135; `contracts/device-binding.md`, "The black picture"):
+/// whether `failure` is a capture that saw no picture this time
+/// ([`ContainedTaskRuntime::capture_saw_no_picture`]), which its runtime classified as nonfatal:
+/// the backend refused the picture it took as no frame (an all-black picture), nothing of it is
+/// unconfirmed and its session is kept. A wait for a page counts such an observation as a frame on
+/// which no awaited page passed and goes on in its own window after its own pause, a window it
+/// spends ending the wait with the wait's own code; nothing of it is compared, offered to the
+/// shared interrupt pages or kept. Every other failure ends the wait as before, and so does such a
+/// capture outside a wait for a page.
+pub(super) fn is_no_picture<R: ContainedTaskRuntime>(
+    failure: &ContainedTaskRunError<R::Error>,
+) -> bool {
+    matches!(
+        failure,
+        ContainedTaskRunError::NonfatalOperation(error) if R::capture_saw_no_picture(error)
+    )
+}
+
 /// The sampling timeout `error` is, if it is one.
 fn timeout_code(error: &ContainedTaskError) -> Option<ExecutionKernelCode> {
     TIMEOUTS

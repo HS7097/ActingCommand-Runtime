@@ -2057,6 +2057,10 @@ pub(super) struct RuntimeContainedTask<'a> {
     /// Workflow #479 IOS-ENTRY: whether an application effect of the run came before its first
     /// frame (an application entry's, which runs before any capture): the main package started.
     effect_before_first_frame: bool,
+    /// Workflow #479 IOS-BLACK (since 0.12.135): the failure of the run's latest capture when it
+    /// saw no picture (`saw_no_picture`), until a capture of the run takes a picture again; a
+    /// task failure that ends the run meanwhile names it as its cause.
+    last_no_picture: Option<Outcome>,
     input_step_action_id: Option<ActionId>,
     post_input_action_id: Option<ActionId>,
     /// #398 R1 §5.2 (RD-3i): when the last input completed; the next capture's floor. Unlike
@@ -2351,6 +2355,11 @@ impl ContainedTaskRuntime for EntryRecoveryRuntime<'_, '_> {
 
     fn classify_error(error: &Self::Error) -> ContainedTaskRuntimeErrorClass {
         RuntimeContainedTask::classify_error(error)
+    }
+
+    /// Workflow #479 IOS-BLACK (since 0.12.135): as the run's own.
+    fn capture_saw_no_picture(error: &Self::Error) -> bool {
+        RuntimeContainedTask::capture_saw_no_picture(error)
     }
 
     fn capture(&mut self) -> Result<ObservedFrame, Self::Error> {
@@ -5285,6 +5294,11 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
         }
     }
 
+    /// Workflow #479 IOS-BLACK (since 0.12.135): [`saw_no_picture`].
+    fn capture_saw_no_picture(error: &Self::Error) -> bool {
+        saw_no_picture(error)
+    }
+
     fn capture(&mut self) -> Result<ObservedFrame, Self::Error> {
         use actingcommand_contract::TaskTimingBoundary as Boundary;
         self.kernel_clock_read()?;
@@ -5407,6 +5421,8 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
                 .finish_boundary(backend_started, captured.is_ok());
             match captured {
                 Ok((mut frame, geometry_session)) => {
+                    // Workflow #479 IOS-BLACK (since 0.12.135): the run's capture took a picture.
+                    self.last_no_picture = None;
                     self.host
                         .append_backend_open_observations(
                             &std::mem::take(&mut frame.backend_open_observations),
@@ -5743,6 +5759,10 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
                         }),
                         error: Box::new(runtime_error),
                     };
+                    // Workflow #479 IOS-BLACK (since 0.12.135): the run's latest capture saw no
+                    // picture (its failure, kept), or failed for another cause (nothing kept).
+                    self.last_no_picture =
+                        saw_no_picture(&failure).then(|| failure.error.outcome());
                     // ISO-2b (#419 R1): the session's second death in a row holds only this
                     // instance, whatever boundary the run has.
                     if session_died_again {
@@ -7272,6 +7292,19 @@ pub(super) fn prepare_measured_naming_refusal(
             content_hash,
         },
     ))
+}
+
+/// Workflow #479 IOS-BLACK (since 0.12.135; `contracts/device-binding.md`, "The black picture"):
+/// whether `failure`, a run's failed capture, saw no picture this time: its backend refused the
+/// picture it took as no frame (`FrameRefusal`, an all-black picture), nothing of the failure is
+/// unconfirmed (the kernel kept the session and nothing was fenced), and it fails the run
+/// non-fatally. Only that mark is taken so; every other capture failure, and one with the mark
+/// beside an unconfirmed resource, is not.
+fn saw_no_picture(failure: &RequestFailure) -> bool {
+    !failure.poison_runtime
+        && !failure.error.is_fatal()
+        && failure.error.diagnostics().frame_refused().is_some()
+        && failure.error.lifecycle.resource_quiescence != Some(ResourceQuiescence::Unconfirmed)
 }
 
 fn contained_task_declaration_failure(
@@ -9604,6 +9637,7 @@ impl HostShared {
             geometry_rechecked: false,
             frames_retained: 0,
             effect_before_first_frame: false,
+            last_no_picture: None,
             input_step_action_id: None,
             post_input_action_id: None,
             pending_input_floor: None,
@@ -9833,6 +9867,15 @@ impl HostShared {
                 .map_err(RequestFailure::poison_without_terminal)?
         {
             error.end_as(SharedCode::ContainedTaskPageUnknown.code());
+        }
+        // Workflow #479 IOS-BLACK (since 0.12.135; `contracts/device-binding.md`, "The black
+        // picture"): a run that ends with a task failure while its latest captures saw no picture
+        // (a wait for a page that spent its window on them) names the last of them as that
+        // failure's cause, `caused_by`; the failure's code and everything else stay its own.
+        if let Err(ContainedTaskRunError::Task(error)) = &mut execution
+            && let Some(cause) = runtime.last_no_picture.take()
+        {
+            error.add_caused_by(cause);
         }
         // #385 P-k (Tk-10): the run's last factor segment ends with its execution; the time its
         // budget clock did not count is kept for its settlement.

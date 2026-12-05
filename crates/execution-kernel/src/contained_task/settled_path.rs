@@ -43,7 +43,7 @@
 use super::final_state::{self, FlipEvidence};
 use super::loading::{Charge, FrameRow, LoadingAllowance, LoadingFrame};
 use super::observation_window::StillScreen;
-use super::sample_retry::SampleRetries;
+use super::sample_retry::{SampleRetries, is_no_picture};
 use super::wait_step::HeldPage;
 use super::{
     ColorDigest, ContainedTaskBoundaryTiming, ContainedTaskError, ContainedTaskRunError,
@@ -369,6 +369,42 @@ impl PreparedContainedTask {
             );
             let observation = match captured {
                 Ok(observation) => observation,
+                // Workflow #479 IOS-BLACK (since 0.12.135; `contracts/device-binding.md`, "The
+                // black picture"): a capture that saw no picture (an all-black picture its backend
+                // refused as no frame) is a frame of no destination, of which nothing is offered:
+                // the reading goes on after its pause, and at its limit hands the step over to
+                // its confirmation as such frames do.
+                Err(failure) if is_no_picture::<R>(&failure) => {
+                    settling.away();
+                    let elapsed = budget_elapsed_since(runtime, pace, started);
+                    if elapsed >= window.limit {
+                        return Ok(window.hand_over(runtime, pace, started));
+                    }
+                    let boundary = actingcommand_contract::TaskTimingBoundary::PostconditionWait;
+                    let identity = runtime.task_boundary_identity(boundary);
+                    let wait_started = runtime.monotonic_now();
+                    let task_left =
+                        task_deadline.saturating_duration_since(pace.budget(wait_started));
+                    pace_pause(
+                        runtime,
+                        pace,
+                        window
+                            .path
+                            .poll
+                            .min(window.limit.saturating_sub(elapsed))
+                            .min(task_left),
+                    );
+                    let wait_ended = runtime.monotonic_now();
+                    runtime.observe_task_boundary(ContainedTaskBoundaryTiming {
+                        boundary,
+                        identity,
+                        context: timing,
+                        started: wait_started,
+                        ended: wait_ended,
+                        succeeded: true,
+                    });
+                    continue;
+                }
                 Err(failure) => {
                     retries.retry(runtime, failure, timeout)?;
                     settling.away();
