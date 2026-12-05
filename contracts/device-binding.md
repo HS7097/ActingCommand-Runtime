@@ -952,10 +952,19 @@ preparation").
   not start its child (`acib_not_started`). Such an ask is asked again by a new child of the same
   command, on the frame and orientation the gate read for that input (taken once), three asks in
   one input at most, 200 ms and then 400 ms apart (constants of the build, not configuration), and
-  not once the input has used more than the wait of a gesture of no length (11 s): a tap with its
-  asks again ends within 22.45 s, and the release after a last ask whose press is not known adds its
-  own wait as before. The kernel and the host see one input and one result (one intent, one
-  completion, the frames after it newer than its last ask). Each ask again is one warning line of
+  not once the input has used more than the wait of a gesture of no length (11 s). Fix round 1 (the
+  coordinator's rulings of 12-05): that reading was the gate's for that input, so after the wait and
+  before each ask again the foreground is read once more as the gate reads it, one `acib front` of
+  the same bundle and the same frame's shape, which leaves no reading for another input; only
+  `in_front` in that reading's orientation asks again. Any other answer (`not_in_front`, another
+  orientation, a read that tells nothing) or any mishap of that read ends the input with the last
+  ask's failure, its code and cause unchanged, and nothing more is written; a read whose child's end
+  cannot be confirmed leaves its resources unconfirmed beside that failure, and the instance is
+  fenced as for the gate's own read. The 11 s is judged before that read, whose time is the
+  input's: a tap with its asks again ends within 32.45 s (the 11 s, the 400 ms wait, the read's
+  10 s and the last ask's 11.05 s), and the release after a last ask whose press is not known adds
+  its own wait (11 s) as before. The kernel and the host see one input and one result (one intent,
+  one completion, the frames after it newer than its last ask). Each ask again is one warning line of
   the daemon's log, `input_ios_retried` with `attempts` (the ask it starts) and the failed ask's
   `ios_input_problem` (with its `acib_problem`), naming no device; nothing is recorded in the
   ledger. An ask again that is done makes the input done; an input whose last ask fails ends as

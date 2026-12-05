@@ -1050,7 +1050,9 @@ fn no_time_left() -> Child {
 /// within the same input, after one wait of 200 ms, on the frame and the orientation the gate read
 /// once, and the second presses: the receipt is completed, the gate was asked once, the two taps
 /// are one command, and the ledger holds one input intent, one commit and no input failure, as for
-/// a tap of one ask.
+/// a tap of one ask. Fix round 1 (the coordinator's ruling 6 of 12-05): before the second ask the
+/// foreground is read once more, the same `acib front` as the gate's (the registration's
+/// application), which answers in front.
 #[test]
 fn ios_input_h1_a_persons_tap_whose_first_ask_pressed_nothing_is_one_input_committed_once() {
     let root = TempDir::new().expect("tempdir");
@@ -1058,6 +1060,7 @@ fn ios_input_h1_a_persons_tap_whose_first_ask_pressed_nothing_is_one_input_commi
         frame(),
         in_front(),
         no_time_left(),
+        in_front(),
         touched(),
     ]));
     let host = host_of(
@@ -1078,16 +1081,21 @@ fn ios_input_h1_a_persons_tap_whose_first_ask_pressed_nothing_is_one_input_commi
     assert_eq!(tapped.state(), RuntimeReceiptState::Completed, "{tapped:?}");
     assert_eq!(
         verbs(&acib),
-        ["screenshot", "screenshot", "front", "tap", "tap"]
+        ["screenshot", "screenshot", "front", "tap", "front", "tap"]
     );
-    let taps = acib
-        .arguments
-        .lock()
-        .expect("arguments")
-        .iter()
-        .filter(|arguments| arguments.first().map(String::as_str) == Some("tap"))
-        .cloned()
-        .collect::<Vec<_>>();
+    let of_verb = |verb: &str| {
+        acib.arguments
+            .lock()
+            .expect("arguments")
+            .iter()
+            .filter(|arguments| arguments.first().map(String::as_str) == Some(verb))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let fronts = of_verb("front");
+    assert_eq!(fronts.len(), 2);
+    assert_eq!(fronts[0], fronts[1], "the gate's read, asked again");
+    let taps = of_verb("tap");
     assert_eq!(taps.len(), 2);
     assert_eq!(taps[0], taps[1], "one command, on the gate's one reading");
     assert_eq!(value_of(&taps[1], "--orientation"), Some("landscape_right"));

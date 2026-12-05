@@ -5260,3 +5260,13 @@ tests = [
     "actingcommand-device::lib::capture::acib::input::gate_479_ios_run::ios_input_t5_a_probe_whose_service_did_not_answer_is_asked_again",
 ]
 incident = ["#479 IOS-INPUT"]
+
+# Workflow #479 IOS-INPUT fix round 1 (0.12.136; the coordinator's rulings of 12-05, 6 to 9; contracts/device-binding.md, "An iOS handset", "An ask that pressed nothing is asked again"): acib scripted behind its launcher, each verb answered from its own answers, its time moved by each child's own time and each pause. A tap whose first child answered stream_start_failed reads the foreground again after the 200 ms wait, the same acib front as the gate's (key, bundle, frame shape), which answers in front as the gate read, so the second ask presses: two taps, one press, one line, no reading left; a read again that took 7.5 s counts in the input, so the second ask failing at 11.7 s is the last (t6). A read again answering not_in_front (suspended) or in front turned (landscape_left for landscape_right) asks no more: the first ask's failure and text, settled, no second gesture child, no release, no line (t7). A read again whose child ended with no answer does the same; one whose child answers nothing and cannot be ended adds its unconfirmed resources to that failure (t8).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-device::lib::capture::acib::input::gate_479_ios_run::ios_input_t6_an_ask_again_follows_a_read_again_that_finds_the_application_in_front",
+    "actingcommand-device::lib::capture::acib::input::gate_479_ios_run::ios_input_t7_a_read_again_not_in_front_or_turned_asks_no_more",
+    "actingcommand-device::lib::capture::acib::input::gate_479_ios_run::ios_input_t8_a_read_again_that_tells_nothing_asks_no_more_and_keeps_a_child_not_ended",
+]
+incident = ["#479 IOS-INPUT"]

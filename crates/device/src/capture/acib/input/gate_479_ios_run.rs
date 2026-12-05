@@ -129,12 +129,29 @@ struct ScriptedLauncher {
     /// sleeps and no clock is read.
     moved: Mutex<Duration>,
     pauses: Mutex<Vec<Duration>>,
+    /// Workflow #479 IOS-INPUT fix round 1: answers kept apart by the command's verb, each verb's
+    /// in turn ([`Self::by_verb`]); a launch of a verb with none left takes `scripts`.
+    by_verb: Mutex<Vec<(&'static str, VecDeque<Script>)>>,
 }
 
 impl ScriptedLauncher {
     fn with(scripts: Vec<Script>) -> Arc<Self> {
         Arc::new(Self {
             scripts: Mutex::new(scripts.into()),
+            ..Self::default()
+        })
+    }
+
+    /// Workflow #479 IOS-INPUT fix round 1: a launcher that answers each verb's children from that
+    /// verb's own answers, in turn.
+    fn by_verb(answers: Vec<(&'static str, Vec<Script>)>) -> Arc<Self> {
+        Arc::new(Self {
+            by_verb: Mutex::new(
+                answers
+                    .into_iter()
+                    .map(|(verb, scripts)| (verb, scripts.into()))
+                    .collect(),
+            ),
             ..Self::default()
         })
     }
@@ -184,13 +201,23 @@ impl AcibLauncher for Shared {
                 .iter()
                 .map(|(_, salt)| salt.expose().to_owned()),
         );
-        let script = self
+        let verb = command.arguments.first().map(String::as_str);
+        let own = self
             .0
-            .scripts
+            .by_verb
             .lock()
-            .expect("scripts")
-            .pop_front()
-            .expect("a script for every launch");
+            .expect("verbs")
+            .iter_mut()
+            .find(|answers| Some(answers.0) == verb)
+            .and_then(|answers| answers.1.pop_front());
+        let script = own.unwrap_or_else(|| {
+            self.0
+                .scripts
+                .lock()
+                .expect("scripts")
+                .pop_front()
+                .expect("a script for every launch")
+        });
         if script.not_started {
             return Err(io::Error::other("neutral launch refusal"));
         }
@@ -660,7 +687,8 @@ fn ios_run_t3_a_child_that_is_gone_refuses_every_coordinate_input_until_a_restar
 /// `acib release` follows the unsettled `release_failed` alone, none the two settled gestures nor
 /// the child that may still run. Workflow #479 IOS-INPUT (the coordinator's rulings of 12-05): the
 /// refusal before any gesture pressed nothing, so its tap is asked three times, each answered the
-/// same, and ends with that cause as before; every other input here is one child.
+/// same, and ends with that cause as before; every other input here is one child. Fix round 1
+/// (ruling 6): each ask again follows one more `acib front` that answers in front.
 #[test]
 fn ios_run_t4_only_an_answer_that_says_the_press_was_lifted_settles_it() {
     let refused_by_the_phone = || {
@@ -672,7 +700,9 @@ fn ios_run_t4_only_an_answer_that_says_the_press_was_lifted_settles_it() {
     let launcher = ScriptedLauncher::with(vec![
         in_front("portrait"),
         refused_by_the_phone(),
+        in_front("portrait"),
         refused_by_the_phone(),
+        in_front("portrait"),
         refused_by_the_phone(),
         in_front("portrait"),
         Script::answering(
@@ -716,7 +746,8 @@ fn ios_run_t4_only_an_answer_that_says_the_press_was_lifted_settles_it() {
     assert_eq!(
         launcher.verbs(),
         [
-            "front", "tap", "tap", "tap", "front", "swipe", "front", "tap", "release"
+            "front", "tap", "front", "tap", "front", "tap", "front", "swipe", "front", "tap",
+            "release"
         ],
         "the refusal asked three times; a release follows the unsettled press alone"
     );
@@ -1282,15 +1313,18 @@ const PROBE_UNANSWERED: &str = "{\"command\":\"hid_probe\",\"device\":3,\"wait_m
 /// done: one result, one press, the press settled, nothing ended or released. The failed ask is one
 /// warning, `input_ios_retried` with `attempts` 2 and its cause and nothing else, naming no key, no
 /// salt and nothing of the child's errors. A child the system could not start (`acib_not_started`)
-/// pressed nothing either, and is asked again the same way.
+/// pressed nothing either, and is asked again the same way. Fix round 1 (ruling 6): each ask again
+/// follows one more `acib front`, which answers the application in front as the gate read it.
 #[test]
 fn ios_input_t1_an_ask_that_pressed_nothing_is_asked_again_and_the_input_is_done() {
     let launcher = ScriptedLauncher::with(vec![
         in_front("landscape_right"),
         Script::answering(&before_the_press("stream_start_failed"), false),
+        in_front("landscape_right"),
         touched(),
         in_front("landscape_right"),
         Script::not_started(),
+        in_front("landscape_right"),
         touched(),
     ]);
     let touch = Arc::new(AcibTouchState::new());
@@ -1299,15 +1333,15 @@ fn ios_input_t1_an_ask_that_pressed_nothing_is_asked_again_and_the_input_is_done
 
     front_of(&launcher, &touch, LANDSCAPE).expect("the gate's read");
     input.tap(&witness, 10, 20).expect("the second ask presses");
-    assert_eq!(launcher.verbs(), ["front", "tap", "tap"]);
+    assert_eq!(launcher.verbs(), ["front", "tap", "front", "tap"]);
     let arguments = launcher.arguments();
     assert_eq!(
-        arguments[1], arguments[2],
+        arguments[1], arguments[3],
         "the same command, on the same reading"
     );
-    assert_eq!(value_of(&arguments[2], "--frame"), Some("1334x750"));
+    assert_eq!(value_of(&arguments[3], "--frame"), Some("1334x750"));
     assert_eq!(
-        value_of(&arguments[2], "--orientation"),
+        value_of(&arguments[3], "--orientation"),
         Some("landscape_right")
     );
     assert_eq!(launcher.pauses(), [Duration::from_millis(200)]);
@@ -1337,7 +1371,9 @@ fn ios_input_t1_an_ask_that_pressed_nothing_is_asked_again_and_the_input_is_done
         .expect("the child after the one not started presses");
     assert_eq!(
         launcher.verbs(),
-        ["front", "tap", "tap", "front", "tap", "tap"]
+        [
+            "front", "tap", "front", "tap", "front", "tap", "front", "tap"
+        ]
     );
     assert_eq!(
         launcher.pauses(),
@@ -1360,6 +1396,7 @@ fn ios_input_t1_an_ask_that_pressed_nothing_is_asked_again_and_the_input_is_done
 /// clearing not sent (`release_all_failed`, a gesture not pressed): `ios_clearing_failed`, its text
 /// as before, the press settled, nothing unconfirmed, no release; three children and no fourth, 200
 /// and then 400 ms apart; two lines, `attempts` 2 and 3, each with the failed ask's cause and word.
+/// Fix round 1 (ruling 6): each ask again follows one more `acib front` that answers in front.
 #[test]
 fn ios_input_t2_three_asks_that_pressed_nothing_end_with_the_last_asks_cause() {
     let launcher = ScriptedLauncher::with(vec![
@@ -1369,7 +1406,9 @@ fn ios_input_t2_three_asks_that_pressed_nothing_end_with_the_last_asks_cause() {
             false,
             Duration::from_secs(3),
         ),
+        in_front("portrait"),
         Script::answering(&before_the_press("service_unreachable"), false),
+        in_front("portrait"),
         Script::answering(CLEARING_NOT_SENT, false),
     ]);
     let touch = Arc::new(AcibTouchState::new());
@@ -1391,7 +1430,7 @@ fn ios_input_t2_three_asks_that_pressed_nothing_end_with_the_last_asks_cause() {
     assert!(!touch.press_unsettled());
     assert_eq!(
         launcher.verbs(),
-        ["front", "tap", "tap", "tap"],
+        ["front", "tap", "front", "tap", "front", "tap"],
         "no fourth ask and no release"
     );
     assert_eq!(
@@ -1494,13 +1533,16 @@ fn ios_input_t3_an_ask_whose_press_is_not_known_or_was_made_is_never_asked_again
 /// (the steps before the press past their 6 s, as on a phone) is asked once more, and that one's
 /// same answer at 6.5 s (13.2 s in all) ends the input with its cause: two children, one wait, one
 /// line. A long tap of 1.5 s whose first child answered `no_time_left` at 11.5 s, within its own
-/// wait, is not asked again: one child, no wait, no line.
+/// wait, is not asked again: one child, no wait, no line. Fix round 1 (rulings 6 and 7): the second
+/// ask follows one more `acib front` that answers in front; past 11 s the foreground is not read
+/// again either.
 #[test]
 fn ios_input_t4_an_input_that_used_more_than_eleven_seconds_asks_no_more() {
     let slow = |at: Duration| Script::ending_at(&before_the_press("no_time_left"), false, at);
     let launcher = ScriptedLauncher::with(vec![
         in_front("portrait"),
         slow(Duration::from_millis(6_500)),
+        in_front("portrait"),
         slow(Duration::from_millis(6_500)),
     ]);
     let touch = Arc::new(AcibTouchState::new());
@@ -1510,7 +1552,7 @@ fn ios_input_t4_an_input_that_used_more_than_eleven_seconds_asks_no_more() {
         .tap(&witness(), 10, 20)
         .expect_err("two slow asks that pressed nothing");
     assert_eq!(problem_of(&error), IosInputProblem::IosNoTimeLeft);
-    assert_eq!(launcher.verbs(), ["front", "tap", "tap"]);
+    assert_eq!(launcher.verbs(), ["front", "tap", "front", "tap"]);
     assert_eq!(launcher.pauses(), [Duration::from_millis(200)]);
     assert_eq!(warnings.lock().expect("warnings").len(), 1);
     assert!(!touch.press_unsettled());
@@ -1614,5 +1656,204 @@ fn ios_input_t5_a_probe_whose_service_did_not_answer_is_asked_again() {
         assert_eq!(launcher.verbs(), ["hid-probe"], "{failure:?}");
         assert!(launcher.pauses().is_empty(), "{failure:?}");
         assert!(warnings.lock().expect("warnings").is_empty(), "{failure:?}");
+    }
+}
+
+// ---- Workflow #479 IOS-INPUT fix round 1 ----
+
+/// Workflow #479 IOS-INPUT fix round 1: a tap's answer that the screen's stream did not start, no
+/// gesture: nothing pressed.
+fn stream_not_started() -> Script {
+    Script::answering(&before_the_press("stream_start_failed"), false)
+}
+
+/// Workflow #479 IOS-INPUT fix round 1: one tap at (10, 20) through `launcher` after the gate's
+/// read of a landscape frame: its result, the handset's touch state and the warnings given.
+fn tap_after_the_gate(
+    launcher: &Arc<ScriptedLauncher>,
+) -> (DeviceResult<()>, Arc<AcibTouchState>, Warnings) {
+    let touch = Arc::new(AcibTouchState::new());
+    let (mut input, warnings) = warning_backend(launcher, &touch);
+    front_of(launcher, &touch, LANDSCAPE).expect("the gate's read");
+    let tapped = input.tap(&witness(), 10, 20);
+    (tapped, touch, warnings)
+}
+
+/// Workflow #479 IOS-INPUT fix round 1: `tapped` ended with its first ask's failure,
+/// `stream_start_failed`, as an input of one ask that failed so ends (its text, the press settled,
+/// no release), after one wait and one read again of the foreground, with no second gesture child
+/// and no line. The error, for what the case asserts beside it.
+fn asked_no_more(
+    launcher: &ScriptedLauncher,
+    tapped: DeviceResult<()>,
+    touch: &AcibTouchState,
+    warnings: &Warnings,
+    case: &str,
+) -> DeviceError {
+    let error = tapped.expect_err(case);
+    assert_eq!(
+        error.ios_input_failure(),
+        Some(IosInputFailure::of(IosInputProblem::IosStreamStartFailed)),
+        "{case}"
+    );
+    assert_eq!(
+        error.message(),
+        "acib tap failed: ios_stream_start_failed",
+        "{case}"
+    );
+    assert_eq!(error.ios_input_release_failure(), None, "{case}");
+    assert!(!touch.press_unsettled(), "{case}");
+    assert_eq!(launcher.verbs(), ["front", "tap", "front"], "{case}");
+    assert_eq!(launcher.pauses(), [Duration::from_millis(200)], "{case}");
+    assert!(warnings.lock().expect("warnings").is_empty(), "{case}");
+    error
+}
+
+/// Workflow #479 IOS-INPUT fix round 1, the coordinator's rulings 6 and 7 of 12-05; the launcher
+/// answers each verb from that verb's own answers. A tap whose first child answered
+/// `stream_start_failed` (no gesture: nothing pressed) reads the foreground again after the 200 ms
+/// wait and before its second ask: one `acib front` the same as the gate's (the key, the
+/// application's `--bundle`, the frame's shape `--expect landscape`), which answers the
+/// application in front, `landscape_right` as the gate read; so the second ask, the same command,
+/// presses and the input is done: two taps and one press, the press settled, nothing ended, one
+/// line (`attempts` 2), and no reading left for another input. The read again's time is the
+/// input's: a tap whose first ask failed at 3 s of its child's own time and whose read again
+/// answered in front at 7.5 s of its own asks a second time, and that ask's failure at 1 s (11.7 s
+/// in all, past 11 s) is the last: two taps, one read after the gate's, one line, that ask's cause.
+#[test]
+fn ios_input_t6_an_ask_again_follows_a_read_again_that_finds_the_application_in_front() {
+    let launcher = ScriptedLauncher::by_verb(vec![
+        (
+            "front",
+            vec![in_front("landscape_right"), in_front("landscape_right")],
+        ),
+        ("tap", vec![stream_not_started(), touched()]),
+    ]);
+    let (tapped, touch, warnings) = tap_after_the_gate(&launcher);
+    tapped.expect("the second ask presses");
+    assert_eq!(launcher.verbs(), ["front", "tap", "front", "tap"]);
+    let arguments = launcher.arguments();
+    assert_eq!(arguments[0], arguments[2], "the gate's read, asked again");
+    assert_eq!(value_of(&arguments[2], "--bundle"), Some(BUNDLE));
+    assert_eq!(value_of(&arguments[2], "--expect"), Some("landscape"));
+    assert_eq!(value_of(&arguments[2], "--device-key"), Some(KEY));
+    assert_eq!(
+        arguments[1], arguments[3],
+        "the same command, on the same reading"
+    );
+    assert_eq!(launcher.pauses(), [Duration::from_millis(200)]);
+    assert!(!touch.press_unsettled());
+    assert!(launcher.ended_at().is_empty(), "no child was ended");
+    {
+        let warnings = warnings.lock().expect("warnings");
+        assert_eq!(warnings.len(), 1, "one line: {warnings:?}");
+        assert_eq!(warnings[0].value("attempts"), Some(&json!(2)));
+        assert_eq!(
+            warnings[0].value("ios_input_problem"),
+            Some(&json!("ios_stream_start_failed"))
+        );
+    }
+    assert!(
+        touch.take_front().is_none(),
+        "the read again leaves no reading"
+    );
+
+    let launcher = ScriptedLauncher::by_verb(vec![
+        (
+            "front",
+            vec![
+                in_front("landscape_right"),
+                Script {
+                    ends: Some((Duration::from_millis(7_500), true)),
+                    ..in_front("landscape_right")
+                },
+            ],
+        ),
+        (
+            "tap",
+            vec![
+                Script::ending_at(
+                    &before_the_press("stream_start_failed"),
+                    false,
+                    Duration::from_secs(3),
+                ),
+                Script::ending_at(
+                    &before_the_press("no_time_left"),
+                    false,
+                    Duration::from_secs(1),
+                ),
+            ],
+        ),
+    ]);
+    let (tapped, touch, warnings) = tap_after_the_gate(&launcher);
+    let error = tapped.expect_err("the second ask ends past 11 s");
+    assert_eq!(problem_of(&error), IosInputProblem::IosNoTimeLeft);
+    assert_eq!(launcher.verbs(), ["front", "tap", "front", "tap"]);
+    assert_eq!(launcher.pauses(), [Duration::from_millis(200)]);
+    assert_eq!(warnings.lock().expect("warnings").len(), 1);
+    assert!(!touch.press_unsettled());
+}
+
+/// Workflow #479 IOS-INPUT fix round 1, the coordinator's rulings 6 and 9 of 12-05: a tap whose
+/// first child answered `stream_start_failed` reads the foreground again before a second ask, and
+/// that read answers the application not in front (`not_in_front` with `suspended`: the phone went
+/// to its home screen) or in front and turned (`landscape_left` where the gate read
+/// `landscape_right`): no second ask and no second gesture child; the input ends with the first
+/// ask's failure as an input of one ask that failed so ends, nothing unconfirmed, and no line.
+#[test]
+fn ios_input_t7_a_read_again_not_in_front_or_turned_asks_no_more() {
+    let suspended = Script::answering(
+        "{\"command\":\"front\",\"device\":3,\"front\":\"not_in_front\",\"mismatch\":\"suspended\"}",
+        true,
+    );
+    for (case, read_again) in [
+        ("not in front", suspended),
+        ("turned", in_front("landscape_left")),
+    ] {
+        let launcher = ScriptedLauncher::by_verb(vec![
+            ("front", vec![in_front("landscape_right"), read_again]),
+            ("tap", vec![stream_not_started()]),
+        ]);
+        let (tapped, touch, warnings) = tap_after_the_gate(&launcher);
+        let error = asked_no_more(&launcher, tapped, &touch, &warnings, case);
+        assert_ne!(
+            error.resource_quiescence(),
+            Some(DeviceResourceQuiescence::Unconfirmed),
+            "{case}"
+        );
+        assert!(launcher.ended_at().is_empty(), "{case}");
+    }
+}
+
+/// Workflow #479 IOS-INPUT fix round 1, the coordinator's ruling 6 of 12-05: a read again that
+/// tells nothing asks no more either. Its child ended with no answer (to the gate,
+/// `acib_answer_incomplete`): the input ends with the first ask's failure as in t7, nothing
+/// unconfirmed. Its child answers nothing and cannot be ended past its 10 s wait (to the gate, an
+/// error whose resources are unconfirmed, which fences the instance): the input ends with the same
+/// failure and those resources unconfirmed beside it, not swallowed, so the host fences the
+/// instance as for the gate's own read; the press was settled, so no release follows.
+#[test]
+fn ios_input_t8_a_read_again_that_tells_nothing_asks_no_more_and_keeps_a_child_not_ended() {
+    for (case, read_again, unconfirmed) in [
+        ("no answer", Script::gone(), false),
+        ("not ended", Script::hanging(false), true),
+    ] {
+        let launcher = ScriptedLauncher::by_verb(vec![
+            ("front", vec![in_front("landscape_right"), read_again]),
+            ("tap", vec![stream_not_started()]),
+        ]);
+        let (tapped, touch, warnings) = tap_after_the_gate(&launcher);
+        let error = asked_no_more(&launcher, tapped, &touch, &warnings, case);
+        assert_eq!(
+            error.resource_quiescence() == Some(DeviceResourceQuiescence::Unconfirmed),
+            unconfirmed,
+            "{case}"
+        );
+        let ended: &[Duration] = if unconfirmed {
+            &[Duration::from_secs(10)]
+        } else {
+            &[]
+        };
+        assert_eq!(launcher.ended_at(), ended, "{case}");
     }
 }
