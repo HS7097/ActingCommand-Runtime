@@ -120,7 +120,8 @@ pub(crate) fn candidate(
 /// Workflow #479 INST-H: or [`DEVICE_INPUT`]). Workflow #479 INST-H: `bindings`, the private
 /// binding file the command staged beside the live one, swapped in by the same operation. Workflow
 /// #513 B1-2: `apply`, the running Runtime is asked to apply the added instance after the swap (the
-/// step `apply_change`, `super::instance_change`), with no hold.
+/// step `apply_change`, `super::instance_change`), with no hold. Workflow #513 B1-H2: an Android
+/// handset's apply comes after both swaps, the binding file's first ([`BindingsSwap`]).
 pub(crate) struct Staged {
     pub(crate) part: String,
     pub(crate) input: &'static str,
@@ -136,7 +137,13 @@ pub(crate) struct Staged {
 /// stops between the two swaps leaves a handset the file does not bind, never a row of an alias the
 /// configuration has no handset of. Fix round 1: `read_sha256`, the live file's SHA-256 as it was
 /// read when the part was staged (none: it was not there), the version the swap replaces and the
-/// only one it replaces ([`bindings_as_staged`], [`bindings_changed`]).
+/// only one it replaces ([`bindings_as_staged`], [`bindings_changed`]). Workflow #513 B1-H2 (the
+/// coordinator's rulings of 12-05, 42): an Android handset added without a restart swaps the file
+/// first, so that a stop between the two swaps leaves a row of an alias no handset has yet (a
+/// start notes it, `device_binding_unused`, and binds nothing) and never a handset the file does
+/// not bind, which a Runtime started in between would hold unbound until its next start; `op
+/// resume` then swaps the configuration in and asks the apply of both.
+#[derive(Clone)]
 pub(crate) struct BindingsSwap {
     pub(crate) live: PathBuf,
     pub(crate) part: PathBuf,
@@ -549,16 +556,24 @@ fn steps(
         }
     }
     // Workflow #513 B1-2: the apply of the added instance, after the swaps, naming the
-    // configuration's swap (put back when the Runtime refuses the change).
+    // configuration's swap (put back when the Runtime refuses the change). Workflow #513 B1-H2:
+    // and the binding file's, when there is one (put back after it).
     if let Some(staged) = staged.filter(|staged| staged.apply) {
-        let swap = steps
-            .iter()
-            .position(|(kind, target, _)| *kind == StepKind::SwapFile && target == CONFIG_FILE)
-            .map_or(steps.len(), |index| index + 1);
+        let swap_of = |configuration: bool| {
+            steps
+                .iter()
+                .position(|(kind, target, _)| {
+                    *kind == StepKind::SwapFile && (target == CONFIG_FILE) == configuration
+                })
+                .map(|index| index + 1)
+        };
+        let swap = swap_of(true).unwrap_or(steps.len());
+        let bindings_swap = swap_of(false);
         steps.push(super::instance_change::planned(
             candidate,
             &staged.added,
             swap,
+            bindings_swap,
         ));
     }
     // The hold stays after the checks: the module reads `alive` first, then releases it.

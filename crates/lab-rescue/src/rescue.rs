@@ -52,7 +52,9 @@
 //!   Workflow #479 INST-HA: `--handset android` too, an Android handset bound by its adb row's
 //!   key. Workflow #513 B1-2: a running Runtime that applies an added instance (`runtime-client`
 //!   21) takes an emulator without a restart: dry run, swap, apply and one read of its status
-//!   (`crate::install::instance_change`), no hold and no pause of another instance.
+//!   (`crate::install::instance_change`), no hold and no pause of another instance. Workflow #513
+//!   B1-H2: and an Android handset with its binding row, the binding file swapped in before the
+//!   configuration on that path alone ([`hot`]); an iOS handset takes the restart.
 //! - **The binding** (Workflow #434 LAB-6S2-B1; §2.4, §4.3). A request the module sends to a
 //!   running Runtime keeps the CLI envelope `actingctl install`'s requests carry
 //!   (`crate::install::runtime`), and its connection binds the Lab channel with the module's word,
@@ -1495,7 +1497,8 @@ struct Adding {
 enum BindingChange {
     /// The iOS handset `alias` of the candidate bound by its phone's key, listed under the salt
     /// (none: the installation's own secret); the file is swapped in after the configuration.
-    /// Workflow #479 INST-HA: or the Android handset, bound by its adb row's key.
+    /// Workflow #479 INST-HA: or the Android handset, bound by its adb row's key. Workflow #513
+    /// B1-H2: on the hot path ([`hot`]) the file is swapped in before the configuration.
     Bind(instance_add::HandsetAsked),
     /// The row of `alias` taken out; the file is swapped in before the configuration.
     Unbind,
@@ -1658,7 +1661,11 @@ fn bindings_swap(staged: devices::StagedBindings, first: bool) -> config_swap::B
 /// (fix round 1, ruling 33: its entry starts paused, so the new Runtime holds the instance at its
 /// start and the step `pause_added` finds it paused). Fix round 1 (ruling 34): under the writer
 /// lock, `instance add`'s candidate is committed only onto the live file it was composed from,
-/// else `config_base_changed` before anything is held or swapped.
+/// else `config_base_changed` before anything is held or swapped. Workflow #513 B1-H2 (the
+/// coordinator's rulings of 12-05, 42, 51 and 53): an Android handset's candidate takes the same
+/// dry run; the hot path gets the writer lock taken for its binding file and the binding file's
+/// part ([`HotInputs`]), and on its way back to the restart path that same pair of parts is
+/// committed here, in this path's order (the configuration first).
 fn commit(
     context: &Context<'_>,
     paths: &Paths,
@@ -1721,7 +1728,14 @@ fn commit(
         )? {
             instance_change::DryRun::Applies(change) => {
                 steps.push(step("dry_run", &install::done(command), json!(change)));
-                if let Some(exit) = hot(context, paths, loaded, adding, &candidate, &mut steps)? {
+                // Workflow #513 B1-H2 (ruling 53): the writer lock taken for the binding file is
+                // the hot path's; it takes none of its own then.
+                let inputs = HotInputs {
+                    candidate: &candidate,
+                    bindings: bindings.as_ref(),
+                    held: early_lock.as_ref(),
+                };
+                if let Some(exit) = hot(context, paths, loaded, adding, &inputs, &mut steps)? {
                     return Ok(exit);
                 }
             }
@@ -1921,20 +1935,43 @@ fn commit(
 /// back: the caller's restart path follows; every other end is the command's answer. Fix round 1
 /// (rulings 34 and 37): a live file that is no longer the one the candidate was composed from is
 /// `config_base_changed` before the operation opens; only `unsupported_change` with the file put
-/// back is such a problem.
+/// back is such a problem. Workflow #513 B1-H2 (the coordinator's rulings of 12-05, 42, 51 to 53
+/// and 61): an Android handset's operation carries its binding file ([`HotInputs`]): under the
+/// writer lock its commit took first (none taken here then), the live binding file must still be
+/// the version its part was staged against (`bindings_changed` before the operation opens, its
+/// steps so far kept), and the binding file is swapped in before the configuration, then the apply
+/// (a stop between the two swaps leaves a row of an alias no handset has yet, which a start only
+/// notes); a refused apply puts both back, the configuration first. A handset the Runtime does not
+/// watch once it applied it has `next` name its self-check.
 fn hot(
     context: &Context<'_>,
     paths: &Paths,
     loaded: &Loaded,
     adding: &Adding,
-    candidate: &config_swap::Candidate,
+    inputs: &HotInputs<'_>,
     steps: &mut Vec<Value>,
 ) -> Result<Option<Exit>, Outcome> {
     let command = adding.command;
-    let _lock = WriterLock::take(paths, loaded.settings.lock_wait_ms, command)?;
+    let candidate = inputs.candidate;
+    // Ruling 53: the writer lock the commit took for the binding file is held through here; a
+    // second take in this process would wait for the first.
+    let _own_lock = match inputs.held {
+        Some(_) => None,
+        None => Some(WriterLock::take(
+            paths,
+            loaded.settings.lock_wait_ms,
+            command,
+        )?),
+    };
     journal::refuse_unfinished(command, paths)?;
-    // Fix round 1 (ruling 34): only onto the live file the candidate was composed from.
-    if let Err(refusal) = config_swap::base_unchanged(paths, candidate, command) {
+    // Fix round 1 (ruling 34): only onto the live file the candidate was composed from. Workflow
+    // #513 B1-H2: and only over the binding file its part was staged against.
+    let refused = config_swap::base_unchanged(paths, candidate, command).and_then(|()| {
+        inputs.bindings.map_or(Ok(()), |swap| {
+            config_swap::bindings_as_staged(swap, command)
+        })
+    });
+    if let Err(refusal) = refused {
         return Ok(Some(composite_exit(
             context,
             std::mem::take(steps),
@@ -1946,7 +1983,11 @@ fn hot(
         part: adding.part.clone(),
         input: adding.input,
         added: adding.record.clone(),
-        bindings: None,
+        // Ruling 42: on this path the binding file goes first.
+        bindings: inputs.bindings.map(|swap| config_swap::BindingsSwap {
+            first: true,
+            ..swap.clone()
+        }),
         apply: true,
     };
     let operation = config_swap::open(
@@ -2005,12 +2046,38 @@ fn hot(
     );
     members.insert("runtime_running".to_owned(), Value::Bool(true));
     members.insert(adding.member.to_owned(), adding.record.clone());
+    // Workflow #513 B1-H2 (ruling 61): the self-check the step's checks found the handset needs.
+    if let Some(next) = applied.members.get("next") {
+        members.insert("next".to_owned(), next.clone());
+    }
     Ok(Some(composite_exit(
         context,
         std::mem::take(steps),
         done,
         members,
     )))
+}
+
+/// Workflow #513 B1-H2: what the hot path ([`hot`]) commits beside the adding: the candidate, the
+/// private binding file's part an Android handset's commit staged (`None` for an emulator), and the
+/// writer lock that commit took first for it, which the hot path holds as its own (ruling 53).
+struct HotInputs<'a> {
+    candidate: &'a config_swap::Candidate,
+    bindings: Option<&'a config_swap::BindingsSwap>,
+    held: Option<&'a WriterLock>,
+}
+
+/// Workflow #513 B1-H2 (the coordinator's rulings of 12-05, 40): whether `instance add` of
+/// `device` asks a Runtime that applies an added instance for its dry run: an emulator, or an
+/// Android handset with its binding row; an iOS handset is committed on the restart path as
+/// before.
+fn applies_without_restart(device: &instance_add::DeviceAsked) -> bool {
+    match device {
+        instance_add::DeviceAsked::Emulator(_) => true,
+        instance_add::DeviceAsked::Handset(handset) => {
+            matches!(handset.system, instance_add::HandsetSystem::Android(_))
+        }
+    }
 }
 
 /// `instance add <alias> --game <g> --server <s> --mumu-index <n> --touch-backend <b>
@@ -2025,7 +2092,8 @@ fn hot(
 /// written); then the candidate whose new entry starts paused, committed by the swap alone.
 /// Workflow #513 B1-2: with a running Runtime whose root's Runtime manifest declares `runtime-client`
 /// 21 or later (`install::instance_change::applies`), an emulator's candidate starts paused too and
-/// its dry run picks the path: without a restart, or the restart as before ([`commit`]). A handset's
+/// its dry run picks the path: without a restart, or the restart as before ([`commit`]). Workflow
+/// #513 B1-H2: an Android handset's candidate too ([`applies_without_restart`]). An iOS handset's
 /// candidate, and every candidate for a Runtime that declares less, is that of before.
 fn instance_add(context: &Context<'_>, params: Params<'_>) -> Exit {
     const ADD: InstallLocation = instance_add::ADD;
@@ -2035,8 +2103,7 @@ fn instance_add(context: &Context<'_>, params: Params<'_>) -> Exit {
         journal::refuse_unfinished(ADD, &paths)?;
         let loaded = plan::load(&paths, ADD)?;
         let (composed, hot) = if running(context, &loaded, ADD)? {
-            let hot = matches!(asked.device, instance_add::DeviceAsked::Emulator(_))
-                && instance_change::applies(&paths);
+            let hot = applies_without_restart(&asked.device) && instance_change::applies(&paths);
             let composed = if hot {
                 instance_add::compose_starting_paused(context.host, &paths, &loaded, &asked)?
             } else {
