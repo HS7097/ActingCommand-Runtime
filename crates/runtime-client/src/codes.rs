@@ -276,6 +276,8 @@ actingcommand_contract::outcome_locations! {
         RuntimeGoalPageView => "runtime_goal_page_view",
         // Workflow #513 B1-1a: a change of one instance's entry, `runtime-client` 21.
         RuntimeApplyInstanceChange => "runtime_apply_instance_change",
+        // Workflow #392: how the frame gate judges a frame of a size, `runtime-client` 22.
+        RuntimeDisplayRuleView => "runtime_display_rule_view",
         RuntimeMonitorConfigure => "runtime_monitor_configure",
         RuntimeMonitorClear => "runtime_monitor_clear",
         RuntimeConfigureSettings => "runtime_configure_settings",

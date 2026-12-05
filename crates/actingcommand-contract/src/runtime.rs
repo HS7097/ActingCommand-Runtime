@@ -89,6 +89,10 @@ pub use emulator_host::*;
 // the Runtime runs, the answer of `ApplyInstanceChange`.
 mod instance_change;
 pub use instance_change::*;
+// Workflow #392 (since 0.12.137; `runtime-client` 22): how the Runtime's own frame gate judges a
+// frame of a size on an instance, the answer of `DisplayRuleView`.
+mod display_rule;
+pub use display_rule::*;
 
 // Interface anchor `runtime-client` (contracts/component-interfaces.md): raise its revision in
 // distribution/windows/component-interfaces.json when older peers can no longer use these two.
@@ -143,8 +147,12 @@ pub use instance_change::*;
 // earlier request is answered as before, declared [12, 21]. Revision 22 (since 0.12.137): Workflow
 // #513 A3 removes the agent dispatcher's request kinds `StartAgentSession`, `ResumeAgentSession`,
 // `AgentSessionStatus` and `RecordAgentResponse` with their results `AgentSessionOpened`,
-// `AgentSessionObserved` and `AgentResponseRecorded`, which no client sends; every other request
-// is answered as before, declared [12, 22].
+// `AgentSessionObserved` and `AgentResponseRecorded`, which no client sends; Workflow #392 adds
+// the page request member `RuntimeEventQueryPageRequest.with_sampling`, which only a page that
+// asks for its effect intents' sampling evidence sends (a page without it is byte for byte that
+// of 21, its answer too), and the request kind `DisplayRuleView` with its result
+// `DisplayRuleViewed` (`display_rule.rs`), which no client of 21 sends; every other request is
+// answered as before, declared [12, 22].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";
@@ -3767,6 +3775,14 @@ pub struct RuntimeEventQueryPageRequest {
     /// the newer client. No compatibility code (test phase, Alice 10-11).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     without_run_recovery: bool,
+    /// Workflow #392 (since 0.12.137; `runtime-client` 22): each effect intent's public payload on
+    /// the page carries the input sampling evidence its record keeps (`PublicPayload::sampling`,
+    /// as recorded); a full payload carries it already and no other record has any. Absent
+    /// (false), the request serializes, and the page answers, byte for byte as before. A Runtime
+    /// of 21 or lower cannot decode a request that names it: a client sends it only to a Runtime
+    /// whose manifest declares `runtime-client` 22 or later.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    with_sampling: bool,
 }
 
 impl RuntimeEventQueryPageRequest {
@@ -3776,6 +3792,7 @@ impl RuntimeEventQueryPageRequest {
             cursor,
             snapshot_position: None,
             without_run_recovery: false,
+            with_sampling: false,
         };
         request.validate()?;
         Ok(request)
@@ -3832,6 +3849,20 @@ impl RuntimeEventQueryPageRequest {
     pub const fn derives_run_recovery(&self) -> bool {
         !self.without_run_recovery
     }
+
+    /// Workflow #392 (`runtime-client` 22): the same page with each effect intent's public payload
+    /// carrying the input sampling evidence its record keeps.
+    #[must_use]
+    pub fn with_sampling(mut self) -> Self {
+        self.with_sampling = true;
+        self
+    }
+
+    /// Workflow #392: whether the page's public payloads carry their effect intents' sampling
+    /// evidence (not by default).
+    pub const fn carries_sampling(&self) -> bool {
+        self.with_sampling
+    }
 }
 
 impl Default for RuntimeEventQueryPageRequest {
@@ -3841,6 +3872,7 @@ impl Default for RuntimeEventQueryPageRequest {
             cursor: None,
             snapshot_position: None,
             without_run_recovery: false,
+            with_sampling: false,
         }
     }
 }
@@ -4680,6 +4712,34 @@ pub enum RuntimeOperation {
         part: Option<String>,
         dry_run: bool,
     },
+    // Workflow #392 (since 0.12.137; `runtime-client` 22; `display_rule.rs`): the rule a frame of a
+    // size is judged under on an instance, a read no client of revision 21 sends.
+    /// Answers how the Runtime's own frame gate judges a frame of `frame_width` x
+    /// `frame_height` device pixels on the instance `instance_alias` for a package of `game` whose
+    /// base is `base_width` x `base_height` (`DisplayRuleView`): the display layout rule a Lab
+    /// request of such a package takes there (the game root's declaration, else the instance's
+    /// rule, else none), and the kind of the frame's map or the gate's refusal. The frame shows
+    /// itself, with the insets a Lab request's frame of the instance takes. The caller names the
+    /// game and, when it knows it, the base of the package it asks about (both sides or neither);
+    /// without a base the Runtime takes the one coordinate space of the game's packages it holds
+    /// as admitted. The coordinator's rulings of 12-05 (item 19): `rotation` is the display's
+    /// rotation as a frame's capture geometry records it (`CaptureGeometry::rotation`), which
+    /// only an instance that declares a device model needs under a rule on the safe area, to
+    /// find the insets its declaration gives such a frame; absent, or
+    /// `not_provided_by_source`, it is unknown. A general read that records nothing and touches
+    /// no device.
+    DisplayRuleView {
+        instance_alias: String,
+        game: String,
+        frame_width: u32,
+        frame_height: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base_width: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base_height: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rotation: Option<crate::CaptureRotationObservation>,
+    },
 }
 
 impl RuntimeOperation {
@@ -5031,6 +5091,35 @@ impl RuntimeOperation {
             // configuration file the Runtime reads, which only the Runtime knows
             // (`instance_change_refused`).
             Self::ApplyInstanceChange { .. } => Ok(()),
+            // Workflow #392: the alias, a game a root's directory may be named (one path segment),
+            // a frame of at least one pixel a side and a base of both sides, each at least one
+            // pixel, or none (the coordinator's rulings of 12-05: one side alone is refused). Any
+            // `rotation` of the closed form is taken (item 19: an unknown one is no refusal).
+            Self::DisplayRuleView {
+                instance_alias,
+                game,
+                frame_width,
+                frame_height,
+                base_width,
+                base_height,
+                rotation: _,
+            } => {
+                validate_instance_alias(instance_alias)?;
+                if !crate::package::bundle_identifier(game) {
+                    return Err(RuntimeContractError::new(SharedCode::InvalidArguments));
+                }
+                let base_well_formed = match (base_width, base_height) {
+                    (Some(width), Some(height)) => *width > 0 && *height > 0,
+                    (None, None) => true,
+                    _ => false,
+                };
+                if *frame_width == 0 || *frame_height == 0 || !base_well_formed {
+                    return Err(RuntimeContractError::new(
+                        RuntimeContractCode::InvalidFrameDimensions,
+                    ));
+                }
+                Ok(())
+            }
         }
     }
 
@@ -5188,6 +5277,7 @@ impl fmt::Debug for RuntimeOperation {
             Self::EditGoal { .. } => "RuntimeOperation::EditGoal(<redacted>)",
             Self::GoalPageView { .. } => "RuntimeOperation::GoalPageView(<redacted>)",
             Self::ApplyInstanceChange { .. } => "RuntimeOperation::ApplyInstanceChange(<redacted>)",
+            Self::DisplayRuleView { .. } => "RuntimeOperation::DisplayRuleView(<redacted>)",
         })
     }
 }
@@ -6171,6 +6261,11 @@ pub enum RuntimeResult {
     /// entry the named configuration changes, and how.
     InstanceChangeApplied {
         change: InstanceChange,
+    },
+    /// Workflow #392 (`runtime-client` 22): `DisplayRuleView`: where the rule the frame is judged
+    /// under comes from, and the kind of the frame's map or the gate's refusal.
+    DisplayRuleViewed {
+        view: DisplayRuleView,
     },
 }
 

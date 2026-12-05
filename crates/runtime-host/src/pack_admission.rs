@@ -67,11 +67,25 @@ pub(crate) fn bound_paths(manifest: &ProcedureManifest) -> BTreeSet<String> {
         .collect()
 }
 
+/// Workflow #392 (`runtime-client` 22; the coordinator's rulings of 12-05): what an admission read
+/// of a package besides its `package_id`: the game its control names and its coordinate space
+/// (`resolution`). Memory only, kept beside the package's `package_id` by its location; no other
+/// reader of the registry than the display rule view reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AdmittedPlace {
+    pub(crate) game: String,
+    pub(crate) resolution: (u32, u32),
+}
+
 /// One package location's admission by this Runtime's kernel, as the suspension rule reads it.
 #[derive(Debug)]
 pub(crate) enum Admission {
-    /// Admitted: the `package_id` its control declares.
-    Admitted { package_id: String },
+    /// Admitted: the `package_id` its control declares, and (Workflow #392) its game and
+    /// coordinate space.
+    Admitted {
+        package_id: String,
+        place: AdmittedPlace,
+    },
     /// Refused with a suspend code, naming its `package_id`.
     Suspend { package_id: String, code: Code },
     /// Refused otherwise (handled where it is dispatched), or without a readable `package_id`.
@@ -88,6 +102,10 @@ pub(crate) fn admit(path: &str, suspend_codes: &[String]) -> Admission {
     ) {
         Ok(descriptor) => Admission::Admitted {
             package_id: descriptor.package_id().to_owned(),
+            place: AdmittedPlace {
+                game: descriptor.game().to_owned(),
+                resolution: descriptor.resolution(),
+            },
         },
         Err(error) => match (Code::relayed(error.code().as_str()), error.package_id()) {
             (Some(code), Some(package_id)) if suspends(suspend_codes, code) => Admission::Suspend {
@@ -173,6 +191,12 @@ struct Suspension {
 struct State {
     /// The `package_id` admission read at each package location.
     ids: BTreeMap<String, String>,
+    /// Workflow #392: the game and the coordinate space an admission read at each package
+    /// location, beside its `package_id` in [`Self::ids`]: set where an admission sets that
+    /// entry, kept while the entry names the same package and dropped when another package
+    /// replaces it without one (a refusal with a suspend code, which reads no coordinate space).
+    /// Only [`PackAdmission::coordinate_spaces`] reads it.
+    places: BTreeMap<String, AdmittedPlace>,
     /// SCH-M ED-2: the `package_id` a scheduled run's preparation admitted at each package
     /// location in this process, which the expected duration E maps a task's samples by.
     prepared: BTreeMap<String, String>,
@@ -210,24 +234,50 @@ impl PackAdmission {
         })
     }
 
-    /// Remembers the `package_id` admission read at `path`.
-    pub(crate) fn learn(&self, path: &str, package_id: &str) -> RuntimeHostResult<()> {
-        self.state()?
-            .ids
-            .insert(path.to_owned(), package_id.to_owned());
+    /// Remembers the `package_id` admission read at `path` and (Workflow #392) its game and
+    /// coordinate space `place`.
+    pub(crate) fn learn(
+        &self,
+        path: &str,
+        package_id: &str,
+        place: AdmittedPlace,
+    ) -> RuntimeHostResult<()> {
+        let mut state = self.state()?;
+        state.ids.insert(path.to_owned(), package_id.to_owned());
+        state.places.insert(path.to_owned(), place);
         Ok(())
     }
 
     /// SCH-M ED-2: remembers the `package_id` a scheduled run's preparation admitted at `path`,
-    /// as [`Self::learn`] does, and as the package the expected duration E reads the samples of
-    /// for the tasks bound there.
-    pub(crate) fn learn_prepared(&self, path: &str, package_id: &str) -> RuntimeHostResult<()> {
+    /// as [`Self::learn`] does (Workflow #392: with its `place`), and as the package the expected
+    /// duration E reads the samples of for the tasks bound there.
+    pub(crate) fn learn_prepared(
+        &self,
+        path: &str,
+        package_id: &str,
+        place: AdmittedPlace,
+    ) -> RuntimeHostResult<()> {
         let mut state = self.state()?;
         state.ids.insert(path.to_owned(), package_id.to_owned());
+        state.places.insert(path.to_owned(), place);
         state
             .prepared
             .insert(path.to_owned(), package_id.to_owned());
         Ok(())
+    }
+
+    /// Workflow #392 (`runtime-client` 22; the coordinator's rulings of 12-05): the coordinate
+    /// spaces of the packages of `game` an admission read and the registry still holds, each once:
+    /// what `DisplayRuleView` takes a base from when its request names none. It reads memory only,
+    /// under this registry's lock, and admits nothing.
+    pub(crate) fn coordinate_spaces(&self, game: &str) -> RuntimeHostResult<BTreeSet<(u32, u32)>> {
+        Ok(self
+            .state()?
+            .places
+            .values()
+            .filter(|place| place.game == game)
+            .map(|place| place.resolution)
+            .collect())
     }
 
     /// SCH-M ED-2: the `package_id` a scheduled run's preparation admitted at each package
@@ -249,6 +299,15 @@ impl PackAdmission {
     ) -> RuntimeHostResult<()> {
         let hash = measure_package_hash(path).ok();
         let mut state = self.state()?;
+        // Workflow #392: an entry of another package replaces the place read with the one before;
+        // the same package's entry keeps it.
+        if state
+            .ids
+            .get(path)
+            .is_none_or(|known| known.as_str() != package_id)
+        {
+            state.places.remove(path);
+        }
         state.ids.insert(path.to_owned(), package_id.to_owned());
         if state
             .suspended
@@ -306,7 +365,8 @@ impl PackAdmission {
     /// Workflow #513 B1-3a (the coordinator's ruling 78): the instance `alias` removed while the
     /// Runtime runs. The task packages at `paths` (in composer mode, those of a game the removal
     /// left without an instance, which a start of the file without it never admits) are
-    /// forgotten: the `package_id` read at each, the one a preparation admitted there, and the
+    /// forgotten: the `package_id` read at each, the place read with it (Workflow #392: its game
+    /// and coordinate space go with the entry), the one a preparation admitted there, and the
     /// suspension of each such package no other location still names. `alias` leaves what every
     /// suspension was copied for, so no lift is copied for it.
     pub(crate) fn forget_removed(
@@ -321,6 +381,7 @@ impl PackAdmission {
             if let Some(package_id) = state.ids.remove(path) {
                 left.insert(package_id);
             }
+            state.places.remove(path);
             state.prepared.remove(path);
         }
         for package_id in left {
@@ -523,5 +584,125 @@ impl PackAdmissionHold {
             // The test may have stopped listening; nothing waits on this answer then.
             let _ = finished.send(());
         }
+    }
+}
+
+// Workflow #392 (`runtime-client` 22; the coordinator's rulings of 12-05, items 15 and 17): the game
+// and the coordinate space the registry keeps beside each `package_id` go with that entry, and they
+// change no other answer of the registry: two registries fed the same admissions and suspensions
+// with other places hold the same ids, prepared packages, suspensions and signals.
+#[cfg(test)]
+mod gate_392_rev22 {
+    use super::*;
+
+    fn place(game: &str, resolution: (u32, u32)) -> AdmittedPlace {
+        AdmittedPlace {
+            game: game.to_owned(),
+            resolution,
+        }
+    }
+
+    /// One sequence of admissions and suspensions, each admission with `admitted`: a package
+    /// admitted after the start, one a preparation admitted and then suspended, another suspended.
+    fn feed(admission: &PackAdmission, admitted: &AdmittedPlace) {
+        let code = HostCode::RuntimeStatePoisoned.code();
+        admission
+            .learn("neutral-a.zip", "neutral.a", admitted.clone())
+            .expect("learn");
+        admission
+            .learn_prepared("neutral-b.zip", "neutral.b", admitted.clone())
+            .expect("learn a preparation's package");
+        admission
+            .suspend("neutral-b.zip", "neutral.b", code)
+            .expect("suspend the same package");
+        admission
+            .suspend("neutral-c.zip", "neutral.c", code)
+            .expect("suspend another package");
+    }
+
+    /// One suspension as the deferral reads it: the package, its refusal's code, its content hash
+    /// and the instances it was copied for.
+    type SuspensionRow = (String, &'static str, Option<String>, BTreeSet<String>);
+
+    /// A registry's suspensions as the deferral reads them.
+    fn suspensions(state: &State) -> Vec<SuspensionRow> {
+        state
+            .suspended
+            .iter()
+            .map(|(package_id, suspension)| {
+                (
+                    package_id.clone(),
+                    suspension.failure_code.as_str(),
+                    suspension.hash.clone(),
+                    suspension.recorded.clone(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn rev22_the_places_change_no_other_answer_of_the_registry() {
+        let one = PackAdmission::new(None);
+        let other = PackAdmission::new(None);
+        feed(&one, &place("neutral", (2, 1)));
+        feed(&other, &place("neutral-other", (16, 9)));
+        {
+            let left = one.state().expect("the first registry");
+            let right = other.state().expect("the second registry");
+            assert_eq!(left.ids, right.ids);
+            assert_eq!(left.prepared, right.prepared);
+            assert_eq!(suspensions(&left), suspensions(&right));
+            assert_eq!(left.signals, right.signals);
+            assert_eq!(left.produced, right.produced);
+        }
+        assert_eq!(
+            one.prepared_package_ids().expect("prepared"),
+            other.prepared_package_ids().expect("prepared")
+        );
+        assert_eq!(
+            one.coordinate_spaces("neutral").expect("coordinate spaces"),
+            BTreeSet::from([(2, 1)])
+        );
+        assert_eq!(
+            other
+                .coordinate_spaces("neutral")
+                .expect("coordinate spaces"),
+            BTreeSet::new()
+        );
+        assert_eq!(
+            other
+                .coordinate_spaces("neutral-other")
+                .expect("coordinate spaces"),
+            BTreeSet::from([(16, 9)])
+        );
+    }
+
+    #[test]
+    fn rev22_a_place_goes_with_its_entry() {
+        let admission = PackAdmission::new(None);
+        let code = HostCode::RuntimeStatePoisoned.code();
+        let spaces = |admission: &PackAdmission| {
+            admission
+                .coordinate_spaces("neutral")
+                .expect("coordinate spaces")
+        };
+        admission
+            .learn("neutral-a.zip", "neutral.a", place("neutral", (2, 1)))
+            .expect("learn");
+        // The same package suspended later: its entry stays, and its place with it.
+        admission
+            .suspend("neutral-a.zip", "neutral.a", code)
+            .expect("suspend the same package");
+        assert_eq!(spaces(&admission), BTreeSet::from([(2, 1)]));
+        // Another package's refusal replaces the entry: the place read with the one before goes.
+        admission
+            .suspend("neutral-a.zip", "neutral.replaced", code)
+            .expect("suspend another package at the location");
+        assert_eq!(spaces(&admission), BTreeSet::new());
+        // An admission replaces the entry with its own place.
+        admission
+            .learn("neutral-a.zip", "neutral.a", place("neutral", (16, 9)))
+            .expect("learn again");
+        assert_eq!(spaces(&admission), BTreeSet::from([(16, 9)]));
     }
 }

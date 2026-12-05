@@ -2658,7 +2658,9 @@ fn orientation_refusal(error: &actingcommand_execution_kernel::ContainedTaskErro
 /// at stage `display_map_build` with the frame's size and its `display_problem`: the file and the
 /// JSON pointer of a broken declaration, the two files of a repeated model, the setting whose model
 /// no file declares (and the directory), or the file of the model that has no form for the frame.
-fn safe_area_refusal(
+/// Workflow #392 (`runtime-client` 22; the coordinator's rulings of 12-05, item 19): also the
+/// refusal a `DisplayRuleView` answers for such a frame (`standard_pack.rs`).
+pub(super) fn safe_area_refusal(
     refusal: crate::display_safe_area::SafeAreaRefusal,
     model_key: &str,
     width: u32,

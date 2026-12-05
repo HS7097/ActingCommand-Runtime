@@ -206,3 +206,9 @@ fn resolve_instance_port(
 #[cfg(test)]
 #[path = "views/tests/gate_512.rs"]
 mod gate_512;
+
+// Workflow #392 (`runtime-client` 22): a page asked `with_sampling` carries each effect intent's
+// sampling evidence alike on the Runtime's view page and `query_view_page`.
+#[cfg(test)]
+#[path = "views/tests/gate_392_rev22.rs"]
+mod gate_392_rev22;

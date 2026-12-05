@@ -17,6 +17,9 @@ pub(super) struct FakeState {
     // Workflow #392 DA-2a: the frame and display extent once the device took an input, when set
     // (a display that changes its size during a run).
     physical_task_extent_after_input: std::sync::Mutex<Option<(u32, u32)>>,
+    // Workflow #392 (`runtime-client` 22, item 19): the display's rotation the capture geometry of
+    // `physical_task_geometry` records, `r0` when not set.
+    physical_task_rotation: std::sync::Mutex<Option<actingcommand_contract::CaptureRotation>>,
     adb_recovery: std::sync::Mutex<Option<actingcommand_device::AdbTargetRecovery>>,
     input_selection: std::sync::Mutex<Option<actingcommand_device::InputSelectionContext>>,
     capture_selection: std::sync::Mutex<Option<actingcommand_device::CaptureSelectionContext>>,
@@ -769,7 +772,12 @@ impl CaptureBackend for FakeCapture {
             },
             logical_display_extent: extent,
             rotation: CaptureRotationObservation::Observed {
-                rotation: CaptureRotation::R0,
+                rotation: self
+                    .state
+                    .physical_task_rotation
+                    .lock()
+                    .expect("fake physical task rotation")
+                    .unwrap_or(CaptureRotation::R0),
                 source: CaptureRotationSource::DumpsysDisplayOrientation,
             },
             sampled_at: std::time::SystemTime::now(),

@@ -48,7 +48,7 @@ use serde_json::{Value, json};
 const ALIAS: &str = lab::ALIAS;
 /// The run hosts' one instance, which Workflow #392 DA-3's `run` presses on.
 const RUN_ALIAS: &str = "neutral.instance";
-const GAME: &str = "neutral";
+pub(super) const GAME: &str = "neutral";
 /// The colours of `home` (before any input) and `terminal` (after one), as the run hosts of
 /// Workflow #392 DA-2b-B show them in their 3x3 top-left block.
 const HOME: [u8; 3] = [255, 0, 0];
@@ -57,11 +57,11 @@ const TERMINAL: [u8; 3] = [0, 255, 0];
 const ICON: usize = 48;
 const DARK: [u8; 3] = [30, 30, 30];
 const BRIGHT: [u8; 3] = [230, 230, 230];
-const BASE: (u32, u32) = (1280, 720);
+pub(super) const BASE: (u32, u32) = (1280, 720);
 /// A rectangle, `(x, y, width, height)`, in a package's or a frame's pixels.
 type Area = (u32, u32, u32, u32);
 /// The icon's search region on 1560x720: in the middle third, placed at (740, 280, 88, 88).
-const WIDE_REGION: Area = (600, 280, 88, 88);
+pub(super) const WIDE_REGION: Area = (600, 280, 88, 88);
 /// Test 5's search region: on 1281x720 its corners place it at (830, 300, 48, 48) (830 in the
 /// middle, its end 877 in the last third, moved by 1), the icon's own size, so the one place the
 /// icon can be found there is that box. Fix round 1 (review item 1): a synthetic construction, a
@@ -88,7 +88,7 @@ type IconAt = (usize, usize, usize);
 /// and display are `size`, showing `home` before any input and `terminal` after one, and the icon
 /// at `icon`; its configuration writes `rule` as the instance's display layout when given, and it
 /// reads the standard packs of `packs` when given.
-fn lab_host(
+pub(super) fn lab_host(
     temp: &TempDir,
     size: (u32, u32),
     packs: Option<PathBuf>,
@@ -100,7 +100,7 @@ fn lab_host(
 
 /// Fix round 1 (review item 2): [`lab_host`] whose configuration also declares the instance's
 /// device model `model` (`display_safe_area.model`) when given.
-fn lab_host_declaring(
+pub(super) fn lab_host_declaring(
     temp: &TempDir,
     size: (u32, u32),
     packs: Option<PathBuf>,
@@ -217,7 +217,7 @@ fn centre_on_icon() -> Value {
 }
 
 /// `op_a` as a tap drawn in (100, 300, 40, 40), its centre in the first third, with no guard.
-fn trusted_tap() -> Value {
+pub(super) fn trusted_tap() -> Value {
     json!({
         "id": lab::OPERATION, "from": "home", "to": "terminal",
         "click": {"kind": "rect", "x": 100, "y": 300, "width": 40, "height": 40},
@@ -232,7 +232,7 @@ fn rect((x, y, width, height): Area) -> Value {
 
 /// The package (see the module header) whose icon is searched in `region` with `threshold` and
 /// whose task's operation is `operation`.
-fn package(region: Area, threshold: f64, operation: Value) -> Vec<u8> {
+pub(super) fn package(region: Area, threshold: f64, operation: Value) -> Vec<u8> {
     package_drawing(region, threshold, operation, quadrants)
 }
 
@@ -346,7 +346,7 @@ fn package_drawing(
 }
 
 /// `bytes` written as `<name>.zip` in `temp`.
-fn package_file(temp: &TempDir, name: &str, bytes: &[u8]) -> PathBuf {
+pub(super) fn package_file(temp: &TempDir, name: &str, bytes: &[u8]) -> PathBuf {
     let path = temp.path().join(format!("{name}.zip"));
     fs::write(&path, bytes).expect("write the package");
     path
@@ -358,7 +358,10 @@ fn element_id(edge: &str) -> String {
 }
 
 /// One `observe --capture` of `package`, verified by the Lab client.
-fn observe(client: &RuntimeClient, package: &Path) -> RuntimeClientResult<VerifiedPageObservation> {
+pub(super) fn observe(
+    client: &RuntimeClient,
+    package: &Path,
+) -> RuntimeClientResult<VerifiedPageObservation> {
     client
         .begin_debug_session()
         .expect("debug session")
@@ -908,7 +911,7 @@ fn da2b_c1_a_game_layout_decides_over_the_instances_rule_for_the_lab_as_for_a_ru
 }
 
 /// The instance's rule by height measured on the safe area, as its `instances[]` entry writes it.
-fn by_height_on_the_safe_area() -> Value {
+pub(super) fn by_height_on_the_safe_area() -> Value {
     json!({"scale": {"by": "height", "area": "safe_area"}, "anchor_area": "screen"})
 }
 

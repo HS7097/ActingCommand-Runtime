@@ -10291,6 +10291,15 @@
         },
         "between_zones": {
           "description": "Workflow #392 DA-2b-B (0.12.123): under a translation, a box or a point the kernel found on the scale frame (a template's match, a located text, a candidate's click placed from its anchor's match), which an input follows, lies in the room between two zones' stretches, where the nine-grid places no base box or point (contracts/display-adapter.md section 10, \"Found boxes\"): the input cannot be made in base coordinates, nothing is sent and the run ends (stage display_input_map). Fix round 1 (the coordinator's ruling of 2026-12-03): only a box or a point lying wholly in that room along an axis; a box with a part outside it is clicked in its longest part that has a base box, and a target_center tap at the point of its placed box nearest the centre that has a base point."
+        },
+        "base_undeclared": {
+          "description": "Workflow #392 (0.12.137; runtime-client 22; the coordinator's rulings of 12-05): a DisplayRuleView names no base (base_width, base_height) and the task package registry holds no admitted package of its game (none admitted yet, the admission after the start included): there is no base to judge the frame by, and the answer's unresolved is the outcome display_map_unresolved with this word at stage display_map_build and the frame's size, without a base's size. No map refuses with it (contracts/runtime-interface.md, \"The rule a frame is judged under\")."
+        },
+        "base_not_unique": {
+          "description": "Workflow #392 (0.12.137; runtime-client 22; the coordinator's rulings of 12-05): a DisplayRuleView names no base and the admitted packages of its game the task package registry holds have more than one coordinate space: there is no one base to judge the frame by, and the answer's unresolved is the outcome display_map_unresolved with this word at stage display_map_build and the frame's size, without a base's size. No map refuses with it (contracts/runtime-interface.md, \"The rule a frame is judged under\")."
+        },
+        "rotation_unknown": {
+          "description": "Workflow #392 (0.12.137; runtime-client 22; the coordinator's rulings of 12-05, item 19): a DisplayRuleView states no known rotation of the frame's display (no rotation, or not_provided_by_source) and the instance declares a device model under a display layout rule that measures on the safe area, whose declaration gives insets by the display's size and rotation: the Runtime cannot judge the frame without it, and the answer's unresolved is the outcome display_map_unresolved with this word at stage display_map_build and the frame's size. It does not say a run would be refused: a run's frame records its rotation. No map refuses with it (contracts/runtime-interface.md, \"The rule a frame is judged under\")."
         }
       }
     },

@@ -257,9 +257,16 @@ impl HostShared {
                 return Err(failure);
             }
         };
-        // SCH-M ED-2: the package the expected duration of the tasks bound here reads.
-        self.pack_admission
-            .learn_prepared(task_request.package_path(), prepared.package_label())?;
+        // SCH-M ED-2: the package the expected duration of the tasks bound here reads. Workflow
+        // #392: with its game and coordinate space, which a `DisplayRuleView` without a base reads.
+        self.pack_admission.learn_prepared(
+            task_request.package_path(),
+            prepared.package_label(),
+            crate::pack_admission::AdmittedPlace {
+                game: prepared.game().to_owned(),
+                resolution: prepared.resolution(),
+            },
+        )?;
         // A broken game root refuses the run as before, after its main package is recorded.
         // Workflow #392 DA-2b-B fix round 1 (review item 1): with the instance's own display rule
         // for a game that declares none, as a direct run's.
@@ -375,8 +382,8 @@ impl HostShared {
                 break;
             }
             match crate::pack_admission::admit(&path, &settings.suspend_codes) {
-                crate::pack_admission::Admission::Admitted { package_id } => {
-                    self.pack_admission.learn(&path, &package_id)?;
+                crate::pack_admission::Admission::Admitted { package_id, place } => {
+                    self.pack_admission.learn(&path, &package_id, place)?;
                 }
                 crate::pack_admission::Admission::Suspend { package_id, code } => {
                     self.pack_admission.suspend(&path, &package_id, code)?;

@@ -1,0 +1,389 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Workflow #437 InputBridge S0 (the coordinator's rulings of 12-06, 2, 3, 4, 7, 10, 11 and 19):
+//! what an Android handset's touch and frames through its InputBridge module will be built from.
+//! No backend uses it yet, no configuration names it and nothing the Runtime does changes; the
+//! touch slice wires it in.
+//!
+//! - **The closed command set** ([`command`]): the six commands the Runtime may send, each with
+//!   its adb arguments. No other InputBridge command line can be built.
+//! - **The runner** ([`run`]): one adb child per command, started through a launcher
+//!   ([`InputBridgeLauncher`]: the system's processes, or a test's scripted ones), after the iOS
+//!   handset's `acib` runner. A one-shot command has its standard input from nowhere and its
+//!   output and errors read apart, each on a reader of its own, within its wait; past the wait the
+//!   child is ended and its end confirmed, and a child whose end cannot be confirmed says so,
+//!   its resources left unconfirmed. The session has its standard input through a pipe: its hello
+//!   is read first, then one request line and one answer line at a time; closing its input ends
+//!   it and its exit marker is read back. A shell command's exit status is read from the marker
+//!   it ends with, never from adb's own.
+//! - **The readers** ([`answer`], [`frame`]): the four status answers, the hello, the session's
+//!   success answers and the frame's 40-byte header, each read only as far as the module's usage
+//!   guide describes it; anything else is unreadable, its cause named, nothing guessed. Neither
+//!   the answers' text nor the module's standard error is ever given to a record or a log.
+//! - **The three classes** ([`class`]): what the exit statuses and the words the guide names
+//!   tell of a gesture's end.
+//!
+//! The phone's serial reaches adb's command line alone: every `Debug` here shows its label.
+//! Nothing here makes a gesture look human (no jitter, no made-up path): points and times are
+//! sent as given.
+
+pub mod answer;
+pub mod class;
+pub mod command;
+pub mod frame;
+pub mod run;
+
+// Workflow #437 InputBridge S0: the device crate's gate of this slice (exec gate map row "#437
+// IB-S0").
+#[cfg(test)]
+mod gate_437_ib_s0;
+
+use crate::{DeviceResourceCloseOutcome, DeviceResult, DeviceSerial};
+use command::InputBridgeCommand;
+use std::fmt;
+use std::io::{self, Read, Write};
+use std::process::{Child, Stdio};
+use std::sync::{Arc, mpsc};
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// How long one status command may take before its child is ended.
+pub const INPUTBRIDGE_STATUS_WAIT_MS: u64 = 10_000;
+/// How long the one-frame command may take before its child is ended.
+pub const INPUTBRIDGE_FRAME_WAIT_MS: u64 = 10_000;
+/// How long a session's hello may take, from its child's start.
+pub const INPUTBRIDGE_HELLO_WAIT_MS: u64 = 10_000;
+/// How long one answer of a session may take, from its request.
+pub const INPUTBRIDGE_ANSWER_WAIT_MS: u64 = 5_000;
+/// How long a session may take to end once its input is closed.
+pub const INPUTBRIDGE_CLOSE_WAIT_MS: u64 = 2_000;
+/// The longest line of a session read, in bytes, its line feed not counted.
+pub const INPUTBRIDGE_LINE_LIMIT_BYTES: usize = 4 * 1024;
+/// The longest output of a status command read, in bytes.
+pub const INPUTBRIDGE_STATUS_LIMIT_BYTES: usize = 64 * 1024;
+/// The standard error kept of a child, in bytes; the rest is read and dropped.
+pub const INPUTBRIDGE_ERRORS_LIMIT_BYTES: usize = 64 * 1024;
+/// The largest picture read, in bytes: the frame size cap of the other backends of picture.
+pub const INPUTBRIDGE_PICTURE_LIMIT_BYTES: usize = super::DROIDCAST_MAX_RESPONSE_BYTES;
+/// How often the Runtime looks at a child.
+const INPUTBRIDGE_POLL: Duration = Duration::from_millis(25);
+/// How long the Runtime waits for an ended child's streams, and for a child it ends.
+const INPUTBRIDGE_END_WAIT: Duration = Duration::from_millis(500);
+/// The backend name a child's close cause names.
+const INPUTBRIDGE_BACKEND: &str = "inputbridge";
+
+/// The bounds of the children: each wait, each cap and the time between two looks. Constants of
+/// this build, not configuration; the samples of the phones may move them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InputBridgeBounds {
+    pub status_wait: Duration,
+    pub frame_wait: Duration,
+    pub hello_wait: Duration,
+    pub answer_wait: Duration,
+    pub close_wait: Duration,
+    pub line_limit: usize,
+    pub status_limit: usize,
+    pub errors_limit: usize,
+    pub picture_limit: usize,
+    pub poll: Duration,
+}
+
+impl InputBridgeBounds {
+    /// The Runtime's bounds: the constants above and a look every 25 ms.
+    pub const fn runtime() -> Self {
+        Self {
+            status_wait: Duration::from_millis(INPUTBRIDGE_STATUS_WAIT_MS),
+            frame_wait: Duration::from_millis(INPUTBRIDGE_FRAME_WAIT_MS),
+            hello_wait: Duration::from_millis(INPUTBRIDGE_HELLO_WAIT_MS),
+            answer_wait: Duration::from_millis(INPUTBRIDGE_ANSWER_WAIT_MS),
+            close_wait: Duration::from_millis(INPUTBRIDGE_CLOSE_WAIT_MS),
+            line_limit: INPUTBRIDGE_LINE_LIMIT_BYTES,
+            status_limit: INPUTBRIDGE_STATUS_LIMIT_BYTES,
+            errors_limit: INPUTBRIDGE_ERRORS_LIMIT_BYTES,
+            picture_limit: INPUTBRIDGE_PICTURE_LIMIT_BYTES,
+            poll: INPUTBRIDGE_POLL,
+        }
+    }
+}
+
+/// Where an Android handset's InputBridge is reached: the installation's adb, the phone's serial,
+/// the bounds and the launcher. Its commands run through [`run`].
+#[derive(Clone)]
+pub struct InputBridgeSource {
+    adb: String,
+    serial: DeviceSerial,
+    bounds: InputBridgeBounds,
+    launcher: Arc<dyn InputBridgeLauncher>,
+}
+
+impl InputBridgeSource {
+    /// The phone `serial` through the adb at `adb`, the Runtime's bounds and the system's
+    /// processes.
+    pub fn new(adb: impl Into<String>, serial: DeviceSerial) -> Self {
+        Self {
+            adb: adb.into(),
+            serial,
+            bounds: InputBridgeBounds::runtime(),
+            launcher: Arc::new(SystemInputBridgeLauncher),
+        }
+    }
+
+    /// The same source starting its children through `launcher` (a test's scripted adb).
+    pub fn with_launcher(mut self, launcher: Arc<dyn InputBridgeLauncher>) -> Self {
+        self.launcher = launcher;
+        self
+    }
+
+    /// The same source within `bounds`.
+    pub fn with_bounds(mut self, bounds: InputBridgeBounds) -> Self {
+        self.bounds = bounds;
+        self
+    }
+
+    /// The child of `command` on this phone.
+    pub fn invocation(&self, command: InputBridgeCommand) -> InputBridgeInvocation {
+        InputBridgeInvocation {
+            program: self.adb.clone(),
+            serial: self.serial.clone(),
+            command,
+        }
+    }
+}
+
+impl fmt::Debug for InputBridgeSource {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("InputBridgeSource")
+            .field("adb", &self.adb)
+            .field("serial", &self.serial)
+            .field("bounds", &self.bounds)
+            .finish_non_exhaustive()
+    }
+}
+
+/// One adb child of the closed set: the installation's adb, the phone's serial and the command.
+/// Its `Debug` shows the serial's label alone ([`DeviceSerial`]); the serial reaches only the
+/// arguments adb is given ([`Self::arguments`]).
+#[derive(Debug, Clone)]
+pub struct InputBridgeInvocation {
+    program: String,
+    serial: DeviceSerial,
+    command: InputBridgeCommand,
+}
+
+impl InputBridgeInvocation {
+    /// The adb started.
+    pub fn program(&self) -> &str {
+        &self.program
+    }
+
+    /// The command of the set.
+    pub const fn command(&self) -> InputBridgeCommand {
+        self.command
+    }
+
+    /// The arguments adb is given ([`InputBridgeCommand::adb_arguments`]).
+    pub fn arguments(&self) -> Vec<String> {
+        self.command.adb_arguments(&self.serial)
+    }
+}
+
+/// What starts adb: the system's processes ([`SystemInputBridgeLauncher`]), or a test's scripted
+/// ones.
+pub trait InputBridgeLauncher: Send + Sync {
+    /// Starts adb for `invocation`: its arguments, its standard input through a pipe when its
+    /// command takes requests (the session) and from nowhere otherwise, its output and its errors
+    /// through pipes.
+    fn launch(&self, invocation: &InputBridgeInvocation)
+    -> io::Result<Box<dyn InputBridgeProcess>>;
+}
+
+/// What a session's output gave within a wait ([`InputBridgeProcess::next_line`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InputBridgeLine {
+    /// One line, its line feed taken off.
+    Line(Vec<u8>),
+    /// The output ended.
+    Ended,
+    /// No line came within the wait.
+    Nothing,
+    /// A line longer than its limit.
+    TooLong,
+    /// The output could not be read.
+    Unreadable,
+    /// The reader of the output could not be started.
+    ReaderNotStarted,
+}
+
+/// One started adb as the runner follows it. Its time is its own: how long since it started
+/// ([`Self::elapsed`]), a wait for its end ([`Self::pause`]) and a wait for a line
+/// ([`Self::next_line`]).
+pub trait InputBridgeProcess: Send {
+    /// Its standard input, once: a pipe for the session alone.
+    fn input(&mut self) -> Option<Box<dyn Write + Send>>;
+    /// Its standard output, once, read whole (a one-shot command).
+    fn output(&mut self) -> Option<Box<dyn Read + Send>>;
+    /// Its standard error, once.
+    fn errors(&mut self) -> Option<Box<dyn Read + Send>>;
+    /// Its standard output's next line within `span`, lines of at most `limit` bytes (the
+    /// session; a child's output is read either whole or by lines, never both).
+    fn next_line(&mut self, span: Duration, limit: usize) -> InputBridgeLine;
+    /// Whether it ended.
+    fn ended(&mut self) -> io::Result<bool>;
+    /// The time since it started.
+    fn elapsed(&self) -> Duration;
+    /// Waits until it ends or `span` passes.
+    fn pause(&mut self, span: Duration) -> io::Result<()>;
+    /// Ends it and confirms its end ([`crate::stop_child`]).
+    fn end(&mut self) -> DeviceResult<DeviceResourceCloseOutcome>;
+}
+
+/// The system's processes: the installation's adb, started as every adb child of the Runtime is
+/// ([`crate::adb::installation_adb_command`]).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SystemInputBridgeLauncher;
+
+impl InputBridgeLauncher for SystemInputBridgeLauncher {
+    fn launch(
+        &self,
+        invocation: &InputBridgeInvocation,
+    ) -> io::Result<Box<dyn InputBridgeProcess>> {
+        let mut command = crate::adb::installation_adb_command(invocation.program())
+            .map_err(|_| io::Error::other("the installation could not be read before adb"))?;
+        let input = if invocation.command().takes_requests() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        };
+        command
+            .args(invocation.arguments())
+            .stdin(input)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let child = command.spawn()?;
+        Ok(Box::new(SystemInputBridgeProcess {
+            child,
+            started: Instant::now(),
+            lines: None,
+        }))
+    }
+}
+
+/// A started adb of the system.
+struct SystemInputBridgeProcess {
+    child: Child,
+    started: Instant,
+    /// The reader of its output's lines, once a line was asked for.
+    lines: Option<mpsc::Receiver<InputBridgeLine>>,
+}
+
+impl InputBridgeProcess for SystemInputBridgeProcess {
+    fn input(&mut self) -> Option<Box<dyn Write + Send>> {
+        self.child
+            .stdin
+            .take()
+            .map(|stream| Box::new(stream) as Box<dyn Write + Send>)
+    }
+
+    fn output(&mut self) -> Option<Box<dyn Read + Send>> {
+        self.child
+            .stdout
+            .take()
+            .map(|stream| Box::new(stream) as Box<dyn Read + Send>)
+    }
+
+    fn errors(&mut self) -> Option<Box<dyn Read + Send>> {
+        self.child
+            .stderr
+            .take()
+            .map(|stream| Box::new(stream) as Box<dyn Read + Send>)
+    }
+
+    fn next_line(&mut self, span: Duration, limit: usize) -> InputBridgeLine {
+        if self.lines.is_none() {
+            let Some(stream) = self.child.stdout.take() else {
+                return InputBridgeLine::Unreadable;
+            };
+            match read_lines(Box::new(stream), limit) {
+                Ok(lines) => self.lines = Some(lines),
+                Err(_) => return InputBridgeLine::ReaderNotStarted,
+            }
+        }
+        let Some(lines) = &self.lines else {
+            return InputBridgeLine::ReaderNotStarted;
+        };
+        match lines.recv_timeout(span) {
+            Ok(line) => line,
+            Err(mpsc::RecvTimeoutError::Timeout) => InputBridgeLine::Nothing,
+            Err(mpsc::RecvTimeoutError::Disconnected) => InputBridgeLine::Ended,
+        }
+    }
+
+    fn ended(&mut self) -> io::Result<bool> {
+        self.child.try_wait().map(|status| status.is_some())
+    }
+
+    fn elapsed(&self) -> Duration {
+        self.started.elapsed()
+    }
+
+    fn pause(&mut self, span: Duration) -> io::Result<()> {
+        crate::adb::wait_for_child_exit(&self.child, span)
+    }
+
+    fn end(&mut self) -> DeviceResult<DeviceResourceCloseOutcome> {
+        crate::stop_child(&mut self.child, INPUTBRIDGE_END_WAIT, INPUTBRIDGE_BACKEND)
+    }
+}
+
+/// Reads `stream` line by line on a thread of its own, so that its pipe never fills: each line
+/// (its line feed taken off) as it comes, a last line without a line feed when the stream ends,
+/// then its end. A line longer than `limit` bytes, or a failed read, ends the reading.
+fn read_lines(
+    mut stream: Box<dyn Read + Send>,
+    limit: usize,
+) -> io::Result<mpsc::Receiver<InputBridgeLine>> {
+    let (sender, lines) = mpsc::channel();
+    // A reader is not joined: it ends with its stream, and its end is what it sends.
+    let _reader = thread::Builder::new()
+        .name("actingcommand-inputbridge-lines".to_owned())
+        .spawn(move || {
+            let mut pending = Vec::new();
+            let mut buffer = vec![0_u8; 4096];
+            loop {
+                let count = match stream.read(&mut buffer) {
+                    Ok(count) => count,
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(_) => {
+                        sender.send(InputBridgeLine::Unreadable).ok();
+                        return;
+                    }
+                };
+                if count == 0 {
+                    if !pending.is_empty() {
+                        sender.send(InputBridgeLine::Line(pending)).ok();
+                    }
+                    sender.send(InputBridgeLine::Ended).ok();
+                    return;
+                }
+                pending.extend_from_slice(&buffer[..count]);
+                while let Some(end) = pending.iter().position(|byte| *byte == b'\n') {
+                    let rest = pending.split_off(end + 1);
+                    let mut line = std::mem::replace(&mut pending, rest);
+                    line.truncate(end);
+                    if line.len() > limit {
+                        sender.send(InputBridgeLine::TooLong).ok();
+                        return;
+                    }
+                    if sender.send(InputBridgeLine::Line(line)).is_err() {
+                        return;
+                    }
+                }
+                if pending.len() > limit {
+                    sender.send(InputBridgeLine::TooLong).ok();
+                    return;
+                }
+            }
+        })?;
+    Ok(lines)
+}

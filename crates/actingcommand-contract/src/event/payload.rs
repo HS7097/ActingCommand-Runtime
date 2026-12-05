@@ -13606,6 +13606,18 @@ impl EventPayload {
     }
 
     pub fn public_projection(&self) -> PublicEventPayload {
+        self.public_projection_of(None)
+    }
+
+    /// Workflow #392 (`runtime-client` 22): [`Self::public_projection`] that carries an effect
+    /// intent's input sampling evidence as its record keeps it (`sampling`, unchanged); every other
+    /// record, and an effect intent recorded without one, projects exactly as
+    /// [`Self::public_projection`] does.
+    pub fn public_projection_with_sampling(&self) -> PublicEventPayload {
+        self.public_projection_of(effect_intent_sampling(self))
+    }
+
+    fn public_projection_of(&self, sampling: Option<&InputSamplingEvidence>) -> PublicEventPayload {
         let event_type = self.event_type();
         let detail = self.family_payload().detail();
         let authoring = resource_authoring(self);
@@ -13773,6 +13785,7 @@ impl EventPayload {
             agent_attempt_limit: agent_wake
                 .map(|value| value.budget().max_attempts())
                 .or_else(|| agent_session.map(|value| value.status().budget().max_attempts())),
+            sampling: sampling.map(|value| Box::new(value.clone())),
         };
         match self {
             Self::Provider(_) => PublicEventPayload::Provider(payload),
@@ -14028,6 +14041,19 @@ fn task_semantic_fact(payload: &EventPayload) -> Option<&TaskSemanticFact> {
     }
 }
 
+/// Workflow #392: the input sampling evidence an effect intent's record keeps; `None` for every
+/// other record (no other fact may carry one, `TaskSemanticPayload::validate`).
+fn effect_intent_sampling(payload: &EventPayload) -> Option<&InputSamplingEvidence> {
+    match payload {
+        EventPayload::Task(TaskPayload::Semantic(value))
+            if matches!(value.fact(), TaskSemanticFact::EffectIntent { .. }) =>
+        {
+            value.sampling()
+        }
+        _ => None,
+    }
+}
+
 fn policy_dispatch(payload: &EventPayload) -> Option<&PolicyDispatchPayload> {
     match payload {
         EventPayload::Policy(PolicyPayload::DispatchIntent(value))
@@ -14218,9 +14244,21 @@ pub struct PublicPayload {
     agent_attempts_used: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
     agent_attempt_limit: Option<u16>,
+    /// Workflow #392 (since 0.12.137; `runtime-client` 22): an effect intent's input sampling
+    /// evidence as its record keeps it, only on a page asked `with_sampling`
+    /// ([`EventPayload::public_projection_with_sampling`]); absent on every other projection, which
+    /// serializes byte for byte as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sampling: Option<Box<InputSamplingEvidence>>,
 }
 
 impl PublicPayload {
+    /// Workflow #392: the effect intent's input sampling evidence, on a page asked
+    /// `with_sampling`.
+    pub fn sampling(&self) -> Option<&InputSamplingEvidence> {
+        self.sampling.as_deref()
+    }
+
     pub fn backend_open(&self) -> Option<&crate::BackendOpenSummary> {
         self.backend_open.as_deref()
     }

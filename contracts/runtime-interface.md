@@ -1226,6 +1226,97 @@ the wait for an evaluation to let the policy's lock go, and the records), each p
 connection's IO timeout, as its other long requests do. A receipt that does not come in time is
 `runtime_receipt_timeout`: an unconfirmed result, never "not applied".
 
+### The rule a frame is judged under
+
+Workflow #392 (since 0.12.137; `runtime-client` revision 22; the coordinator's rulings of 12-05;
+[display-adapter.md](display-adapter.md) section 11): `DisplayRuleView {instance_alias, game,
+frame_width, frame_height, base_width?, base_height?, rotation?}`, a general read on the `ui` list
+(its first reader the console) that records nothing and touches no device, answers
+`DisplayRuleViewed {view}`: `{rule_source, map_kind?, unresolved?}`.
+
+- **What the caller gives.** `game` is the game of the package the caller asks about, and
+  `base_width` x `base_height` that package's coordinate space when the caller knows it: both or
+  neither (one alone is `invalid_frame_dimensions`). The Runtime does not guess the game: a game
+  whose standard-pack root holds no directory or no `display-layout.json` declares no layout, as
+  for a run or a Lab request of a package of that game, and the rule is the instance's or none.
+- **Without a base** the Runtime takes the coordinate space of the game's packages it has
+  admitted. The task package registry (the one the scheduling's package suspension reads) keeps,
+  beside each package location's `package_id`, the game and the coordinate space (`resolution`)
+  its admission read: the admission after the start and a scheduled run's preparation each set
+  them with the entry; memory only, nothing recorded, published or written. They go with the entry:
+  a later admission at the location replaces them, a refusal with a suspend code of the same
+  package keeps them (a package suspended after it was admitted still counts) and one of another
+  package drops them; nothing else removes an entry, and a restart starts without any. No other
+  reader takes them: admission, suspension, its copies and lifts, and every decision of the
+  evaluation are as before. The read
+  takes that registry's lock alone, collects the coordinate spaces of the entries of `game`, and
+  waits for no admission and starts none: one coordinate space is the base, and the answer is
+  exactly the one given that base; none (no package of the game admitted yet, the admission after
+  the start not having reached it included) is `unresolved` `display_map_unresolved` with
+  `display_problem` `base_undeclared`; more than one is `unresolved` with `base_not_unique`; each
+  at `stage` `display_map_build` with the frame's size (`frame_width`, `frame_height`) and no
+  base's size, and with its `rule_source`. No game root file declares a game's coordinate space.
+  With a base the read is as given. **`base_undeclared` can be passing** (the coordinator's
+  rulings of 12-05, item 20): after every start (a deploy, a restart) the registry is empty until
+  the admission after the start has read the bound packages (one after another, each within its
+  own read budget), and where `scheduling.pack_admission.check_after_start` is false until a
+  scheduled run's preparation of a package of the game; in that time a request without a base is
+  answered `base_undeclared` (and, while the admission is part way, may first be answered from the
+  packages admitted so far), so a caller asks again a little later. **A game's packages of two
+  coordinate spaces** (item 21): the base is taken by game, not by instance, so while the registry
+  holds admitted packages of the game of more than one coordinate space, every instance of that
+  game is answered `base_not_unique` without a base, until a restart at the earliest; and a package
+  location no binding names any more, or a package whose coordinate space changed and that no
+  admission has read again, keeps the coordinate space it was admitted with until a restart.
+- **The rule and the map.** The Runtime settles the rule as it settles a Lab request's for a
+  package of `game` on the instance (the game root's own `display-layout.json`, else the instance's
+  three keys, else none: `rule_source` `game_root`, `instance` or `none`) and builds the map of a
+  frame of `frame_width` x `frame_height` for the base with the frame gate's own function, for a
+  frame that shows itself (its display its own size, no crop) with the insets below: `map_kind`
+  `identity`, `scale` or `translate` when the gate takes it, else
+  `unresolved`, the gate's refusal itself (the coordinator's rulings of 12-05, item 18): the outcome
+  the gate gives, serialized as an outcome always is, `{code, category, values}`, here
+  `display_map_unresolved` (`error`) with its `display_problem`, its `stage` and the frame's and
+  the base's sizes (`frame_width`, `frame_height`, `base_width`, `base_height`). For example, a
+  request without a base before any package of the game is admitted answers
+  `{"rule_source": "instance", "unresolved": {"code": "display_map_unresolved", "category":
+  "error", "values": {"display_problem": "base_undeclared", "stage": "display_map_build",
+  "frame_width": 2, "frame_height": 1}}}`. So the answer is what `observe --capture` concludes of
+  such a frame.
+- **Insets.** Every source is the configuration ([display-adapter.md](display-adapter.md) section
+  9.3), read without a device: under a rule on the safe area an emulator that declares no device
+  model takes 0 (the map is as on the screen), and a handset that declares none takes none, which
+  the gate refuses `safe_area_unavailable`; a rule that measures nothing on the safe area takes
+  none. None of these reads `rotation`: their answer is the same with it, without it and whatever
+  it says. **An instance that declares a device model** (the coordinator's rulings of 12-05, item
+  19) takes, under a rule on the safe area, the insets its declaration file gives the display at
+  its rotation, which only a device's frame records: `rotation` is that rotation as the frame's
+  capture geometry records it (`CaptureGeometry.rotation` of a run's `task.geometry_observed`
+  record, `CaptureRotationObservation`, passed as recorded). Three cases:
+  - `{"state": "observed", "rotation": ..., "source": ...}`: the Runtime reads the declarations
+    with the same function and the same arguments as a run's frame of that size whose display is
+    that size at that rotation (`display_safe_area.directory`, `check_interval_ms` and the model in
+    effect), and answers as the frame gate judges such a frame: the map's kind under the insets
+    found, or, when the declarations refuse it, the run's own refusal (`display_map_unresolved` at
+    `display_map_build` with the frame's size and `safe_area_declaration_invalid`,
+    `safe_area_model_repeated`, `safe_area_model_undeclared` or `safe_area_form_undeclared` with its
+    path, other path or setting, as a run's frame is refused).
+  - absent, or `{"state": "not_provided_by_source"}`: the rotation is unknown, which is no refusal
+    of the request: the answer is `unresolved` `display_map_unresolved` with `display_problem`
+    `rotation_unknown` at `display_map_build` with the frame's size. **`rotation_unknown` does not
+    say a run would be refused**: a run's frame records its rotation, and the run takes the insets
+    of that rotation; it says only that the Runtime cannot judge the frame without it.
+
+  `observe --capture`, whose frame is read back from its picture and records no rotation, is still
+  refused `safe_area_unavailable` on such an instance. The answer carries no insets.
+- **Refusals.** An alias no instance has is Denied `instance_unknown`; a game root's
+  `display-layout.json` that cannot be read or is not one refuses the read with the root's code
+  (`standard_pack_root_unreadable`, `standard_pack_root_invalid`); a game that
+  is no identifier is `invalid_arguments`, and a size with a side of 0, a base with one side or a
+  base with a side of 0 `invalid_frame_dimensions`, each before anything is read; a `rotation` of
+  the closed form is never refused (an unknown one is answered, above). A client sends it only to a
+  Runtime whose manifest declares `runtime-client` 22 or later.
+
 ### The variable values of a contained run
 
 Workflow #463 S3-8, S3-9 (register §1.444, since 0.12.68; `runtime-client` revision 11;
