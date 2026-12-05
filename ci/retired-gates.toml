@@ -2109,3 +2109,11 @@ test = "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::b1_1a_
 ruling = "Workflow #513 B1-H1 (Runtime 0.12.134; the coordinator's rulings of 12-05: an Android handset the private binding file binds is added while the Runtime runs)"
 reason = "Renamed: the name said a handset's entry added is refused, while since B1-H1 only an iOS handset's is (an Android handset's is its add); the test now adds an iOS handset, whose refusal is unsupported_change naming it, beside the two duplicates as before."
 covered_by = "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::b1_1a_actingd_an_ios_handset_and_two_entries_of_one_alias_or_id_are_refused, in the apps.toml row of Workflow #513 B1-1a; the Android handset's add is in the apps.toml row of Workflow #513 B1-H1."
+
+# apps.toml, the row of Workflow #479 INST-HA (an Android handset in a device group; Workflow #437 AG-2).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_479_inst_h::instha_a4_an_android_handset_in_a_device_group_is_refused"
+ruling = "Workflow #437 AG-2 (Runtime 0.12.135; the coordinator's rulings of 12-05: an Android handset joins a device group, the refusal device_group_unsupported retired with no compatibility)"
+reason = "The behaviour it pinned is gone: the rescue module's instance add and instance device no longer refuse --device-group beside --handset android, and the word device_group_unsupported left the install_refusal vocabulary."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_437_ag2, in the apps.toml row of Workflow #437 AG-2: ag2_t1 (the first member added without a restart), ag2_t2 (a second member on the restart path), ag2_t3 (a phone bound outside the group refused before anything is written), ag2_t4 (an older check-config's refusal writes nothing) and ag2_t5 (instance device into a group and out of it)."

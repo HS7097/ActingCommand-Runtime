@@ -189,7 +189,9 @@ No record, key, code or word is added; the switch's refusal no longer names `dis
   check-config's `--device-bindings <file>` ([actingd-check-config.md](actingd-check-config.md)),
   and swapped in by their journalled operation ([install-cli.md](install-cli.md), "A handset").
   Workflow #479 INST-HA (since 0.12.126): `--handset android` too, an Android handset's row
-  written by the same rules ([install-cli.md](install-cli.md), "An Android handset").
+  written by the same rules ([install-cli.md](install-cli.md), "An Android handset"). Workflow
+  #437 AG-2 (since 0.12.135): with `--device-group` as well, a second alias of one serial written
+  only when every alias the serial is bound to names that group ("Choosing a device").
 - Workflow #479 INST-H: an operation that stops between its two swaps leaves a handset the file
   does not bind (the configuration is swapped first when a binding is added, the file first when
   one is taken away), which a start registers unbound and goes on (the table below), never a row
@@ -203,7 +205,11 @@ No record, key, code or word is added; the switch's refusal no longer names `dis
   handset has yet, which a start notes (`device_binding_unused`) and binds nothing, and `op
   resume` swaps the configuration in and asks the Runtime to apply both; never a handset a
   running Runtime would hold unbound until its next start. The restart path of the same command
-  keeps the order above.
+  keeps the order above. Workflow #437 AG-2 (since 0.12.135; the coordinator's rulings of 12-05):
+  so does every member added to a group of Android handsets that has one (the Runtime refuses its
+  dry run `unsupported_change`), and `instance device --handset android --device-group`: a stop
+  between their two swaps leaves the new member unbound beside bound members, the case of a
+  group of several above, until `op resume` or `undo`.
 - Readers: actingd's configuration assembly, once per start and per check-config, and only when
   the configuration has a handset. A change takes effect at the next start. Workflow #513 B1-H1
   (since 0.12.134; the coordinator's rulings of 12-05): and each `ApplyInstanceChange` the

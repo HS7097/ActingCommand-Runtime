@@ -1081,11 +1081,17 @@ actinglab new <new_root> --build <kept build dir or verified release dir> [--new
     none is given, the one the server declares on Android. Its private row is the Android row of
     that device, staged by `devices bind`'s rules by key (an iOS phone's key `device_row_unbindable`
     `system_mismatch`, a key no row carries `device_key_unknown`) and committed as an iOS
-    handset's. `--device-group` beside it is `install_command_refused` `device_group_unsupported`
-    (`alias`, `config_key` `device_group`) before anything is read or written: the load accepts a
-    device group of several handsets only on one iOS device ([device-group.md](device-group.md),
-    "The configuration form"), and an Android handset's device state and device link are kept per
-    instance. The iOS form and an emulator's are those of before.
+    handset's. Workflow #437 AG-2 (since 0.12.135; the coordinator's rulings of 12-05, not the
+    owner's words): `[--device-group <name>]` beside it as beside an iOS handset (before 0.12.135
+    it was refused), the entry then `device_group` and `idle: {action: "none"}` after `device`
+    ([device-group.md](device-group.md), "Handsets of one Android device"). The phone is bound to a
+    second alias only when every alias it is bound to names that group (`devices bind`'s rule,
+    "Choosing a device" of [device-binding.md](device-binding.md)): otherwise
+    `device_bindings_invalid` `duplicate_serial` before anything is written. Nothing is asked of
+    a startup package: once a second member joins, check-config names a member without one
+    (`device_group_config_invalid` `startup_package_missing`). Which path it takes is the
+    running Runtime's to say ("An Android handset without a restart", below); the module does not
+    look at who else is in the group. The iOS form and an emulator's are those of before.
   - **An emulator like another** (Workflow #513 B0, since 0.12.129). `instance add <alias> --game
     <g> --server <s> --mumu-index <n> --touch-backend <b> --capture-backend <b> --like <alias>`
     names an emulator's entry (no `device`, or `device.kind` `emulator`) whose row of
@@ -1175,6 +1181,21 @@ actinglab new <new_root> --build <kept build dir or verified release dir> [--new
     `.prev-<ms>` and its part), and `next` names `undo`, which puts back what is still the
     operation's own and sets its parts aside, another hand's file left as it is. `next` naming
     `instance add` again names the command and the alias alone: the journal keeps no device key.
+    **In a device group** (Workflow #437 AG-2, since 0.12.135; the coordinator's rulings of
+    12-05): `--device-group` changes nothing above. The first member of a group, alone in it, is
+    added without a restart; the Runtime refuses the dry run of a member added to a group that has
+    one `unsupported_change` (by the groups the candidate declares, before its assembly,
+    [runtime-interface.md](runtime-interface.md), "Changing one instance while the Runtime runs";
+    an apply so refused takes the same way), and the restart path follows with the same pair of
+    parts, the configuration swapped before the binding file. So each phone's first application
+    is added without a restart and every later one restarts the Runtime once; while no Runtime
+    runs, every member is committed by the swaps alone, both files written, as any handset. A
+    stop between the restart path's two swaps leaves the new member unbound beside the members
+    the file binds, so no start succeeds until `op resume` or `undo`, as for a group on an iOS
+    device ([device-binding.md](device-binding.md), "The private binding file"). A live build
+    whose check-config refuses a group of several Android handsets (before 0.12.135) has the
+    command end `config_refused_by_target` with nothing written and no dry run: deploy the build
+    first.
     Known limitation: `devices bind` and `devices unbind` alone (binding the same phone again
     included, which changes its time) still take effect at the next start; until then every dry
     run is refused `unsupported_change`, so the next `instance add`, an emulator's too, takes the
@@ -1237,7 +1258,12 @@ actinglab new <new_root> --build <kept build dir or verified release dir> [--new
     endpoint, `start_emulator`, backends (and an `idle` of action `stop_emulator`) are taken out,
     the members only a device reached through adb has stay, and the two backends and `device`
     (`instance add`'s) are put at the place of the first; `changed` names the backends beside
-    `device`; its binding as for `instance add`, `--device-group` refused the same way. **A known gap**
+    `device`; its binding as for `instance add`. Workflow #437 AG-2 (since 0.12.135; the
+    coordinator's rulings of 12-05): `[--device-group <name>]` beside it as for an iOS handset,
+    `device_group` and `idle: {action: "none"}` put after `device`; this command asks no dry run,
+    so it always takes the restart path, and it is the one way an Android handset that runs alone
+    joins a group. Back to an emulator, by `--restore` or by the explicit form, `device`,
+    `device_group` and the group's `idle` are taken out as above. **A known gap**
     (not closed in this slice): the operation is recorded finished before the instance's own
     pause is set; a process that ends between the two leaves the instance with the hold's pause
     alone, which `release-hold` lifts, so the instance runs unpaused on its new device. `instance
@@ -3010,7 +3036,8 @@ the fragment registers, names the command.
   round 1: `bindings_changed` (`path` the binding file), `device_change_unrecorded` (`alias`) and
   `device_change_backup_unusable` (`alias`, `install_operation_id`, `path` the copy); no key is
   new. Workflow #479 INST-HA (since 0.12.126; "An Android handset"): `device_group_unsupported`
-  (`alias`, `config_key` `device_group`; nothing read or written); no key is new.
+  (`alias`, `config_key` `device_group`; nothing read or written); no key is new. Workflow #437
+  AG-2 (0.12.135) retired it, with no compatibility: an Android handset joins a device group.
 - **Workflow #513 B1-2** (since 0.12.132; "Without a restart"): `install_refusal`
   `change_applied` (`alias`, `install_operation_id`; the undo of an `instance add` whose apply was
   sent while a Runtime answers, nothing moved) and the journal step `apply_change`; fix round 1:

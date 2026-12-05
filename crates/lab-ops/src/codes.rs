@@ -709,11 +709,6 @@ actingcommand_contract::outcome_vocabulary! {
         BindingsChanged => "bindings_changed",
         DeviceChangeUnrecorded => "device_change_unrecorded",
         DeviceChangeBackupUnusable => "device_change_backup_unusable",
-        // Workflow #479 INST-HA (since 0.12.126): the rescue module's `instance add` or `instance
-        // device` is asked for an Android handset in a device group (`--handset android` beside
-        // `--device-group`), which this build does not drive (`alias`, `config_key`
-        // `device_group`), before anything is read or written.
-        DeviceGroupUnsupported => "device_group_unsupported",
         // Workflow #513 B1-2 (since 0.12.132): the undo of the rescue module's `instance add` whose
         // change a running Runtime was asked to apply, answered or not (`alias`,
         // `install_operation_id`): only removing the instance takes it back; nothing moved.

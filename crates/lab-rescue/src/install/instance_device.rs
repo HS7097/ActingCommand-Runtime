@@ -11,11 +11,14 @@
 //!   the application id, optional, of the form the configuration's assembly takes. Fix round 1:
 //!   or `--restore`, alone (beside any of those `conflicting`): the emulator's entry put back as it
 //!   was ([`Change::Restore`]). Workflow #479 INST-HA: or an Android handset's form, `--handset
-//!   android --device-key <key> --touch-backend <b> --capture-backend <b> [--key-salt-env
-//!   <NAME>]` (`instance add`'s; beside `--device-group` `device_group_unsupported`): to it the
-//!   discovery keys, the endpoint, `start_emulator` and the backends go, the members of a device
-//!   reached through adb stay, and its two backends and `device` are put at the place of the
-//!   first.
+//!   android --device-key <key> --touch-backend <b> --capture-backend <b> [--device-group <name>]
+//!   [--key-salt-env <NAME>]` (`instance add`'s; Workflow #437 AG-2: `--device-group` as for an
+//!   iOS handset): to it the discovery keys, the endpoint, `start_emulator` and the backends go,
+//!   the members of a device reached through adb stay, and its two backends and `device` (and,
+//!   with a group, `device_group` and `idle: {action: "none"}`) are put at the place of the first.
+//!   Workflow #437 AG-2 (the coordinator's rulings of 12-05): this command always takes the
+//!   restart path (`crate::rescue`), and is the one way an Android handset that runs alone joins a
+//!   group.
 //! - **What is refused before anything is written**, each `instance_invalid` of
 //!   `install_instance_device`: an alias no entry of `instances` has (`alias`); an entry without its
 //!   row of `policy.facts.instances`, which gives its game and server (`alias`, `config_key`); an
@@ -185,8 +188,6 @@ impl Asked {
             });
         }
         let device = DeviceAsked::of(params, &[])?;
-        // Workflow #479 INST-HA: an Android handset joins no device group in this build.
-        instance_add::refuse_android_group(&device, &alias, DEVICE)?;
         Ok(Self {
             alias,
             change: Change::To(device),
