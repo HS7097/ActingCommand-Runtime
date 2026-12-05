@@ -592,6 +592,10 @@ impl HostShared {
                 })
                 .collect::<BTreeMap<_, _>>()
         };
+        // Workflow #513 B1-H1 (the coordinator's ruling 49): the members of the device-link
+        // watch's machine and of the device-state machine, not their link states or holds.
+        let link_handsets = lock(&self.device_links, AT)?.handset_aliases();
+        let state_handsets = lock(&self.device_states, AT)?.handset_aliases();
         Ok(InstanceStateSummary {
             registered,
             global_pause,
@@ -610,6 +614,8 @@ impl HostShared {
             fact_refresh_bindings,
             person_waits,
             seeded_facts,
+            link_handsets,
+            state_handsets,
         })
     }
 }
@@ -624,9 +630,10 @@ impl HostShared {
 /// configuration facts `config.parameters.*` and `config.selection`; the configured policy
 /// identities; the aliases the monitor registry admits; the instance workers' names; what the idle
 /// planner holds stopped, closed and queued; the configured emulator starts in configuration order
-/// (B1-1a); the instance table; and (Workflow #513 B1-1b) `config.subsystems` with the
+/// (B1-1a); the instance table; (Workflow #513 B1-1b) `config.subsystems` with the
 /// configuration facts, the recognition bindings, the persons' waits and the seeded facts of each
-/// configured policy instance.
+/// configured policy instance; and (Workflow #513 B1-H1) the handsets of the device-link watch's
+/// machine and of the device-state machine.
 #[cfg(test)]
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct InstanceStateSummary {
@@ -655,6 +662,10 @@ pub(crate) struct InstanceStateSummary {
     /// Workflow #513 B1-1b: each configured policy instance's seeded facts by alias and key: the
     /// active record's content, detector and snapshot.
     pub(crate) seeded_facts: BTreeMap<(String, String), SeededFact>,
+    /// Workflow #513 B1-H1: the aliases of the handsets the device-link watch's machine has.
+    pub(crate) link_handsets: BTreeSet<String>,
+    /// Workflow #513 B1-H1: the aliases of the handsets the device-state machine has.
+    pub(crate) state_handsets: BTreeSet<String>,
 }
 
 /// Workflow #513 B1-1b, tests only: an active record of the summary's seeded facts: its content,

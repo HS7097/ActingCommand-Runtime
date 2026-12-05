@@ -1216,11 +1216,14 @@ impl actingcommand_device::DeviceStateShell for FakeHandsetShell<'_> {
 // itself (a test hands the host its events, `device_link_event_for_test`); it blocks its reader
 // until it is stopped. The fake records each reconnect by alias; the provider surface has no
 // other command, so no `kill-server` can reach a device through it.
+// Workflow #513 B1-H1: while `fail_opens` is set, a watch does not start (as a process that
+// cannot be spawned) and is not counted as opened.
 #[derive(Default)]
 pub(super) struct FakeLinkWatches {
     opened: AtomicUsize,
     stopped: AtomicUsize,
     reconnects: std::sync::Mutex<Vec<String>>,
+    fail_opens: AtomicBool,
 }
 
 impl FakeLinkWatches {
@@ -1774,6 +1777,9 @@ impl ExecutionBackendProvider for FakeProvider {
         let Some(watches) = &self.link_watches else {
             return Ok(None);
         };
+        if watches.fail_opens.load(Ordering::Acquire) {
+            return Err(DeviceError::fatal("fake link watch does not start"));
+        }
         watches.opened.fetch_add(1, Ordering::AcqRel);
         Ok(Some(Box::new(FakeLinkWatch {
             watches: Arc::clone(watches),

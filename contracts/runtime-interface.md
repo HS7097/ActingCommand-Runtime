@@ -1042,18 +1042,28 @@ lowercase hexadecimal digits is refused `config_changed` before anything is read
 nothing and changes nothing. It is the exception to its class, whose requests G14 records with their
 refusals: a dry run and its refusals write no record, while a connection bound to `ui` is refused at
 the door and that refusal is recorded as G14 records every refusal there. A handset's entry, a
-changed `instance_id` and a private binding row that differs are refused `unsupported_change`; the
-private binding file is compared whole, so once a handset is bound again after the start every dry
-run answers `unsupported_change` until the Runtime restarts. One `ApplyInstanceChange` runs at a time.
+changed `instance_id` and a private binding row that differs are refused `unsupported_change`;
+Workflow #513 B1-H1 (since 0.12.134; the coordinator's rulings of 12-05): but an Android handset
+added is not (an iOS handset added, and a handset changed or removed, are), and the rows are
+compared by alias outside the one instance's: every other alias's row as in use (a file not read,
+without a handset, binds nothing), that instance's row the same or one more on the file's side. A
+dry run reads the private binding file as it stands and takes no binding of its own, so it passes
+an Android handset added before the file binds it; check-config and the apply judge the row, and an
+apply may refuse what its dry run passed. Known limitation: `devices bind` and `devices unbind`
+alone (binding the same device again too, which changes its time) still take effect at the next
+start; until then every dry run answers `unsupported_change`, and the next `instance add` takes the
+restart. One `ApplyInstanceChange` runs at a time.
 
 **The apply and the dry run** (Workflow #513 B1-1b, since 0.12.132; the coordinator's shape;
 Runtime 0.12.131 serves the dry run alone and refuses every apply `unsupported_change`). An apply
 (`dry_run` `false`) names no `part` (`candidate_name_invalid`): the Runtime reads its configuration
 file itself, where its start read it, with the same reader, its sha256 `config_sha256`, and judges
 it with the dry run's steps and checks. It applies one change: one emulator or fixture instance
+(Workflow #513 B1-H1, since 0.12.134: or one Android handset the private binding file binds)
 added whose entry declares `start_paused` (the first-start rule holds it: its id is not in
 `host.start_pause_applied` and no pause holds its alias), alone on its device; anything else
-(a removal, a change of an entry, no change, a handset) is `unsupported_change`. A Runtime started
+(a removal, a change of an entry, no change, an iOS handset, an Android handset the file binds to
+no device) is `unsupported_change`. A Runtime started
 from an installation's selection (its configuration a generation's file, the selection pinning its
 hash) refuses a dry run and an apply alike, `unsupported_change` with `generation` naming that
 generation; how a change is applied there is set by a later slice, before the Lab sends an apply.
@@ -1084,7 +1094,17 @@ invalidated by an event, so nothing reads that list for them), its registration 
 inputs and registered set, the remedy table and its variable table marked to be built again by the
 next evaluation over those inputs, the configuration in effect, and its availability withheld for a
 device. Then the monitor alias, the worker, the recognition binding and the process images. It is
-not prepared (a person's resume reconnects it), and no other instance is paused or touched. A game
+not prepared (a person's resume reconnects it), and no other instance is paused or touched.
+Workflow #513 B1-H1: an Android handset then joins the device-link watch and the device state as a
+start's handsets do, with the configuration's gate let go and before `command.validated`, held as a
+start holds its handsets (its link's restore prepares it as theirs does): the first handset opens
+the watch and starts the sampler; with a watch running, a watch that lists the handset is started
+first and the running one stopped once it runs, and one that cannot start leaves the running watch
+and only that handset `unwatched` (`device_watch_failed` naming it by `device_label`) until a
+person's self-check of it; a watch restarting lists it at its restart, and a failed watch leaves it
+`unwatched` with the others. A running watch whose stop cannot be confirmed, and a reader or a
+sampler that cannot start, stop the Runtime; its next start of the two files reaches the same
+state. A game
 no instance ran has its packages admitted once in the background, once a check of the scheduler
 workbench composes with the instance (while a game root cannot be composed it keeps waiting, one
 waiting admission per such apply, until a check does or the Runtime stops). A completed apply

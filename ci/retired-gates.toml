@@ -2101,3 +2101,11 @@ test = "actingcommand-runtime-host::lib::tests::gate_513_b1_1a::b1_1a_3_an_apply
 ruling = "Workflow #513 B1-1b (Runtime 0.12.132; the coordinator's work order on board #513: the apply of one instance added is served)"
 reason = "Renamed: the test also pinned that an apply (dry_run false) was refused unsupported_change with no record; since B1-1b an apply is served and recorded as its class records it, so that case left the test and its name."
 covered_by = "actingcommand-runtime-host::lib::tests::gate_513_b1_1a::b1_1a_3_no_part_a_hash_out_of_form_and_no_reader_are_refused_before_any_read, in the host.toml row of Workflow #513 B1-1a (the dry run's own refusals before any read), and gate_513_b1_1b in the host.toml row of Workflow #513 B1-1b (the apply and its refusals)."
+
+# apps.toml, the row of Workflow #513 B1-1a (the daemon's reader of its own configuration; Workflow #513 B1-H1).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::b1_1a_actingd_a_handset_and_two_entries_of_one_alias_or_id_are_refused"
+ruling = "Workflow #513 B1-H1 (Runtime 0.12.134; the coordinator's rulings of 12-05: an Android handset the private binding file binds is added while the Runtime runs)"
+reason = "Renamed: the name said a handset's entry added is refused, while since B1-H1 only an iOS handset's is (an Android handset's is its add); the test now adds an iOS handset, whose refusal is unsupported_change naming it, beside the two duplicates as before."
+covered_by = "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::b1_1a_actingd_an_ios_handset_and_two_entries_of_one_alias_or_id_are_refused, in the apps.toml row of Workflow #513 B1-1a; the Android handset's add is in the apps.toml row of Workflow #513 B1-H1."

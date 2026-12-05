@@ -54,6 +54,9 @@ pub(crate) use device_group::DeviceGroups;
 // Workflow #384 D2-S2.
 pub(super) mod recognition_package;
 pub(crate) use device_binding::DeviceRefusal;
+// Test-only: Workflow #513 B1-H1, the private binding rows of the gate of the daemon's reader.
+#[cfg(test)]
+pub(crate) use device_binding::write_private_file_for_test;
 mod manifest;
 #[cfg(test)]
 pub(crate) use manifest::env_overrides_subsystem;
@@ -1897,8 +1900,8 @@ impl ActingdConfigFile {
 
     /// Workflow #513 B1-1a: the aliases of the entries that drive a handset, by the check the
     /// assembly makes of each entry's `device` (an entry it refuses is no handset here; the
-    /// assembly refuses it).
-    pub(super) fn handset_aliases(&self) -> BTreeSet<String> {
+    /// assembly refuses it). Workflow #513 B1-H1: each with its device system.
+    pub(super) fn handset_systems(&self) -> BTreeMap<String, DeviceSystem> {
         self.instances
             .iter()
             .filter(|instance| {
@@ -1908,7 +1911,12 @@ impl ActingdConfigFile {
                         Ok(DeviceKind::Handset)
                     )
             })
-            .map(|instance| instance.alias.clone())
+            .map(|instance| {
+                (
+                    instance.alias.clone(),
+                    device_binding::device_system(instance),
+                )
+            })
             .collect()
     }
 

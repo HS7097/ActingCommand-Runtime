@@ -42,9 +42,16 @@
 //!   instance's change either (`not_single_instance`, the key `instances` or
 //!   `policy.facts.instances`): moved, or moved and changed.
 //! - **What is not made** (`unsupported_change`): a change of a handset's entry, a changed
-//!   `instance_id`, and a private binding row that differs (the rows are compared whole, so a
-//!   handset bound again after the start makes every later dry run this refusal until the Runtime
-//!   restarts). A change that moves another instance's device key is refused too
+//!   `instance_id`, and a private binding row that differs. Workflow #513 B1-H1 (the coordinator's
+//!   rulings of 12-05): but an Android handset added is made (an iOS handset's add, and a
+//!   handset's change or removal, are not), and the rows are compared by alias, outside the one
+//!   instance's alias: each other alias's row equal (a file not read, without a handset, binds
+//!   nothing); that instance's row the same, or one more on the file's side. A dry run reads the
+//!   private binding file as it stands, which need not hold the added handset's row yet: its row is
+//!   judged by check-config and by the apply (the host adds only a handset the file binds), so a
+//!   dry run may pass where the apply is refused. A handset bound again after the start, or a row
+//!   left of an alias no instance has when the first handset is added, still makes this refusal
+//!   until the Runtime restarts. A change that moves another instance's device key is refused too
 //!   (`other_instances_affected`).
 //! - **An installed Runtime** (Workflow #513 B1-1b, the coordinator's ruling). A Runtime started
 //!   from an installation's selection runs the file of the generation the selection names, its
@@ -60,7 +67,8 @@
 use crate::config::{self, ActingdConfigFile, DeviceGroups};
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
-    DeviceBindings, InstallConfigPurpose, InstanceChangeKind, InstanceId,
+    DeviceBinding, DeviceBindings, DeviceSystem, InstallConfigPurpose, InstanceChangeKind,
+    InstanceId,
 };
 use actingcommand_runtime_host::codes::InstanceChangeProblem;
 use actingcommand_runtime_host::{
@@ -92,7 +100,7 @@ const MAX_CANDIDATE_DIGITS: usize = 20;
 pub(crate) struct ReadConfig {
     config_path: PathBuf,
     canonical: Option<Value>,
-    handsets: BTreeSet<String>,
+    handsets: BTreeMap<String, DeviceSystem>,
     config_generation: Option<u64>,
 }
 
@@ -101,7 +109,7 @@ impl ReadConfig {
         Self {
             config_path: file.config_path().to_path_buf(),
             canonical: file.canonical().cloned(),
-            handsets: file.handset_aliases(),
+            handsets: file.handset_systems(),
             config_generation: file.config_generation(),
         }
     }
@@ -137,8 +145,8 @@ impl ReadConfig {
 /// What the reader keeps of the configuration in use (module documentation).
 struct ConfigInUse {
     canonical: Value,
-    /// The aliases of its handsets.
-    handsets: BTreeSet<String>,
+    /// The aliases of its handsets, each with its device system (Workflow #513 B1-H1).
+    handsets: BTreeMap<String, DeviceSystem>,
     /// The private binding rows its assembly bound; `None` without a handset (the file is then
     /// not read).
     device_bindings: Option<DeviceBindings>,
@@ -178,7 +186,7 @@ fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
 /// handsets and its assembly.
 struct Candidate {
     canonical: Value,
-    handsets: BTreeSet<String>,
+    handsets: BTreeMap<String, DeviceSystem>,
     assembly: config::RuntimeAssembly,
 }
 
@@ -240,7 +248,7 @@ impl ConfigReassembler {
             return Err(refusal(InstanceChangeProblem::CandidateUnreadable));
         };
         duplicates(&canonical)?;
-        let handsets = file.handset_aliases();
+        let handsets = file.handset_systems();
         let assembly = crate::assemble_configuration(file).map_err(|error| invalid(&error))?;
         crate::require_adb(&assembly.adb_requirement).map_err(|error| invalid(&error))?;
         Ok(Candidate {
@@ -258,7 +266,14 @@ fn judge(in_use: &ConfigInUse, candidate: &Candidate) -> Result<Judged, Instance
     let instance = match &change.alias {
         None => None,
         Some(alias) => {
-            if in_use.handsets.contains(alias) || candidate.handsets.contains(alias) {
+            // Workflow #513 B1-H1 (the coordinator's ruling 40): of a handset's entry only an
+            // Android handset added is made.
+            let made = match (in_use.handsets.get(alias), candidate.handsets.get(alias)) {
+                (None, None) => true,
+                (None, Some(DeviceSystem::Android)) => change.kind == InstanceChangeKind::Add,
+                _ => false,
+            };
+            if !made {
                 return Err(refusal(InstanceChangeProblem::UnsupportedChange).with_alias(alias));
             }
             if change
@@ -278,7 +293,11 @@ fn judge(in_use: &ConfigInUse, candidate: &Candidate) -> Result<Judged, Instance
             Some((alias.clone(), entry_instance_id(source, alias)?))
         }
     };
-    if candidate.assembly.device_bindings != in_use.device_bindings {
+    if !rows_agree(
+        in_use.device_bindings.as_ref(),
+        candidate.assembly.device_bindings.as_ref(),
+        change.alias.as_deref(),
+    ) {
         return Err(refusal(InstanceChangeProblem::UnsupportedChange));
     }
     let candidate_keys = candidate.assembly.device_groups.device_keys_by_alias();
@@ -298,6 +317,31 @@ fn judge(in_use: &ConfigInUse, candidate: &Candidate) -> Result<Judged, Instance
         });
     }
     Ok(Judged { change, instance })
+}
+
+/// Workflow #513 B1-H1 (module documentation; the coordinator's ruling 44): whether the private
+/// binding rows the file's assembly bound by (`candidate`) agree with those in use: by alias, every
+/// row of another alias than `target` equal (`None`, a file not read, binds nothing); `target`'s
+/// row the same on both sides, or on the file's side alone.
+fn rows_agree(
+    in_use: Option<&DeviceBindings>,
+    candidate: Option<&DeviceBindings>,
+    target: Option<&str>,
+) -> bool {
+    let by_alias = |rows: Option<&DeviceBindings>| -> BTreeMap<String, DeviceBinding> {
+        rows.into_iter()
+            .flat_map(DeviceBindings::iter)
+            .map(|row| (row.alias.clone(), row.clone()))
+            .collect()
+    };
+    let (mut was, mut is) = (by_alias(in_use), by_alias(candidate));
+    if let Some(target) = target {
+        let (was_row, is_row) = (was.remove(target), is.remove(target));
+        if was_row.is_some() && was_row != is_row {
+            return false;
+        }
+    }
+    was == is
 }
 
 /// The start's remaining steps of a judged file (module documentation): the admission of the one
@@ -917,7 +961,7 @@ mod tests {
             config_generation: Some(3),
             in_use: Mutex::new(ConfigInUse {
                 canonical: file(vec![entry("a", "1")]),
-                handsets: BTreeSet::new(),
+                handsets: BTreeMap::new(),
                 device_bindings: None,
                 device_keys: BTreeMap::new(),
             }),

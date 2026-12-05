@@ -28,6 +28,11 @@
 //! - **Never.** Nothing here changes a setting of the handset, presses the power key or enters a
 //!   credential (§7.7); no record names a device serial: a handset is its label
 //!   `handset:<alias>`.
+//! - **A handset added while the Runtime runs** (Workflow #513 B1-H1, the coordinator's rulings of
+//!   12-05; [`add_handset`]). A bound Android handset an `ApplyInstanceChange` adds joins the
+//!   machine as a start's handsets do, its first sample one interval later, so its runs pass the
+//!   start gate and the keepalive; the first one starts the sampler, as a start with one does. A
+//!   sampler that cannot start is fatal, as at the start.
 
 use super::*;
 use crate::codes::{DeviceHold, DeviceStateHostCode, DeviceStateLocation};
@@ -150,6 +155,19 @@ fn keyguard_released(config: &DeviceStateConfig, keyguard: KeyguardState) -> boo
 }
 
 impl Handset {
+    /// The handset `alias` holding nothing, first sampled one interval after `now_ms`.
+    fn new(alias: String, now_ms: u64, config: &DeviceStateConfig) -> Self {
+        Self {
+            alias,
+            holds: BTreeSet::new(),
+            in_use_due_ms: None,
+            next_sample_ms: now_ms.saturating_add(config.sample_interval_ms),
+            screen_off_timeout_ms: None,
+            last_interaction_ms: None,
+            unreadable: false,
+        }
+    }
+
     /// Enters or lifts `hold` as `held` says; the change, if any.
     fn set(&mut self, held: bool, entry: HoldEntry) -> Option<HoldChange> {
         let hold = entry.hold();
@@ -200,22 +218,31 @@ impl HoldMachine {
         Self {
             handsets: handsets
                 .into_iter()
-                .map(|(instance_id, alias)| {
-                    (
-                        instance_id,
-                        Handset {
-                            alias,
-                            holds: BTreeSet::new(),
-                            in_use_due_ms: None,
-                            next_sample_ms: now_ms.saturating_add(config.sample_interval_ms),
-                            screen_off_timeout_ms: None,
-                            last_interaction_ms: None,
-                            unreadable: false,
-                        },
-                    )
-                })
+                .map(|(instance_id, alias)| (instance_id, Handset::new(alias, now_ms, config)))
                 .collect(),
         }
+    }
+
+    /// Workflow #513 B1-H1: the bound handset `instance_id` (`alias`), added while the Runtime
+    /// runs, as [`HoldMachine::new`] takes one: first sampled one interval after `now_ms`.
+    pub(super) fn add(
+        &mut self,
+        instance_id: InstanceId,
+        alias: String,
+        now_ms: u64,
+        config: &DeviceStateConfig,
+    ) {
+        self.handsets
+            .insert(instance_id, Handset::new(alias, now_ms, config));
+    }
+
+    /// Workflow #513 B1-H1, tests only: the aliases of the handsets the machine has.
+    #[cfg(test)]
+    pub(super) fn aliases(&self) -> BTreeSet<String> {
+        self.handsets
+            .values()
+            .map(|handset| handset.alias.clone())
+            .collect()
     }
 
     /// Whether the machine knows the instance as a bound handset.
@@ -412,6 +439,21 @@ pub(super) struct DeviceStates {
     sampler: Option<JoinHandle<RuntimeHostResult<()>>>,
 }
 
+impl DeviceStates {
+    /// Workflow #513 B1-H1, tests only: the aliases of the handsets the machine has (the
+    /// coordinator's ruling 49: the members, not their holds, which are observed).
+    #[cfg(test)]
+    pub(super) fn handset_aliases(&self) -> BTreeSet<String> {
+        self.machine.aliases()
+    }
+
+    /// Workflow #513 B1-H1, tests only: whether the sampler was started.
+    #[cfg(test)]
+    pub(super) fn samples(&self) -> bool {
+        self.sampler.is_some()
+    }
+}
+
 /// The sampler's start, after the daemon-start preparation: the machine of every bound handset,
 /// then the sampler thread when there is one (§7.2).
 pub(super) fn start(shared: &Arc<HostShared>) -> RuntimeHostResult<()> {
@@ -435,8 +477,47 @@ pub(super) fn start(shared: &Arc<HostShared>) -> RuntimeHostResult<()> {
         &shared.device_state_config()?,
     );
     lock(&shared.device_states, DeviceStateLocation::Sample)?.machine = machine;
+    let sampler = spawn_sampler(shared)?;
+    lock(&shared.device_states, DeviceStateLocation::Sample)?.sampler = Some(sampler);
+    Ok(())
+}
+
+/// Workflow #513 B1-H1 (module documentation; the coordinator's rulings 41, 47 and 48): the bound
+/// Android handset `instance_id` (`alias`), added while the Runtime runs and held by its
+/// first-start pause, joins the machine as a start's handsets do; the first handset starts the
+/// sampler. A sampler that cannot start is fatal.
+pub(super) fn add_handset(
+    shared: &Arc<HostShared>,
+    instance_id: InstanceId,
+    alias: &str,
+) -> RuntimeHostResult<()> {
+    let now_ms = shared.monotonic_ms()?;
+    let config = shared.device_state_config()?;
+    let mut states = lock(&shared.device_states, DeviceStateLocation::Sample)?;
+    states
+        .machine
+        .add(instance_id, alias.to_owned(), now_ms, &config);
+    if states.sampler.is_none() {
+        states.sampler = Some(spawn_sampler(shared)?);
+    }
+    Ok(())
+}
+
+/// Workflow #513 B1-H1, tests only.
+#[cfg(test)]
+impl RuntimeHost {
+    /// Whether the device-state sampler was started (at the start, or by the first handset an
+    /// apply added).
+    pub(crate) fn device_state_sampler_started_for_test(&self) -> RuntimeHostResult<bool> {
+        let shared = self.shared_ref(DeviceStateLocation::Read)?;
+        Ok(lock(&shared.device_states, DeviceStateLocation::Read)?.samples())
+    }
+}
+
+/// Starts the sampler thread; one that cannot start is fatal.
+fn spawn_sampler(shared: &Arc<HostShared>) -> RuntimeHostResult<JoinHandle<RuntimeHostResult<()>>> {
     let sampler_shared = Arc::clone(shared);
-    let sampler = thread::Builder::new()
+    thread::Builder::new()
         .name("actingcommand-runtime-device-state".to_string())
         .spawn(move || sample_loop(&sampler_shared))
         .map_err(|_| {
@@ -445,9 +526,7 @@ pub(super) fn start(shared: &Arc<HostShared>) -> RuntimeHostResult<()> {
                 DeviceStateLocation::Sample,
                 RuntimeErrorCode::RuntimeHalted,
             )
-        })?;
-    lock(&shared.device_states, DeviceStateLocation::Sample)?.sampler = Some(sampler);
-    Ok(())
+        })
 }
 
 /// The sampler: the due samples until the Runtime stops. Only a fatal failure ends it early, and

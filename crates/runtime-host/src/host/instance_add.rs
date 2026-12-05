@@ -4,6 +4,7 @@
 //! the apply of an `ApplyInstanceChange` (`dry_run` false) of the one change this slice applies,
 //! an emulator or fixture instance added to the configuration file, taken into the running
 //! Runtime without a restart, without a global pause and without touching another instance.
+//! Workflow #513 B1-H1 (the coordinator's rulings of 12-05): or a bound Android handset added.
 //!
 //! - **The command.** An apply is a general instruction recorded as its class records one: the
 //!   client's command record and `command.received` first; a refusal is `command.rejected`
@@ -14,7 +15,8 @@
 //!   itself, as the start reads it, its sha256 the request's (`config_changed`), and judges it
 //!   with the dry run's own steps; the host makes the dry run's own checks with the same function
 //!   (`check_over_candidate`). The change must be one instance added (`unsupported_change`
-//!   otherwise: a removal, a change, no change, a handset) whose entry the first-start rule holds
+//!   otherwise: a removal, a change, no change, an iOS handset, an Android handset the private
+//!   binding file binds no device to; Workflow #513 B1-H1) whose entry the first-start rule holds
 //!   (`start_paused` true, its id not in `host.start_pause_applied`, no pause of its alias;
 //!   `unsupported_change` naming the member otherwise), alone on its device
 //!   (`other_instances_affected`), within the monitor registry's bound (`candidate_invalid`).
@@ -60,7 +62,21 @@
 //!   it is not prepared: a person's resume reconnects and self-checks it. A game no instance ran
 //!   before has its packages admitted once in the background, once a check of the scheduler
 //!   workbench composes with the instance (until one does, or the Runtime stops).
-//!   Then the daemon's reader takes the file as the configuration in use, `command.validated` is
+//!   Then the daemon's reader takes the file as the configuration in use. Workflow #513 B1-H1
+//!   (the coordinator's rulings 41 and 45 to 48): with the configuration's gate let go, a bound
+//!   Android handset joins the device-link watch's machine and the device-state machine, as a
+//!   start's handsets do, paused like a handset a start holds (its link's restore prepares it as
+//!   theirs does; `device_link::add_handset`, `device_state::add_handset`): the first handset
+//!   opens the watch and starts the sampler; with a watch running, one that lists it is started
+//!   first and the running one stopped once it runs, and one that cannot start leaves the running
+//!   one and only this handset `unwatched`; a watch restarting lists it at its restart, a failed
+//!   one leaves it `unwatched`. A running watch whose stop cannot be confirmed, and a reader or a
+//!   sampler that cannot start, are the Runtime's own failure (fatal), as at a start or a tick;
+//!   the next start of the two files reaches the same state. The join is outside the policy's
+//!   lock (the coordinator's ruling: what cannot be in it is written down): between the
+//!   registration and the join no evaluation dispatches the handset, which is paused at
+//!   `released` with its availability withheld; only a person's direct run on it in that window
+//!   would meet neither machine. Then `command.validated` is
 //!   recorded and the policy driver is woken. Only the added instance's resource package is
 //!   admitted again; the reader reads every recognition binding's marks again for the row of
 //!   `config.subsystems` the apply records, but no other instance's binding in memory is replaced
@@ -90,6 +106,9 @@ pub(crate) enum ApplyStep {
     Configured,
     /// Memory changed, before `command.validated`.
     Admitted,
+    /// Workflow #513 B1-H1: a bound Android handset joined the device-link watch's machine and
+    /// the device-state machine (any other instance: nothing joined), before `command.validated`.
+    Joined,
 }
 
 /// What an apply took before its first record (module documentation).
@@ -107,6 +126,9 @@ struct AddPlan {
     seed: Option<InstanceSnapshot>,
     /// The instance's game, when no instance the Runtime runs plays it.
     new_game: Option<String>,
+    /// Workflow #513 B1-H1: whether the instance is a bound Android handset, which joins the
+    /// device-link watch's machine and the device-state machine.
+    handset: bool,
 }
 
 fn refusal(problem: InstanceChangeProblem) -> InstanceChangeRefusal {
@@ -171,6 +193,7 @@ impl HostShared {
         // From here on every failure is the Runtime's own.
         self.record_added_instance(&plan, facts, &checked.notes)?;
         let change = instance_change(plan.candidate.clone(), false);
+        let handset = plan.handset.then(|| (plan.instance_id, plan.alias.clone()));
         self.admit_added_instance(plan, checked)?;
         let adopted = self
             .instance_reassembler
@@ -186,6 +209,13 @@ impl HostShared {
             ));
         }
         drop(config_gate);
+        // Workflow #513 B1-H1: outside the configuration's gate and the policy's lock, as the
+        // watch's reader takes the gates of the availability and of the facts.
+        if let Some((instance_id, alias)) = handset {
+            self.join_added_handset(instance_id, &alias)?;
+        }
+        #[cfg(test)]
+        self.stop_apply_after_for_test(ApplyStep::Joined)?;
         let event = self.append_event(
             EventSeverity::Info,
             EventSource::Runtime,
@@ -435,6 +465,16 @@ impl HostShared {
         };
         let registered =
             registered_instance_of(alias.clone(), staged.resolved(), discovered_at_unix_ms);
+        // Workflow #513 B1-H1 (the coordinator's ruling 40): of the handsets only one the private
+        // binding file binds to an Android device is added; an iOS handset, and an Android
+        // handset bound to none, take the restart (`unsupported_change`).
+        let handset = registered
+            .bound_adb_endpoint()
+            .and_then(ResolvedAdbEndpoint::handset);
+        if handset.is_some_and(|handset| handset.binding().is_none()) {
+            return Ok(Err(unsupported().with_alias(&alias)));
+        }
+        let handset = handset.is_some();
         let record = match added_instance_record(&host, &registered) {
             Ok(record) => record,
             Err(error) => {
@@ -478,6 +518,7 @@ impl HostShared {
             registry: Arc::clone(registry),
             seed,
             new_game,
+            handset,
         }))
     }
 
@@ -589,6 +630,25 @@ impl HostShared {
         #[cfg(test)]
         self.stop_apply_after_for_test(ApplyStep::Admitted)?;
         Ok(())
+    }
+
+    /// Workflow #513 B1-H1 (module documentation): the bound Android handset `instance_id`
+    /// (`alias`) joins the device-link watch's machine, then the device-state machine, in the
+    /// start's order; every failure returned is the Runtime's own.
+    fn join_added_handset(&self, instance_id: InstanceId, alias: &str) -> RuntimeHostResult<()> {
+        let shared = self
+            .own_handle
+            .get()
+            .and_then(std::sync::Weak::upgrade)
+            .ok_or_else(|| {
+                RuntimeHostError::fatal(
+                    HostCode::RuntimeComponentNotPrepared,
+                    HostLocation::ApplyInstanceChange,
+                    RuntimeErrorCode::RuntimeHalted,
+                )
+            })?;
+        super::device_link::add_handset(&shared, instance_id, alias)?;
+        super::device_state::add_handset(&shared, instance_id, alias)
     }
 
     /// The process images every registered instance runs as, handed over again as the start

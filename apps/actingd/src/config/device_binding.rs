@@ -389,9 +389,10 @@ fn bindings_file(state_root: &Path, file: Option<&Path>) -> PathBuf {
 
 /// Test-only (Workflow #479 F-2's gate, `gate_479_f2`): writes `bytes` as the private binding file
 /// of `state_root`, so that the gate file, which may not name the file (architecture guard
-/// RD-1b-T10), writes it through its reader's module.
+/// RD-1b-T10), writes it through its reader's module. Workflow #513 B1-H1: and the gate of the
+/// daemon's reader of its own configuration (`gate_513_b1_1a`).
 #[cfg(test)]
-pub(super) fn write_private_file_for_test(state_root: &Path, bytes: &[u8]) {
+pub(crate) fn write_private_file_for_test(state_root: &Path, bytes: &[u8]) {
     let path = device_bindings_path(state_root);
     std::fs::create_dir_all(path.parent().expect("the private directory"))
         .expect("create the private directory");

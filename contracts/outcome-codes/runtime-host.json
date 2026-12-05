@@ -22855,12 +22855,13 @@
         "host_halted": "optional",
         "receipt_state": "optional",
         "request_id": "optional",
-        "device_watch_problem": "optional"
+        "device_watch_problem": "optional",
+        "device_label": "optional"
       },
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The device-link watch could not start, read an output of unknown shape, or ended more often within device_link.watch.restart_window_ms than device_link.watch.restart_limit allows (#398 R1 RD-2, model-398 section 4.3): every handset is unwatched and unavailable, emulators go on, and a person's self-check of a handset starts the watch again.",
+      "description": "The device-link watch could not start, read an output of unknown shape, or ended more often within device_link.watch.restart_window_ms than device_link.watch.restart_limit allows (#398 R1 RD-2, model-398 section 4.3): every handset is unwatched and unavailable, emulators go on, and a person's self-check of a handset starts the watch again. Workflow #513 B1-H1 (0.12.134): one that names a handset (device_label) is the watch that would list that handset, added while the Runtime runs, which could not start (device_watch_problem spawn_failed): the running watch goes on, that handset alone is unwatched and unavailable, and a person's self-check of it asks again.",
       "common_causes": "TBD",
       "handling": "TBD"
     },
