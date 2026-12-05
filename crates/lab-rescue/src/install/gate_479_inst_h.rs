@@ -77,8 +77,8 @@
 //   `--mumu-index` beside it `conflicting`, a missing backend `required`; nothing live written.
 // - `instha_a3_instance_device_makes_an_emulator_an_android_handset`: the entry alone changed,
 //   bound to the phone's serial and paused `instance.device_changed`.
-// - `instha_a4_an_android_handset_in_a_device_group_is_refused`: `device_group_unsupported` of
-//   either row before anything is read or written.
+// Workflow #437 AG-2 retired `instha_a4_an_android_handset_in_a_device_group_is_refused`: an
+// Android handset joins a device group now (`gate_437_ag2`).
 // Workflow #513 B0 (`--like` beside the emulator's three parameters; `l2` no longer counts it among
 // a handset's parameters):
 // - `b0_e1_an_emulator_like_another_takes_its_four_members_running_or_not`: with the Runtime
@@ -2143,64 +2143,6 @@ fn instha_a3_instance_device_makes_an_emulator_an_android_handset() {
         json!(["touch_backend", "capture_backend", "device"]),
         "{line}"
     );
-}
-
-#[test]
-fn instha_a4_an_android_handset_in_a_device_group_is_refused() {
-    let temp = TempDir::new().expect("tempdir");
-    let host = FakeHost::new(&temp.path().join("work"));
-    let root = installed(temp.path(), "android-group", &host);
-    *host.adb_listing.borrow_mut() = Some(ANDROID_LISTING.to_owned());
-    let device_key = android_key(&root);
-    let before = (tree(&root), live_files(&state_of(&root)));
-
-    // This build drives a device group of handsets on one iOS device alone: `--device-group`
-    // beside `--handset android` is refused by its own reason, before anything is read or written.
-    let to_android = json!({
-        "alias": "neutral.b",
-        "handset": "android",
-        "device_key": device_key.as_str(),
-        "touch_backend": ANDROID_TOUCH,
-        "capture_backend": ANDROID_CAPTURE,
-        "device_group": GROUP,
-    });
-    for (operation_row, params, alias, operation) in [
-        (
-            "instance add",
-            android_add(ANDROID_PHONE, &device_key, json!({"device_group": GROUP})),
-            ANDROID_PHONE,
-            "install_instance_add",
-        ),
-        (
-            "instance device",
-            to_android,
-            "neutral.b",
-            "install_instance_device",
-        ),
-    ] {
-        let (refused, exit) = rescue_line(&host, &root, operation_row, params);
-        assert_eq!(exit, 1, "{operation_row}: {refused}");
-        assert_eq!(
-            top_code(&refused),
-            "install_command_refused",
-            "{operation_row}: {refused}"
-        );
-        assert_eq!(top_value(&refused, "operation"), operation, "{refused}");
-        assert_eq!(
-            top_value(&refused, "install_refusal"),
-            "device_group_unsupported",
-            "{refused}"
-        );
-        assert_eq!(top_value(&refused, "alias"), alias, "{refused}");
-        assert_eq!(
-            top_value(&refused, "config_key"),
-            "device_group",
-            "{refused}"
-        );
-    }
-    assert_eq!((tree(&root), live_files(&state_of(&root))), before);
-    assert!(calls(&host).is_empty(), "{:?}", calls(&host));
-    assert!(host.acib_calls.borrow().is_empty());
 }
 
 // Workflow #513 B0 (0.12.129; contracts/install-cli.md, "An emulator like another"): `--like`

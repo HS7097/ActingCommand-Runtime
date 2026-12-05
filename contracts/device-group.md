@@ -1073,7 +1073,15 @@ own entries everywhere (records, availability, holds, pauses, facts); what is pe
 - **Adding a member** while the Runtime runs is not made: an instance added to a group that has a
   member is `unsupported_change` ([runtime-interface.md](runtime-interface.md), "Changing one
   instance while the Runtime runs"), so it takes the restart path; the first member, alone in its
-  group, is added as any instance.
+  group, is added as any instance. The Lab (Workflow #437 AG-2, since 0.12.135): `instance add
+  --handset android --device-group` follows that answer, the restart path taking the same two
+  files with the configuration swapped first, and `instance device --handset android
+  --device-group`, the one way a phone's instance that runs alone joins a group, always restarts
+  ([install-cli.md](install-cli.md), "An Android handset", "An Android handset without a
+  restart" and "What device drives an instance"). Each phone's first application is added
+  without a restart and every later one restarts the Runtime once. A stop between the restart
+  path's two swaps keeps every start from succeeding until `op resume` or `undo`, as for an iOS
+  device ([device-binding.md](device-binding.md), "The private binding file").
 - Unchanged: a member still names `idle.action` `none`; two members' sessions never coexist (the
   device's lock and lease, row 7); the application's start and stop, the foreground read and the
   ladder are a member's as before. adb's raw text names the shared serial under the label of the
@@ -1495,9 +1503,10 @@ of a device group of several:
   Every other group of several stays refused.
 - Workflow #437 AG-1 (0.12.135; the coordinator's rulings of 12-05) lets the load accept a group of
   handsets bound to one Android device in the same build as its device state per device and its
-  one reconnect per device ("Handsets of one Android device"); the Lab still refuses
-  `--device-group` beside `--handset android` until its own slice. A group of emulators or of
-  unbound handsets stays refused.
+  one reconnect per device ("Handsets of one Android device"); Workflow #437 AG-2 (0.12.135) lets
+  the Lab's `instance add` and `instance device` write such a member (`--device-group` beside
+  `--handset android`), the first member of a group without a restart and every other on the
+  restart path. A group of emulators or of unbound handsets stays refused.
 - **Before the load accepts a group of several**, besides the slices above (MAPP-2b, MAPP-2d,
   "order within one device" and "device-level actions by device"), these must be on main (found by
   MAPP-1d and its review, register §1.359; MAPP-1c's open findings 2, 4 and 5, register §1.350, are

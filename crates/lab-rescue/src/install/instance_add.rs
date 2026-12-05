@@ -77,9 +77,12 @@
 //!   entry is the one the configuration contract writes (`contracts/device-binding.md`, "Device
 //!   kind"): `{alias, instance_id, application_id, touch_backend, capture_backend, device: {kind:
 //!   "handset", transport: "usb"}}`, then the `--like` members and `start_paused` as above; its
-//!   application id, when none is given, the one the server declares on Android. Beside
-//!   `--device-group` it is refused `device_group_unsupported` ([`refuse_android_group`]): this
-//!   build drives a device group of handsets on one iOS device alone.
+//!   application id, when none is given, the one the server declares on Android. Workflow #437
+//!   AG-2 (the coordinator's rulings of 12-05): `--device-group` beside it as beside an iOS
+//!   handset, its entry then `device_group` and `idle: {action: "none"}` after `device`
+//!   ([`handset_members`]); nothing here asks whether the group has a member already, nor whether
+//!   the entry names a startup package: the running Runtime's dry run says which path it takes
+//!   (`crate::rescue`), and check-config judges the group.
 //! - **An emulator like another** (Workflow #513 B0; `contracts/install-cli.md`, "An emulator like
 //!   another"): `--like <alias>` beside the emulator's three parameters names an emulator's entry
 //!   ([`emulator_entry`]) whose row is of the asked game and server; the new entry takes its
@@ -326,32 +329,6 @@ pub(crate) fn handset_device(handset: &HandsetAsked) -> Value {
     }
 }
 
-/// Workflow #479 INST-HA (`contracts/install-cli.md`, "An Android handset"): an Android handset in
-/// a device group (`--handset android` beside `--device-group`) is refused
-/// `device_group_unsupported` of `location`, with `alias` and `config_key` `device_group`, before
-/// anything is read or written: this build's load accepts a device group of several handsets only
-/// when all are bound to one iOS device, and an Android handset's device state (its holds, its
-/// start gate) and its device link's actions are kept per instance, not per device. Every other
-/// device passes.
-pub(crate) fn refuse_android_group(
-    device: &DeviceAsked,
-    alias: &str,
-    location: InstallLocation,
-) -> Result<(), Outcome> {
-    match device {
-        DeviceAsked::Handset(handset)
-            if handset.device_group.is_some() && handset.backends().is_some() =>
-        {
-            Err(
-                super::refusal(location, InstallRefusal::DeviceGroupUnsupported)
-                    .alias(alias.to_owned())
-                    .config_key(actingcommand_runtime_config::DEVICE_GROUP),
-            )
-        }
-        _ => Ok(()),
-    }
-}
-
 /// Workflow #479 INST-H: `{action: "none"}`, the `idle` a member of a device group is written with.
 pub(crate) fn idle_none() -> Value {
     json!({"action": actingcommand_runtime_config::IdleAction::None.as_str()})
@@ -535,8 +512,6 @@ impl Asked {
         }
         // Workflow #479 INST-H: `--like` was a handset's only; Workflow #513 B0: an emulator's too.
         let device = DeviceAsked::of(params, &[])?;
-        // Workflow #479 INST-HA: an Android handset joins no device group in this build.
-        refuse_android_group(&device, &alias, ADD)?;
         let application_id = application_id_of(params)?;
         let like = optional_text(params, "like", "--like")?;
         if let Some(like) = &like
@@ -986,7 +961,8 @@ pub(crate) fn emulator_members(emulator: &EmulatorAsked) -> Vec<(String, Value)>
 /// `device_group` and `idle: {action: "none"}` when it joins a group (`contracts/device-group.md`,
 /// "The configuration form": a member of a group of several turns no idle action on). Workflow
 /// #479 INST-HA: an Android handset's are its two backends, in an emulator's order, then its
-/// `device` (`contracts/device-binding.md`, "Device kind": the entry the contract writes).
+/// `device` (`contracts/device-binding.md`, "Device kind": the entry the contract writes); Workflow
+/// #437 AG-2: then, when it joins a group, the same two members as an iOS handset's.
 pub(crate) fn handset_members(handset: &HandsetAsked) -> Vec<(String, Value)> {
     let mut members = match handset.backends() {
         Some(backends) => vec![

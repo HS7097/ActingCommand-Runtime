@@ -2070,7 +2070,11 @@ struct HotInputs<'a> {
 /// Workflow #513 B1-H2 (the coordinator's rulings of 12-05, 40): whether `instance add` of
 /// `device` asks a Runtime that applies an added instance for its dry run: an emulator, or an
 /// Android handset with its binding row; an iOS handset is committed on the restart path as
-/// before.
+/// before. Workflow #437 AG-2 (the coordinator's rulings of 12-05): an Android handset with
+/// `--device-group` too, whatever the group holds: the dry run of the first member of its group
+/// passes, and one of a member added to a group that has one is refused `unsupported_change`,
+/// which takes the restart path with the same pair of parts ([`commit`]); nothing here reads the
+/// group.
 fn applies_without_restart(device: &instance_add::DeviceAsked) -> bool {
     match device {
         instance_add::DeviceAsked::Emulator(_) => true,
@@ -2093,7 +2097,8 @@ fn applies_without_restart(device: &instance_add::DeviceAsked) -> bool {
 /// Workflow #513 B1-2: with a running Runtime whose root's Runtime manifest declares `runtime-client`
 /// 21 or later (`install::instance_change::applies`), an emulator's candidate starts paused too and
 /// its dry run picks the path: without a restart, or the restart as before ([`commit`]). Workflow
-/// #513 B1-H2: an Android handset's candidate too ([`applies_without_restart`]). An iOS handset's
+/// #513 B1-H2: an Android handset's candidate too ([`applies_without_restart`]; Workflow #437 AG-2:
+/// one in a device group too, the dry run saying which path). An iOS handset's
 /// candidate, and every candidate for a Runtime that declares less, is that of before.
 fn instance_add(context: &Context<'_>, params: Params<'_>) -> Exit {
     const ADD: InstallLocation = instance_add::ADD;
@@ -2140,7 +2145,8 @@ fn instance_add(context: &Context<'_>, params: Params<'_>) -> Exit {
 /// [--key-salt-env <NAME>] | --mumu-index <n> --touch-backend <b> --capture-backend <b>)
 /// [--application-id <id>]`, or (fix round 1) `instance device <alias> --restore` (Workflow #479
 /// INST-H; `crate::install::instance_device`; Workflow #479 INST-HA: or `--handset android
-/// --device-key <key> --touch-backend <b> --capture-backend <b>`): what device
+/// --device-key <key> --touch-backend <b> --capture-backend <b>`; Workflow #437 AG-2: with
+/// `[--device-group <name>]`, always on the restart path): what device
 /// drives an instance of the root's configuration, changed while the Runtime runs. No Runtime
 /// answering is `runtime_not_running` before anything is written: the run-time instructions it
 /// holds cannot be read, and one the new entry cannot carry would refuse its next start. Then the

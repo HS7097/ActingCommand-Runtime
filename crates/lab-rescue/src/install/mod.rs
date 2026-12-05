@@ -250,6 +250,11 @@ mod gate_513_b1_2;
 // running Runtime with its binding file swapped in first, its ways back, `op resume` and `undo`.
 #[cfg(test)]
 mod gate_513_b1_h2;
+// Test-only: Workflow #437 AG-2, the rescue module's `instance add` and `instance device` of an
+// Android handset in a device group: the first member without a restart, every other on the
+// restart path, `op resume` and `undo` between its two swaps.
+#[cfg(test)]
+mod gate_437_ag2;
 // Test-only: #503 INST-DISK, every operation that stops the Runtime and starts it again, and the
 // plan of such an update or rollback, refuses a state disk below the soft line before anything.
 #[cfg(test)]
