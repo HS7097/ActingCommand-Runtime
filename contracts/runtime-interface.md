@@ -1054,7 +1054,13 @@ an Android handset added before the file binds it; check-config and the apply ju
 apply may refuse what its dry run passed. Known limitation: `devices bind` and `devices unbind`
 alone (binding the same device again too, which changes its time) still take effect at the next
 start; until then every dry run answers `unsupported_change`, and the next `instance add` takes the
-restart. One `ApplyInstanceChange` runs at a time.
+restart. Workflow #437 AG-1 (since 0.12.135; the coordinator's rulings of 12-05): an instance added
+whose entry names a `device_group` another entry of the file names too is `unsupported_change`
+(`alias` the added instance, `keys` its entry's `instances[<alias>].device_group`, `aliases` the
+group's other members), whatever kind the entries are, judged by the entries alone after the
+file's hash and before its assembly, so a dry run, which does not bind the new member yet, and an
+apply answer alike; the restart path's check-config judges the file. The first member of a group,
+alone in it, is added as any instance. One `ApplyInstanceChange` runs at a time.
 
 **The apply and the dry run** (Workflow #513 B1-1b, since 0.12.132; the coordinator's shape;
 Runtime 0.12.131 serves the dry run alone and refuses every apply `unsupported_change`). An apply

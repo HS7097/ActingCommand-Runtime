@@ -55,6 +55,15 @@
 //!   aliases whose rows differ (`aliases`). An apply's rows and handsets become those in use with
 //!   its file (`adopt`), so the next dry run compares with them. A change that moves another
 //!   instance's device key is refused too (`other_instances_affected`).
+//! - **An instance added to a group that has members** (Workflow #437 AG-1, the coordinator's
+//!   rulings of 12-05, 6a and 7): an added entry that names a `device_group` another entry of the
+//!   file names too is `unsupported_change` (`alias` the added instance, `keys` its entry's
+//!   `device_group`, `aliases` the group's other members), whatever kind the entries are. It is
+//!   judged by the entries' declarations after the file's hash and its duplicates and before the
+//!   assembly, so a dry run, which reads the private binding file as it stands (without the added
+//!   handset's row, so its assembly would answer `device_mismatch`), and an apply, whose binding
+//!   file holds the row, answer alike; whether the file is right is the restart path's
+//!   check-config's. The first member of a group, alone in it, is an instance added as any other.
 //! - **An installed Runtime** (Workflow #513 B1-1b, the coordinator's ruling). A Runtime started
 //!   from an installation's selection runs the file of the generation the selection names, its
 //!   hash pinned there: a dry run and an apply both refuse at once (`unsupported_change`, the
@@ -233,11 +242,14 @@ impl ConfigReassembler {
     }
 
     /// The file at `path` read and assembled by the start's steps up to the comparison (module
-    /// documentation): its sha256 `config_sha256`, the start's assembly and adb requirement.
+    /// documentation): its sha256 `config_sha256`, Workflow #437 AG-1: an instance added to a
+    /// group that has members refused before the assembly ([`joins_group`], against `in_use`, the
+    /// canonical form in use), the start's assembly and adb requirement.
     fn read_file(
         &self,
         path: &Path,
         config_sha256: &str,
+        in_use: &Value,
     ) -> Result<Candidate, InstanceChangeRefusal> {
         let file =
             config::load_for(path, InstallConfigPurpose::CandidateCheck).map_err(|code| {
@@ -250,6 +262,7 @@ impl ConfigReassembler {
             return Err(refusal(InstanceChangeProblem::CandidateUnreadable));
         };
         duplicates(&canonical)?;
+        joins_group(in_use, &canonical)?;
         let handsets = file.handset_systems();
         let assembly = crate::assemble_configuration(file).map_err(|error| invalid(&error))?;
         crate::require_adb(&assembly.adb_requirement).map_err(|error| invalid(&error))?;
@@ -320,6 +333,48 @@ fn judge(in_use: &ConfigInUse, candidate: &Candidate) -> Result<Judged, Instance
         });
     }
     Ok(Judged { change, instance })
+}
+
+/// Workflow #437 AG-1 (module documentation; the coordinator's rulings of 12-05, 6a and 7): when
+/// `candidate` is one instance added to `in_use` whose entry names a `device_group` that another
+/// entry of `candidate` names too, `unsupported_change` naming the added instance (`alias`), its
+/// entry's `device_group` (`keys`) and the group's other members (`aliases`). Judged by the
+/// entries' declarations alone, never by a binding; anything else (no one instance added, an entry
+/// without a group, the first member of a group) is left to the steps after it.
+fn joins_group(in_use: &Value, candidate: &Value) -> Result<(), InstanceChangeRefusal> {
+    let Ok(OneInstance {
+        kind: InstanceChangeKind::Add,
+        alias: Some(alias),
+        ..
+    }) = single_instance_change(in_use, candidate)
+    else {
+        return Ok(());
+    };
+    let listed = entries(candidate);
+    let Some(group) = listed
+        .iter()
+        .find(|entry| entry_alias(entry) == Some(alias.as_str()))
+        .and_then(entry_group)
+    else {
+        return Ok(());
+    };
+    let members = listed
+        .iter()
+        .filter(|entry| entry_alias(entry) != Some(alias.as_str()))
+        .filter(|entry| entry_group(entry) == Some(group))
+        .filter_map(entry_alias)
+        .map(str::to_owned)
+        .collect::<BTreeSet<_>>();
+    if members.is_empty() {
+        return Ok(());
+    }
+    Err(refusal(InstanceChangeProblem::UnsupportedChange)
+        .with_alias(alias.as_str())
+        .with_keys(key_path(
+            &entry_path(&alias),
+            actingcommand_runtime_config::DEVICE_GROUP,
+        ))
+        .with_aliases(members))
 }
 
 /// Workflow #513 B1-H1 (module documentation; the coordinator's ruling 44): the aliases whose
@@ -409,7 +464,7 @@ impl InstanceReassembler for ConfigReassembler {
             .candidate_path(part)
             .ok_or_else(|| refusal(InstanceChangeProblem::CandidateNameInvalid))?;
         let in_use = held(&self.in_use);
-        let candidate = self.read_file(&path, config_sha256)?;
+        let candidate = self.read_file(&path, config_sha256, &in_use.canonical)?;
         let Judged { change, instance } = judge(&in_use, &candidate)?;
         drop(in_use);
         let finished = finish(candidate.assembly, change.alias.as_deref())?;
@@ -432,7 +487,7 @@ impl InstanceReassembler for ConfigReassembler {
             return Err(refused);
         }
         let in_use = held(&self.in_use);
-        let mut candidate = self.read_file(&self.config_path, config_sha256)?;
+        let mut candidate = self.read_file(&self.config_path, config_sha256, &in_use.canonical)?;
         let Judged { change, instance } = judge(&in_use, &candidate)?;
         drop(in_use);
         let next = ConfigInUse {
@@ -542,6 +597,13 @@ fn entry_alias(entry: &Value) -> Option<&str> {
 
 fn row_alias(row: &Value) -> Option<&str> {
     row.get(INSTANCE_ID).and_then(Value::as_str)
+}
+
+/// Workflow #437 AG-1: the `device_group` an entry names, if any.
+fn entry_group(entry: &Value) -> Option<&str> {
+    entry
+        .get(actingcommand_runtime_config::DEVICE_GROUP)
+        .and_then(Value::as_str)
 }
 
 /// One instance's part of a canonical form: its entries and its rows (one each in a file a

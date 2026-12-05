@@ -25,8 +25,9 @@
 //! - **Until the slice "order within one device"**, every group of several is refused after these
 //!   rules (`several_members_unsupported`); a group of one is accepted and behaves as an entry
 //!   without `device_group`. Workflow #479 G7: but a group whose members are all handsets bound to
-//!   one iOS device is accepted; a group of emulators, of Android handsets, of unbound handsets or
-//!   of mixed kinds stays refused.
+//!   one iOS device is accepted. Workflow #437 AG-1 (the coordinator's rulings of 12-05, 9): so is
+//!   one whose members are all handsets bound to one device of either system ([`on_one_device`]);
+//!   a group of emulators, of unbound handsets or of mixed kinds stays refused.
 //! - **The member → device key map**: a group's device key is the smallest instance id of its
 //!   members, a group of one's the member's own id; the host hands it to the scheduler and the
 //!   evaluator, in memory only.
@@ -34,7 +35,7 @@
 use super::{InstanceConfig, default_device_host, default_device_port};
 use crate::codes::{ActingdCode, DeviceGroupProblem};
 use actingcommand_contract::outcome::{Code, Outcome};
-use actingcommand_contract::{BoundDeviceKey, DeviceSystem, InstanceId};
+use actingcommand_contract::{BoundDeviceKey, InstanceId};
 use actingcommand_runtime_config::{CheckContext, ConfigFailure, EffectiveConfig};
 use std::collections::BTreeMap;
 
@@ -275,10 +276,12 @@ pub(super) enum GroupCheckFailure {
 }
 
 /// Workflow #479 G7: whether every one of `members` is a handset the private binding file binds to
-/// one iOS device (the rules before it hold every member to the first one's device).
-fn on_one_ios_device(members: &[&GroupEntry]) -> bool {
+/// one device (the rules before it hold every member to the first one's device). Workflow #437
+/// AG-1 (the coordinator's ruling 9): of either system, an Android serial or an iOS device key; a
+/// group of Android and iOS handsets is `device_mismatch` before it.
+fn on_one_device(members: &[&GroupEntry]) -> bool {
     let first = &members[0].naming;
-    matches!(first, DeviceNaming::Handset(Some(device)) if device.system() == DeviceSystem::Ios)
+    matches!(first, DeviceNaming::Handset(Some(_)))
         && members.iter().all(|member| member.naming == *first)
 }
 
@@ -327,7 +330,8 @@ impl DeviceGroups {
     /// `application_shared`, `startup_package_missing`, `device_action_unsupported`), then
     /// undeclared sharing over every two entries outside one group, in configuration order, then
     /// the first group of several (`several_members_unsupported`; Workflow #479 G7: but a group of
-    /// handsets all bound to one iOS device, which is accepted). A group of one meets only
+    /// handsets all bound to one iOS device, which is accepted; Workflow #437 AG-1: or to one
+    /// Android device). A group of one meets only
     /// the sharing rule. Workflow #479 G1: a handset is compared by the device it is bound to
     /// ([`GroupEntry::bind_handset`]), so these rules run after the private binding file is read.
     pub(super) fn check(
@@ -406,11 +410,11 @@ impl DeviceGroups {
             }
         }
         // Workflow #479 G7 (`contracts/device-group.md`, "The configuration form"): a group of
-        // several whose members are all handsets bound to one iOS device is accepted; every other
-        // group of several stays refused.
+        // several whose members are all handsets bound to one iOS device is accepted; Workflow #437
+        // AG-1: or to one Android device. Every other group of several stays refused.
         if let Some(members) = groups
             .values()
-            .find(|members| members.len() > 1 && !on_one_ios_device(members))
+            .find(|members| members.len() > 1 && !on_one_device(members))
         {
             return refused(
                 members.iter().map(|member| member.alias.clone()).collect(),

@@ -1894,12 +1894,18 @@ impl ExecutionBackendProvider for FakeProvider {
             .handsets
             .get(instance_alias)
             .map_or(&healthy, |handset| handset.as_ref());
+        // Workflow #437 AG-1: the instance's own assigned application (`neutral.application` unless
+        // a test names another), as the provider's registration gives it.
+        let application = self.entries.get(instance_alias).map_or_else(
+            || "neutral.application".to_owned(),
+            |entry| entry.state.assigned_application(),
+        );
         work(
             &mut FakeHandsetShell {
                 handset,
                 alias: instance_alias,
             },
-            "neutral.application",
+            &application,
         );
         Ok(true)
     }

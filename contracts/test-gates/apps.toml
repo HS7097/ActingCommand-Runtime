@@ -3584,3 +3584,14 @@ tests = [
     "actingcommand-ios-bridge::bin:acib::args::tests::the_help_says_the_application_service_is_the_default_of_launch_and_stop",
 ]
 incident = ["#479 ACIB-DEFAULT"]
+
+# #437 AG-1 (0.12.135; the coordinator's rulings of 12-05, 6a, 7 and 9, and their acceptance scenarios; contracts/device-group.md, The configuration form; contracts/runtime-interface.md, Changing one instance while the Runtime runs): the assembly accepts a group of several whose members are all handsets bound to one Android device, two and three, keyed by the smallest instance id, each registered on the serial under its own label; a group of Android handsets none of which is bound stays several_members_unsupported, an Android handset beside an iOS handset device_mismatch (t1). The daemon's reader of its own configuration file, on real files with made-up serials and keys: an Android handset added to a group that has a member, its new id larger and smaller than the member's, is unsupported_change naming it, its entry's device_group and the member, in the dry run (its row not yet in the private file) and in the apply (its row there), before the assembly (a1); the first member of a group, alone in it, is its add with and without its row (a2); an iOS handset added to a group that has a member is the same unsupported_change in both (a3). g1_t1 and g7_t2 keep their names; their Android case is now the unbound group.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actingd::bin:actingcommand-actingd::config::gate_479_g1::ag1_t1_a_group_of_android_handsets_bound_to_one_device_assembles",
+    "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::ag1_a1_an_android_handset_added_to_a_group_that_has_a_member_takes_the_restart_path",
+    "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::ag1_a2_the_first_member_of_a_group_is_added_as_any_instance",
+    "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::ag1_a3_an_ios_handset_added_to_a_group_that_has_a_member_takes_the_restart_path",
+]
+incident = ["#437 AG-1"]

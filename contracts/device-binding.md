@@ -270,12 +270,16 @@ availability"); the other instances run. Binding it and restarting makes it a bo
   `undeclared_shared_device`. Until the slice "order within one device" such a group is refused at
   load like any group of several (`several_members_unsupported`), but for one (Workflow #479 G7,
   0.12.116): a group whose members are all iOS handsets bound to one device is accepted, its
-  members switching by "The application in front" (below).
+  members switching by "The application in front" (below). Workflow #437 AG-1 (since 0.12.135;
+  the coordinator's rulings of 12-05): so is a group whose members are all Android handsets bound
+  to one serial ([device-group.md](device-group.md), "Handsets of one Android device").
 - **Label** (`device_label`): what people, logs and records see. An emulator's is `HOST:PORT`, a
   handset's `handset:<alias>`. The device layer's `DeviceSerial` shows only the label in `Debug`
   and `Display`, has no `Serialize`, and hands the raw serial out for the adb command line only;
   adb output and error text name a bound serial only as `[device:<label>]`, with
-  `raw_text_redacted` (RD-1a, [adb-target-recovery.md](adb-target-recovery.md)).
+  `raw_text_redacted` (RD-1a, [adb-target-recovery.md](adb-target-recovery.md)). Workflow #437
+  AG-1: one serial bound to several members is redacted under the label of the member bound last
+  in the process; each record's own `device_label` stays its own member's.
 - **Fingerprint.** The ledger's salted SHA-256 (`secret_fingerprint_salt`) of the serial under
   the field `device_serial`: `sha256:<64 hex>`, never equal to the serial. #398 DB-2: a device
   listing's `device_key` is this fingerprint, made by the same function under the caller's salt

@@ -26,7 +26,11 @@
 //!   link change or a person's self-check (§4.3).
 //! - **Offline.** `device_link.offline_action = kick_once` sends one `adb -s <serial> reconnect`
 //!   per `offline` episode; `wait` sends nothing. `unauthorized` only waits. Nothing here runs
-//!   `kill-server`, `reboot`, `usb` or `tcpip`.
+//!   `kill-server`, `reboot`, `usb` or `tcpip`. Workflow #437 AG-1 (the coordinator's rulings of
+//!   12-05, 5): the members of a device group of several bound to one device share their device's
+//!   one reconnect per episode: the first of them in id order to go `offline` sends it and every
+//!   other member counts it as its own ([`LinkMachine::with_devices`]); each member still waits,
+//!   records and restores as its own handset.
 //! - **Watch failures.** A watch that ends is started again after each wait of
 //!   `device_link.watch.restart_backoff_ms` (`device_watch_restarted`); one that cannot start,
 //!   reads an output of unknown shape, or ends more than `watch.restart_limit` times within
@@ -207,6 +211,9 @@ pub(super) struct LinkMachine {
     /// Workflow #513 B1-H1: a person's self-check of an unlisted handset asked for a watch that
     /// lists it at the next tick.
     relist_due: bool,
+    /// Workflow #437 AG-1: each handset's device key, by instance id, as the start's member →
+    /// device key map gives it; a handset it does not name is alone on its device.
+    devices: BTreeMap<InstanceId, InstanceId>,
 }
 
 impl LinkMachine {
@@ -232,7 +239,16 @@ impl LinkMachine {
             restarts: VecDeque::new(),
             unlisted: BTreeSet::new(),
             relist_due: false,
+            devices: BTreeMap::new(),
         }
+    }
+
+    /// Workflow #437 AG-1 (the coordinator's ruling 5): the machine whose handsets are keyed to
+    /// their devices by `devices` (instance id → device key), so that one `offline` episode of a
+    /// device sends one reconnect whichever of its members report it.
+    pub(super) fn with_devices(mut self, devices: BTreeMap<InstanceId, InstanceId>) -> Self {
+        self.devices = devices;
+        self
     }
 
     /// Whether the machine watches any handset.
@@ -339,7 +355,9 @@ impl LinkMachine {
     }
 
     /// One list of the watch: each handset's link state by its alias. `prepared` names the
-    /// handsets whose stored self-check passes, read for a handset's first list only.
+    /// handsets whose stored self-check passes, read for a handset's first list only. Workflow
+    /// #437 AG-1 (the coordinator's ruling 5): a reconnect is sent once per device and `offline`
+    /// episode; a member whose device's reconnect another member sent counts it as its own.
     pub(super) fn on_links(
         &mut self,
         now_ms: u64,
@@ -348,6 +366,15 @@ impl LinkMachine {
         prepared: &BTreeSet<InstanceId>,
     ) -> LinkActions {
         let mut actions = LinkActions::default();
+        let devices = &self.devices;
+        let device_of =
+            |instance_id: InstanceId| devices.get(&instance_id).copied().unwrap_or(instance_id);
+        let mut kicked_devices = self
+            .handsets
+            .iter()
+            .filter(|(_, handset)| handset.kicked)
+            .map(|(instance_id, _)| device_of(*instance_id))
+            .collect::<BTreeSet<_>>();
         for (instance_id, handset) in &mut self.handsets {
             let Some(state) = links.get(&handset.alias).copied() else {
                 continue;
@@ -394,9 +421,11 @@ impl LinkMachine {
                 && !handset.kicked
             {
                 handset.kicked = true;
-                actions.links.push(LinkAction::Reconnect {
-                    instance_id: *instance_id,
-                });
+                if kicked_devices.insert(device_of(*instance_id)) {
+                    actions.links.push(LinkAction::Reconnect {
+                        instance_id: *instance_id,
+                    });
+                }
             }
         }
         actions
@@ -605,7 +634,12 @@ pub(super) fn start(shared: &Arc<HostShared>) -> RuntimeHostResult<()> {
         })
         .map(|instance| (instance.instance_id(), instance.instance_alias.clone()))
         .collect::<Vec<_>>();
-    let machine = LinkMachine::new(handsets);
+    // Workflow #437 AG-1: each handset's device, so that a device's members send one reconnect.
+    let devices = handsets
+        .iter()
+        .map(|(instance_id, _)| (*instance_id, shared.device_key(*instance_id)))
+        .collect::<BTreeMap<_, _>>();
+    let machine = LinkMachine::new(handsets).with_devices(devices);
     let watches = machine.watches_handsets();
     lock(&shared.device_links, HostLocation::DeviceLinkWatch)?.machine = machine;
     if !watches {
