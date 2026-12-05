@@ -9,6 +9,25 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.138
+
+本版是 v0.12.137 之后的 1 张 PR：#392 DA-V #2087。
+接口：`actingd-config` [5, 47]（原 [5, 46]）；`ledger` [3, 12]、`runtime-client` [12, 22]、`package` [3, 41] 不变。退回 v0.12.137 以前先去掉新键（见下）。
+新的码和词：新码 `package_template_variant_invalid`（拒绝一个包），带 `template_variant_problem`：`name_invalid`、`shadows_nothing`、`size_differs`。
+**使用中的安装会碰到的**：
+- **带 `resources/template_variants/` 目录的包，从这一版起准备时会被检查**，不管是哪台实例在用：目录名不是合规的变体名、变体下的图在包里没有对应的模板、宽高和模板不一样，任一条不过，整个包拒。变体图还要过模板本来要过的那些读像素的准入规则。以前的版本对这个目录视而不见。**升级后先看一眼带变体的包有没有被拒。**
+- **不设新键的实例，和以前逐字节相同。**
+- **退回 v0.12.137 以前**：配置文件里写了 `execution.template_variants` 的先去掉这个成员（旧版本不认识它，会拒整份文件）；用 `config set` 设的先清掉。
+
+- **#392 DA-V 实例按声明的「素材变体」取模板图（#2087，`actingd-config` 47）**
+  - **为什么**：同一套包在另一种渲染的画面上（比如手机），折到坐标底以后小字和某些按钮的画法和模拟器不一样，模板匹配掉到门槛以下，缩放救不回来。以前只能在包里另加一套孪生的锚点和规则。
+  - **怎么用**：包里把另一张图放在 `resources/template_variants/<名>/<原来的 template_path>`，规则一条不改。实例用新键 `instance.<实例号>.execution.template_variants` 声明自己读哪些变体（1 到 4 个名字，按先后）。给这台实例准备包时，每张模板各自判断：按先后找第一个带这张图的变体，都没有就用原图。
+  - **名字**：只许 `[a-z0-9_-]`，1 到 32 字节，不以 `-` 开头。名字由人或资源一侧起，程序不从设备种类推。
+  - **键**：可以写在配置文件里，也可以在线设；在线设的在这台实例下一次准备包时生效，清掉就回到没有。值不合规答现成的 `config_value_invalid`（不是列表或有非字符串 `wrong_type`；空列表、超过 4 个、名字不合规 `out_of_range`；名字重复 `duplicate_id`）。
+  - **变体图的要求**：和原图同样大小、同一个裁框（大小由准备时的检查强制，裁框查不了）：从折到坐标底以后的帧上照原图的框裁，不从设备自己的原始帧上裁。变体图算进包的内容哈希；模板是每个包各带一份，共用的图要在每个包里各放一份。
+  - **不变的**：`package`（旧版本装到带变体的包，照收、只用原图）、`ledger`（实例当时的设置和每次运行的包内容哈希已经能还原用了哪张图）、`runtime-client`；录制不往变体里写。
+  - **还没做的**：Lab 一侧。在线的几种客户端自己评估的操作还不读实例的变体；离线读帧的操作还不能指定变体；`package check` 和包的列表还不报每个包带了哪些变体、各盖住几张图。是下一片。
+
 ## v0.12.137
 
 本版是 v0.12.136 之后的 5 张 PR：#513 A3 #2084、#437 IB-S0 #2085、#392 #2082、#513 B1-3a #2083 和它的测试修正 #2088。
