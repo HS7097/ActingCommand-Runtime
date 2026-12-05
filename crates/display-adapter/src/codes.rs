@@ -103,10 +103,15 @@ actingcommand_contract::outcome_vocabulary! {
         /// nearest its centre that has a base point.
         BetweenZones => "between_zones",
         /// Workflow #392 (`runtime-client` 22; the coordinator's rulings of 12-05): a
-        /// `DisplayRuleView` names no base and the game root of its game declares no coordinate
-        /// space (no root, or no `loading.json`): there is no base to judge the frame by. No map
-        /// refuses with it.
+        /// `DisplayRuleView` names no base and the task package registry holds no admitted
+        /// package of its game (none admitted yet, the admission after the start included): there
+        /// is no base to judge the frame by. No map refuses with it.
         BaseUndeclared => "base_undeclared",
+        /// Workflow #392 (`runtime-client` 22; the coordinator's rulings of 12-05): a
+        /// `DisplayRuleView` names no base and the admitted packages of its game the task package
+        /// registry holds have more than one coordinate space: no one base to judge the frame by.
+        /// No map refuses with it.
+        BaseNotUnique => "base_not_unique",
     }
 }
 

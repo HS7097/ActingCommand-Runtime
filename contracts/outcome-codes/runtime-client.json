@@ -3997,7 +3997,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.137",
-      "description": "A runtime client operation: ask how the Runtime's frame gate judges a frame of a size on an instance for a package of a game, of a base given or the one the game root declares, where the rule comes from and the map's kind or the gate's refusal (DisplayRuleView, Workflow #392)."
+      "description": "A runtime client operation: ask how the Runtime's frame gate judges a frame of a size on an instance for a package of a game, of a base given or the one of the game's packages the Runtime admitted, where the rule comes from and the map's kind or the gate's refusal (DisplayRuleView, Workflow #392)."
     }
   }
 }

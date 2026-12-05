@@ -1160,12 +1160,23 @@ reader the console) that records nothing and touches no device, answers `Display
   neither (one alone is `invalid_frame_dimensions`). The Runtime does not guess the game: a game
   whose standard-pack root holds no directory or no `display-layout.json` declares no layout, as
   for a run or a Lab request of a package of that game, and the rule is the instance's or none.
-- **Without a base** the Runtime takes the coordinate space the game root declares: the
-  `coordinate_space` of its `loading.json` (Workflow #407 LOAD-1), the one every package of the
-  game that takes its loading pages is held to (`loading_coordinate_mismatch`); no other root file
-  declares one. It then answers exactly as when that base is given. A game whose root declares none
-  (no root, no `loading.json`) is answered `unresolved` `{code: display_map_unresolved,
-  display_problem: base_undeclared}`, with its `rule_source`. With a base the read is as given.
+- **Without a base** the Runtime takes the coordinate space of the game's packages it has
+  admitted. The task package registry (the one the scheduling's package suspension reads) keeps,
+  beside each package location's `package_id`, the game and the coordinate space (`resolution`)
+  its admission read: the admission after the start and a scheduled run's preparation each set
+  them with the entry; memory only, nothing recorded, published or written. They go with the entry:
+  a later admission at the location replaces them, a refusal with a suspend code of the same
+  package keeps them (a package suspended after it was admitted still counts) and one of another
+  package drops them; nothing else removes an entry, and a restart starts without any. No other
+  reader takes them: admission, suspension, its copies and lifts, and every decision of the
+  evaluation are as before. The read
+  takes that registry's lock alone, collects the coordinate spaces of the entries of `game`, and
+  waits for no admission and starts none: one coordinate space is the base, and the answer is
+  exactly the one given that base; none (no package of the game admitted yet, the admission after
+  the start not having reached it included) is `unresolved` `{code: display_map_unresolved,
+  display_problem: base_undeclared}`; more than one is `unresolved` with `base_not_unique`; each
+  with its `rule_source`. No game root file declares a game's coordinate space. With a base the
+  read is as given.
 - **The rule and the map.** The Runtime settles the rule as it settles a Lab request's for a
   package of `game` on the instance (the game root's own `display-layout.json`, else the instance's
   three keys, else none: `rule_source` `game_root`, `instance` or `none`) and builds the map of a
@@ -1181,9 +1192,9 @@ reader the console) that records nothing and touches no device, answers `Display
   its declaration's forms are named by the display's rotation, which only a device's frame records,
   so under a rule on the safe area it is answered `safe_area_unavailable`, as `observe --capture`
   is refused. The answer carries no insets.
-- **Refusals.** An alias no instance has is Denied `instance_unknown`; a root file that cannot be
-  read or is not one (`display-layout.json`, and without a base `loading.json`) refuses the read
-  with the root's code (`standard_pack_root_unreadable`, `standard_pack_root_invalid`); a game that
+- **Refusals.** An alias no instance has is Denied `instance_unknown`; a game root's
+  `display-layout.json` that cannot be read or is not one refuses the read with the root's code
+  (`standard_pack_root_unreadable`, `standard_pack_root_invalid`); a game that
   is no identifier is `invalid_arguments`, and a size with a side of 0 or a base with one side
   `invalid_frame_dimensions`, each before anything is read. A client sends it only to a Runtime
   whose manifest declares `runtime-client` 22 or later.

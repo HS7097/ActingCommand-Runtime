@@ -6,9 +6,10 @@
 //! display layout rule as it settles a Lab request's (the game root's own `display-layout.json`,
 //! else the instance's rule, else none) and builds the map of a frame of the size asked with the
 //! frame gate's own function, for a frame that shows itself (no producer geometry) with the insets
-//! a Lab request's frame of the instance takes, for the base asked or else the coordinate space the
-//! game root declares; the answer is where the rule came from and the map's kind, or the gate's
-//! refusal (`base_undeclared` when no base was asked and the game root declares none).
+//! a Lab request's frame of the instance takes, for the base asked or else the one coordinate space
+//! of the game's packages the Runtime holds as admitted; the answer is where the rule came from and
+//! the map's kind, or the gate's refusal (`base_undeclared` or `base_not_unique` when no base was
+//! asked and the admitted packages give none or several).
 
 use crate::DisplayMapKind;
 use serde::{Deserialize, Serialize};

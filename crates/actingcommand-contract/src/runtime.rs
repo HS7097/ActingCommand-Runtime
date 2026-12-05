@@ -4727,8 +4727,8 @@ pub enum RuntimeOperation {
     /// rule, else none), and the kind of the frame's map or the gate's refusal. The frame shows
     /// itself, with the insets a Lab request's frame of the instance takes. The caller names the
     /// game and, when it knows it, the base of the package it asks about (both sides or neither);
-    /// without a base the Runtime takes the coordinate space the game root declares. A general
-    /// read that records nothing and touches no device.
+    /// without a base the Runtime takes the one coordinate space of the game's packages it holds
+    /// as admitted. A general read that records nothing and touches no device.
     DisplayRuleView {
         instance_alias: String,
         game: String,

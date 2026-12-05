@@ -3,7 +3,8 @@
 //! Workflow #392 (the coordinator's rulings of 12-05; Runtime 0.12.137; `runtime-client` 22;
 //! `contracts/display-adapter.md` section 11, "The rule in effect"): `DisplayRuleView` answers how
 //! the Runtime's own frame gate judges a frame of a size on an instance for a package of a game,
-//! of the base the caller names or else of the coordinate space the game root declares: where the
+//! of the base the caller names or else of the coordinate space of the game's admitted packages:
+//! where the
 //! rule comes from (the game root's declaration, the instance's rule, none) and the kind of the
 //! frame's map, or the gate's refusal with its code and `display_problem`.
 //!
@@ -21,6 +22,7 @@ use super::gate_392_da2b_c1 as c1;
 use super::gate_412_b3_s2 as lab;
 use super::*;
 use crate::codes::HostCode;
+use crate::pack_admission::PackAdmissionHold;
 use actingcommand_contract::codes::RuntimeContractCode;
 use actingcommand_contract::{DisplayMapKind, DisplayRuleSource, DisplayRuleView, RuntimeChannel};
 use actingcommand_display_adapter::{DisplayCode, DisplayProblem};
@@ -29,6 +31,10 @@ use serde_json::{Value, json};
 
 /// A game whose standard-pack root holds no directory.
 const ABSENT_GAME: &str = "neutral-absent";
+/// The coordinate space of the neutral fixture packages the admission tests bind (their 2x1).
+const PACKAGE_BASE: (u32, u32) = (2, 1);
+/// Bounds only a broken run: the admission after the start answers on a channel.
+const ADMISSION_WAIT: Duration = Duration::from_secs(30);
 
 /// How the gate judged a frame: the kind of its map, or its refusal's code and word.
 #[derive(Debug, PartialEq, Eq)]
@@ -97,26 +103,66 @@ fn by_width() -> Value {
     json!({"scale": {"by": "width", "area": "screen"}, "anchor_area": "screen"})
 }
 
-/// Writes into the standard-pack root `root` the game root's `loading.json` (Workflow #407 LOAD-1),
-/// declaring the coordinate space `base`: one template target and one page that reads it.
-fn declare_coordinate_space(root: &Path, base: (u32, u32)) {
-    let loading = json!({
-        "schema_version": "actingcommand.loading.v1",
-        "game": c1::GAME,
-        "coordinate_space": {"width": base.0, "height": base.1},
-        "max_ms": 30_000,
-        "anchors": [{
-            "id": "loading/spinner",
-            "template": "loading/spinner.png",
-            "region": {"x": 0, "y": 0, "width": 8, "height": 8}
-        }],
-        "pages": [{"id": "transition", "required": ["loading/spinner"]}]
+/// `DisplayRuleView` of a frame of `frame` on the instance `alias` for the game `neutral` with
+/// `base`, asked on a connection of its own.
+fn ask(
+    host: &RuntimeHost,
+    alias: &str,
+    frame: (u32, u32),
+    base: Option<(u32, u32)>,
+) -> DisplayRuleView {
+    let mut client = TestClient::connect(host);
+    let request = client.request(RuntimeOperation::DisplayRuleView {
+        instance_alias: alias.to_owned(),
+        game: c1::GAME.to_owned(),
+        frame_width: frame.0,
+        frame_height: frame.1,
+        base_width: base.map(|base| base.0),
+        base_height: base.map(|base| base.1),
     });
-    fs::write(
-        root.join(c1::GAME).join("loading.json"),
-        serde_json::to_vec_pretty(&loading).expect("loading JSON"),
+    let receipt = client.send(&request);
+    match receipt.result() {
+        Some(RuntimeResult::DisplayRuleViewed { view }) => view.clone(),
+        _ => panic!("the answer for {frame:?} with {base:?}: {receipt:?}"),
+    }
+}
+
+/// A host whose one instance (`lab::ALIAS`) declares the rule by height and whose procedure
+/// bindings locate `packages`, each written as `<name>.zip` under `root`; the admission after the
+/// start waits for `hold`.
+fn admission_host(
+    root: &TempDir,
+    packages: &[(&str, Vec<u8>)],
+    hold: Arc<PackAdmissionHold>,
+) -> RuntimeHost {
+    let bindings = packages
+        .iter()
+        .map(|(name, bytes)| {
+            let path = root.path().join(format!("{name}.zip"));
+            fs::write(&path, bytes).expect("write the package");
+            ProcedureBinding::new(
+                format!("procedure.{name}"),
+                "operation.observe",
+                vec!["after_observation".to_owned()],
+            )
+            .expect("procedure binding")
+            .with_package_path(path.to_string_lossy())
+        })
+        .collect::<Vec<_>>();
+    let registered = instance_id();
+    RuntimeHost::start(
+        config(root)
+            .with_runtime_clock(Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0)))
+            .with_config_manifest(da2b_b::manifest(registered, Some(da2b_b::by_height())))
+            .with_procedure_manifest(ProcedureManifest::new(bindings).expect("procedure manifest"))
+            .with_pack_admission_hold_for_test(hold),
+        Arc::new(FakeProvider::one(
+            lab::ALIAS,
+            registered,
+            Arc::new(FakeState::default()),
+        )),
     )
-    .expect("write loading.json");
+    .expect("runtime host")
 }
 
 /// One fixture: a Lab host of `size` whose instance declares `rule` (and the device model `model`),
@@ -291,64 +337,55 @@ fn rev22_a_game_without_a_game_root_is_answered_by_the_instances_rule() {
     assert_eq!(Judgement::of(&absent), judged);
 }
 
-/// The coordinator's rulings of 12-05 (item 13): a request that names no base takes the coordinate
-/// space the game root's `loading.json` declares, and is answered exactly as one that names that
-/// base. The game root declares by height and 1280x720: 1280x720 is the identity, 1920x1080 a pure
-/// scale and 1560x720 a translation, with or without the base. A game root that declares no
-/// coordinate space (no `loading.json`), and a game without a root, are answered
-/// `display_map_unresolved` with `base_undeclared` when the request names none, and as before when
-/// it names one. A base of one side is refused before anything is sent.
+/// The coordinator's rulings of 12-05 (items 13, 15 and 16): a request that names no base takes the
+/// coordinate space of the game's packages the task package registry holds as admitted, and is
+/// answered exactly as one that names that base. Two packages of `neutral`, both 2x1, are bound;
+/// the instance declares the rule by height. Before the admission after the start (held by the
+/// test) no package is admitted: `base_undeclared`. After it: 2x1 is the identity, 4x2 a pure scale
+/// and 6x1 a translation, with the base 2x1 given or without a base. A base given is judged as given
+/// (4x2 on the base 4x2 is the identity). A base of one side is refused before anything is sent,
+/// and a request without a base serializes without either member.
 #[test]
-fn rev22_without_a_base_the_game_roots_coordinate_space_is_judged_as_if_given() {
-    let temp = TempDir::new().expect("tempdir");
-    let root = da2b_b::game_root(&temp, "height");
-    declare_coordinate_space(&root, c1::BASE);
-    let (host, _) = c1::lab_host(&temp, c1::BASE, Some(root), None, None);
-    let client = lab::lab_client(&temp);
+fn rev22_without_a_base_the_admitted_packages_coordinate_space_is_judged_as_if_given() {
+    let root = TempDir::new().expect("tempdir");
+    let (hold, release, finished) = PackAdmissionHold::open();
+    let host = admission_host(
+        &root,
+        &[
+            ("same-a", neutral_contained_task_package(false)),
+            (
+                "same-b",
+                neutral_stability_contained_task_package(false, 2, 3),
+            ),
+        ],
+        hold,
+    );
+    let before = ask(&host, lab::ALIAS, PACKAGE_BASE, None);
+    assert_eq!(before.rule_source, DisplayRuleSource::Instance);
+    assert_eq!(
+        Judgement::of(&before),
+        Judgement::unresolved(DisplayProblem::BaseUndeclared)
+    );
+    release
+        .send(())
+        .expect("release the admission after the start");
+    finished
+        .recv_timeout(ADMISSION_WAIT)
+        .expect("the admission after the start finishes");
     for (frame, kind) in [
-        (c1::BASE, DisplayMapKind::Identity),
-        ((1920, 1080), DisplayMapKind::Scale),
-        ((1560, 720), DisplayMapKind::Translate),
+        (PACKAGE_BASE, DisplayMapKind::Identity),
+        ((4, 2), DisplayMapKind::Scale),
+        ((6, 1), DisplayMapKind::Translate),
     ] {
-        let given = client
-            .display_rule_view(lab::ALIAS, c1::GAME, frame, Some(c1::BASE))
-            .unwrap_or_else(|error| panic!("{frame:?} with the base: {error:?}"));
-        let taken = client
-            .display_rule_view(lab::ALIAS, c1::GAME, frame, None)
-            .unwrap_or_else(|error| panic!("{frame:?} without a base: {error:?}"));
+        let given = ask(&host, lab::ALIAS, frame, Some(PACKAGE_BASE));
+        let taken = ask(&host, lab::ALIAS, frame, None);
         assert_eq!(taken, given, "{frame:?}");
-        assert_eq!(taken.rule_source, DisplayRuleSource::GameRoot, "{frame:?}");
+        assert_eq!(taken.rule_source, DisplayRuleSource::Instance, "{frame:?}");
         assert_eq!(taken.map_kind, Some(kind), "{frame:?}");
     }
-    let absent = client
-        .display_rule_view(lab::ALIAS, ABSENT_GAME, c1::BASE, None)
-        .expect("the answer for a game without a root");
-    drop(client);
+    let own = ask(&host, lab::ALIAS, (4, 2), Some((4, 2)));
     host.close().expect("close host");
-    assert_eq!(absent.rule_source, DisplayRuleSource::None);
-    assert_eq!(
-        Judgement::of(&absent),
-        Judgement::unresolved(DisplayProblem::BaseUndeclared)
-    );
-
-    let temp = TempDir::new().expect("tempdir");
-    let root = da2b_b::game_root(&temp, "height");
-    let (host, _) = c1::lab_host(&temp, (1560, 720), Some(root), None, None);
-    let client = lab::lab_client(&temp);
-    let undeclared = client
-        .display_rule_view(lab::ALIAS, c1::GAME, (1560, 720), None)
-        .expect("the answer without a declared base");
-    let given = client
-        .display_rule_view(lab::ALIAS, c1::GAME, (1560, 720), Some(c1::BASE))
-        .expect("the answer with a base");
-    drop(client);
-    host.close().expect("close host");
-    assert_eq!(undeclared.rule_source, DisplayRuleSource::GameRoot);
-    assert_eq!(
-        Judgement::of(&undeclared),
-        Judgement::unresolved(DisplayProblem::BaseUndeclared)
-    );
-    assert_eq!(given.map_kind, Some(DisplayMapKind::Translate));
+    assert_eq!(own.map_kind, Some(DisplayMapKind::Identity));
 
     let one_side =
         |base_width: Option<u32>, base_height: Option<u32>| RuntimeOperation::DisplayRuleView {
@@ -371,6 +408,92 @@ fn rev22_without_a_base_the_game_roots_coordinate_space_is_judged_as_if_given() 
         neither.get("base_width").is_none() && neither.get("base_height").is_none(),
         "{neither}"
     );
+}
+
+/// The coordinator's rulings of 12-05 (items 13 and 16): two admitted packages of `neutral` of two
+/// coordinate spaces, 2x1 and 16x9: without a base `display_map_unresolved` with `base_not_unique`;
+/// a base given is judged as given (16x9 on the base 16x9 is the identity). A game of which no
+/// package is admitted is `base_undeclared`.
+#[test]
+fn rev22_without_a_base_admitted_packages_of_two_coordinate_spaces_are_not_unique() {
+    let root = TempDir::new().expect("tempdir");
+    let (hold, release, finished) = PackAdmissionHold::open();
+    let host = admission_host(
+        &root,
+        &[
+            ("small", neutral_contained_task_package(false)),
+            ("large", neutral_contained_task_package(true)),
+        ],
+        hold,
+    );
+    release
+        .send(())
+        .expect("release the admission after the start");
+    finished
+        .recv_timeout(ADMISSION_WAIT)
+        .expect("the admission after the start finishes");
+    let taken = ask(&host, lab::ALIAS, PACKAGE_BASE, None);
+    let given = ask(&host, lab::ALIAS, (16, 9), Some((16, 9)));
+    let mut client = TestClient::connect(&host);
+    let absent = client.request(RuntimeOperation::DisplayRuleView {
+        instance_alias: lab::ALIAS.to_owned(),
+        game: ABSENT_GAME.to_owned(),
+        frame_width: 2,
+        frame_height: 1,
+        base_width: None,
+        base_height: None,
+    });
+    let absent = client.send(&absent);
+    drop(client);
+    host.close().expect("close host");
+    assert_eq!(taken.rule_source, DisplayRuleSource::Instance);
+    assert_eq!(
+        Judgement::of(&taken),
+        Judgement::unresolved(DisplayProblem::BaseNotUnique)
+    );
+    assert_eq!(given.map_kind, Some(DisplayMapKind::Identity));
+    let Some(RuntimeResult::DisplayRuleViewed { view }) = absent.result() else {
+        panic!("the answer for a game without packages: {absent:?}");
+    };
+    assert_eq!(
+        Judgement::of(view),
+        Judgement::unresolved(DisplayProblem::BaseUndeclared)
+    );
+}
+
+/// The coordinator's rulings of 12-05 (item 15): a package a scheduled run's preparation admitted
+/// gives the base. On the mapped run fixture (its package of `neutral`, 2x1, located by no binding,
+/// so the admission after the start admits nothing) a request without a base is `base_undeclared`
+/// before the run; after the run's preparation admitted the package it is answered as with the base
+/// 2x1: 2x1 the identity, 4x2 a pure scale.
+#[test]
+fn rev22_a_package_a_scheduled_runs_preparation_admitted_gives_the_base() {
+    let root = TempDir::new().expect("tempdir");
+    let (host, _state, context, request) = admitted_mapped_run_fixture(&root, "rev22-prepared");
+    let before = ask(&host, POLICY_INSTANCE_ALIAS, PACKAGE_BASE, None);
+    assert_eq!(
+        Judgement::of(&before),
+        Judgement::unresolved(DisplayProblem::BaseUndeclared)
+    );
+    host.run_scheduled_contained_task(&context, &request)
+        .expect("the scheduled run");
+    let answers = [
+        (PACKAGE_BASE, DisplayMapKind::Identity),
+        ((4, 2), DisplayMapKind::Scale),
+    ]
+    .map(|(frame, kind)| {
+        (
+            frame,
+            kind,
+            ask(&host, POLICY_INSTANCE_ALIAS, frame, None),
+            ask(&host, POLICY_INSTANCE_ALIAS, frame, Some(PACKAGE_BASE)),
+        )
+    });
+    host.close().expect("close host");
+    for (frame, kind, taken, given) in answers {
+        assert_eq!(taken, given, "{frame:?}");
+        assert_eq!(taken.map_kind, Some(kind), "{frame:?}");
+    }
 }
 
 /// The coordinator's rulings of 12-05 (item 9): `DisplayRuleView` is on the UI list. On a connection

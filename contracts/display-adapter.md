@@ -224,8 +224,9 @@ The crate's registry is `crates/display-adapter/src/codes.rs`, its fragment
   an input box only when it has no width or no height, a box with no whole device pixel inward
   taking the pixel holding its centre (section 5; section 10, "Points").
   Workflow #392 (0.12.137, `runtime-client` 22; the coordinator's rulings of 12-05) adds
-  `base_undeclared`, which no map gives: a `DisplayRuleView` that names no base for a game whose
-  root declares no coordinate space (section 11, "The rule in effect").
+  `base_undeclared` and `base_not_unique`, which no map gives: a `DisplayRuleView` that names no
+  base for a game of which the task package registry holds no admitted package, or admitted
+  packages of more than one coordinate space (section 11, "The rule in effect").
   Workflow #479 IOS-ENTRY (0.12.119): on an iOS handset, a run's first frame refused at
   `display_map_build` with `orientation_mismatch` before its main package started ends the run as
   `contained_task_page_unknown`, this refusal its cause ([device-binding.md](device-binding.md),
@@ -1002,9 +1003,9 @@ translation", below).
   scenes and the layout probe (section 14), which read no rule; the recording's refusals.
 - **The rule in effect** (Workflow #392, 0.12.137, `runtime-client` 22; the coordinator's rulings
   of 12-05). The Runtime answers how its own frame gate judges a frame of a size on an instance for
-  a package of a game, of the base the caller names or else of the coordinate space the game root
-  declares (`DisplayRuleView`, [runtime-interface.md](runtime-interface.md), "The rule a frame is
-  judged under"): the rule settled as a Lab request's is and where it came from (the game root,
+  a package of a game, of the base the caller names or else of the one coordinate space of the
+  game's packages the Runtime has admitted (`DisplayRuleView`,
+  [runtime-interface.md](runtime-interface.md), "The rule a frame is judged under"): the rule settled as a Lab request's is and where it came from (the game root,
   the instance, none), and the map's kind or the gate's refusal, by the gate's own function
   (`lab_display_map_under`) for a frame read back from its picture, with the insets a Lab
   request's frame of the instance takes (above), so that it answers as `observe --capture` judges

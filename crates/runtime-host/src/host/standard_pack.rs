@@ -212,6 +212,26 @@ pub(super) struct LabDisplay {
     pub(super) safe_insets: Option<actingcommand_contract::CaptureInsets>,
 }
 
+/// Workflow #392 (`runtime-client` 22; the coordinator's rulings of 12-05): the answer of a
+/// `DisplayRuleView` that names no base and takes none from the task package registry: the rule's
+/// source and `display_map_unresolved` with `problem` (`base_undeclared` when the registry holds
+/// no package of the game, `base_not_unique` when its packages have several coordinate spaces).
+fn base_unresolved(
+    rule_source: actingcommand_contract::DisplayRuleSource,
+    problem: actingcommand_display_adapter::DisplayProblem,
+) -> actingcommand_contract::DisplayRuleView {
+    actingcommand_contract::DisplayRuleView {
+        rule_source,
+        map_kind: None,
+        unresolved: Some(actingcommand_contract::DisplayRuleUnresolved {
+            code: actingcommand_display_adapter::DisplayCode::MapUnresolved
+                .as_str()
+                .to_owned(),
+            display_problem: Some(problem.as_str().to_owned()),
+        }),
+    }
+}
+
 /// Why a game root (or the root itself) cannot be used.
 pub(super) enum RootFailure {
     Invalid {
@@ -819,15 +839,16 @@ impl HostShared {
     /// answered. The coordinator's rulings of 12-05: the frame's insets are those a Lab request's
     /// frame of the instance takes ([`Self::lab_safe_insets`], read from the configuration alone:
     /// an emulator that declares no device model 0, a handset that declares none or an instance
-    /// that declares a model none, whose forms only a device's frame names by its rotation); a
-    /// request that names no base takes the coordinate space the game root declares
-    /// ([`Self::game_coordinate_space`]), and a game whose root declares none is answered
-    /// `display_map_unresolved` with `base_undeclared`. The frame's map is the frame gate's own
-    /// (`lab_display_map_under`), of a frame that shows itself; the answer is the map's kind, or
-    /// the gate's refusal with its code and its `display_problem`. It touches no device and records
-    /// nothing. An alias no instance has is Denied `instance_unknown`; a root file that cannot be
-    /// read or is not one (`display-layout.json`, and without a base `loading.json`), the root's
-    /// code, as a Lab request is refused.
+    /// that declares a model none, whose forms only a device's frame names by its rotation). A
+    /// request that names no base takes the coordinate space of the packages of `game` the task
+    /// package registry holds as admitted (`PackAdmission::coordinate_spaces`, under that
+    /// registry's lock alone; it admits nothing and waits for nothing): one is the base; none is
+    /// answered `display_map_unresolved` with `base_undeclared`, several with `base_not_unique`.
+    /// The frame's map is the frame gate's own (`lab_display_map_under`), of a frame that shows
+    /// itself; the answer is the map's kind, or the gate's refusal with its code and its
+    /// `display_problem`. It touches no device, reads no package and records nothing. An alias no
+    /// instance has is Denied `instance_unknown`; a game root's `display-layout.json` that cannot
+    /// be read or is not one, the root's code, as a Lab request is refused.
     pub(super) fn display_rule_view(
         &self,
         instance_alias: &str,
@@ -879,28 +900,25 @@ impl HostShared {
         let safe_insets = self.lab_safe_insets(instance_alias, layout.as_ref())?;
         let base = match base {
             Some(base) => base,
-            None => match self
-                .game_coordinate_space(game)
-                .map_err(|failure| failure.request_error(game))?
-            {
-                Some(base) => base,
-                None => {
-                    return Ok(actingcommand_contract::DisplayRuleView {
-                        rule_source,
-                        map_kind: None,
-                        unresolved: Some(actingcommand_contract::DisplayRuleUnresolved {
-                            code: actingcommand_display_adapter::DisplayCode::MapUnresolved
-                                .as_str()
-                                .to_owned(),
-                            display_problem: Some(
-                                actingcommand_display_adapter::DisplayProblem::BaseUndeclared
-                                    .as_str()
-                                    .to_owned(),
-                            ),
-                        }),
-                    });
+            None => {
+                let spaces = self.pack_admission.coordinate_spaces(game)?;
+                let mut known = spaces.iter();
+                match (known.next(), known.next()) {
+                    (Some(base), None) => *base,
+                    (None, _) => {
+                        return Ok(base_unresolved(
+                            rule_source,
+                            actingcommand_display_adapter::DisplayProblem::BaseUndeclared,
+                        ));
+                    }
+                    (Some(_), Some(_)) => {
+                        return Ok(base_unresolved(
+                            rule_source,
+                            actingcommand_display_adapter::DisplayProblem::BaseNotUnique,
+                        ));
+                    }
                 }
-            },
+            }
         };
         Ok(
             match actingcommand_execution_kernel::lab_display_map_under(
@@ -930,45 +948,6 @@ impl HostShared {
                 }
             },
         )
-    }
-
-    /// Workflow #392 (`runtime-client` 22; the coordinator's rulings of 12-05): the coordinate space
-    /// the game root of `game` declares, `<root>/<game>/loading.json`'s `coordinate_space` (Workflow
-    /// #407 LOAD-1), the one every package of the game that takes its loading pages is held to
-    /// (`loading_coordinate_mismatch`, by the packaging check and by the package's own load against
-    /// its loading copy): its (width, height). No other file of the root declares one (neither
-    /// `display-layout.json`, `pages.json` nor `bundle.json`). None without a root or without the
-    /// file; the file's failure when it cannot be read (`standard_pack_root_unreadable`) or is not
-    /// a loading declaration of the game (`standard_pack_root_invalid`, its first issue). Only the
-    /// document is read, never a template.
-    fn game_coordinate_space(&self, game: &str) -> Result<Option<(u32, u32)>, RootFailure> {
-        let Some(root) = &self.standard_packs.root else {
-            return Ok(None);
-        };
-        let path = root
-            .join(game)
-            .join(actingcommand_contract::STANDARD_PACK_LOADING_FILE);
-        let Some(bytes) = read_root_file(&path)? else {
-            return Ok(None);
-        };
-        actingcommand_contract::parse_standard_pack_loading(&bytes, Some(game))
-            .map(|loading| {
-                Some((
-                    loading.coordinate_space.width,
-                    loading.coordinate_space.height,
-                ))
-            })
-            .map_err(|issues| {
-                let issue = issues
-                    .into_iter()
-                    .next()
-                    .unwrap_or_else(|| StandardPackRootIssue {
-                        file: actingcommand_contract::STANDARD_PACK_LOADING_FILE,
-                        problem: actingcommand_contract::StandardPackProblem::Malformed,
-                        pointer: String::new(),
-                    });
-                RootFailure::Invalid { path, issue }
-            })
     }
 
     /// Workflow #392 DA-2b-C1 fix round 1 (review item 3): the game root's own display declaration
