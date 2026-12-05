@@ -1937,15 +1937,19 @@ fn x_round(
     )
 }
 
-// The values A's stale `key` carries under `fact_refresh_pending` while its own wait holds it
+// The values A's stale `key` carries under `fact_refresh_unresolved` while its own wait holds it
 // back until `until`.
 fn held(key: &str, until: u64) -> Vec<(&'static str, Value)> {
+    held_as(key, "fact_stale", until)
+}
+
+// `held` for a key unknown for `unknown_reason`.
+fn held_as(key: &str, unknown_reason: &str, until: u64) -> Vec<(&'static str, Value)> {
     vec![
         ("instance_id", json!(A)),
         ("fact_key", json!(key)),
-        ("unknown_reason", json!("fact_stale")),
+        ("unknown_reason", json!(unknown_reason)),
         ("package_id", json!(READER)),
-        ("gate_code", json!(COOLDOWN)),
         ("next_eligible_unix_ms", json!(until)),
     ]
 }
@@ -1979,7 +1983,8 @@ fn pending_of<'a>(decision: &'a TaskDecision, key: &str) -> &'a DecisionReason {
 // 35, 75, 155, 275 and 395 minutes past NOW: after the n-th run in a row that left it unknown the
 // key waits `min_interval_ms × 2^(n−1)` from that run's end, two hours from the sixth on. A
 // millisecond before each wait's end no reading is requested on A (R_I has no decision) and task X
-// waits under `fact_refresh_pending` naming `task_cooldown_active` and that end, which is its wake.
+// waits under `fact_refresh_unresolved` (fix round 1: the code of a reading that ran and left the
+// key unknown) naming that end, which is its wake.
 #[test]
 fn refresh_miss_t1_a_key_never_read_waits_twice_as_long_after_each_run_up_to_two_hours() {
     let mut runs = Vec::new();
@@ -2011,8 +2016,8 @@ fn refresh_miss_t1_a_key_never_read_waits_twice_as_long_after_each_run_up_to_two
         );
         let waiting = decision(&waiting_round, X, A);
         assert_eq!(waiting.state, SchedulingDecisionState::Deferred, "{misses}");
-        assert_eq!(refresh_codes(waiting), [PENDING], "{misses}");
-        assert_values(coded(waiting, PENDING)[0], &held(STOCK, next));
+        assert_eq!(refresh_codes(waiting), [UNRESOLVED], "{misses}");
+        assert_values(coded(waiting, UNRESOLVED)[0], &held(STOCK, next));
         assert_eq!(waiting.next_wake_unix_ms, Some(next), "{misses}");
         at = next;
     }
@@ -2025,8 +2030,9 @@ fn refresh_miss_t1_a_key_never_read_waits_twice_as_long_after_each_run_up_to_two
 // other key, read the other key each time (its latest reading ten seconds into the third run) and
 // left K unknown, so K waits twenty minutes from the third run's end. Once the other key is stale
 // again, sixteen minutes after its reading and before K's wait ends, R_I is requested for the other
-// key alone, and X waits for K under its wait's reason and for the other key under the selected
-// reading's. At the end of K's wait both are requested.
+// key alone, and X waits for K under its wait's reason (`fact_refresh_unresolved`) and for the
+// other key under the selected reading's (`fact_refresh_pending`). At the end of K's wait both are
+// requested.
 #[test]
 fn refresh_miss_t2_another_key_the_same_runs_read_keeps_its_own_pace() {
     let both = [STOCK, OTHER];
@@ -2046,8 +2052,8 @@ fn refresh_miss_t2_another_key_the_same_runs_read_keeps_its_own_pace() {
     );
     assert_eq!(requested_on(&evaluation), [OTHER]);
     let waiting = decision(&evaluation, X, A);
-    assert_eq!(refresh_codes(waiting), [PENDING, PENDING]);
-    assert_values(pending_of(waiting, STOCK), &held(STOCK, stock_until));
+    assert_eq!(refresh_codes(waiting), [UNRESOLVED, PENDING]);
+    assert_values(coded(waiting, UNRESOLVED)[0], &held(STOCK, stock_until));
     assert_values(
         pending_of(waiting, OTHER),
         &[
@@ -2080,7 +2086,7 @@ fn refresh_miss_t3_a_reading_of_the_key_or_a_restart_starts_its_count_again() {
     );
     assert!(requested_on(&evaluation).is_empty());
     assert_values(
-        coded(decision(&evaluation, X, A), PENDING)[0],
+        coded(decision(&evaluation, X, A), UNRESOLVED)[0],
         &held(STOCK, NOW + 35 * MINUTE_MS),
     );
 
@@ -2102,7 +2108,7 @@ fn refresh_miss_t3_a_reading_of_the_key_or_a_restart_starts_its_count_again() {
         let waiting_round = x_round(&[STOCK], &miss_inputs(&runs), read(), next - 1);
         assert!(requested_on(&waiting_round).is_empty(), "{case}");
         assert_values(
-            coded(decision(&waiting_round, X, A), PENDING)[0],
+            coded(decision(&waiting_round, X, A), UNRESOLVED)[0],
             &held(STOCK, next),
         );
         let due = x_round(&[STOCK], &miss_inputs(&runs), read(), next);
@@ -2195,7 +2201,7 @@ fn refresh_miss_t4_a_failed_reading_is_fr1s_and_neither_counts_nor_ends_a_count(
     let waiting_round = x_round(&[STOCK], &miss_inputs(&runs), vec![stale(STOCK)], until - 1);
     assert!(requested_on(&waiting_round).is_empty());
     assert_values(
-        coded(decision(&waiting_round, X, A), PENDING)[0],
+        coded(decision(&waiting_round, X, A), UNRESOLVED)[0],
         &held(STOCK, until),
     );
     let due = x_round(&[STOCK], &miss_inputs(&runs), vec![stale(STOCK)], until);
@@ -2291,8 +2297,8 @@ fn refresh_miss_t6_on_a_closed_instance_the_keys_wait_wakes_nothing_before_its_e
     assert!(intents_on(&evaluation, A).is_empty());
     assert!(refresh_decision(&evaluation, A).is_none());
     let waiting = decision(&evaluation, X, A);
-    assert_eq!(refresh_codes(waiting), [PENDING]);
-    assert_values(coded(waiting, PENDING)[0], &held(STOCK, until));
+    assert_eq!(refresh_codes(waiting), [UNRESOLVED]);
+    assert_values(coded(waiting, UNRESOLVED)[0], &held(STOCK, until));
     assert_eq!(
         waiting.next_wake_unix_ms, None,
         "the key's wait is no wake of a task that is not due"
@@ -2321,10 +2327,10 @@ fn refresh_miss_t6_on_a_closed_instance_the_keys_wait_wakes_nothing_before_its_e
         "no reading before the wait's end"
     );
     let waiting = decision(&evaluation, ALPHA, A);
-    assert_eq!(refresh_codes(waiting), [PENDING]);
+    assert_eq!(refresh_codes(waiting), [UNRESOLVED]);
     assert_values(
-        coded(waiting, PENDING)[0],
-        &pending(Some(COOLDOWN), None, Some(until)),
+        coded(waiting, UNRESOLVED)[0],
+        &held_as(STOCK, "fact_expired", until),
     );
     assert_eq!(waiting.next_wake_unix_ms, Some(until));
     let evaluation = stock_round(until);
@@ -2334,4 +2340,46 @@ fn refresh_miss_t6_on_a_closed_instance_the_keys_wait_wakes_nothing_before_its_e
         "{:#?}",
         evaluation.dispatch_intents
     );
+}
+
+// Test 7 (fix round 1; §3.7 row 5's sense of "still unknown"): two runs of R_I, NOW and five minutes
+// and twenty seconds later, each wrote K, but with too little confidence for the selection
+// document (100 against its 500), so ALPHA reads K as `fact_low_confidence`: such a record is no
+// reading, and both runs count as runs that left K unknown. Five minutes after the second run's
+// end, past R_I's own minimum interval, nothing is requested on A and ALPHA waits under
+// `fact_refresh_unresolved` naming the end of K's wait, twice the minimum interval after that run's
+// end, which is its wake; at that end K is requested.
+#[test]
+fn refresh_miss_t7_a_value_recognition_cannot_use_leaves_the_key_unknown_and_the_wait_grows() {
+    let second_at = NOW + MIN_INTERVAL_MS + 20_000;
+    let runs = [
+        refresh_run(NOW, NOW + 20_000, true, &[STOCK]),
+        refresh_run(second_at, second_at + 20_000, true, &[STOCK]),
+    ];
+    let until = second_at + 20_000 + 2 * MIN_INTERVAL_MS;
+    let round = |at: u64| {
+        evaluate(
+            &stock_catalog(),
+            &[instance(A, &[])],
+            vec![ObservedFact {
+                confidence_milli: 100,
+                ..fact(A, STOCK, 5, second_at + 10_000, Some(NOW + DAY_MS))
+            }],
+            latest_state(&runs),
+            &miss_inputs(&runs),
+            at,
+        )
+    };
+
+    let evaluation = round(second_at + 20_000 + MIN_INTERVAL_MS);
+    assert!(requested_on(&evaluation).is_empty());
+    assert!(refresh_decision(&evaluation, A).is_none());
+    let waiting = decision(&evaluation, ALPHA, A);
+    assert_eq!(refresh_codes(waiting), [UNRESOLVED]);
+    assert_values(
+        coded(waiting, UNRESOLVED)[0],
+        &held_as(STOCK, "fact_low_confidence", until),
+    );
+    assert_eq!(waiting.next_wake_unix_ms, Some(until));
+    assert_eq!(requested_on(&round(until)), [STOCK]);
 }

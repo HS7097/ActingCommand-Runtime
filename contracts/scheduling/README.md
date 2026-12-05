@@ -1143,30 +1143,39 @@ read it, and the candidate waits.
   paused pair are limits, everything else is for now (since 0.12.81 the
   admission never defers R_I as a paused pair, Workflow #490 FR-1).
 - **A key a reading left unknown** (#503 REFRESH-MISS, since 0.12.136; the
-  coordinator's rulings of 12-05). A run of R_I that settled as a success,
-  whose reason chain requested a key and after which the instance's record of
-  the key is still none or one observed before the run's dispatch, left that
-  key unknown: a miss of the key. The misses in a row are counted per
-  (instance, key); after `n` of them the key may be requested again
-  `min_interval_ms × 2^(n−1)` after the end of the latest, at most 7 200 000 ms
-  (two hours): with the shipped settings 5, 10, 20, 40 and 80 minutes after
-  the first to the fifth and two hours from the sixth on (the arithmetic
-  saturates; a `min_interval_ms` of 0 gives no wait). Until then R_I is not
-  requested for that key, every other key keeps its own pace, and R_I's own
-  gates above are unchanged; each candidate that reads the key waits under
-  `fact_refresh_pending` with `gate_code` `task_cooldown_active` and
-  `next_eligible_unix_ms` the wait's end, and wakes then, but on an instance
-  the idle action closed only a due candidate takes that wake (IDLE-1P), so the
-  key alone never wakes a closed game. The count starts again when the key is
-  read (a record observed at or after a run's dispatch, whichever run or task
+  coordinator's rulings of 12-05). A run of R_I that settled as a success and
+  whose reason chain requested a key left that key unknown, in the sense of
+  row 3 below, when the instance holds no usable reading of the key since the
+  run's dispatch: no record, one observed before that dispatch, or one
+  recognition could not make usable (the key's `unknown_reason` is
+  `fact_low_confidence`, `fact_not_scalar` or `type_mismatch`: such a record is
+  no reading at all, so every such run since L counts). That is a miss of the
+  key. The misses in a row are counted per (instance, key); after `n` of them
+  the key may be requested again `min_interval_ms × 2^(n−1)` after the end of
+  the latest, at most 7 200 000 ms (two hours): with the shipped settings 5,
+  10, 20, 40 and 80 minutes after the first to the fifth and two hours from the
+  sixth on (the arithmetic saturates; a `min_interval_ms` of 0 gives no wait).
+  Until then R_I is not requested for that key, every other key keeps its own
+  pace, and R_I's own gates above are unchanged; each candidate that reads the
+  key waits under `fact_refresh_unresolved` (`package_id`;
+  `next_eligible_unix_ms` the wait's end), the code it shows inside R_I's
+  minimum interval too, and wakes then, but on an instance the idle action
+  closed only a due candidate takes that wake (IDLE-1P), so the key alone never
+  wakes a closed game. While R_I's daily limit or its rest after failures holds
+  it, a key whose own wait has not ended shows this reason first, and the
+  limit's once the wait ends. The count starts again when the key is read (a
+  usable record observed at or after a run's dispatch, whichever run or task
   wrote it, so a key read that has expired since is no miss), after a restart
   (a run dispatched before L counts none), and when a check of the scheduler
   workbench found a game in use's package files changed (every run admitted
-  before it is left out; configured mode has no such check). A failed or
+  before it is left out); only the scheduler workbench's mode has that check,
+  so in configured mode a changed package starts no count again. A failed or
   stopped run neither counts nor ends the count: R_I's rest and backoff above
   are its. A run that missed counts towards `daily_limit` as every dispatch of
   R_I does. The count lives in memory only, read from the dispatch journal's
-  latest admitted dispatches of the pair, and nothing is recorded. When every
+  latest admitted dispatches of the pair (its latest 64), and nothing is
+  recorded: misses older than those are not counted, so a key whose instance
+  reads other keys often may wait less than its count would give. When every
   requested key was read, every decision is as before.
 - **Each affected candidate's reason**, per key R_I reads, by the first row that
   matches; the candidate is deferred, never failed, and the round always
@@ -1188,7 +1197,8 @@ read it, and the candidate waits.
      it failed) and `next_eligible_unix_ms` when the gate names one.
 
   A key its own wait holds back ("A key a reading left unknown") is none of
-  the keys R_I reads: its candidates take the reason given there.
+  the keys R_I reads: its candidates take row 3's code with the wait's end as
+  `next_eligible_unix_ms`.
 - **Settings.** `scheduling.fact_refresh.enabled`, `min_interval_ms`,
   `daily_limit`, `failure_backoff_ms` and `max_consecutive_failures`
   ([runtime-config.md](../runtime-config.md)), read at every cycle; they are not

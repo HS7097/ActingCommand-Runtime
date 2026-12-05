@@ -10,10 +10,10 @@
 //
 // - h1 (rules 1, 2 and 4): after the first such run the key waits the minimum interval from the
 //   run's end, not from its dispatch: a millisecond before, the reading is not dispatched and the
-//   task waits under `fact_refresh_pending` naming `task_cooldown_active` and that end; at the end
-//   it is dispatched again. After the second run in a row the key waits twice the minimum interval
-//   from that run's end: the reading's own minimum interval has ended and still nothing is
-//   dispatched before it.
+//   task waits under `fact_refresh_unresolved` naming that end (fix round 1: the code of a reading
+//   that ran and left the key unknown, no gate); at the end it is dispatched again. After the
+//   second run in a row the key waits twice the minimum interval from that run's end: the
+//   reading's own minimum interval has ended and still nothing is dispatched before it.
 // - h2 (rule 3): after two such runs a check of the scheduler workbench that finds a game in use's
 //   package files changed starts the count again: the reading is dispatched at its own minimum
 //   interval's end, where the two runs would still hold the key back.
@@ -31,8 +31,7 @@ use serde_json::json;
 const RUN_MS: u64 = 75_000;
 /// `scheduling.fact_refresh.min_interval_ms`, shipped.
 const MIN_INTERVAL_MS: u64 = 300_000;
-const COOLDOWN: &str = "task_cooldown_active";
-const PENDING: &str = "fact_refresh_pending";
+const UNRESOLVED: &str = "fact_refresh_unresolved";
 
 // ---- The fixture.
 
@@ -129,8 +128,8 @@ fn read_nothing(
     settled.observed_at_unix_ms
 }
 
-/// The value `name` of the `fact_refresh_pending` the catalog's task waits under.
-fn pending_value<'a>(
+/// The value `name` of the `fact_refresh_unresolved` the catalog's task waits under.
+fn waiting_value<'a>(
     evaluation: &'a PolicyEvaluation,
     name: &str,
 ) -> Option<&'a serde_json::Value> {
@@ -139,8 +138,8 @@ fn pending_value<'a>(
         .iter()
         .filter(|decision| decision.task_id == BUSINESS_TASK)
         .flat_map(|decision| decision.reasons.iter())
-        .find(|reason| reason.outcome.code().as_str() == PENDING)
-        .unwrap_or_else(|| panic!("the task waits for the reading: {evaluation:#?}"))
+        .find(|reason| reason.outcome.code().as_str() == UNRESOLVED)
+        .unwrap_or_else(|| panic!("the task waits for the key: {evaluation:#?}"))
         .outcome
         .value(name)
 }
@@ -163,18 +162,15 @@ fn refresh_miss_h1_a_reading_that_leaves_its_key_unknown_waits_longer_after_each
         "a millisecond before the wait's end: {evaluation:#?}"
     );
     assert_eq!(
-        pending_value(&evaluation, "fact_key"),
+        waiting_value(&evaluation, "fact_key"),
         Some(&json!(READ_KEY))
     );
     assert_eq!(
-        pending_value(&evaluation, "gate_code"),
-        Some(&json!(COOLDOWN))
-    );
-    assert_eq!(
-        pending_value(&evaluation, "next_eligible_unix_ms"),
+        waiting_value(&evaluation, "next_eligible_unix_ms"),
         Some(&json!(first_wait))
     );
-    assert_eq!(pending_value(&evaluation, "failure_code"), None);
+    assert_eq!(waiting_value(&evaluation, "gate_code"), None);
+    assert_eq!(waiting_value(&evaluation, "failure_code"), None);
 
     let second = evaluate_at(&host, &clock, first_wait, 53);
     let second_end = read_nothing(&host, &clock, &second, false);
@@ -185,7 +181,7 @@ fn refresh_miss_h1_a_reading_that_leaves_its_key_unknown_waits_longer_after_each
         "past the reading's own minimum interval, inside the key's wait: {evaluation:#?}"
     );
     assert_eq!(
-        pending_value(&evaluation, "next_eligible_unix_ms"),
+        waiting_value(&evaluation, "next_eligible_unix_ms"),
         Some(&json!(second_wait))
     );
     let evaluation = evaluate_at(&host, &clock, second_wait, 55);
