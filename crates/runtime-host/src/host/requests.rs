@@ -903,7 +903,7 @@ impl HostShared {
                 instance_alias,
                 game,
                 (*frame_width, *frame_height),
-                (*base_width, *base_height),
+                base_width.zip(*base_height),
             ),
         }
     }

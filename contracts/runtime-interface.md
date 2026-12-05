@@ -1151,21 +1151,42 @@ connection's IO timeout, as its other long requests do. A receipt that does not 
 
 Workflow #392 (since 0.12.137; `runtime-client` revision 22; the coordinator's rulings of 12-05;
 [display-adapter.md](display-adapter.md) section 11): `DisplayRuleView {instance_alias, game,
-frame_width, frame_height, base_width, base_height}`, a general read not on the `ui` list that
-records nothing and touches no device, answers `DisplayRuleViewed {view}`: `{rule_source,
-map_kind?, unresolved?}`. The Runtime settles the display layout rule as it settles a Lab request's
-for a package of `game` on the instance (the game root's own `display-layout.json`, else the
-instance's three keys, else none: `rule_source` `game_root`, `instance` or `none`) and builds the map
-of a frame of `frame_width` x `frame_height` for the base `base_width` x `base_height` with the frame
-gate's own function, for a frame that shows itself (no rotation, crop or insets): `map_kind`
-`identity`, `scale` or `translate` when the gate takes it, else `unresolved` `{code,
-display_problem?}`, the gate's refusal (`display_map_unresolved` and its word). A rule measured on
-the safe area, whose insets only a device's frames give, is answered as the gate answers a frame
-without insets (`safe_area_unavailable`). An alias no instance has is Denied `instance_unknown`; a
-game root's declaration that cannot be read or is not one refuses the read with the root's code
-(`standard_pack_root_unreadable`, `standard_pack_root_invalid`); a game that is no identifier is
-`invalid_arguments` and a size with a side of 0 `invalid_frame_dimensions`, each before anything is
-read. A client sends it only to a Runtime whose manifest declares `runtime-client` 22 or later.
+frame_width, frame_height, base_width?, base_height?}`, a general read on the `ui` list (its first
+reader the console) that records nothing and touches no device, answers `DisplayRuleViewed
+{view}`: `{rule_source, map_kind?, unresolved?}`.
+
+- **What the caller gives.** `game` is the game of the package the caller asks about, and
+  `base_width` x `base_height` that package's coordinate space when the caller knows it: both or
+  neither (one alone is `invalid_frame_dimensions`). The Runtime does not guess the game: a game
+  whose standard-pack root holds no directory or no `display-layout.json` declares no layout, as
+  for a run or a Lab request of a package of that game, and the rule is the instance's or none.
+- **Without a base** the Runtime takes the coordinate space the game root declares: the
+  `coordinate_space` of its `loading.json` (Workflow #407 LOAD-1), the one every package of the
+  game that takes its loading pages is held to (`loading_coordinate_mismatch`); no other root file
+  declares one. It then answers exactly as when that base is given. A game whose root declares none
+  (no root, no `loading.json`) is answered `unresolved` `{code: display_map_unresolved,
+  display_problem: base_undeclared}`, with its `rule_source`. With a base the read is as given.
+- **The rule and the map.** The Runtime settles the rule as it settles a Lab request's for a
+  package of `game` on the instance (the game root's own `display-layout.json`, else the instance's
+  three keys, else none: `rule_source` `game_root`, `instance` or `none`) and builds the map of a
+  frame of `frame_width` x `frame_height` for the base with the frame gate's own function, for a
+  frame that shows itself (no rotation, no crop) with the insets a Lab request's frame of the
+  instance takes: `map_kind` `identity`, `scale` or `translate` when the gate takes it, else
+  `unresolved` `{code, display_problem?}`, the gate's refusal (`display_map_unresolved` and its
+  word). So the answer is what `observe --capture` concludes of such a frame.
+- **Insets.** Every source is the configuration ([display-adapter.md](display-adapter.md) section
+  9.3), read without a device: under a rule on the safe area an emulator that declares no device
+  model takes 0 (the map is as on the screen), and a handset that declares none takes none, which
+  the gate refuses `safe_area_unavailable`. Only an instance that declares a model needs a device:
+  its declaration's forms are named by the display's rotation, which only a device's frame records,
+  so under a rule on the safe area it is answered `safe_area_unavailable`, as `observe --capture`
+  is refused. The answer carries no insets.
+- **Refusals.** An alias no instance has is Denied `instance_unknown`; a root file that cannot be
+  read or is not one (`display-layout.json`, and without a base `loading.json`) refuses the read
+  with the root's code (`standard_pack_root_unreadable`, `standard_pack_root_invalid`); a game that
+  is no identifier is `invalid_arguments`, and a size with a side of 0 or a base with one side
+  `invalid_frame_dimensions`, each before anything is read. A client sends it only to a Runtime
+  whose manifest declares `runtime-client` 22 or later.
 
 ### The variable values of a contained run
 

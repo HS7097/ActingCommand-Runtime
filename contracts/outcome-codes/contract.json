@@ -18380,7 +18380,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.137",
-      "description": "A completed receipt of a DisplayRuleView request (Workflow #392, runtime-client 22): the display layout rule a frame of the instance is judged under, settled as a Lab request's is (the game root's display-layout.json, else the instance's rule, else none), and the frame gate's judgement of a frame of the size asked that shows itself, with no insets: the kind of its map (identity, scale, translate) or the gate's refusal, its code and its display_problem. Nothing is recorded and no device is touched. Workflow #378 A4: one success code per request kind.",
+      "description": "A completed receipt of a DisplayRuleView request (Workflow #392, runtime-client 22): the display layout rule a frame of the instance is judged under, settled as a Lab request's is (the game root's display-layout.json, else the instance's rule, else none), and the frame gate's judgement of a frame of the size asked that shows itself, with the insets a Lab request's frame of the instance takes, for the base asked or else the coordinate space the game root's loading.json declares: the kind of its map (identity, scale, translate) or the gate's refusal, its code and its display_problem (base_undeclared when no base was asked and the game root declares none). Nothing is recorded and no device is touched. Workflow #378 A4: one success code per request kind.",
       "common_causes": "The request succeeded.",
       "handling": "Nothing to do; the result carries the answer."
     },

@@ -223,6 +223,9 @@ The crate's registry is `crates/display-adapter/src/codes.rs`, its fragment
   a part outside it being clicked in its longest part that has a base box; and `collapsed` names
   an input box only when it has no width or no height, a box with no whole device pixel inward
   taking the pixel holding its centre (section 5; section 10, "Points").
+  Workflow #392 (0.12.137, `runtime-client` 22; the coordinator's rulings of 12-05) adds
+  `base_undeclared`, which no map gives: a `DisplayRuleView` that names no base for a game whose
+  root declares no coordinate space (section 11, "The rule in effect").
   Workflow #479 IOS-ENTRY (0.12.119): on an iOS handset, a run's first frame refused at
   `display_map_build` with `orientation_mismatch` before its main package started ends the run as
   `contained_task_page_unknown`, this refusal its cause ([device-binding.md](device-binding.md),
@@ -999,11 +1002,18 @@ translation", below).
   scenes and the layout probe (section 14), which read no rule; the recording's refusals.
 - **The rule in effect** (Workflow #392, 0.12.137, `runtime-client` 22; the coordinator's rulings
   of 12-05). The Runtime answers how its own frame gate judges a frame of a size on an instance for
-  a package of a game and a base (`DisplayRuleView`, [runtime-interface.md](runtime-interface.md),
-  "The rule a frame is judged under"): the rule settled as a Lab request's is and where it came
-  from (the game root, the instance, none), and the map's kind or the gate's refusal, by the gate's
-  own function (`lab_display_map_under`) for a frame read back from its picture, with no insets, so
-  a rule on the safe area answers `safe_area_unavailable`. The three client forms do not ask it in
+  a package of a game, of the base the caller names or else of the coordinate space the game root
+  declares (`DisplayRuleView`, [runtime-interface.md](runtime-interface.md), "The rule a frame is
+  judged under"): the rule settled as a Lab request's is and where it came from (the game root,
+  the instance, none), and the map's kind or the gate's refusal, by the gate's own function
+  (`lab_display_map_under`) for a frame read back from its picture, with the insets a Lab
+  request's frame of the instance takes (above), so that it answers as `observe --capture` judges
+  such a frame. Every source of those insets is the configuration (section 9.3): an emulator that
+  declares no device model takes 0 and a rule on the safe area maps there; a handset that declares
+  none takes none, which the gate itself refuses (`safe_area_unavailable`). Only an instance that
+  declares a model needs what a device gives: its declaration's forms are named by the display's
+  rotation, which only a device's frame records, so a rule on the safe area there is answered
+  `safe_area_unavailable`, as `observe --capture` is refused. The three client forms do not ask it in
   this slice: they still read their instance's rule alone, so a game root that declares its own
   layout while its instance declares no rule is still evaluated as with no rule, and where both
   declare one it is judged by the instance's. A later slice has them ask it of a Runtime whose

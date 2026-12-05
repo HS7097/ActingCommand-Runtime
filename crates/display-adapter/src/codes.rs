@@ -102,6 +102,11 @@ actingcommand_contract::outcome_vocabulary! {
         /// in its longest part that has a base box, a `target_center` tap at the point of it
         /// nearest its centre that has a base point.
         BetweenZones => "between_zones",
+        /// Workflow #392 (`runtime-client` 22; the coordinator's rulings of 12-05): a
+        /// `DisplayRuleView` names no base and the game root of its game declares no coordinate
+        /// space (no root, or no `loading.json`): there is no base to judge the frame by. No map
+        /// refuses with it.
+        BaseUndeclared => "base_undeclared",
     }
 }
 

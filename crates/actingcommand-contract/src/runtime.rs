@@ -4725,14 +4725,19 @@ pub enum RuntimeOperation {
     /// base is `base_width` x `base_height` (`DisplayRuleView`): the display layout rule a Lab
     /// request of such a package takes there (the game root's declaration, else the instance's
     /// rule, else none), and the kind of the frame's map or the gate's refusal. The frame shows
-    /// itself, with no insets. A general read that records nothing and touches no device.
+    /// itself, with the insets a Lab request's frame of the instance takes. The caller names the
+    /// game and, when it knows it, the base of the package it asks about (both sides or neither);
+    /// without a base the Runtime takes the coordinate space the game root declares. A general
+    /// read that records nothing and touches no device.
     DisplayRuleView {
         instance_alias: String,
         game: String,
         frame_width: u32,
         frame_height: u32,
-        base_width: u32,
-        base_height: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base_width: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base_height: Option<u32>,
     },
 }
 
@@ -5091,8 +5096,9 @@ impl RuntimeOperation {
             // configuration file the Runtime reads, which only the Runtime knows
             // (`instance_change_refused`).
             Self::ApplyInstanceChange { .. } => Ok(()),
-            // Workflow #392: the alias, a game a root's directory may be named (one path segment)
-            // and two sizes of at least one pixel a side.
+            // Workflow #392: the alias, a game a root's directory may be named (one path segment),
+            // a frame of at least one pixel a side and a base of both sides, each at least one
+            // pixel, or none (the coordinator's rulings of 12-05: one side alone is refused).
             Self::DisplayRuleView {
                 instance_alias,
                 game,
@@ -5105,7 +5111,12 @@ impl RuntimeOperation {
                 if !crate::package::bundle_identifier(game) {
                     return Err(RuntimeContractError::new(SharedCode::InvalidArguments));
                 }
-                if [*frame_width, *frame_height, *base_width, *base_height].contains(&0) {
+                let base_well_formed = match (base_width, base_height) {
+                    (Some(width), Some(height)) => *width > 0 && *height > 0,
+                    (None, None) => true,
+                    _ => false,
+                };
+                if *frame_width == 0 || *frame_height == 0 || !base_well_formed {
                     return Err(RuntimeContractError::new(
                         RuntimeContractCode::InvalidFrameDimensions,
                     ));

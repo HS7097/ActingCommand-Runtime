@@ -816,18 +816,24 @@ impl HostShared {
     /// (width, height) on the instance `instance_alias` for a package of `game` whose base is
     /// `base`. The rule is settled as a Lab request's is ([`Self::run_display_layout`] over the
     /// game root's own declaration, [`Self::game_display_layout`]), and where it came from is
-    /// answered; the frame's map is the frame gate's own (`lab_display_map_under`), of a frame
-    /// that shows itself, with no insets, so a rule on the safe area is answered as the gate
-    /// answers it without insets (`safe_area_unavailable`). The answer is the map's kind, or the
-    /// gate's refusal with its code and its `display_problem`. It touches no device and records
-    /// nothing. An alias no instance has is Denied `instance_unknown`; a declaration that cannot be
-    /// read or is not one, the root's code, as a Lab request is refused.
+    /// answered. The coordinator's rulings of 12-05: the frame's insets are those a Lab request's
+    /// frame of the instance takes ([`Self::lab_safe_insets`], read from the configuration alone:
+    /// an emulator that declares no device model 0, a handset that declares none or an instance
+    /// that declares a model none, whose forms only a device's frame names by its rotation); a
+    /// request that names no base takes the coordinate space the game root declares
+    /// ([`Self::game_coordinate_space`]), and a game whose root declares none is answered
+    /// `display_map_unresolved` with `base_undeclared`. The frame's map is the frame gate's own
+    /// (`lab_display_map_under`), of a frame that shows itself; the answer is the map's kind, or
+    /// the gate's refusal with its code and its `display_problem`. It touches no device and records
+    /// nothing. An alias no instance has is Denied `instance_unknown`; a root file that cannot be
+    /// read or is not one (`display-layout.json`, and without a base `loading.json`), the root's
+    /// code, as a Lab request is refused.
     pub(super) fn display_rule_view(
         &self,
         instance_alias: &str,
         game: &str,
         frame: (u32, u32),
-        base: (u32, u32),
+        base: Option<(u32, u32)>,
     ) -> Result<OperationSuccess, RequestFailure> {
         self.display_rule_view_read(instance_alias, game, frame, base)
             .map(|view| OperationSuccess {
@@ -845,7 +851,7 @@ impl HostShared {
         instance_alias: &str,
         game: &str,
         frame: (u32, u32),
-        base: (u32, u32),
+        base: Option<(u32, u32)>,
     ) -> RuntimeHostResult<actingcommand_contract::DisplayRuleView> {
         let known = lock(
             &self.registered_instances,
@@ -870,12 +876,38 @@ impl HostShared {
             (Some(_), true) => actingcommand_contract::DisplayRuleSource::GameRoot,
             (Some(_), false) => actingcommand_contract::DisplayRuleSource::Instance,
         };
+        let safe_insets = self.lab_safe_insets(instance_alias, layout.as_ref())?;
+        let base = match base {
+            Some(base) => base,
+            None => match self
+                .game_coordinate_space(game)
+                .map_err(|failure| failure.request_error(game))?
+            {
+                Some(base) => base,
+                None => {
+                    return Ok(actingcommand_contract::DisplayRuleView {
+                        rule_source,
+                        map_kind: None,
+                        unresolved: Some(actingcommand_contract::DisplayRuleUnresolved {
+                            code: actingcommand_display_adapter::DisplayCode::MapUnresolved
+                                .as_str()
+                                .to_owned(),
+                            display_problem: Some(
+                                actingcommand_display_adapter::DisplayProblem::BaseUndeclared
+                                    .as_str()
+                                    .to_owned(),
+                            ),
+                        }),
+                    });
+                }
+            },
+        };
         Ok(
             match actingcommand_execution_kernel::lab_display_map_under(
                 base,
                 frame,
                 layout.as_ref(),
-                None,
+                safe_insets,
             ) {
                 Ok(map) => actingcommand_contract::DisplayRuleView {
                     rule_source,
@@ -898,6 +930,45 @@ impl HostShared {
                 }
             },
         )
+    }
+
+    /// Workflow #392 (`runtime-client` 22; the coordinator's rulings of 12-05): the coordinate space
+    /// the game root of `game` declares, `<root>/<game>/loading.json`'s `coordinate_space` (Workflow
+    /// #407 LOAD-1), the one every package of the game that takes its loading pages is held to
+    /// (`loading_coordinate_mismatch`, by the packaging check and by the package's own load against
+    /// its loading copy): its (width, height). No other file of the root declares one (neither
+    /// `display-layout.json`, `pages.json` nor `bundle.json`). None without a root or without the
+    /// file; the file's failure when it cannot be read (`standard_pack_root_unreadable`) or is not
+    /// a loading declaration of the game (`standard_pack_root_invalid`, its first issue). Only the
+    /// document is read, never a template.
+    fn game_coordinate_space(&self, game: &str) -> Result<Option<(u32, u32)>, RootFailure> {
+        let Some(root) = &self.standard_packs.root else {
+            return Ok(None);
+        };
+        let path = root
+            .join(game)
+            .join(actingcommand_contract::STANDARD_PACK_LOADING_FILE);
+        let Some(bytes) = read_root_file(&path)? else {
+            return Ok(None);
+        };
+        actingcommand_contract::parse_standard_pack_loading(&bytes, Some(game))
+            .map(|loading| {
+                Some((
+                    loading.coordinate_space.width,
+                    loading.coordinate_space.height,
+                ))
+            })
+            .map_err(|issues| {
+                let issue = issues
+                    .into_iter()
+                    .next()
+                    .unwrap_or_else(|| StandardPackRootIssue {
+                        file: actingcommand_contract::STANDARD_PACK_LOADING_FILE,
+                        problem: actingcommand_contract::StandardPackProblem::Malformed,
+                        pointer: String::new(),
+                    });
+                RootFailure::Invalid { path, issue }
+            })
     }
 
     /// Workflow #392 DA-2b-C1 fix round 1 (review item 3): the game root's own display declaration

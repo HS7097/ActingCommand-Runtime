@@ -10288,6 +10288,9 @@
         },
         "between_zones": {
           "description": "Workflow #392 DA-2b-B (0.12.123): under a translation, a box or a point the kernel found on the scale frame (a template's match, a located text, a candidate's click placed from its anchor's match), which an input follows, lies in the room between two zones' stretches, where the nine-grid places no base box or point (contracts/display-adapter.md section 10, \"Found boxes\"): the input cannot be made in base coordinates, nothing is sent and the run ends (stage display_input_map). Fix round 1 (the coordinator's ruling of 2026-12-03): only a box or a point lying wholly in that room along an axis; a box with a part outside it is clicked in its longest part that has a base box, and a target_center tap at the point of its placed box nearest the centre that has a base point."
+        },
+        "base_undeclared": {
+          "description": "Workflow #392 (0.12.137; runtime-client 22; the coordinator's rulings of 12-05): a DisplayRuleView names no base (base_width, base_height) and the game root of its game declares no coordinate space (no standard-pack root, or no loading.json in the game's root): there is no base to judge the frame by, and the answer's unresolved names this word with display_map_unresolved. No map refuses with it (contracts/runtime-interface.md, \"The rule a frame is judged under\")."
         }
       }
     },
