@@ -85,7 +85,7 @@ use fact_refresh::{AffectedCandidate, RefreshGate, RefreshKey};
 pub use fact_refresh::{
     FACT_REFRESH_EXPECTED_DURATION_MS, FACT_REFRESH_OPERATION_ID, FACT_REFRESH_PROCEDURE_REF,
     FACT_REFRESH_TASK_ID, FactRefreshInputs, FactRefreshReader, FactRefreshSettings, IdleClosed,
-    InstanceHold, fact_refresh_task,
+    InstanceHold, RefreshRun, fact_refresh_task,
 };
 use list_reading::{ListWaits, OwedListReadings};
 use no_progress::Decision as NoProgressDecision;

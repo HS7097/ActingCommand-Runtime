@@ -355,6 +355,10 @@ mod gate_503_open_cause;
 // #503 NEMU-VER (0.12.123): a paired open reads the Nemu input's `MuMuManager version` once per
 // binding, and reads it again, three reads in all, when its answer cannot be used.
 mod gate_503_nemu_ver;
+// #503 REFRESH-MISS (0.12.136): a key a successful reading left unknown waits longer after each
+// such run before the reading is requested for it again; a check that finds the package files
+// changed starts the count again.
+mod gate_503_refresh_miss;
 
 // #503 PACE (0.12.100; register §1.545): a pair whose scheduled runs keep failing waits a growing
 // interval between its dispatches from its second failure in a row on, and is set aside for its

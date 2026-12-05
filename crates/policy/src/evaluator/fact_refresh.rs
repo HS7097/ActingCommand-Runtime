@@ -25,6 +25,10 @@
 //! - IDLE-1P (#405): R_I on an instance the idle action closed waits for the instance's next
 //!   wake unless a candidate it unlocks is due ([`IdleClosed`]); its own gates' wakes stay on R_I
 //!   and never become its candidates' wakes there (review M-1).
+//! - #503 REFRESH-MISS (the coordinator's rulings of 12-05): a key R_I's successful runs in a row
+//!   left unknown waits a time of its own before R_I is requested for it again, twice as long
+//!   after each such run, at most two hours ([`RefreshRun`], `key_wait`); the key's candidates
+//!   wait under `fact_refresh_pending` until then, and every other key keeps its own pace.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
@@ -107,6 +111,26 @@ pub struct FactRefreshReader {
     /// Why the binding cannot serve now (its marks could not be read): every key it would read
     /// is `fact_refresh_unbound` with this reader problem.
     pub problem: Option<ReaderProblem>,
+    /// #503 REFRESH-MISS: R_I's settled runs on the instance, in the order of their admission, as
+    /// the host's dispatch journal holds them at the evaluation's ledger position (the pair's
+    /// latest admitted dispatches), but those admitted before the latest check of the scheduler
+    /// workbench that found a game in use's package files changed. Memory only.
+    pub runs: Vec<RefreshRun>,
+}
+
+/// #503 REFRESH-MISS (the coordinator's rulings of 12-05): one settled run of an instance's R_I,
+/// as the host's dispatch journal holds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefreshRun {
+    /// Its dispatch's admission instant (what the pair's task snapshot names as
+    /// `last_dispatched_unix_ms` while it is the latest).
+    pub dispatched_at_unix_ms: u64,
+    /// When its run ended (its execution's observation).
+    pub ended_at_unix_ms: u64,
+    /// Whether it settled as a success; a failed or stopped run is no miss of any key.
+    pub succeeded: bool,
+    /// The keys its reason chain requested (`fact_refresh_requested`).
+    pub requested_keys: BTreeSet<String>,
 }
 
 /// What keeps the scheduler from an instance as a cycle starts: the closure's positions 1-2 (an
@@ -425,10 +449,36 @@ pub(super) fn plan(
                             .reasons
                             .push(unbound_reason(&instance_id, key, Some(problem)))
                     }
-                    None => {
-                        requested.entry(key.fact_key.as_str()).or_insert(key);
-                        read.push(key.clone());
-                    }
+                    None => match reader.and_then(|reader| {
+                        key_wait(context, reader, &key.fact_key).map(|until| (reader, until))
+                    }) {
+                        // #503 REFRESH-MISS rule 4 (the coordinator's rulings of 12-05): the
+                        // key's own wait after runs that left it unknown holds it back. R_I is not
+                        // requested for it before the wait's end: the candidate waits under
+                        // `fact_refresh_pending` naming the wait's gate and end, and wakes at that
+                        // end; on an instance the idle action closed only a due candidate takes
+                        // the wake (IDLE-1P), so the key alone never wakes a closed game.
+                        Some((reader, until)) => {
+                            entry.reasons.push(pending_reason(
+                                &instance_id,
+                                &reader.package_id,
+                                key,
+                                Some(PolicyCode::TaskCooldownActive.code()),
+                                None,
+                                Some(until),
+                            ));
+                            let due = entry.eligibility == EligibilityState::True
+                                && !candidate.held_not_positive;
+                            if due || !context.inputs.idle_closed.contains_key(&instance_id) {
+                                entry.next_wake_unix_ms =
+                                    min_wake(entry.next_wake_unix_ms, Some(until));
+                            }
+                        }
+                        None => {
+                            requested.entry(key.fact_key.as_str()).or_insert(key);
+                            read.push(key.clone());
+                        }
+                    },
                 }
             }
             if !read.is_empty() {
@@ -760,6 +810,59 @@ fn rest_length(failure_backoff_ms: u64, beyond: u32) -> u64 {
         .min(FAILURE_REST_MAX_MS)
 }
 
+/// #503 REFRESH-MISS rules 1 to 3 and 6 (the coordinator's rulings of 12-05;
+/// `contracts/scheduling/README.md`, "Fact refresh", "A key a reading left unknown"): when R_I
+/// may next be requested for `fact_key` on the reader's instance, while that lies after the
+/// evaluation's instant. One of the reader's runs missed the key when it settled as a success,
+/// its reason chain requested the key, it was dispatched at or after L (`None`: every run is one
+/// of this Runtime's) and the instance's record of the key, if any, was observed before that
+/// dispatch: the run left the key unknown (rule 1). A record observed at or after a run's
+/// dispatch, whichever run wrote it, means the key was read then: no run before it counts, so
+/// the count starts again from none once the key is read (rule 3), and a key that was read and
+/// has expired since is no miss (rule 6). With `n` such runs (rule 2), the key may next be
+/// requested `min_interval_ms × 2^(n−1)` after the end of the latest of them, at most
+/// [`FAILURE_REST_MAX_MS`] ([`miss_wait_length`]). A failed or stopped run neither counts nor
+/// ends the count: its rest and backoff are R_I's own gates (FR-1). A run dispatched before L
+/// belongs to an earlier Runtime (rule 3: a restart starts the count again), and the host gives
+/// no run admitted before the latest check that found the package files changed
+/// ([`FactRefreshReader::runs`]). `None` when no run missed the key, or its wait has ended.
+fn key_wait(context: &PlanContext<'_>, reader: &FactRefreshReader, fact_key: &str) -> Option<u64> {
+    let loaded_at = context.inputs.instance_facts_loaded_at_unix_ms;
+    let read_at = instance_record(context.facts, &reader.instance_id, fact_key)
+        .map(|record| record.observed_at_unix_ms);
+    let mut misses = 0_u32;
+    let mut last_end = None::<u64>;
+    for run in &reader.runs {
+        let missed = run.succeeded
+            && run.requested_keys.contains(fact_key)
+            && loaded_at.is_none_or(|loaded_at| run.dispatched_at_unix_ms >= loaded_at)
+            && read_at.is_none_or(|read_at| read_at < run.dispatched_at_unix_ms);
+        if missed {
+            misses = misses.saturating_add(1);
+            last_end = last_end.max(Some(run.ended_at_unix_ms));
+        }
+    }
+    let until = last_end?.saturating_add(miss_wait_length(
+        context.inputs.settings.min_interval_ms,
+        misses,
+    ));
+    (context.time.unix_ms < until).then_some(until)
+}
+
+/// #503 REFRESH-MISS rule 2: how long a key waits after `misses` (at least one) successful runs in
+/// a row left it unknown: `min_interval_ms × 2^(misses−1)`, saturating, at most
+/// [`FAILURE_REST_MAX_MS`]. With the shipped minimum interval 5, 10, 20, 40 and 80 minutes after
+/// the first to the fifth miss and two hours from the sixth on; a minimum interval of 0 gives no
+/// wait.
+fn miss_wait_length(min_interval_ms: u64, misses: u32) -> u64 {
+    let factor = 1_u64
+        .checked_shl(misses.saturating_sub(1))
+        .unwrap_or(u64::MAX);
+    min_interval_ms
+        .saturating_mul(factor)
+        .min(FAILURE_REST_MAX_MS)
+}
+
 /// Workflow #490 FR-1 (the coordinator's ruling 2 on board #490): whether a scheduled run of
 /// another task of the catalogue on `instance_id` was dispatched after `failed_at` and succeeded,
 /// as the evaluation's task snapshots show it: the latest admitted dispatch of a pair of the
@@ -864,6 +967,9 @@ fn refresh_candidate(
 /// neither as its decision's wake nor as `next_eligible_unix_ms`: the candidate waits for the
 /// instance's next natural wake, which the idle check plans from the instance's tasks, so a
 /// reading alone never cold-starts a closed game.
+///
+/// #503 REFRESH-MISS: a key its own wait holds back ([`plan`], `key_wait`) is none of R_I's keys:
+/// its reason was given when the round was planned.
 pub(super) fn finish(
     plans: &[RefreshPlan],
     gates: &BTreeMap<usize, RefreshGate>,
@@ -891,7 +997,10 @@ pub(super) fn finish(
             let mut wake = None;
             for key in keys {
                 let (reason, key_wake) = match gate {
-                    _ if selected => (pending_reason(plan, key, None, None, None), None),
+                    _ if selected => (
+                        pending_reason(&plan.instance_id, &plan.package_id, key, None, None, None),
+                        None,
+                    ),
                     Some(RefreshGate::Limit { limit, gate, wake }) => (
                         exhausted_reason(
                             &plan.instance_id,
@@ -909,13 +1018,27 @@ pub(super) fn finish(
                             (unresolved_reason(plan, key, wake), wake)
                         } else {
                             (
-                                pending_reason(plan, key, gate, plan.last_failure_code, wake),
+                                pending_reason(
+                                    &plan.instance_id,
+                                    &plan.package_id,
+                                    key,
+                                    gate,
+                                    plan.last_failure_code,
+                                    wake,
+                                ),
                                 wake,
                             )
                         }
                     }
                     None => (
-                        pending_reason(plan, key, None, plan.last_failure_code, None),
+                        pending_reason(
+                            &plan.instance_id,
+                            &plan.package_id,
+                            key,
+                            None,
+                            plan.last_failure_code,
+                            None,
+                        ),
                         None,
                     ),
                 };
@@ -1021,25 +1144,25 @@ fn requested_reason(instance_id: &str, key: &RefreshKey) -> DecisionReason {
     reason_with(outcome, detail)
 }
 
-/// `fact_refresh_pending` (§3.7 rows 3 and 6).
+/// `fact_refresh_pending` (§3.7 rows 3 and 6; #503 REFRESH-MISS: and the key's own wait) of
+/// `instance_id`'s reader `package_id`.
 fn pending_reason(
-    plan: &RefreshPlan,
+    instance_id: &str,
+    package_id: &str,
     key: &RefreshKey,
     gate: Option<Code>,
     failure: Option<Code>,
     wake: Option<u64>,
 ) -> DecisionReason {
     let mut outcome = Outcome::new(PolicyCode::FactRefreshPending)
-        .instance_id(plan.instance_id.as_str())
+        .instance_id(instance_id)
         .fact_key(key.fact_key.as_str())
         .unknown_reason(UnknownReasonToken(key.unknown_reason))
-        .package_id(plan.package_id.as_str());
+        .package_id(package_id);
     let mut detail = format!(
-        "instance_id={} fact_key={} unknown_reason={} package_id={}",
-        plan.instance_id,
+        "instance_id={instance_id} fact_key={} unknown_reason={} package_id={package_id}",
         key.fact_key,
         unknown_token(key.unknown_reason),
-        plan.package_id
     );
     if let Some(gate) = gate {
         outcome = outcome.gate_code(gate);

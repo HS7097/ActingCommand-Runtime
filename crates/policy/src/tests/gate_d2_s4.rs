@@ -34,6 +34,8 @@ use crate::{
 use crate::{DetectionSuggestion, RefreshLimit, ScopeSelector};
 // Workflow #427-B: T28 runs with the shared run limits.
 use crate::{ChainHandoverInputs, RemedyPlan, RunSlots, evaluate_with_run_slots};
+// #503 REFRESH-MISS: the reader's settled runs.
+use crate::RefreshRun;
 
 const ALPHA: &str = "task.alpha";
 const X: &str = "task.x";
@@ -682,6 +684,7 @@ fn reader(dispatched_today: u32, last_failure_code: Option<Code>) -> FactRefresh
         dispatched_today,
         last_failure_code,
         problem: None,
+        runs: Vec::new(),
     }
 }
 
@@ -1832,4 +1835,503 @@ fn fr1_t6_without_a_failed_reader_the_round_is_byte_for_byte_the_one_of_before()
             assert_eq!(bytes(&changed, tasks.clone()), shipped, "{case}");
         }
     }
+}
+
+// ---- #503 REFRESH-MISS (0.12.136; the coordinator's rulings of 12-05; contracts/scheduling/
+// README.md, "Fact refresh", "A key a reading left unknown"): a key that R_I's successful runs in a
+// row left unknown waits `min_interval_ms × 2^(n−1)` after the end of the latest of them, at most
+// two hours, before R_I is requested for it again; every other key keeps its own pace, a reading
+// of the key or a restart starts the count again, a failed run is FR-1's, and a round in which
+// every requested key was read is the round of before. Each run here is a settled run of R_I as
+// the host's dispatch journal hands it to the scheduler (`FactRefreshReader::runs`).
+
+// Another realistic key A's reader marks.
+const OTHER: &str = "resource.other";
+const MINUTE_MS: u64 = 60_000;
+
+// One settled run of A's R_I, dispatched at `dispatched_at` and ended at `ended_at`, that requested
+// `keys`.
+fn refresh_run(dispatched_at: u64, ended_at: u64, succeeded: bool, keys: &[&str]) -> RefreshRun {
+    RefreshRun {
+        dispatched_at_unix_ms: dispatched_at,
+        ended_at_unix_ms: ended_at,
+        succeeded,
+        requested_keys: keys.iter().map(|key| (*key).to_owned()).collect(),
+    }
+}
+
+// A successful run of A's R_I for K alone, dispatched and ended at `at`.
+fn missed_at(at: u64) -> RefreshRun {
+    refresh_run(at, at, true, &[STOCK])
+}
+
+// The default inputs with A's reader marking K and the other key, with its settled runs `runs` and
+// as many dispatches today.
+fn miss_inputs(runs: &[RefreshRun]) -> FactRefreshInputs {
+    inputs(vec![FactRefreshReader {
+        marked_keys: BTreeSet::from([STOCK.to_owned(), OTHER.to_owned()]),
+        dispatched_today: u32::try_from(runs.len()).expect("runs today"),
+        runs: runs.to_vec(),
+        ..reader(0, None)
+    }])
+}
+
+// R_I's clocks on A as the latest of `runs` leaves them; none before its first run.
+fn latest_state(runs: &[RefreshRun]) -> Vec<TaskRuntimeSnapshot> {
+    runs.last()
+        .map(|run| {
+            let terminal = if run.succeeded {
+                TaskTerminalState::Succeeded
+            } else {
+                TaskTerminalState::Failed
+            };
+            refresh_state(
+                run.dispatched_at_unix_ms,
+                terminal,
+                Some(run.ended_at_unix_ms),
+                u16::from(!run.succeeded),
+            )
+        })
+        .into_iter()
+        .collect()
+}
+
+// A's `key` last read two hours before NOW: stale for a trigger that reads it within fifteen
+// minutes of its observation.
+fn stale(key: &str) -> ObservedFact {
+    fact(A, key, 5, NOW - 2 * HOUR_MS, None)
+}
+
+// One round at `at` on A alone: task X's trigger reads every key of `keys` in A's scope (as T25),
+// the instance facts are `facts`, and R_I's clocks are those the latest run of A's reader in
+// `refresh` leaves.
+fn x_round(
+    keys: &[&str],
+    refresh: &FactRefreshInputs,
+    facts: Vec<ObservedFact>,
+    at: u64,
+) -> PolicyEvaluation {
+    let scope = json!({"kind": "instance", "instance_id": A});
+    let trigger = match keys {
+        [key] => trigger_fact(scope, key),
+        _ => {
+            let predicates = keys
+                .iter()
+                .map(|key| trigger_fact(scope.clone(), key))
+                .collect::<Vec<_>>();
+            json!({"kind": "all", "predicates": predicates})
+        }
+    };
+    let tasks = refresh
+        .readers
+        .first()
+        .map(|reader| latest_state(&reader.runs))
+        .unwrap_or_default();
+    evaluate(
+        &predicate_catalog(trigger),
+        &[instance(A, &[])],
+        facts,
+        tasks,
+        refresh,
+        at,
+    )
+}
+
+// The values A's stale `key` carries under `fact_refresh_pending` while its own wait holds it
+// back until `until`.
+fn held(key: &str, until: u64) -> Vec<(&'static str, Value)> {
+    vec![
+        ("instance_id", json!(A)),
+        ("fact_key", json!(key)),
+        ("unknown_reason", json!("fact_stale")),
+        ("package_id", json!(READER)),
+        ("gate_code", json!(COOLDOWN)),
+        ("next_eligible_unix_ms", json!(until)),
+    ]
+}
+
+// The keys R_I's intent on A requests, in its reason chain's order; none without such an intent.
+fn requested_on(evaluation: &PolicyEvaluation) -> Vec<String> {
+    intents_on(evaluation, A)
+        .into_iter()
+        .filter(|intent| intent.task_id == FACT_REFRESH_TASK_ID)
+        .flat_map(|intent| chain_of(evaluation, intent).reasons.iter())
+        .filter(|reason| code_of(reason) == REQUESTED)
+        .filter_map(|reason| {
+            reason
+                .outcome
+                .value("fact_key")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
+        .collect()
+}
+
+// The decision's `fact_refresh_pending` for `key`.
+fn pending_of<'a>(decision: &'a TaskDecision, key: &str) -> &'a DecisionReason {
+    coded(decision, PENDING)
+        .into_iter()
+        .find(|reason| reason.outcome.value("fact_key") == Some(&json!(key)))
+        .unwrap_or_else(|| panic!("a pending reason for {key}: {:?}", decision.reasons))
+}
+
+// Test 1 (rules 1, 2 and 4): A's K is never read. R_I is requested for it at NOW and then 5, 15,
+// 35, 75, 155, 275 and 395 minutes past NOW: after the n-th run in a row that left it unknown the
+// key waits `min_interval_ms × 2^(n−1)` from that run's end, two hours from the sixth on. A
+// millisecond before each wait's end no reading is requested on A (R_I has no decision) and task X
+// waits under `fact_refresh_pending` naming `task_cooldown_active` and that end, which is its wake.
+#[test]
+fn refresh_miss_t1_a_key_never_read_waits_twice_as_long_after_each_run_up_to_two_hours() {
+    let mut runs = Vec::new();
+    let mut at = NOW;
+    for (misses, wait_ms) in [
+        (1_u32, 5 * MINUTE_MS),
+        (2, 10 * MINUTE_MS),
+        (3, 20 * MINUTE_MS),
+        (4, 40 * MINUTE_MS),
+        (5, 80 * MINUTE_MS),
+        (6, 2 * HOUR_MS),
+        (7, 2 * HOUR_MS),
+    ] {
+        let due = x_round(&[STOCK], &miss_inputs(&runs), vec![stale(STOCK)], at);
+        assert_eq!(
+            requested_on(&due),
+            [STOCK],
+            "the reading at {at}, after {} misses",
+            misses - 1
+        );
+        // The run reads nothing: A's K stays as it was.
+        runs.push(missed_at(at));
+        let next = at + wait_ms;
+        let waiting_round = x_round(&[STOCK], &miss_inputs(&runs), vec![stale(STOCK)], next - 1);
+        assert!(intents_on(&waiting_round, A).is_empty(), "{misses}");
+        assert!(
+            refresh_decision(&waiting_round, A).is_none(),
+            "{misses}: no reading is requested for K"
+        );
+        let waiting = decision(&waiting_round, X, A);
+        assert_eq!(waiting.state, SchedulingDecisionState::Deferred, "{misses}");
+        assert_eq!(refresh_codes(waiting), [PENDING], "{misses}");
+        assert_values(coded(waiting, PENDING)[0], &held(STOCK, next));
+        assert_eq!(waiting.next_wake_unix_ms, Some(next), "{misses}");
+        at = next;
+    }
+    assert_eq!(at, NOW + 395 * MINUTE_MS);
+    let due = x_round(&[STOCK], &miss_inputs(&runs), vec![stale(STOCK)], at);
+    assert_eq!(requested_on(&due), [STOCK]);
+}
+
+// Test 2 (rule 2, "only this key"): three runs, 0, 5 and 15 minutes past NOW, requested K and the
+// other key, read the other key each time (its latest reading ten seconds into the third run) and
+// left K unknown, so K waits twenty minutes from the third run's end. Once the other key is stale
+// again, sixteen minutes after its reading and before K's wait ends, R_I is requested for the other
+// key alone, and X waits for K under its wait's reason and for the other key under the selected
+// reading's. At the end of K's wait both are requested.
+#[test]
+fn refresh_miss_t2_another_key_the_same_runs_read_keeps_its_own_pace() {
+    let both = [STOCK, OTHER];
+    let runs = [0, 5, 15].map(|minute| {
+        let at = NOW + minute * MINUTE_MS;
+        refresh_run(at, at + 20_000, true, &both)
+    });
+    let other_read_at = NOW + 15 * MINUTE_MS + 10_000;
+    let stock_until = NOW + 15 * MINUTE_MS + 20_000 + 20 * MINUTE_MS;
+    let facts = || vec![stale(STOCK), fact(A, OTHER, 5, other_read_at, None)];
+
+    let evaluation = x_round(
+        &both,
+        &miss_inputs(&runs),
+        facts(),
+        other_read_at + 16 * MINUTE_MS,
+    );
+    assert_eq!(requested_on(&evaluation), [OTHER]);
+    let waiting = decision(&evaluation, X, A);
+    assert_eq!(refresh_codes(waiting), [PENDING, PENDING]);
+    assert_values(pending_of(waiting, STOCK), &held(STOCK, stock_until));
+    assert_values(
+        pending_of(waiting, OTHER),
+        &[
+            ("instance_id", json!(A)),
+            ("fact_key", json!(OTHER)),
+            ("unknown_reason", json!("fact_stale")),
+            ("package_id", json!(READER)),
+        ],
+    );
+
+    let evaluation = x_round(&both, &miss_inputs(&runs), facts(), stock_until);
+    assert_eq!(requested_on(&evaluation), [OTHER, STOCK]);
+}
+
+// Test 3 (rules 3 and 6): three runs in a row, 0, 5 and 15 minutes past NOW, left K unknown, so it
+// waits until 35 minutes past NOW. A fourth run at that time reads K, whether it requested K or only
+// the other key: the count starts again. When that reading is stale, sixteen minutes later, K is
+// requested at once (read and stale since is no miss), and after one more run that leaves it
+// unknown it waits the minimum interval. A Runtime that loaded its facts after the three runs (a
+// restart) counts none of them: twenty minutes past NOW, at the end of R_I's own minimum interval,
+// K is requested, where the Runtime that dispatched them still waits.
+#[test]
+fn refresh_miss_t3_a_reading_of_the_key_or_a_restart_starts_its_count_again() {
+    let misses = [0, 5, 15].map(|minute| missed_at(NOW + minute * MINUTE_MS));
+    let evaluation = x_round(
+        &[STOCK],
+        &miss_inputs(&misses),
+        vec![stale(STOCK)],
+        NOW + 30 * MINUTE_MS,
+    );
+    assert!(requested_on(&evaluation).is_empty());
+    assert_values(
+        coded(decision(&evaluation, X, A), PENDING)[0],
+        &held(STOCK, NOW + 35 * MINUTE_MS),
+    );
+
+    let read_at = NOW + 35 * MINUTE_MS + 10_000;
+    let read = || vec![fact(A, STOCK, 5, read_at, None)];
+    for (case, requested) in [("its own run", STOCK), ("a run for the other key", OTHER)] {
+        let mut runs = misses.to_vec();
+        runs.push(refresh_run(
+            NOW + 35 * MINUTE_MS,
+            read_at + 10_000,
+            true,
+            &[requested],
+        ));
+        let stale_again = read_at + 16 * MINUTE_MS;
+        let due = x_round(&[STOCK], &miss_inputs(&runs), read(), stale_again);
+        assert_eq!(requested_on(&due), [STOCK], "{case}");
+        runs.push(missed_at(stale_again));
+        let next = stale_again + MIN_INTERVAL_MS;
+        let waiting_round = x_round(&[STOCK], &miss_inputs(&runs), read(), next - 1);
+        assert!(requested_on(&waiting_round).is_empty(), "{case}");
+        assert_values(
+            coded(decision(&waiting_round, X, A), PENDING)[0],
+            &held(STOCK, next),
+        );
+        let due = x_round(&[STOCK], &miss_inputs(&runs), read(), next);
+        assert_eq!(requested_on(&due), [STOCK], "{case}");
+    }
+
+    let mut restarted = miss_inputs(&misses);
+    restarted.instance_facts_loaded_at_unix_ms = Some(NOW + 16 * MINUTE_MS);
+    let evaluation = x_round(
+        &[STOCK],
+        &restarted,
+        vec![stale(STOCK)],
+        NOW + 20 * MINUTE_MS,
+    );
+    assert_eq!(requested_on(&evaluation), [STOCK]);
+    let evaluation = x_round(
+        &[STOCK],
+        &miss_inputs(&misses),
+        vec![stale(STOCK)],
+        NOW + 20 * MINUTE_MS,
+    );
+    assert!(requested_on(&evaluation).is_empty());
+}
+
+// Test 4 (rule 5): a failed reading is FR-1's. With a successful run three hours before NOW (K read
+// an hour after it) and then one or three failed runs in a row, the latest T24's, the rounds within
+// the failure backoff or the rest and at its end are byte for byte the rounds without the runs. A
+// failure between two runs that left K unknown neither counts nor starts the count again: after the
+// second of them K waits twice the minimum interval.
+#[test]
+fn refresh_miss_t4_a_failed_reading_is_fr1s_and_neither_counts_nor_ends_a_count() {
+    let failure = Code::relayed(NAVIGATION_FAILED).expect("a registered code");
+    let dispatched = NOW - 120_000;
+    let failed_at = NOW - 100_000;
+    let bytes = |evaluation: &PolicyEvaluation| {
+        (
+            serde_json::to_vec(&evaluation.reason_chains).expect("reason chains"),
+            serde_json::to_vec(&evaluation.decisions).expect("decisions"),
+            serde_json::to_vec(&evaluation.dispatch_intents).expect("dispatch intents"),
+        )
+    };
+    for (streak, rest_end) in [
+        (1_u16, failed_at + BACKOFF_MS),
+        (3, dispatched + 2 * BACKOFF_MS),
+    ] {
+        let tasks = || {
+            vec![refresh_state(
+                dispatched,
+                TaskTerminalState::Failed,
+                Some(failed_at),
+                streak,
+            )]
+        };
+        let mut runs = vec![refresh_run(
+            NOW - 3 * HOUR_MS,
+            NOW - 3 * HOUR_MS + 20_000,
+            true,
+            &[STOCK],
+        )];
+        for before in (0..u64::from(streak)).rev() {
+            let at = dispatched - before * 15 * MINUTE_MS;
+            runs.push(refresh_run(at, at + 20_000, false, &[STOCK]));
+        }
+        let dispatched_today = u32::from(streak) + 1;
+        let with_runs = inputs(vec![FactRefreshReader {
+            runs,
+            ..reader(dispatched_today, Some(failure))
+        }]);
+        let without = inputs(vec![reader(dispatched_today, Some(failure))]);
+        for at in [NOW, rest_end] {
+            assert_eq!(
+                bytes(&evaluate_stock(&with_runs, tasks(), at)),
+                bytes(&evaluate_stock(&without, tasks(), at)),
+                "{streak} failures, at {at}"
+            );
+        }
+    }
+
+    let runs = [
+        missed_at(NOW),
+        refresh_run(
+            NOW + 5 * MINUTE_MS,
+            NOW + 5 * MINUTE_MS + 20_000,
+            false,
+            &[STOCK],
+        ),
+        missed_at(NOW + 16 * MINUTE_MS),
+    ];
+    let until = NOW + 16 * MINUTE_MS + 2 * MIN_INTERVAL_MS;
+    let waiting_round = x_round(&[STOCK], &miss_inputs(&runs), vec![stale(STOCK)], until - 1);
+    assert!(requested_on(&waiting_round).is_empty());
+    assert_values(
+        coded(decision(&waiting_round, X, A), PENDING)[0],
+        &held(STOCK, until),
+    );
+    let due = x_round(&[STOCK], &miss_inputs(&runs), vec![stale(STOCK)], until);
+    assert_eq!(requested_on(&due), [STOCK]);
+}
+
+// Test 5 (rule 5): when every key R_I was requested for was read, the round is the one of before. On
+// T21's fixture (R_I read K a minute ago and K has expired since) and on the same with K fresh, the
+// reader's runs (two hours and one hour before NOW, the second failed, and the latest, all for K,
+// which was read after each) leave the reason chains, decisions and intents byte for byte those of
+// the same rounds without runs, inside R_I's minimum interval and at its end.
+#[test]
+fn refresh_miss_t5_when_every_requested_key_was_read_the_round_is_byte_for_byte_the_one_of_before()
+{
+    let bytes = |evaluation: &PolicyEvaluation| {
+        (
+            serde_json::to_vec(&evaluation.reason_chains).expect("reason chains"),
+            serde_json::to_vec(&evaluation.decisions).expect("decisions"),
+            serde_json::to_vec(&evaluation.dispatch_intents).expect("dispatch intents"),
+        )
+    };
+    let dispatched = NOW - 60_000;
+    let interval_end = dispatched + MIN_INTERVAL_MS;
+    let tasks = || {
+        vec![refresh_state(
+            dispatched,
+            TaskTerminalState::Succeeded,
+            Some(dispatched + 10_000),
+            0,
+        )]
+    };
+    let runs = vec![
+        refresh_run(
+            NOW - 2 * HOUR_MS,
+            NOW - 2 * HOUR_MS + 10_000,
+            true,
+            &[STOCK],
+        ),
+        refresh_run(NOW - HOUR_MS, NOW - HOUR_MS + 10_000, false, &[STOCK]),
+        refresh_run(dispatched, dispatched + 10_000, true, &[STOCK]),
+    ];
+    let with_runs = inputs(vec![FactRefreshReader {
+        runs,
+        ..reader(3, None)
+    }]);
+    let without = inputs(vec![reader(3, None)]);
+    for (case, a_stock) in [
+        (
+            "read and expired since",
+            fact(A, STOCK, 5, dispatched + 20_000, Some(NOW - 1_000)),
+        ),
+        ("read and fresh", fresh_stock(A, dispatched + 20_000)),
+    ] {
+        for at in [NOW, interval_end] {
+            let round = |refresh: &FactRefreshInputs| {
+                evaluate(
+                    &stock_catalog(),
+                    &[instance(A, &[]), instance(B, &[])],
+                    vec![a_stock.clone(), fresh_stock(B, NOW - 60_000)],
+                    tasks(),
+                    refresh,
+                    at,
+                )
+            };
+            assert_eq!(
+                bytes(&round(&with_runs)),
+                bytes(&round(&without)),
+                "{case} at {at}"
+            );
+        }
+    }
+}
+
+// Test 6 (rule 4, IDLE-1P): A's game is closed by the idle action, and one run, ended a minute
+// before NOW, left K unknown, so K waits until four minutes past NOW. Task X, which reads K through
+// its trigger and is not due, takes no wake from the key's wait (its reason names the wait's end):
+// the key alone never wakes the closed game, before its wait's end or at it, where the reading
+// waits for the instance's next wake as IDLE-1P L-5 has it. Task ALPHA, due, reading K through its
+// selection document, wakes at the wait's end and not before: no reading is dispatched before it,
+// and at it R_I is dispatched as IDLE-1P L-6 dispatches it.
+#[test]
+fn refresh_miss_t6_on_a_closed_instance_the_keys_wait_wakes_nothing_before_its_end() {
+    let runs = [refresh_run(
+        NOW - 2 * MINUTE_MS,
+        NOW - MINUTE_MS,
+        true,
+        &[STOCK],
+    )];
+    let until = NOW - MINUTE_MS + MIN_INTERVAL_MS;
+    let closed = closed_a(miss_inputs(&runs));
+
+    let evaluation = x_round(&[STOCK], &closed, vec![stale(STOCK)], NOW);
+    assert!(intents_on(&evaluation, A).is_empty());
+    assert!(refresh_decision(&evaluation, A).is_none());
+    let waiting = decision(&evaluation, X, A);
+    assert_eq!(refresh_codes(waiting), [PENDING]);
+    assert_values(coded(waiting, PENDING)[0], &held(STOCK, until));
+    assert_eq!(
+        waiting.next_wake_unix_ms, None,
+        "the key's wait is no wake of a task that is not due"
+    );
+    let evaluation = x_round(&[STOCK], &closed, vec![stale(STOCK)], until);
+    assert!(intents_on(&evaluation, A).is_empty());
+    assert_eq!(
+        last_code(refresh_decision(&evaluation, A).expect("R_I's decision")),
+        IDLE
+    );
+    assert_eq!(decision(&evaluation, X, A).next_wake_unix_ms, None);
+
+    let stock_round = |at: u64| {
+        evaluate(
+            &stock_catalog(),
+            &[instance(A, &[])],
+            vec![expired_stock(A)],
+            latest_state(&runs),
+            &closed,
+            at,
+        )
+    };
+    let evaluation = stock_round(NOW);
+    assert!(
+        intents_on(&evaluation, A).is_empty(),
+        "no reading before the wait's end"
+    );
+    let waiting = decision(&evaluation, ALPHA, A);
+    assert_eq!(refresh_codes(waiting), [PENDING]);
+    assert_values(
+        coded(waiting, PENDING)[0],
+        &pending(Some(COOLDOWN), None, Some(until)),
+    );
+    assert_eq!(waiting.next_wake_unix_ms, Some(until));
+    let evaluation = stock_round(until);
+    assert_eq!(
+        refresh_intents_on(&evaluation, A),
+        1,
+        "{:#?}",
+        evaluation.dispatch_intents
+    );
 }
