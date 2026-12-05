@@ -3277,6 +3277,11 @@ pub(crate) mod test_spellings {
             ObserveTestPerformanceControl => "observe_test_performance_control",
             // #503 PERF-GATE: a test runs the controller's step of one performance tick.
             PerformanceTickForTest => "performance_tick_for_test",
+            // #503 PERF-GATE-T: a test appends a pipeline record through the host, reads the
+            // monitor's read for the controller and takes a performance tick itself.
+            AppendPipelineEventForTest => "append_pipeline_event_for_test",
+            PerformanceControlObservationForTest => "performance_control_observation_for_test",
+            SamplePerformanceForTest => "sample_performance_for_test",
             PersistContainedTaskStabilityComparison => "persist_contained_task_stability_comparison",
             // #385 P-k: a test pins the pacing factor an instance's runs are handed.
             PinPacingFactorForTest => "pin_pacing_factor_for_test",

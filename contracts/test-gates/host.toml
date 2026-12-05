@@ -5745,3 +5745,12 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_503_perf_gate::perf_gate_7_a_key_held_at_the_start_gate_keeps_no_level_up_and_the_other_is_let_through",
 ]
 incident = ["#503 PERF-GATE"]
+
+# #503 PERF-GATE-T (0.12.134; the coordinator's rulings of 12-05, 13: the two test gaps left by #503 PERF-GATE; contracts/performance-control.md, Responsiveness input and Recovery without evidence): tests only, no behaviour changes. Each host runs the performance monitor with its loop held (RuntimeHostConfig::with_performance_ticks_held_for_test, test builds only), so no tick of the wall clock reads the monitor and the test takes each tick or reads the monitor at the times it names. (10) The admitted dispatch's half of ruling 10: on the policy fixture's instance the fixture's dispatch is admitted and its lease ended, so it stays admitted and unsettled while no lease holds the instance and no claim waits; the level is raised to ShutdownRequested by twelve samples scored 960 and the monitor's sampler answers no sample; every tick is the host's own (sample_performance): while the newest pipeline sample lies within 60 000 ms no tick moves the level, and past it the ticks step it to Normal, three ticks a level after the cooldown. (11) Rulings 1 and 2 through the host: on a host of an emulator instance (its ADB endpoint bound, no handset) and a bound handset, records appended through the host's own append (input.committed, capture.requested and capture.completed), the host monitor's read for the controller after each: the emulator's swipe of 1 044 781 us, the handset's tap of 1 258 038 us and its frame acquired in 404 257 us score nothing, the emulator's tap of 1 041 466 us scores 960 and its frame acquired in 404 257 us 6 184; each instance's context keeps its longest touch response and acquisition, and the monitor records no failure.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_503_perf_gate::perf_gate_10_an_admitted_dispatch_without_a_lease_keeps_the_level_only_while_a_pipeline_sample_is_within_60_000_ms",
+    "actingcommand-runtime-host::lib::tests::gate_503_perf_gate::perf_gate_11_the_host_scores_an_emulators_slow_tap_and_frame_and_no_swipe_or_handset_span",
+]
+incident = ["#503 PERF-GATE-T"]
