@@ -35,7 +35,7 @@ use super::instance_workers::{all_events, phases, wait_until};
 use super::*;
 use crate::codes::HostCode;
 use crate::host::{HostClaimForTest, UnavailableForTest};
-use actingcommand_contract::codes::{DeviceSelfCheckFailure, SharedCode};
+use actingcommand_contract::codes::DeviceSelfCheckFailure;
 use actingcommand_contract::{
     InstanceStuckRecovery, RecoveryTriggerStage, RuntimeConfigManifest, RuntimeLifecyclePhase,
     RuntimePayload, SchedulingPauseMode, SchedulingResumeSelfCheck,
