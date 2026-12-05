@@ -128,14 +128,18 @@ fn row(alias: &str, bound_at_unix_ms: u64) -> Value {
 
 /// Workflow #513 B1-H1: the private binding file of the state root under `root` (the
 /// configuration's `state` directory) holding `rows`, written through the binding reader's module.
+/// Workflow #437 AG-1 fix round 1: of version 2 when one of the rows is an iOS row, as the binding
+/// reader writes it.
 fn bind(root: &Path, rows: Vec<Value>) {
+    let schema = if rows.iter().any(|row| row.get("system").is_some()) {
+        actingcommand_contract::DEVICE_BINDINGS_SCHEMA_V2
+    } else {
+        actingcommand_contract::DEVICE_BINDINGS_SCHEMA
+    };
     config::write_private_file_for_test(
         &root.join("state"),
-        &serde_json::to_vec(&json!({
-            "schema": actingcommand_contract::DEVICE_BINDINGS_SCHEMA,
-            "bindings": rows
-        }))
-        .expect("the binding file"),
+        &serde_json::to_vec(&json!({"schema": schema, "bindings": rows}))
+            .expect("the binding file"),
     );
 }
 
@@ -767,7 +771,7 @@ fn b1_h1_actingd_an_applied_handset_and_its_row_are_in_use_for_the_next_dry_runs
     assert_eq!(refusal.aliases(), [C.to_owned()]);
 }
 
-// ---- Workflow #437 AG-1 (the coordinator's rulings of 12-05, 6a and 7) ----
+// ---- Workflow #437 AG-1 (the coordinator's rulings of 12-05, 6a, 7 and, fix round 1, 16) ----
 
 /// Workflow #437 AG-1: the device group the members of these tests name.
 const GROUP: &str = "device.b1-ag1";
@@ -800,21 +804,6 @@ fn ios_member_row(alias: &str) -> Value {
     })
 }
 
-/// Workflow #437 AG-1: the private binding file of the state root under `root` holding `rows`, of
-/// version 2 when one of them is an iOS row.
-fn bind_members(root: &Path, rows: Vec<Value>) {
-    let schema = if rows.iter().any(|row| row.get("system").is_some()) {
-        actingcommand_contract::DEVICE_BINDINGS_SCHEMA_V2
-    } else {
-        actingcommand_contract::DEVICE_BINDINGS_SCHEMA
-    };
-    config::write_private_file_for_test(
-        &root.join("state"),
-        &serde_json::to_vec(&json!({"schema": schema, "bindings": rows}))
-            .expect("the binding file"),
-    );
-}
-
 /// Workflow #437 AG-1: `refusal` is `unsupported_change` naming the added instance `alias`, its
 /// entry's `device_group` and the group's other members `members`.
 #[track_caller]
@@ -843,7 +832,7 @@ fn assert_joins_group(refusal: &InstanceChangeRefusal, alias: &str, members: &[&
 /// Workflow #437 AG-1: the apply of `candidate` on `in_use`'s file, the private file holding `rows`
 /// first (the Lab swaps the binding file before the configuration): its refusal.
 fn refused_apply(in_use: &InUse, candidate: &Value, rows: Vec<Value>) -> InstanceChangeRefusal {
-    bind_members(in_use.root.path(), rows);
+    bind(in_use.root.path(), rows);
     let sha256 = write(&in_use.root.path().join(LIVE), candidate);
     match in_use.reader.reassemble_configuration(&sha256, &[]) {
         Ok(configuration) => panic!(
@@ -894,7 +883,7 @@ fn ag1_a2_the_first_member_of_a_group_is_added_as_any_instance() {
     let candidate = with_last(&in_use, phone);
     for (ms, bound) in [(52, false), (53, true)] {
         if bound {
-            bind_members(in_use.root.path(), vec![member_row(D)]);
+            bind(in_use.root.path(), vec![member_row(D)]);
         }
         let judged = in_use
             .judge(ms, &candidate)
@@ -929,4 +918,35 @@ fn ag1_a3_an_ios_handset_added_to_a_group_that_has_a_member_takes_the_restart_pa
         vec![ios_member_row(D), ios_member_row(E)],
     );
     assert_joins_group(&apply, E, &[D], "the apply");
+}
+
+// ag1_a4 (fix round 1, the coordinator's ruling 16): A, a fixture, and the Android handset D, alone
+// in its group and bound, are in use; the Android handset E added last in D's group beside another
+// difference (a top-level key, and A's entry changed), so that the file is no one instance's change,
+// is still `unsupported_change` naming E, its entry's `device_group` and D: in the dry run, whose
+// private file does not bind E yet (its assembly would answer `device_mismatch`), and in the apply,
+// whose file binds E to D's serial.
+#[test]
+fn ag1_a4_a_member_added_beside_another_difference_still_takes_the_restart_path() {
+    let member_id = instance_id();
+    let entries = vec![entry(A, instance_id()), in_group(handset(D, member_id))];
+    let in_use = in_use_bound(vec![member_id], entries, Some(vec![member_row(D)]));
+    let mut phone = in_group(handset(E, instance_id()));
+    phone["application_id"] = json!("com.example.fixture.e");
+    phone["start_paused"] = json!(true);
+    let with_e = with_last(&in_use, phone);
+    let mut top = with_e.clone();
+    top["frame_retention_dedup_lab"] = json!(true);
+    let mut changed = with_e;
+    changed["instances"][0]["start_paused"] = json!(true);
+    for (ms, case, candidate) in [
+        (55, "a top-level key", top),
+        (56, "another entry changed", changed),
+    ] {
+        bind(in_use.root.path(), vec![member_row(D)]);
+        let dry_run = refused(in_use.judge(ms, &candidate));
+        assert_joins_group(&dry_run, E, &[D], &format!("{case}, the dry run"));
+        let apply = refused_apply(&in_use, &candidate, vec![member_row(D), member_row(E)]);
+        assert_joins_group(&apply, E, &[D], &format!("{case}, the apply"));
+    }
 }

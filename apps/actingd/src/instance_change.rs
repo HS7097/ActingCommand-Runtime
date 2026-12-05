@@ -64,6 +64,9 @@
 //!   handset's row, so its assembly would answer `device_mismatch`), and an apply, whose binding
 //!   file holds the row, answer alike; whether the file is right is the restart path's
 //!   check-config's. The first member of a group, alone in it, is an instance added as any other.
+//!   Fix round 1 (the coordinator's ruling 16): an entry is added when the configuration in use
+//!   has no entry of its alias, whatever else the file changes, so a file that is no one
+//!   instance's change answers so too rather than its assembly's `device_mismatch`.
 //! - **An installed Runtime** (Workflow #513 B1-1b, the coordinator's ruling). A Runtime started
 //!   from an installation's selection runs the file of the generation the selection names, its
 //!   hash pinned there: a dry run and an apply both refuse at once (`unsupported_change`, the
@@ -335,46 +338,44 @@ fn judge(in_use: &ConfigInUse, candidate: &Candidate) -> Result<Judged, Instance
     Ok(Judged { change, instance })
 }
 
-/// Workflow #437 AG-1 (module documentation; the coordinator's rulings of 12-05, 6a and 7): when
-/// `candidate` is one instance added to `in_use` whose entry names a `device_group` that another
-/// entry of `candidate` names too, `unsupported_change` naming the added instance (`alias`), its
-/// entry's `device_group` (`keys`) and the group's other members (`aliases`). Judged by the
-/// entries' declarations alone, never by a binding; anything else (no one instance added, an entry
-/// without a group, the first member of a group) is left to the steps after it.
+/// Workflow #437 AG-1 (module documentation; the coordinator's rulings of 12-05, 6a, 7 and 16):
+/// the first entry of `candidate`, in its order, of an alias `in_use` has no entry of, whose
+/// `device_group` another entry of `candidate` names too: `unsupported_change` naming it
+/// (`alias`), its entry's `device_group` (`keys`) and the group's other members (`aliases`).
+/// Judged by the entries' declarations alone, never by a binding, and (fix round 1, ruling 16)
+/// whatever else the two differ in; an entry without a group, and the first member of a group,
+/// alone in it, are left to the steps after it.
 fn joins_group(in_use: &Value, candidate: &Value) -> Result<(), InstanceChangeRefusal> {
-    let Ok(OneInstance {
-        kind: InstanceChangeKind::Add,
-        alias: Some(alias),
-        ..
-    }) = single_instance_change(in_use, candidate)
-    else {
-        return Ok(());
-    };
-    let listed = entries(candidate);
-    let Some(group) = listed
+    let known = entries(in_use)
         .iter()
-        .find(|entry| entry_alias(entry) == Some(alias.as_str()))
-        .and_then(entry_group)
-    else {
-        return Ok(());
-    };
-    let members = listed
-        .iter()
-        .filter(|entry| entry_alias(entry) != Some(alias.as_str()))
-        .filter(|entry| entry_group(entry) == Some(group))
         .filter_map(entry_alias)
-        .map(str::to_owned)
         .collect::<BTreeSet<_>>();
-    if members.is_empty() {
-        return Ok(());
+    let listed = entries(candidate);
+    for entry in listed {
+        let (Some(alias), Some(group)) = (entry_alias(entry), entry_group(entry)) else {
+            continue;
+        };
+        if known.contains(alias) {
+            continue;
+        }
+        let members = listed
+            .iter()
+            .filter(|other| entry_alias(other) != Some(alias))
+            .filter(|other| entry_group(other) == Some(group))
+            .filter_map(entry_alias)
+            .map(str::to_owned)
+            .collect::<BTreeSet<_>>();
+        if !members.is_empty() {
+            return Err(refusal(InstanceChangeProblem::UnsupportedChange)
+                .with_alias(alias)
+                .with_keys(key_path(
+                    &entry_path(alias),
+                    actingcommand_runtime_config::DEVICE_GROUP,
+                ))
+                .with_aliases(members));
+        }
     }
-    Err(refusal(InstanceChangeProblem::UnsupportedChange)
-        .with_alias(alias.as_str())
-        .with_keys(key_path(
-            &entry_path(&alias),
-            actingcommand_runtime_config::DEVICE_GROUP,
-        ))
-        .with_aliases(members))
+    Ok(())
 }
 
 /// Workflow #513 B1-H1 (module documentation; the coordinator's ruling 44): the aliases whose

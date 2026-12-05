@@ -27,6 +27,11 @@
 //   with its own `device_link_waiting`; the next episode sends one again.
 // - ag1_h6: a person's launch of B with A's application in front stops A alone and starts B; then a
 //   launch of A with B's in front stops B alone.
+// - ag1_h7 (fix round 1, the coordinator's ruling 15): A's start gate that reads the phone hot, then
+//   cooled but unplugged and low, ends A's runs with no input and holds B too, each time with B's
+//   own record and both unavailable; A's gates lift both, the thermal hold once cooled and the
+//   battery's once plugged in. The gate passed and A's input are B's too, and a sample skipped
+//   while the device's link is not `device` puts off both members.
 
 use super::gate_398_rd1b::{bound, last_availability, resolved_handset};
 use super::gate_398_rd2::{fact, instance_facts};
@@ -231,6 +236,21 @@ impl Group {
 
     fn sample(&self) {
         self.host.device_state_sample_for_test().expect("a sample");
+    }
+
+    /// What the machine keeps of `alias`'s times: its last interaction, the screen-off timeout it
+    /// knows, and when its next sample is due.
+    fn times(&self, alias: &str) -> (Option<u64>, Option<u64>, u64) {
+        let times = self
+            .host
+            .device_state_times_for_test(self.ids[alias])
+            .expect("the machine")
+            .expect("a member the machine watches");
+        (
+            times.last_interaction_ms,
+            times.screen_off_timeout_ms,
+            times.next_sample_ms,
+        )
     }
 
     /// How many power reads reached the handset.
@@ -561,5 +581,87 @@ fn ag1_h6_a_member_in_front_named_by_its_package_is_the_one_stopped() {
             ApplicationLifecycleAction::Stop
         ]
     );
+    group.close();
+}
+
+/// Fix round 1 (the coordinator's ruling 15): what A's start gate reads of the device's power is
+/// B's too. A's gate that reads the phone hot ends A's run `device_thermal_hold` with no input and
+/// holds B (its own `device_thermal_hold` record, both unavailable under `device_state:thermal`);
+/// A's next gate reads it cooled below the resume level but unplugged and low: the thermal hold of
+/// both lifts (a `device_hold_lifted` each), A's run ends `device_battery_low` with no input and B
+/// is held (its own `device_battery_low` record, both unavailable under
+/// `device_state:battery_low`); plugged in again, A's gate lifts that of both and A's run
+/// completes, both available. That gate passed is B's too (the screen-off timeout it read), A's
+/// input, one step of the clock after it, is B's last interaction, and a sample skipped because the
+/// device's link is not `device` puts off both members' next samples.
+#[test]
+fn ag1_h7_a_start_gate_that_reads_the_phone_hot_or_low_holds_and_lifts_the_other_member_too() {
+    const TIMEOUT_MS: u64 = 300_000;
+    const STEP_MS: u64 = 1;
+    let group = group(&json!({}), &json!({}));
+    group.handset.script(|state| state.thermal_status = 3);
+    let refused = assert_refused(&group.run(A), DeviceStateHostCode::ThermalHold);
+    assert_eq!(outcome_str(&refused, "thermal_status"), Some("severe"));
+    assert_eq!(
+        group.states[A].input_count.load(Ordering::Acquire),
+        0,
+        "no input"
+    );
+    assert_eq!(
+        state_labels(&group.events(), DeviceStateHostCode::ThermalHold),
+        [handset_label(B)]
+    );
+    assert_both_held(&group, "device_state:thermal");
+
+    group.handset.script(|state| {
+        state.thermal_status = 1;
+        state.ac_powered = false;
+        state.usb_powered = false;
+        state.battery_status = 3;
+        state.battery_level = 10;
+    });
+    let refused = assert_refused(&group.run(A), DeviceStateHostCode::BatteryLow);
+    assert_eq!(
+        refused.value("battery_percent").and_then(Value::as_i64),
+        Some(10)
+    );
+    assert_eq!(
+        group.states[A].input_count.load(Ordering::Acquire),
+        0,
+        "no input"
+    );
+    assert_eq!(lifted(&group.events()), both_lifted(DeviceHold::Thermal));
+    assert_eq!(
+        state_labels(&group.events(), DeviceStateHostCode::BatteryLow),
+        [handset_label(B)]
+    );
+    assert_both_held(&group, "device_state:battery_low");
+
+    group.handset.script(|state| {
+        state.usb_powered = true;
+        state.battery_status = 4;
+        state.screen_off_timeout_ms = TIMEOUT_MS;
+    });
+    let clock = Arc::clone(&group.clock);
+    *group.states[A].capture_hook.lock().expect("capture hook") =
+        Some(Box::new(move || clock.advance(STEP_MS)));
+    assert_completed(&group.run(A));
+    let mut both = both_lifted(DeviceHold::Thermal);
+    both.extend(both_lifted(DeviceHold::BatteryLow));
+    both.sort();
+    assert_eq!(lifted(&group.events()), both);
+    assert_both_available(&group);
+    let (a_last, _, _) = group.times(A);
+    let (b_last, b_timeout, _) = group.times(B);
+    assert_eq!(b_timeout, Some(TIMEOUT_MS), "the gate passed is B's too");
+    assert_eq!(b_last, a_last, "A's input is B's last interaction");
+
+    group.list(DeviceLinkState::Device);
+    group.list(DeviceLinkState::Offline);
+    group.clock.advance(STEP_MS);
+    group.sample();
+    let (_, _, a_next) = group.times(A);
+    let (_, _, b_next) = group.times(B);
+    assert_eq!(b_next, a_next, "the skipped sample puts off both members");
     group.close();
 }

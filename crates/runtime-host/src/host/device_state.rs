@@ -46,7 +46,9 @@
 //!   too. Each member records its own changes and has its availability decided again; a run's own
 //!   member records an entry as its run's failure, as before, the other members as a sample does.
 //!   The foreground's "another application" is one no member of the device is assigned. A handset
-//!   alone on its device reads and records exactly as before.
+//!   alone on its device reads and records exactly as before. Fix round 1 (the coordinator's ruling
+//!   14): a sample's changes are made for every member in one hold of the machine's lock, as a
+//!   start gate's are, and only then written, so the members' holds never part.
 
 use super::*;
 use crate::codes::{DeviceHold, DeviceStateHostCode, DeviceStateLocation};
@@ -265,6 +267,16 @@ impl HoldMachine {
             .collect()
     }
 
+    /// Workflow #437 AG-1 fix round 1, tests only: what the machine keeps of the handset's times.
+    #[cfg(test)]
+    pub(super) fn times(&self, instance_id: InstanceId) -> Option<HandsetTimes> {
+        self.handsets.get(&instance_id).map(|handset| HandsetTimes {
+            last_interaction_ms: handset.last_interaction_ms,
+            screen_off_timeout_ms: handset.screen_off_timeout_ms,
+            next_sample_ms: handset.next_sample_ms,
+        })
+    }
+
     /// Whether the machine knows the instance as a bound handset.
     pub(super) fn watches(&self, instance_id: InstanceId) -> bool {
         self.handsets.contains_key(&instance_id)
@@ -480,6 +492,16 @@ impl HoldMachine {
     }
 }
 
+/// Workflow #437 AG-1 fix round 1, tests only: what the machine keeps of a handset's times: its
+/// last interaction, the screen-off timeout it knows and when its next sample is due.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct HandsetTimes {
+    pub(crate) last_interaction_ms: Option<u64>,
+    pub(crate) screen_off_timeout_ms: Option<u64>,
+    pub(crate) next_sample_ms: u64,
+}
+
 /// The host's device-state state: the machine and the sampler.
 #[derive(Default)]
 pub(super) struct DeviceStates {
@@ -562,6 +584,18 @@ impl RuntimeHost {
     ) -> RuntimeHostResult<Option<thread::ThreadId>> {
         let shared = self.shared_ref(DeviceStateLocation::Read)?;
         Ok(lock(&shared.device_states, DeviceStateLocation::Read)?.sampler_thread())
+    }
+
+    /// Workflow #437 AG-1 fix round 1: what the machine keeps of the times of the handset
+    /// `instance_id`; `None` for an instance it does not watch.
+    pub(crate) fn device_state_times_for_test(
+        &self,
+        instance_id: InstanceId,
+    ) -> RuntimeHostResult<Option<HandsetTimes>> {
+        let shared = self.shared_ref(DeviceStateLocation::Read)?;
+        Ok(lock(&shared.device_states, DeviceStateLocation::Read)?
+            .machine
+            .times(instance_id))
     }
 }
 
@@ -923,9 +957,11 @@ impl HostShared {
 
     /// One sample of a device at `now_ms` (§7.2), `handsets` its members the machine watches in id
     /// order (one for a handset alone on its device): read once, through the first, only while its
-    /// link is `device`; Workflow #437 AG-1: the sample then handed to every member
-    /// ([`Self::apply_sample`]), a member's failure recorded under its own links. The foreground is
-    /// looked at when any member's look is due, every member's application its own.
+    /// link is `device`; Workflow #437 AG-1: the sample then handed to every member, the machine
+    /// taking it for all of them in one hold of its lock (fix round 1), then each member's facts,
+    /// records and availability ([`Self::apply_sample`]), a member's failure recorded under its own
+    /// links. The foreground is looked at when any member's look is due, every member's application
+    /// its own.
     fn sample_device(
         &self,
         handsets: &[(InstanceId, String, bool)],
@@ -977,37 +1013,64 @@ impl HostShared {
         let Some((sample, failure)) = read.filter(|_| reached) else {
             return Ok(());
         };
-        for (member, alias, _) in handsets {
+        // Fix round 1 (the coordinator's ruling 14): every member's changes in one hold of the
+        // machine's lock, so a start gate's changes never fall between two members' and the
+        // members' holds never part.
+        let taken = {
+            let mut states = lock(&self.device_states, DeviceStateLocation::Apply)?;
+            handsets
+                .iter()
+                .map(|(member, alias, _)| {
+                    (
+                        *member,
+                        alias.as_str(),
+                        states.machine.on_sample(
+                            *member,
+                            now_ms,
+                            config,
+                            &sample,
+                            failure.is_some(),
+                        ),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        for (member, alias, (changes, newly_unreadable)) in taken {
             self.contain_handset_failure(
-                *member,
-                self.apply_sample(*member, alias, now_ms, config, &sample, failure.as_ref()),
+                member,
+                self.apply_sample(
+                    member,
+                    alias,
+                    config,
+                    &sample,
+                    failure.as_ref().filter(|_| newly_unreadable),
+                    &changes,
+                ),
             )?;
         }
         Ok(())
     }
 
-    /// One handset's part of a sample at `now_ms`: its facts, then its holds, then a first failing
-    /// read's record (`failure`).
+    /// One handset's part of a sample whose changes of its holds the machine made (`changes`): its
+    /// facts, then the record of a read that failed for the first time since one passed
+    /// (`failure`), then its holds' records and its availability.
     fn apply_sample(
         &self,
         instance_id: InstanceId,
         alias: &str,
-        now_ms: u64,
         config: &DeviceStateConfig,
         sample: &Sample,
         failure: Option<&Outcome>,
+        changes: &[HoldChange],
     ) -> RuntimeHostResult<()> {
-        let (changes, newly_unreadable) = lock(&self.device_states, DeviceStateLocation::Apply)?
-            .machine
-            .on_sample(instance_id, now_ms, config, sample, failure.is_some());
         self.record_device_state_facts(instance_id, sample, config)?;
-        if let Some(failure) = failure.filter(|_| newly_unreadable) {
+        if let Some(failure) = failure {
             self.record_device_state_observed(
                 instance_id,
                 failure.clone().operation(DeviceStateLocation::Sample),
             )?;
         }
-        self.apply_hold_changes(instance_id, alias, &changes, true)
+        self.apply_hold_changes(instance_id, alias, changes, true)
     }
 
     /// Writes the facts of a sample, each with the TTL `device_state.fact_ttl_ms`: a changed

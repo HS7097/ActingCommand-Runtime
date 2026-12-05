@@ -1059,8 +1059,10 @@ whose entry names a `device_group` another entry of the file names too is `unsup
 (`alias` the added instance, `keys` its entry's `instances[<alias>].device_group`, `aliases` the
 group's other members), whatever kind the entries are, judged by the entries alone after the
 file's hash and before its assembly, so a dry run, which does not bind the new member yet, and an
-apply answer alike; the restart path's check-config judges the file. The first member of a group,
-alone in it, is added as any instance. One `ApplyInstanceChange` runs at a time.
+apply answer alike; the restart path's check-config judges the file. An instance counts as added
+when the configuration in use has no entry of its alias, whatever else the file changes, so a file
+that is no one instance's change answers so too. The first member of a group, alone in it, is
+added as any instance. One `ApplyInstanceChange` runs at a time.
 
 **The apply and the dry run** (Workflow #513 B1-1b, since 0.12.132; the coordinator's shape;
 Runtime 0.12.131 serves the dry run alone and refuses every apply `unsupported_change`). An apply
