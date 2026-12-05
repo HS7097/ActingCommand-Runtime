@@ -1164,14 +1164,21 @@ actinglab new <new_root> --build <kept build dir or verified release dir> [--new
     its `device.link`); with `unwatched` (its watch could not start; only a person's self-check
     opens it again, a resume does not) the answer's `next` names `selfcheck`, `emu selfcheck
     <alias>`. A refused apply puts both files back, the configuration's swap first, then the
-    binding file's, each recorded undone; a file of the two another hand replaced leaves both as
-    they are, `swap_not_reversed` naming each such file; `unsupported_change` then takes the
-    restart path with the same pair of parts. `next` naming `instance add` again names the command
-    and the alias alone: the journal keeps no device key. Known limitation: `devices bind` and
-    `devices unbind` alone (binding the same phone again included, which changes its time) still
-    take effect at the next start; until then every dry run is refused `unsupported_change`, so the
-    next `instance add`, an emulator's too, takes the restart path, which applies that binding as
-    well.
+    binding file's, each recorded undone; `unsupported_change` then takes the restart path with the
+    same pair of parts. A file of the two another hand replaced since its swap is left as it is,
+    `swap_not_reversed` naming it (fix round 1, the coordinator's rulings of 12-05): a binding file
+    so replaced still has the configuration put back (what stays is a row of no instance in that
+    file, which a start only notes); a configuration so replaced leaves both files as they are
+    (that configuration may hold the entry the binding file binds). Either way the operation ends
+    `config_refused_by_target` with nothing unfinished and no restart, its `files` listing both
+    files as they are now (each against its version from before the operation, then its
+    `.prev-<ms>` and its part), and `next` names `undo`, which puts back what is still the
+    operation's own and sets its parts aside, another hand's file left as it is. `next` naming
+    `instance add` again names the command and the alias alone: the journal keeps no device key.
+    Known limitation: `devices bind` and `devices unbind` alone (binding the same phone again
+    included, which changes its time) still take effect at the next start; until then every dry
+    run is refused `unsupported_change`, so the next `instance add`, an emulator's too, takes the
+    restart path, which applies that binding as well.
   - **What device drives an instance** (Workflow #479 INST-H, since 0.12.117). `instance device
     <alias> (--handset ios --device-key <key> [--device-group <name>] [--key-salt-env <NAME>] |
     --mumu-index <n> --touch-backend <b> --capture-backend <b>) [--application-id <id>]` changes
@@ -3011,6 +3018,11 @@ the fragment registers, names the command.
   the candidate was composed, nothing held, swapped or journalled) and, for a refused apply whose
   file another hand replaced, the existing `swap_not_reversed` (`files`) as a link of
   `config_refused_by_target`; no code or key is new.
+- **Workflow #513 B1-H2** (since 0.12.134; "An Android handset without a restart"): fix round 1:
+  a refused apply that leaves a file another hand replaced answers `config_refused_by_target` with
+  the existing `files` (each file of the two swaps as it is now, its `.prev-<ms>` and its part)
+  beside the `swap_not_reversed` link of each such file, and the existing `next` with `undo`; no
+  code or key is new.
 - **#503 INST-DISK** (since 0.12.132; "The state disk before a restart"): `install_refusal`
   `state_disk_low` (`path`, `free_bytes`, `limit_bytes`) and `state_disk_unreadable` (`path`,
   `limit_bytes`, the read's failure as the cause), of `install_update_plan`,

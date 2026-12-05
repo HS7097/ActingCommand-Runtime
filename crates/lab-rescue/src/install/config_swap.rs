@@ -781,6 +781,14 @@ pub(crate) fn replaced(operation: &Operation<'_>, n: usize) -> Result<Option<Out
     ))
 }
 
+/// Workflow #513 B1-H2 fix round 1 (the coordinator's ruling 62 of 12-05): the files of the swap
+/// step `n` of `operation` as they are now ([`file_records`]), for the answer of a refused apply
+/// that leaves a file another hand replaced.
+pub(crate) fn swap_files(operation: &Operation<'_>, n: usize) -> Result<Vec<Record>, Outcome> {
+    let intent = operation.intent::<SwapIntent>(n)?;
+    Ok(file_records(operation.paths(), &intent))
+}
+
 /// Workflow #479 INST-H fix round 1: the files of the swap `intent` as `swap_not_reversed` reports
 /// them (`files` records): the file itself against its version from before the operation
 /// (`expected_sha256`; `state` `ok` when it holds it, `sha256_mismatch` when it holds another,

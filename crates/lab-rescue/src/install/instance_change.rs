@@ -50,13 +50,16 @@
 //!   stages and swaps the private binding file, its swap before the configuration's
 //!   (`config_swap::BindingsSwap`), and the step names it (`bindings_swap`). The checks stay three
 //!   (ruling 50: with the binding file swapped first, the three passing say it is in place too). A
-//!   refused apply puts both back, the configuration first ([`refused_apply`]); a file of the two
-//!   another hand replaced leaves both as they are. Every stop resumes and undoes as above: between
-//!   the two swaps `op resume` swaps the configuration in and sends the apply, `undo` puts the
-//!   binding file back. The checks also read the handset's link (`device.link` of the fact
-//!   snapshot); `unwatched`, which only a person's self-check opens again (ruling 61), has the
-//!   answer's `next` name `emu selfcheck <alias>` ([`finished`]). `next` naming `instance add`
-//!   again names the command and the alias alone (ruling 52: the journal keeps no device key).
+//!   refused apply puts both back, the configuration first ([`refused_apply`]). Fix round 1 (ruling
+//!   62): a binding file another hand replaced is left as it is and the configuration put back all
+//!   the same; a configuration another hand replaced leaves both as they are; either ends refused,
+//!   its answer listing both files as they are now (`files`) and naming the undo (`next`). Every
+//!   stop resumes and undoes as above: between the two swaps `op resume` swaps the configuration in
+//!   and sends the apply, `undo` puts the binding file back. The checks also read the handset's
+//!   link (`device.link` of the fact snapshot, `super::runtime::config_seen`); `unwatched`, which
+//!   only a person's self-check opens again (ruling 61), has the answer's `next` name `emu
+//!   selfcheck <alias>` ([`finished`]). `next` naming `instance add` again names the command and
+//!   the alias alone (ruling 52: the journal keeps no device key).
 
 use super::config_swap::{self, Candidate};
 use super::deploy::StepEnd;
@@ -475,9 +478,15 @@ fn verify(
 /// operation ends `config_refused_by_target` caused by the refusal; found by `op resume` with the
 /// problem the restart path answers and the file put back, its `next` names `instance add` again.
 /// Workflow #513 B1-H2 (the coordinator's rulings of 12-05, 51): an Android handset's two swaps,
-/// the configuration's first, then the binding file's ([`ApplyIntent::swaps`]); either file
-/// another hand replaced leaves both as they are, each such file named; a swap recorded undone (by
-/// an earlier run stopped between the two) is not put back again.
+/// the configuration's first, then the binding file's ([`ApplyIntent::swaps`]); a swap recorded
+/// undone (by an earlier run stopped between the two) is not put back again. Fix round 1 (ruling
+/// 62): a binding file another hand replaced is left as it is and the configuration is put back
+/// all the same (what stays is a row of no instance in that other file, which a start only notes);
+/// a configuration another hand replaced leaves both as they are (that configuration may hold the
+/// entry the binding file binds). Either way the operation ends refused with nothing unfinished and
+/// no restart, each such file named, the refusal's `files` listing both files as they are now and
+/// `next` naming the undo. Each swap put back and recorded undone lets the host stop there
+/// (`Host::after_undone`, a test's crash).
 fn refused_apply(
     operation: &mut Operation<'_>,
     n: usize,
@@ -512,29 +521,49 @@ fn refused_apply(
     let mut replaced = Vec::new();
     for &swap in &swaps {
         if let Some(found) = config_swap::replaced(operation, swap)? {
-            replaced.push(found);
+            replaced.push((swap, found));
+        }
+    }
+    // Fix round 1 (ruling 62): a configuration another hand replaced keeps both files as they are;
+    // otherwise each swap still the operation's own is put back, the configuration's first.
+    let configuration_replaced = replaced.iter().any(|(swap, _)| *swap == intent.swap);
+    if !configuration_replaced {
+        for &swap in &swaps {
+            let left = replaced.iter().any(|(other, _)| *other == swap);
+            let undone = operation
+                .journal()
+                .steps
+                .get(swap.saturating_sub(1))
+                .is_some_and(|step| step.state == StepState::Undone);
+            if left || undone {
+                continue;
+            }
+            config_swap::put_back(operation, swap)
+                .map_err(|failure| failure.joined(CauseRelation::CausedBy, refused.clone()))?;
+            operation.undone(swap, Some(json!({"put_back": true})))?;
+            host.after_undone(operation.id(), swap)?;
         }
     }
     if !replaced.is_empty() {
-        evidence[PUT_BACK] = Value::Bool(false);
-        operation.close_with_end(n, evidence);
-        let refusal = replaced.into_iter().fold(refusal, |refusal, found| {
+        let mut refusal = replaced.into_iter().fold(refusal, |refusal, (_, found)| {
             refusal.joined(CauseRelation::Related, found)
         });
-        return Ok(StepEnd::Ends(refusal, Map::new()));
-    }
-    for swap in swaps {
-        let undone = operation
-            .journal()
-            .steps
-            .get(swap.saturating_sub(1))
-            .is_some_and(|step| step.state == StepState::Undone);
-        if undone {
-            continue;
+        let mut members = Map::new();
+        // Ruling 62: an Android handset's two files as they are now, and the undo.
+        if intent.bindings_swap.is_some() {
+            let mut files = Vec::new();
+            for &swap in &swaps {
+                files.extend(config_swap::swap_files(operation, swap)?);
+            }
+            refusal = refusal.files(files);
+            members.insert(
+                "next".to_owned(),
+                json!({"undo": undo_words(operation.paths(), operation.id())}),
+            );
         }
-        config_swap::put_back(operation, swap)
-            .map_err(|failure| failure.joined(CauseRelation::CausedBy, refused.clone()))?;
-        operation.undone(swap, Some(json!({"put_back": true})))?;
+        evidence[PUT_BACK] = Value::Bool(false);
+        operation.close_with_end(n, evidence);
+        return Ok(StepEnd::Ends(refusal, members));
     }
     evidence[PUT_BACK] = Value::Bool(true);
     operation.close_with_end(n, evidence);
@@ -645,6 +674,19 @@ pub(crate) fn applied(host: &dyn Host, paths: &Paths, operation_id: &str) -> Val
         .unwrap_or(Value::Null)
 }
 
+/// The undo of the operation `operation_id` of the root `paths`, as `next` names it (the rescue
+/// module answers it in its own words, `undo <id>`).
+fn undo_words(paths: &Paths, operation_id: &str) -> Value {
+    json!([
+        "install",
+        "undo",
+        "--root",
+        paths.plain,
+        "--operation",
+        operation_id
+    ])
+}
+
 /// Fix round 1 (ruling 35): what the end of the `config_replace` `journal` (the operation
 /// `operation_id` of the root `paths`) whose step `apply_change` is done answers beside its
 /// members: what that step recorded, as the checks after the change (`post_check`), and, when it
@@ -670,17 +712,7 @@ pub(crate) fn finished(
                 "up".to_owned(),
                 json!(["install", "start", "--root", paths.plain]),
             );
-            next.insert(
-                "undo".to_owned(),
-                json!([
-                    "install",
-                    "undo",
-                    "--root",
-                    paths.plain,
-                    "--operation",
-                    operation_id
-                ]),
-            );
+            next.insert("undo".to_owned(), undo_words(paths, operation_id));
         }
         Some(verified) => {
             if verified.get(LINK).and_then(Value::as_str)

@@ -38,6 +38,20 @@
 //   while another take of the lock is refused at once during its swaps (the lock is held), and
 //   succeeds after it;
 // - `b1h2_t9_an_ios_handset_takes_the_restart`: no dry run, the restart path's steps.
+// Fix round 1 (the coordinator's rulings 62 to 64 of 12-05):
+// - `b1h2_t10_a_binding_file_another_hand_replaced_has_the_configuration_put_back`: the binding
+//   file rewritten by another hand before a refused apply: the configuration put back, that file
+//   left, the operation ended refused with nothing unfinished and no restart, `files` listing both
+//   files as they are and `next` naming the undo, which leaves both so;
+// - `b1h2_t11_a_configuration_another_hand_replaced_leaves_both_files`: the configuration
+//   rewritten by another hand: both files left, ended refused the same way; the undo named puts
+//   the binding file back and leaves that configuration;
+// - `b1h2_t12_a_stop_after_the_configuration_is_put_back_resumes_to_the_refusal`: stopped once the
+//   configuration's swap is put back and recorded: the configuration old, the binding file still
+//   binding the phone; `op resume` puts the binding file back and ends with the apply's refusal
+//   (the order of the two put-backs pinned: the other order leaves no row at that stop);
+// - `b1h2_t13_the_link_is_read_from_the_fact_snapshot_by_instance_id`: the records of a fact
+//   snapshot read as the checks read them: an instance's `device.link` found by its instance id.
 // The machine is the fake host of `fixture.rs` with its fake Runtime and fake clock: no device, no
 // emulator, no sleep; every root is a temporary folder with neutral files, every key made up.
 
@@ -47,14 +61,20 @@ use super::fixture::{
 };
 use super::host::RunningImage;
 use super::lock::WriterLock;
+use super::runtime::config_seen;
 use super::state::Paths;
 use crate::agent_channel::Answer as Answered;
 use crate::codes::InstallLocation;
 use crate::rescue::{self, Context};
+use actingcommand_contract::{
+    DeviceLinkState, FactScalar, FactValue, InstanceId, OriginModule, RuntimeFactRecord,
+    RuntimeFactScope,
+};
 use actingcommand_lab_ops::devices::{AcibCall, AcibRun, AdbRun, Against, ListRequest};
 use actingcommand_lab_ops::initiator::Initiator;
 use serde_json::{Map, Value, json};
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -594,6 +614,134 @@ const HOT_STEPS: [(&str, &str); 5] = [
     ("swap_file", "config"),
     ("apply_change", "-"),
 ];
+/// The step of the configuration's swap in [`HOT_STEPS`].
+const CONFIG_SWAP: usize = 4;
+
+/// The rows of [`step_rows`] for the steps of [`HOT_STEPS`], each in its state of `states`.
+fn hot_rows(states: [&str; 5]) -> Vec<(String, &'static str, String)> {
+    HOT_STEPS
+        .iter()
+        .zip(states)
+        .map(|(&(kind, on), state)| (String::from(kind), on, state.to_owned()))
+        .collect()
+}
+
+/// Fix round 1: another hand's rewrite of the file at `path` (one more line end, so neither the
+/// version before the command nor the operation's); the bytes it leaves.
+fn rewrite(path: &Path) -> Vec<u8> {
+    let mut bytes = fs::read(path).expect("the file another hand rewrites");
+    bytes.extend_from_slice(b"\n");
+    fs::write(path, &bytes).expect("another hand's write");
+    bytes
+}
+
+/// A file's name, as the end of the paths an answer names it by.
+fn name_of(path: &Path) -> String {
+    path.file_name()
+        .expect("a file name")
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// Fix round 1 (ruling 62): the record of the answer's `files` (its top outcome's) whose path ends
+/// with `name`.
+fn file_record<'a>(line: &'a Value, name: &str) -> &'a Value {
+    top_value(line, "files")
+        .as_array()
+        .and_then(|records| {
+            records.iter().find(|record| {
+                record["path"]
+                    .as_str()
+                    .is_some_and(|path| path.ends_with(name))
+            })
+        })
+        .unwrap_or_else(|| panic!("a record of {name}: {line}"))
+}
+
+/// Fix round 1 (ruling 62): whether the first file the outcome `swap_not_reversed` in `line` names
+/// is the one of `name`.
+fn left_file_is(line: &Value, name: &str) -> bool {
+    refusal_of(&line["outcome"], "swap_not_reversed")
+        .and_then(|left| left["values"]["files"][0]["path"].as_str())
+        .is_some_and(|path| path.ends_with(name))
+}
+
+/// The SHA-256 (lowercase hex) a journal's swap of the binding file puts in place.
+fn binding_swap_sha256(journal: &Value) -> String {
+    journal["steps"]
+        .as_array()
+        .and_then(|steps| {
+            steps
+                .iter()
+                .find(|step| step["kind"] == "swap_file" && step["intent"]["dst"] != CONFIG)
+        })
+        .and_then(|step| step["intent"]["sha256"].as_str())
+        .unwrap_or_else(|| panic!("the binding file's swap: {journal}"))
+        .to_owned()
+}
+
+/// The apply refused `unsupported_change` (a problem the restart path answers) once another hand
+/// rewrote, after both swaps, the file `rewritten` names (from the root); `instance add`'s line and
+/// exit code, and the bytes that hand left.
+fn refused_after_another_hand(
+    host: &FakeHost,
+    root: &Path,
+    rewritten: fn(&Path) -> PathBuf,
+) -> (Value, u8, Vec<u8>) {
+    let other = Rc::new(RefCell::new(Vec::new()));
+    {
+        let other = Rc::clone(&other);
+        let watched = root.to_path_buf();
+        *host.on_step.borrow_mut() = Some(Box::new(move |n| {
+            if n == CONFIG_SWAP {
+                *other.borrow_mut() = rewrite(&rewritten(&watched));
+            }
+        }));
+    }
+    host.runtime.changes.borrow_mut().extend([
+        FakeChange::Judged(Skip::Nothing),
+        FakeChange::Refused("unsupported_change"),
+    ]);
+    let (line, exit) = add(host, root);
+    host.on_step.replace(None);
+    let left = other.borrow().clone();
+    (line, exit, left)
+}
+
+/// Fix round 1 (ruling 62): the refusal both cases end with: the apply's refusal, the operation
+/// done with nothing unfinished, no restart, `next` naming the undo of the one operation written
+/// since `before`; that operation's id and journal.
+fn ended_refused(
+    host: &FakeHost,
+    root: &Path,
+    before: &[(String, Value)],
+    line: &Value,
+) -> (String, Value) {
+    assert_eq!(top_code(line), "install_command_refused", "{line}");
+    assert_eq!(
+        top_value(line, "install_refusal"),
+        "config_refused_by_target",
+        "{line}"
+    );
+    let refused = link_of(&line["outcome"], "instance_change_refused").expect("the refusal");
+    assert_eq!(
+        refused["values"]["instance_change_problem"], "unsupported_change",
+        "{line}"
+    );
+    let written = new_replaces(root, before);
+    assert_eq!(written.len(), 1, "{written:?}");
+    let (id, journal) = written[0].clone();
+    assert_eq!(
+        line["next"],
+        json!({"undo": ["undo", id.clone()]}),
+        "{line}"
+    );
+    let evidence = &step_of(&journal, "apply_change")["evidence"];
+    assert_eq!(evidence["put_back"], json!(false), "{journal}");
+    assert!(!unfinished(root));
+    assert_eq!(request_words(host), ["dry run", "apply"]);
+    (id, journal)
+}
 
 #[test]
 fn b1h2_t1_the_binding_file_is_swapped_before_the_configuration() {
@@ -1315,5 +1463,249 @@ fn b1h2_t9_an_ios_handset_takes_the_restart() {
     assert_eq!(
         host.runtime.pause_of(IOS_PHONE).as_deref(),
         Some(ADDED_REASON)
+    );
+}
+
+#[test]
+fn b1h2_t10_a_binding_file_another_hand_replaced_has_the_configuration_put_back() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let root = running(temp.path(), "bindings-replaced", &host, APPLIES);
+    let old = fs::read(root.join(CONFIG)).expect("the configuration");
+    let before = journals(&root);
+    // Between the swaps and the apply another hand writes the binding file again whole, as a
+    // `devices bind` of another phone would (the operation's row read with it).
+    let (line, exit, other) = refused_after_another_hand(&host, &root, |at| {
+        binding_file(at).expect("the binding file")
+    });
+    assert_eq!(exit, 1, "{line}");
+    let (id, journal) = ended_refused(&host, &root, &before, &line);
+
+    // Ruling 62: the configuration put back all the same; that hand's binding file left, named.
+    assert_eq!(fs::read(root.join(CONFIG)).expect("the configuration"), old);
+    let file = binding_file(&root).expect("the other hand's binding file");
+    let name = name_of(&file);
+    assert_eq!(fs::read(&file).expect("the binding file"), other);
+    assert!(left_file_is(&line, &name), "{line}");
+    assert_eq!(
+        step_rows(&journal),
+        hot_rows(["done", "done", "done", "undone", "done"]),
+        "{journal}"
+    );
+    // Both files as they are now: the configuration the one from before, the binding file that
+    // hand's.
+    let config = file_record(&line, CONFIG);
+    assert_eq!(config["state"], "ok", "{line}");
+    assert_eq!(
+        config["actual_sha256"],
+        format!("sha256:{}", sha256_hex(&old)),
+        "{line}"
+    );
+    let bindings = file_record(&line, &name);
+    assert_eq!(
+        bindings["actual_sha256"],
+        format!("sha256:{}", sha256_hex(&other)),
+        "{line}"
+    );
+
+    // The undo named leaves both so: nothing of that hand's file is the operation's own.
+    let (undone, exit) = rescue_line(&host, &root, "undo", json!({"op": id}));
+    assert_eq!(exit, 0, "{undone}");
+    assert_eq!(top_code(&undone), "install_command_done", "{undone}");
+    assert_eq!(fs::read(root.join(CONFIG)).expect("the configuration"), old);
+    assert_eq!(fs::read(&file).expect("the binding file"), other);
+    assert!(!unfinished(&root));
+}
+
+#[test]
+fn b1h2_t11_a_configuration_another_hand_replaced_leaves_both_files() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let root = running(temp.path(), "config-replaced", &host, APPLIES);
+    let old = fs::read(root.join(CONFIG)).expect("the configuration");
+    let before = journals(&root);
+    let (line, exit, other) = refused_after_another_hand(&host, &root, |at| at.join(CONFIG));
+    assert_eq!(exit, 1, "{line}");
+    let (id, journal) = ended_refused(&host, &root, &before, &line);
+
+    // Ruling 62: both left: that hand's configuration, named; the operation's binding file.
+    assert_eq!(
+        fs::read(root.join(CONFIG)).expect("the configuration"),
+        other
+    );
+    assert!(left_file_is(&line, CONFIG), "{line}");
+    assert!(binds_phone(&root), "{:?}", binding_rows(&root));
+    let file = binding_file(&root).expect("the operation's binding file");
+    let name = name_of(&file);
+    let ours = binding_swap_sha256(&journal);
+    assert_eq!(
+        sha256_hex(&fs::read(&file).expect("the binding file")),
+        ours
+    );
+    assert_eq!(
+        step_rows(&journal),
+        rows_in(&HOT_STEPS, "done"),
+        "{journal}"
+    );
+    // Both files as they are now: that hand's configuration against the one from before, the
+    // binding file the operation's, where there was none before.
+    let config = file_record(&line, CONFIG);
+    assert_eq!(config["state"], "sha256_mismatch", "{line}");
+    assert_eq!(
+        config["expected_sha256"],
+        format!("sha256:{}", sha256_hex(&old)),
+        "{line}"
+    );
+    assert_eq!(
+        config["actual_sha256"],
+        format!("sha256:{}", sha256_hex(&other)),
+        "{line}"
+    );
+    let bindings = file_record(&line, &name);
+    assert_eq!(
+        bindings["actual_sha256"],
+        format!("sha256:{ours}"),
+        "{line}"
+    );
+    assert!(bindings["expected_sha256"].is_null(), "{line}");
+
+    // The undo named puts the binding file back (none, as before the command) and leaves that
+    // hand's configuration.
+    let (undone, exit) = rescue_line(&host, &root, "undo", json!({"op": id}));
+    assert_eq!(exit, 0, "{undone}");
+    assert_eq!(top_code(&undone), "install_command_done", "{undone}");
+    assert!(binding_file(&root).is_none(), "{:?}", binding_rows(&root));
+    assert_eq!(
+        fs::read(root.join(CONFIG)).expect("the configuration"),
+        other
+    );
+    assert!(!unfinished(&root));
+}
+
+#[test]
+fn b1h2_t12_a_stop_after_the_configuration_is_put_back_resumes_to_the_refusal() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let root = running(temp.path(), "put-back-once", &host, APPLIES);
+    let old = fs::read(root.join(CONFIG)).expect("the configuration");
+    let before = journals(&root);
+    host.runtime.changes.borrow_mut().extend([
+        FakeChange::Judged(Skip::Nothing),
+        FakeChange::Refused("unsupported_change"),
+    ]);
+    // Stopped once the configuration's swap is put back and recorded undone.
+    host.crash_after_undone.set(Some(CONFIG_SWAP));
+    let (line, exit) = add(&host, &root);
+    assert_ne!(exit, 0, "{line}");
+    assert_eq!(top_code(&line), "install_operation_interrupted", "{line}");
+    assert!(unfinished(&root));
+
+    // Ruling 63: there the configuration is the old one and the binding file still has the phone's
+    // row (put back the other way round, this stop would leave no row).
+    assert_eq!(fs::read(root.join(CONFIG)).expect("the configuration"), old);
+    assert!(entry_of(&root, PHONE).is_none());
+    assert!(binds_phone(&root), "{:?}", binding_rows(&root));
+    let written = new_replaces(&root, &before);
+    assert_eq!(written.len(), 1, "{written:?}");
+    let id = written[0].0.clone();
+    assert_eq!(
+        step_rows(&written[0].1),
+        hot_rows(["done", "done", "done", "undone", "started"]),
+        "{written:?}"
+    );
+
+    // `op resume` puts the binding file back too and ends with the apply's refusal.
+    let (resumed, exit) = rescue_line(&host, &root, "op resume", json!({"op": id.clone()}));
+    assert_eq!(exit, 1, "{resumed}");
+    assert_eq!(top_code(&resumed), "install_command_refused", "{resumed}");
+    assert_eq!(
+        top_value(&resumed, "install_refusal"),
+        "config_refused_by_target",
+        "{resumed}"
+    );
+    let refused = link_of(&resumed["outcome"], "instance_change_refused").expect("the refusal");
+    assert_eq!(
+        refused["values"]["instance_change_problem"], "unsupported_change",
+        "{resumed}"
+    );
+    assert_eq!(
+        resumed["next"]["instance_add"],
+        json!(["instance", "add", PHONE]),
+        "{resumed}"
+    );
+    assert_as_before(&root, &old, "resumed");
+    let journal = journal_now(&root, &id);
+    assert_eq!(
+        step_rows(&journal),
+        hot_rows(["done", "done", "undone", "undone", "done"]),
+        "{journal}"
+    );
+    assert_eq!(
+        step_of(&journal, "apply_change")["evidence"]["put_back"],
+        json!(true),
+        "{journal}"
+    );
+    assert!(!unfinished(&root));
+    assert_eq!(request_words(&host), ["dry run", "apply"]);
+}
+
+#[test]
+fn b1h2_t13_the_link_is_read_from_the_fact_snapshot_by_instance_id() {
+    let id =
+        |text: &str| -> InstanceId { serde_json::from_value(json!(text)).expect("an instance id") };
+    let record = |scope: RuntimeFactScope, name: &str, value: FactValue| RuntimeFactRecord {
+        scope,
+        key: name.to_owned(),
+        value,
+        observed_at_unix_ms: 1_800_000_000_000,
+        source: OriginModule::Runtime,
+        ttl_ms: None,
+    };
+    let unwatched = DeviceLinkState::Unwatched.as_str();
+    let selection = key("513c");
+    let records = [
+        // A handset's link as the Runtime records it (`contracts/runtime-fact-store.md`), its key
+        // spelled as there.
+        record(
+            RuntimeFactScope::Instance {
+                instance_id: id(ID_B),
+            },
+            "device.link",
+            FactValue::String(unwatched.to_owned()),
+        ),
+        // Another fact of an instance, and a link of no instance: neither is a handset's link.
+        record(
+            RuntimeFactScope::Instance {
+                instance_id: id(ID_A),
+            },
+            "device.connected",
+            FactValue::Boolean(false),
+        ),
+        record(
+            RuntimeFactScope::Runtime,
+            "device.link",
+            FactValue::String(DeviceLinkState::Device.as_str().to_owned()),
+        ),
+        record(
+            RuntimeFactScope::Runtime,
+            "config.selection",
+            FactValue::RecordList(vec![BTreeMap::from([(
+                "config_sha256".to_owned(),
+                FactScalar::String(selection.clone()),
+            )])]),
+        ),
+    ];
+    let seen = config_seen(&records).expect("the configuration facts");
+    // By the instance id as the configuration and the journal spell it.
+    assert_eq!(
+        seen.links.get(ID_B).map(String::as_str),
+        Some(unwatched),
+        "{seen:?}"
+    );
+    assert_eq!(seen.links.len(), 1, "{seen:?}");
+    assert_eq!(
+        seen.selection.as_deref(),
+        Some(selection.as_str()),
+        "{seen:?}"
     );
 }

@@ -91,6 +91,11 @@ const NOTED_VARIABLE_KEY: &str = "variable";
 /// Key of the instance-scoped runtime fact that carries the package name the device
 /// reported in the foreground (slice #316-B3).
 pub const APPLICATION_FOREGROUND_FACT_KEY: &str = "application.foreground";
+/// Key of the instance-scoped runtime fact that carries a bound handset's link state, a
+/// `DeviceLinkState` as a string (Workflow #398 RD-2, `contracts/runtime-fact-store.md`).
+/// Workflow #513 B1-H2 fix round 1: one name for its writer, the runtime host, and its reader after
+/// an apply, the Lab's rescue module.
+pub const DEVICE_LINK_FACT_KEY: &str = "device.link";
 /// Key families accepted for runtime facts. None of them overlaps the
 /// instance-fact families validated by `crate::fact`.
 pub const RUNTIME_FACT_FAMILIES: [&str; 9] = [

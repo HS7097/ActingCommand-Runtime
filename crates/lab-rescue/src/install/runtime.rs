@@ -15,9 +15,10 @@ use crate::watchdog::start::{self, StartedProcess, Target, TickSeams};
 use actingcommand_contract::outcome::{Category, IoOp, Outcome};
 use actingcommand_contract::{
     CONFIG_OVERRIDES_FACT_KEY, CONFIG_PARAMETERS_FACT_PREFIX, CONFIG_SELECTION_FACT_KEY,
-    CONFIG_START_FACT_KEY, ControlGateCode, FactScalar, FactValue, InstanceChange, OwnerEpoch,
-    RuntimeFactScope, RuntimeReceiptState, RuntimeResult, ScheduleCandidateEligibility,
-    SchedulingPauseExpectation, SchedulingPauseMode, SchedulingPauseReason, SchedulingPauseScope,
+    CONFIG_START_FACT_KEY, ControlGateCode, DEVICE_LINK_FACT_KEY, FactScalar, FactValue,
+    InstanceChange, OwnerEpoch, RuntimeFactRecord, RuntimeFactScope, RuntimeReceiptState,
+    RuntimeResult, ScheduleCandidateEligibility, SchedulingPauseExpectation, SchedulingPauseMode,
+    SchedulingPauseReason, SchedulingPauseScope,
 };
 use actingcommand_lab_ops::initiator::Initiator;
 use actingcommand_runtime_client::{ClientCode, RuntimeClient, SchedulingPauseAnswer};
@@ -125,7 +126,9 @@ impl RuntimeSeen {
 /// the Runtime uses, the `config_sha256` (`sha256:<hex>`) of its `config.selection` fact's row
 /// (`selection`; `None` when it records none). Workflow #513 B1-H2: and, from the same snapshot,
 /// each bound handset's link (`links`: the `device.link` instance fact's state by instance id,
-/// `contracts/runtime-fact-store.md`; an instance with none is not listed).
+/// `contracts/runtime-fact-store.md`; an instance with none is not listed). Fix round 1: read from
+/// the snapshot's records by [`config_seen`], the key the contract's, which the runtime host writes
+/// by.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct ConfigSeen {
     pub(crate) instructions: Vec<(String, String)>,
@@ -136,10 +139,61 @@ pub(crate) struct ConfigSeen {
     pub(crate) links: BTreeMap<String, String>,
 }
 
-/// Workflow #513 B1-H2: the instance fact that holds a bound handset's link
-/// (`contracts/runtime-fact-store.md`, `device.link`; the Runtime's own name for it lies in the
-/// runtime host, which the Lab does not depend on).
-const DEVICE_LINK_FACT_KEY: &str = "device.link";
+/// Workflow #513 B1-H2 fix round 1 (the coordinator's ruling 64 of 12-05): what the records of a
+/// runtime fact snapshot say of the configuration ([`ConfigSeen`]), with nothing else read: each
+/// record of a key it knows read as above, every other one passed over. A row of
+/// `host.config_overrides` that cannot be written as JSON is the failure.
+pub(crate) fn config_seen(records: &[RuntimeFactRecord]) -> Result<ConfigSeen, Outcome> {
+    let mut seen = ConfigSeen::default();
+    for record in records {
+        // Workflow #513 B1-H2: a bound handset's link, by its instance id.
+        if record.key == DEVICE_LINK_FACT_KEY
+            && let RuntimeFactScope::Instance { instance_id } = &record.scope
+            && let FactValue::String(state) = &record.value
+            && let Ok(Value::String(id)) = serde_json::to_value(instance_id)
+        {
+            seen.links.insert(id, state.clone());
+            continue;
+        }
+        let FactValue::RecordList(rows) = &record.value else {
+            continue;
+        };
+        if record.key == CONFIG_OVERRIDES_FACT_KEY {
+            for row in rows {
+                if let (Some(key), Some(value)) = (
+                    scalar_text(row.get("config_key")),
+                    scalar_text(row.get("value_json")),
+                ) {
+                    seen.instructions.push((key, value));
+                }
+                // Workflow #479 INST-H fix round 1: the row whole, as a start restores it.
+                seen.instruction_rows.push(
+                    serde_json::to_value(row)
+                        .map_err(|error| super::files::json_failure(&error))?,
+                );
+            }
+        } else if record.key.starts_with(CONFIG_PARAMETERS_FACT_PREFIX) {
+            for row in rows {
+                if let (Some(key), Some(source)) =
+                    (scalar_text(row.get("key")), scalar_text(row.get("source")))
+                {
+                    seen.sources.insert(key, source);
+                }
+            }
+        } else if record.key == CONFIG_START_FACT_KEY
+            && let Some(row) = rows.first()
+        {
+            seen.start = Some(start_row(row));
+        } else if record.key == CONFIG_SELECTION_FACT_KEY
+            && let Some(row) = rows.first()
+        {
+            // Workflow #513 B1-2: the file the Runtime uses.
+            seen.selection = scalar_text(row.get("config_sha256"));
+        }
+    }
+    seen.instructions.sort();
+    Ok(seen)
+}
 
 /// Workflow #513 B1-2 (`contracts/runtime-interface.md`, "Changing one instance while the Runtime
 /// runs"): why an `ApplyInstanceChange` gave no change.
@@ -469,55 +523,7 @@ impl RuntimeLink for SystemRuntime {
         let snapshot = client
             .runtime_fact_snapshot()
             .map_err(|error| error.outcome())?;
-        let mut seen = ConfigSeen::default();
-        for record in &snapshot.records {
-            // Workflow #513 B1-H2: a bound handset's link, by its instance id.
-            if record.key == DEVICE_LINK_FACT_KEY
-                && let RuntimeFactScope::Instance { instance_id } = &record.scope
-                && let FactValue::String(state) = &record.value
-                && let Ok(Value::String(id)) = serde_json::to_value(instance_id)
-            {
-                seen.links.insert(id, state.clone());
-                continue;
-            }
-            let FactValue::RecordList(rows) = &record.value else {
-                continue;
-            };
-            if record.key == CONFIG_OVERRIDES_FACT_KEY {
-                for row in rows {
-                    if let (Some(key), Some(value)) = (
-                        scalar_text(row.get("config_key")),
-                        scalar_text(row.get("value_json")),
-                    ) {
-                        seen.instructions.push((key, value));
-                    }
-                    // Workflow #479 INST-H fix round 1: the row whole, as a start restores it.
-                    seen.instruction_rows.push(
-                        serde_json::to_value(row)
-                            .map_err(|error| super::files::json_failure(&error))?,
-                    );
-                }
-            } else if record.key.starts_with(CONFIG_PARAMETERS_FACT_PREFIX) {
-                for row in rows {
-                    if let (Some(key), Some(source)) =
-                        (scalar_text(row.get("key")), scalar_text(row.get("source")))
-                    {
-                        seen.sources.insert(key, source);
-                    }
-                }
-            } else if record.key == CONFIG_START_FACT_KEY
-                && let Some(row) = rows.first()
-            {
-                seen.start = Some(start_row(row));
-            } else if record.key == CONFIG_SELECTION_FACT_KEY
-                && let Some(row) = rows.first()
-            {
-                // Workflow #513 B1-2: the file the Runtime uses.
-                seen.selection = scalar_text(row.get("config_sha256"));
-            }
-        }
-        seen.instructions.sort();
-        Ok(seen)
+        config_seen(&snapshot.records)
     }
 
     fn plan(&self, state_root: &Path) -> Result<PlanSeen, Outcome> {

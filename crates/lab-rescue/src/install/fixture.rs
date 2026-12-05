@@ -321,7 +321,8 @@ pub(super) struct FakeHost {
     pub(super) crash_between_renames: Cell<Option<usize>>,
     pub(super) crash_before_retire: Cell<bool>,
     /// Workflow #463 S3-18 fix round 1: stops an `install undo` after it records the step it
-    /// names undone, once (none by default).
+    /// names undone, once (none by default). Workflow #513 B1-H2 fix round 1: or a refused apply
+    /// after it records the swap it names put back.
     pub(super) crash_after_undone: Cell<Option<usize>>,
     pub(super) stopped: RefCell<Vec<(String, usize)>>,
     pub(super) processes: RefCell<Vec<RunningImage>>,
