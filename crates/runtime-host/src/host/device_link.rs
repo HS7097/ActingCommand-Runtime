@@ -35,6 +35,19 @@
 //! - **In flight.** A run whose device failed while its handset is not `device` ends with
 //!   `device_link_lost` (the device failure its cause, [`HostShared::device_link_lost`]); a
 //!   climbing ladder is interrupted (A9, `device_link_hold`).
+//! - **A handset added while the Runtime runs** (Workflow #513 B1-H1, the coordinator's rulings of
+//!   12-05; [`add_handset`]). A bound Android handset an `ApplyInstanceChange` adds joins the
+//!   machine as a start's handsets do, not yet listed, held by its first-start pause like a handset
+//!   paused at a start (its link's restore prepares it as theirs does). No watch runs (the first
+//!   handset): one is opened as the start opens it. One runs: its process lists the handsets
+//!   registered when it started, so a watch that lists the new one is started first and the running
+//!   one is stopped only once the new one runs; a new one that cannot start (or that the provider
+//!   does not open, fix round 1) leaves the running one as it is and only the new handset
+//!   `unwatched` (`device_watch_failed` naming it), until a person's self-check of it asks again at
+//!   the next tick; no other handset changes. The watch
+//!   restarting: its restart lists the handset. The watch failed: the handset is `unwatched` with
+//!   the others, until a person's self-check. A running watch whose stop cannot be confirmed, and a
+//!   reader that cannot start, are fatal, as at a tick. One gate orders every opening of a watch.
 //!
 //! No record names a device serial: a handset is its label `handset:<alias>`.
 
@@ -144,6 +157,24 @@ pub(super) enum WatchAction {
     Restart { problem: DeviceWatchProblem },
     /// `device_watch_failed`; every handset is then `unwatched` (its own `Waiting`).
     Failed { problem: DeviceWatchProblem },
+    /// Workflow #513 B1-H1: a person's self-check of a handset the running watch does not list:
+    /// start a watch that lists it, and stop the running one once the new one runs.
+    Relist,
+}
+
+/// Workflow #513 B1-H1: what the host does for a handset added while the Runtime runs, by where
+/// the watch stood ([`LinkMachine::add`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Joined {
+    /// No watch runs: open one, as the start does.
+    Open,
+    /// A watch runs that does not list the handset: start one that does, then stop the running
+    /// one.
+    Relist,
+    /// The watch restarts at its time and lists the handset then.
+    Waits,
+    /// The watch failed: the handset is `unwatched` (its own `Waiting`).
+    Unwatched(LinkActions),
 }
 
 /// The actions of one step of [`LinkMachine`], the watch's first.
@@ -169,6 +200,12 @@ pub(super) struct LinkMachine {
     watch: Option<WatchState>,
     /// The monotonic times of the watch's restarts that are still within the window.
     restarts: VecDeque<u64>,
+    /// Workflow #513 B1-H1: the handsets added while the watch ran, which its process does not list
+    /// (it lists the handsets registered when it started), until a watch that lists them runs.
+    unlisted: BTreeSet<InstanceId>,
+    /// Workflow #513 B1-H1: a person's self-check of an unlisted handset asked for a watch that
+    /// lists it at the next tick.
+    relist_due: bool,
 }
 
 impl LinkMachine {
@@ -192,12 +229,81 @@ impl LinkMachine {
                 .collect(),
             watch: Some(WatchState::Idle),
             restarts: VecDeque::new(),
+            unlisted: BTreeSet::new(),
+            relist_due: false,
         }
     }
 
     /// Whether the machine watches any handset.
     pub(super) fn watches_handsets(&self) -> bool {
         !self.handsets.is_empty()
+    }
+
+    /// Workflow #513 B1-H1 (the coordinator's rulings 45, 46): the bound handset `instance_id`
+    /// (`alias`), added while the Runtime runs, joins the machine not yet listed, as a start's
+    /// handsets do; what the host does for it by where the watch stands ([`Joined`]). A running
+    /// watch does not list it until one that does runs.
+    pub(super) fn add(&mut self, instance_id: InstanceId, alias: String) -> Joined {
+        let mut handset = HandsetLink {
+            alias,
+            state: None,
+            waiting: None,
+            restore: Restore::Idle,
+            kicked: false,
+        };
+        let joined = match self.watch {
+            None | Some(WatchState::Idle) => Joined::Open,
+            Some(WatchState::Running) => {
+                self.unlisted.insert(instance_id);
+                Joined::Relist
+            }
+            Some(WatchState::Restarting { .. }) => Joined::Waits,
+            Some(WatchState::Failed) => {
+                let mut links = Vec::new();
+                unwatch(instance_id, &mut handset, &mut links);
+                Joined::Unwatched(LinkActions { watch: None, links })
+            }
+        };
+        self.handsets.insert(instance_id, handset);
+        joined
+    }
+
+    /// Workflow #513 B1-H1: whether a watch runs that does not list a handset the machine has.
+    pub(super) fn relists(&self) -> bool {
+        self.watch == Some(WatchState::Running) && !self.unlisted.is_empty()
+    }
+
+    /// Workflow #513 B1-H1 (the coordinator's ruling 45): a watch that would list the unlisted
+    /// handsets could not start. The running watch goes on; each unlisted handset is `unwatched`
+    /// (its own `Waiting`) until a person's self-check of it. Those handsets (id, alias), for the
+    /// failure's records.
+    pub(super) fn relist_failed(&mut self) -> (LinkActions, Vec<(InstanceId, String)>) {
+        let mut actions = LinkActions::default();
+        let mut unwatched = Vec::new();
+        for instance_id in &self.unlisted {
+            if let Some(handset) = self.handsets.get_mut(instance_id) {
+                unwatched.push((*instance_id, handset.alias.clone()));
+                unwatch(*instance_id, handset, &mut actions.links);
+            }
+        }
+        (actions, unwatched)
+    }
+
+    /// Workflow #513 B1-H1 (the coordinator's ruling 45): a person's self-check of a handset the
+    /// running watch does not list asks for a watch that lists it at the next tick.
+    pub(super) fn relist(&mut self, instance_id: InstanceId) {
+        if self.watch == Some(WatchState::Running) && self.unlisted.contains(&instance_id) {
+            self.relist_due = true;
+        }
+    }
+
+    /// Workflow #513 B1-H1, tests only: the aliases of the handsets the machine has.
+    #[cfg(test)]
+    pub(super) fn aliases(&self) -> BTreeSet<String> {
+        self.handsets
+            .values()
+            .map(|handset| handset.alias.clone())
+            .collect()
     }
 
     /// The alias of a watched handset.
@@ -217,9 +323,12 @@ impl LinkMachine {
             .filter(|state| *state != DeviceLinkState::Device)
     }
 
-    /// The watch opened.
+    /// The watch opened. Workflow #513 B1-H1: its process lists every handset registered, so none
+    /// is unlisted.
     pub(super) fn watch_opened(&mut self) {
         self.watch = Some(WatchState::Running);
+        self.unlisted.clear();
+        self.relist_due = false;
     }
 
     /// The watch could not be started, at the start or at a restart (`spawn_failed`): it is
@@ -302,6 +411,10 @@ impl LinkMachine {
             self.restarts.push_back(now_ms);
             self.watch = Some(WatchState::Running);
             actions.watch = Some(WatchAction::Restart { problem });
+        }
+        // Workflow #513 B1-H1: a restart lists every handset; otherwise a self-check's relist.
+        if std::mem::take(&mut self.relist_due) && actions.watch.is_none() && self.relists() {
+            actions.watch = Some(WatchAction::Relist);
         }
         for (instance_id, handset) in &mut self.handsets {
             let attempt = match handset.restore {
@@ -413,26 +526,34 @@ impl LinkMachine {
         }
     }
 
-    /// The watch is failed: `device_watch_failed`, then every handset `unwatched`.
+    /// The watch is failed: `device_watch_failed`, then every handset `unwatched`. Workflow #513
+    /// B1-H1: no process runs, so none is unlisted; a person's self-check restarts it.
     fn fail_watch(&mut self, problem: DeviceWatchProblem) -> LinkActions {
         self.watch = Some(WatchState::Failed);
+        self.unlisted.clear();
+        self.relist_due = false;
         let mut actions = LinkActions {
             watch: Some(WatchAction::Failed { problem }),
             links: Vec::new(),
         };
         for (instance_id, handset) in &mut self.handsets {
-            handset.state = Some(DeviceLinkState::Unwatched);
-            handset.restore = Restore::Idle;
-            handset.kicked = false;
-            if handset.waiting != Some(DeviceLinkState::Unwatched) {
-                handset.waiting = Some(DeviceLinkState::Unwatched);
-                actions.links.push(LinkAction::Waiting {
-                    instance_id: *instance_id,
-                    state: DeviceLinkState::Unwatched,
-                });
-            }
+            unwatch(*instance_id, handset, &mut actions.links);
         }
         actions
+    }
+}
+
+/// The handset is `unwatched`: its restore and its kick forgotten, and its `Waiting` once.
+fn unwatch(instance_id: InstanceId, handset: &mut HandsetLink, links: &mut Vec<LinkAction>) {
+    handset.state = Some(DeviceLinkState::Unwatched);
+    handset.restore = Restore::Idle;
+    handset.kicked = false;
+    if handset.waiting != Some(DeviceLinkState::Unwatched) {
+        handset.waiting = Some(DeviceLinkState::Unwatched);
+        links.push(LinkAction::Waiting {
+            instance_id,
+            state: DeviceLinkState::Unwatched,
+        });
     }
 }
 
@@ -444,6 +565,19 @@ pub(super) struct DeviceLinks {
     generation: u64,
     stopper: Option<Arc<dyn DeviceLinkWatchStop>>,
     reader: Option<JoinHandle<RuntimeHostResult<()>>>,
+    /// Workflow #513 B1-H1: held by whoever opens a watch (the start, a tick's restart or relist,
+    /// an apply that adds a handset) from its first step to its last, so two never interleave; a
+    /// reader never takes it.
+    gate: Arc<Mutex<()>>,
+}
+
+impl DeviceLinks {
+    /// Workflow #513 B1-H1, tests only: the aliases of the handsets the machine has (the
+    /// coordinator's ruling 49: the members, not their link states, which are observed).
+    #[cfg(test)]
+    pub(super) fn handset_aliases(&self) -> BTreeSet<String> {
+        self.machine.aliases()
+    }
 }
 
 /// One restore preparation queued on a self-check claim (model-398 §4.3).
@@ -514,10 +648,57 @@ fn record_ios_handsets(shared: &Arc<HostShared>) -> RuntimeHostResult<()> {
     Ok(())
 }
 
+/// Workflow #513 B1-H1 (module documentation, the coordinator's rulings 45 to 48): the bound
+/// Android handset `instance_id` (`alias`), added while the Runtime runs, joins the machine, under
+/// the watch's gate; then, by where the watch stands, a watch is opened (none ran), one that lists
+/// it relists it ([`relist_held`]), or nothing (restarting), or the handset is `unwatched` (failed).
+/// Only a fatal failure is returned.
+pub(super) fn add_handset(
+    shared: &Arc<HostShared>,
+    instance_id: InstanceId,
+    alias: &str,
+) -> RuntimeHostResult<()> {
+    let gate = watch_gate(shared)?;
+    let _held = lock(&gate, HostLocation::DeviceLinkWatch)?;
+    let joined = lock(&shared.device_links, HostLocation::DeviceLinkWatch)?
+        .machine
+        .add(instance_id, alias.to_owned());
+    match joined {
+        Joined::Open => open_watch_held(shared, None),
+        Joined::Relist => relist_held(shared),
+        Joined::Waits => Ok(()),
+        Joined::Unwatched(actions) => shared.apply_link_actions(&actions.links),
+    }
+}
+
+/// Workflow #513 B1-H1: the gate every opening of a watch holds.
+fn watch_gate(shared: &HostShared) -> RuntimeHostResult<Arc<Mutex<()>>> {
+    Ok(Arc::clone(
+        &lock(&shared.device_links, HostLocation::DeviceLinkWatch)?.gate,
+    ))
+}
+
+/// The OS text of a watch that could not be started, as the cause of its record.
+fn spawn_cause(error: &actingcommand_device::DeviceError) -> Outcome {
+    Outcome::new(ContractCode::ForeignOsError)
+        .raw_source(RawSource::Os)
+        .raw_text(error.to_string())
+}
+
 /// Opens the watch and starts its reader (`restart` names the problem a restart follows;
 /// `None` at the start). A watch that cannot be started is `device_watch_failed`
 /// (`spawn_failed`), its OS text the cause, and every handset `unwatched`.
 fn open_watch(
+    shared: &Arc<HostShared>,
+    restart: Option<DeviceWatchProblem>,
+) -> RuntimeHostResult<()> {
+    let gate = watch_gate(shared)?;
+    let _held = lock(&gate, HostLocation::DeviceLinkWatch)?;
+    open_watch_held(shared, restart)
+}
+
+/// [`open_watch`], the watch's gate held.
+fn open_watch_held(
     shared: &Arc<HostShared>,
     restart: Option<DeviceWatchProblem>,
 ) -> RuntimeHostResult<()> {
@@ -533,15 +714,83 @@ fn open_watch(
                 .watch_spawn_failed();
             shared.record_device_watch_failed(
                 DeviceWatchProblem::SpawnFailed,
-                Some(
-                    Outcome::new(ContractCode::ForeignOsError)
-                        .raw_source(RawSource::Os)
-                        .raw_text(error.to_string()),
-                ),
+                Some(spawn_cause(&error)),
             )?;
             return shared.apply_link_actions(&actions.links);
         }
     };
+    run_watch(shared, watch, restart)
+}
+
+/// Workflow #513 B1-H1 (the coordinator's rulings 45 and 47): a watch that lists the handsets the
+/// running one does not, under the watch's gate: the new watch is started first, and the running
+/// one is stopped only once the new one runs. A new one that cannot start leaves the running one
+/// as it is and only the unlisted handsets `unwatched`, each with `device_watch_failed`
+/// (`spawn_failed`, its `device_label`, the OS text the cause); so does a provider that opens no
+/// watch (fix round 1, the coordinator's ruling 58; no cause). A running one whose stop cannot be
+/// confirmed is fatal, as at a tick, the new one stopped first; so is a reader that cannot start.
+/// Nothing when no watch runs or every handset is listed (a restart listed them meanwhile).
+fn relist_watch(shared: &Arc<HostShared>) -> RuntimeHostResult<()> {
+    let gate = watch_gate(shared)?;
+    let _held = lock(&gate, HostLocation::DeviceLinkWatch)?;
+    relist_held(shared)
+}
+
+/// [`relist_watch`], the watch's gate held.
+fn relist_held(shared: &Arc<HostShared>) -> RuntimeHostResult<()> {
+    if !lock(&shared.device_links, HostLocation::DeviceLinkWatch)?
+        .machine
+        .relists()
+    {
+        return Ok(());
+    }
+    let watch = match shared.execution()?.open_device_link_watch() {
+        Ok(Some(watch)) => watch,
+        // Fix round 1 (the coordinator's ruling 58): a provider that opens no watch, while the
+        // machine has a handset the running one does not list, fails as one that cannot start.
+        opened => {
+            let error = opened.err();
+            let (actions, unwatched) = lock(&shared.device_links, HostLocation::DeviceLinkWatch)?
+                .machine
+                .relist_failed();
+            for (instance_id, alias) in &unwatched {
+                shared.record_relist_failed(
+                    *instance_id,
+                    alias,
+                    error.as_ref().map(spawn_cause),
+                )?;
+            }
+            return shared.apply_link_actions(&actions.links);
+        }
+    };
+    if let Err(error) = stop_watch(shared) {
+        // The running watch may still run: the Runtime stops, and the new one is not left
+        // running unread.
+        let error = error.into_fatal();
+        return Err(match watch.stopper().stop() {
+            Ok(()) => error,
+            Err(stop) => error.with_related_failure(
+                "device_link_watch_stop",
+                &RuntimeHostError::request(
+                    HostCode::DeviceWatchFailed,
+                    HostLocation::DeviceLinkWatch,
+                    RuntimeErrorCode::BackendOperationFailed,
+                )
+                .with_native_detail(stop.to_string()),
+            ),
+        });
+    }
+    run_watch(shared, watch, None)
+}
+
+/// The opened `watch` runs: the machine's watch is running, its stopper kept and its reader
+/// started under the current generation (`restart` names the problem a restart follows). A reader
+/// that cannot start stops the process and is fatal.
+fn run_watch(
+    shared: &Arc<HostShared>,
+    watch: Box<dyn DeviceLinkWatch>,
+    restart: Option<DeviceWatchProblem>,
+) -> RuntimeHostResult<()> {
     let stopper = watch.stopper();
     let generation = {
         let mut links = lock(&shared.device_links, HostLocation::DeviceLinkWatch)?;
@@ -658,6 +907,7 @@ fn apply(shared: &Arc<HostShared>, actions: LinkActions) -> RuntimeHostResult<()
         Some(WatchAction::Failed { problem }) => {
             shared.record_device_watch_failed(problem, None)?
         }
+        Some(WatchAction::Relist) => relist_watch(shared)?,
         None => {}
     }
     shared.apply_link_actions(&actions.links)
@@ -770,11 +1020,14 @@ impl HostShared {
     }
 
     /// A person's self-check of the handset `instance_id` starts a failed watch again (§4.3).
+    /// Workflow #513 B1-H1 (the coordinator's ruling 45): and asks a running watch that does not
+    /// list it for one that does, at the next tick.
     pub(super) fn device_link_rewatch(&self, instance_id: InstanceId) -> RuntimeHostResult<()> {
         let now_ms = self.monotonic_ms()?;
         let mut links = lock(&self.device_links, HostLocation::DeviceLinkApply)?;
         if links.machine.alias(instance_id).is_some() {
             links.machine.rewatch(now_ms);
+            links.machine.relist(instance_id);
         }
         Ok(())
     }
@@ -1027,6 +1280,29 @@ impl HostShared {
         let outcome = Outcome::new(HostCode::DeviceWatchFailed).device_watch_problem(problem);
         self.record_device_link_observed(
             self.events.system_links()?,
+            match cause {
+                Some(cause) => outcome.caused_by(cause),
+                None => outcome,
+            },
+        )
+    }
+
+    /// Workflow #513 B1-H1 (the coordinator's ruling 45): `device_watch_failed` (`spawn_failed`)
+    /// of the watch that would list the handset `alias`, which the running watch does not list:
+    /// its `device_label` names that handset, the only one left `unwatched`, under its links; the
+    /// OS text is the cause (fix round 1, the coordinator's ruling 58: none when the provider
+    /// opened no watch).
+    fn record_relist_failed(
+        &self,
+        instance_id: InstanceId,
+        alias: &str,
+        cause: Option<Outcome>,
+    ) -> RuntimeHostResult<()> {
+        let outcome = Outcome::new(HostCode::DeviceWatchFailed)
+            .device_watch_problem(DeviceWatchProblem::SpawnFailed)
+            .device_label(handset_label(alias));
+        self.record_device_link_observed(
+            self.device_link_links(instance_id)?,
             match cause {
                 Some(cause) => outcome.caused_by(cause),
                 None => outcome,

@@ -1216,11 +1216,33 @@ impl actingcommand_device::DeviceStateShell for FakeHandsetShell<'_> {
 // itself (a test hands the host its events, `device_link_event_for_test`); it blocks its reader
 // until it is stopped. The fake records each reconnect by alias; the provider surface has no
 // other command, so no `kill-server` can reach a device through it.
+// Workflow #513 B1-H1: while `fail_opens` is set, a watch does not start (as a process that
+// cannot be spawned) and is not counted as opened. Fix round 1: every open and stop is logged in
+// order, each watch by its number (its place among the opened ones); while the opens are held
+// (`hold_opens`), an open waits in the provider, as a process slow to start, until they are let
+// go (`release_opens`), each waiting open counted (`held`); while `no_watch` is set, the provider
+// opens no watch (as one that has no bound handset); with `fail_next_stop` set, the next stop of a
+// running watch answers a failure, its reader let go all the same.
 #[derive(Default)]
 pub(super) struct FakeLinkWatches {
     opened: AtomicUsize,
     stopped: AtomicUsize,
     reconnects: std::sync::Mutex<Vec<String>>,
+    fail_opens: AtomicBool,
+    log: std::sync::Mutex<Vec<FakeWatchStep>>,
+    hold: (std::sync::Mutex<bool>, std::sync::Condvar),
+    held: AtomicUsize,
+    no_watch: AtomicBool,
+    fail_next_stop: AtomicBool,
+}
+
+// Workflow #513 B1-H1 fix round 1: one step of a fake provider's watches, the watch by its number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum FakeWatchStep {
+    Opened(usize),
+    Stopped(usize),
+    /// A stop that answered a failure (`fail_next_stop`).
+    StopFailed(usize),
 }
 
 impl FakeLinkWatches {
@@ -1235,6 +1257,47 @@ impl FakeLinkWatches {
     fn reconnects(&self) -> Vec<String> {
         self.reconnects.lock().expect("fake reconnects").clone()
     }
+
+    /// Workflow #513 B1-H1 fix round 1: every open and stop so far, in order.
+    fn log(&self) -> Vec<FakeWatchStep> {
+        self.log.lock().expect("fake link watch log").clone()
+    }
+
+    fn push(&self, step: FakeWatchStep) {
+        self.log.lock().expect("fake link watch log").push(step);
+    }
+
+    /// Workflow #513 B1-H1 fix round 1: every open from now on waits until the opens are let go.
+    fn hold_opens(&self) {
+        *self.hold.0.lock().expect("fake link watch hold") = true;
+    }
+
+    /// Lets every waiting open go on; the next ones open at once. A poisoned hold is let go too,
+    /// so a test that fails while an open waits does not leave it waiting.
+    fn release_opens(&self) {
+        let (holding, released) = &self.hold;
+        *holding
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = false;
+        released.notify_all();
+    }
+
+    /// How many opens waited.
+    fn held(&self) -> usize {
+        self.held.load(Ordering::Acquire)
+    }
+
+    /// An open waits here while the opens are held.
+    fn wait_while_held(&self) {
+        let (holding, released) = &self.hold;
+        let mut held = holding.lock().expect("fake link watch hold");
+        if *held {
+            self.held.fetch_add(1, Ordering::AcqRel);
+        }
+        while *held {
+            held = released.wait(held).expect("fake link watch hold");
+        }
+    }
 }
 
 type FakeLinkWatchStopped = Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>;
@@ -1242,6 +1305,7 @@ type FakeLinkWatchStopped = Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>;
 struct FakeLinkWatch {
     watches: Arc<FakeLinkWatches>,
     stopped: FakeLinkWatchStopped,
+    number: usize,
 }
 
 impl actingcommand_execution_kernel::DeviceLinkWatch for FakeLinkWatch {
@@ -1258,6 +1322,7 @@ impl actingcommand_execution_kernel::DeviceLinkWatch for FakeLinkWatch {
         Arc::new(FakeLinkWatchStop {
             watches: Arc::clone(&self.watches),
             stopped: Arc::clone(&self.stopped),
+            number: self.number,
         })
     }
 }
@@ -1265,17 +1330,30 @@ impl actingcommand_execution_kernel::DeviceLinkWatch for FakeLinkWatch {
 struct FakeLinkWatchStop {
     watches: Arc<FakeLinkWatches>,
     stopped: FakeLinkWatchStopped,
+    number: usize,
 }
 
 impl actingcommand_execution_kernel::DeviceLinkWatchStop for FakeLinkWatchStop {
     fn stop(&self) -> DeviceResult<()> {
         let (stopped, changed) = &*self.stopped;
         let mut guard = stopped.lock().expect("fake link watch");
+        let mut failed = false;
         if !*guard {
             *guard = true;
-            self.watches.stopped.fetch_add(1, Ordering::AcqRel);
+            failed = self.watches.fail_next_stop.swap(false, Ordering::AcqRel);
+            if failed {
+                self.watches.push(FakeWatchStep::StopFailed(self.number));
+            } else {
+                self.watches.stopped.fetch_add(1, Ordering::AcqRel);
+                self.watches.push(FakeWatchStep::Stopped(self.number));
+            }
         }
         changed.notify_all();
+        if failed {
+            return Err(DeviceError::fatal(
+                "fake link watch: the stop is not confirmed",
+            ));
+        }
         Ok(())
     }
 }
@@ -1774,10 +1852,19 @@ impl ExecutionBackendProvider for FakeProvider {
         let Some(watches) = &self.link_watches else {
             return Ok(None);
         };
-        watches.opened.fetch_add(1, Ordering::AcqRel);
+        watches.wait_while_held();
+        if watches.fail_opens.load(Ordering::Acquire) {
+            return Err(DeviceError::fatal("fake link watch does not start"));
+        }
+        if watches.no_watch.load(Ordering::Acquire) {
+            return Ok(None);
+        }
+        let number = watches.opened.fetch_add(1, Ordering::AcqRel) + 1;
+        watches.push(FakeWatchStep::Opened(number));
         Ok(Some(Box::new(FakeLinkWatch {
             watches: Arc::clone(watches),
             stopped: Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new())),
+            number,
         })))
     }
 

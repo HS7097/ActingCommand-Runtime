@@ -1640,3 +1640,6 @@ fn b1_1b_5_an_added_games_new_generation_leaves_a_dispatched_run_and_dispatches_
     assert!(host.fatal_error().expect("runtime health").is_none());
     host.close().expect("close the workbench host");
 }
+
+// Workflow #513 B1-H1 (0.12.134): a bound Android handset added on this module's bench.
+mod handset;

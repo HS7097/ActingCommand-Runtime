@@ -10,9 +10,13 @@
 // changed `instance_id`; a handset's entry; two entries of one alias or one id; a hash that is not
 // the file's; a name that is no candidate's; a missing candidate; a candidate a start refuses; and
 // the file itself. After every judgement the files under the temporary root are the files that
-// were there before it: the reader writes nothing. The last test runs a Runtime host with the
+// were there before it: the reader writes nothing. The test (6) runs a Runtime host with the
 // reader and sends the dry run through the client, so that the reader's candidate passes the
-// host's own checks. The ids, names and paths are made up; no device is touched.
+// host's own checks. Workflow #513 B1-H1 (the coordinator's rulings of 12-05): an Android handset
+// added, against the private binding rows of the state root (written through the binding reader's
+// own module) as the start read them and as the candidate's assembly reads them; fix round 1: and
+// read and taken in use as an apply does, then judged against. The ids, names, serials and paths
+// are made up; no device is touched.
 
 use crate::config;
 use crate::instance_change::{ConfigReassembler, ReadConfig};
@@ -23,8 +27,8 @@ use actingcommand_contract::{
 use actingcommand_runtime_client::{RuntimeChannel, RuntimeClient, RuntimeClientConfig};
 use actingcommand_runtime_host::codes::InstanceChangeProblem;
 use actingcommand_runtime_host::{
-    HostCode, InstanceChangeRefusal, InstanceReassembler, ReassembledCandidate, RuntimeHost,
-    RuntimeHostConfig,
+    AddedInstance, HostCode, InstanceChangeRefusal, InstanceMode, InstanceReassembler,
+    ReassembledCandidate, RuntimeHost, RuntimeHostConfig,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -94,6 +98,47 @@ fn handset(alias: &str, id: InstanceId) -> Value {
     })
 }
 
+/// Workflow #513 B1-H1: an iOS handset's entry of `alias` and `id`: its application and its
+/// device, no backend.
+fn ios_handset(alias: &str, id: InstanceId) -> Value {
+    json!({
+        "alias": alias,
+        "instance_id": id,
+        "application_id": "com.example.fixture",
+        "device": {"kind": "handset", "system": "ios"}
+    })
+}
+
+/// Workflow #513 B1-H1: the made-up serial of the private binding rows.
+const SERIAL: &str = "TESTSERIAL0513";
+/// Workflow #513 B1-H1: when a row was bound, and when it was bound again.
+const BOUND_AT_UNIX_MS: u64 = 1_700_000_000_513;
+const BOUND_AGAIN_UNIX_MS: u64 = 1_700_000_000_514;
+
+/// Workflow #513 B1-H1: an Android handset's private binding row of `alias`, bound at
+/// `bound_at_unix_ms` to its own made-up serial.
+fn row(alias: &str, bound_at_unix_ms: u64) -> Value {
+    json!({
+        "alias": alias,
+        "serial": format!("{SERIAL}-{alias}"),
+        "bound_at_unix_ms": bound_at_unix_ms,
+        "bound_via": "cli"
+    })
+}
+
+/// Workflow #513 B1-H1: the private binding file of the state root under `root` (the
+/// configuration's `state` directory) holding `rows`, written through the binding reader's module.
+fn bind(root: &Path, rows: Vec<Value>) {
+    config::write_private_file_for_test(
+        &root.join("state"),
+        &serde_json::to_vec(&json!({
+            "schema": actingcommand_contract::DEVICE_BINDINGS_SCHEMA,
+            "bindings": rows
+        }))
+        .expect("the binding file"),
+    );
+}
+
 /// The configuration file's JSON around `entries`, its state root under `root`.
 fn file(root: &Path, entries: Vec<Value>) -> Value {
     json!({
@@ -150,7 +195,16 @@ fn has_row(candidate: &ReassembledCandidate, id: InstanceId, member: &str) -> bo
 /// The configuration of `entries` (their ids `ids`) written as `actingd.config.json` under a new
 /// root, read and assembled as a start reads and assembles it, and its reader.
 fn in_use_of(ids: Vec<InstanceId>, entries: Vec<Value>) -> InUse {
+    in_use_bound(ids, entries, None)
+}
+
+/// [`in_use_of`], with the private binding file of the state root holding `rows` first when
+/// `rows` is given (Workflow #513 B1-H1).
+fn in_use_bound(ids: Vec<InstanceId>, entries: Vec<Value>, rows: Option<Vec<Value>>) -> InUse {
     let root = TempDir::new().expect("tempdir");
+    if let Some(rows) = rows {
+        bind(root.path(), rows);
+    }
     let json = file(root.path(), entries);
     let live = root.path().join(LIVE);
     write(&live, &json);
@@ -400,17 +454,18 @@ fn b1_1a_actingd_an_entry_keeps_its_place_and_an_added_one_is_the_last() {
     assert_eq!(judged.instance, Some((B.to_owned(), in_use.ids[1])));
 }
 
-// (5) A handset's entry added is a change this slice does not make (`unsupported_change`, its
-// alias); two entries of one alias, and two of one id, are what a start's registry refuses
-// (`candidate_invalid`, caused by `duplicate_instance_alias` and `duplicate_instance_id`).
+// (5) An iOS handset's entry added is a change the Runtime does not make (`unsupported_change`, its
+// alias; Workflow #513 B1-H1: an Android handset's is its add, test (7)); two entries of one alias,
+// and two of one id, are what a start's registry refuses (`candidate_invalid`, caused by
+// `duplicate_instance_alias` and `duplicate_instance_id`).
 #[test]
-fn b1_1a_actingd_a_handset_and_two_entries_of_one_alias_or_id_are_refused() {
+fn b1_1a_actingd_an_ios_handset_and_two_entries_of_one_alias_or_id_are_refused() {
     let in_use = in_use();
     let mut with_handset = in_use.json();
     with_handset["instances"]
         .as_array_mut()
         .expect("the entries")
-        .push(handset(C, instance_id()));
+        .push(ios_handset(C, instance_id()));
     let refusal = refused(in_use.judge(16, &with_handset));
     assert_eq!(refusal.problem(), InstanceChangeProblem::UnsupportedChange);
     assert_eq!(refusal.alias(), Some(C));
@@ -537,4 +592,177 @@ fn b1_1a_actingd_the_readers_candidate_passes_the_hosts_checks_on_a_running_host
     drop(client);
     assert!(host.fatal_error().expect("runtime health").is_none());
     host.close().expect("close the host");
+}
+
+/// `in_use`'s file with `added` the last entry.
+fn with_last(in_use: &InUse, added: Value) -> Value {
+    let mut candidate = in_use.json();
+    candidate["instances"]
+        .as_array_mut()
+        .expect("the entries")
+        .push(added);
+    candidate
+}
+
+// (7) Workflow #513 B1-H1 (the coordinator's rulings 40, 43 and 44): an Android handset added last
+// to A and B, which drive no handset (so their start read no binding file), is its add: while the
+// private binding file does not bind it yet (a dry run reads the file as it stands; its row is
+// check-config's and the apply's to judge) and once the file binds it, the one row more its own.
+#[test]
+fn b1_h1_actingd_an_android_handset_added_is_its_add_with_or_without_its_row() {
+    let in_use = in_use();
+    let added = instance_id();
+    let mut phone = handset(C, added);
+    phone["start_paused"] = json!(true);
+    let candidate = with_last(&in_use, phone);
+    for (ms, bound) in [(31, false), (32, true)] {
+        if bound {
+            bind(in_use.root.path(), vec![row(C, BOUND_AT_UNIX_MS)]);
+        }
+        let judged = in_use
+            .judge(ms, &candidate)
+            .unwrap_or_else(|refusal| panic!("bound {bound}: {}", refusal.problem().as_str()));
+        assert_eq!(judged.kind, InstanceChangeKind::Add, "bound {bound}");
+        assert_eq!(
+            judged.instance,
+            Some((C.to_owned(), added)),
+            "bound {bound}"
+        );
+    }
+}
+
+// (8) Workflow #513 B1-H1 (the coordinator's ruling 44): the private binding rows are compared by
+// alias outside the added handset's. A and the Android handset D in use, the file binding D and
+// already C (a row no instance had at the start): C added is its add while both rows are those in
+// use. D bound again, C's row bound again, and D's row gone are each `unsupported_change`.
+#[test]
+fn b1_h1_actingd_the_binding_rows_of_the_other_aliases_must_be_those_in_use() {
+    let ids = vec![instance_id(), instance_id()];
+    let entries = vec![entry(A, ids[0]), handset(D, ids[1])];
+    let in_use = in_use_bound(
+        ids,
+        entries,
+        Some(vec![row(D, BOUND_AT_UNIX_MS), row(C, BOUND_AT_UNIX_MS)]),
+    );
+    let added = instance_id();
+    let candidate = with_last(&in_use, handset(C, added));
+    let judged = in_use
+        .judge(33, &candidate)
+        .unwrap_or_else(|refusal| panic!("C's row as it was: {}", refusal.problem().as_str()));
+    assert_eq!(judged.kind, InstanceChangeKind::Add);
+    assert_eq!(judged.instance, Some((C.to_owned(), added)));
+
+    for (ms, rows) in [
+        (
+            34,
+            vec![row(D, BOUND_AGAIN_UNIX_MS), row(C, BOUND_AT_UNIX_MS)],
+        ),
+        (
+            35,
+            vec![row(D, BOUND_AT_UNIX_MS), row(C, BOUND_AGAIN_UNIX_MS)],
+        ),
+        (36, vec![row(C, BOUND_AT_UNIX_MS)]),
+    ] {
+        bind(in_use.root.path(), rows);
+        let refusal = refused(in_use.judge(ms, &candidate));
+        assert_eq!(
+            refusal.problem(),
+            InstanceChangeProblem::UnsupportedChange,
+            "{ms}"
+        );
+    }
+}
+
+// (9) Workflow #513 B1-H1 (the coordinator's ruling 40): a handset's change and its removal are
+// still changes the Runtime does not make. A and the Android handset D in use, bound: D removed,
+// and D changed (`start_paused`), are each `unsupported_change` naming D.
+#[test]
+fn b1_h1_actingd_a_handsets_change_and_removal_stay_unsupported() {
+    let ids = vec![instance_id(), instance_id()];
+    let entries = vec![entry(A, ids[0]), handset(D, ids[1])];
+    let in_use = in_use_bound(ids, entries, Some(vec![row(D, BOUND_AT_UNIX_MS)]));
+    let mut without_d = in_use.json();
+    without_d["instances"]
+        .as_array_mut()
+        .expect("the entries")
+        .pop();
+    let mut changed = in_use.json();
+    changed["instances"][1]["start_paused"] = json!(true);
+    for (ms, candidate) in [(37, without_d), (38, changed)] {
+        let refusal = refused(in_use.judge(ms, &candidate));
+        assert_eq!(
+            refusal.problem(),
+            InstanceChangeProblem::UnsupportedChange,
+            "{ms}"
+        );
+        assert_eq!(refusal.alias(), Some(D), "{ms}");
+    }
+}
+
+// (10) Workflow #513 B1-H1 fix round 1 (the coordinator's ruling 57): an apply's way on real files.
+// A and B in use, which drive no handset; the private binding file binds C, then the file that adds
+// C, an Android handset, replaces the configuration (the binding first, as the Lab writes them).
+// The reader reads the file as an apply reads it: C's add, registered as a device addressed by its
+// bound serial; the host applied it and the reader takes the file in use. Then, against the rows
+// and handsets in use now: a fixture E added is its add; C removed is `unsupported_change` naming
+// C; and once C's row is bound again, E added is `unsupported_change` naming C among the aliases
+// whose rows differ.
+#[test]
+fn b1_h1_actingd_an_applied_handset_and_its_row_are_in_use_for_the_next_dry_runs() {
+    let in_use = in_use();
+    bind(in_use.root.path(), vec![row(C, BOUND_AT_UNIX_MS)]);
+    let added = instance_id();
+    let mut phone = handset(C, added);
+    phone["start_paused"] = json!(true);
+    let applied = with_last(&in_use, phone);
+    let sha256 = write(&in_use.root.path().join(LIVE), &applied);
+    let configuration = match in_use.reader.reassemble_configuration(&sha256, &[]) {
+        Ok(configuration) => configuration,
+        Err(refusal) => panic!("the apply's read: {}", refusal.problem().as_str()),
+    };
+    assert_eq!(configuration.candidate.kind, InstanceChangeKind::Add);
+    assert_eq!(
+        configuration.candidate.instance,
+        Some((C.to_owned(), added))
+    );
+    let Some(AddedInstance::Registered(spec)) = configuration.added else {
+        panic!("C is registered as its entry is");
+    };
+    let InstanceMode::Real(registration) = spec.mode() else {
+        panic!("C is a device");
+    };
+    assert_eq!(
+        registration.input_target().adb_arg(),
+        format!("{SERIAL}-{C}"),
+        "C is addressed by its bound serial"
+    );
+    assert!(in_use.reader.adopt(&sha256), "the applied file is in use");
+
+    let e = instance_id();
+    let mut fixture = entry(E, e);
+    fixture["start_paused"] = json!(true);
+    let mut with_e = applied.clone();
+    with_e["instances"]
+        .as_array_mut()
+        .expect("the entries")
+        .push(fixture);
+    let judged = in_use
+        .judge(41, &with_e)
+        .unwrap_or_else(|refusal| panic!("E added: {}", refusal.problem().as_str()));
+    assert_eq!(judged.kind, InstanceChangeKind::Add);
+    assert_eq!(judged.instance, Some((E.to_owned(), e)));
+
+    let mut without_c = applied;
+    without_c["instances"]
+        .as_array_mut()
+        .expect("the entries")
+        .pop();
+    let refusal = refused(in_use.judge(42, &without_c));
+    assert_eq!(refusal.problem(), InstanceChangeProblem::UnsupportedChange);
+    assert_eq!(refusal.alias(), Some(C));
+
+    bind(in_use.root.path(), vec![row(C, BOUND_AGAIN_UNIX_MS)]);
+    let refusal = refused(in_use.judge(43, &with_e));
+    assert_eq!(refusal.problem(), InstanceChangeProblem::UnsupportedChange);
+    assert_eq!(refusal.aliases(), [C.to_owned()]);
 }

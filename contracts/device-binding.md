@@ -197,7 +197,15 @@ No record, key, code or word is added; the switch's refusal no longer names `dis
   state is `device_group_config_invalid` `device_mismatch` at a start as well; the operation is
   unfinished, so no start of the Lab or the watchdog runs before `op resume` or `undo`.
 - Readers: actingd's configuration assembly, once per start and per check-config, and only when
-  the configuration has a handset. A change takes effect at the next start.
+  the configuration has a handset. A change takes effect at the next start. Workflow #513 B1-H1
+  (since 0.12.134; the coordinator's rulings of 12-05): and each `ApplyInstanceChange` the
+  configuration it reads has a handset for, by the same assembly; an apply that adds an Android
+  handset the file binds takes that handset in without a restart, and its dry run reads the file as
+  it stands, without the row the Lab has not swapped in yet ([runtime-interface.md](runtime-interface.md),
+  "Changing one instance while the Runtime runs"). Known limitation: a `devices bind` or `devices
+  unbind` alone, binding the same device again included (its time changes), still takes effect at
+  the next start; until then every dry run of a change is refused `unsupported_change` and the next
+  `instance add` takes the restart.
 - It is not part of the actingd configuration: no configuration generation, configuration
   check, manifest parameter or defaults file carries it, and the evidence export, the ledger
   maintenance archive, the kept-frame folders, the forensic reads and the diagnostic paths never
