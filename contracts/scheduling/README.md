@@ -3795,8 +3795,9 @@ there again (policy-suspension.md, "A pair whose runs keep failing").
   and checks capture and input), as the Runtime's own recovery preparation: no game input, no
   application launch, no emulator start, no ladder of its own, and direction ① counts none of its
   records. It runs on a self-check claim, which the lease sweep queues only while nothing holds or
-  waits for the instance's key and no takeover cool-down runs, so it never waits in front of a
-  client's, the Lab's or the scheduler's own work; it holds the key for the preparation alone.
+  waits for the instance's key and no takeover cool-down runs (of a member of a device group of
+  several, nothing of that member: below), so it never waits in front of a client's, the Lab's or
+  the scheduler's own work; it holds the key for the preparation alone.
   Like every preparation, a probe closes a session that a keyless Lab observation kept open on the
   instance (`prepare_connection_attempt`'s retained close, #191 h3); the instance's admission lock,
   which the preparation holds throughout and an observation takes, serialises the two, so neither
@@ -3837,6 +3838,19 @@ there again (policy-suspension.md, "A pair whose runs keep failing").
   which a claim held or waited for its key. A probe that passes makes the instance available (the
   gate republishes the seed) and ends the probes; a probe that fails is recorded with the next one's
   time.
+- **A member of a device group of several** (Workflow #437 GROUP-PROBE, since 0.12.136; the
+  coordinator's rulings of 12-05). Its key is its device's, which the other members share
+  ([device-group.md](../device-group.md), "One queue, one worker, one lease per device"), and only
+  its own claims count: its interval starts again only while the device's lease names the member,
+  the member's own policy run is registered, or a claim of the member waits for the device (judged
+  by the member's own gate). Another member's lease, registered run or waiting claim neither
+  starts it again nor holds its probe back: a due probe's self-check claim is queued as before
+  (normal priority, no preemption) and waits in the device's queue behind that work, in its
+  place, until the key is handed to it; while it waits it is a waiting claim of the device, so no
+  dispatch reaches any member before it. The device's takeover cooldown, a pause, a fence, an
+  idle stop and a blackout hold it as they hold an instance's; what the probe does and when it is
+  due are unchanged. An instance alone on its device, an emulator and a handset of no group read
+  their key as before.
 - **A cool-down's end.** A ladder its cool-down suppresses (`recovery_ladder_suppressed`
   `cooldown`) while the instance is one is held with it, with the `until_unix_ms` its suppression
   names. From then on (no later than the sweep's next tick) a probe is due whatever its interval:
