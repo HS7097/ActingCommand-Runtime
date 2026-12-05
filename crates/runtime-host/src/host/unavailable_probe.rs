@@ -43,11 +43,14 @@
 //!   holds or waits for the instance's key and no takeover cool-down runs, so it never queues in
 //!   front of a client's, the Lab's or the scheduler's own work; it takes the key for the
 //!   preparation's few seconds and releases it. Workflow #437 GROUP-PROBE (the coordinator's
-//!   rulings of 12-05): for a member of a device group of several, the instance's key is the
-//!   device's, and only the member's own claims count (`probe_occupancy`): another member's lease,
-//!   registered run or waiting claim neither starts its interval again nor holds its probe back,
-//!   whose claim then waits in the device's queue behind that work (normal priority, no
-//!   preemption) until the key is handed to it. Like every preparation it closes a session a
+//!   rulings of 12-05, 19 as amended): for a member of a device group of several, the instance's
+//!   key is the device's. Only the member's own claims start its interval again
+//!   (`member_holds_key`); another member's lease, registered run or waiting claim neither starts
+//!   it again nor lets a due probe queue: the probe is queued at the first tick that finds the
+//!   device free, as an instance's is, and takes the key at once, so it never waits in the queue
+//!   behind another member's work (where it would refuse a tool's hold of the member). Nor is it
+//!   queued while the device is held for another member's unconfirmed close (Workflow #437 G1),
+//!   which would refuse its claim at once. Like every preparation it closes a session a
 //!   keyless Lab observation kept on the instance first; the instance's admission lock, which the
 //!   preparation holds and an observation takes, serialises the two. A probe whose worker panics
 //!   ends at the worker's root (`end_panicked_unavailable_probe`; fix round 2, item 2, the
@@ -481,68 +484,37 @@ impl HostShared {
     }
 
     /// Workflow #437 GROUP-PROBE (`contracts/scheduling/README.md`, "An unavailable instance is
-    /// probed again", "A member of a device group of several"; the coordinator's rulings of
-    /// 12-05): what keeps the probes of `instance_id` from its key at a tick. An instance alone on
-    /// its device reads its key as a policy cycle does ([`Self::instance_occupancy`]), as before.
-    /// A member of a device group of several reads its own claims alone: the device's lease whose
-    /// token names the member, the member's registered policy run, or an eligible waiting claim of
-    /// the member (judged by its own gate, [`Self::member_gate`]) is `Held`, and starts its
-    /// interval again; else the device's takeover cooldown is `Cooldown`, as an instance's is.
-    /// Another member's lease, registered run or waiting claim is neither, so a due probe's claim
-    /// is queued and waits behind that work in the device's queue.
-    fn probe_occupancy(
-        &self,
-        instance_id: InstanceId,
-        now_unix_ms: u64,
-    ) -> RuntimeHostResult<Option<InstanceOccupancy>> {
-        if !self.in_group_of_several(instance_id) {
-            return self.instance_occupancy(instance_id, now_unix_ms);
-        }
+    /// probed again", "A member of a device group of several"; the coordinator's rulings of 12-05,
+    /// 19 as amended): whether a claim of the member `instance_id` of a device group of several
+    /// itself holds or waits for its device, which starts its interval again: the device's lease
+    /// whose token names the member (a lapsed one is no hold), the member's registered policy run,
+    /// or an eligible waiting claim of the member (judged by its own gate, [`Self::member_gate`]).
+    /// Another member's lease, run or waiting claim is none of these.
+    fn member_holds_key(&self, instance_id: InstanceId) -> RuntimeHostResult<bool> {
         let gate = self.member_gate(instance_id)?;
         let now_monotonic_ms = self.monotonic_ms()?;
-        let run_held = self.policy_run_registered(instance_id)?;
+        if self.policy_run_registered(instance_id)? {
+            return Ok(true);
+        }
         let scheduler = lock(&self.scheduler, HostLocation::QueueUnavailableProbes)?;
-        let own_waiting = scheduler
+        let leased = scheduler.active_lease(instance_id).is_some_and(|lease| {
+            lease.token().instance_id() == instance_id
+                && lease.token().expires_at_monotonic_ms() > now_monotonic_ms
+        });
+        if leased {
+            return Ok(true);
+        }
+        Ok(scheduler
             .queued_on(instance_id)
             .map_err(|error| {
                 RuntimeHostError::scheduler(HostLocation::QueueUnavailableProbes, &error)
             })?
-            .into_iter()
-            .filter(|entry| {
+            .iter()
+            .any(|entry| {
                 entry.instance_id() == instance_id
                     && entry.deadline_monotonic_ms() > now_monotonic_ms
                     && !gate.holds(entry.kind())
-            })
-            .map(|entry| entry.kind())
-            .collect::<Vec<_>>();
-        // A lapsed holder is no hold, as for an instance alone.
-        let holder_kind = scheduler
-            .active_lease(instance_id)
-            .filter(|lease| {
-                lease.token().instance_id() == instance_id
-                    && lease.token().expires_at_monotonic_ms() > now_monotonic_ms
-            })
-            .map(|lease| lease.kind())
-            .or_else(|| run_held.then_some(ClaimKind::PolicyDispatch))
-            .or_else(|| own_waiting.first().copied());
-        if let Some(holder_kind) = holder_kind {
-            return Ok(Some(InstanceOccupancy::Held {
-                holder_kind,
-                count: own_waiting.len(),
-            }));
-        }
-        let Some(remaining_ms) = scheduler.cooldown_remaining_ms(instance_id, now_monotonic_ms)
-        else {
-            return Ok(None);
-        };
-        drop(scheduler);
-        let until_unix_ms = now_unix_ms.checked_add(remaining_ms).ok_or_else(|| {
-            policy_admission_fatal(
-                HostCode::PolicyAdmissionClockOverflow,
-                HostLocation::QueueUnavailableProbes,
-            )
-        })?;
-        Ok(Some(InstanceOccupancy::Cooldown { until_unix_ms }))
+            }))
     }
 
     /// The lease sweep's step (after the fences' rechecks): for each unavailable instance, the
@@ -576,10 +548,24 @@ impl HostShared {
                 continue;
             };
             let hold = self.probe_hold(instance_id, &alias)?;
-            let occupancy = if hold == ProbeHold::Free {
-                self.probe_occupancy(instance_id, now.unix_ms)?
+            // Whether a claim of the instance itself holds or waits for its key (the interval
+            // starts again), and whether the key is free (a due probe is queued). Of an instance
+            // alone on its device both read its key, as before. Workflow #437 GROUP-PROBE (the
+            // coordinator's rulings of 12-05, 19 as amended): of a member of a device group of
+            // several, the first reads the member's own claims, the second the whole device, which
+            // is not free while it is held for another member's unconfirmed close (Workflow #437
+            // G1), whose refusal would end the probe as failed.
+            let (own_held, free) = if hold == ProbeHold::Free {
+                let occupancy = self.instance_occupancy(instance_id, now.unix_ms)?;
+                let own_held = if self.in_group_of_several(instance_id) {
+                    self.member_holds_key(instance_id)?
+                } else {
+                    matches!(occupancy, Some(InstanceOccupancy::Held { .. }))
+                };
+                let free = occupancy.is_none() && self.device_held_for(instance_id)?.is_none();
+                (own_held, free)
             } else {
-                None
+                (false, false)
             };
             let (attention, due, dropped) = {
                 let mut instances = lock(
@@ -611,20 +597,20 @@ impl HostShared {
                 } else {
                     None
                 };
-                let due = match (hold, occupancy) {
-                    (ProbeHold::Free, None) if instance.due(config, now) => {
+                let due = match (hold, own_held, free) {
+                    (ProbeHold::Free, false, true) if instance.due(config, now) => {
                         instance.probes = instance.probes.saturating_add(1);
                         instance.step = ProbeStep::Queued;
                         Some(instance.probes)
                     }
-                    // Quiet time: a claim holds or waits for the key, so the interval starts
-                    // again.
-                    (ProbeHold::Free, Some(InstanceOccupancy::Held { .. }))
-                        if instance.step == ProbeStep::Idle =>
-                    {
+                    // Quiet time: a claim of the instance holds or waits for its key, so the
+                    // interval starts again.
+                    (ProbeHold::Free, true, _) if instance.step == ProbeStep::Idle => {
                         instance.from = now;
                         None
                     }
+                    // Workflow #437 GROUP-PROBE: another member's work holds or waits for the
+                    // device, or its takeover cooldown runs: nothing this tick.
                     _ => None,
                 };
                 (attention, due, dropped)

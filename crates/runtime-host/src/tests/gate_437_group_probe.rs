@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Workflow #437 GROUP-PROBE (0.12.136; the coordinator's rulings of 12-05;
+//! Workflow #437 GROUP-PROBE (0.12.136; the coordinator's rulings of 12-05, 19 as amended;
 //! `contracts/scheduling/README.md`, "An unavailable instance is probed again", "A member of a
-//! device group of several"): the probe of a member its device self-check made unavailable counts
-//! only that member's own claims as the use of its key.
+//! device group of several"): only a claim of the member that its device self-check made
+//! unavailable starts its probe's interval again, and its due probe is queued at the first tick
+//! that finds the device free.
 //!
 //! Two fixture instances A and B are one device group of several (`device.one`), each on a bound
 //! device endpoint (`with_device_endpoints`), so the backend self-check gates its availability as
@@ -16,15 +17,19 @@
 //! probes is run by the test as well as by the lease sweep, so the waits below only bound a broken
 //! run. Neutral names only.
 //!
-//! - h1: B's trip holds the device when A's probe is due: the probe's claim is queued behind it
-//!   (A's interval does not start again), the policy dispatches nothing to the device and counts
-//!   the probe's claim among the device's waiting claims, and B's next trip waits behind the
-//!   probe; at the trip's end the probe runs, before B's next trip is granted, passes, and A is
-//!   available again.
+//! - h1: B's trip holds the device when A's probe is due: no probe is queued and A's interval does
+//!   not start again; at the first tick after the trip's end the probe is queued and takes the key
+//!   at once; while it runs an evaluation dispatches nothing, B's task waiting for A's self-check;
+//!   it passes and A is available again.
 //! - h2: A's own claim holding the device, and A's own claim waiting behind B's trip, each start
 //!   A's interval again at the tick, as an instance's own claims do; once neither is left, the
 //!   probe runs at its next due tick.
+//! - h3: with A's probe due behind B's trip, A keeps no claim waiting, so a tool's hold of A
+//!   completes.
+//! - h4: while the device is held for B's unconfirmed close (Workflow #437 G1), A's due probe is
+//!   not queued, nothing is counted as a failed probe and its interval does not start again.
 
+use super::gate_480_pg2b::instance_pause_as;
 use super::gate_mapp1b::{TASK_B, intents, last_reason, sources};
 use super::instance_workers::{all_events, phases, wait_until};
 use super::*;
@@ -33,9 +38,10 @@ use crate::host::{HostClaimForTest, UnavailableForTest};
 use actingcommand_contract::codes::{DeviceSelfCheckFailure, SharedCode};
 use actingcommand_contract::{
     InstanceStuckRecovery, RecoveryTriggerStage, RuntimeConfigManifest, RuntimeLifecyclePhase,
-    RuntimePayload, SchedulingResumeSelfCheck,
+    RuntimePayload, SchedulingPauseMode, SchedulingResumeSelfCheck,
 };
 use actingcommand_device::DeviceResourceQuiescence;
+use actingcommand_policy::{DeviceGroupWait, PolicyCode};
 use actingcommand_runtime_config::{
     DefaultsFile, annotate_settable, mechanism_rows, render_parameters,
 };
@@ -332,95 +338,118 @@ impl Group {
         assert_eq!(recovery_preparations(&self.host), 0, "no probe ran");
     }
 
+    /// B's trip takes the free device a second before A's probe is due and holds it past that
+    /// time; the tick at it queues no probe and does not start A's interval again (its next probe
+    /// stays due now), and A keeps no claim waiting in the device's queue. Returns the trip and its
+    /// token.
+    fn trip_over_due(&self) -> (HostClaimForTest, LeaseToken) {
+        let due = self.probe_state().next_probe_unix_ms.expect("a next probe");
+        self.clock.advance(FIRST_MS - 1_000);
+        let trip = self.trip(B);
+        let token = trip
+            .granted
+            .clone()
+            .unwrap_or_else(|| panic!("B's trip holds the free device: {trip:?}"));
+        self.clock.advance(1_000);
+        assert_eq!(self.now_unix_ms(), due, "A's probe is due now");
+        self.tick();
+        let state = self.probe_state();
+        assert_eq!(
+            (state.probes, state.next_probe_unix_ms),
+            (0, Some(due)),
+            "no probe is queued behind B's trip, and A's interval does not start again"
+        );
+        assert_eq!(
+            self.claims(),
+            (Some(ClaimKind::DirectTaskRun), Vec::new()),
+            "A keeps no claim waiting behind B's trip"
+        );
+        assert_eq!(recovery_preparations(&self.host), 0, "no probe ran");
+        (trip, token)
+    }
+
     fn close(self) {
         assert!(self.host.fatal_error().expect("runtime health").is_none());
         self.host.close().expect("close the device group's host");
         drop(self.root);
     }
+
+    /// The close of a host on which an unconfirmed close was met (`gate_437_g1`'s
+    /// `close_unchecked`): it keeps that close's owner retained, the fence's own path, not these
+    /// tests' subject. The Runtime ran on until then.
+    fn close_unchecked(self) {
+        assert!(self.host.fatal_error().expect("runtime health").is_none());
+        let _closed = self.host.close();
+        drop(self.root);
+    }
 }
 
-/// The coordinator's ruling 19 of 12-05: A's probe falls due while B's trip holds the device. It
-/// is queued behind that trip, not put off (A's interval does not start again); while it waits the
-/// policy dispatches nothing to the device, whose holder is B's trip and whose one waiting claim is
-/// the probe's, and B's next trip, asked for meanwhile, waits behind the probe. At the trip's end
-/// the probe runs (its recovery preparation finished before B's next trip is granted) and passes:
-/// A is available again and leaves the probes.
+/// The coordinator's ruling 19 of 12-05, as amended: A's probe falls due while B's trip holds the
+/// device: it is not queued behind the trip and A's interval does not start again
+/// ([`Group::trip_over_due`]). At the first tick after the trip's end the device is free: the
+/// probe is queued and takes the key at once. While it runs (held in its first frame), the device's
+/// holder is A's self-check and an evaluation dispatches nothing: B's task waits for it
+/// (`device_group_waiting` `held`, A, `self_check`). The probe passes: A is available again and
+/// leaves the probes, with no failed probe.
 #[test]
-fn group_probe_h1_a_members_probe_waits_behind_another_members_trip_and_runs_before_its_next() {
+fn group_probe_h1_a_members_probe_waits_for_the_free_device_and_runs_before_another_trip() {
     let group = Group::start();
     let host = &group.host;
-    group.clock.advance(FIRST_MS - 1_000);
-    let trip = group.trip(B);
-    let trip_token = trip
-        .granted
-        .clone()
-        .unwrap_or_else(|| panic!("B's trip holds the free device: {trip:?}"));
-    group.clock.advance(1_000);
-    group.tick();
-    let queued = group.probe_state();
-    assert_eq!(
-        (queued.probes, queued.next_probe_unix_ms),
-        (1, None),
-        "the probe is queued, A's interval not started again"
-    );
-    assert_eq!(
-        group.claims(),
-        (Some(ClaimKind::DirectTaskRun), vec![ClaimKind::SelfCheck]),
-        "the probe's claim waits behind B's trip"
-    );
-    assert_eq!(
-        recovery_preparations(host),
-        0,
-        "nothing runs under B's trip"
-    );
+    let (trip, trip_token) = group.trip_over_due();
 
-    let cycle = group.evaluate();
-    assert!(intents(&cycle).is_empty(), "{:#?}", intents(&cycle));
-    let held = last_reason(&cycle, TASK_B, B);
-    assert!(held.is(HostCode::DispatchInstanceHeld), "{held:?}");
-    assert_eq!(
-        (held.value("holder_kind"), held.value("count")),
-        (
-            Some(&json!(ClaimKind::DirectTaskRun.as_str())),
-            Some(&json!(1))
-        ),
-        "B's trip holds the device and the probe's claim waits for it: {held:?}"
-    );
-    let next = group.trip(B);
-    assert!(
-        next.granted.is_none() && next.queued.is_some(),
-        "B's next trip waits: {next:?}"
-    );
-    assert_eq!(
-        group.claims(),
-        (
-            Some(ClaimKind::DirectTaskRun),
-            vec![ClaimKind::SelfCheck, ClaimKind::DirectTaskRun]
-        ),
-        "B's next trip waits behind the probe"
-    );
-
+    // The probe's first frame waits until the test lets it go on.
+    let (entered_tx, entered) = mpsc::channel::<()>();
+    let (proceed_tx, proceed) = mpsc::channel::<()>();
+    *group.a_state.capture_hook.lock().expect("capture hook") = Some(Box::new(move || {
+        let _ = entered_tx.send(());
+        let _ = proceed.recv_timeout(GATE_WAIT);
+    }));
     group.a_passes();
     group.end(&trip, &trip_token);
-    let next_token = next
-        .wait_for_grant(GATE_WAIT)
-        .expect("the grant slot")
-        .expect("B's next trip is granted after the probe");
+    group.tick();
+    entered
+        .recv_timeout(GATE_WAIT)
+        .expect("the probe runs on the free device");
+    let running = group.probe_state();
     assert_eq!(
-        recovery_preparations(host),
-        1,
-        "the probe ran before B's next trip"
+        (running.probes, running.next_probe_unix_ms),
+        (1, None),
+        "the probe is A's first"
     );
+    assert_eq!(
+        group.claims(),
+        (Some(ClaimKind::SelfCheck), Vec::new()),
+        "the probe holds the device, nothing waits"
+    );
+    let cycle = group.evaluate();
+    assert!(intents(&cycle).is_empty(), "{:#?}", intents(&cycle));
+    let waits = last_reason(&cycle, TASK_B, B);
+    assert!(waits.is(PolicyCode::DeviceGroupWaiting), "{waits:?}");
+    assert_eq!(
+        (
+            waits.value("alias"),
+            waits.value("device_group_wait"),
+            waits.value("holder_kind"),
+        ),
+        (
+            Some(&json!(A)),
+            Some(&json!(DeviceGroupWait::Held.as_str())),
+            Some(&json!(ClaimKind::SelfCheck.as_str())),
+        ),
+        "B's task waits for A's probe: {waits:?}"
+    );
+
+    proceed_tx.send(()).expect("the probe goes on");
     wait_until("the passing probe's record", || {
         records(host, HostCode::InstanceUnavailableProbePassed) == 1
     });
+    assert_eq!(recovery_preparations(host), 1, "one probe ran");
     assert_eq!(
         host.unavailable_for_test(A).expect("the probes' state"),
         None,
         "A is available again"
     );
     assert_eq!(records(host, HostCode::InstanceUnavailableProbeFailed), 0);
-    group.end(&next, &next_token);
     group.close();
 }
 
@@ -491,4 +520,55 @@ fn group_probe_h2_only_the_members_own_claim_starts_its_interval_again() {
     assert_eq!(recovery_preparations(host), 1, "the probe ran");
     assert_eq!(group.probe_state().probes, 1);
     group.close();
+}
+
+/// The amendment's reason: A's probe falls due while B's trip holds the device, and A keeps no
+/// claim waiting in the device's queue ([`Group::trip_over_due`]), so a tool's hold of A
+/// (`quiet_or_lift`, as a deployment's) completes; no queued claim of A refuses its hand-back
+/// (`TransferNotSafe`). The hold then owns A: at the tick after the trip's end no probe runs.
+#[test]
+fn group_probe_h3_a_tools_hold_of_the_member_completes_while_its_probe_waits_for_the_device() {
+    let group = Group::start();
+    let (trip, trip_token) = group.trip_over_due();
+    let held = group
+        .host
+        .process_request_for_test(
+            &instance_pause_as(A, SchedulingPauseMode::QuietOrLift),
+            ConnectionId::new(4_371).expect("connection"),
+        )
+        .expect("the hold's receipt");
+    assert_eq!(held.state(), RuntimeReceiptState::Completed, "{held:?}");
+    group.end(&trip, &trip_token);
+    group.tick();
+    assert_eq!(group.probe_state().probes, 0, "the hold owns A");
+    assert_eq!(recovery_preparations(&group.host), 0, "no probe ran");
+    group.close();
+}
+
+/// Workflow #437 G1 beside the amendment: while the device is held for B's unconfirmed close, a
+/// self-check claim of A would be refused at once (`device_held_for_member_close`). At A's due
+/// time no probe is queued, none is counted as failed and A's interval does not start again: its
+/// probe stays due for the hold's end.
+#[test]
+fn group_probe_h4_a_device_held_for_another_members_unconfirmed_close_holds_the_probe() {
+    let group = Group::start();
+    let host = &group.host;
+    let due = group
+        .probe_state()
+        .next_probe_unix_ms
+        .expect("a next probe");
+    host.fence_instance_unconfirmed_for_test(B)
+        .expect("fence B for an unconfirmed close");
+    group.clock.advance(FIRST_MS);
+    group.tick();
+    let state = group.probe_state();
+    assert_eq!(
+        (state.probes, state.next_probe_unix_ms),
+        (0, Some(due)),
+        "no probe is queued, and A's interval does not start again"
+    );
+    assert_eq!(group.claims(), (None, Vec::new()), "no probe's claim");
+    assert_eq!(records(host, HostCode::InstanceUnavailableProbeFailed), 0);
+    assert_eq!(recovery_preparations(host), 0);
+    group.close_unchecked();
 }
