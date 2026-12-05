@@ -826,7 +826,14 @@ preparation").
   check passed. A probe that fails is the open's failure, `input_backend_open_failed` caused by
   `input_ios_failed` with its one cause `ios_input_problem` and, beside it, `acib`'s own word
   (`acib_problem`) where it answered one ("The input"); never `acib`'s error text, its command line
-  or the salt. Workflow #479 IOS-ENTRY (0.12.119): a preparation (the start's, a resume's, a
+  or the salt. Workflow #437 GROUP-PROBE (0.12.136; the coordinator's rulings of 12-05): when the
+  probe's line names no `problem` and one of its three parts (`media_support`, `stream_status`,
+  `hid_surfaces`, in that order) is not `answered`, the first such part rides beside the cause as
+  `acib_probe_part` in `acib`'s own words, `<part>:<outcome>` or `<part>:<outcome>:<error_kind>`
+  (`stream_status:no_answer`, `media_support:failed:device_refused`); a word `acib` does not answer
+  is not carried. It is a diagnosis only: the cause (`ios_touch_service_failed` for a tunnel built
+  and a service that did not answer), the open's verdict and everything after it are unchanged.
+  Workflow #479 IOS-ENTRY (0.12.119): a preparation (the start's, a resume's, a
   self-check's) whose input open failed so writes that failure as its own `runtime.failed` record
   (stage `connection_preparation`) beside its `instance_preparation_finished`, whose outcome stays
   the bare code, as a preparation does for a paired open refused for want of an application index;

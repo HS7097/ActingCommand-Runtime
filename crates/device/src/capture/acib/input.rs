@@ -543,6 +543,7 @@ fn touch_problem_of(word: &str) -> Option<IosInputFailure> {
     Some(IosInputFailure {
         problem: shared_cause_of(acib_problem)?,
         acib_problem: Some(acib_problem),
+        acib_probe_part: None,
     })
 }
 
@@ -615,12 +616,67 @@ fn probe(source: &AcibCaptureSource, device_key: &str) -> DeviceResult<()> {
     read_probe(ended).map_err(|failure| failed(VERB, failure, None))
 }
 
-/// Whether `acib hid-probe`'s answer says the touch can be used.
+/// Workflow #437 GROUP-PROBE: the parts of `acib hid-probe`'s line, in the order `acib` asks them
+/// (`apps/acib/README.md`, "Touching the screen").
+const PROBE_PARTS: [&str; 3] = ["media_support", "stream_status", "hid_surfaces"];
+/// `acib`'s word for a part that was answered.
+const PART_ANSWERED: &str = "answered";
+/// `acib`'s other words for how a part ended (`apps/acib/src/answer.rs`, `PartOutcome`).
+const PART_OUTCOMES: [&str; 6] = [
+    "service_not_listed",
+    "service_unreachable",
+    "handshake_failed",
+    "failed",
+    "no_answer",
+    "not_asked",
+];
+/// `acib`'s words for the kind of a part's error (`apps/acib/src/answer.rs`, `ErrorKind`).
+const PART_ERROR_KINDS: [&str; 5] = [
+    "device_refused",
+    "answer_unreadable",
+    "connection_failed",
+    "xpc_failed",
+    "other",
+];
+
+/// `value`'s text when it is one of `words`.
+fn acib_word(words: &[&'static str], value: &serde_json::Value) -> Option<&'static str> {
+    let text = value.as_str()?;
+    words.iter().copied().find(|word| *word == text)
+}
+
+/// Workflow #437 GROUP-PROBE (the coordinator's rulings of 12-05): the first of `line`'s three
+/// parts, in `acib`'s order, whose `outcome` is not `answered`, with `acib`'s words for how it
+/// ended ([`crate::AcibProbePart`]). `None` when every part the line holds was answered, or when
+/// that part's words are not words `acib` answers: the Runtime carries no word it does not know.
+/// It only reads; whether the probe passed is decided as before.
+fn first_unanswered_part(line: &serde_json::Value) -> Option<crate::AcibProbePart> {
+    let (part, words) = PROBE_PARTS.iter().find_map(|part| {
+        let words = line.get(*part)?;
+        let outcome = words.get("outcome")?.as_str()?;
+        (outcome != PART_ANSWERED).then_some((*part, words))
+    })?;
+    let outcome = acib_word(&PART_OUTCOMES, words.get("outcome")?)?;
+    let error_kind = match words.get("error_kind") {
+        Some(kind) => Some(acib_word(&PART_ERROR_KINDS, kind)?),
+        None => None,
+    };
+    Some(crate::AcibProbePart {
+        part,
+        outcome,
+        error_kind,
+    })
+}
+
+/// Whether `acib hid-probe`'s answer says the touch can be used. Workflow #437 GROUP-PROBE: a
+/// failure of a line with no `problem` carries the first part that was not answered
+/// ([`first_unanswered_part`]), read from the same line apart from the members the verdict reads;
+/// its cause is the one it was without it.
 fn read_probe(ended: ChildEnded) -> Result<(), IosInputFailure> {
     let of = IosInputFailure::of;
     let ChildEnded { output, success } = ended;
-    let line = one_line(&output, ACIB_ANSWER_LINE_LIMIT_BYTES).map_err(of)?;
-    let line = serde_json::from_slice::<AcibProbeLine>(line)
+    let text = one_line(&output, ACIB_ANSWER_LINE_LIMIT_BYTES).map_err(of)?;
+    let line = serde_json::from_slice::<AcibProbeLine>(text)
         .map_err(|_| of(IosInputProblem::AcibAnswerUnreadable))?;
     if let Some(word) = line.problem.as_deref() {
         return Err(
@@ -628,12 +684,19 @@ fn read_probe(ended: ChildEnded) -> Result<(), IosInputFailure> {
         );
     }
     let touchscreen = line.hid_surfaces.and_then(|surfaces| surfaces.touchscreen);
-    match (success, touchscreen) {
+    let verdict = match (success, touchscreen) {
         (true, Some(true)) => Ok(()),
         (_, Some(false)) => Err(of(IosInputProblem::IosTouchscreenNotListed)),
         (false, _) => Err(of(IosInputProblem::IosTouchServiceFailed)),
         (true, None) => Err(of(IosInputProblem::AcibAnswerUnreadable)),
-    }
+    };
+    verdict.map_err(|failure| IosInputFailure {
+        acib_probe_part: serde_json::from_slice::<serde_json::Value>(text)
+            .ok()
+            .as_ref()
+            .and_then(first_unanswered_part),
+        ..failure
+    })
 }
 
 /// Workflow #479 IOS-RUN: one touching `acib` child (a gesture or a release), started through

@@ -581,6 +581,9 @@ outcome_keys! {
     ios_front_mismatch: vocab(ios_front_mismatch),
     ios_front_problem: vocab(ios_front_problem),
     // ---- Workflow #479 IOS-RUN: end ----
+    // Workflow #437 GROUP-PROBE: beside `input_ios_failed` of a failed `acib hid-probe`, the first
+    // of its parts that was not answered and `acib`'s words for it.
+    acib_probe_part: token,
     // ---- Workflow #385 P-m (the shadow measurement's codes, PERF §11): begin ----
     pacing_stage_from: vocab(pacing_stage),
     pacing_stage_to: vocab(pacing_stage),

@@ -5791,6 +5791,25 @@ tests = [
 ]
 incident = ["#437 AG-1"]
 
+# #437 GROUP-PROBE (0.12.136; the coordinator's rulings of 12-05, 19 as amended; contracts/scheduling/README.md, An unavailable instance is probed again, A member of a device group of several): only a claim of the member of a device group of several that its device self-check made unavailable starts its probe's interval again, and its due probe is queued at the first tick that finds the device free. Through the host, A and B one group on bound device endpoints (gate_mapp1b's catalog), A unavailable after a person's self-check failed by its capture open, a trip a Runtime claim of a direct run's kind: with B's trip holding the device when A's probe is due, no probe is queued and A's interval does not start again, A keeping no claim waiting; at the first tick after the trip's end the probe is queued and takes the key, and while it runs (held in its first frame) an evaluation dispatches nothing, B's task device_group_waiting held for A's self_check; it passes, A available again (h1); A's own claim holding the device, or waiting behind B's trip, starts A's interval again as before, and once neither is left the probe runs at its next due tick (h2); with A's probe due behind B's trip, a tool's hold of A (quiet_or_lift) completes (h3); while the device is held for B's unconfirmed close (Workflow #437 G1), A's due probe is not queued, no failed probe is recorded and its interval does not start again (h4). An instance alone on its device keeps AVAIL-1's gates unchanged.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_437_group_probe::group_probe_h1_a_members_probe_waits_for_the_free_device_and_runs_before_another_trip",
+    "actingcommand-runtime-host::lib::tests::gate_437_group_probe::group_probe_h2_only_the_members_own_claim_starts_its_interval_again",
+    "actingcommand-runtime-host::lib::tests::gate_437_group_probe::group_probe_h3_a_tools_hold_of_the_member_completes_while_its_probe_waits_for_the_device",
+    "actingcommand-runtime-host::lib::tests::gate_437_group_probe::group_probe_h4_a_device_held_for_another_members_unconfirmed_close_holds_the_probe",
+]
+incident = ["#437 GROUP-PROBE"]
+
+# #437 GROUP-PROBE (0.12.136; the coordinator's rulings of 12-05, 20; contracts/device-binding.md, An iOS handset, The preparation): on gate_479_ios_entry's bound iOS handset with acib scripted behind the registry's own registration, the start's acib hid-probe built its tunnel, named no problem and got no answer to the stream status (status 1): the open's failure is recorded as h9's, input_backend_open_failed caused by input_ios_failed with ios_input_problem ios_touch_service_failed and no acib_problem, and beside it acib_probe_part stream_status:no_answer (h12).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_479_ios_entry::ios_entry_h12_an_input_probe_with_an_unanswered_part_records_that_part_and_its_word",
+]
+incident = ["#437 GROUP-PROBE"]
+
 # Workflow #479 IOS-BLACK (0.12.135; the coordinator's rulings of 12-05 on brief rd-1123/brief-479-ios-black.md; contracts/device-binding.md, "The black picture"): on gate_479_ios_entry's bound iOS handset alone on its device (the host's fake provider, the neutral package its startup package, the switch before a person's run), the fake answering the first captures after each application command with a picture its backend refuses as all black and keeps its session (FrameRefusal::AllBlack, holding nothing). Fix round 1 (the coordinator's rulings 8 and 9 of 12-05), h1 on gate_mapp2b's device group of several instead (members A and B, the neutral startup package, a person's run of B with A's application in front): three of them after B's restart, then the home: B's startup run waits across them and the switch and the run succeed, A stopped and B restarted only, no cooldown, every task terminal a success, no runtime.failed naming application_switch_failed, and exactly three capture.failed records of B, each capture_backend_operation_failed caused by capture_frame_all_black (ruling 4); the open of B's capture the first of them made is recorded with its capture check failed, but B's backend.selfcheck.capture.status is not failed, no session.instance.available false is published for B, and the next evaluation dispatches B's task (h1); every capture after the restart black: the startup run's wait ends with its own page_confirmation_failed, which names capture_frame_all_black among its causes, and the switch fails at startup_package with it, the cooldown running (h2); two black pictures and then a capture that fails for another cause: the switch fails at startup_package with capture_backend_operation_failed, naming no capture_frame_all_black and no page_confirmation_failed, no capture after the failed one (h3).
 [[gate]]
 coverage = "Y"

@@ -857,6 +857,65 @@ fn ios_entry_h9_a_refused_input_probe_records_why_and_nothing_of_acibs_text() {
     host.close().expect("close host");
 }
 
+/// Workflow #437 GROUP-PROBE (0.12.136; the coordinator's rulings of 12-05): the start's
+/// preparation of a bound iOS handset whose `acib hid-probe` built its tunnel, named no problem and
+/// got no answer to the display service's stream status (`stream_status` `no_answer`, status 1)
+/// writes the open's failure as h9's does, `input_backend_open_failed` caused by `input_ios_failed`
+/// with the cause it had before, `ios_input_problem` `ios_touch_service_failed` and no
+/// `acib_problem`, and beside it that part and `acib`'s word for it, `acib_probe_part`
+/// `stream_status:no_answer`.
+#[test]
+fn ios_entry_h12_an_input_probe_with_an_unanswered_part_records_that_part_and_its_word() {
+    const UNANSWERED: &[u8] = b"{\"command\":\"hid_probe\",\"device\":3,\"wait_ms\":4000,\"media_support\":{\"outcome\":\"answered\"},\"stream_status\":{\"outcome\":\"no_answer\"},\"hid_surfaces\":{\"outcome\":\"answered\",\"surfaces\":[],\"touchscreen\":true}}\n";
+    let root = TempDir::new().expect("tempdir");
+    let acib = ScriptedAcib::scripted(
+        vec![Child::answering(UNANSWERED.to_vec(), false)],
+        Vec::new(),
+        Some(Child::answering(
+            answer(&picture([10, 20, 30, 40, 50, 60])),
+            true,
+        )),
+    );
+    let instance = instance_id();
+    let host = host_of(
+        &root,
+        vec![ios_registration(ALIAS, instance, Arc::clone(&acib))],
+    );
+    let events = host
+        .query_persisted_events_for_test(EventQuery::default())
+        .expect("ledger events");
+    let open_failed = DeviceSelfCheckFailure::InputBackendOpenFailed.code();
+    let failure = events
+        .iter()
+        .find_map(|event| match event.payload() {
+            EventPayload::Runtime(RuntimePayload::Failed(record))
+                if record.outcome().code().as_str() == open_failed.as_str()
+                    && event.links().instance_id() == Some(&instance) =>
+            {
+                Some(record.outcome().clone())
+            }
+            _ => None,
+        })
+        .expect("the open's failure is recorded");
+    let cause = caused_by(&failure, HostCode::InputIosFailed.as_str())
+        .unwrap_or_else(|| panic!("input_ios_failed: {failure:?}"));
+    assert_eq!(
+        (
+            cause.value("ios_input_problem"),
+            cause.value("acib_problem"),
+            cause.value("acib_probe_part"),
+        ),
+        (
+            Some(&json!("ios_touch_service_failed")),
+            None,
+            Some(&json!("stream_status:no_answer")),
+        ),
+        "{cause:?}"
+    );
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close host");
+}
+
 /// Whether `outcome` is `code` or names it among its causes, at any depth.
 pub(super) fn names_code(outcome: &actingcommand_contract::outcome::Outcome, code: &str) -> bool {
     outcome.code().as_str() == code

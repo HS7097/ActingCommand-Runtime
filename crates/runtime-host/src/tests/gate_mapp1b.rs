@@ -27,7 +27,9 @@ const B: &str = POLICY_INSTANCE_ALIAS_B;
 /// An instance alone on its own device, beside the group.
 const C: &str = "fixture-instance-c";
 const TASK_A: &str = "fixture.member-a";
-const TASK_B: &str = "fixture.member-b";
+// Workflow #437 GROUP-PROBE: B's task, its catalog and the cycle's readers below are shared with
+// `gate_437_group_probe` (`pub(super)`).
+pub(super) const TASK_B: &str = "fixture.member-b";
 const GROUP: &str = "device.one";
 const SEED: u64 = 11;
 const MINUTE_MS: u64 = 60_000;
@@ -65,7 +67,7 @@ fn member_task(base: &Value, id: &str, instance: &str, priority: u32) -> Value {
 
 /// The catalog: TASK_A on A and TASK_B on B with their priorities, under the fixture's game-wide
 /// activity profile (08:00 to 22:00 UTC) with no interval between dispatches.
-fn sources(priority_a: u32, priority_b: u32) -> CatalogSources {
+pub(super) fn sources(priority_a: u32, priority_b: u32) -> CatalogSources {
     let mut sources = policy_sources(1);
     let mut document: Value = serde_json::from_slice(&sources.tasks.bytes).expect("fixture tasks");
     let base = document["tasks"][0].clone();
@@ -225,7 +227,7 @@ impl PolicyRunSink for EndSink {
 }
 
 /// The (task, instance) of every dispatch intent of `cycle`.
-fn intents(cycle: &PolicyCycle) -> Vec<(String, String)> {
+pub(super) fn intents(cycle: &PolicyCycle) -> Vec<(String, String)> {
     cycle
         .evaluation
         .as_ref()
@@ -259,7 +261,7 @@ fn intent_of(cycle: &PolicyCycle, task_id: &str) -> (DispatchIntent, DecisionRea
 }
 
 /// The last reason of the decision of `task_id` on `alias` in `cycle`.
-fn last_reason<'a>(cycle: &'a PolicyCycle, task_id: &str, alias: &str) -> &'a Outcome {
+pub(super) fn last_reason<'a>(cycle: &'a PolicyCycle, task_id: &str, alias: &str) -> &'a Outcome {
     let evaluation = cycle.evaluation.as_ref().expect("an evaluated cycle");
     let decision = evaluation
         .decisions

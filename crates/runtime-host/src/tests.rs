@@ -451,6 +451,10 @@ mod gate_437_g1;
 // bound to one Android device share one device-state read and its holds, one reconnect per link
 // drop, and see each other's application in front as their own.
 mod gate_437_ag1;
+// Workflow #437 GROUP-PROBE (0.12.136; the coordinator's rulings of 12-05): the probe of a member
+// of a device group of several that its self-check made unavailable counts only that member's own
+// claims: another member's trip neither puts it off nor starts its interval again.
+mod gate_437_group_probe;
 // Workflow #463 U1 (0.12.60; register §1.372): a linear step on a screen its package never
 // recorded ends with its own code, names its frame and pauses only its own pair, at once.
 mod gate_463_u1;

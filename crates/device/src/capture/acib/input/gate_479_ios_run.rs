@@ -1008,6 +1008,78 @@ fn ios_run_t10_a_path_drag_of_thirty_two_points_is_one_drag() {
     assert!(!touch.press_unsettled());
 }
 
+// ---- Workflow #437 GROUP-PROBE ----
+
+/// Workflow #437 GROUP-PROBE (0.12.136; the coordinator's rulings of 12-05): a probe that built its
+/// tunnel and named no problem but did not answer all its parts (status 1) fails the open with the
+/// cause it had before, `ios_touch_service_failed` with no `acib` word, and carries the first of its
+/// three parts that was not answered, in `acib`'s words: the stream's status with no answer; the
+/// media support refused (`failed`, `device_refused`) before a list of surfaces with no answer; the
+/// display service unreachable (`service_unreachable`, `connection_failed`, both its parts). A word
+/// `acib` does not answer is not carried; a probe whose three parts were all answered fails or opens
+/// exactly as before, with no part.
+#[test]
+fn ios_run_t11_a_failed_probe_names_its_first_unanswered_part_in_acibs_words() {
+    const ANSWERED: &str = "{\"outcome\":\"answered\"}";
+    const UNREACHABLE: &str =
+        "{\"outcome\":\"service_unreachable\",\"error_kind\":\"connection_failed\"}";
+    const REFUSED: &str = "{\"outcome\":\"failed\",\"error_kind\":\"device_refused\"}";
+    const LISTED: &str = "{\"outcome\":\"answered\",\"surfaces\":[{\"service_id\":257,\"usage_page\":13,\"usage\":4,\"product\":\"withheld\"}],\"touchscreen\":true}";
+    let probe_line = |media: &str, stream: &str, surfaces: &str| {
+        format!(
+            "{{\"command\":\"hid_probe\",\"device\":3,\"wait_ms\":4000,\"media_support\":{media},\"stream_status\":{stream},\"hid_surfaces\":{surfaces}}}"
+        )
+    };
+    let cases = [
+        (
+            probe_line(ANSWERED, "{\"outcome\":\"no_answer\"}", LISTED),
+            Some("stream_status:no_answer"),
+        ),
+        (
+            probe_line(REFUSED, REFUSED, "{\"outcome\":\"no_answer\"}"),
+            Some("media_support:failed:device_refused"),
+        ),
+        (
+            probe_line(UNREACHABLE, UNREACHABLE, LISTED),
+            Some("media_support:service_unreachable:connection_failed"),
+        ),
+        (
+            probe_line(ANSWERED, "{\"outcome\":\"neutral_unheard\"}", LISTED),
+            None,
+        ),
+        (probe_line(ANSWERED, ANSWERED, LISTED), None),
+    ];
+    let launcher = ScriptedLauncher::with(
+        cases
+            .iter()
+            .map(|(line, _)| Script::answering(line, false))
+            .chain([Script::answering(PROBE_LINE_OF_A_PHONE, true)])
+            .collect(),
+    );
+    let touch = Arc::new(AcibTouchState::new());
+    for (line, part) in &cases {
+        let Err(error) = open_acib_touch(&source(&launcher), KEY, Arc::clone(&touch)) else {
+            panic!("a probe that did not answer all its parts opens nothing: {line}");
+        };
+        let failure = error.ios_input_failure().expect("an iOS input failure");
+        assert_eq!(
+            IosInputFailure {
+                acib_probe_part: None,
+                ..failure
+            },
+            IosInputFailure::of(IosInputProblem::IosTouchServiceFailed),
+            "the cause is the one it was: {line}"
+        );
+        assert_eq!(
+            failure.acib_probe_part.map(|found| found.token()),
+            part.map(str::to_owned),
+            "{line}"
+        );
+    }
+    open_acib_touch(&source(&launcher), KEY, touch).expect("a probe of all its parts opens");
+    assert_eq!(launcher.verbs(), vec!["hid-probe"; cases.len() + 1]);
+}
+
 // ---- Workflow #479 G3 ----
 
 /// Workflow #479 G3 (`contracts/device-binding.md`, "An iOS handset", "The application in front"):
