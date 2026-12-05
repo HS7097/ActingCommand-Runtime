@@ -3862,6 +3862,12 @@ impl HostShared {
             .queue_order_lock(instance_id)
             .map_err(|failure| *failure.error)?;
         let _order = lock(&order_lock, HostLocation::LockInstanceQueueOrder)?;
+        // Test only: read under the queue-order lock, which the test that sets it holds while it
+        // queues its bare entry, so that a pump either ran before the entry or sees the hold.
+        #[cfg(test)]
+        if self.queue_grant_hold_for_test.load(Ordering::Acquire) {
+            return Ok(());
+        }
         self.expire_queued_while_ordered(instance_id)
             .map_err(|failure| *failure.error)?;
         // Workflow #437 G1: the entry is chosen again under the device's admission guard and its
