@@ -20,6 +20,7 @@ use super::{
     ContainedTaskError, ContainedTaskRunError, ContainedTaskRuntime, ContainedTaskTrace, PaceClock,
     StepPacing, budget_now,
 };
+use crate::ObservedFrame;
 use crate::codes::{ExecutionKernelCode, ExecutionKernelLocation};
 use actingcommand_contract::outcome::Outcome;
 use std::time::{Duration, Instant};
@@ -199,18 +200,70 @@ pub(super) fn is_turned_frame<E>(failure: &ContainedTaskRunError<E>) -> bool {
 /// whether `failure` is a capture that saw no picture this time
 /// ([`ContainedTaskRuntime::capture_saw_no_picture`]), which its runtime classified as nonfatal:
 /// the backend refused the picture it took as no frame (an all-black picture), nothing of it is
-/// unconfirmed and its session is kept. A wait for a page counts such an observation as a frame on
-/// which no awaited page passed and goes on in its own window after its own pause, a window it
-/// spends ending the wait with the wait's own code; nothing of it is compared, offered to the
-/// shared interrupt pages or kept. Every other failure ends the wait as before, and so does such a
-/// capture outside a wait for a page.
-pub(super) fn is_no_picture<R: ContainedTaskRuntime>(
-    failure: &ContainedTaskRunError<R::Error>,
-) -> bool {
+/// unconfirmed and its session is kept. Fix round 1 (the coordinator's ruling 6 of 12-05): judged
+/// here only, for an observation's first capture ([`FirstCapture`]).
+fn is_no_picture<R: ContainedTaskRuntime>(failure: &ContainedTaskRunError<R::Error>) -> bool {
     matches!(
         failure,
         ContainedTaskRunError::NonfatalOperation(error) if R::capture_saw_no_picture(error)
     )
+}
+
+/// Workflow #479 IOS-BLACK fix round 1 (the coordinator's ruling 6 of 12-05;
+/// `contracts/device-binding.md`, "The black picture"): the captures of one observation (one gated
+/// capture with its samples, its frame and a reading's agreement frames after it, or one entry
+/// frame), of which only the first may be marked as a capture that saw no picture: that first
+/// capture is the frame a wait for a page awaits its page on. Each observation starts its own,
+/// unmarked. [`Self::capture`] makes the observation's capture through it and marks the
+/// observation only when that capture is its first and failed so ([`is_no_picture`]); such a
+/// failure ends the observation at once, so the mark always belongs to the failure the
+/// observation returns ([`Self::failed`]). A capture after the first that saw no picture is never
+/// marked: it ends the run as every other failure does, its error and its class as the runtime
+/// gave them.
+#[derive(Debug, Default)]
+pub(super) struct FirstCapture {
+    made: bool,
+    saw_no_picture: bool,
+}
+
+impl FirstCapture {
+    /// One capture of the observation, its failure classified as every capture's is.
+    pub(super) fn capture<R: ContainedTaskRuntime>(
+        &mut self,
+        runtime: &mut R,
+    ) -> Result<ObservedFrame, ContainedTaskRunError<R::Error>> {
+        let first = !std::mem::replace(&mut self.made, true);
+        runtime.capture().map_err(|error| {
+            let failure = ContainedTaskRunError::operation::<R>(error);
+            self.saw_no_picture = first && is_no_picture::<R>(&failure);
+            failure
+        })
+    }
+
+    /// `failure`, the observation's, with the observation's mark.
+    pub(super) fn failed<E>(&self, failure: ContainedTaskRunError<E>) -> ObservationFailure<E> {
+        ObservationFailure {
+            failure,
+            no_picture: self.saw_no_picture,
+        }
+    }
+}
+
+/// Workflow #479 IOS-BLACK fix round 1 (the coordinator's ruling 6 of 12-05): the failure of one
+/// observation and whether it is its first capture that saw no picture ([`FirstCapture`]). A wait
+/// for a page counts a marked one as a frame on which no awaited page passed and goes on in its
+/// own window after its own pause, a window it spends ending the wait with the wait's own code;
+/// nothing of it is compared, offered to the shared interrupt pages or kept. Every other caller
+/// takes the failure as it is (`From`), and so does a wait for every unmarked one.
+pub(super) struct ObservationFailure<E> {
+    pub(super) failure: ContainedTaskRunError<E>,
+    pub(super) no_picture: bool,
+}
+
+impl<E> From<ObservationFailure<E>> for ContainedTaskRunError<E> {
+    fn from(observation: ObservationFailure<E>) -> Self {
+        observation.failure
+    }
 }
 
 /// The sampling timeout `error` is, if it is one.

@@ -744,13 +744,18 @@ preparation").
     unconfirmed resource is an unconfirmed resource: its session is closed and its instance fenced.
     **In a run** (Workflow #479 IOS-BLACK, since 0.12.135): a wait for a page (the arrival or
     confirmation after an effect or an input, a step plan's waits, a page wait, an entry wait, the
-    settled reading) counts such a capture as a frame on which no awaited page passed and goes on
-    in its own window after its own pause; a window it spends ends the wait with the wait's own
-    code, and the run's failure names the last such capture as its cause (`caused_by`). Each keeps
-    its failure records as above. Every other failure, and such a capture anywhere else in a run (a
-    single observation before an input, a recheck, an observation window, a reading's agreement
-    frames, a scan, a navigation's locate), ends the run as before. It takes none of the asks
-    again of a refused picture request.
+    settled reading, a navigation hop's arrival) counts such a capture as a frame on which no
+    awaited page passed and goes on in its own window after its own pause; a window it spends ends
+    the wait with the wait's own code (a hop not confirmed, for a hop), and the run's failure names
+    the last such capture as its cause (`caused_by`). Only the observation's own first capture
+    counts so: a later sample of it, its frame after its samples and a reading's agreement frames
+    after its frame that see no picture end the run as every other failure does, their error and
+    class as the capture gave them. Each keeps its failure records as above; the backend opens such
+    a capture made are recorded but become no self-check fact and change no policy availability (a
+    preparation's own capture check is unchanged). Every other failure, and such a capture anywhere
+    else in a run (a single observation before an input, a recheck, an observation window, a scan,
+    a navigation's locate), ends the run as before. It takes none of the asks again of a refused
+    picture request.
   - **Where `acib` is.** `<install root>\tools\acib.exe` under the install root the Runtime takes
     its adb from, by the one function the Lab's listing and binding use (`acib_path`); no
     configuration member. When the file is not there (or the Runtime runs from no install root),

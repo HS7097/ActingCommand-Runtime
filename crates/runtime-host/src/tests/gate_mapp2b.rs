@@ -50,19 +50,19 @@ use actingcommand_scheduler::{ClaimKind, DEFAULT_MAXIMUM_QUEUE_TIMEOUT_MS};
 use serde_json::{Value, json};
 use std::net::SocketAddr;
 
-const A: &str = POLICY_INSTANCE_ALIAS;
-const B: &str = POLICY_INSTANCE_ALIAS_B;
+pub(super) const A: &str = POLICY_INSTANCE_ALIAS;
+pub(super) const B: &str = POLICY_INSTANCE_ALIAS_B;
 /// An instance alone on its own device, beside the group.
 const C: &str = "fixture-instance-c";
 /// The group's third member.
 const D: &str = "fixture-instance-d";
 const TASK_A: &str = "fixture.member-a";
-const TASK_B: &str = "fixture.member-b";
+pub(super) const TASK_B: &str = "fixture.member-b";
 const TASK_C: &str = "fixture.lone-c";
 const GROUP: &str = "device.one";
 const SEED: u64 = 29;
-const APP_A: &str = "neutral.member.a";
-const APP_B: &str = "neutral.member.b";
+pub(super) const APP_A: &str = "neutral.member.a";
+pub(super) const APP_B: &str = "neutral.member.b";
 const APP_C: &str = "neutral.member.c";
 const APP_D: &str = "neutral.member.d";
 /// The fake device's first pixel before any input: the startup package's home.
@@ -70,7 +70,7 @@ const HOME: [u8; 3] = [255, 0, 0];
 /// The startup package's `package_id`, whose samples a run of it as a task adds.
 const PACKAGE_ID: &str = "neutral.test.startup";
 /// The response deadline of every run (`D_run`).
-const RUN_DEADLINE_MS: u64 = 600_000;
+pub(super) const RUN_DEADLINE_MS: u64 = 600_000;
 /// The response deadline of the startup package (`D_s`) in most tests.
 const STARTUP_DEADLINE_MS: u64 = 60_000;
 /// The fixture scheduler's heartbeat reserve (`R`, `config`'s
@@ -308,8 +308,8 @@ impl Parts {
 }
 
 /// A host of the fixture ([`Parts::start_host`]) at the fixture's noon, and its parts.
-struct Bench {
-    host: RuntimeHost,
+pub(super) struct Bench {
+    pub(super) host: RuntimeHost,
     parts: Parts,
 }
 
@@ -382,7 +382,7 @@ impl Bench {
 
     /// The fixture with the startup package's response deadline `STARTUP_DEADLINE_MS` and the
     /// cooldown key at its default.
-    fn standard() -> Self {
+    pub(super) fn standard() -> Self {
         Self::start(Setup {
             startup_deadline_ms: STARTUP_DEADLINE_MS,
             cooldown_ms: None,
@@ -405,7 +405,7 @@ impl Bench {
     }
 
     /// One evaluation at `unix_ms`, the capacity sampled first.
-    fn evaluate(&self, unix_ms: u64) -> PolicyEvaluation {
+    pub(super) fn evaluate(&self, unix_ms: u64) -> PolicyEvaluation {
         self.clock().set_unix_ms(unix_ms);
         self.sample_capacity();
         self.host
@@ -433,7 +433,7 @@ impl Bench {
     }
 
     /// The run request of every run: the startup package with the response deadline `deadline_ms`.
-    fn request(&self, deadline_ms: u64) -> ContainedTaskRequest {
+    pub(super) fn request(&self, deadline_ms: u64) -> ContainedTaskRequest {
         ContainedTaskRequest::new(self.parts.package.to_string_lossy().into_owned())
             .and_then(|request| request.with_response_deadline_ms(deadline_ms))
             .expect("the run's request")
@@ -489,16 +489,16 @@ impl Bench {
         }
     }
 
-    fn id(&self, alias: &str) -> InstanceId {
+    pub(super) fn id(&self, alias: &str) -> InstanceId {
         self.parts.ids[alias]
     }
 
-    fn state(&self, alias: &str) -> &FakeState {
+    pub(super) fn state(&self, alias: &str) -> &FakeState {
         &self.parts.states[alias]
     }
 
     /// Every application command that reached `alias`'s device.
-    fn actions(&self, alias: &str) -> Vec<ApplicationLifecycleAction> {
+    pub(super) fn actions(&self, alias: &str) -> Vec<ApplicationLifecycleAction> {
         self.state(alias)
             .application_actions
             .lock()
@@ -547,7 +547,7 @@ impl Bench {
 
     /// `alias`'s foreground answers `before` until its own application took a command, then its
     /// own application.
-    fn front_until_started(&self, alias: &str, before: &'static str, own: &'static str) {
+    pub(super) fn front_until_started(&self, alias: &str, before: &'static str, own: &'static str) {
         *self
             .state(alias)
             .foreground_script
@@ -574,7 +574,7 @@ impl Bench {
     }
 
     /// `alias`'s program fact `key`, when it holds one.
-    fn fact(&self, alias: &str, key: &str) -> Option<RuntimeFactRecord> {
+    pub(super) fn fact(&self, alias: &str, key: &str) -> Option<RuntimeFactRecord> {
         self.host
             .runtime_fact_for_test(
                 &RuntimeFactScope::Instance {
@@ -595,7 +595,7 @@ impl Bench {
     }
 
     /// Every record after `after`, in order.
-    fn events_after(&self, after: u64) -> Vec<PersistedEvent> {
+    pub(super) fn events_after(&self, after: u64) -> Vec<PersistedEvent> {
         self.host
             .query_persisted_events_for_test(EventQuery::default())
             .expect("ledger events")
@@ -622,7 +622,7 @@ impl Bench {
     }
 
     /// A request on `connection` processed as a client's.
-    fn send(&self, operation: RuntimeOperation, connection: u64) -> RuntimeReceipt {
+    pub(super) fn send(&self, operation: RuntimeOperation, connection: u64) -> RuntimeReceipt {
         let ids = IdentifierIssuer::new().expect("identifier issuer");
         self.host
             .process_request_for_test(
@@ -693,7 +693,7 @@ impl Bench {
         status.request_id()
     }
 
-    fn close(self) {
+    pub(super) fn close(self) {
         self.host.close().expect("close the device group host");
     }
 }
@@ -723,7 +723,7 @@ fn intent_of(
 }
 
 /// Whether `evaluation` dispatches `task_id`.
-fn dispatches(evaluation: &PolicyEvaluation, task_id: &str) -> bool {
+pub(super) fn dispatches(evaluation: &PolicyEvaluation, task_id: &str) -> bool {
     evaluation
         .dispatch_intents
         .iter()

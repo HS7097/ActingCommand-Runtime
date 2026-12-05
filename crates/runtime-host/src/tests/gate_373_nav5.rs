@@ -56,9 +56,9 @@ const WHITE: [u8; 3] = [255, 255, 255];
 const YELLOW: [u8; 3] = [255, 255, 0];
 
 // A screen: the first three pixels.
-type Screen = [[u8; 3]; 3];
-const HOME: Screen = [BLUE, BLACK, BLACK];
-const SHOP: Screen = [RED, BLACK, BLACK];
+pub(super) type Screen = [[u8; 3]; 3];
+pub(super) const HOME: Screen = [BLUE, BLACK, BLACK];
+pub(super) const SHOP: Screen = [RED, BLACK, BLACK];
 const MENU: Screen = [GREEN, WHITE, BLACK];
 // Both `shop` and `menu`.
 const SHOP_MENU: Screen = [RED, WHITE, BLACK];
@@ -66,7 +66,7 @@ const SHOP_MENU: Screen = [RED, WHITE, BLACK];
 const ALERT_SHOP: Screen = [RED, BLACK, WHITE];
 // No listed page.
 const DARK: Screen = [BLACK, BLACK, BLACK];
-const DONE: Screen = [YELLOW, BLACK, BLACK];
+pub(super) const DONE: Screen = [YELLOW, BLACK, BLACK];
 
 const MAIN: &str = "neutral.test.main";
 const FEATURES: &str = "neutral.test.features";
@@ -88,7 +88,7 @@ const HOP: Option<TaskEntryRecoveryRole> = Some(TaskEntryRecoveryRole::Navigatio
 const CHAIN: Option<TaskEntryRecoveryRole> = Some(TaskEntryRecoveryRole::RecoveryChain);
 
 // After `n` inputs the screen is `screens[n]` (the last one after that).
-fn screens(state: &FakeState, screens: Vec<Screen>) {
+pub(super) fn screens(state: &FakeState, screens: Vec<Screen>) {
     *state.pixel_script.lock().expect("pixel script") =
         Some(Arc::new(move |_: usize, inputs: usize| {
             screens[inputs.min(screens.len() - 1)]
@@ -148,7 +148,7 @@ fn probe(id: &str) -> Value {
 // `(id, from, to)`; its pages are the ones these name, each by `rule` unless `rules` says
 // otherwise.
 #[derive(Clone)]
-struct Pack<'a> {
+pub(super) struct Pack<'a> {
     package_id: &'a str,
     mode: &'a str,
     server: &'a str,
@@ -318,7 +318,7 @@ fn graph_main() -> Pack<'static> {
 
 // The run's own package as a `linear_steps` package, its first step on `home`; its step count
 // is its one operation.
-fn linear_main() -> Pack<'static> {
+pub(super) fn linear_main() -> Pack<'static> {
     Pack {
         mode: "linear_steps",
         max_steps: 1,
@@ -328,7 +328,7 @@ fn linear_main() -> Pack<'static> {
 
 // ---- The standard-pack root.
 
-struct Root {
+pub(super) struct Root {
     root: PathBuf,
     game: PathBuf,
     // Each listed package and its server.
@@ -373,7 +373,7 @@ impl Root {
         .expect("write root file");
     }
 
-    fn bundle(&self) -> &Self {
+    pub(super) fn bundle(&self) -> &Self {
         self.write(
             "bundle.json",
             &json!({
@@ -441,7 +441,7 @@ impl Root {
     }
 
     // The edges `menu` to `shop` and `shop` to `home`, and the chain that leaves the dark screen.
-    fn default_navigation(&self) -> &Self {
+    pub(super) fn default_navigation(&self) -> &Self {
         self.navigation(
             &[
                 ("shop", "home", SHOP_TO_HOME),
@@ -466,7 +466,7 @@ impl Root {
 
 // The game root with the feature package, the edges' and the chain's packages and the two
 // interrupt handlers, its `bundle.json` and `pages.json`; no `navigation.json` yet.
-fn world(base: &Path) -> Root {
+pub(super) fn world(base: &Path) -> Root {
     let mut root = Root::new(base);
     root.add(&features())
         .add(&graph(
@@ -500,7 +500,7 @@ fn world(base: &Path) -> Root {
 
 // ---- Running.
 
-fn start(temp: &TempDir, state: &Arc<FakeState>, root: &Root) -> RuntimeHost {
+pub(super) fn start(temp: &TempDir, state: &Arc<FakeState>, root: &Root) -> RuntimeHost {
     state.physical_task_geometry.store(true, Ordering::Release);
     RuntimeHost::start(
         config(temp).with_standard_packs_root(Some(root.root.clone())),
@@ -509,13 +509,13 @@ fn start(temp: &TempDir, state: &Arc<FakeState>, root: &Root) -> RuntimeHost {
     .expect("runtime host")
 }
 
-struct Run {
+pub(super) struct Run {
     receipt: Option<RuntimeReceipt>,
     events: Vec<PersistedEvent>,
 }
 
 impl Run {
-    fn facts(&self) -> Vec<&TaskSemanticFact> {
+    pub(super) fn facts(&self) -> Vec<&TaskSemanticFact> {
         self.events
             .iter()
             .filter_map(|event| match event.payload() {
@@ -525,7 +525,7 @@ impl Run {
             .collect()
     }
 
-    fn succeeded(&self) -> bool {
+    pub(super) fn succeeded(&self) -> bool {
         self.facts().into_iter().any(|fact| {
             matches!(
                 fact,
@@ -538,7 +538,7 @@ impl Run {
     }
 
     // The run's terminal outcome: a failed run's failure.
-    fn failure(&self) -> Outcome {
+    pub(super) fn failure(&self) -> Outcome {
         self.facts()
             .into_iter()
             .find_map(|fact| match fact {
@@ -602,7 +602,7 @@ impl Run {
     }
 
     // The outcomes of the navigation's warnings.
-    fn warnings(&self) -> Vec<Outcome> {
+    pub(super) fn warnings(&self) -> Vec<Outcome> {
         self.facts()
             .into_iter()
             .filter_map(|fact| match fact {
@@ -630,7 +630,7 @@ impl Run {
 }
 
 // Runs the package `pack` writes at `<temp>/<name>` directly on the instance.
-fn run_direct(host: &RuntimeHost, temp: &TempDir, name: &str, pack: &Pack<'_>) -> Run {
+pub(super) fn run_direct(host: &RuntimeHost, temp: &TempDir, name: &str, pack: &Pack<'_>) -> Run {
     let path = temp.path().join(name);
     pack.write(&path);
     let task_request = ContainedTaskRequest::new(path.display().to_string()).expect("task request");
@@ -715,7 +715,7 @@ fn located(
     (attempt, code.to_owned(), page.map(str::to_owned), None)
 }
 
-fn inputs(state: &FakeState) -> usize {
+pub(super) fn inputs(state: &FakeState) -> usize {
     state.input_count.load(Ordering::Acquire)
 }
 

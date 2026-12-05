@@ -126,11 +126,11 @@ use super::{
     ContainedTaskError, ContainedTaskGuardOutcome, ContainedTaskOutcome, ContainedTaskRunError,
     ContainedTaskRuntime, ContainedTaskTimingContext, ContainedTaskTrace, DEFAULT_TASK_TIMEOUT_MS,
     ExtraRounds, InputRecheck, KeyInputSupport, MAX_DECLARED_INTERVAL_MS, MAX_STEP_TIMEOUT_MS,
-    MAX_STEPS, MAX_TASK_TIMEOUT_MS, PaceClock, PageCandidates, PageObservation,
+    MAX_STEPS, MAX_TASK_TIMEOUT_MS, ObservationFailure, PaceClock, PageCandidates, PageObservation,
     PostAdmissionOcrCollector, PreparedContainedTask, RecheckedInput, SampleRetries,
     SharedInterruptShown, StepKey, StepPacing, TaskControl, TaskOperation, TaskProgram,
     UnrecordedScreenEnd, budget_elapsed_since, budget_now, budget_observation_now,
-    invariant_broken, is_geometry_change, is_no_picture, is_turned_frame, pace_pause, paced_step,
+    invariant_broken, is_geometry_change, is_turned_frame, pace_pause, paced_step,
     resolve_page_reference, runtime_touch_choice, sample_budget_invalid, selection,
     step_point_draw,
 };
@@ -3416,7 +3416,7 @@ impl PreparedContainedTask {
                     )
                     .into());
                 }
-                Err(failure) => retries.retry(runtime, failure, run.step_timeout)?,
+                Err(observation) => retries.retry(runtime, observation.into(), run.step_timeout)?,
             }
         }
     }
@@ -3725,8 +3725,9 @@ impl PreparedContainedTask {
                 // black picture"): a capture that saw no picture (an all-black picture its backend
                 // refused as no frame) is a frame on which nothing passed, of which nothing is
                 // compared or offered: the wait goes on to its end after its pause, as after such
-                // a frame, and an end it reaches is its miss.
-                Err(failure) if is_no_picture::<R>(&failure) => {
+                // a frame, and an end it reaches is its miss. Fix round 1 (ruling 6): the
+                // observation's first capture only.
+                Err(observation) if observation.no_picture => {
                     backoff.reset();
                     let mut limit =
                         wait_end(started, seen, round_end).saturating_duration_since(started);
@@ -3772,10 +3773,10 @@ impl PreparedContainedTask {
                     });
                     continue;
                 }
-                Err(failure) => {
+                Err(observation) => {
                     // Workflow #386 SR-1 (scheduling model §2.1 item 1): a sampling timeout
                     // starts the wait over in a new window, without any input.
-                    retries.retry(runtime, failure, budget)?;
+                    retries.retry(runtime, observation.into(), budget)?;
                     started = budget_now(runtime, pace);
                     seen = None;
                     round_end = None;
@@ -4118,12 +4119,13 @@ impl PreparedContainedTask {
                     // every wait of a step plan (its entry, after an input or an effect, a retry
                     // decision), a capture that saw no picture (an all-black picture its backend
                     // refused as no frame); a retry decision that saw only such captures inputs
-                    // nothing again.
-                    Err(failure)
+                    // nothing again. Fix round 1 (ruling 6): the observation's first capture only.
+                    Err(observation)
                         if (matches!(purpose, LinearWaitPurpose::AfterInput)
-                            && (is_geometry_change(&failure)
-                                || (run.after_application && is_turned_frame(&failure))))
-                            || is_no_picture::<R>(&failure) =>
+                            && (is_geometry_change(&observation.failure)
+                                || (run.after_application
+                                    && is_turned_frame(&observation.failure))))
+                            || observation.no_picture =>
                     {
                         missed = true;
                         backoff.reset();
@@ -4159,8 +4161,8 @@ impl PreparedContainedTask {
                         });
                         continue;
                     }
-                    Err(failure) => {
-                        retries.retry(runtime, failure, budget)?;
+                    Err(observation) => {
+                        retries.retry(runtime, observation.into(), budget)?;
                         started = budget_now(runtime, pace);
                         window_started = budget_observation_now(runtime, pace);
                         missed = false;
@@ -4302,14 +4304,16 @@ impl PreparedContainedTask {
     /// the `CapturePage` boundary (§5.3). The first passing candidate is the frame's page; with
     /// the frame's input reference the committed input context binds a following input.
     /// Workflow #407 LOAD-4: with `loading`, the frame's scene is also evaluated against its pages
-    /// once its candidates' recognition is recorded (LOAD-3's `probe_loading`).
+    /// once its candidates' recognition is recorded (LOAD-3's `probe_loading`). Workflow #479
+    /// IOS-BLACK fix round 1 (ruling 6): its failure marked as the observation's
+    /// (`capture_frame_gated`).
     fn linear_observe_scene<R: ContainedTaskRuntime>(
         &self,
         runtime: &mut R,
         candidates: &[&str],
         timing: ContainedTaskTimingContext,
         loading: Option<&mut LoadingAllowance>,
-    ) -> Result<Result<PageObservation, Scene>, ContainedTaskRunError<R::Error>> {
+    ) -> Result<Result<PageObservation, Scene>, ObservationFailure<R::Error>> {
         self.capture_frame_gated(
             runtime,
             None,

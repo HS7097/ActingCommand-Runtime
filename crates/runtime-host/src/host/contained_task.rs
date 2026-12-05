@@ -5607,8 +5607,10 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
                     Ok(frame)
                 }
                 Err(error) => {
+                    // Workflow #479 IOS-BLACK fix round 1 (ruling 8): the opens of a capture that
+                    // saw no picture are recorded but judge nothing of the backend.
                     self.host
-                        .append_backend_open_failure_observations(
+                        .append_run_capture_failure_observations(
                             &error,
                             links.clone(),
                             source,
@@ -7299,8 +7301,9 @@ pub(super) fn prepare_measured_naming_refusal(
 /// picture it took as no frame (`FrameRefusal`, an all-black picture), nothing of the failure is
 /// unconfirmed (the kernel kept the session and nothing was fenced), and it fails the run
 /// non-fatally. Only that mark is taken so; every other capture failure, and one with the mark
-/// beside an unconfirmed resource, is not.
-fn saw_no_picture(failure: &RequestFailure) -> bool {
+/// beside an unconfirmed resource, is not. Fix round 1 (the coordinator's ruling 7 of 12-05): a
+/// navigation hop's arrival wait takes it too (`navigation::await_listed_page`).
+pub(super) fn saw_no_picture(failure: &RequestFailure) -> bool {
     !failure.poison_runtime
         && !failure.error.is_fatal()
         && failure.error.diagnostics().frame_refused().is_some()

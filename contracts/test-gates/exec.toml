@@ -5228,3 +5228,15 @@ tests = [
     "actingcommand-device::lib::capture::acib::gate_503_ios_shot::ios_black_1_a_black_picture_takes_none_of_the_next_captures_asks",
 ]
 incident = ["#479 IOS-BLACK"]
+
+# Workflow #479 IOS-BLACK fix round 1 (0.12.135; the coordinator's rulings 6 and 9 of 12-05; contracts/device-binding.md, "The black picture"): only an observation's own first capture that saw no picture is a frame of a wait for a page (FirstCapture, ObservationFailure); the arrival test (1) of the block above pins its captures and its pauses equal to the run without such captures plus one each. On the scripted runtime: a page-graph tap from home to result with no entry page, one or two such captures before home (the page wait) or after the tap (its confirmation, declared and with the settled path, poll 50 ms): the run succeeds with its one tap, as many captures and as many pauses more in that stretch, the other stretch's pauses as they were; a step plan's tap with a retry (600 ms confirmation, two attempts 100 ms apart, step timeout 1 000 ms): 13 dark frames after the tap, then every capture such: the run fails page_confirmation_failed with the retry decision's 1 000 ms limit after the one tap, 13 + 21 + 1 captures after it. On gate_405_cf2's countdown package (its agreement of three frames 1 000 ms apart), the mark on home or on terminal: the agreement's frame after the frame the page wait or the confirmation took sees no picture: the run ends NonfatalOperation with that capture's error after 2 (no input) or 3 (one tap) captures, one ResourceReadingFrame and no Finalizing.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-execution-kernel::lib::contained_task::gate_479_ios_black::ios_black_the_page_wait_goes_on_across_captures_that_see_no_picture",
+    "actingcommand-execution-kernel::lib::contained_task::gate_479_ios_black::ios_black_the_confirmation_after_a_tap_goes_on_across_captures_that_see_no_picture",
+    "actingcommand-execution-kernel::lib::contained_task::gate_479_ios_black::ios_black_a_retry_decision_that_sees_no_picture_inputs_nothing_again",
+    "actingcommand-execution-kernel::lib::contained_task::gate_479_ios_black::ios_black_an_agreement_frame_with_no_picture_ends_the_run_in_the_page_wait",
+    "actingcommand-execution-kernel::lib::contained_task::gate_479_ios_black::ios_black_an_agreement_frame_with_no_picture_ends_the_run_after_a_tap",
+]
+incident = ["#479 IOS-BLACK"]

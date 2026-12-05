@@ -43,7 +43,7 @@
 use super::final_state::{self, FlipEvidence};
 use super::loading::{Charge, FrameRow, LoadingAllowance, LoadingFrame};
 use super::observation_window::StillScreen;
-use super::sample_retry::{SampleRetries, is_no_picture};
+use super::sample_retry::SampleRetries;
 use super::wait_step::HeldPage;
 use super::{
     ColorDigest, ContainedTaskBoundaryTiming, ContainedTaskError, ContainedTaskRunError,
@@ -373,8 +373,9 @@ impl PreparedContainedTask {
                 // black picture"): a capture that saw no picture (an all-black picture its backend
                 // refused as no frame) is a frame of no destination, of which nothing is offered:
                 // the reading goes on after its pause, and at its limit hands the step over to
-                // its confirmation as such frames do.
-                Err(failure) if is_no_picture::<R>(&failure) => {
+                // its confirmation as such frames do. Fix round 1 (ruling 6): the observation's
+                // first capture only.
+                Err(observation) if observation.no_picture => {
                     settling.away();
                     let elapsed = budget_elapsed_since(runtime, pace, started);
                     if elapsed >= window.limit {
@@ -405,8 +406,8 @@ impl PreparedContainedTask {
                     });
                     continue;
                 }
-                Err(failure) => {
-                    retries.retry(runtime, failure, timeout)?;
+                Err(observation) => {
+                    retries.retry(runtime, observation.into(), timeout)?;
                     settling.away();
                     continue;
                 }

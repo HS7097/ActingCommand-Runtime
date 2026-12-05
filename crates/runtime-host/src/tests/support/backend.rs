@@ -174,6 +174,13 @@ pub(super) struct FakeState {
     // Workflow #479 IOS-BLACK: after each application command, the capture of this number (from
     // 1) fails for another cause than a black picture; 0, none.
     fail_after_application_on: AtomicUsize,
+    // Workflow #479 IOS-BLACK fix round 1: after the instance's first input, the captures of
+    // `count` places from this one (from 1) answer a black picture as above; 0, none.
+    black_after_first_input_from: AtomicUsize,
+    black_after_first_input_count: AtomicUsize,
+    // Workflow #479 IOS-BLACK fix round 1: how many of the next captures answer a black picture as
+    // above, each one taking one; 0, none.
+    black_next: AtomicUsize,
 }
 
 /// Workflow #437 MAPP-1c: one device's session log, shared by its members' fake states: each
@@ -206,6 +213,13 @@ pub(super) trait FakePairedDevice: Send + Sync {
     fn application(&self, action: ApplicationLifecycleAction);
     /// A capture of the session: fails as the paired session's capture fails.
     fn capture(&self) -> DeviceResult<()>;
+}
+
+/// Workflow #479 IOS-BLACK: a picture whose every byte is zero, which its backend refuses as no
+/// frame and holds nothing for (`FrameRefusal::AllBlack`), as an iOS handset's capture answers it.
+fn black_picture() -> DeviceError {
+    DeviceError::transient("injected picture whose every byte is zero; it is no frame")
+        .with_frame_refused(actingcommand_device::FrameRefusal::AllBlack)
 }
 
 /// The paired device of `state`, when a test set one.
@@ -527,11 +541,43 @@ impl CaptureBackend for FakeCapture {
                 ));
             }
             if after_application <= self.state.black_after_application.load(Ordering::Acquire) {
-                return Err(DeviceError::transient(
-                    "injected picture whose every byte is zero; it is no frame",
-                )
-                .with_frame_refused(actingcommand_device::FrameRefusal::AllBlack));
+                return Err(black_picture());
             }
+        }
+        // Workflow #479 IOS-BLACK fix round 1: a black picture at its places after the first
+        // input, or one of the next ones the test asked for.
+        let from = self
+            .state
+            .black_after_first_input_from
+            .load(Ordering::Acquire);
+        let count = self
+            .state
+            .black_after_first_input_count
+            .load(Ordering::Acquire);
+        if from > 0
+            && let Some((_, before)) = self
+                .state
+                .inputs_completed
+                .lock()
+                .expect("completed inputs")
+                .first()
+                .copied()
+            && capture_number > before
+            && (capture_number - before)
+                .checked_sub(from)
+                .is_some_and(|past| past < count)
+        {
+            return Err(black_picture());
+        }
+        if self
+            .state
+            .black_next
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |left| {
+                left.checked_sub(1)
+            })
+            .is_ok()
+        {
+            return Err(black_picture());
         }
         if self.state.fail_capture.load(Ordering::Acquire)
             || self.state.fail_capture_on.load(Ordering::Acquire) == capture_number
