@@ -456,6 +456,37 @@ impl HostShared {
         ended
     }
 
+    /// Workflow #513 B1-3a (the coordinator's ruling 86), tests only: a policy run of `instance_id`
+    /// registered while `held`, as one in flight is (nothing of it runs), and its registration
+    /// forgotten again.
+    #[cfg(test)]
+    pub(super) fn hold_policy_run_for_test(
+        &self,
+        instance_id: InstanceId,
+        held: bool,
+    ) -> RuntimeHostResult<()> {
+        let mut runs = lock(
+            &self.policy_runs_in_flight,
+            HostLocation::UpdatePolicyRunsInFlight,
+        )?;
+        if held {
+            let epoch = runs.last_epoch.saturating_add(1);
+            runs.last_epoch = epoch;
+            runs.runs.insert(
+                instance_id,
+                InFlightPolicyRun {
+                    decision_id: "b1-3a-held-run".to_owned(),
+                    task_id: "b1-3a-held-run".to_owned(),
+                    epoch,
+                    abandoned: false,
+                },
+            );
+        } else {
+            runs.runs.remove(&instance_id);
+        }
+        Ok(())
+    }
+
     /// Workflow #427-A: whether a policy run is registered on `instance_id`, in flight or
     /// abandoned: the instance is occupied for the evaluation and the admission.
     pub(super) fn policy_run_registered(&self, instance_id: InstanceId) -> RuntimeHostResult<bool> {

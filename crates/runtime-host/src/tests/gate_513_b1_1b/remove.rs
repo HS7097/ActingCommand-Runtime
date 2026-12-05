@@ -16,7 +16,7 @@ use super::super::gate_386_sr3::{REFUSED_ID, refused_package, write_package};
 use super::super::gate_398_rd1b::resolved_handset;
 use super::*;
 use crate::pack_admission::PackAdmissionHold;
-use actingcommand_scheduler::{ClaimKind, SchedulerError};
+use actingcommand_scheduler::ClaimKind;
 
 /// The hash of the file without the removed instance, and of the file that then adds C.
 const REMOVED: &str = "sha256:3333333333333333333333333333333333333333333333333333333333333333";
@@ -730,17 +730,8 @@ fn b1_3a_6_the_device_of_a_removed_instance_added_again_is_a_new_instance() {
     bench.host.close().expect("close the host");
 }
 
-// (7) The coordinator's ruling 73: B's monitor configured (the resident loop held, so no probe
-// runs), B paused and removed. A restart of the applied file starts, and so does the next one (the
-// first seeds the tagged state, the second loads it from its records): each drops B's monitor
-// records and says so once, `monitor_record_dropped` naming B, its registry admitting A alone.
-#[test]
-fn b1_3a_7_a_removed_instances_monitor_records_are_dropped_at_each_start() {
-    let root = TempDir::new().expect("tempdir");
-    let ids = [instance_id(), instance_id(), instance_id()];
-    let states = [(); 3].map(|()| Arc::new(FakeState::default()));
-    let bench = start_removal(&root, ids, provider_of(ids, &states, &IN_FILE), 1, |s| s);
-    let host = &bench.host;
+/// B's monitor configured on `host` (its resident loop held, so no probe runs).
+fn monitor_b(host: &RuntimeHost) {
     host.hold_monitor_loop_for_test()
         .expect("hold the monitor loop");
     let (configured, _, _) = ask(
@@ -756,26 +747,72 @@ fn b1_3a_7_a_removed_instances_monitor_records_are_dropped_at_each_start() {
         RuntimeReceiptState::Completed,
         "{configured:?}"
     );
+    assert_eq!(
+        summary(host).monitored_aliases,
+        BTreeSet::from([B.to_owned()])
+    );
+}
+
+/// The `monitor_record_dropped` lines `host`'s start wrote, each with the alias it names.
+fn dropped_monitors(host: &RuntimeHost) -> Vec<(String, Option<String>)> {
+    host.monitor_registry_restore()
+        .iter()
+        .map(|line| (line.code().as_str().to_owned(), refused_alias(line)))
+        .collect()
+}
+
+// (7) The coordinator's rulings 73 and 84 (fix round 2: this test's expectations changed). B's
+// monitor configured, B paused and removed while the Runtime runs: the removal records an applied
+// clear of B's monitor, so a restart of the applied file, and the next one (the first seeds the
+// tagged state, the second loads it from its records), drop nothing and write no line, their
+// registries admitting A alone. On a root of its own, B's monitor configured and the Runtime
+// closed, a start of the file without B (the restart path) drops B's monitor, writes one
+// `monitor_record_dropped` naming B and records its clear; the next start drops nothing; and a start
+// of the file with B again finds B without a monitor.
+#[test]
+fn b1_3a_7_a_removed_instances_monitor_is_cleared_and_dropped_once() {
+    let root = TempDir::new().expect("tempdir");
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let states = [(); 3].map(|()| Arc::new(FakeState::default()));
+    let bench = start_removal(&root, ids, provider_of(ids, &states, &IN_FILE), 1, |s| s);
+    let host = &bench.host;
+    monitor_b(host);
     pause_released(host, B, 5190);
     let (removed, _, _) = apply(host, REMOVED, None);
     assert_removed(&removed, ids, 1, false);
-    assert_eq!(summary(host).monitor_aliases, [A.to_owned()]);
+    let after = summary(host);
+    assert_eq!(after.monitor_aliases, [A.to_owned()]);
+    assert!(after.monitored_aliases.is_empty(), "{after:?}");
     bench.host.close().expect("close the host");
     for start in ["seeding", "loading"] {
         let restarted = restart_without(&root, ids, &states, 1);
-        let dropped = restarted
-            .monitor_registry_restore()
-            .iter()
-            .map(|line| (line.code().as_str().to_owned(), refused_alias(line)))
-            .collect::<Vec<_>>();
-        assert_eq!(
-            dropped,
-            [(
-                HostCode::MonitorRecordDropped.as_str().to_owned(),
-                Some(B.to_owned())
-            )],
+        assert_eq!(dropped_monitors(&restarted), Vec::new(), "{start}");
+        let again = summary(&restarted);
+        assert_eq!(again.monitor_aliases, [A.to_owned()], "{start}");
+        assert!(again.monitored_aliases.is_empty(), "{start}");
+        assert!(
+            restarted.fatal_error().expect("runtime health").is_none(),
             "{start}"
         );
+        restarted.close().expect("close the restarted host");
+    }
+
+    let cold = TempDir::new().expect("tempdir");
+    let bench = start_removal(&cold, ids, provider_of(ids, &states, &IN_FILE), 1, |s| s);
+    monitor_b(&bench.host);
+    bench.host.close().expect("close the host");
+    for (start, lines) in [
+        (
+            "dropping",
+            vec![(
+                HostCode::MonitorRecordDropped.as_str().to_owned(),
+                Some(B.to_owned()),
+            )],
+        ),
+        ("dropped", Vec::new()),
+    ] {
+        let restarted = restart_without(&cold, ids, &states, 1);
+        assert_eq!(dropped_monitors(&restarted), lines, "{start}");
         assert_eq!(
             summary(&restarted).monitor_aliases,
             [A.to_owned()],
@@ -787,6 +824,17 @@ fn b1_3a_7_a_removed_instances_monitor_records_are_dropped_at_each_start() {
         );
         restarted.close().expect("close the restarted host");
     }
+    let with_b = RuntimeHost::start(
+        file_settings(config(&cold), cold.path(), ids, false),
+        Arc::new(provider_of(ids, &states, &IN_FILE)),
+    )
+    .expect("a start of the file with B");
+    assert_eq!(dropped_monitors(&with_b), Vec::new());
+    let back = summary(&with_b);
+    assert_eq!(back.monitor_aliases, [A.to_owned(), B.to_owned()]);
+    assert!(back.monitored_aliases.is_empty(), "{back:?}");
+    assert!(with_b.fatal_error().expect("runtime health").is_none());
+    with_b.close().expect("close the host");
 }
 
 // (8) A file that differs elsewhere than the removed instance is refused as before, B paused or not
@@ -974,65 +1022,129 @@ fn b1_3a_9_a_request_after_the_door_is_refused_and_leaves_nothing_in_the_schedul
     assert_restart_leaves(bench.host, &root, ids, &states, 1);
 }
 
-// (10) The coordinator's ruling 77, a request that resolved the alias before the removal: B paused
-// and removed; then each request a client's or the Runtime's own request makes of B's device once it
-// resolved B (an immediate claim, a queued claim, a client's queued lease and a session close
-// ahead), asked under the device's queue-order lock and the scheduler's lock as such a request asks
-// it, is refused `DeviceRetired`, projected `instance_unknown` and not fatal, the scheduler holding
-// no state of B's device before them or after; a client's request naming B is refused
-// `instance_unknown`; and a restart of the applied file leaves the summary the removal left.
+// (10) The coordinator's rulings 85 and 86 (fix round 2: this test now goes through a client's real
+// request, not the scheduler): B paused and its removal held right after its door closed. A keyless
+// observation of B resolves B and checks it while B is still registered, and then waits for B's
+// admission guard, which the removal holds; let go, the removal completes, and the observation,
+// granted the guard after it, finds B gone and is refused `instance_unknown`, Denied, with no capture
+// or recognition record and nothing of B's device in the scheduler; a restart of the applied file
+// leaves the summary the removal left.
 #[test]
-fn b1_3a_10_a_request_that_resolved_the_alias_before_the_removal_is_refused_after_it() {
+fn b1_3a_10_an_observation_that_resolved_the_alias_before_the_removal_is_refused_after_it() {
     let root = TempDir::new().expect("tempdir");
     let ids = [instance_id(), instance_id(), instance_id()];
     let states = [(); 3].map(|()| Arc::new(FakeState::default()));
     let bench = start_removal(&root, ids, provider_of(ids, &states, &IN_FILE), 1, |s| s);
     let host = &bench.host;
     pause_released(host, B, 5220);
-    let (removed, _, _) = apply(host, REMOVED, None);
-    assert_removed(&removed, ids, 1, false);
-    let held = |label: &str| {
-        assert!(
-            !host
-                .scheduler_holds_device_for_test(ids[1])
-                .expect("the scheduler"),
-            "{label}"
-        );
-    };
-    held("after the removal");
-    let refused = host
-        .resolved_requests_for_test(ids[1])
-        .expect("the scheduler's answers");
-    assert_eq!(refused.len(), 4, "{refused:?}");
-    for refusal in &refused {
-        let error = refusal
-            .clone()
-            .unwrap_or_else(|| panic!("a request was taken: {refused:?}"));
-        assert_eq!(error, SchedulerError::DeviceRetired, "{refused:?}");
-        assert_instance_unknown(
-            &RuntimeHostError::scheduler(HostLocation::ApplyInstanceChange, &error),
-            "resolved before",
-        );
-    }
-    held("no state built again");
+    let (closed, door) = mpsc::channel();
+    let (go_on, gone_on) = mpsc::channel::<()>();
+    host.run_after_removal_door_for_test(Box::new(move || {
+        closed.send(()).expect("the door closed");
+        gone_on
+            .recv_timeout(GATE_WAIT)
+            .expect("the removal goes on");
+    }))
+    .expect("arm the door's hook");
+    let (at_guard, waiting) = mpsc::channel();
+    host.run_before_observation_guard_for_test(Box::new(move || {
+        at_guard
+            .send(())
+            .expect("the observation waits for B's guard");
+    }))
+    .expect("arm the observation's hook");
     let request_ids = IdentifierIssuer::new().expect("identifier issuer");
-    let (named, _, _) = ask(
-        host,
-        RuntimeOperation::queue_lease(
-            B,
-            request_ids.mint_holder_id().expect("holder"),
-            LeaseQueuePolicy::new(LeasePriority::Normal, 2_000).expect("queue policy"),
-        ),
+    let observe = runtime_request(
+        &request_ids,
+        RuntimeOperation::ObserveReadonly {
+            instance_alias: B.to_owned(),
+        },
     );
-    assert_eq!(named.state(), RuntimeReceiptState::Denied, "{named:?}");
+    let ((applied, _, _), observed) = thread::scope(|scope| {
+        let removing = scope.spawn(|| apply(host, REMOVED, None));
+        door.recv_timeout(GATE_WAIT)
+            .expect("the removal closed its door");
+        let observing = scope.spawn(|| {
+            host.process_request_for_test(&observe, ConnectionId::new(5221).expect("connection"))
+                .expect("the observation's receipt")
+        });
+        waiting
+            .recv_timeout(GATE_WAIT)
+            .expect("the observation reached B's guard");
+        go_on.send(()).expect("let the removal go on");
+        (
+            removing.join().expect("the removal's thread"),
+            observing.join().expect("the observation's thread"),
+        )
+    });
+    assert_removed(&applied, ids, 1, false);
     assert_eq!(
-        named
+        observed.state(),
+        RuntimeReceiptState::Denied,
+        "{observed:?}"
+    );
+    assert_eq!(
+        observed
             .error_projection()
-            .expect("the refusal of B's name")
+            .expect("the observation's refusal")
             .code,
         RuntimeErrorCode::InstanceUnknown
     );
-    held("a request naming B");
+    let recorded = of_request(host, observe.request_id())
+        .iter()
+        .map(PersistedEvent::event_type)
+        .collect::<Vec<_>>();
+    assert!(
+        !recorded.contains(&EventType::CaptureRequested)
+            && !recorded.contains(&EventType::RecognitionRequested),
+        "{recorded:?}"
+    );
+    assert!(
+        !host
+            .scheduler_holds_device_for_test(ids[1])
+            .expect("the scheduler")
+    );
+    assert_restart_leaves(bench.host, &root, ids, &states, 1);
+}
+
+// (12) The coordinator's rulings 85 and 86: an instance pause of B resolves B while B is registered
+// and is held right before the pause persist gate; B (paused before) is removed meanwhile, the
+// removal forgetting its pause under that gate. Let go, the pause finds B gone under the gate and is
+// refused `instance_unknown`, Denied: no `host.scheduling_pause` record is written for it and no
+// pause of B is held; a restart of the applied file leaves the summary the removal left.
+#[test]
+fn b1_3a_12_a_pause_that_resolved_the_alias_before_the_removal_records_nothing_after_it() {
+    let root = TempDir::new().expect("tempdir");
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let states = [(); 3].map(|()| Arc::new(FakeState::default()));
+    let bench = start_removal(&root, ids, provider_of(ids, &states, &IN_FILE), 1, |s| s);
+    let host = &bench.host;
+    pause_released(host, B, 5240);
+    let (at_gate, waiting) = mpsc::channel();
+    let (go_on, gone_on) = mpsc::channel::<()>();
+    host.run_before_pause_persist_for_test(Box::new(move || {
+        at_gate.send(()).expect("the pause waits for its gate");
+        gone_on.recv_timeout(GATE_WAIT).expect("the pause goes on");
+    }))
+    .expect("arm the pause's hook");
+    let (paused, pause_records) = thread::scope(|scope| {
+        let pausing = scope.spawn(|| pause(host, instance_scope(B), 5241));
+        waiting
+            .recv_timeout(GATE_WAIT)
+            .expect("the pause reached its gate");
+        let (removed, _, _) = apply(host, REMOVED, None);
+        assert_removed(&removed, ids, 1, false);
+        let pause_records = fact_records(host, PAUSES);
+        go_on.send(()).expect("let the pause go on");
+        (pausing.join().expect("the pause's thread"), pause_records)
+    });
+    assert_eq!(paused.state(), RuntimeReceiptState::Denied, "{paused:?}");
+    assert_eq!(
+        paused.error_projection().expect("the pause's refusal").code,
+        RuntimeErrorCode::InstanceUnknown
+    );
+    assert_eq!(fact_records(host, PAUSES), pause_records, "no row of B");
+    assert!(!summary(host).instance_pauses.contains_key(B));
     assert_restart_leaves(bench.host, &root, ids, &states, 1);
 }
 
@@ -1216,4 +1328,363 @@ fn b1_3a_11_the_suspension_of_a_game_no_instance_plays_any_more_leaves_with_it()
         rootless(again.without_pause_revisions()),
         rootless(removed.without_pause_revisions())
     );
+}
+
+// ---- Fix round 2 (the coordinator's rulings 80 to 87 of 12-06).
+
+/// A close that leaves its backend's resources unconfirmed.
+fn unconfirmed_close() -> actingcommand_device::DeviceError {
+    actingcommand_device::DeviceError::fatal("synthetic close left its child unconfirmed")
+        .with_resource_summary(
+            actingcommand_device::DeviceResourceQuiescence::Unconfirmed,
+            1,
+        )
+}
+
+/// B paused, then observed by a person (a keyless observation), so that its session is open when
+/// it is removed; answers how many closes its capture backend has seen then.
+fn b_observed_while_paused(host: &RuntimeHost, state: &FakeState, connection: u64) -> usize {
+    pause_released(host, B, connection);
+    let (observed, outcome, _) = ask(
+        host,
+        RuntimeOperation::ObserveReadonly {
+            instance_alias: B.to_owned(),
+        },
+    );
+    assert_eq!(
+        observed.state(),
+        RuntimeReceiptState::Completed,
+        "{observed:?} {outcome:?}"
+    );
+    state.capture_close_count.load(Ordering::SeqCst)
+}
+
+/// The `instance_resources_fenced` records of the root's ledger.
+fn fenced_records(host: &RuntimeHost) -> usize {
+    host.query_persisted_events_for_test(EventQuery {
+        event_type: Some(EventType::RuntimeFailed),
+        ..EventQuery::default()
+    })
+    .expect("the runtime.failed records")
+    .iter()
+    .filter(|event| {
+        matches!(
+            event.payload(),
+            EventPayload::Runtime(RuntimePayload::Failed(record))
+                if record.outcome().code().as_str() == HostCode::InstanceResourcesFenced.as_str()
+        )
+    })
+    .count()
+}
+
+/// The halted `host` closed (it refuses), then a start of `root` with the file that removes B:
+/// its summary, pauses without their revision, against `reference`.
+fn assert_halted_restarts_to(
+    host: RuntimeHost,
+    root: &TempDir,
+    ids: [InstanceId; 3],
+    states: &[Arc<FakeState>; 3],
+    reference: &InstanceStateSummary,
+) {
+    assert!(host.close().is_err(), "the Runtime halted");
+    let restarted = restart_without(root, ids, states, 1);
+    let again = summary(&restarted);
+    assert!(restarted.fatal_error().expect("runtime health").is_none());
+    restarted.close().expect("close the restarted host");
+    assert_eq!(&rootless(again.without_pause_revisions()), reference);
+}
+
+// (13) The coordinator's ruling 82: B paused, then observed by a person, so its session is open
+// when it is removed: the removal closes it once, on its own close lease, which it releases, and
+// completes; nothing of B is kept, the scheduler holds nothing of B's device, and a restart of the
+// applied file leaves the summary the removal left.
+#[test]
+fn b1_3a_13_an_instance_removed_with_its_session_open_has_it_closed_once() {
+    let root = TempDir::new().expect("tempdir");
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let states = [(); 3].map(|()| Arc::new(FakeState::default()));
+    let bench = start_removal(&root, ids, provider_of(ids, &states, &IN_FILE), 1, |s| s);
+    let host = &bench.host;
+    let closes = b_observed_while_paused(host, &states[1], 5250);
+    let (removed, outcome, _) = apply(host, REMOVED, None);
+    assert!(outcome.is_none(), "{outcome:?}");
+    assert_removed(&removed, ids, 1, false);
+    assert_eq!(
+        states[1].capture_close_count.load(Ordering::SeqCst),
+        closes + 1,
+        "B's session closed once"
+    );
+    assert!(
+        !host
+            .scheduler_holds_device_for_test(ids[1])
+            .expect("the scheduler")
+    );
+    assert_eq!(
+        host.instance_leftovers_for_test(ids[1], B)
+            .expect("what the stores keep of B"),
+        Vec::<&str>::new()
+    );
+    assert_restart_leaves(bench.host, &root, ids, &states, 1);
+}
+
+// (14) The coordinator's ruling 81: as (13), but B's close leaves its resources unconfirmed. It is
+// recorded as the current rules record it (B fenced: `instance_resources_fenced` recorded), and then
+// the Runtime stops, the removal not completed (B's backend entry not retired); a start of the same
+// root with the applied file leaves the summary a restart after the completed removal leaves.
+#[test]
+fn b1_3a_14_an_unconfirmed_close_is_recorded_and_then_stops_the_runtime() {
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let reference = rootless(removed_and_restarted(ids, 1).1.without_pause_revisions());
+    let root = TempDir::new().expect("tempdir");
+    let states = [(); 3].map(|()| Arc::new(FakeState::default()));
+    let bench = start_removal(&root, ids, provider_of(ids, &states, &IN_FILE), 1, |s| s);
+    let host = &bench.host;
+    set_cooldown(host, ids[1]);
+    b_observed_while_paused(host, &states[1], 5260);
+    *states[1]
+        .capture_close_error
+        .lock()
+        .expect("capture close error") = Some(unconfirmed_close());
+    *states[1].close_error.lock().expect("close error") = Some(unconfirmed_close());
+    let fenced = fenced_records(host);
+    let (receipt, _, _) = apply(host, REMOVED, None);
+    assert_eq!(receipt.state(), RuntimeReceiptState::Failed, "{receipt:?}");
+    assert!(
+        host.fatal_error().expect("runtime health").is_some(),
+        "the Runtime stopped"
+    );
+    assert!(fenced_records(host) > fenced, "B's fence recorded");
+    assert!(bench.table.registered.lock().expect("the table").is_empty());
+    assert_halted_restarts_to(bench.host, &root, ids, &states, &reference);
+}
+
+// (15) The coordinator's rulings 80 and 82: B paused and removed, the removal meeting right after its
+// door a failure that names B (instance-scoped, as an execution failure of B's session is): the
+// Runtime stops, the failure not contained by fencing B (no fence of B, no
+// `instance_resources_fenced` recorded); a start of the same root with the applied file leaves the
+// summary a restart after the completed removal leaves.
+#[test]
+fn b1_3a_15_a_failure_naming_the_instance_after_the_door_stops_the_runtime() {
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let reference = rootless(removed_and_restarted(ids, 1).1.without_pause_revisions());
+    let root = TempDir::new().expect("tempdir");
+    let states = [(); 3].map(|()| Arc::new(FakeState::default()));
+    let bench = start_removal(&root, ids, provider_of(ids, &states, &IN_FILE), 1, |s| s);
+    let host = &bench.host;
+    set_cooldown(host, ids[1]);
+    pause_released(host, B, 5270);
+    let fenced = fenced_records(host);
+    host.fail_removal_after_door_for_test()
+        .expect("arm the failure");
+    let (receipt, _, _) = apply(host, REMOVED, None);
+    assert_eq!(receipt.state(), RuntimeReceiptState::Failed, "{receipt:?}");
+    assert!(
+        host.fatal_error().expect("runtime health").is_some(),
+        "the Runtime stopped"
+    );
+    assert_eq!(fenced_records(host), fenced, "B not fenced");
+    assert!(
+        !host
+            .instance_leftovers_for_test(ids[1], B)
+            .expect("what the stores keep of B")
+            .contains(&"resource_fences")
+    );
+    assert_halted_restarts_to(bench.host, &root, ids, &states, &reference);
+}
+
+// (16) The coordinator's rulings 83 and 86: B paused; each check of the door alone keeps B not quiet,
+// and the apply is Denied `instance_not_quiet` naming B, its command, `command.received` and
+// `command.rejected` alone, the summary and the Runtime's facts unchanged: a contained run registered
+// on B, a policy run registered on B, a client's reset of B owed, a person's request (a self-check)
+// waiting in B's device's queue. With none of them, the removal completes.
+#[test]
+fn b1_3a_16_each_check_of_the_door_keeps_the_instance_not_quiet() {
+    let root = TempDir::new().expect("tempdir");
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let states = [(); 3].map(|()| Arc::new(FakeState::default()));
+    let bench = start_removal(&root, ids, provider_of(ids, &states, &IN_FILE), 1, |s| s);
+    let host = &bench.host;
+    pause_released(host, B, 5280);
+    let refused = |label: &str| {
+        let before = summary(host);
+        let facts = host.runtime_fact_snapshot().expect("the facts").records;
+        let (receipt, outcome, request_id) = apply(host, REMOVED, None);
+        assert_eq!(
+            receipt.state(),
+            RuntimeReceiptState::Denied,
+            "{label}: {receipt:?}"
+        );
+        let outcome = outcome.expect("the refusal's outcome");
+        assert_eq!(refused_alias(&outcome).as_deref(), Some(B), "{label}");
+        assert_eq!(
+            problem(Some(outcome)),
+            InstanceChangeProblem::InstanceNotQuiet.as_str(),
+            "{label}"
+        );
+        assert_refusal_records_alone(host, request_id, label);
+        assert_eq!(summary(host), before, "{label}: nothing changes");
+        assert_eq!(
+            host.runtime_fact_snapshot().expect("the facts").records,
+            facts,
+            "{label}: no fact changes"
+        );
+    };
+    host.hold_contained_run_for_test(ids[1], true)
+        .expect("a contained run");
+    refused("a contained run");
+    host.hold_contained_run_for_test(ids[1], false)
+        .expect("no contained run");
+    host.hold_policy_run_for_test(ids[1], true)
+        .expect("a policy run");
+    refused("a policy run");
+    host.hold_policy_run_for_test(ids[1], false)
+        .expect("no policy run");
+    let connection = ConnectionId::new(5281).expect("connection");
+    host.owe_client_reset_for_test(B, connection, true)
+        .expect("a client's reset owed");
+    refused("a client's reset owed");
+    host.owe_client_reset_for_test(B, connection, false)
+        .expect("no reset owed");
+    host.queue_bare_claim_for_test(ids[1], Some(ClaimKind::SelfCheck))
+        .expect("a person's request waits");
+    refused("a person's request waiting");
+    host.queue_bare_claim_for_test(ids[1], None)
+        .expect("the queue emptied");
+    let (removed, _, _) = apply(host, REMOVED, None);
+    assert_removed(&removed, ids, 1, false);
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    bench.host.close().expect("close the host");
+}
+
+// (17) The coordinator's ruling 83: B paused, and the Runtime's own ladder claim of B waits in B's
+// device's queue, held back by the pause. The removal is not refused for it: it ends the claim as a
+// request the scheduler refuses `instance_unknown` ends (`scheduler.denied` the claim's last record)
+// and completes, nothing of B kept and nothing of B's device in the scheduler; a restart of the
+// applied file leaves the summary the removal left.
+#[test]
+fn b1_3a_17_a_routine_claim_the_pause_holds_back_goes_with_the_removal() {
+    let root = TempDir::new().expect("tempdir");
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let states = [(); 3].map(|()| Arc::new(FakeState::default()));
+    let bench = start_removal(&root, ids, provider_of(ids, &states, &IN_FILE), 1, |s| s);
+    let host = &bench.host;
+    pause_released(host, B, 5290);
+    let ladder = host
+        .request_host_claim_for_test(B, ClaimKind::Ladder)
+        .expect("B's ladder claim");
+    assert!(
+        ladder.queued.is_some(),
+        "the pause holds it back: {ladder:?}"
+    );
+    let (removed, outcome, _) = apply(host, REMOVED, None);
+    assert!(outcome.is_none(), "{outcome:?}");
+    assert_removed(&removed, ids, 1, false);
+    let recorded = of_request(host, ladder.request.request_id())
+        .iter()
+        .map(PersistedEvent::event_type)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        recorded.last(),
+        Some(&EventType::SchedulerDenied),
+        "{recorded:?}"
+    );
+    assert!(
+        !host
+            .scheduler_holds_device_for_test(ids[1])
+            .expect("the scheduler")
+    );
+    assert_eq!(
+        host.instance_leftovers_for_test(ids[1], B)
+            .expect("what the stores keep of B"),
+        Vec::<&str>::new()
+    );
+    assert_restart_leaves(bench.host, &root, ids, &states, 1);
+}
+
+/// What the reader hands the host for the file that adds B again after its removal: B's entry and
+/// id as before, declaring `start_paused`, its rows and policy row, the order A, B.
+fn readds_b(state_root: &Path, ids: [InstanceId; 3]) -> AppliedConfiguration {
+    AppliedConfiguration {
+        candidate: ReassembledCandidate {
+            config_sha256: READDED.to_owned(),
+            kind: InstanceChangeKind::Add,
+            instance: Some((B.to_owned(), ids[1])),
+            changed_members: Vec::new(),
+            manifest: manifest(&[ids[0], ids[1]]),
+            discovery_bound: BTreeSet::new(),
+        },
+        host: RuntimeHostConfig::new(state_root, SALT)
+            .with_config_selection(selection(READDED))
+            .with_start_paused(BTreeSet::from([ids[1]]))
+            .with_instance_order(vec![A.to_owned(), B.to_owned()])
+            .with_policy_inputs(policy(&[A, B]))
+            .with_config_manifest(manifest(&[ids[0], ids[1]])),
+        added: Some(AddedInstance::Registered(spec_of(B, ids[1]))),
+    }
+}
+
+// (18) The coordinator's rulings 84 and 77: B's monitor configured, B paused and removed, then B
+// added again while the Runtime runs (its entry and id as before, declaring `start_paused`): B has
+// no monitor, and its device takes claims again (a ladder claim of B waits, held by B's first-start
+// pause, and is not refused); a person clears B's monitor (there is none). A start of the same root
+// with the file that has B again, and the next one (the first seeds the tagged state, the second
+// loads it), each start, write no `monitor_record_dropped` and find B without a monitor.
+#[test]
+fn b1_3a_18_an_alias_removed_and_added_again_has_no_monitor_before_or_after_a_restart() {
+    let root = TempDir::new().expect("tempdir");
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let states = [(); 3].map(|()| Arc::new(FakeState::default()));
+    let bench = start_removal(&root, ids, provider_of(ids, &states, &IN_FILE), 1, |s| s);
+    let host = &bench.host;
+    monitor_b(host);
+    pause_released(host, B, 5300);
+    let (removed, _, _) = apply(host, REMOVED, None);
+    assert_removed(&removed, ids, 1, false);
+    let state_root = root.path().to_path_buf();
+    bench
+        .reader
+        .answer(Box::new(move || Ok(readds_b(&state_root, ids))));
+    let (added, outcome, _) = apply(host, READDED, None);
+    assert_eq!(added.state(), RuntimeReceiptState::Completed, "{outcome:?}");
+    let back = summary(host);
+    assert_eq!(back.monitor_aliases, [A.to_owned(), B.to_owned()]);
+    assert!(back.monitored_aliases.is_empty(), "{back:?}");
+    let ladder = host
+        .request_host_claim_for_test(B, ClaimKind::Ladder)
+        .expect("B's device is open again");
+    assert!(ladder.queued.is_some(), "{ladder:?}");
+    let (cleared, outcome, _) = ask(
+        host,
+        RuntimeOperation::ClearMonitor {
+            instance_alias: B.to_owned(),
+        },
+    );
+    assert_eq!(
+        cleared.state(),
+        RuntimeReceiptState::Completed,
+        "{outcome:?}"
+    );
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    bench.host.close().expect("close the host");
+    for start in ["seeding", "loading"] {
+        let restarted = RuntimeHost::start(
+            file_of(config(&root), &[ids[0], ids[1]], &[A, B], READDED)
+                .with_start_paused(BTreeSet::from([ids[1]])),
+            Arc::new(provider_of(ids, &states, &IN_FILE)),
+        )
+        .expect("a start of the file with B again");
+        assert_eq!(dropped_monitors(&restarted), Vec::new(), "{start}");
+        let again = summary(&restarted);
+        assert_eq!(
+            again.monitor_aliases,
+            [A.to_owned(), B.to_owned()],
+            "{start}"
+        );
+        assert!(again.monitored_aliases.is_empty(), "{start}: {again:?}");
+        assert!(
+            restarted.fatal_error().expect("runtime health").is_none(),
+            "{start}"
+        );
+        restarted.close().expect("close the restarted host");
+    }
 }

@@ -626,7 +626,7 @@ hand. The [summary](README.md) says what each column means. 1243 codes.
 | `monitor_metadata_failed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor metadata failed. |
 | `monitor_policy_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor policy invalid. |
 | `monitor_probe_id_issue_failed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor probe id issue failed. |
-| `monitor_record_dropped` | info | none | 0.12.137 | active | pending | written | The start's load of the monitor registry dropped the records of an instance (alias) that is not registered in the configuration it started with: its monitor and… |
+| `monitor_record_dropped` | info | none | 0.12.137 | active | pending | written | The start's load of the monitor registry dropped the monitor of an instance (alias) that is not registered in the configuration it started with (its latest… |
 | `monitor_record_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor record invalid. |
 | `monitor_recovery_fencing_state_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor recovery fencing state invalid. |
 | `monitor_revision_overflow` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor revision overflow. |

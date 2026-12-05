@@ -621,7 +621,10 @@ impl HostShared {
                     .collect()
             })
             .unwrap_or_default();
-        let monitor_aliases = lock(self.monitor_registry()?, AT)?.aliases_for_test();
+        let (monitor_aliases, monitored_aliases) = {
+            let registry = lock(self.monitor_registry()?, AT)?;
+            (registry.aliases_for_test(), registry.monitored_for_test())
+        };
         let worker_names = lock(&self.instance_workers, AT)?.names_for_test();
         let (idle_emulators_held_stopped, idle_applications_held_closed, idle_startup_queued) = {
             let idle = lock(&self.idle, AT)?;
@@ -686,6 +689,7 @@ impl HostShared {
             config_facts,
             policy_identities,
             monitor_aliases,
+            monitored_aliases,
             worker_names,
             idle_emulators_held_stopped,
             idle_applications_held_closed,
@@ -715,8 +719,9 @@ impl HostShared {
 /// (B1-1a); the instance table; (Workflow #513 B1-1b) `config.subsystems` with the
 /// configuration facts, the recognition bindings, the persons' waits and the seeded facts of each
 /// configured policy instance; (Workflow #513 B1-H1) the handsets of the device-link watch's
-/// machine and of the device-state machine; and (Workflow #513 B1-3a, the coordinator's ruling
-/// 78) the suspended task packages, by `package_id`.
+/// machine and of the device-state machine; and (Workflow #513 B1-3a, the coordinator's rulings
+/// 78 and 84) the suspended task packages, by `package_id`, and the aliases whose monitor is
+/// configured.
 #[cfg(test)]
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct InstanceStateSummary {
@@ -731,6 +736,8 @@ pub(crate) struct InstanceStateSummary {
     pub(crate) config_facts: BTreeMap<String, ContractFactValue>,
     pub(crate) policy_identities: Vec<[String; 4]>,
     pub(crate) monitor_aliases: Vec<String>,
+    /// Workflow #513 B1-3a (the coordinator's ruling 84): the aliases whose monitor is configured.
+    pub(crate) monitored_aliases: BTreeSet<String>,
     pub(crate) worker_names: BTreeSet<String>,
     pub(crate) idle_emulators_held_stopped: BTreeSet<String>,
     pub(crate) idle_applications_held_closed: BTreeSet<String>,

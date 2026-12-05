@@ -899,14 +899,20 @@ time L that D2 needs (D2 A-7) is the end of step 7.
       the revision is the largest the records carry, and the journal file is compared with the
       import as before. Workflow #513 B1-3a (since 0.12.137; the coordinator's rulings of
       12-05): a change of an alias the start's configuration does not register, and an
-      imported status of one, is dropped (its revision still counted), and the start says it
-      once per alias, `monitor_record_dropped` (info, `alias`) as a daemon line after the
-      pauses', as a pause of such an alias is dropped (`scheduling_pause_dropped`); the replay
-      of a start without the marker drops them alike. The records stay in the ledger, so each
-      later start without the alias drops them again. The journal file is compared with a
-      recorded import without the configured aliases' check, which a new import still makes
-      (an alias it names that is not registered makes the file invalid). An instance removed
-      while the Runtime runs leaves the registry with its alias, nothing recorded;
+      imported status of one, is dropped (its revision still counted, and its configuration
+      version kept for the alias registered again); the replay of a start without the marker
+      drops them alike. Fix round 2 (the coordinator's ruling 84 of 12-06): when what is dropped
+      leaves the alias a monitor (its latest applied change, or its imported status, configures
+      one), the start says it once, `monitor_record_dropped` (info, `alias`) as a daemon line
+      after the pauses', as a pause of such an alias is dropped (`scheduling_pause_dropped`),
+      and records an applied clear of that monitor (the record `monitor clear` writes, as the
+      Runtime's own command), so the next start drops nothing of it and the alias registered
+      again has no monitor; a cleared alias drops nothing and records nothing, so a start
+      without the marker starts as before. The journal file is compared with a recorded import
+      without the configured aliases' check, which a new import still makes (an alias it names
+      that is not registered makes the file invalid). An instance removed while the Runtime runs
+      records an applied clear of its monitor when it has one, then leaves the registry with its
+      alias;
     - **agent dispatcher**: retired by Workflow #513 A3 (0.12.137). No start reads the `wake/`
       rows or the `agent.*` records any more; they stay in the ledger as history, readable as
       they came. Until then the `wake/` rows gave the obligations, and the live ones' Agent

@@ -63,6 +63,9 @@ impl HostShared {
             self.monitor_registry()?,
             HostLocation::ConfigureMonitorRegistry,
         )?;
+        if !registry.allows(instance_alias) {
+            return Err(self.monitor_alias_removed(links, EventAction::MonitorConfigure)?);
+        }
         let update = match registry.prepare_configure(
             instance_alias,
             policy,
@@ -101,6 +104,9 @@ impl HostShared {
             None,
         )?;
         let mut registry = lock(self.monitor_registry()?, HostLocation::ClearMonitorRegistry)?;
+        if !registry.allows(instance_alias) {
+            return Err(self.monitor_alias_removed(links, EventAction::MonitorClear)?);
+        }
         let update = match registry.prepare_clear(instance_alias) {
             Ok(update) => update,
             Err(error) => {
@@ -166,6 +172,39 @@ impl HostShared {
             result: result(change.status.clone()),
             failure_outcome: None,
         })
+    }
+
+    /// Workflow #513 B1-3a (the coordinator's ruling 85): the registry no longer admits the
+    /// request's alias, an instance being removed (its monitor cleared on record and its alias
+    /// retired before it leaves the registered set): `instance_unknown`, Denied, its
+    /// `command.rejected` recorded, nothing of the monitor changed and the Runtime going on.
+    fn monitor_alias_removed(
+        &self,
+        links: EventLinksDraft,
+        action: EventAction,
+    ) -> Result<RequestFailure, RequestFailure> {
+        let event = self.append_event(
+            EventSeverity::Error,
+            EventSource::Runtime,
+            OriginModule::Runtime,
+            EventActor::Runtime,
+            links,
+            CommandPayloadDraft::rejected(
+                action,
+                DiagnosticCode::CommandRejected,
+                EffectDisposition::NotPerformed,
+                AuditInput::new(),
+            ),
+        )?;
+        Ok(RequestFailure::request(
+            RuntimeHostError::request(
+                RuntimeErrorCode::InstanceUnknown,
+                HostLocation::ValidateMonitorInstance,
+                RuntimeErrorCode::InstanceUnknown,
+            ),
+            RuntimeReceiptState::Denied,
+            Some(terminal(&event)),
+        ))
     }
 
     fn monitor_mutation_failure(

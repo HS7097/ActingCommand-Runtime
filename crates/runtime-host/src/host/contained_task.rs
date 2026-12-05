@@ -13518,4 +13518,32 @@ impl RuntimeHost {
             .store(off, Ordering::Release);
         Ok(())
     }
+
+    /// Workflow #513 B1-3a (the coordinator's ruling 86): a contained run of `instance_id`
+    /// registered as in flight while `held`, as a direct run is from its admission to its end
+    /// (nothing of it runs), and taken out again.
+    pub(crate) fn hold_contained_run_for_test(
+        &self,
+        instance_id: InstanceId,
+        held: bool,
+    ) -> RuntimeHostResult<()> {
+        let at = HostLocation::BeginContainedRun;
+        let shared = self.shared_ref(at)?;
+        let mut active = lock(&shared.contained_runs, at)?;
+        if held {
+            let request_id = *shared
+                .events
+                .issuer()
+                .mint_request_id()
+                .map_err(|_| runtime_identifier_error())?
+                .transport();
+            active.insert(
+                request_id,
+                Arc::new(ContainedRunControl::new(request_id, instance_id, false)),
+            );
+        } else {
+            active.retain(|_, control| control.instance_id != instance_id);
+        }
+        Ok(())
+    }
 }

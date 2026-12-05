@@ -8,7 +8,9 @@ use super::{
     claim, claim_config, connection, epoch, held_instance, holder, ids, instance, request,
 };
 use crate::{ClaimGate, ClaimKind, SchedulerError, SeedScheduler};
-use actingcommand_contract::{IdentifierIssuer, InstanceId, LeasePriority, RuntimeErrorCode};
+use actingcommand_contract::{
+    IdentifierIssuer, InstanceId, LeasePriority, RequestId, RuntimeErrorCode,
+};
 
 /// Every request a client's or the Runtime's own request makes of `instance_id`'s device at
 /// `now`: an immediate try of a claim, a claim queued, a client's queued lease, an acquire, a
@@ -90,6 +92,25 @@ fn assert_all_retired(refused: &[Option<SchedulerError>]) {
     );
 }
 
+/// The door of `instance_id`'s device at `now`: the routine entries it took out, `None` when the
+/// device was not quiet.
+fn retire(
+    scheduler: &mut SeedScheduler,
+    instance_id: InstanceId,
+    needs_close: bool,
+    now: u64,
+) -> Option<Vec<RequestId>> {
+    scheduler
+        .retire_quiet_device(instance_id, needs_close, now)
+        .expect("the door")
+        .map(|dropped| {
+            dropped
+                .iter()
+                .map(|cancelled| cancelled.queued().request_id())
+                .collect()
+        })
+}
+
 // A device that holds a lease is not retired and stays as it was; one in its takeover cool-down is
 // not retired while the removal has a session to close there, and is without one. A quiet device is
 // retired: a preparation made before the door is not granted after it, and every request of it is
@@ -105,7 +126,7 @@ fn b1_3a_a_retired_device_refuses_every_request_and_builds_no_state() {
         SeedScheduler::new(epoch(&issuer), claim_config(), [cooled], 0).expect("scheduler");
 
     let (held, token) = held_instance(&issuer, &mut scheduler);
-    assert!(!scheduler.retire_quiet_device(held, false, 2), "a lease");
+    assert_eq!(retire(&mut scheduler, held, false, 2), None, "a lease");
     assert!(scheduler.active_lease(held).is_some());
     assert_eq!(
         scheduler
@@ -118,11 +139,12 @@ fn b1_3a_a_retired_device_refuses_every_request_and_builds_no_state() {
         .release(request(&issuer), &token, connection(1), 3)
         .expect("the lease ends");
 
-    assert!(
-        !scheduler.retire_quiet_device(cooled, true, 10),
+    assert_eq!(
+        retire(&mut scheduler, cooled, true, 10),
+        None,
         "a session to close in the cool-down"
     );
-    assert!(scheduler.retire_quiet_device(cooled, false, 10));
+    assert_eq!(retire(&mut scheduler, cooled, false, 10), Some(Vec::new()));
 
     let quiet = instance(&issuer);
     let before = scheduler
@@ -139,7 +161,7 @@ fn b1_3a_a_retired_device_refuses_every_request_and_builds_no_state() {
             4,
         )
         .expect("a preparation before the door");
-    assert!(scheduler.retire_quiet_device(quiet, true, 4));
+    assert_eq!(retire(&mut scheduler, quiet, true, 4), Some(Vec::new()));
     assert_eq!(
         scheduler.commit_acquire(before, 5).err(),
         Some(SchedulerError::DeviceRetired),
@@ -182,4 +204,71 @@ fn b1_3a_a_retired_device_refuses_every_request_and_builds_no_state() {
             10,
         )
         .expect("an id added again takes a lease");
+}
+
+/// A claim of `kind` on `instance_id`'s free device, queued (no lease is granted by a queue).
+fn queue(
+    issuer: &IdentifierIssuer,
+    scheduler: &mut SeedScheduler,
+    instance_id: InstanceId,
+    kind: ClaimKind,
+) -> RequestId {
+    let request = claim(
+        issuer,
+        instance_id,
+        holder(issuer).1,
+        connection(20),
+        kind,
+        LeasePriority::Normal,
+    );
+    let request_id = request.request_id;
+    scheduler.enqueue_claim(request, 1).expect("queued");
+    request_id
+}
+
+// The coordinator's ruling 83: a request of anyone else waiting in the queue (a self-check, a
+// client's lease) keeps the device not quiet, its entries in place; the Runtime's own routine entries
+// its pause holds back (a ladder, a startup package) are taken out at the door and answered in
+// grant order, the queue left empty, and the device is retired.
+#[test]
+fn b1_3a_b_the_door_takes_out_the_routine_entries_and_waits_for_no_one() {
+    let issuer = ids();
+    let mut scheduler =
+        SeedScheduler::new(epoch(&issuer), claim_config(), [], 0).expect("scheduler");
+    for kind in [ClaimKind::SelfCheck, ClaimKind::ClientLease] {
+        let waited = instance(&issuer);
+        queue(&issuer, &mut scheduler, waited, ClaimKind::Ladder);
+        queue(&issuer, &mut scheduler, waited, kind);
+        assert_eq!(retire(&mut scheduler, waited, false, 2), None, "{kind:?}");
+        assert_eq!(scheduler.queued_count(waited), 2, "{kind:?}");
+        assert!(
+            scheduler
+                .prepare_claim_acquire(
+                    claim(
+                        &issuer,
+                        waited,
+                        holder(&issuer).1,
+                        connection(21),
+                        ClaimKind::Ladder,
+                        LeasePriority::Normal,
+                    ),
+                    ClaimGate::Open,
+                    3,
+                )
+                .err()
+                != Some(SchedulerError::DeviceRetired),
+            "{kind:?}: not retired"
+        );
+    }
+    let routine = instance(&issuer);
+    let ladder = queue(&issuer, &mut scheduler, routine, ClaimKind::Ladder);
+    let startup = queue(&issuer, &mut scheduler, routine, ClaimKind::StartupPackage);
+    let dropped = retire(&mut scheduler, routine, false, 4).expect("retired");
+    assert_eq!(dropped.len(), 2, "{dropped:?}");
+    assert!(
+        dropped.contains(&ladder) && dropped.contains(&startup),
+        "{dropped:?}"
+    );
+    assert_eq!(scheduler.queued_count(routine), 0);
+    assert_all_retired(&requests_of(&issuer, &mut scheduler, routine, 5));
 }

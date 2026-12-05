@@ -1134,8 +1134,8 @@ the commit of a backend switch and a versioned read of the Runtime's facts wait 
 there for an evaluation in progress to let the policy's lock go; nothing it does under that gate
 reaches a device.
 
-**A removal** (Workflow #513 B1-3a, since 0.12.137; the coordinator's rulings of 12-05; no
-revision changes, no record kind or claim kind is new). An apply whose file differs from the
+**A removal** (Workflow #513 B1-3a, since 0.12.137; the coordinator's rulings of 12-05 and 12-06;
+no revision changes, no record kind or claim kind is new). An apply whose file differs from the
 configuration in use by one instance's entry and row removed (anywhere in their lists) takes that
 instance out of the running Runtime, without a restart and without touching another instance; the
 standard is a start of the file, which holds nothing of it. Only an emulator or fixture instance in
@@ -1149,47 +1149,64 @@ dropped as a start drops them, and another instance's dropped or superseded refu
 instance's admission guard, taken without waiting (`instance_not_quiet` naming it while something
 holds it); under the configuration's gate, the checks once more and every configuration fact built
 and checked as the ledger takes it (`candidate_invalid`). The last refusal is the door (the
-coordinator's ruling 77 of 12-05): the instance's quiet is judged and its door closed in one step,
-under the queue-order lock of its device, which every request takes as it queues or is granted
-there, else `instance_not_quiet` naming it, nothing waited for and nothing changed: paused at stage
-`released`, no client's reset owed, no contained run, no policy run registered (held by its worker
-or left for the reconciliation), and, under the scheduler's lock, no lease of its device, no queued
-entry (so no ladder) and, with a session open, its device out of the takeover cool-down; the
-scheduler then retires the device. From the door on the scheduler refuses every request of the
-device `instance_unknown`, as it refuses a request naming an instance the Runtime does not hold, a
-request that resolved the alias before the removal and reaches the scheduler after it among them:
-nothing is queued, prepared or granted there and no scheduler state of the device is built again;
-an instance of that id added later opens the device again. From the door nothing turns back: the
+coordinator's ruling 77): the instance's quiet is judged and its door closed in one step, under the
+queue-order lock of its device, which every request takes as it queues or is granted there, else
+`instance_not_quiet` naming it, nothing waited for and nothing changed: paused at stage `released`,
+no client's reset owed, no contained run, no policy run registered (held by its worker or left for
+the reconciliation), and, under the scheduler's lock, no lease of its device, no entry waiting in its
+queue but the Runtime's own routine ones its pause holds back (a ladder, a startup package; ruling
+83: a person's or a client's request waiting there, or any other entry, keeps it not quiet) and, with
+a session open, its device out of the takeover cool-down; the scheduler then retires the device. The
+routine entries go with the removal: each ends as a request the scheduler refuses
+`instance_unknown` ends (its `scheduler.denied`, its work forgotten); no thread waits on one. From
+the door on the scheduler refuses every request of the device `instance_unknown`, as it refuses a
+request naming an instance the Runtime does not hold, a request that resolved the alias before the
+removal and reaches the scheduler after it among them: nothing is queued, prepared or granted there
+and no scheduler state of the device is built again; an instance of that id added later opens the
+device again. The requests that do not reach the scheduler check the instance again under the lock
+they wait for (ruling 85): a keyless observation, once it holds the instance's admission guard (a
+removal holds it to its end); an instance pause, under the pause persist gate; a monitor's
+configure or clear, under the monitor registry's lock (the removal retires the alias there). An
+instance removed meanwhile is `instance_unknown`, before a capture or recognition record and before
+the kernel, before any pause row, or with the monitor command's `command.rejected` and nothing of
+the monitor changed. From the door nothing turns back (ruling 80): every failure is the
+Runtime's own and stops it, whatever instance it names (no boundary fences the removed instance in
+its place), and the next start of the file reaches the state the removal would have left. The
 instance's session is closed under its guard by the fenced close a dedicated close lease takes, the
-one lease the retired device is granted (a close that fails is recorded as the current rules say,
-an unconfirmed one fencing it, and the instance goes all the same; the lease is released before the
-instance leaves the registered set, whatever the close's end), so a removal reaches its device
-under the configuration's gate; then the records, `host.scheduling_pause` without its pause, then
-the file's configuration facts (`config.subsystems`, `config.selection`, a
-`config_override_dropped` note per instruction value of it, `host.config_overrides` when its rows
-changed, each `config.parameters.<section>` that changed). `host.start_pause_applied` is not
-recorded again (the coordinator's ruling 76): a start keeps the row of an id it does not configure
-until the fact's next record drops it, and recording it again would make a start after a removal
-that stopped halfway differ from a start after the completed one; only the first-start rule's
-memory of the id is forgotten. Then memory: the monitor registry's alias (a probe read due before
-finds it gone and records nothing); under the policy's lock, so an evaluation sees the instance
-whole or not at all, the configuration in effect, its backend entry, its registration and instance
-table record (the others' places numbered again by the file's order) and the policy inputs, the
-remedy table and its variable table marked to be built again; then every other memory of it (its
-pause, the first-start rule's, the idle planner's with `host.idle_state` when what it keeps
-changed, its recognition binding, its worker, its device's scheduler state, a person's wait, a
-fence, an unavailability, an entry block, the failure pairs, the ladder windows, the emulator
-watch's counts, the observe marks, the touch history, a stopped run, the routine summary, the fact
-refresh recorder, the performance measurement) and the process images handed over again. The task
-package suspensions (the coordinator's ruling 78): in composer mode, when no instance of the file
-plays the removed instance's game any more, the packages the composition binds for that game are
-forgotten with their suspensions, as a start of the file composes without the game and never
-admits them; in configured mode the bindings are the configuration's, which a start admits again,
-so their suspensions stay; the instance leaves what each suspension was copied for. The fact store,
-the ledger's history and the decision memory are not touched, as a restart does not touch them; the
-emulator is not stopped. From the door on a failure is the Runtime's own: it stops, and the next
-start of the file reaches the state the removal would have left. A later instance on the same
-emulator is a new instance: nothing of the removed one, a fence included, comes with it.
+one lease the retired device is granted, so a removal reaches its device under the configuration's
+gate. A close that fails with its resources confirmed released is recorded as the current rules say
+and the instance goes on out, the lease released before the instance leaves the registered set. A
+close that leaves them unconfirmed (ruling 81) is recorded as the current rules record it (the
+close's own failure, and the instance's fence when the close did not enter one), and then the
+Runtime stops, the lease, the fence and the kernel's record of the close kept: a restart clears what
+the process left, a removal cannot. Then the records: `host.scheduling_pause` without its pause; an
+applied clear of its monitor when it has one (ruling 84: the record `monitor clear` writes, so
+neither a start nor the alias added again brings the monitor back), after which the registry no
+longer admits the alias (a probe read due before finds it gone and records nothing); then the file's
+configuration facts (`config.subsystems`, `config.selection`, a `config_override_dropped` note per
+instruction value of it, `host.config_overrides` when its rows changed, each
+`config.parameters.<section>` that changed). `host.start_pause_applied` is not recorded again (the
+coordinator's ruling 76): a start keeps the row of an id it does not configure until the fact's next
+record drops it, and recording it again would make a start after a removal that stopped halfway
+differ from a start after the completed one; only the first-start rule's memory of the id is
+forgotten. Then memory: under the policy's lock, so an evaluation sees the instance whole or not at
+all, the configuration in effect, its backend entry, its registration and instance table record (the
+others' places numbered again by the file's order) and the policy inputs, the remedy table and its
+variable table marked to be built again; then every other memory of it (its pause, the first-start
+rule's, the idle planner's with `host.idle_state` when what it keeps changed, its recognition
+binding, its worker, its device's scheduler state, a person's wait, a fence, an unavailability, an
+entry block, the failure pairs, the ladder windows, the emulator watch's counts, the observe marks,
+the touch history, a stopped run, the routine summary, the fact refresh recorder, the performance
+measurement, and the performance control's level and rank of it, ruling 87: a level raised above
+the global one is kept without a workload until a recovery) and the process images handed over
+again. The task package suspensions (the coordinator's ruling 78): in composer mode, when no
+instance of the file plays the removed instance's game any more, the packages the composition binds
+for that game are forgotten with their suspensions, as a start of the file composes without the game
+and never admits them; in configured mode the bindings are the configuration's, which a start admits
+again, so their suspensions stay; the instance leaves what each suspension was copied for. The fact
+store, the ledger's history and the decision memory are not touched, as a restart does not touch
+them; the emulator is not stopped. A later instance on the same emulator is a new instance: nothing
+of the removed one, a fence included, comes with it.
 
 Every refusal is Denied `instance_change_refused` with `instance_change_problem`
 (`candidate_name_invalid`, `candidate_unreadable`, `config_changed`, `candidate_invalid`,

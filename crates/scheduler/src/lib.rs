@@ -3168,28 +3168,34 @@ impl SeedScheduler {
 
     /// Workflow #513 B1-3a (an instance removed while the Runtime runs): the scheduler's half of
     /// the removal's last refusal, its quiet and its door in one step. The device of
-    /// `instance_id`, an instance alone on its device, is retired when it is quiet: no lease, no
-    /// queued entry (so no ladder either), and, when `needs_close` (the removal closes a session
-    /// on it), out of its takeover cooldown, whose close lease would be refused. From then on
-    /// every request of it is refused `DeviceRetired` and builds no state of it, but the removal's
-    /// own close lease ([`Self::prepare_retiring_close`]). Returns whether it was retired; a
-    /// device that is not quiet is left as it was.
+    /// `instance_id`, an instance alone on its device and paused (its host judged that first), is
+    /// retired when it is quiet: no lease; no queued entry but routine ones, which its pause holds
+    /// back ([`ClaimKind::gated_by_pause`]: a ladder, a startup package; the coordinator's ruling
+    /// 83), while any other entry (a person's or a client's request, a holder's continuation, the
+    /// Runtime's own operator or internal claim) keeps it not quiet; and, when `needs_close` (the
+    /// removal closes a session on it), out of its takeover cooldown, whose close lease would be
+    /// refused. The routine entries are taken out of the queue, in grant order, and answered for
+    /// the host to end them; from then on every request of the device is refused
+    /// `DeviceRetired` and builds no state of it, but the removal's own close lease
+    /// ([`Self::prepare_retiring_close`]). `None`: the device is not quiet and is left as it was.
     pub fn retire_quiet_device(
         &mut self,
         instance_id: InstanceId,
         needs_close: bool,
         now_monotonic_ms: u64,
-    ) -> bool {
+    ) -> SchedulerResult<Option<Vec<CancelledQueuedLease>>> {
         let device = self.device(instance_id);
         let quiet = self.instances.get(&device).is_none_or(|state| {
             state.lease.is_none()
-                && state.queue.is_empty()
+                && state.queue.iter().all(|entry| entry.kind.gated_by_pause())
                 && !(needs_close && state.cooldown_until_monotonic_ms > now_monotonic_ms)
         });
-        if quiet {
-            self.retired.insert(device);
+        if !quiet {
+            return Ok(None);
         }
-        quiet
+        let dropped = self.remove_queued_for_instance(instance_id)?;
+        self.retired.insert(device);
+        Ok(Some(dropped))
     }
 
     /// Workflow #513 B1-3a: the resource-close-only lease of the removal that retired the device of

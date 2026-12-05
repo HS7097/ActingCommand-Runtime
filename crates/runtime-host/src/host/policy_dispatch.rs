@@ -4233,14 +4233,20 @@ impl HostShared {
                 });
             }
             SchedulingPauseScope::Instance { instance_alias } => {
-                let instance_id = self.resolve_instance(instance_alias)?.instance_id();
+                self.resolve_instance(instance_alias)?;
                 // #480 PG-2c fix round 1: what can refuse the request for its own input is checked
                 // before its row is recorded; its deadlines too.
                 let deadlines = self.scheduling_pause_deadlines(drain_timeout_ms)?;
+                #[cfg(test)]
+                self.run_pause_persist_hook_for_test()?;
                 let _persist = lock(
                     &self.scheduling_pause_persist_gate,
                     HostLocation::PersistInstanceSchedulingPause,
                 )?;
+                // Workflow #513 B1-3a (the coordinator's ruling 85): under the gate the alias still
+                // names a registered instance; one removed meanwhile (a removal forgets its pause
+                // under this gate) is `instance_unknown`, and no row of it is recorded.
+                let instance_id = self.resolve_instance(instance_alias)?.instance_id();
                 let mut prospective = lock(
                     &self.scheduling_pause,
                     HostLocation::PauseInstanceScheduling,
