@@ -6,7 +6,7 @@ column means. 932 codes.
 
 | Code | Category | Ladder class | Since | Status | Review | Text | Description |
 |---|---|---|---|---|---|---|---|
-| `agent_dispatcher_config_invalid` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): agent dispatcher config invalid. |
+| `agent_dispatcher_config_invalid` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A3, 0.12.137, actingd-config revision 46): the section agent_dispatcher is retired, so no value of it is checked; a configuration that… |
 | `agent_response_session_mismatch` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): agent response session mismatch. |
 | `agent_session_not_active` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): agent session not active. |
 | `application_backend_operation_failed` | error | environment_fault | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): application backend operation failed. |
@@ -185,9 +185,9 @@ column means. 932 codes.
 | `invalid_agent_response` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid agent response. |
 | `invalid_agent_session` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid agent session. |
 | `invalid_agent_session_budget` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid agent session budget. |
-| `invalid_agent_session_context` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid agent session context. |
+| `invalid_agent_session_context` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A3, 0.12.137, runtime-client 22): the receipt check of the results AgentSessionOpened and AgentSessionObserved went with the results and… |
 | `invalid_agent_session_lifecycle` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid agent session lifecycle. |
-| `invalid_agent_session_status` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid agent session status. |
+| `invalid_agent_session_status` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A3, 0.12.137, runtime-client 22): the receipt check of the result AgentResponseRecorded went with the result and its request. |
 | `invalid_agent_session_time` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid agent session time. |
 | `invalid_agent_wake` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid agent wake. |
 | `invalid_agent_wake_test_origin` | error | none | 0.12.37 | retired | pending | written | Retired (Workflow #434 LAB-6S1b): RuntimeRequest::validate judges no request by its origin, so nothing emits this code. |
@@ -704,7 +704,7 @@ column means. 932 codes.
 | `release_transition_failed` | error | none | 0.12.0 | active | pending | TBD | The diagnostic code of a ledger diagnostic record: release transition failed. |
 | `request_acquire_player_hold_completed` | success | none | 0.12.35 | active | pending | written | A completed receipt of an AcquirePlayerHold request: the hold is held. |
 | `request_admitted` | info | none | 0.12.0 | active | pending | written | The receipt of a request the Runtime admitted: a granted lease (AcquireLease, QueueLease, PollQueuedLease) or an accepted shutdown request (RequestShutdown);… |
-| `request_agent_session_status_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a AgentSessionStatus request: the Runtime did what the request asked. |
+| `request_agent_session_status_completed` | success | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A3, 0.12.137, runtime-client 22): the request kind AgentSessionStatus is removed with the agent dispatcher, so no receipt carries it. |
 | `request_agent_wake_test_completed` | success | none | 0.12.37 | active | pending | written | A completed receipt of an AgentWakeTest request: the test wake is queued for the worker. |
 | `request_application_lifecycle_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a ApplicationLifecycle request: the Runtime did what the request asked. |
 | `request_apply_instance_change_completed` | success | none | 0.12.131 | active | pending | written | A completed receipt of an ApplyInstanceChange request (Workflow #513 B1-1a, runtime-client 21): the configuration file the request names, read and assembled as… |
@@ -751,7 +751,7 @@ column means. 932 codes.
 | `request_queued` | info | none | 0.12.0 | active | pending | written | The receipt of a lease request that waits in the instance queue (QueueLease, PollQueuedLease); its result carries the queue status. |
 | `request_read_material_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a ReadMaterial request: the Runtime did what the request asked. |
 | `request_recognize_artifact_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a RecognizeArtifact request: the Runtime did what the request asked. |
-| `request_record_agent_response_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a RecordAgentResponse request: the Runtime did what the request asked. |
+| `request_record_agent_response_completed` | success | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A3, 0.12.137, runtime-client 22): the request kind RecordAgentResponse is removed with the agent dispatcher, so no receipt carries it. |
 | `request_record_approval_decision_completed` | success | none | 0.12.0 | retired | pending | written | Retired (Workflow #434 LAB-6S4a): The request kind RecordApprovalDecision is gone, so no receipt carries this code. |
 | `request_record_authoring_event_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a RecordAuthoringEvent request: the Runtime did what the request asked. |
 | `request_record_client_action_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a RecordClientAction request: the Runtime did what the request asked. |
@@ -762,7 +762,7 @@ column means. 932 codes.
 | `request_release_player_hold_completed` | success | none | 0.12.35 | active | pending | written | A completed receipt of a ReleasePlayerHold request: the hold is lifted. |
 | `request_renew_lease_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a RenewLease request: the Runtime did what the request asked. |
 | `request_resource_target_view_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a ResourceTargetView request: the Runtime did what the request asked. |
-| `request_resume_agent_session_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a ResumeAgentSession request: the Runtime did what the request asked. |
+| `request_resume_agent_session_completed` | success | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A3, 0.12.137, runtime-client 22): the request kind ResumeAgentSession is removed with the agent dispatcher, so no receipt carries it. |
 | `request_resume_scheduling_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a ResumeScheduling request: the Runtime did what the request asked. |
 | `request_retire_diagnostic_signature_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a RetireDiagnosticSignature request: the Runtime did what the request asked. |
 | `request_routine_summary_completed` | success | none | 0.12.38 | active | pending | written | A completed receipt of a RoutineSummary request: the page of the routine summary's health statistics, from the Runtime's memory. |
@@ -772,7 +772,7 @@ column means. 932 codes.
 | `request_safe_reset_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a SafeReset request: the Runtime did what the request asked. |
 | `request_schedule_explanation_completed` | success | none | 0.12.5 | active | pending | written | A completed receipt of a ScheduleExplanation request: the Runtime did what the request asked. |
 | `request_self_check_instance_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a SelfCheckInstance request: the Runtime did what the request asked. |
-| `request_start_agent_session_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a StartAgentSession request: the Runtime did what the request asked. |
+| `request_start_agent_session_completed` | success | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A3, 0.12.137, runtime-client 22): the request kind StartAgentSession is removed with the agent dispatcher, so no receipt carries it. |
 | `request_start_report_completed` | success | none | 0.12.19 | active | pending | written | A completed receipt of a StartReport request: the Runtime did what the request asked. |
 | `request_status_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a Status request: the Runtime did what the request asked. |
 | `request_stop_instance_run_completed` | success | none | 0.12.53 | active | pending | written | A completed receipt of a StopInstanceRun request: the stop of a client's direct run or, since 0.12.55 (Workflow #429 R-6b2), of a run the scheduler started,… |

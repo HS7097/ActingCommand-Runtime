@@ -24,10 +24,9 @@ pub(crate) struct StartupRecoveryTiming {
     pub(crate) approvals_ms: Option<u64>,
     /// `reconcile_runtime_state`.
     pub(crate) runtime_state_ms: Option<u64>,
-    /// `AgentDispatcherState::recover`.
-    pub(crate) agent_dispatcher_ms: Option<u64>,
-    /// From the start of `MonitorRegistry::open` to the end of `AgentDispatcherState::recover`,
-    /// set only when every step succeeded.
+    /// From the start of `MonitorRegistry::open` to the end of `reconcile_runtime_state`, set
+    /// only when every step succeeded (Workflow #513 A3 retired the agent dispatcher's step,
+    /// which came last, and its `agent_dispatcher_ms`).
     pub(crate) recovery_ms: Option<u64>,
     /// The writer's busiest work from the start of the fact store recovery to the line, the
     /// requests a held start answers included.
@@ -255,7 +254,7 @@ impl fmt::Display for StartupRecoveryTiming {
             .map_or_else(|| "-".to_owned(), |(command, _)| format!("{command:?}"));
         write!(
             formatter,
-            "fact_store_ms={} monitor_registry_ms={} policy_host_ms={} policy_dispatches_ms={} policy_outcomes_ms={} approvals_ms={} runtime_state_ms={} agent_dispatcher_ms={} recovery_ms={} writer_commands={} writer_longest_ms={} writer_longest_command={} writer_largest_read_events={} writer_whole_ledger_queries={} connection_longest_wait_ms={}",
+            "fact_store_ms={} monitor_registry_ms={} policy_host_ms={} policy_dispatches_ms={} policy_outcomes_ms={} approvals_ms={} runtime_state_ms={} recovery_ms={} writer_commands={} writer_longest_ms={} writer_longest_command={} writer_largest_read_events={} writer_whole_ledger_queries={} connection_longest_wait_ms={}",
             Millis(self.fact_store_ms),
             Millis(self.monitor_registry_ms),
             Millis(self.policy_host_ms),
@@ -263,7 +262,6 @@ impl fmt::Display for StartupRecoveryTiming {
             Millis(self.policy_outcomes_ms),
             Millis(self.approvals_ms),
             Millis(self.runtime_state_ms),
-            Millis(self.agent_dispatcher_ms),
             Millis(self.recovery_ms),
             self.writer.commands,
             Millis(longest_ms),

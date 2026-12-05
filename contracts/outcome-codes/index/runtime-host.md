@@ -9,44 +9,44 @@ hand. The [summary](README.md) says what each column means. 1243 codes.
 | `action_id_issue_failed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports action id issue failed. |
 | `active_lease_instance_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports active lease instance missing. |
 | `agent_budget_exhausted` | warning | none | 0.12.37 | active | pending | written | The day's budget of the Runtime's wakes is used up for the host's local day (Workflow #432 AGT-2; contracts/agent-wake.md): config_key agent_wake.rules with… |
-| `agent_context_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports agent context invalid. |
-| `agent_dispatcher_config_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports agent dispatcher config missing. |
-| `agent_dispatcher_disabled` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports agent dispatcher disabled. |
-| `agent_event_family_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports agent event family invalid. |
-| `agent_ledger_failure` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports agent ledger failure. |
-| `agent_response_request_conflict` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports agent response request conflict. |
-| `agent_response_request_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports agent response request missing. |
-| `agent_resume_correlation_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports agent resume correlation missing. |
-| `agent_resume_request_conflict` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports agent resume request conflict. |
-| `agent_resume_request_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports agent resume request missing. |
-| `agent_session_event_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports agent session event invalid. |
-| `agent_session_expired` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports agent session expired. |
-| `agent_session_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports agent session invalid. |
-| `agent_session_links_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports agent session links invalid. |
-| `agent_session_response_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports agent session response invalid. |
-| `agent_session_response_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports agent session response missing. |
-| `agent_session_resume_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports agent session resume invalid. |
-| `agent_session_resume_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports agent session resume missing. |
-| `agent_session_scope_conflict` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports agent session scope conflict. |
-| `agent_session_start_conflict` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports agent session start conflict. |
-| `agent_session_terminal_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports agent session terminal invalid. |
-| `agent_session_terminal_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports agent session terminal missing. |
-| `agent_session_transition_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports agent session transition invalid. |
-| `agent_session_unknown` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports agent session unknown. |
-| `agent_timeout_response_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports agent timeout response invalid. |
-| `agent_timeout_status_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports agent timeout status invalid. |
+| `agent_context_invalid` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and… |
+| `agent_dispatcher_config_missing` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A3, 0.12.137): the start-up check that refused a ledger holding a live agent obligation when the configuration had no agent_dispatcher… |
+| `agent_dispatcher_disabled` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and… |
+| `agent_event_family_invalid` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and… |
+| `agent_ledger_failure` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and… |
+| `agent_response_request_conflict` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and… |
+| `agent_response_request_missing` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and… |
+| `agent_resume_correlation_missing` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and… |
+| `agent_resume_request_conflict` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and… |
+| `agent_resume_request_missing` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and… |
+| `agent_session_event_invalid` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and… |
+| `agent_session_expired` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and… |
+| `agent_session_invalid` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and… |
+| `agent_session_links_invalid` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and… |
+| `agent_session_response_invalid` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and… |
+| `agent_session_response_missing` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and… |
+| `agent_session_resume_invalid` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and… |
+| `agent_session_resume_missing` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and… |
+| `agent_session_scope_conflict` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and… |
+| `agent_session_start_conflict` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and… |
+| `agent_session_terminal_invalid` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and… |
+| `agent_session_terminal_missing` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and… |
+| `agent_session_transition_invalid` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and… |
+| `agent_session_unknown` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and… |
+| `agent_timeout_response_invalid` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and… |
+| `agent_timeout_status_invalid` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and… |
 | `agent_wake_channel_unknown` | error | none | 0.12.37 | active | pending | written | A channel the readable channel registry does not list (Workflow #432 AGT-1b): an AgentWakeTest is refused, and a row that names it ends failed at once. |
 | `agent_wake_delivery_failed` | error | none | 0.12.37 | active | pending | written | A message of the Runtime to a registered channel failed, or the worker's own iteration did (Workflow #432 AGT-1b; contracts/agent-wake.md): agent_delivery_state… |
 | `agent_wake_disabled` | error | none | 0.12.37 | active | pending | written | AgentWakeTest was refused: the agent_wake section is absent or agent_wake.enabled is false (Workflow #432 AGT-1b). |
-| `agent_wake_identity_conflict` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports agent wake identity conflict. |
-| `agent_wake_instance_unknown` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports agent wake instance unknown. |
-| `agent_wake_issue_failed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports agent wake issue failed. |
-| `agent_wake_links_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports agent wake links invalid. |
+| `agent_wake_identity_conflict` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and… |
+| `agent_wake_instance_unknown` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and… |
+| `agent_wake_issue_failed` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and… |
+| `agent_wake_links_invalid` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and… |
 | `agent_wake_message_too_long` | error | none | 0.12.37 | active | pending | written | A message does not fit agent_wake.summary.max_chars with its header, kind word and path, none of which is ever cut (Workflow #432 AGT-1b). |
-| `agent_wake_source_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports agent wake source invalid. |
-| `agent_wake_trigger_conflict` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports agent wake trigger conflict. |
-| `agent_wake_trigger_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports agent wake trigger invalid. |
-| `agent_wake_unknown` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports agent wake unknown. |
+| `agent_wake_source_invalid` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and… |
+| `agent_wake_trigger_conflict` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and… |
+| `agent_wake_trigger_invalid` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and… |
+| `agent_wake_unknown` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A3, 0.12.137): the agent dispatcher is retired with its requests StartAgentSession, ResumeAgentSession, AgentSessionStatus and… |
 | `application_foreground_unknown` | error | environment_fault | 0.12.0 | active | pending | TBD | The Runtime host reports application foreground unknown. |
 | `application_ios_failed` | error | environment_fault | 0.12.111 | active | pending | written | An application command of an iOS handset through acib failed (Workflow #479 IOS-APP, contracts/device-binding.md "An iOS handset", "The application commands"):… |
 | `application_lifecycle_action_id_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports application lifecycle action id missing. |
@@ -1192,7 +1192,7 @@ hand. The [summary](README.md) says what each column means. 1243 codes.
 | `session_feature_fact_invalid` | error | none | 0.12.0 | active | pending | written | A session.feature. |
 | `session_pack_schedule_invalid` | error | none | 0.12.0 | active | pending | written | A session.pack.schedule record breaks the pack schedule rules (field points at the offending member): its value is not a record_list of package_id,… |
 | `session_remedy_choices_invalid` | error | none | 0.12.3 | active | pending | written | Workflow #411 B15 (contracts/instance-fact-store.md, Remedy choice facts): a write of session.remedy.choices was refused before the fact write gate and nothing… |
-| `session_timeout` | warning | budget_or_permission | 0.12.0 | active | pending | written | An agent session reached its deadline without a response: the Runtime answers it NeedsHuman with this code as the response code (formerly the unregistered… |
+| `session_timeout` | warning | budget_or_permission | 0.12.0 | retired | pending | written | Retired (Workflow #513 A3, 0.12.137): the response the agent dispatcher recorded for a session past agent_dispatcher.max_session_ms went with the dispatcher and… |
 | `standard_pack_goal_tables_not_applied` | warning | none | 0.12.92 | active | pending | written | Workflow #455 RR1 fix round 1 (contracts/standard-pack-goal-tables.md, "Who reads it"; register section 1.535): the scheduler workbench does not apply the… |
 | `standard_pack_goals_not_applied` | warning | none | 0.12.61 | active | pending | written | Workflow #463 V2 fix round 2 (contracts/package-variables.md, "A variable that does not apply"): the scheduler workbench does not apply the goals.json (path) of… |
 | `standard_pack_registered` | info | none | 0.12.0 | active | pending | TBD | A standard-pack game root's registry (package id to package directory, from bundle.json) was read at startup, or a run's preparation read a registry that… |

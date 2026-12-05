@@ -122,6 +122,9 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   revisions 5 to 43 that names neither is still read, so [5, 44]. Workflow #513 A2 (0.12.130)
 ///   raises it to 45: the `policy` section's member `monitor` is retired, and a file that names it
 ///   is refused; a file of revisions 5 to 44 that does not name it is still read, so [5, 45].
+///   Workflow #513 A3 (0.12.137) raises it to 46: the section `agent_dispatcher` is retired, and
+///   a file that names it is refused; a file of revisions 5 to 45 that does not name it is still
+///   read, so [5, 46].
 /// - `install-control` was [0, 1] (model-378 §16 A-7). Workflow #434 LAB-6S4a (0.12.63, register
 ///   §1.287, "Slice LAB-6S4a") lowers it to [0, 0]: the request kind `InstallTransition` and
 ///   actingd's `--install-held` start, which revision 1 named, are gone; an installer that speaks
@@ -340,15 +343,18 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   query without it is byte for byte that of 19 and answered as before, so [12, 20]. Workflow
 ///   #513 B1-1a (0.12.131) raises `max` to 21: the request kind `ApplyInstanceChange` with its
 ///   result, which no client of 20 sends; every earlier request is answered as before, so
-///   [12, 21].
+///   [12, 21]. Workflow #513 A3 (0.12.137) raises `max` to 22: the agent dispatcher's request
+///   kinds `StartAgentSession`, `ResumeAgentSession`, `AgentSessionStatus` and
+///   `RecordAgentResponse` and their results are removed, which no client sends; every other
+///   request is answered as before, so [12, 22].
 /// - `runtime-outcomes` [1, 1]: the new interface of model-378 §10.
 const V0120: &[(&str, [u64; 2])] = &[
-    ("actingd-config", [5, 45]),
+    ("actingd-config", [5, 46]),
     ("install-control", [0, 0]),
     ("install-selection", [1, 1]),
     ("ledger", [3, 12]),
     ("package", [3, 41]),
-    ("runtime-client", [12, 21]),
+    ("runtime-client", [12, 22]),
     ("runtime-outcomes", [1, 1]),
 ];
 

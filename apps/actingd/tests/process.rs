@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use actingcommand_contract::{
-    AgentPayload, AgentSessionId, ApplicationLifecycleAction, EventActor, EventPayload, EventQuery,
-    EventSeverity, EventSource, EventType, FactScope, IdentifierIssuer, InstanceId,
-    MAX_RUNTIME_EVENT_QUERY_EVENTS, PolicyExecutionOutcome, PolicyFailureClass,
-    PolicyFailureDisposition, PolicyPayload, PolicyPlanningSignalEventData,
-    PolicyPlanningSignalKind, ProjectInterfaceRequest, ProjectedArtifactReference,
-    ProjectionPayload, ProjectionProfile, RUNTIME_INFO_FILE, RuntimeErrorCode,
-    RuntimeEventQueryPageRequest, RuntimeInfo, RuntimeOperation, RuntimeReceipt,
-    RuntimeReceiptState, RuntimeRequest, RuntimeResult, TaskPayload,
+    ApplicationLifecycleAction, EventActor, EventPayload, EventQuery, EventSeverity, EventSource,
+    EventType, FactScope, IdentifierIssuer, InstanceId, MAX_RUNTIME_EVENT_QUERY_EVENTS,
+    PolicyExecutionOutcome, PolicyFailureClass, PolicyFailureDisposition, PolicyPayload,
+    ProjectInterfaceRequest, ProjectedArtifactReference, ProjectionPayload, ProjectionProfile,
+    RUNTIME_INFO_FILE, RuntimeErrorCode, RuntimeEventQueryPageRequest, RuntimeInfo,
+    RuntimeReceiptState, RuntimeResult, TaskPayload,
 };
 use actingcommand_device::{
     CaptureBackend, CaptureBackendName, DeviceError, DeviceResult, Frame, InputBackend, PixelFormat,
@@ -25,14 +23,13 @@ use actingcommand_runtime_client::{
     PredictiveMaintenanceRequest, RuntimeClient, RuntimeClientConfig,
 };
 use actingcommand_runtime_host::{
-    AgentDispatcherConfig, CatalogGeneration, ExecutionBackendProvider, ResolvedExecutionInstance,
-    RuntimeHost, RuntimeHostConfig,
+    CatalogGeneration, ExecutionBackendProvider, ResolvedExecutionInstance, RuntimeHost,
+    RuntimeHostConfig,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::{Cursor, Read, Write};
-use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
@@ -101,7 +98,7 @@ fn actingd_outlives_disposable_clients_and_accepts_reconnection() {
     let root = TempDir::new().expect("tempdir");
     let config_path = root.path().join("actingd.json");
     let instance_id = instance_id();
-    write_config(&config_path, root.path(), instance_id, false);
+    write_config(&config_path, root.path(), instance_id);
     let child = Command::new(env!("CARGO_BIN_EXE_actingcommand-actingd"))
         .args(["--config", config_path.to_str().expect("config path")])
         .stdout(Stdio::null())
@@ -120,21 +117,6 @@ fn actingd_outlives_disposable_clients_and_accepts_reconnection() {
     assert_eq!(second.health().expect("second client health"), owner_epoch);
     assert!(child.0.try_wait().expect("process state").is_none());
     drop(second);
-
-    let agent = connect_agent(root.path());
-    let wake_id = *IdentifierIssuer::new()
-        .expect("identifier issuer")
-        .mint_agent_wake_id()
-        .expect("wake id")
-        .transport();
-    let error = agent
-        .start_agent_session(wake_id)
-        .expect_err("dispatcher must default to disabled");
-    assert_eq!(
-        error.projection().map(|projection| projection.code),
-        Some(actingcommand_contract::RuntimeErrorCode::InvalidRequest)
-    );
-    drop(agent);
 
     let maintenance = connect(root.path());
     let started = Instant::now();
@@ -1853,80 +1835,12 @@ fn actingd_summarizes_a_completed_policy_run_across_more_than_one_event_page() {
 }
 
 #[test]
-fn actingd_dispatcher_recovers_fake_backend_wake_and_replays_resume() {
-    let root = TempDir::new().expect("tempdir");
-    let config_path = root.path().join("actingd.json");
-    let instance_id = instance_id();
-    // The fake provider creates durable wake state; the production daemon must recover it without
-    // opening any device backend and must preserve the resume receipt across process replacement.
-    seed_agent_wake(root.path(), instance_id);
-    write_config(&config_path, root.path(), instance_id, true);
-
-    let child = start_actingd(&config_path);
-    let mut child = ChildGuard(child);
-    let info = wait_for_runtime_info(&mut child.0, root.path());
-    wait_for_first_receipt(root.path());
-    let client = connect_agent(root.path());
-    let wakes = client
-        .query_events(
-            EventQuery {
-                event_type: Some(EventType::AgentWakeRequested),
-                ..EventQuery::default()
-            },
-            ProjectionProfile::Forensic,
-        )
-        .expect("query wake events");
-    let wake_id = wakes
-        .iter()
-        .find_map(|event| match &event.payload {
-            ProjectionPayload::Full(payload) => match payload.as_ref() {
-                EventPayload::Agent(AgentPayload::WakeRequested(payload)) => {
-                    Some(payload.wake().wake_id())
-                }
-                _ => None,
-            },
-            _ => None,
-        })
-        .expect("agent wake id");
-    let session = client
-        .start_agent_session(wake_id)
-        .expect("start agent session");
-    let session_id = session.status().session_id();
-    drop(client);
-
-    let resume = agent_resume_request(session_id);
-    let first = raw_exchange(&info, &resume);
-    assert_eq!(first.state(), RuntimeReceiptState::Completed);
-    let RuntimeResult::AgentSessionObserved { context } = first.result().expect("resume result")
-    else {
-        panic!("expected resumed session")
-    };
-    assert_eq!(context.status().session_id(), session_id);
-    assert_eq!(raw_exchange(&info, &resume), first);
-    assert_eq!(resumed_event_count(root.path()), 1);
-
-    child.0.kill().expect("kill first actingd");
-    child.0.wait().expect("wait first actingd");
-    drop(child);
-
-    let child = start_actingd(&config_path);
-    let mut child = ChildGuard(child);
-    let restarted_info = wait_for_runtime_info(&mut child.0, root.path());
-    assert_ne!(restarted_info.pid(), info.pid());
-    assert_eq!(raw_exchange(&restarted_info, &resume), first);
-    assert_eq!(resumed_event_count(root.path()), 1);
-
-    child.0.kill().expect("kill restarted actingd");
-    child.0.wait().expect("wait restarted actingd");
-}
-
-#[test]
 fn actingd_exposes_typed_planning_capabilities_to_a_separate_client_process() {
     let mut root = TempDir::new().expect("tempdir");
     let config_path = root.path().join("actingd.json");
     let instance_id = instance_id();
     let (base, evidence, evidence_sequence) = seed_planning_state(root.path(), instance_id);
-    write_config(&config_path, root.path(), instance_id, false);
+    write_config(&config_path, root.path(), instance_id);
     let policy_root = root.path().join("policy");
     fs::create_dir_all(&policy_root).expect("create strategic policy directory");
     let sources = strategy_policy_sources(1);
@@ -2824,7 +2738,7 @@ fn tc_2_tc_5_a_broken_performance_rule_refuses_check_config_and_the_start_with_e
     ] {
         let root = TempDir::new().expect("tempdir");
         let config_path = root.path().join("actingd.json");
-        write_config(&config_path, root.path(), instance_id(), false);
+        write_config(&config_path, root.path(), instance_id());
         let mut config: Value =
             serde_json::from_slice(&fs::read(&config_path).expect("read config")).expect("config");
         config["performance"] = section;
@@ -2988,7 +2902,7 @@ fn s4_t1_a_package_digest_key_refuses_the_configuration_and_the_path_shape_check
         )
         .expect("write config")
     };
-    write_config(&config_path, root.path(), instance_id(), false);
+    write_config(&config_path, root.path(), instance_id());
     let mut config = read();
     config["instances"][0]["startup_package"] = json!({"package": package});
     write(&config);
@@ -3043,7 +2957,7 @@ fn n3a_8_a_configuration_with_a_retired_prerequisite_key_does_not_decode() {
     let config_path = root.path().join("actingd.json");
     let package = root.path().join("packages").join("neutral.home");
     fs::create_dir_all(&package).expect("package directory");
-    write_config(&config_path, root.path(), instance_id(), false);
+    write_config(&config_path, root.path(), instance_id());
     let config: Value =
         serde_json::from_slice(&fs::read(&config_path).expect("read config")).expect("config JSON");
     let (succeeded, checked) = rd1b_check_config(&config_path);
@@ -3124,7 +3038,7 @@ fn rd1b_t4_check_config_refuses_a_handset_without_a_binding() {
 fn rd1b_t9_check_config_of_an_emulator_only_configuration_is_unchanged() {
     let root = TempDir::new().expect("tempdir");
     let config_path = root.path().join("actingd.json");
-    write_config(&config_path, root.path(), instance_id(), false);
+    write_config(&config_path, root.path(), instance_id());
 
     let (succeeded, checked) = rd1b_check_config(&config_path);
     assert!(succeeded, "{checked}");
@@ -3169,7 +3083,7 @@ fn rd1b_t9_check_config_of_an_emulator_only_configuration_is_unchanged() {
 fn rd4_t7_refuse_with_a_start_beyond_a_profile_refuses_check_config_and_the_start() {
     let root = TempDir::new().expect("tempdir");
     let config_path = root.path().join("actingd.json");
-    write_config(&config_path, root.path(), instance_id(), false);
+    write_config(&config_path, root.path(), instance_id());
     let mut config: Value =
         serde_json::from_slice(&fs::read(&config_path).expect("read config")).expect("config");
     config["recovery_ladder"] = json!({"rules": {"start_beyond_profile": "refuse"}});
@@ -3332,8 +3246,8 @@ fn notes(checked: &Value) -> Vec<Value> {
         .unwrap_or_default()
 }
 
-fn write_config(path: &Path, state_root: &Path, instance_id: InstanceId, dispatcher_enabled: bool) {
-    let mut value = json!({
+fn write_config(path: &Path, state_root: &Path, instance_id: InstanceId) {
+    let value = json!({
         "schema_version": "actingcommand.actingd.config.v1",
         "state_root": state_root,
         "bind_host": "127.0.0.1",
@@ -3349,13 +3263,6 @@ fn write_config(path: &Path, state_root: &Path, instance_id: InstanceId, dispatc
             "push_touch_tool": false
         }]
     });
-    if dispatcher_enabled {
-        value["agent_dispatcher"] = json!({
-            "max_attempts": 2,
-            "max_session_ms": 60_000,
-            "max_projection_events": 8
-        });
-    }
     fs::write(
         path,
         serde_json::to_vec_pretty(&value).expect("config json"),
@@ -3891,29 +3798,6 @@ impl DaemonStderr {
     }
 }
 
-fn seed_agent_wake(state_root: &Path, instance_id: InstanceId) {
-    let host = RuntimeHost::start(
-        RuntimeHostConfig::new(state_root, PROCESS_TEST_SALT.as_bytes()).with_agent_dispatcher(
-            AgentDispatcherConfig::new(2, 60_000, 8).expect("agent dispatcher config"),
-        ),
-        Arc::new(FakeProvider { instance_id }),
-    )
-    .expect("seed runtime host");
-    host.record_policy_planning_signal(PolicyPlanningSignalEventData {
-        signal_id: "signal:actingd-process-dispatcher".to_owned(),
-        instance_id: INSTANCE_ALIAS.to_owned(),
-        task_id: None,
-        kind: PolicyPlanningSignalKind::TimelineReached,
-        outcome: actingcommand_contract::outcome::Outcome::new(
-            actingcommand_runtime_host::HostCode::StrategicTimelineReached,
-        ),
-        observed_at_unix_ms: unix_ms_now(),
-        detection_budget: None,
-    })
-    .expect("record planning signal");
-    host.close().expect("close seed runtime host");
-}
-
 fn seed_planning_state(
     state_root: &Path,
     instance_id: InstanceId,
@@ -4274,60 +4158,6 @@ fn instance_id() -> InstanceId {
         .transport()
 }
 
-fn agent_resume_request(session_id: AgentSessionId) -> RuntimeRequest {
-    let ids = IdentifierIssuer::new().expect("identifier issuer");
-    RuntimeRequest::new(
-        ids.mint_request_id().expect("request id"),
-        ids.mint_correlation_id().expect("correlation id"),
-        None,
-        EventActor::Agent,
-        EventSource::Adapter,
-        unix_ms_now(),
-        RuntimeOperation::ResumeAgentSession { session_id },
-    )
-    .expect("resume request")
-}
-
-fn resumed_event_count(state_root: &Path) -> usize {
-    connect_agent(state_root)
-        .query_events(
-            EventQuery {
-                event_type: Some(EventType::AgentSessionResumed),
-                ..EventQuery::default()
-            },
-            ProjectionProfile::Normal,
-        )
-        .expect("query resumed events")
-        .len()
-}
-
-fn raw_exchange(info: &RuntimeInfo, request: &RuntimeRequest) -> RuntimeReceipt {
-    let mut stream = TcpStream::connect(info.socket_addr().expect("runtime socket"))
-        .expect("connect raw runtime client");
-    stream
-        .set_read_timeout(Some(Duration::from_secs(5)))
-        .expect("set read timeout");
-    stream
-        .set_write_timeout(Some(Duration::from_secs(5)))
-        .expect("set write timeout");
-    let body = serde_json::to_vec(request).expect("serialize runtime request");
-    assert!(!body.is_empty() && body.len() <= 1024 * 1024);
-    stream
-        .write_all(&(body.len() as u32).to_be_bytes())
-        .expect("write request header");
-    stream.write_all(&body).expect("write request body");
-    stream.flush().expect("flush request");
-    let mut header = [0_u8; 4];
-    stream.read_exact(&mut header).expect("read receipt header");
-    let length = u32::from_be_bytes(header) as usize;
-    assert!((1..=1024 * 1024).contains(&length));
-    let mut body = vec![0_u8; length];
-    stream.read_exact(&mut body).expect("read receipt body");
-    let receipt = serde_json::from_slice::<RuntimeReceipt>(&body).expect("decode runtime receipt");
-    receipt.validate().expect("validate runtime receipt");
-    receipt
-}
-
 fn unix_ms_now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -4335,10 +4165,6 @@ fn unix_ms_now() -> u64 {
         .as_millis()
         .try_into()
         .expect("millisecond timestamp")
-}
-
-struct FakeProvider {
-    instance_id: InstanceId,
 }
 
 struct PlanningSeedProvider {
@@ -4431,77 +4257,6 @@ impl ExecutionBackendProvider for PlanningSeedProvider {
     ) -> DeviceResult<()> {
         Err(DeviceError::fatal(
             "planning seed controlled application backend",
-        ))
-    }
-}
-
-impl ExecutionBackendProvider for FakeProvider {
-    fn instance_aliases(&self) -> Vec<String> {
-        vec![INSTANCE_ALIAS.to_owned()]
-    }
-
-    fn resolve(&self, instance_alias: &str) -> Option<ResolvedExecutionInstance> {
-        (instance_alias == INSTANCE_ALIAS)
-            .then(|| ResolvedExecutionInstance::new(self.instance_id, "127.0.0.1:16384"))
-    }
-
-    fn open_input(
-        &self,
-        _instance_alias: &str,
-    ) -> DeviceResult<actingcommand_device::OpenedBackend<Box<dyn InputBackend>>> {
-        let open = || -> DeviceResult<Box<dyn InputBackend>> {
-            Err(DeviceError::fatal("fake input backend must not be opened"))
-        };
-        let result: DeviceResult<Box<dyn InputBackend>> = open();
-        result.map(|backend| {
-            actingcommand_device::OpenedBackend::unobserved(
-                backend,
-                actingcommand_contract::BackendOpenEntry::Input,
-            )
-        })
-    }
-
-    fn open_capture(
-        &self,
-        _instance_alias: &str,
-        _memory: Option<&actingcommand_device::FrameMemoryBudget>,
-    ) -> DeviceResult<actingcommand_device::OpenedBackend<Box<dyn CaptureBackend>>> {
-        let open = || -> DeviceResult<Box<dyn CaptureBackend>> {
-            Err(DeviceError::fatal(
-                "fake capture backend must not be opened",
-            ))
-        };
-        let result: DeviceResult<Box<dyn CaptureBackend>> = open();
-        result.map(|backend| {
-            actingcommand_device::OpenedBackend::unobserved(
-                backend,
-                actingcommand_contract::BackendOpenEntry::Capture,
-            )
-        })
-    }
-
-    // Slice #316-B3: the fake device always reports its assigned application in the
-    // foreground, so the foreground gate passes exactly as before the gate existed.
-    fn observe_foreground_application(
-        &self,
-        _instance_alias: &str,
-    ) -> DeviceResult<actingcommand_runtime_host::ForegroundApplicationObservation> {
-        Ok(
-            actingcommand_runtime_host::ForegroundApplicationObservation {
-                foreground: Some("neutral.application".to_owned()),
-                assigned: "neutral.application".to_owned(),
-            },
-        )
-    }
-
-    fn control_application(
-        &self,
-        _witness: &actingcommand_contract::FencedWrite,
-        _instance_alias: &str,
-        _action: ApplicationLifecycleAction,
-    ) -> DeviceResult<()> {
-        Err(DeviceError::fatal(
-            "fake application backend must not be opened",
         ))
     }
 }

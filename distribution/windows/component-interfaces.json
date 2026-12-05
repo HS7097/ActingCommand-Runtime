@@ -1,11 +1,11 @@
 {
   "schema_version": "actingcommand.component-interfaces.v1",
   "speaks": {
-    "actingd-config": [5, 45],
+    "actingd-config": [5, 46],
     "install-selection": [1, 1],
     "install-control": [0, 0],
     "ledger": [3, 12],
-    "runtime-client": [12, 21],
+    "runtime-client": [12, 22],
     "package": [3, 41],
     "runtime-outcomes": [1, 1]
   }
