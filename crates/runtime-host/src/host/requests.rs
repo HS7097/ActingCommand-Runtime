@@ -887,11 +887,13 @@ impl HostShared {
                 frame_height,
                 base_width,
                 base_height,
+                rotation,
             } => self.display_rule_view(
                 instance_alias,
                 game,
                 (*frame_width, *frame_height),
                 base_width.zip(*base_height),
+                *rotation,
             ),
         }
     }

@@ -17,8 +17,10 @@
 //! refuses refuses the observation with the answer's code and word. No clock is read.
 
 use super::gate_369_s6c::GATE_WAIT;
+use super::gate_392_da2a as da2a;
 use super::gate_392_da2b_b as da2b_b;
 use super::gate_392_da2b_c1 as c1;
+use super::gate_392_da4bd as da4bd;
 use super::gate_412_b3_s2 as lab;
 use super::*;
 use crate::codes::HostCode;
@@ -26,7 +28,8 @@ use crate::pack_admission::PackAdmissionHold;
 use actingcommand_contract::codes::RuntimeContractCode;
 use actingcommand_contract::outcome::{Outcome, VocabularyToken};
 use actingcommand_contract::{
-    CaptureExtent, DisplayMapKind, DisplayRuleSource, DisplayRuleView, RuntimeChannel,
+    CaptureExtent, CaptureRotation, CaptureRotationObservation, CaptureRotationSource,
+    DisplayMapKind, DisplayRuleSource, DisplayRuleView, RuntimeChannel,
 };
 use actingcommand_display_adapter::{
     DisplayCode, DisplayLocation, DisplayMapUnresolved, DisplayProblem,
@@ -127,6 +130,16 @@ fn ask(
     frame: (u32, u32),
     base: Option<(u32, u32)>,
 ) -> DisplayRuleView {
+    ask_at(host, alias, (frame, base), None)
+}
+
+/// [`ask`] stating the display's rotation `rotation` (item 19).
+fn ask_at(
+    host: &RuntimeHost,
+    alias: &str,
+    (frame, base): ((u32, u32), Option<(u32, u32)>),
+    rotation: Option<CaptureRotationObservation>,
+) -> DisplayRuleView {
     let mut client = TestClient::connect(host);
     let request = client.request(RuntimeOperation::DisplayRuleView {
         instance_alias: alias.to_owned(),
@@ -135,12 +148,21 @@ fn ask(
         frame_height: frame.1,
         base_width: base.map(|base| base.0),
         base_height: base.map(|base| base.1),
+        rotation,
     });
     let receipt = client.send(&request);
     match receipt.result() {
         Some(RuntimeResult::DisplayRuleViewed { view }) => view.clone(),
-        _ => panic!("the answer for {frame:?} with {base:?}: {receipt:?}"),
+        _ => panic!("the answer for {frame:?} with {base:?} at {rotation:?}: {receipt:?}"),
     }
+}
+
+/// The display's rotation `rotation` as a device's capture geometry records it.
+fn observed_rotation(rotation: CaptureRotation) -> Option<CaptureRotationObservation> {
+    Some(CaptureRotationObservation::Observed {
+        rotation,
+        source: CaptureRotationSource::DumpsysDisplayOrientation,
+    })
 }
 
 /// A host whose one instance (`lab::ALIAS`) declares the rule by height and whose procedure
@@ -189,8 +211,21 @@ fn ask_and_observe(
     name: &str,
     size: (u32, u32),
     game_root: bool,
-    (rule, model): (Option<Value>, Option<&str>),
+    declared: (Option<Value>, Option<&str>),
 ) -> (DisplayRuleView, Judgement) {
+    let (mut views, judged) = ask_and_observe_at(name, size, game_root, declared, &[None]);
+    (views.remove(0), judged)
+}
+
+/// [`ask_and_observe`] asking once at each of `rotations` (item 19), in order, before the one
+/// observation.
+fn ask_and_observe_at(
+    name: &str,
+    size: (u32, u32),
+    game_root: bool,
+    (rule, model): (Option<Value>, Option<&str>),
+    rotations: &[Option<CaptureRotationObservation>],
+) -> (Vec<DisplayRuleView>, Judgement) {
     let temp = TempDir::new().expect("tempdir");
     let root = game_root.then(|| da2b_b::game_root(&temp, "height"));
     let (host, _) = c1::lab_host_declaring(&temp, size, root, (rule, model), None);
@@ -200,14 +235,19 @@ fn ask_and_observe(
         &c1::package(c1::WIDE_REGION, 0.9, c1::trusted_tap()),
     );
     let client = lab::lab_client(&temp);
-    let view = client
-        .display_rule_view(lab::ALIAS, c1::GAME, size, Some(c1::BASE))
-        .unwrap_or_else(|error| panic!("{name}: the answer: {error:?}"));
+    let views = rotations
+        .iter()
+        .map(|rotation| {
+            client
+                .display_rule_view(lab::ALIAS, c1::GAME, size, Some(c1::BASE), *rotation)
+                .unwrap_or_else(|error| panic!("{name} at {rotation:?}: the answer: {error:?}"))
+        })
+        .collect::<Vec<_>>();
     let observed = c1::observe(&client, &path);
     drop(client);
     host.close().expect("close host");
     let judged = Judgement::observed(&observed, size, c1::BASE);
-    (view, judged)
+    (views, judged)
 }
 
 /// The identity: a 1280x720 frame without a rule. The answer: no rule, `identity`; the observation
@@ -260,6 +300,18 @@ fn rev22_a_translation_is_answered_with_its_rules_source_as_the_gate_judges_the_
     }
 }
 
+/// The coordinator's rulings of 12-05 (item 20): the gap this request closes, a game root that
+/// declares a layout while the instance declares no rule. On 1334x750, with the game root `neutral`
+/// declaring by height and no instance rule: `game_root`, `translate` (the scale frame 1281x720),
+/// as the observation of the package, which projects that scale frame, judges the frame.
+#[test]
+fn rev22_a_game_roots_declaration_alone_is_answered_as_the_gate_judges_the_frame() {
+    let (view, judged) = ask_and_observe("game-root-only", (1334, 750), true, (None, None));
+    assert_eq!(view.rule_source, DisplayRuleSource::GameRoot);
+    assert_eq!(view.map_kind, Some(DisplayMapKind::Translate));
+    assert_eq!(Judgement::of(&view), judged);
+}
+
 /// A frame the gate refuses: on 1560x720 without a rule, another ratio (`layout_undeclared`). The
 /// answer names the gate's code and word, and the observation is refused with the same; an alias
 /// no instance has is refused `instance_unknown`. The coordinator's rulings of 12-05 (item 18): the
@@ -292,7 +344,7 @@ fn rev22_a_frame_the_gate_refuses_is_answered_with_its_code_and_word() {
     let (host, _) = c1::lab_host(&temp, (1560, 720), None, None, None);
     let client = lab::lab_client(&temp);
     let refused = client
-        .display_rule_view("node.unknown", c1::GAME, (1560, 720), Some(c1::BASE))
+        .display_rule_view("node.unknown", c1::GAME, (1560, 720), Some(c1::BASE), None)
         .expect_err("an alias no instance has");
     drop(client);
     host.close().expect("close host");
@@ -305,35 +357,183 @@ fn rev22_a_frame_the_gate_refuses_is_answered_with_its_code_and_word() {
     );
 }
 
-/// The coordinator's rulings of 12-05 (item 10): under the instance's rule by height measured on the
-/// safe area, the answer takes the insets a Lab request's frame of the instance takes, read from the
-/// configuration. On 1560x720 an emulator that declares no device model takes 0: the map is as on
-/// the screen, a translation, and the observation projects the scale frame 1560x720. One that
-/// declares a model takes none (its declaration's forms are named by a rotation only a device's
-/// frame records): the answer and the observation are both `safe_area_unavailable`.
+/// The coordinator's rulings of 12-05 (items 10 and 19): under the instance's rule by height
+/// measured on the safe area, the answer takes the insets a Lab request's frame of the instance
+/// takes, read from the configuration. On 1560x720 an emulator that declares no device model takes
+/// 0: the map is as on the screen, a translation, and the observation projects the scale frame
+/// 1560x720; a stated rotation changes nothing of it (asked without one, at `r90`, at `r0` and
+/// `not_provided_by_source`, the same answer). One that declares a model needs the display's
+/// rotation (its declaration's forms are named by it): asked without one, or with
+/// `not_provided_by_source`, the answer is `rotation_unknown`, the same both ways, at
+/// `display_map_build` with the frame's size; the observation, whose frame records no rotation,
+/// is refused `safe_area_unavailable`.
 #[test]
 fn rev22_a_rule_on_the_safe_area_is_answered_with_the_insets_a_lab_request_takes() {
-    for (name, model, expected) in [
-        (
-            "emulator",
+    let unknown = Some(CaptureRotationObservation::NotProvidedBySource);
+    let (views, judged) = ask_and_observe_at(
+        "emulator",
+        (1560, 720),
+        false,
+        (Some(c1::by_height_on_the_safe_area()), None),
+        &[
             None,
-            Judgement::Mapped(DisplayMapKind::Translate),
+            observed_rotation(CaptureRotation::R90),
+            observed_rotation(CaptureRotation::R0),
+            unknown,
+        ],
+    );
+    for view in &views {
+        assert_eq!(
+            view, &views[0],
+            "a rotation changes nothing without a model"
+        );
+    }
+    assert_eq!(views[0].rule_source, DisplayRuleSource::Instance);
+    assert_eq!(
+        Judgement::of(&views[0]),
+        Judgement::Mapped(DisplayMapKind::Translate)
+    );
+    assert_eq!(Judgement::of(&views[0]), judged);
+
+    let (views, judged) = ask_and_observe_at(
+        "model",
+        (1560, 720),
+        false,
+        (
+            Some(c1::by_height_on_the_safe_area()),
+            Some("neutral-model-a"),
+        ),
+        &[None, unknown],
+    );
+    let [absent, not_provided] = views.as_slice() else {
+        panic!("two answers: {views:?}");
+    };
+    assert_eq!(
+        absent, not_provided,
+        "an unknown rotation is answered as none"
+    );
+    assert_eq!(absent.rule_source, DisplayRuleSource::Instance);
+    assert_eq!(
+        absent.unresolved,
+        Some(without_a_base(DisplayProblem::RotationUnknown, (1560, 720)))
+    );
+    assert_eq!(
+        judged,
+        Judgement::unresolved(DisplayProblem::SafeAreaUnavailable)
+    );
+}
+
+/// The coordinator's rulings of 12-05 (item 19): a handset that declares a device model, under the
+/// game root's declaration that measures the scale on the screen and the anchors on the safe area,
+/// its frames and display the package's 720x1280. The model's declaration file gives that display
+/// insets 0 at `r0` and a top inset of 40 at `r90`, and no form at `r180`. Each rotation is asked
+/// with the display's rotation stated, and a run of the package on the device whose capture
+/// geometry records that rotation is judged by the frame gate; the two agree: at `r0` the identity
+/// (the run completes), at `r90` `translation_unsupported` (the anchors on the safe area are below
+/// the base; the run ends at its first frame), at `r180` `safe_area_form_undeclared` naming the file
+/// (the run ends at its first frame), each refusal at `display_map_build` with the frame's size.
+#[test]
+fn rev22_a_declared_model_at_a_stated_rotation_is_answered_as_a_run_judges_its_frame() {
+    const SIZE: (u32, u32) = (720, 1280);
+    const MODEL: &str = "neutral-model-a";
+    for (rotation, expected) in [
+        (
+            CaptureRotation::R0,
+            Judgement::Mapped(DisplayMapKind::Identity),
         ),
         (
-            "model",
-            Some("neutral-model-a"),
-            Judgement::unresolved(DisplayProblem::SafeAreaUnavailable),
+            CaptureRotation::R90,
+            Judgement::unresolved(DisplayProblem::TranslationUnsupported),
+        ),
+        (
+            CaptureRotation::R180,
+            Judgement::unresolved(DisplayProblem::SafeAreaFormUndeclared),
         ),
     ] {
-        let (view, judged) = ask_and_observe(
-            name,
-            (1560, 720),
-            false,
-            (Some(c1::by_height_on_the_safe_area()), model),
+        let temp = TempDir::new().expect("tempdir");
+        let root = da2a::pack_root(&temp, &da4bd::layout("screen", "safe_area"));
+        let form = |rotation: &str, top: u32| {
+            json!({
+                "display": {"width": SIZE.0, "height": SIZE.1},
+                "rotation": rotation,
+                "insets": {"left": 0, "top": top, "right": 0, "bottom": 0}
+            })
+        };
+        da4bd::write_declaration(
+            &temp,
+            "phone.json",
+            &json!({
+                "schema_version": "actingcommand.display-safe-area.v1",
+                "models": [MODEL],
+                "forms": [form("r0", 0), form("r90", 40)]
+            }),
         );
-        assert_eq!(view.rule_source, DisplayRuleSource::Instance, "{name}");
-        assert_eq!(Judgement::of(&view), expected, "{name}");
-        assert_eq!(Judgement::of(&view), judged, "{name}");
+        let (host, state, _) = da4bd::device_host(
+            &temp,
+            &root,
+            da4bd::Device::Handset,
+            Some(MODEL),
+            Box::new(|| {}),
+        );
+        *state
+            .physical_task_rotation
+            .lock()
+            .expect("fake physical task rotation") = Some(rotation);
+        let view = ask_at(
+            &host,
+            da2a::ALIAS,
+            (SIZE, Some(SIZE)),
+            observed_rotation(rotation),
+        );
+        let run = da2a::run(
+            &host,
+            &temp,
+            "stated-rotation",
+            &da2a::package_at(SIZE.0, SIZE.1),
+        );
+        host.close().expect("close host");
+        let judged = if run.receipt.state() == RuntimeReceiptState::Completed {
+            // A record that names no map is the plain identity.
+            let kinds = run
+                .geometry()
+                .iter()
+                .map(|record| {
+                    record
+                        .display_map
+                        .as_ref()
+                        .map_or(DisplayMapKind::Identity, |map| map.kind)
+                })
+                .collect::<Vec<_>>();
+            let Some(first) = kinds.first().copied() else {
+                panic!("{rotation:?}: a geometry record");
+            };
+            assert!(
+                kinds.iter().all(|kind| *kind == first),
+                "{rotation:?}: one map: {kinds:?}"
+            );
+            Judgement::Mapped(first)
+        } else {
+            let outcome = run.receipt.outcome();
+            let answered = view
+                .unresolved
+                .as_ref()
+                .unwrap_or_else(|| panic!("{rotation:?}: a refusal: {view:?}"));
+            for key in ["stage", "frame_width", "frame_height", "path"] {
+                assert_eq!(
+                    answered.value(key),
+                    outcome.value(key),
+                    "{rotation:?} {key}: {outcome:?}"
+                );
+            }
+            Judgement::refused(outcome)
+        };
+        assert_eq!(
+            view.rule_source,
+            DisplayRuleSource::GameRoot,
+            "{rotation:?}"
+        );
+        assert_eq!(Judgement::of(&view), expected, "{rotation:?}");
+        assert_eq!(Judgement::of(&view), judged, "{rotation:?}");
     }
 }
 
@@ -351,7 +551,7 @@ fn rev22_a_game_without_a_game_root_is_answered_by_the_instances_rule() {
     let client = lab::lab_client(&temp);
     let ask = |game: &str| {
         client
-            .display_rule_view(lab::ALIAS, game, (1334, 750), Some(c1::BASE))
+            .display_rule_view(lab::ALIAS, game, (1334, 750), Some(c1::BASE), None)
             .unwrap_or_else(|error| panic!("{game}: the answer: {error:?}"))
     };
     let declared = ask(c1::GAME);
@@ -448,17 +648,26 @@ fn rev22_without_a_base_the_admitted_packages_coordinate_space_is_judged_as_if_g
             frame_height: 720,
             base_width,
             base_height,
+            rotation: None,
         };
-    for operation in [one_side(Some(1280), None), one_side(None, Some(720))] {
+    // A base of one side, or (item 20) one with a side of 0, is refused.
+    for operation in [
+        one_side(Some(1280), None),
+        one_side(None, Some(720)),
+        one_side(Some(0), Some(720)),
+    ] {
         assert_eq!(
             operation.validate().map_err(|error| error.code().as_str()),
             Err(RuntimeContractCode::InvalidFrameDimensions.as_str()),
             "{operation:?}"
         );
     }
+    // Item 19: an unknown rotation is not serialized either.
     let neither = serde_json::to_value(one_side(None, None)).expect("the request's JSON");
     assert!(
-        neither.get("base_width").is_none() && neither.get("base_height").is_none(),
+        neither.get("base_width").is_none()
+            && neither.get("base_height").is_none()
+            && neither.get("rotation").is_none(),
         "{neither}"
     );
 }
@@ -495,6 +704,7 @@ fn rev22_without_a_base_admitted_packages_of_two_coordinate_spaces_are_not_uniqu
         frame_height: 1,
         base_width: None,
         base_height: None,
+        rotation: None,
     });
     let absent = client.send(&absent);
     drop(client);
@@ -579,6 +789,7 @@ fn rev22_the_ui_channel_takes_display_rule_view_and_still_refuses_a_kind_off_its
         frame_height: 720,
         base_width: Some(c1::BASE.0),
         base_height: Some(c1::BASE.1),
+        rotation: None,
     });
     let answered = ui.send(&asked);
     let off_the_list = ui.request(RuntimeOperation::ProjectPolicyInputIdentity {

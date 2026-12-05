@@ -6,11 +6,14 @@
 //! display layout rule as it settles a Lab request's (the game root's own `display-layout.json`,
 //! else the instance's rule, else none) and builds the map of a frame of the size asked with the
 //! frame gate's own function, for a frame that shows itself (no producer geometry) with the insets
-//! a Lab request's frame of the instance takes, for the base asked or else the one coordinate space
+//! a run's frame of the instance takes at the display's rotation asked (a Lab request's frame's
+//! where the configuration alone gives them), for the base asked or else the one coordinate space
 //! of the game's packages the Runtime holds as admitted; the answer is where the rule came from and
 //! the map's kind, or the gate's refusal itself, an outcome (`display_map_unresolved` with its
 //! `display_problem`, `stage` and sizes; `base_undeclared` or `base_not_unique` when no base was
-//! asked and the admitted packages give none or several, without a base's size).
+//! asked and the admitted packages give none or several, `rotation_unknown` when the instance
+//! declares a device model under a rule on the safe area and no known rotation of the display
+//! was asked, each without a base's size).
 
 use crate::DisplayMapKind;
 use crate::outcome::Outcome;

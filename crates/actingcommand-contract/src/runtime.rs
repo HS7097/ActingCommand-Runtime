@@ -4722,7 +4722,12 @@ pub enum RuntimeOperation {
     /// itself, with the insets a Lab request's frame of the instance takes. The caller names the
     /// game and, when it knows it, the base of the package it asks about (both sides or neither);
     /// without a base the Runtime takes the one coordinate space of the game's packages it holds
-    /// as admitted. A general read that records nothing and touches no device.
+    /// as admitted. The coordinator's rulings of 12-05 (item 19): `rotation` is the display's
+    /// rotation as a frame's capture geometry records it (`CaptureGeometry::rotation`), which
+    /// only an instance that declares a device model needs under a rule on the safe area, to
+    /// find the insets its declaration gives such a frame; absent, or
+    /// `not_provided_by_source`, it is unknown. A general read that records nothing and touches
+    /// no device.
     DisplayRuleView {
         instance_alias: String,
         game: String,
@@ -4732,6 +4737,8 @@ pub enum RuntimeOperation {
         base_width: Option<u32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         base_height: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rotation: Option<crate::CaptureRotationObservation>,
     },
 }
 
@@ -5086,7 +5093,8 @@ impl RuntimeOperation {
             Self::ApplyInstanceChange { .. } => Ok(()),
             // Workflow #392: the alias, a game a root's directory may be named (one path segment),
             // a frame of at least one pixel a side and a base of both sides, each at least one
-            // pixel, or none (the coordinator's rulings of 12-05: one side alone is refused).
+            // pixel, or none (the coordinator's rulings of 12-05: one side alone is refused). Any
+            // `rotation` of the closed form is taken (item 19: an unknown one is no refusal).
             Self::DisplayRuleView {
                 instance_alias,
                 game,
@@ -5094,6 +5102,7 @@ impl RuntimeOperation {
                 frame_height,
                 base_width,
                 base_height,
+                rotation: _,
             } => {
                 validate_instance_alias(instance_alias)?;
                 if !crate::package::bundle_identifier(game) {

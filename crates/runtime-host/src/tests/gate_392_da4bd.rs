@@ -46,7 +46,7 @@ const HEIGHT: u32 = 1280;
 
 /// What drives the host's one instance.
 #[derive(Clone, Copy)]
-enum Device {
+pub(super) enum Device {
     /// An emulator's endpoint.
     Emulator,
     /// A bound handset.
@@ -95,7 +95,7 @@ fn manifest(instance: InstanceId, model: Option<&str>) -> RuntimeConfigManifest 
 /// A host whose one instance is `device`, declaring `model` when given, reading the standard
 /// packs of `root`. Its frames show the page (see the module header); `after_input` runs once,
 /// inside the first capture after the run's input, before that frame is delivered.
-fn device_host(
+pub(super) fn device_host(
     temp: &TempDir,
     root: &Path,
     device: Device,
@@ -188,7 +188,7 @@ fn device_host_on(
 
 /// The game's display declaration: the scale by the width of `scale_area`, the anchors on
 /// `anchor_area`.
-fn layout(scale_area: &str, anchor_area: &str) -> Value {
+pub(super) fn layout(scale_area: &str, anchor_area: &str) -> Value {
     json!({
         "schema_version": "actingcommand.display-layout.v1",
         "game": "neutral",
@@ -214,7 +214,7 @@ fn declaration(models: &[&str], (width, height): (u32, u32), insets: [u32; 4]) -
 }
 
 /// Writes `declaration` as `<state root>/display-safe-area/<name>` and returns its path.
-fn write_declaration(temp: &TempDir, name: &str, declaration: &Value) -> PathBuf {
+pub(super) fn write_declaration(temp: &TempDir, name: &str, declaration: &Value) -> PathBuf {
     let directory = temp.path().join("display-safe-area");
     fs::create_dir_all(&directory).expect("the declaration directory");
     let path = directory.join(name);

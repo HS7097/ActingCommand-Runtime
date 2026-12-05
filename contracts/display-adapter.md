@@ -226,7 +226,10 @@ The crate's registry is `crates/display-adapter/src/codes.rs`, its fragment
   Workflow #392 (0.12.137, `runtime-client` 22; the coordinator's rulings of 12-05) adds
   `base_undeclared` and `base_not_unique`, which no map gives: a `DisplayRuleView` that names no
   base for a game of which the task package registry holds no admitted package, or admitted
-  packages of more than one coordinate space (section 11, "The rule in effect").
+  packages of more than one coordinate space (section 11, "The rule in effect"); and (item 19)
+  `rotation_unknown`, which no map gives either: a `DisplayRuleView` that states no known rotation
+  of the display for an instance that declares a device model under a rule on the safe area; it
+  does not say a run would be refused.
   Workflow #479 IOS-ENTRY (0.12.119): on an iOS handset, a run's first frame refused at
   `display_map_build` with `orientation_mismatch` before its main package started ends the run as
   `contained_task_page_unknown`, this refusal its cause ([device-binding.md](device-binding.md),
@@ -1017,8 +1020,13 @@ translation", below).
   declares no device model takes 0 and a rule on the safe area maps there; a handset that declares
   none takes none, which the gate itself refuses (`safe_area_unavailable`). Only an instance that
   declares a model needs what a device gives: its declaration's forms are named by the display's
-  rotation, which only a device's frame records, so a rule on the safe area there is answered
-  `safe_area_unavailable`, as `observe --capture` is refused. The three client forms do not ask it in
+  rotation, which only a device's frame records. The coordinator's rulings of 12-05 (item 19): the
+  request may state that rotation (`rotation`, as a run's capture geometry records it); stated, the
+  Runtime takes the insets the declaration gives such a frame, as a run's frame takes them (section
+  9), and answers as the gate judges that frame, or the declaration's refusal; unstated (or
+  `not_provided_by_source`), a rule on the safe area there is answered `rotation_unknown`, which
+  does not say a run would be refused, while `observe --capture`, whose frame records no rotation,
+  is still refused `safe_area_unavailable`. The three client forms do not ask it in
   this slice: they still read their instance's rule alone, so a game root that declares its own
   layout while its instance declares no rule is still evaluated as with no rule, and where both
   declare one it is judged by the instance's. A later slice has them ask it of a Runtime whose

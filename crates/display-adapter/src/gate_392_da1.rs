@@ -915,7 +915,8 @@ fn da1_t16_every_display_problem_is_display_map_unresolved() {
     // give, and Workflow #392 DA-L0 one the Lab's layout probe gives (`ratio_below_base`);
     // Workflow #392 DA-2b-A retires `straddles_zones`, which nothing gives any more; Workflow #392
     // (`runtime-client` 22) adds two `DisplayRuleView` gives without a base (`base_undeclared`,
-    // `base_not_unique`); every other token of the vocabulary has its row here.
+    // `base_not_unique`) and one it gives without a known rotation (`rotation_unknown`); every
+    // other token of the vocabulary has its row here.
     let outside_the_map = [
         DisplayProblem::StraddlesZones,
         DisplayProblem::TranslationUnsupported,
@@ -928,6 +929,7 @@ fn da1_t16_every_display_problem_is_display_map_unresolved() {
         DisplayProblem::RatioBelowBase,
         DisplayProblem::BaseUndeclared,
         DisplayProblem::BaseNotUnique,
+        DisplayProblem::RotationUnknown,
     ];
     assert_eq!(
         seen,

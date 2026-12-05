@@ -254,10 +254,14 @@ Workflow #392 (since 0.12.137, `runtime-client` 22; the coordinator's rulings of
 `with_sampling: true`). On such a page each effect intent's public payload carries
 the input sampling evidence its record keeps, as recorded, in the member
 `sampling` (`PublicPayload::sampling`); an effect intent recorded without one and
-every other record carry none. The profiles whose rows carry a public payload
-(`ui`, `normal`) take it; `lab`, `verbose` and `forensic` rows carry the whole
-payload, the evidence in it, and stay as they are; `cli` and `concise` rows carry
-no payload. The selection, rows, views, cursor and read scope are those of the
+every other record carry none. Every row that carries a public payload takes it:
+every row of `ui` and `normal`, and (the coordinator's rulings of 12-05, item 20)
+the rows of `lab` and `verbose` that carry one, a runtime lifecycle or a provider
+startup record's, which are no effect intents, so their public payload is
+recomputed and comes out unchanged; every other row of `lab` and `verbose`, and
+every row of `forensic`, carries the whole payload, the evidence in it, and stays
+as it is; `cli` and `concise` rows carry no payload. The selection, rows, views,
+cursor and read scope are those of the
 same page without it (only the response-byte limit, which counts the evidence,
 may let it hold fewer rows). Absent, the member is `false`: the request
 serializes and the page answers byte for byte as before. The offline view page

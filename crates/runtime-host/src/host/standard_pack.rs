@@ -212,12 +212,29 @@ pub(super) struct LabDisplay {
     pub(super) safe_insets: Option<actingcommand_contract::CaptureInsets>,
 }
 
-/// Workflow #392 (`runtime-client` 22; the coordinator's rulings of 12-05, items 16 and 18): the
-/// answer of a `DisplayRuleView` that names no base and takes none from the task package registry:
-/// the rule's source and the outcome `display_map_unresolved` with `problem` (`base_undeclared`
-/// when the registry holds no package of the game, `base_not_unique` when its packages have several
-/// coordinate spaces) at stage `display_map_build`, where the map of the frame is built, and the
-/// frame's size `frame`; no base, so no base's size.
+/// Workflow #392 (`runtime-client` 22; the coordinator's rulings of 12-05, item 19): what the
+/// frame of a `DisplayRuleView` takes of the safe area, as a run's frame of its size and its
+/// display's rotation takes it (`RuntimeContainedTask::declare_safe_area`).
+enum FrameSafeInsets {
+    /// The insets the frame takes; none where the rule measures nothing on the safe area, or for
+    /// a handset that declares no device model (which the frame gate refuses
+    /// `safe_area_unavailable`, as a run's check does).
+    Taken(Option<actingcommand_contract::CaptureInsets>),
+    /// The instance declares a device model, whose declaration gives insets by the display's
+    /// rotation, and no known rotation was given.
+    RotationUnknown,
+    /// The declaration refuses the frame, as it refuses a run's frame: `display_map_unresolved`
+    /// with its `safe_area_*` word at stage `display_map_build` and the frame's size.
+    Refused(Outcome),
+}
+
+/// Workflow #392 (`runtime-client` 22; the coordinator's rulings of 12-05, items 16, 18 and 19):
+/// the answer of a `DisplayRuleView` the Runtime cannot judge before the frame gate: the rule's
+/// source and the outcome `display_map_unresolved` with `problem` (`base_undeclared` when it names
+/// no base and the registry holds no package of the game, `base_not_unique` when its packages have
+/// several coordinate spaces, `rotation_unknown` when the instance needs the display's rotation and
+/// the request states none) at stage `display_map_build`, where the map of the frame is built, and
+/// the frame's size `frame`; no base's size.
 fn base_unresolved(
     rule_source: actingcommand_contract::DisplayRuleSource,
     problem: actingcommand_display_adapter::DisplayProblem,
@@ -848,20 +865,31 @@ impl HostShared {
     /// package registry holds as admitted (`PackAdmission::coordinate_spaces`, under that
     /// registry's lock alone; it admits nothing and waits for nothing): one is the base; none is
     /// answered `display_map_unresolved` with `base_undeclared`, several with `base_not_unique`
-    /// (at stage `display_map_build`, with the frame's size). The frame's map is the frame gate's
-    /// own (`lab_display_map_under`), of a frame that shows itself; the answer is the map's kind,
-    /// or (item 18) the gate's refusal itself, the outcome it gives. It touches no device, reads
-    /// no package and records nothing. An alias no
-    /// instance has is Denied `instance_unknown`; a game root's `display-layout.json` that cannot
-    /// be read or is not one, the root's code, as a Lab request is refused.
+    /// (at stage `display_map_build`, with the frame's size). Item 19: an instance that declares a
+    /// device model under a rule on the safe area takes the insets its declaration gives a frame of
+    /// that size at `rotation` ([`Self::frame_safe_insets`], the function and the arguments a run's
+    /// frame takes them by), or that declaration's refusal; without a known rotation (none, or
+    /// `not_provided_by_source`) it is answered `rotation_unknown`. The frame's map is the frame
+    /// gate's own (`lab_display_map_under`), of a frame that shows itself; the answer is the map's
+    /// kind, or (item 18) the gate's refusal itself, the outcome it gives. It touches no device,
+    /// reads no package and records nothing. An alias no instance has is Denied
+    /// `instance_unknown`; a game root's `display-layout.json` that cannot be read or is not one,
+    /// the root's code, as a Lab request is refused.
     pub(super) fn display_rule_view(
         &self,
         instance_alias: &str,
         game: &str,
         frame: (u32, u32),
         base: Option<(u32, u32)>,
+        rotation: Option<actingcommand_contract::CaptureRotationObservation>,
     ) -> Result<OperationSuccess, RequestFailure> {
-        self.display_rule_view_read(instance_alias, game, frame, base)
+        let rotation = rotation.and_then(|observed| match observed {
+            actingcommand_contract::CaptureRotationObservation::Observed { rotation, .. } => {
+                Some(rotation)
+            }
+            actingcommand_contract::CaptureRotationObservation::NotProvidedBySource => None,
+        });
+        self.display_rule_view_read(instance_alias, game, frame, base, rotation)
             .map(|view| OperationSuccess {
                 state: RuntimeReceiptState::Completed,
                 terminal: None,
@@ -871,13 +899,14 @@ impl HostShared {
             .map_err(super::planning::planning_request_failure)
     }
 
-    /// [`Self::display_rule_view`]'s answer.
+    /// [`Self::display_rule_view`]'s answer, `rotation` the display's rotation when known.
     fn display_rule_view_read(
         &self,
         instance_alias: &str,
         game: &str,
         frame: (u32, u32),
         base: Option<(u32, u32)>,
+        rotation: Option<actingcommand_contract::CaptureRotation>,
     ) -> RuntimeHostResult<actingcommand_contract::DisplayRuleView> {
         let known = lock(
             &self.registered_instances,
@@ -902,7 +931,6 @@ impl HostShared {
             (Some(_), true) => actingcommand_contract::DisplayRuleSource::GameRoot,
             (Some(_), false) => actingcommand_contract::DisplayRuleSource::Instance,
         };
-        let safe_insets = self.lab_safe_insets(instance_alias, layout.as_ref())?;
         let base = match base {
             Some(base) => base,
             None => {
@@ -925,6 +953,28 @@ impl HostShared {
                         ));
                     }
                 }
+            }
+        };
+        // Item 19: the insets a run's frame of this size at `rotation` takes, or why it takes none.
+        let safe_insets = match self.frame_safe_insets(
+            instance_alias,
+            layout.as_ref(),
+            Some((frame, rotation)),
+        )? {
+            FrameSafeInsets::Taken(insets) => insets,
+            FrameSafeInsets::RotationUnknown => {
+                return Ok(base_unresolved(
+                    rule_source,
+                    actingcommand_display_adapter::DisplayProblem::RotationUnknown,
+                    frame,
+                ));
+            }
+            FrameSafeInsets::Refused(outcome) => {
+                return Ok(actingcommand_contract::DisplayRuleView {
+                    rule_source,
+                    map_kind: None,
+                    unresolved: Some(outcome),
+                });
             }
         };
         Ok(
@@ -988,11 +1038,37 @@ impl HostShared {
         instance_alias: &str,
         layout: Option<&StandardPackDisplayLayout>,
     ) -> RuntimeHostResult<Option<actingcommand_contract::CaptureInsets>> {
+        Ok(
+            match self.frame_safe_insets(instance_alias, layout, None)? {
+                FrameSafeInsets::Taken(insets) => insets,
+                FrameSafeInsets::RotationUnknown | FrameSafeInsets::Refused(_) => None,
+            },
+        )
+    }
+
+    /// Workflow #392 (`runtime-client` 22; the coordinator's rulings of 12-05, item 19): what a
+    /// frame of the instance `instance_alias` takes of the safe area under `layout`, by the source
+    /// and the function a run's frame takes it by (`RuntimeContainedTask::declare_safe_area`):
+    /// nothing unless `layout` measures its scale or its anchors on the safe area; an emulator that
+    /// declares no device model 0, a handset that declares none nothing; an instance that declares
+    /// a model the insets its declaration file gives the frame's display at its rotation, `at`'s
+    /// frame size (a frame that shows itself: its display is its own size) and rotation, read
+    /// through the host's declared safe areas as a run's frame reads them, or that declaration's
+    /// refusal as a run's frame is refused (`display_map_unresolved` with its `safe_area_*` word at
+    /// `display_map_build` and the frame's size). Without `at`, or with no rotation in it, such an
+    /// instance's frame cannot be given insets: [`FrameSafeInsets::RotationUnknown`]. Nothing is
+    /// recorded and no device is asked.
+    fn frame_safe_insets(
+        &self,
+        instance_alias: &str,
+        layout: Option<&StandardPackDisplayLayout>,
+        at: Option<((u32, u32), Option<actingcommand_contract::CaptureRotation>)>,
+    ) -> RuntimeHostResult<FrameSafeInsets> {
         let safe_area = actingcommand_contract::DisplayArea::SafeArea;
         if !layout
             .is_some_and(|layout| layout.scale.area == safe_area || layout.anchor_area == safe_area)
         {
-            return Ok(None);
+            return Ok(FrameSafeInsets::Taken(None));
         }
         let registered = lock(
             &self.registered_instances,
@@ -1008,11 +1084,41 @@ impl HostShared {
             (instance.instance_id, handset)
         });
         let Some((instance_id, handset)) = registered else {
-            return Ok(None);
+            return Ok(FrameSafeInsets::Taken(None));
         };
         let settings = self.display_safe_area_settings(instance_id)?;
-        Ok((settings.model.is_none() && !handset)
-            .then_some(crate::display_safe_area::EMULATOR_INSETS))
+        let Some(model) = settings.model.as_deref() else {
+            return Ok(FrameSafeInsets::Taken(
+                (!handset).then_some(crate::display_safe_area::EMULATOR_INSETS),
+            ));
+        };
+        let Some(((width, height), Some(rotation))) = at else {
+            return Ok(FrameSafeInsets::RotationUnknown);
+        };
+        let Some(display) = actingcommand_contract::CaptureExtent::new(width, height) else {
+            return Ok(FrameSafeInsets::Taken(None));
+        };
+        let now_ms = self.monotonic_ms()?;
+        let insets = lock(&self.display_safe_area, HostLocation::ObserveTaskGeometry)?.insets(
+            &settings.directory,
+            now_ms,
+            settings.check_interval_ms,
+            model,
+            display,
+            Some(rotation),
+        );
+        Ok(match insets {
+            Ok(insets) => FrameSafeInsets::Taken(Some(insets)),
+            Err(refusal) => FrameSafeInsets::Refused(
+                super::contained_task::safe_area_refusal(
+                    refusal,
+                    &settings.model_key,
+                    width,
+                    height,
+                )
+                .outcome(),
+            ),
+        })
     }
 
     /// What [`Self::prepare_run_interrupts`] reads of the game's standard-pack root, before the
