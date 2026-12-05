@@ -45,8 +45,6 @@ pub(super) struct ManifestInputs<'a> {
     pub(super) ignored_env_overrides: &'a [&'static str],
     /// Whether the file named a `governance` section (Workflow #318 cfg4).
     pub(super) governance_allowed_clients_explicit: bool,
-    /// `(max_attempts, max_session_ms, max_projection_events)` of a present section.
-    pub(super) agent_dispatcher: Option<(u16, u64, u16)>,
     pub(super) policy_configured: bool,
     /// The configured `policy.catalog_transition` (Workflow #361 A), reported only when set.
     pub(super) catalog_transition: Option<&'a CatalogTransitionRequest>,
@@ -97,11 +95,7 @@ pub(super) fn build(inputs: &ManifestInputs<'_>) -> Result<RuntimeConfigManifest
             true,
             Outcome::new(ActingdCode::ConfigSubsystemAlwaysOn),
         ),
-        subsystem(
-            "agent_dispatcher",
-            inputs.agent_dispatcher.is_some(),
-            Outcome::new(present(inputs.agent_dispatcher.is_some())),
-        ),
+        // Workflow #513 A3: the `agent_dispatcher` row is retired with its section.
         subsystem("governance", true, governance),
         subsystem(
             "policy_driver",
@@ -488,22 +482,6 @@ pub(super) fn build(inputs: &ManifestInputs<'_>) -> Result<RuntimeConfigManifest
             settable: false,
         },
     ]);
-    if let Some((max_attempts, max_session_ms, max_projection_events)) = inputs.agent_dispatcher {
-        parameters.extend([
-            explicit(
-                "agent_dispatcher.max_attempts",
-                FactScalar::Integer(i64::from(max_attempts)),
-            ),
-            explicit(
-                "agent_dispatcher.max_session_ms",
-                FactScalar::DurationMs(max_session_ms),
-            ),
-            explicit(
-                "agent_dispatcher.max_projection_events",
-                FactScalar::Integer(i64::from(max_projection_events)),
-            ),
-        ]);
-    }
     parameters.extend([
         default(
             "mumu_manager.control_timeout_ms",
@@ -650,12 +628,14 @@ pub(super) fn agent_wake_subsystem(
     Ok(subsystem("agent_wake", section.enabled, outcome))
 }
 
-/// Workflow #432 AGT-1a: the `agent_wake` row goes right after `agent_dispatcher`.
+/// Workflow #432 AGT-1a: the `agent_wake` row goes right after `agent_dispatcher`. Workflow #513
+/// A3 retired that row, so it goes right after `frame_retention`, the row before it, and keeps its
+/// place among the others.
 pub(super) fn insert_agent_wake(manifest: &mut RuntimeConfigManifest, row: ConfigSubsystem) {
     let at = manifest
         .subsystems
         .iter()
-        .position(|subsystem| subsystem.name == "agent_dispatcher")
+        .position(|subsystem| subsystem.name == "frame_retention")
         .map_or(0, |at| at + 1);
     manifest.subsystems.insert(at, row);
 }

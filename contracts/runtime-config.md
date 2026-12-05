@@ -145,6 +145,10 @@ with the section `policy.monitor` and the policy monitor's retry of its own requ
 nothing ran since Workflow #383 AO-7 ([actingd-check-config.md](actingd-check-config.md)): none
 has a row or a parameter, and a file whose `policy` names `monitor` is refused as an unknown
 member (`config_decode_failed`).
+Workflow #513 A3 (since 0.12.137, `actingd-config` revision 46) retires three more,
+`agent_dispatcher.max_attempts`, `.max_session_ms` and `.max_projection_events`, with the section
+`agent_dispatcher` and the agent dispatcher: none has a row or a parameter, and a file that names
+`agent_dispatcher` is refused as an unknown member (`config_decode_failed`).
 A manifest key the table does not have fails
 the start (`config_key_unknown`). The manifest lists the exact keys in row order
 (`recovery_ladder`, `host_claims`, `standard_packs`, `performance`, `scheduling`,

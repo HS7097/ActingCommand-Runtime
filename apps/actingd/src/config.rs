@@ -23,12 +23,12 @@ use actingcommand_policy::{
 };
 use actingcommand_runtime_config::performance::{monitor, pacing};
 use actingcommand_runtime_host::{
-    AddedInstance, AgentDispatcherConfig, CatalogTransitionRequest, DiscoverySpec,
-    ExecutionBackendProvider, ExecutionBackendRegistration, ExecutionBackendRegistry,
-    FixtureInstanceSpec, GovernancePolicy, HandsetEndpoint, InstanceMode, InstanceSpec,
-    PerformanceControlConfig, PerformanceMonitorConfig, PolicyCadence, PolicyInputSnapshot,
-    ProcedureBinding, ProcedureManifest, ProviderAssembly, RecognitionVisionProvider,
-    RuntimeHostConfig, RuntimeHostError, VisionFfiProvider, VisionSpec,
+    AddedInstance, CatalogTransitionRequest, DiscoverySpec, ExecutionBackendProvider,
+    ExecutionBackendRegistration, ExecutionBackendRegistry, FixtureInstanceSpec, GovernancePolicy,
+    HandsetEndpoint, InstanceMode, InstanceSpec, PerformanceControlConfig,
+    PerformanceMonitorConfig, PolicyCadence, PolicyInputSnapshot, ProcedureBinding,
+    ProcedureManifest, ProviderAssembly, RecognitionVisionProvider, RuntimeHostConfig,
+    RuntimeHostError, VisionFfiProvider, VisionSpec,
 };
 use actingcommand_vision_ffi::{
     AdapterSource, CudaDeviceSelector, DIRECTML_RUNTIME_PIN, DirectmlAdapterResolution,
@@ -224,8 +224,9 @@ pub(super) struct ActingdConfigFile {
     /// Workflow #318 cfg4: which governance identity cards the daemon accepts.
     #[serde(default)]
     governance: Option<GovernanceConfigFile>,
-    #[serde(default)]
-    agent_dispatcher: Option<AgentDispatcherConfigFile>,
+    // Workflow #513 A3 (`actingd-config` revision 46): the section `agent_dispatcher`
+    // (`max_attempts`, `max_session_ms`, `max_projection_events`) is retired with the agent
+    // dispatcher; a file that still names it is refused as an unknown member.
     #[serde(default)]
     policy: Option<PolicyConfigFile>,
     /// Workflow #360: the retired v0.3 provider manifest. Kept only so a file that still
@@ -979,14 +980,6 @@ impl ConfiguredVision {
         }
         Ok(root)
     }
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct AgentDispatcherConfigFile {
-    max_attempts: u16,
-    max_session_ms: u64,
-    max_projection_events: u16,
 }
 
 #[derive(Deserialize)]
@@ -2226,13 +2219,6 @@ impl ActingdConfigFile {
             self.frame_retention_dedup_error,
             self.frame_retention_dedup_lab,
         );
-        let agent_dispatcher_budget = self.agent_dispatcher.as_ref().map(|dispatcher| {
-            (
-                dispatcher.max_attempts,
-                dispatcher.max_session_ms,
-                dispatcher.max_projection_events,
-            )
-        });
         let mut host =
             RuntimeHostConfig::new(self.state_root, self.secret_fingerprint_salt.as_bytes())
                 .with_capacity_thresholds(self.capacity_thresholds.unwrap_or_default())
@@ -2393,7 +2379,6 @@ impl ActingdConfigFile {
             allow_env_overrides: self.allow_env_overrides,
             ignored_env_overrides: &ignored_env_overrides,
             governance_allowed_clients_explicit: self.governance.is_some(),
-            agent_dispatcher: agent_dispatcher_budget,
             policy_configured: policy.is_some(),
             catalog_transition: policy
                 .as_ref()
@@ -2478,9 +2463,6 @@ impl ActingdConfigFile {
         host = host.with_config_manifest(manifest.clone());
         if let Some(selection) = &config_selection {
             host = host.with_config_selection(selection.clone());
-        }
-        if let Some(dispatcher) = self.agent_dispatcher {
-            host = host.with_agent_dispatcher(dispatcher.runtime_config()?);
         }
         let policy = if let Some(policy) = policy {
             // Workflow #369 E3 (#670 ruling 1): a restart closes a scheduled dispatch whose run
@@ -3037,17 +3019,6 @@ fn read_catalog_document(
         format!("file://{}", path.to_string_lossy().replace('\\', "/")),
         bytes,
     ))
-}
-
-impl AgentDispatcherConfigFile {
-    fn runtime_config(self) -> Result<AgentDispatcherConfig, Code> {
-        AgentDispatcherConfig::new(
-            self.max_attempts,
-            self.max_session_ms,
-            self.max_projection_events,
-        )
-        .map_err(|_| SharedCode::AgentDispatcherConfigInvalid.code())
-    }
 }
 
 impl InstanceConfig {
@@ -4867,42 +4838,71 @@ mod tests {
         }
     }
 
+    // Workflow #513 A3 (`actingd-config` revision 46): the section `agent_dispatcher` is retired
+    // with the agent dispatcher, with no compatibility path. A configuration that still names it,
+    // empty, with one key or with its three keys at values it once accepted, is refused as an
+    // unknown member when it is loaded, by a start and by check-config alike; the same
+    // configuration without it loads, and the key table has no row for any of its keys.
     #[test]
-    fn agent_dispatcher_configuration_is_explicit_and_bounded() {
-        let id = IdentifierIssuer::new()
-            .expect("issuer")
-            .mint_instance_id()
-            .expect("instance id");
+    fn a3_a_configuration_naming_agent_dispatcher_is_refused_as_unknown() {
+        let root = TempDir::new().expect("tempdir");
+        let path = root.path().join("actingd.config.json");
         let base = json!({
             "schema_version": CONFIG_SCHEMA_VERSION,
             "state_root": "state",
             "bind_host": "127.0.0.1",
             "secret_fingerprint_salt": "0123456789abcdef",
-            "agent_dispatcher": {
+            "instances": []
+        });
+        let purposes = [
+            actingcommand_contract::InstallConfigPurpose::Running,
+            actingcommand_contract::InstallConfigPurpose::CandidateCheck,
+        ];
+        fs::write(
+            &path,
+            serde_json::to_vec(&base).expect("configuration JSON"),
+        )
+        .expect("write the configuration");
+        for purpose in purposes {
+            assert!(
+                load_for(&path, purpose).is_ok(),
+                "{purpose:?}: the configuration without agent_dispatcher loads"
+            );
+        }
+        for section in [
+            json!({}),
+            json!({"max_attempts": 2}),
+            json!({
                 "max_attempts": 2,
                 "max_session_ms": 60_000,
                 "max_projection_events": 8
-            },
-            "instances": [{
-                "alias": "node.a",
-                "instance_id": id.transport(),
-                "application_id": "neutral.application",
-                "adb_path": "adb",
-                "touch_backend": "maatouch",
-                "capture_backend": "adb"
-            }]
-        });
-        let config =
-            serde_json::from_value::<ActingdConfigFile>(base.clone()).expect("typed config");
-        config.assemble().expect("bounded dispatcher config");
-
-        let mut invalid = base;
-        invalid["agent_dispatcher"]["max_attempts"] = json!(0);
-        let config = serde_json::from_value::<ActingdConfigFile>(invalid).expect("typed config");
-        assert_eq!(
-            config.assemble().err().map(Code::as_str),
-            Some("agent_dispatcher_config_invalid")
-        );
+            }),
+        ] {
+            let mut named = base.clone();
+            named["agent_dispatcher"] = section.clone();
+            fs::write(
+                &path,
+                serde_json::to_vec(&named).expect("configuration JSON"),
+            )
+            .expect("write the configuration");
+            for purpose in purposes {
+                assert_eq!(
+                    load_for(&path, purpose).err(),
+                    Some(SharedCode::ConfigDecodeFailed.code()),
+                    "{purpose:?}: agent_dispatcher {section}"
+                );
+            }
+        }
+        for key in [
+            "agent_dispatcher.max_attempts",
+            "agent_dispatcher.max_session_ms",
+            "agent_dispatcher.max_projection_events",
+        ] {
+            assert!(
+                actingcommand_runtime_config::find_row(key).is_none(),
+                "{key} has no key table row"
+            );
+        }
     }
 
     /// Workflow #385 P-c, Tc-1 at start (PERF §10.3; P-c row: `with_performance_control` takes

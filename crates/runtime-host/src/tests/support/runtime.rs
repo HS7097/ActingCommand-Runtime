@@ -71,13 +71,6 @@ impl TestClient {
         client
     }
 
-    fn connect_state_root(root: &Path) -> Self {
-        let bytes = fs::read(root.join(RUNTIME_INFO_FILE)).expect("runtime info bytes");
-        let info: actingcommand_contract::RuntimeInfo =
-            serde_json::from_slice(&bytes).expect("runtime info");
-        Self::connect_address(info.socket_addr().expect("runtime address"))
-    }
-
     fn connect_address(address: std::net::SocketAddr) -> Self {
         let stream = TcpStream::connect(address).expect("connect runtime");
         stream

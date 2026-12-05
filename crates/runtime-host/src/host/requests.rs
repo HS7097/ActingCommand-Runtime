@@ -722,18 +722,6 @@ impl HostShared {
             RuntimeOperation::RecordClientAction { action } => {
                 self.record_client_action(request, validated, action)
             }
-            RuntimeOperation::StartAgentSession { wake_id } => {
-                self.start_agent_session(request, validated, *wake_id)
-            }
-            RuntimeOperation::ResumeAgentSession { session_id } => {
-                self.resume_agent_session(request, validated, *session_id)
-            }
-            RuntimeOperation::AgentSessionStatus { session_id } => {
-                self.agent_session_status(*session_id)
-            }
-            RuntimeOperation::RecordAgentResponse { response } => {
-                self.record_agent_response(request, validated, response)
-            }
             RuntimeOperation::PrepareStrategicReport { request } => {
                 self.prepare_strategic_report_ipc(validated, request.report(), request.evidence())
             }

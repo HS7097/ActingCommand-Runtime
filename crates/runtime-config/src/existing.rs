@@ -244,27 +244,8 @@ pub(crate) static ROWS: &[KeyRow] = &[
         Code,
         ReadAtAssembly,
     ),
-    row(
-        "agent_dispatcher.max_attempts",
-        Key,
-        Integer,
-        NoDefault,
-        ReadAtAssembly,
-    ),
-    row(
-        "agent_dispatcher.max_session_ms",
-        Key,
-        DurationMs,
-        NoDefault,
-        ReadAtAssembly,
-    ),
-    row(
-        "agent_dispatcher.max_projection_events",
-        Key,
-        Integer,
-        NoDefault,
-        ReadAtAssembly,
-    ),
+    // Workflow #513 A3 (`actingd-config` revision 46): `agent_dispatcher.max_attempts`,
+    // `.max_session_ms` and `.max_projection_events` are retired with the section and have no row.
     row(
         "mumu_manager.control_timeout_ms",
         Absent,

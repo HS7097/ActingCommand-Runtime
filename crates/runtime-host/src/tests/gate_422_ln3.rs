@@ -2,11 +2,12 @@
 
 // Workflow #422 LN-3, test row 1 (LEAN-L model §3.6, §5.1; `contracts/ledger-observer.md` §11.1,
 // §11.3; register L7, L8, L14): each change of the decision memory (a dispatch pair's control
-// state, an instance's activity state) and each wake obligation writes exactly one value record
-// with the key's complete state, and the index's `state` row of the key names that record. An
-// admission and its run's settlement each change the pair and its activity profile once; the
-// replayed admission and the repeated settlement change nothing and write nothing. The monitor
-// registry's row is tested with the registry (`monitor.rs`).
+// state, an instance's activity state) writes exactly one value record with the key's complete
+// state, and the index's `state` row of the key names that record. An admission and its run's
+// settlement each change the pair and its activity profile once; the replayed admission and the
+// repeated settlement change nothing and write nothing. The monitor registry's row is tested with
+// the registry (`monitor.rs`). Workflow #513 A3 retired the agent dispatcher, so no wake
+// obligation is written any more and its test went with it.
 
 use super::*;
 use actingcommand_contract::{
@@ -256,84 +257,4 @@ fn ln3_a_each_decision_memory_change_writes_one_value_record_its_state_row_names
             "{key}"
         );
     }
-}
-
-#[test]
-fn ln3_a_each_wake_obligation_writes_one_value_record_its_state_row_names() {
-    let root = TempDir::new().expect("tempdir");
-    let host = RuntimeHost::start(
-        config(&root)
-            .with_runtime_clock(Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0)))
-            .with_agent_dispatcher(AgentDispatcherConfig::new(2, 60_000, 2).expect("agent config")),
-        Arc::new(FakeProvider::one(
-            POLICY_INSTANCE_ALIAS,
-            instance_id(),
-            Arc::new(FakeState::default()),
-        )),
-    )
-    .expect("runtime host");
-    // A timeline signal wakes the agent; a goal-missed signal does not.
-    for (index, kind) in [
-        PolicyPlanningSignalKind::TimelineReached,
-        PolicyPlanningSignalKind::GoalMissed,
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        host.record_policy_planning_signal(PolicyPlanningSignalEventData {
-            signal_id: format!("signal:ln3-wake-{index}"),
-            instance_id: POLICY_INSTANCE_ALIAS.to_owned(),
-            task_id: None,
-            kind,
-            outcome: planning_signal_outcome(kind),
-            observed_at_unix_ms: POLICY_NOW_UNIX_MS,
-            detection_budget: None,
-        })
-        .expect("the planning signal");
-    }
-    let wakes = host
-        .query_persisted_events_for_test(EventQuery {
-            event_type: Some(EventType::AgentWakeRequested),
-            ..EventQuery::default()
-        })
-        .expect("the wakes")
-        .into_iter()
-        .map(|event| {
-            let EventPayload::Agent(AgentPayload::WakeRequested(payload)) = event.payload() else {
-                panic!("a wake")
-            };
-            payload.wake().clone()
-        })
-        .collect::<Vec<_>>();
-    let obligations = host
-        .query_persisted_events_for_test(EventQuery {
-            event_type: Some(EventType::AgentWakeObligationRecorded),
-            ..EventQuery::default()
-        })
-        .expect("the wake obligations");
-    assert_eq!(wakes.len(), 1, "the timeline signal wakes");
-    assert_eq!(obligations.len(), 1, "one record of the obligation");
-    let EventPayload::Agent(AgentPayload::WakeObligationRecorded(obligation)) =
-        obligations[0].payload()
-    else {
-        panic!("a wake obligation")
-    };
-    assert_eq!(
-        obligation.wake(),
-        &wakes[0],
-        "the obligation's complete state"
-    );
-    host.close().expect("close the host");
-
-    let wake_id = match serde_json::to_value(wakes[0].wake_id()).expect("a wake id") {
-        serde_json::Value::String(text) => text,
-        other => panic!("a wake id is a text, not {other}"),
-    };
-    assert_eq!(
-        state_row(&root, &format!("wake/{wake_id}")),
-        Some((
-            obligations[0].sequence(),
-            id_text(obligations[0].event_id())
-        ))
-    );
 }

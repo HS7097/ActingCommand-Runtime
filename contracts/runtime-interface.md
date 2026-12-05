@@ -408,8 +408,8 @@ stood until Workflow #434 LAB-6S1b (0.12.58) deleted them with every origin gate
 
 | Kind | Block | Class | Sent by | G14 |
 |---|---|---|---|---|
-| StartAgentSession, ResumeAgentSession, RecordAgentResponse, PromoteProposal, PrepareStrategicReport, AssessPredictiveMaintenance | option one | instruction (agent planning session) | no program sends them today; later actinglab, and nothing starts a session automatically ([agent-wake.md](agent-wake.md) is a separate path, which has no automatic trigger yet either). PromoteProposal also needs an approval | yes |
-| ProjectPolicyForward, AgentSessionStatus, ProjectPolicyInputIdentity, CompileProposal | option one | read (the planning session's reads) | as above | ProjectPolicyForward yes (it writes its entry and return); the other three no |
+| StartAgentSession, ResumeAgentSession, RecordAgentResponse (deleted by Workflow #513 A3, 0.12.137), PromoteProposal, PrepareStrategicReport, AssessPredictiveMaintenance | option one | instruction (agent planning session) | no program sends them today; later actinglab, and nothing starts a session automatically ([agent-wake.md](agent-wake.md) is a separate path, which has no automatic trigger yet either). PromoteProposal also needs an approval | yes |
+| ProjectPolicyForward, AgentSessionStatus (deleted by Workflow #513 A3, 0.12.137), ProjectPolicyInputIdentity, CompileProposal | option one | read (the planning session's reads) | as above | ProjectPolicyForward yes (it writes its entry and return); the other three no |
 | ObserveContainedPage | option one | read (the Lab observation page, pins a `Lab` frame) | actinglab `observe --capture`; mcp `ac_lab_observe` | yes |
 | RecognizeArtifact, MatchDiagnosticSignatures, DebugPackage, ExportEvidence | option one | read (package tools; an export writes a copy only) | actinglab `recognize-artifact`, `lab signatures match`, `lab debug-package`, `lab export-evidence` | yes |
 | RecordAuthoringEvent | option one | operation (resource-authoring event) | actinglab's resource-authoring session | yes |
@@ -446,7 +446,10 @@ three kinds from option two to the general instructions; Workflow #429 R-7a adde
 player hold kinds). Tests assert each kind, never a total. Workflow #434 LAB-6S4a (0.12.63) deletes DeclareGovernanceIdentity, RecordApprovalDecision and InstallTransition (and
 the new kinds UpgradeState and UpgradeStateStatus below): the groups retired and compat are
 empty, and the handshake is `Health` and `BindChannel`; a request of a deleted kind does not
-decode (section "Old Runtimes": the connection is dropped without a receipt).
+decode (section "Old Runtimes": the connection is dropped without a receipt). Workflow #513 A3
+(0.12.137, `runtime-client` 22) deletes the agent dispatcher's four kinds, StartAgentSession,
+ResumeAgentSession, AgentSessionStatus and RecordAgentResponse, with their results; no program
+sent them, and a request of one does not decode either.
 
 Two consequences of §14.2 for U-3 (the model's body predates it): `actingctl
 agent-apply-resource-targets` and `agent-publish-facts` stay in actingctl and do not
