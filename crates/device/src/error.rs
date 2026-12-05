@@ -779,6 +779,9 @@ struct StoredDeviceEvidence {
 pub struct IosInputFailure {
     pub problem: crate::IosInputProblem,
     pub acib_problem: Option<crate::AcibProblem>,
+    /// Workflow #437 GROUP-PROBE: of a failed `acib hid-probe` that answered its parts, the first
+    /// part that was not answered, in `acib`'s words ([`AcibProbePart`]); `None` otherwise.
+    pub acib_probe_part: Option<AcibProbePart>,
 }
 
 impl IosInputFailure {
@@ -787,6 +790,34 @@ impl IosInputFailure {
         Self {
             problem,
             acib_problem: None,
+            acib_probe_part: None,
+        }
+    }
+}
+
+/// Workflow #437 GROUP-PROBE (`contracts/device-binding.md`, "An iOS handset", "The preparation";
+/// the coordinator's rulings of 12-05): the first of the three parts of `acib hid-probe`'s line
+/// (`media_support`, `stream_status`, `hid_surfaces`, in the order `acib` asks them) that was not
+/// answered, in `acib`'s own words (`apps/acib/README.md`, "Touching the screen"): the part, how it
+/// ended (`outcome`: `service_not_listed`, `service_unreachable`, `handshake_failed`, `failed`,
+/// `no_answer` or `not_asked`) and the kind of its error where `acib` gave one (`error_kind`:
+/// `device_refused`, `answer_unreadable`, `connection_failed`, `xpc_failed` or `other`). Only
+/// words `acib` answers are kept; never its error text. A diagnosis only: the probe's cause is
+/// what it was without it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AcibProbePart {
+    pub part: &'static str,
+    pub outcome: &'static str,
+    pub error_kind: Option<&'static str>,
+}
+
+impl AcibProbePart {
+    /// The part and its words as one token: `<part>:<outcome>`, or
+    /// `<part>:<outcome>:<error_kind>` when `acib` gave the kind.
+    pub fn token(&self) -> String {
+        match self.error_kind {
+            Some(error_kind) => format!("{}:{}:{error_kind}", self.part, self.outcome),
+            None => format!("{}:{}", self.part, self.outcome),
         }
     }
 }

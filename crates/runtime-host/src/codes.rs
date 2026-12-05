@@ -2012,7 +2012,9 @@ actingcommand_contract::outcome_codes! {
         /// `input_backend_operation_failed` (or `input_backend_open_failed` when its open's probe
         /// failed), with the existing failure records; its one cause is the required
         /// `ios_input_problem`, beside `acib`'s own word of the device or the tunnel
-        /// (`acib_problem`) where it answered one. An input whose child ended without an answer
+        /// (`acib_problem`) where it answered one; Workflow #437 GROUP-PROBE: of an open whose
+        /// `acib hid-probe` named no problem, the first of its parts not answered, in `acib`'s
+        /// words (`acib_probe_part`). An input whose child ended without an answer
         /// saying its press was lifted has an unknown result, and the handset refuses every
         /// coordinate input after it (`input_ios_press_unsettled`); a child whose end cannot be
         /// confirmed fences that instance alone. Fix round 2: such a gesture is followed by one

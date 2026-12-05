@@ -5800,6 +5800,14 @@ tests = [
 ]
 incident = ["#437 GROUP-PROBE"]
 
+# #437 GROUP-PROBE (0.12.136; the coordinator's rulings of 12-05, 20; contracts/device-binding.md, An iOS handset, The preparation): on gate_479_ios_entry's bound iOS handset with acib scripted behind the registry's own registration, the start's acib hid-probe built its tunnel, named no problem and got no answer to the stream status (status 1): the open's failure is recorded as h9's, input_backend_open_failed caused by input_ios_failed with ios_input_problem ios_touch_service_failed and no acib_problem, and beside it acib_probe_part stream_status:no_answer (h12).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_479_ios_entry::ios_entry_h12_an_input_probe_with_an_unanswered_part_records_that_part_and_its_word",
+]
+incident = ["#437 GROUP-PROBE"]
+
 # Workflow #479 IOS-BLACK (0.12.135; the coordinator's rulings of 12-05 on brief rd-1123/brief-479-ios-black.md; contracts/device-binding.md, "The black picture"): on gate_479_ios_entry's bound iOS handset alone on its device (the host's fake provider, the neutral package its startup package, the switch before a person's run), the fake answering the first captures after each application command with a picture its backend refuses as all black and keeps its session (FrameRefusal::AllBlack, holding nothing). Fix round 1 (the coordinator's rulings 8 and 9 of 12-05), h1 on gate_mapp2b's device group of several instead (members A and B, the neutral startup package, a person's run of B with A's application in front): three of them after B's restart, then the home: B's startup run waits across them and the switch and the run succeed, A stopped and B restarted only, no cooldown, every task terminal a success, no runtime.failed naming application_switch_failed, and exactly three capture.failed records of B, each capture_backend_operation_failed caused by capture_frame_all_black (ruling 4); the open of B's capture the first of them made is recorded with its capture check failed, but B's backend.selfcheck.capture.status is not failed, no session.instance.available false is published for B, and the next evaluation dispatches B's task (h1); every capture after the restart black: the startup run's wait ends with its own page_confirmation_failed, which names capture_frame_all_black among its causes, and the switch fails at startup_package with it, the cooldown running (h2); two black pictures and then a capture that fails for another cause: the switch fails at startup_package with capture_backend_operation_failed, naming no capture_frame_all_black and no page_confirmation_failed, no capture after the failed one (h3).
 [[gate]]
 coverage = "Y"

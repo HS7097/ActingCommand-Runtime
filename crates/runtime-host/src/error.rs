@@ -1327,10 +1327,17 @@ fn ios_application_cause(failure: actingcommand_device::IosApplicationFailure) -
 
 /// Workflow #479 IOS-RUN: the cause of an iOS handset's input through `acib` that failed or was
 /// refused: `input_ios_failed` with its one cause and `acib`'s word where it answered one.
+/// Workflow #437 GROUP-PROBE (the coordinator's rulings of 12-05): of a failed `acib hid-probe`,
+/// and the first of its parts that was not answered with `acib`'s words for it
+/// (`acib_probe_part`), where the failure carries one.
 fn ios_input_cause(failure: actingcommand_device::IosInputFailure) -> Outcome {
     let cause = Outcome::new(HostCode::InputIosFailed).ios_input_problem(failure.problem);
-    match failure.acib_problem {
+    let cause = match failure.acib_problem {
         Some(word) => cause.acib_problem(word),
+        None => cause,
+    };
+    match failure.acib_probe_part {
+        Some(part) => cause.acib_probe_part(part.token()),
         None => cause,
     }
 }

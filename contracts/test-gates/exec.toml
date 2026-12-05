@@ -5151,6 +5151,14 @@ tests = [
 ]
 incident = ["#479 IOS-RUN"]
 
+# Workflow #437 GROUP-PROBE (0.12.136; the coordinator's rulings of 12-05, 20; contracts/device-binding.md, "An iOS handset", "The preparation"): the open's acib hid-probe scripted as a child behind its launcher. A line with no problem and status 1 fails the open with the cause it had before (ios_touch_service_failed, no acib word) and carries the first of its three parts that was not answered, in acib's words: stream_status:no_answer; media_support:failed:device_refused before a list of surfaces with no answer; media_support:service_unreachable:connection_failed; a part's word acib does not answer carries none; all three parts answered carry none, and a line of a phone that answered all three opens as before (t11).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-device::lib::capture::acib::input::gate_479_ios_run::ios_run_t11_a_failed_probe_names_its_first_unanswered_part_in_acibs_words",
+]
+incident = ["#437 GROUP-PROBE"]
+
 # Workflow #479 G3 (0.12.116; brief rd-1123/brief-479-ios-group-g3g7.md; design rd-1123/design-ios-group-1201.md sections 1 and 4; contracts/device-binding.md, "An iOS handset", "The application in front"): the question of the application in front without a frame, acib scripted as a child behind its launcher whose time is its own (no clock read). It asks acib front --expect landscape once; only not_in_front with orientation_differs asks once more with --expect portrait, whose answer is the question's: in_front landscape_left, then orientation_differs and in_front portrait, then suspended, then unknown state_not_heard, each answered as it is, each under the handset's key for the bundle, the --expect of the five children landscape, landscape, portrait, landscape, landscape; no answer leaves a reading, so a tap after the first is refused ios_front_unread before any child, and no reading is left after the second; a press not known to have ended asks nothing (PressUnsettled, no child) (t1).
 [[gate]]
 coverage = "Y"

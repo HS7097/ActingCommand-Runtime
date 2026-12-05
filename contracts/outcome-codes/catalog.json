@@ -2093,6 +2093,10 @@
       "type": "vocab:ios_front_problem",
       "description": "Why acib front could not tell whether the configured application is in front of an iOS handset, beside application_foreground_unknown (Workflow #479 IOS-RUN)."
     },
+    "acib_probe_part": {
+      "type": "token",
+      "description": "Beside input_ios_failed of a failed acib hid-probe whose line names no problem, the first of its three parts (media_support, stream_status, hid_surfaces, in that order) that was not answered, in acib's own words: <part>:<outcome>, or <part>:<outcome>:<error_kind> when acib gave the kind (outcome service_not_listed, service_unreachable, handshake_failed, failed, no_answer or not_asked; error_kind device_refused, answer_unreadable, connection_failed, xpc_failed or other), for example stream_status:no_answer or media_support:failed:device_refused. Absent when every part was answered or the part's words are not acib's; a diagnosis only, the cause beside it unchanged (Workflow #437 GROUP-PROBE)."
+    },
     "device_row_problem": {
       "type": "vocab:device_row_problem",
       "description": "Why a device row adb lists cannot be bound to a handset instance (#398 DB-2)."
