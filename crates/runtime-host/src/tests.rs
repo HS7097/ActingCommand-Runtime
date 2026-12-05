@@ -447,6 +447,10 @@ mod gate_458_close_isolates;
 // device for it until its fence is lifted, and a member's own performance wait leaves the
 // device's queue to the other members.
 mod gate_437_g1;
+// Workflow #437 AG-1 (0.12.135; the coordinator's rulings of 12-05): the members of one device group
+// bound to one Android device share one device-state read and its holds, one reconnect per link
+// drop, and see each other's application in front as their own.
+mod gate_437_ag1;
 // Workflow #463 U1 (0.12.60; register §1.372): a linear step on a screen its package never
 // recorded ends with its own code, names its frame and pauses only its own pair, at once.
 mod gate_463_u1;

@@ -36,6 +36,19 @@
 //!   56): it joins right after its registration, before its worker starts and before the
 //!   device-link watch takes it in, so a person's direct run on it meets the start gate from the
 //!   first.
+//! - **Handsets of one device** (Workflow #437 AG-1, the coordinator's rulings of 12-05, 2 to 4):
+//!   the members of a device group of several bound to one Android device keep their own entries
+//!   of the machine, records and availability, but the device is read once: a pass samples each
+//!   device whose sample is due once, through its first member the machine watches in id order (the
+//!   device key's member), and hands that one sample to every member; what a member's start gate
+//!   or keepalive finds of the device (thermal and battery, the screen check's `locked`, the
+//!   foreground's `in_use`, the gate passed and the last interaction) is handed to every member
+//!   too. Each member records its own changes and has its availability decided again; a run's own
+//!   member records an entry as its run's failure, as before, the other members as a sample does.
+//!   The foreground's "another application" is one no member of the device is assigned. A handset
+//!   alone on its device reads and records exactly as before. Fix round 1 (the coordinator's ruling
+//!   14): a sample's changes are made for every member in one hold of the machine's lock, as a
+//!   start gate's are, and only then written, so the members' holds never part.
 
 use super::*;
 use crate::codes::{DeviceHold, DeviceStateHostCode, DeviceStateLocation};
@@ -171,6 +184,12 @@ impl Handset {
         }
     }
 
+    /// Whether the foreground of a handset in use is due for another look at `now_ms`.
+    fn look_due(&self, now_ms: u64) -> bool {
+        self.holds.contains(&DeviceHold::InUse)
+            && self.in_use_due_ms.is_some_and(|due| now_ms >= due)
+    }
+
     /// Enters or lifts `hold` as `held` says; the change, if any.
     fn set(&mut self, held: bool, entry: HoldEntry) -> Option<HoldChange> {
         let hold = entry.hold();
@@ -248,6 +267,16 @@ impl HoldMachine {
             .collect()
     }
 
+    /// Workflow #437 AG-1 fix round 1, tests only: what the machine keeps of the handset's times.
+    #[cfg(test)]
+    pub(super) fn times(&self, instance_id: InstanceId) -> Option<HandsetTimes> {
+        self.handsets.get(&instance_id).map(|handset| HandsetTimes {
+            last_interaction_ms: handset.last_interaction_ms,
+            screen_off_timeout_ms: handset.screen_off_timeout_ms,
+            next_sample_ms: handset.next_sample_ms,
+        })
+    }
+
     /// Whether the machine knows the instance as a bound handset.
     pub(super) fn watches(&self, instance_id: InstanceId) -> bool {
         self.handsets.contains_key(&instance_id)
@@ -268,11 +297,39 @@ impl HoldMachine {
             .iter()
             .filter(|(_, handset)| all || now_ms >= handset.next_sample_ms)
             .map(|(instance_id, handset)| {
-                let look = handset.holds.contains(&DeviceHold::InUse)
-                    && handset.in_use_due_ms.is_some_and(|due| now_ms >= due);
-                (*instance_id, handset.alias.clone(), look)
+                (
+                    *instance_id,
+                    handset.alias.clone(),
+                    handset.look_due(now_ms),
+                )
             })
             .collect()
+    }
+
+    /// Workflow #437 AG-1: the handsets among `members` (the members of one device, in id order)
+    /// the machine watches, in that order: instance id, alias, and whether the foreground is due
+    /// for another look at `now_ms`.
+    pub(super) fn of_device(
+        &self,
+        members: &[InstanceId],
+        now_ms: u64,
+    ) -> Vec<(InstanceId, String, bool)> {
+        members
+            .iter()
+            .filter_map(|member| {
+                self.handsets
+                    .get(member)
+                    .map(|handset| (*member, handset.alias.clone(), handset.look_due(now_ms)))
+            })
+            .collect()
+    }
+
+    /// Workflow #437 AG-1: another member's run reached the device at `now_ms` (an input after its
+    /// keepalive's look): the handset's last interaction, as [`Self::keepalive_due`] sets it.
+    pub(super) fn interacted(&mut self, instance_id: InstanceId, now_ms: u64) {
+        if let Some(handset) = self.handsets.get_mut(&instance_id) {
+            handset.last_interaction_ms = Some(now_ms);
+        }
     }
 
     /// One sample of the handset at `now_ms` (§7.2, §7.4): thermal and battery enter or lift
@@ -435,6 +492,16 @@ impl HoldMachine {
     }
 }
 
+/// Workflow #437 AG-1 fix round 1, tests only: what the machine keeps of a handset's times: its
+/// last interaction, the screen-off timeout it knows and when its next sample is due.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct HandsetTimes {
+    pub(crate) last_interaction_ms: Option<u64>,
+    pub(crate) screen_off_timeout_ms: Option<u64>,
+    pub(crate) next_sample_ms: u64,
+}
+
 /// The host's device-state state: the machine and the sampler.
 #[derive(Default)]
 pub(super) struct DeviceStates {
@@ -518,6 +585,18 @@ impl RuntimeHost {
         let shared = self.shared_ref(DeviceStateLocation::Read)?;
         Ok(lock(&shared.device_states, DeviceStateLocation::Read)?.sampler_thread())
     }
+
+    /// Workflow #437 AG-1 fix round 1: what the machine keeps of the times of the handset
+    /// `instance_id`; `None` for an instance it does not watch.
+    pub(crate) fn device_state_times_for_test(
+        &self,
+        instance_id: InstanceId,
+    ) -> RuntimeHostResult<Option<HandsetTimes>> {
+        let shared = self.shared_ref(DeviceStateLocation::Read)?;
+        Ok(lock(&shared.device_states, DeviceStateLocation::Read)?
+            .machine
+            .times(instance_id))
+    }
 }
 
 /// Starts the sampler thread; one that cannot start is fatal.
@@ -559,26 +638,29 @@ pub(super) fn stop(shared: &HostShared) -> RuntimeHostResult<()> {
     join_runtime_thread(sampler, DeviceStateLocation::Sample)
 }
 
-/// One pass of the sampler: each handset whose sample is due (each one when `all`). A failure
-/// that leaves the Runtime running is recorded under the handset's links and the next handset
-/// goes on; a fatal one is returned.
+/// One pass of the sampler: each handset whose sample is due (each one when `all`). Workflow #437
+/// AG-1: each device once, its sample handed to every member the machine watches
+/// ([`HostShared::sample_device`]). A failure that leaves the Runtime running is recorded under the
+/// handset's links and the next handset goes on; a fatal one is returned.
 pub(super) fn sample(shared: &HostShared, all: bool) -> RuntimeHostResult<()> {
     let now_ms = shared.monotonic_ms()?;
     let config = shared.device_state_config()?;
     let due = lock(&shared.device_states, DeviceStateLocation::Apply)?
         .machine
         .due(now_ms, all);
-    for (instance_id, alias, look) in due {
-        match shared.sample_handset(instance_id, &alias, look, now_ms, &config) {
-            Ok(()) => {}
-            Err(error) if error.is_fatal() => return Err(error),
-            Err(error) => shared.append_lifecycle_failure(
-                RuntimeLifecycleFailureStage::OperationCleanup,
-                RuntimeLifecycleFailure::Host(&error),
-                shared.device_state_links(instance_id)?,
-                None,
-            )?,
+    let mut sampled = BTreeSet::new();
+    for (instance_id, _, _) in due {
+        if !sampled.insert(shared.device_key(instance_id)) {
+            continue;
         }
+        let members = shared.device_members(instance_id);
+        let handsets = lock(&shared.device_states, DeviceStateLocation::Apply)?
+            .machine
+            .of_device(&members, now_ms);
+        let Some(reader) = handsets.first().map(|(reader, _, _)| *reader) else {
+            continue;
+        };
+        shared.contain_handset_failure(reader, shared.sample_device(&handsets, now_ms, &config))?;
     }
     Ok(())
 }
@@ -594,19 +676,25 @@ fn kept<T>(read: Result<T, Outcome>, failure: &mut Option<Outcome>) -> Option<T>
     }
 }
 
-/// Whether another application than `application_id` and the home screen is in the foreground
-/// (§7.5). No resumed activity (a transition) is no other application. STORE-FG-2 (design
-/// §2.6): for a store update package's own run, its declared store (`store`) is no other
-/// application either.
+/// Whether another application than `application_id`, `members` and the home screen is in the
+/// foreground (§7.5). No resumed activity (a transition) is no other application. STORE-FG-2
+/// (design §2.6): for a store update package's own run, its declared store (`store`) is no other
+/// application either. Workflow #437 AG-1 (the coordinator's ruling 4): nor the application of
+/// another member of the device (`members`; none for a handset alone on its device), so a member
+/// left in front by the last run holds no other member.
 fn other_application(
     shell: &mut dyn DeviceStateShell,
     application_id: &str,
+    members: &[String],
     store: Option<&str>,
 ) -> Result<bool, Outcome> {
     let Some(foreground) = read_foreground(shell)? else {
         return Ok(false);
     };
-    if foreground == application_id || store == Some(foreground.as_str()) {
+    if foreground == application_id
+        || members.contains(&foreground)
+        || store == Some(foreground.as_str())
+    {
         return Ok(false);
     }
     Ok(foreground != read_home(shell)?)
@@ -815,25 +903,90 @@ impl HostShared {
             })
     }
 
-    /// One sample of the handset `instance_id` at `now_ms` (§7.2): read only while its link is
-    /// `device`; the facts, then the holds, then a first failing read's record.
-    fn sample_handset(
+    /// A failure of a handset's step that leaves the Runtime running is recorded under the
+    /// handset's links (`instance_id`); a fatal one is returned.
+    fn contain_handset_failure(
         &self,
         instance_id: InstanceId,
-        alias: &str,
-        look_at_foreground: bool,
+        result: RuntimeHostResult<()>,
+    ) -> RuntimeHostResult<()> {
+        match result {
+            Ok(()) => Ok(()),
+            Err(error) if error.is_fatal() => Err(error),
+            Err(error) => self.append_lifecycle_failure(
+                RuntimeLifecycleFailureStage::OperationCleanup,
+                RuntimeLifecycleFailure::Host(&error),
+                self.device_state_links(instance_id)?,
+                None,
+            ),
+        }
+    }
+
+    /// Workflow #437 AG-1: the other handsets of `instance_id`'s device the machine watches (id,
+    /// alias), in id order; none for a handset alone on its device and for any other instance.
+    fn device_state_others(
+        &self,
+        instance_id: InstanceId,
+    ) -> RuntimeHostResult<Vec<(InstanceId, String)>> {
+        let members = self.device_members(instance_id);
+        if members.len() < 2 {
+            return Ok(Vec::new());
+        }
+        let now_ms = self.monotonic_ms()?;
+        Ok(lock(&self.device_states, DeviceStateLocation::Read)?
+            .machine
+            .of_device(&members, now_ms)
+            .into_iter()
+            .filter(|(member, _, _)| *member != instance_id)
+            .map(|(member, alias, _)| (member, alias))
+            .collect())
+    }
+
+    /// Workflow #437 AG-1 (the coordinator's ruling 4): the applications the provider registered
+    /// for the members `aliases`, which the foreground's "another application" does not count.
+    fn member_applications<'a>(
+        &self,
+        aliases: impl IntoIterator<Item = &'a str>,
+    ) -> RuntimeHostResult<Vec<String>> {
+        let execution = self.execution()?;
+        Ok(aliases
+            .into_iter()
+            .filter_map(|alias| execution.assigned_application_id(alias))
+            .collect())
+    }
+
+    /// One sample of a device at `now_ms` (§7.2), `handsets` its members the machine watches in id
+    /// order (one for a handset alone on its device): read once, through the first, only while its
+    /// link is `device`; Workflow #437 AG-1: the sample then handed to every member, the machine
+    /// taking it for all of them in one hold of its lock (fix round 1), then each member's facts,
+    /// records and availability ([`Self::apply_sample`]), a member's failure recorded under its own
+    /// links. The foreground is looked at when any member's look is due, every member's application
+    /// its own.
+    fn sample_device(
+        &self,
+        handsets: &[(InstanceId, String, bool)],
         now_ms: u64,
         config: &DeviceStateConfig,
     ) -> RuntimeHostResult<()> {
-        if self.device_link_hold(instance_id)?.is_some() {
-            lock(&self.device_states, DeviceStateLocation::Apply)?
-                .machine
-                .skipped(instance_id, now_ms, config);
+        let Some((reader, reader_alias, _)) = handsets.first() else {
+            return Ok(());
+        };
+        if self.device_link_hold(*reader)?.is_some() {
+            let mut states = lock(&self.device_states, DeviceStateLocation::Apply)?;
+            for (member, _, _) in handsets {
+                states.machine.skipped(*member, now_ms, config);
+            }
             return Ok(());
         }
+        let look_at_foreground = handsets.iter().any(|(_, _, look)| *look);
+        let members = if look_at_foreground {
+            self.member_applications(handsets[1..].iter().map(|(_, alias, _)| alias.as_str()))?
+        } else {
+            Vec::new()
+        };
         let mut read = None;
         let reached = self.handset_state(
-            alias,
+            reader_alias,
             DeviceStateLocation::Sample,
             DeviceStateProbe::Power,
             &mut |shell: &mut dyn DeviceStateShell, application_id: &str| {
@@ -846,7 +999,10 @@ impl HostShared {
                     screen_off_timeout_ms: kept(read_screen_timeout(shell), &mut failure)
                         .map(|settings| settings.screen_off_timeout_ms),
                     other_application: if look_at_foreground {
-                        kept(other_application(shell, application_id, None), &mut failure)
+                        kept(
+                            other_application(shell, application_id, &members, None),
+                            &mut failure,
+                        )
                     } else {
                         None
                     },
@@ -857,17 +1013,64 @@ impl HostShared {
         let Some((sample, failure)) = read.filter(|_| reached) else {
             return Ok(());
         };
-        let (changes, newly_unreadable) = lock(&self.device_states, DeviceStateLocation::Apply)?
-            .machine
-            .on_sample(instance_id, now_ms, config, &sample, failure.is_some());
-        self.record_device_state_facts(instance_id, &sample, config)?;
-        if let Some(failure) = failure.filter(|_| newly_unreadable) {
-            self.record_device_state_observed(
-                instance_id,
-                failure.operation(DeviceStateLocation::Sample),
+        // Fix round 1 (the coordinator's ruling 14): every member's changes in one hold of the
+        // machine's lock, so a start gate's changes never fall between two members' and the
+        // members' holds never part.
+        let taken = {
+            let mut states = lock(&self.device_states, DeviceStateLocation::Apply)?;
+            handsets
+                .iter()
+                .map(|(member, alias, _)| {
+                    (
+                        *member,
+                        alias.as_str(),
+                        states.machine.on_sample(
+                            *member,
+                            now_ms,
+                            config,
+                            &sample,
+                            failure.is_some(),
+                        ),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        for (member, alias, (changes, newly_unreadable)) in taken {
+            self.contain_handset_failure(
+                member,
+                self.apply_sample(
+                    member,
+                    alias,
+                    config,
+                    &sample,
+                    failure.as_ref().filter(|_| newly_unreadable),
+                    &changes,
+                ),
             )?;
         }
-        self.apply_hold_changes(instance_id, alias, &changes, true)
+        Ok(())
+    }
+
+    /// One handset's part of a sample whose changes of its holds the machine made (`changes`): its
+    /// facts, then the record of a read that failed for the first time since one passed
+    /// (`failure`), then its holds' records and its availability.
+    fn apply_sample(
+        &self,
+        instance_id: InstanceId,
+        alias: &str,
+        config: &DeviceStateConfig,
+        sample: &Sample,
+        failure: Option<&Outcome>,
+        changes: &[HoldChange],
+    ) -> RuntimeHostResult<()> {
+        self.record_device_state_facts(instance_id, sample, config)?;
+        if let Some(failure) = failure {
+            self.record_device_state_observed(
+                instance_id,
+                failure.clone().operation(DeviceStateLocation::Sample),
+            )?;
+        }
+        self.apply_hold_changes(instance_id, alias, changes, true)
     }
 
     /// Writes the facts of a sample, each with the TTL `device_state.fact_ttl_ms`: a changed
@@ -959,6 +1162,23 @@ impl HostShared {
         self.regate_policy_instance_availability(instance_id)
     }
 
+    /// Workflow #437 AG-1 (the coordinator's rulings 2 and 3): the changes a run's own member found
+    /// of its device for the device's other members (`changes`, by member), each carried out as a
+    /// sample's: its entries recorded, its availability decided again; a member's failure that
+    /// leaves the Runtime running recorded under its own links.
+    fn apply_member_changes(
+        &self,
+        changes: &[(InstanceId, String, Vec<HoldChange>)],
+    ) -> RuntimeHostResult<()> {
+        for (member, alias, member_changes) in changes {
+            self.contain_handset_failure(
+                *member,
+                self.apply_hold_changes(*member, alias, member_changes, true),
+            )?;
+        }
+        Ok(())
+    }
+
     /// A `runtime.lifecycle_observed` `device_state_observed` record carrying `outcome`, linked
     /// to the handset's instance.
     fn record_device_state_observed(
@@ -1033,7 +1253,8 @@ impl HostShared {
 
     /// The screen check (§7.3) under a step of the run's lease, at `location`: `device_screen_woken`
     /// when it lit the screen, `locked` entered or lifted, and a check that did not end ready as
-    /// the run's failure with its own code.
+    /// the run's failure with its own code. Workflow #437 AG-1 (the coordinator's ruling 2):
+    /// `locked` entered or lifted for the device's other members too, each recording its own.
     fn checked_screen(
         &self,
         instance_id: InstanceId,
@@ -1043,6 +1264,7 @@ impl HostShared {
         config: &DeviceStateConfig,
         location: DeviceStateLocation,
     ) -> Result<(), RequestFailure> {
+        let others = self.device_state_others(instance_id).map_err(run_failure)?;
         let witness = self.begin_device_state_step(token, connection_id)?;
         let policy = screen_policy(config);
         let mut checked = None;
@@ -1061,10 +1283,22 @@ impl HostShared {
             return Ok(());
         };
         let locked = matches!(&checked, Err(outcome) if outcome.is(DeviceStateCode::DeviceLocked));
-        let changes = lock(&self.device_states, DeviceStateLocation::Apply)
-            .map_err(run_failure)?
-            .machine
-            .on_screen_check(instance_id, locked);
+        let (changes, member_changes) = {
+            let mut states =
+                lock(&self.device_states, DeviceStateLocation::Apply).map_err(run_failure)?;
+            let changes = states.machine.on_screen_check(instance_id, locked);
+            let member_changes = others
+                .iter()
+                .map(|(member, alias)| {
+                    (
+                        *member,
+                        alias.clone(),
+                        states.machine.on_screen_check(*member, locked),
+                    )
+                })
+                .collect::<Vec<_>>();
+            (changes, member_changes)
+        };
         if let Ok(ready) = &checked
             && ready.woken
         {
@@ -1076,6 +1310,8 @@ impl HostShared {
             .map_err(run_failure)?;
         }
         self.apply_hold_changes(instance_id, instance_alias, &changes, false)
+            .map_err(run_failure)?;
+        self.apply_member_changes(&member_changes)
             .map_err(run_failure)?;
         checked
             .map(|_ready| ())
@@ -1099,6 +1335,11 @@ impl HostShared {
     ///
     /// A read that fails or answers an unknown shape is `device_state_unreadable`. Every
     /// refusal is the run's failure with its own code, before any input.
+    ///
+    /// Workflow #437 AG-1 (the coordinator's rulings 2 to 4): a member of a device group of several
+    /// hands what each step found of the device (thermal and battery, `locked`, `in_use`, the gate
+    /// passed) to the device's other members, each recording its own changes as a sample does; in
+    /// 3, another member's application is not another application.
     pub(super) fn device_state_gate(
         &self,
         instance_id: InstanceId,
@@ -1116,6 +1357,7 @@ impl HostShared {
         let location = DeviceStateLocation::Gate;
         let config = self.device_state_config().map_err(run_failure)?;
         let label = handset_label(instance_alias);
+        let others = self.device_state_others(instance_id).map_err(run_failure)?;
         let mut power = None;
         let reached = self
             .handset_state(
@@ -1135,11 +1377,28 @@ impl HostShared {
         };
         let (thermal, battery) =
             power.map_err(|outcome| device_state_failure(outcome, location))?;
-        let (changes, blocking) = lock(&self.device_states, DeviceStateLocation::Apply)
-            .map_err(run_failure)?
-            .machine
-            .on_gate_power(instance_id, &config, thermal_level(thermal), &battery);
+        let level = thermal_level(thermal);
+        let (changes, blocking, member_changes) = {
+            let mut states =
+                lock(&self.device_states, DeviceStateLocation::Apply).map_err(run_failure)?;
+            let (changes, blocking) =
+                states
+                    .machine
+                    .on_gate_power(instance_id, &config, level, &battery);
+            let member_changes = others
+                .iter()
+                .map(|(member, alias)| {
+                    let (changes, _) = states
+                        .machine
+                        .on_gate_power(*member, &config, level, &battery);
+                    (*member, alias.clone(), changes)
+                })
+                .collect::<Vec<_>>();
+            (changes, blocking, member_changes)
+        };
         self.apply_hold_changes(instance_id, instance_alias, &changes, false)
+            .map_err(run_failure)?;
+        self.apply_member_changes(&member_changes)
             .map_err(run_failure)?;
         if let Some(entry) = blocking {
             return Err(hold_failure(entry, &label));
@@ -1152,6 +1411,12 @@ impl HostShared {
             &config,
             location,
         )?;
+        let members = if config.in_use_gate {
+            self.member_applications(others.iter().map(|(_, alias)| alias.as_str()))
+                .map_err(run_failure)?
+        } else {
+            Vec::new()
+        };
         let mut rest = None;
         let first_read = if config.in_use_gate {
             DeviceStateProbe::Foreground
@@ -1163,9 +1428,9 @@ impl HostShared {
             location,
             first_read,
             &mut |shell: &mut dyn DeviceStateShell, application_id: &str| {
-                let foreground = config
-                    .in_use_gate
-                    .then(|| other_application(shell, application_id, store_application_id));
+                let foreground = config.in_use_gate.then(|| {
+                    other_application(shell, application_id, &members, store_application_id)
+                });
                 rest = Some((foreground, read_screen_timeout(shell)));
             },
         )
@@ -1177,11 +1442,29 @@ impl HostShared {
             .transpose()
             .map_err(|outcome| device_state_failure(outcome, location))?;
         let now_ms = self.monotonic_ms().map_err(run_failure)?;
-        let changes = lock(&self.device_states, DeviceStateLocation::Apply)
-            .map_err(run_failure)?
-            .machine
-            .on_gate_foreground(instance_id, now_ms, &config, other);
+        let (changes, member_changes) = {
+            let mut states =
+                lock(&self.device_states, DeviceStateLocation::Apply).map_err(run_failure)?;
+            let changes = states
+                .machine
+                .on_gate_foreground(instance_id, now_ms, &config, other);
+            let member_changes = others
+                .iter()
+                .map(|(member, alias)| {
+                    (
+                        *member,
+                        alias.clone(),
+                        states
+                            .machine
+                            .on_gate_foreground(*member, now_ms, &config, other),
+                    )
+                })
+                .collect::<Vec<_>>();
+            (changes, member_changes)
+        };
         self.apply_hold_changes(instance_id, instance_alias, &changes, false)
+            .map_err(run_failure)?;
+        self.apply_member_changes(&member_changes)
             .map_err(run_failure)?;
         if other == Some(true) {
             return Err(hold_failure(HoldEntry::InUse, &label));
@@ -1194,10 +1477,12 @@ impl HostShared {
                 None
             }
         };
-        lock(&self.device_states, DeviceStateLocation::Apply)
-            .map_err(run_failure)?
-            .machine
-            .gate_passed(instance_id, now_ms, timeout);
+        let mut states =
+            lock(&self.device_states, DeviceStateLocation::Apply).map_err(run_failure)?;
+        states.machine.gate_passed(instance_id, now_ms, timeout);
+        for (member, _) in &others {
+            states.machine.gate_passed(*member, now_ms, timeout);
+        }
         Ok(())
     }
 
@@ -1206,7 +1491,8 @@ impl HostShared {
     /// less `device_state.keepalive_margin_ms`, the screen is checked first under a step of the
     /// run's lease (a dark screen gets the wake key); a check that does not end ready ends the
     /// run with its code, before the input. Any other instance, and an input within the time,
-    /// pass untouched.
+    /// pass untouched. Workflow #437 AG-1 (the coordinator's ruling 2): the input is the last
+    /// interaction of the device's other members too, and the check's `locked` theirs as well.
     pub(super) fn device_state_keepalive(
         &self,
         instance_id: InstanceId,
@@ -1221,11 +1507,19 @@ impl HostShared {
             return Ok(());
         }
         let config = self.device_state_config().map_err(run_failure)?;
+        let others = self.device_state_others(instance_id).map_err(run_failure)?;
         let now_ms = self.monotonic_ms().map_err(run_failure)?;
-        let due = lock(&self.device_states, DeviceStateLocation::Apply)
-            .map_err(run_failure)?
-            .machine
-            .keepalive_due(instance_id, now_ms, config.keepalive_margin_ms);
+        let due = {
+            let mut states =
+                lock(&self.device_states, DeviceStateLocation::Apply).map_err(run_failure)?;
+            let due = states
+                .machine
+                .keepalive_due(instance_id, now_ms, config.keepalive_margin_ms);
+            for (member, _) in &others {
+                states.machine.interacted(*member, now_ms);
+            }
+            due
+        };
         if !due {
             return Ok(());
         }
