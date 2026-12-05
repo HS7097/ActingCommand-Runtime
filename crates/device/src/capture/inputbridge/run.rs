@@ -1,0 +1,664 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The runner of the closed set (the coordinator's rulings of 12-06, 2, 4 and 11), after the iOS
+//! handset's `acib` runner: a one-shot command ([`InputBridgeSource::run_once`]) and the JSONL
+//! session ([`InputBridgeSource::open_session`], [`InputBridgeSession`]). Every way a child gave
+//! no answer the Runtime reads is one cause ([`InputBridgeProblem`]); a child the Runtime ends
+//! whose end cannot be confirmed is [`InputBridgeChildProblem::NotEnded`], with the resources left
+//! unconfirmed beside it.
+
+use super::answer::{
+    InputBridgeHello, InputBridgeReply, InputBridgeRequest, InputBridgeRequestId,
+    InputBridgeUnreadable, read_inputbridge_hello, read_inputbridge_reply, split_inputbridge_exit,
+};
+use super::command::{InputBridgeCommand, InputBridgeWay};
+use super::frame::INPUTBRIDGE_FRAME_HEADER_BYTES;
+use super::{
+    INPUTBRIDGE_BACKEND, INPUTBRIDGE_END_WAIT, InputBridgeBounds, InputBridgeInvocation,
+    InputBridgeLauncher, InputBridgeLine, InputBridgeProcess, InputBridgeSource,
+};
+use crate::{DeviceError, DeviceResourceClosePhase, DeviceResourceKind, DeviceResourceQuiescence};
+use std::fmt;
+use std::io::{self, Read, Write};
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// What the Runtime itself saw of an adb child that gave no answer it reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputBridgeChildProblem {
+    /// The system could not start adb.
+    NotStarted,
+    /// The child started but the readers of its streams did not.
+    ReadersNotStarted,
+    /// Its output could not be read, or was given as no pipe.
+    AnswerUnreadable,
+    /// Its standard error could not be read to its end, or was given as no pipe.
+    ErrorsUnreadable,
+    /// Its output, or a line of it, is over its cap.
+    AnswerTooLong,
+    /// Whether it ended could not be read; it was ended.
+    StateUnreadable,
+    /// Its wait passed before it ended or answered; it was ended.
+    NoAnswerInTime,
+    /// It ended, or its output did, before its answer was whole.
+    AnswerIncomplete,
+    /// The session's input was given as no pipe, or a request could not be written to it.
+    RequestNotWritten,
+    /// It was asked to end and its end could not be confirmed.
+    NotEnded,
+}
+
+/// Why a command of the set gave nothing the Runtime reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputBridgeProblem {
+    /// What the Runtime saw of the child.
+    Child(InputBridgeChildProblem),
+    /// An answer that cannot be read as the guide describes it.
+    Unreadable(InputBridgeUnreadable),
+    /// The session's hello says that input is not available.
+    InputUnavailable,
+}
+
+/// A command of the set that gave nothing the Runtime reads: its one cause, and the end of the
+/// child or of a stream that could not be confirmed (`None` when everything ended; boxed, so the
+/// error stays small).
+#[derive(Debug)]
+pub struct InputBridgeRefused {
+    pub problem: InputBridgeProblem,
+    pub unconfirmed: Option<Box<DeviceError>>,
+}
+
+impl InputBridgeRefused {
+    const fn of(problem: InputBridgeProblem) -> Self {
+        Self {
+            problem,
+            unconfirmed: None,
+        }
+    }
+
+    const fn child(problem: InputBridgeChildProblem) -> Self {
+        Self::of(InputBridgeProblem::Child(problem))
+    }
+}
+
+/// What a one-shot child left: its standard output whole, and its standard error apart.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InputBridgeOutput {
+    /// Its standard output, whole.
+    pub output: Vec<u8>,
+    /// Its standard error, up to the bounds' cap.
+    pub errors: Vec<u8>,
+    /// Whether more standard error was read, and dropped, than was kept.
+    pub errors_cut: bool,
+}
+
+/// How a session ended once its input was closed: its command's own exit status, read from its
+/// marker, and its standard error apart.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InputBridgeSessionEnd {
+    pub exit: i32,
+    pub errors: Vec<u8>,
+    pub errors_cut: bool,
+}
+
+/// Which of a child's two streams a reader's end is of.
+#[derive(Debug, Clone, Copy)]
+enum Stream {
+    Output,
+    Errors,
+}
+
+/// What a reader does past its cap: the output refuses, the errors keep their first bytes and
+/// read the rest unkept, so that the pipe never fills.
+#[derive(Debug, Clone, Copy)]
+enum Overflow {
+    Refuse,
+    Cut,
+}
+
+/// What a reader read to its stream's end.
+enum StreamRead {
+    /// The bytes kept, and whether more were read and dropped.
+    Ended { kept: Vec<u8>, cut: bool },
+    /// More than the cap, which the stream refuses.
+    TooLong,
+    /// The read failed.
+    Failed,
+}
+
+/// Reads `stream` to its end, keeping at most `limit` bytes.
+fn read_kept(mut stream: Box<dyn Read + Send>, limit: usize, overflow: Overflow) -> StreamRead {
+    let mut kept = Vec::new();
+    let mut cut = false;
+    let mut buffer = vec![0_u8; 64 * 1024];
+    loop {
+        match stream.read(&mut buffer) {
+            Ok(0) => return StreamRead::Ended { kept, cut },
+            Ok(count) => {
+                let room = limit.saturating_sub(kept.len());
+                if count > room {
+                    match overflow {
+                        Overflow::Refuse => return StreamRead::TooLong,
+                        Overflow::Cut => cut = true,
+                    }
+                }
+                kept.extend_from_slice(&buffer[..count.min(room)]);
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(_) => return StreamRead::Failed,
+        }
+    }
+}
+
+/// The readers of a child's streams, each on a thread of its own, so that no pipe can fill; their
+/// ends arrive on one channel. A session's output is read by lines instead
+/// ([`InputBridgeProcess::next_line`]), so its readers read its errors alone.
+struct Readers {
+    ends: mpsc::Receiver<(Stream, StreamRead)>,
+    reads_output: bool,
+    output: Option<StreamRead>,
+    errors: Option<StreamRead>,
+}
+
+impl Readers {
+    fn start(
+        output: Option<Box<dyn Read + Send>>,
+        output_limit: usize,
+        errors: Box<dyn Read + Send>,
+        errors_limit: usize,
+    ) -> io::Result<Self> {
+        let (sender, ends) = mpsc::channel();
+        let reads_output = output.is_some();
+        let streams = output
+            .map(|stream| (stream, Stream::Output, output_limit, Overflow::Refuse))
+            .into_iter()
+            .chain([(errors, Stream::Errors, errors_limit, Overflow::Cut)]);
+        for (stream, which, limit, overflow) in streams {
+            let sender = sender.clone();
+            // A reader is not joined: it ends with its stream, and its end is what it sends. One
+            // whose end nobody waits for any more has nobody to tell it to.
+            let _reader = thread::Builder::new()
+                .name("actingcommand-inputbridge-reader".to_owned())
+                .spawn(move || {
+                    let read = read_kept(stream, limit, overflow);
+                    sender.send((which, read)).ok();
+                })?;
+        }
+        Ok(Self {
+            ends,
+            reads_output,
+            output: None,
+            errors: None,
+        })
+    }
+
+    fn note(&mut self, (which, read): (Stream, StreamRead)) {
+        match which {
+            Stream::Output => self.output = Some(read),
+            Stream::Errors => self.errors = Some(read),
+        }
+    }
+
+    /// Takes every end that arrived.
+    fn poll(&mut self) {
+        while let Ok(end) = self.ends.try_recv() {
+            self.note(end);
+        }
+    }
+
+    fn all_ended(&self) -> bool {
+        self.errors.is_some() && (!self.reads_output || self.output.is_some())
+    }
+
+    /// Waits up to `span` for the ends still to come; whether every stream ended.
+    fn settle(&mut self, span: Duration) -> bool {
+        let deadline = Instant::now() + span;
+        while !self.all_ended() {
+            match self
+                .ends
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            {
+                Ok(end) => self.note(end),
+                Err(_) => return false,
+            }
+        }
+        true
+    }
+
+    /// The cause a stream gives on its own.
+    fn stream_problem(&self) -> Option<InputBridgeChildProblem> {
+        match (&self.output, &self.errors) {
+            (Some(StreamRead::TooLong), _) => Some(InputBridgeChildProblem::AnswerTooLong),
+            (Some(StreamRead::Failed), _) => Some(InputBridgeChildProblem::AnswerUnreadable),
+            (_, Some(StreamRead::Failed | StreamRead::TooLong)) => {
+                Some(InputBridgeChildProblem::ErrorsUnreadable)
+            }
+            _ => None,
+        }
+    }
+
+    /// The errors kept, and whether some were dropped, once they ended.
+    fn take_errors(&mut self) -> Option<(Vec<u8>, bool)> {
+        match self.errors.take() {
+            Some(StreamRead::Ended { kept, cut }) => Some((kept, cut)),
+            _ => None,
+        }
+    }
+}
+
+/// The resource error of streams that did not end after their child did, or was ended.
+fn unconfirmed_readers() -> DeviceError {
+    DeviceError::fatal("inputbridge output reader remains open at close deadline")
+        .with_resource_close_cause(
+            DeviceResourceKind::PipeReader,
+            DeviceResourceClosePhase::WorkerJoin,
+            INPUTBRIDGE_BACKEND,
+            None,
+            None,
+            DeviceResourceQuiescence::Unconfirmed,
+            1,
+        )
+}
+
+/// Whether a session's output reaches its end within the end wait, its lines read and dropped.
+fn lines_end(process: &mut dyn InputBridgeProcess, limit: usize) -> bool {
+    let until = process.elapsed().saturating_add(INPUTBRIDGE_END_WAIT);
+    loop {
+        let left = until.saturating_sub(process.elapsed());
+        if left.is_zero() {
+            return false;
+        }
+        match process.next_line(left, limit) {
+            InputBridgeLine::Line(_) | InputBridgeLine::Nothing => {}
+            // Each of these ends the reading of the output (or there was none).
+            InputBridgeLine::Ended
+            | InputBridgeLine::TooLong
+            | InputBridgeLine::Unreadable
+            | InputBridgeLine::ReaderNotStarted => return true,
+        }
+    }
+}
+
+/// Ends `process` with `problem` as the cause, then waits for its streams: `readers`, and its
+/// output's lines when `lines` names their limit (a session). [`InputBridgeChildProblem::NotEnded`]
+/// when its end cannot be confirmed (the cleanup error carries the unconfirmed resource); streams
+/// that do not end after it are an unconfirmed reader beside the cause.
+fn end_child(
+    process: &mut dyn InputBridgeProcess,
+    readers: Option<&mut Readers>,
+    lines: Option<usize>,
+    problem: InputBridgeProblem,
+) -> InputBridgeRefused {
+    let mut refused = InputBridgeRefused::of(problem);
+    if let Err(cleanup) = process.end()
+        && cleanup.resource_quiescence() != Some(DeviceResourceQuiescence::Confirmed)
+    {
+        refused.problem = InputBridgeProblem::Child(InputBridgeChildProblem::NotEnded);
+        refused.unconfirmed = Some(Box::new(cleanup));
+        return refused;
+    }
+    let readers_ended = readers.is_none_or(|readers| readers.settle(INPUTBRIDGE_END_WAIT));
+    let lines_ended = lines.is_none_or(|limit| lines_end(process, limit));
+    if !(readers_ended && lines_ended) {
+        refused.unconfirmed = Some(Box::new(unconfirmed_readers()));
+    }
+    refused
+}
+
+impl InputBridgeSource {
+    /// Runs one command of the set to its end: a status command within the bounds' status wait,
+    /// its output up to the status cap; the frame within the frame wait, its output up to a
+    /// header and the picture cap. Its standard input is from nowhere (a child given a pipe has it
+    /// closed at once); its output is kept whole and its errors apart, each on a reader of its
+    /// own; it is looked at every `poll`, and past its wait it is ended and its end confirmed.
+    pub fn run_once(
+        &self,
+        command: InputBridgeCommand,
+    ) -> Result<InputBridgeOutput, InputBridgeRefused> {
+        let (wait, output_limit) = match command.way() {
+            InputBridgeWay::Shell => (self.bounds.status_wait, self.bounds.status_limit),
+            InputBridgeWay::ExecOut => (
+                self.bounds.frame_wait,
+                INPUTBRIDGE_FRAME_HEADER_BYTES.saturating_add(self.bounds.picture_limit),
+            ),
+        };
+        run_one_shot(
+            &*self.launcher,
+            &self.invocation(command),
+            &self.bounds,
+            wait,
+            output_limit,
+        )
+    }
+
+    /// Starts the session and reads its hello within the bounds' hello wait: a hello of the
+    /// protocol `inputbridge/1` whose input is available. Anything else ends the child; nothing
+    /// was asked of it.
+    pub fn open_session(
+        &self,
+    ) -> Result<(InputBridgeSession, InputBridgeHello), InputBridgeRefused> {
+        let invocation = self.invocation(InputBridgeCommand::Session);
+        let mut process = self
+            .launcher
+            .launch(&invocation)
+            .map_err(|_| InputBridgeRefused::child(InputBridgeChildProblem::NotStarted))?;
+        let limit = self.bounds.line_limit;
+        let Some(input) = process.input() else {
+            return Err(end_child(
+                &mut *process,
+                None,
+                Some(limit),
+                InputBridgeProblem::Child(InputBridgeChildProblem::RequestNotWritten),
+            ));
+        };
+        let Some(errors) = process.errors() else {
+            return Err(end_child(
+                &mut *process,
+                None,
+                Some(limit),
+                InputBridgeProblem::Child(InputBridgeChildProblem::ErrorsUnreadable),
+            ));
+        };
+        let Ok(readers) = Readers::start(None, 0, errors, self.bounds.errors_limit) else {
+            return Err(end_child(
+                &mut *process,
+                None,
+                Some(limit),
+                InputBridgeProblem::Child(InputBridgeChildProblem::ReadersNotStarted),
+            ));
+        };
+        let mut session = InputBridgeSession {
+            process,
+            input: Some(input),
+            readers,
+            bounds: self.bounds,
+            asked: 0,
+        };
+        let line = match session.line_within(self.bounds.hello_wait) {
+            Ok(line) => line,
+            Err(problem) => return Err(session.refuse(InputBridgeProblem::Child(problem))),
+        };
+        let hello = match read_inputbridge_hello(&line) {
+            Ok(hello) => hello,
+            Err(unreadable) => {
+                return Err(session.refuse(InputBridgeProblem::Unreadable(unreadable)));
+            }
+        };
+        if !hello.input_available {
+            return Err(session.refuse(InputBridgeProblem::InputUnavailable));
+        }
+        Ok((session, hello))
+    }
+}
+
+/// One-shot `invocation` through `launcher`, within `wait`, its output kept up to `output_limit`.
+fn run_one_shot(
+    launcher: &dyn InputBridgeLauncher,
+    invocation: &InputBridgeInvocation,
+    bounds: &InputBridgeBounds,
+    wait: Duration,
+    output_limit: usize,
+) -> Result<InputBridgeOutput, InputBridgeRefused> {
+    let mut process = launcher
+        .launch(invocation)
+        .map_err(|_| InputBridgeRefused::child(InputBridgeChildProblem::NotStarted))?;
+    // A one-shot child is asked nothing: a pipe it was given for its input is closed at once.
+    drop(process.input());
+    let (Some(output), Some(errors)) = (process.output(), process.errors()) else {
+        return Err(end_child(
+            &mut *process,
+            None,
+            None,
+            InputBridgeProblem::Child(InputBridgeChildProblem::AnswerUnreadable),
+        ));
+    };
+    let Ok(mut readers) = Readers::start(Some(output), output_limit, errors, bounds.errors_limit)
+    else {
+        return Err(end_child(
+            &mut *process,
+            None,
+            None,
+            InputBridgeProblem::Child(InputBridgeChildProblem::ReadersNotStarted),
+        ));
+    };
+    loop {
+        readers.poll();
+        if let Some(problem) = readers.stream_problem() {
+            return Err(end_child(
+                &mut *process,
+                Some(&mut readers),
+                None,
+                InputBridgeProblem::Child(problem),
+            ));
+        }
+        let seen = match process.ended() {
+            Ok(true) => break,
+            Ok(false) if process.elapsed() >= wait => InputBridgeChildProblem::NoAnswerInTime,
+            Ok(false) => match process.pause(bounds.poll) {
+                Ok(()) => continue,
+                Err(_) => InputBridgeChildProblem::StateUnreadable,
+            },
+            Err(_) => InputBridgeChildProblem::StateUnreadable,
+        };
+        return Err(end_child(
+            &mut *process,
+            Some(&mut readers),
+            None,
+            InputBridgeProblem::Child(seen),
+        ));
+    }
+    if !readers.settle(INPUTBRIDGE_END_WAIT) {
+        // The child ended, but a stream of it did not: its answer is cut short where it stands.
+        let mut refused = InputBridgeRefused::child(InputBridgeChildProblem::AnswerIncomplete);
+        refused.unconfirmed = Some(Box::new(unconfirmed_readers()));
+        return Err(refused);
+    }
+    if let Some(problem) = readers.stream_problem() {
+        return Err(InputBridgeRefused::child(problem));
+    }
+    let output = match readers.output.take() {
+        Some(StreamRead::Ended { kept, .. }) => kept,
+        _ => {
+            return Err(InputBridgeRefused::child(
+                InputBridgeChildProblem::AnswerUnreadable,
+            ));
+        }
+    };
+    let Some((errors, errors_cut)) = readers.take_errors() else {
+        return Err(InputBridgeRefused::child(
+            InputBridgeChildProblem::ErrorsUnreadable,
+        ));
+    };
+    Ok(InputBridgeOutput {
+        output,
+        errors,
+        errors_cut,
+    })
+}
+
+/// A JSONL session of the module (the coordinator's rulings of 12-06, 4): its hello read, then one
+/// request line and one answer line at a time ([`Self::ask`]), each request under an `id` of its
+/// own; [`Self::close`] closes its input and reads its exit. A request whose answer is not the
+/// success the guide describes ends the session and its child, so a session is used again only
+/// after an answer it read.
+pub struct InputBridgeSession {
+    process: Box<dyn InputBridgeProcess>,
+    input: Option<Box<dyn Write + Send>>,
+    readers: Readers,
+    bounds: InputBridgeBounds,
+    asked: u64,
+}
+
+impl fmt::Debug for InputBridgeSession {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("InputBridgeSession")
+            .field("asked", &self.asked)
+            .field("bounds", &self.bounds)
+            .finish_non_exhaustive()
+    }
+}
+
+impl InputBridgeSession {
+    /// Sends `request` as one line under the session's next `id` and reads its one answer line
+    /// within the bounds' answer wait, as the success the guide describes for that request. Any
+    /// other end ends the child, its cause given.
+    pub fn ask(
+        mut self,
+        request: &InputBridgeRequest,
+    ) -> Result<(Self, InputBridgeReply), InputBridgeRefused> {
+        self.asked += 1;
+        let id = InputBridgeRequestId::numbered(self.asked);
+        let mut line = request.line(&id).into_bytes();
+        line.push(b'\n');
+        let written = self
+            .input
+            .as_mut()
+            .is_some_and(|input| input.write_all(&line).and_then(|()| input.flush()).is_ok());
+        if !written {
+            return Err(self.refuse(InputBridgeProblem::Child(
+                InputBridgeChildProblem::RequestNotWritten,
+            )));
+        }
+        let answer = match self.line_within(self.bounds.answer_wait) {
+            Ok(answer) => answer,
+            Err(problem) => return Err(self.refuse(InputBridgeProblem::Child(problem))),
+        };
+        match read_inputbridge_reply(&answer, &id, request) {
+            Ok(reply) => Ok((self, reply)),
+            Err(unreadable) => Err(self.refuse(InputBridgeProblem::Unreadable(unreadable))),
+        }
+    }
+
+    /// Closes the session's input, so the module ends it, and reads what follows within the
+    /// bounds' close wait: the exit marker alone, then the child's end. Anything else beside the
+    /// marker is unreadable.
+    pub fn close(mut self) -> Result<InputBridgeSessionEnd, InputBridgeRefused> {
+        drop(self.input.take());
+        let until = self
+            .process
+            .elapsed()
+            .saturating_add(self.bounds.close_wait);
+        let mut rest = Vec::new();
+        loop {
+            let left = until.saturating_sub(self.process.elapsed());
+            if left.is_zero() {
+                return Err(self.refuse(InputBridgeProblem::Child(
+                    InputBridgeChildProblem::NoAnswerInTime,
+                )));
+            }
+            let seen = match self
+                .process
+                .next_line(left.min(self.bounds.poll), self.bounds.line_limit)
+            {
+                InputBridgeLine::Line(line) => {
+                    rest.extend_from_slice(&line);
+                    rest.push(b'\n');
+                    continue;
+                }
+                InputBridgeLine::Nothing => continue,
+                InputBridgeLine::Ended => break,
+                InputBridgeLine::TooLong => InputBridgeChildProblem::AnswerTooLong,
+                InputBridgeLine::Unreadable => InputBridgeChildProblem::AnswerUnreadable,
+                InputBridgeLine::ReaderNotStarted => InputBridgeChildProblem::ReadersNotStarted,
+            };
+            return Err(self.refuse(InputBridgeProblem::Child(seen)));
+        }
+        loop {
+            let seen = match self.process.ended() {
+                Ok(true) => break,
+                Ok(false) if self.process.elapsed() >= until => {
+                    InputBridgeChildProblem::NoAnswerInTime
+                }
+                Ok(false) => match self.process.pause(self.bounds.poll) {
+                    Ok(()) => continue,
+                    Err(_) => InputBridgeChildProblem::StateUnreadable,
+                },
+                Err(_) => InputBridgeChildProblem::StateUnreadable,
+            };
+            return Err(self.refuse(InputBridgeProblem::Child(seen)));
+        }
+        if !self.readers.settle(INPUTBRIDGE_END_WAIT) {
+            let mut refused = InputBridgeRefused::child(InputBridgeChildProblem::AnswerIncomplete);
+            refused.unconfirmed = Some(Box::new(unconfirmed_readers()));
+            return Err(refused);
+        }
+        if let Some(problem) = self.readers.stream_problem() {
+            return Err(InputBridgeRefused::child(problem));
+        }
+        let Some((errors, errors_cut)) = self.readers.take_errors() else {
+            return Err(InputBridgeRefused::child(
+                InputBridgeChildProblem::ErrorsUnreadable,
+            ));
+        };
+        let exit = match split_inputbridge_exit(&rest) {
+            Ok((before, exit)) if before.trim_ascii().is_empty() => exit,
+            Ok(_) => {
+                return Err(InputBridgeRefused::of(InputBridgeProblem::Unreadable(
+                    InputBridgeUnreadable::OutputUnexpected,
+                )));
+            }
+            Err(unreadable) => {
+                return Err(InputBridgeRefused::of(InputBridgeProblem::Unreadable(
+                    unreadable,
+                )));
+            }
+        };
+        Ok(InputBridgeSessionEnd {
+            exit,
+            errors,
+            errors_cut,
+        })
+    }
+
+    /// The next line of the session's output within `wait`. A child that ended gives the lines it
+    /// left within the end wait; after them its answer is incomplete.
+    fn line_within(&mut self, wait: Duration) -> Result<Vec<u8>, InputBridgeChildProblem> {
+        let until = self.process.elapsed().saturating_add(wait);
+        let limit = self.bounds.line_limit;
+        loop {
+            self.readers.poll();
+            if let Some(problem) = self.readers.stream_problem() {
+                return Err(problem);
+            }
+            let left = until.saturating_sub(self.process.elapsed());
+            if left.is_zero() {
+                return Err(InputBridgeChildProblem::NoAnswerInTime);
+            }
+            match self.process.next_line(left.min(self.bounds.poll), limit) {
+                InputBridgeLine::Line(line) => return Ok(line),
+                InputBridgeLine::Nothing => {}
+                InputBridgeLine::Ended => return Err(InputBridgeChildProblem::AnswerIncomplete),
+                InputBridgeLine::TooLong => return Err(InputBridgeChildProblem::AnswerTooLong),
+                InputBridgeLine::Unreadable => {
+                    return Err(InputBridgeChildProblem::AnswerUnreadable);
+                }
+                InputBridgeLine::ReaderNotStarted => {
+                    return Err(InputBridgeChildProblem::ReadersNotStarted);
+                }
+            }
+            match self.process.ended() {
+                Ok(false) => {}
+                Ok(true) => {
+                    return match self.process.next_line(INPUTBRIDGE_END_WAIT, limit) {
+                        InputBridgeLine::Line(line) => Ok(line),
+                        _ => Err(InputBridgeChildProblem::AnswerIncomplete),
+                    };
+                }
+                Err(_) => return Err(InputBridgeChildProblem::StateUnreadable),
+            }
+        }
+    }
+
+    /// Ends the session's child with `problem` as the cause ([`end_child`]).
+    fn refuse(mut self, problem: InputBridgeProblem) -> InputBridgeRefused {
+        drop(self.input.take());
+        end_child(
+            &mut *self.process,
+            Some(&mut self.readers),
+            Some(self.bounds.line_limit),
+            problem,
+        )
+    }
+}
