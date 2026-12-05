@@ -135,7 +135,11 @@ the coordinator's work order `rd-1123/brief-479-ios-group-g3g7.md`): a group of 
 members are all handsets the private binding file binds to one iOS device is accepted, its members
 read in front by `acib front` ([device-binding.md](device-binding.md), "The application in
 front"); every other group of several (emulators, Android handsets, unbound handsets) is still
-refused so, and a group of mixed kinds is `device_mismatch` first.
+refused so, and a group of mixed kinds is `device_mismatch` first. Workflow #437 AG-1 (since
+0.12.135; the coordinator's rulings of 12-05): a group whose members are all handsets bound to one
+device of either system is accepted, so one of Android handsets bound to one serial too ("Handsets
+of one Android device"); a group of emulators or of unbound handsets stays refused so, and a group
+of Android and iOS handsets is `device_mismatch` first.
 
 While the Runtime runs, an instruction that would break the table's last rule on a member of a
 group of several is refused by the whole-instance check: `config_value_invalid` with
@@ -1030,7 +1034,7 @@ lists each action, where it is today, and what slice 1 does in a group of severa
 | 3 | Idle action (`close_app`, `stop_emulator`, `auto`) and its wake | `crates/runtime-host/src/host/idle.rs:1-125` (`idle_close_app` :1451, `idle_stop_emulator` :1623); [runtime-config.md](runtime-config.md), "The `idle` section" | **Refused**: `idle.action` in effect other than `none`. A `close_app` wake runs the member's startup package ahead of the device's pick, and a stop stops every member's device |
 | 4 | Ladder rung `emulator_restart` | [emulator-control.md](emulator-control.md), "Rungs" and "Ladder profiles"; `crates/runtime-host/src/host/recovery_ladder.rs` | **Refused**: a profile in effect whose rungs hold it. The rungs `return_home` and `application_restart` stay per member on the device's key; before the latter stops and starts the member's own application, it stops the member in front, or every other member with the front unknown (MAPP-2b, "The switch before a run") |
 | 5 | Operator emulator control (`actingctl emulator`, the console, MCP `ac_emulator`: start, stop, restart) | [emulator-control.md](emulator-control.md), "Operation and origin gate", "The operator's claim and the fence" (`ClaimKind::EmulatorControl`) | **Refused** before any device step with `device_group_action_refused` (registered by MAPP-1b; error, ladder class `none`, owner `runtime-host`; values `alias`, `operation` `control_emulator_instance`), before its intent. It would rebind and refresh only the asking member (`rebind_discovered_endpoint`, [device-binding.md](device-binding.md), "Backends") and leave the other members' endpoints and device facts as they were |
-| 6 | Device binding: the handset's private file, and the discovery binding | `apps/actingd/src/config/device_binding.rs`; provider_startup.rs:105-141; `bound_alias`, `crates/runtime-host/src/host/instance_discovery.rs:171-194` | **Handsets** were refused (`handset_member`) until Workflow #479 G1 (0.12.115), which binds one handset device to several members through the private binding file ("The configuration form"); the refusal of every group of several stands but for a group of handsets bound to one iOS device (G7, 0.12.116). Discovery-bound members resolve the same index. The discovery answer and the startup record name one `bound_alias` per index (instance_discovery.rs takes the lowest instance id; provider_startup.rs keeps the last deferred entry). Slice 1 names the group's first member in alias order in both; the console slice decides how the others are shown |
+| 6 | Device binding: the handset's private file, and the discovery binding | `apps/actingd/src/config/device_binding.rs`; provider_startup.rs:105-141; `bound_alias`, `crates/runtime-host/src/host/instance_discovery.rs:171-194` | **Handsets** were refused (`handset_member`) until Workflow #479 G1 (0.12.115), which binds one handset device to several members through the private binding file ("The configuration form"); the refusal of every group of several stands but for a group of handsets bound to one iOS device (G7, 0.12.116) or one Android device (#437 AG-1, 0.12.135). Discovery-bound members resolve the same index. The discovery answer and the startup record name one `bound_alias` per index (instance_discovery.rs takes the lowest instance id; provider_startup.rs keeps the last deferred entry). Slice 1 names the group's first member in alias order in both; the console slice decides how the others are shown |
 | 7 | Capture and input sessions (retained session, Nemu pairing, the touch tool on the device) | `keeps_device_session`, the multi-Nemu gate, `crates/runtime-host/src/host/resource_close.rs:115-155` | A member of a group of several keeps no session across lease ends (`keeps_device_session` false): each member opens its own on its turn, so that two members' sessions are not open on one device at once. A member's lease end closes the member's session under that lease, before its release or its transfer (`end_lease_device_use`), when that close is admitted; a keyless observation closes its own before it lets the device go (MAPP-1c, "The session close of a keyless observation"), and so does the monitor's probe (MAPP-1d, "The monitor's probe in a device group"). A run's lease that lapses in its end phase (MAPP-1d): its close under the lapsed lease is refused and fences the member, as before (#411 A64, `fence_lapsed_lease_close`); that end then hands the device to no one (no transfer, whatever claim waits), and before the device's admission guard is let go the member's session is closed under a session close ahead ("The session close of a keyless observation"), which no waiting claim refuses (`HostShared::cleanup_token_guarded`, `close_lapsed_run_session_guarded`, `crates/runtime-host/src/host/lease.rs`, `resource_close.rs`); the claim that waited first is then granted in its place by the queue's own grant (its own member, holder and lease time). Every other lease of a member that lapses with the member's session open (Workflow #458, Runtime 0.12.60: a client's, a Lab session's, an operator's or the Runtime's own claim) ends the same way at its expiry: the close under the lapsed lease is refused and fences the member (`fence_expired_lease_close`), the expiry hands the device to no one, and the member's session is closed under the session close ahead before the guard is let go (`close_expired_lease_session_guarded`). So does such a lease's own end before the lease sweep meets it (Workflow #461, Runtime 0.12.66): a client's disconnect or a backend failure's lease end, whose close under the lapsed lease is refused, and a failed input's clean-up, whose close under its lapsed lease is refused before its lease end is; each refusal fences the member, the lease's end hands the device to no one, and the member's session is closed under the session close ahead before the guard is let go. So does a close under a member's lapsed key before the lease sweep meets it (Workflow #475, Runtime 0.12.67): a failed run's hand-over of its key to its ladder, a pre-emption's hand-over, an application command's preparation, a backend switch, and a member switch's close of the stopped member's session under the run's key, whose refusal fences the stopped member; the key's end then hands the device to no one and closes every session the key owes under the session close ahead before the guard is let go. A close that cannot be confirmed fences the member (it is fenced already) and keeps its close lease, as every dedicated close lease is kept then; when the lease sweep ends that lease at its time to live, the device stays held for the member until its fence is lifted (Workflow #437 G1, "A failure stays where it belongs"): that end hands the device to no one, and no other member is given it meanwhile but on its own way out when its own fence holds the device too; nothing ends the Runtime. Whether two members' sessions could coexist on one emulator (two Nemu connections, two touch servers) is not verified, and slice 1 never tries |
 | 8 | Backend switch (#402 HS-2) | `crates/runtime-host/src/host/backend_switch.rs`; [runtime-config.md](runtime-config.md), "Switching an instance's backends" | Per member, on the device's key: it closes the member's session and opens the new backends while no other member runs |
 | 9 | Self-check, resume reconnect, connection preparation | [emulator-control.md](emulator-control.md), "Triggers", preparation stages | Per member, on the device's key, with the member's own session, closed at the lease end (row 7) |
@@ -1038,7 +1042,7 @@ lists each action, where it is today, and what slice 1 does in a group of severa
 | 11 | Facts a device event invalidates (`device.connected`, `application.foreground`, `task.page` with `adb_unreachable`; `device_closed`) | [application-lifecycle.md](application-lifecycle.md), "The foreground gate"; [emulator-control.md](emulator-control.md), "The `device.connected` program fact" | Per member as today: the member that met the failure. Another member's `device.connected` is checked again by its own next gate or probe before any input. Fanning the invalidation out to the group is a later slice |
 | 12 | Performance pacing per instance (level, factor, share, `R_eff`) | [performance-control.md](performance-control.md), "Directive", "Tracked value" | Per member as today. It acts on no device: it slows a member's own steps, and a group runs one member at a time |
 | 13 | Shared run limits (`max_concurrent_runs`, heavy-scene slots) | [scheduling/README.md](scheduling/README.md), "Shared Run Limits" | Unchanged; a group adds at most one run |
-| 14 | Handset device state (sampling, holds, start gate) | `crates/runtime-host/src/host/device_state.rs:1-30`, `:1017` | Not reached: handsets were refused (row 6); since Workflow #479 G1 they are members, and every group of several is still refused at load but one of handsets bound to one iOS device (G7, 0.12.116), whose members have no device state (an iOS handset's is not sampled) |
+| 14 | Handset device state (sampling, holds, start gate) | `crates/runtime-host/src/host/device_state.rs:1-30`, `:1017` | Not reached: handsets were refused (row 6); since Workflow #479 G1 they are members, and every group of several is still refused at load but one of handsets bound to one iOS device (G7, 0.12.116), whose members have no device state (an iOS handset's is not sampled). Workflow #437 AG-1 (0.12.135): and one of handsets bound to one Android device, whose device state is read once per device and handed to every member ("Handsets of one Android device") |
 | 15 | Keyless read-only observations (`observe`, `capture_sequence`) | [emulator-control.md](emulator-control.md), "The operator's claim and the fence" | Under the device's admission guard. **Refused** with `device_group_action_refused` (`operation` `observe_readonly`, with `scheduler.denied` and the failure's record) while another member holds the device, because it would open a second member's session on the device (row 7). Served on a free device it keeps no session: for its duration (each frame's capture, under the device's guard) no other member's run starts, and its session is closed before the guard frees the device (MAPP-1b, the coordinator's ruling of 11-12, register §1.330), under a session close ahead that neither a claim waiting in the device's queue nor the device's takeover cooldown refuses (MAPP-1c, register §1.350, "The session close of a keyless observation"). The monitor's probe, a keyless capture of its own (`run_monitor_probe`, `crates/runtime-host/src/host/monitor_control.rs`), is made group-aware by MAPP-1d ("The monitor's probe in a device group"): under the device's guard it is judged as a keyless observation is; while another member holds the device the round is not made, and on a free device its session is closed before it lets the device go |
 
 **The limits of slice 1 on a device with several members.** The Runtime does not start, stop or
@@ -1047,6 +1051,37 @@ emulator when the device is idle (row 3); and it does not restart the emulator a
 failure (row 4). A person restarts it by hand in the emulator manager. These are limits of slice
 1, not of the design: the later slice "device-level actions by device" ("Later slices") lifts
 them, and it comes before the first real use of a group of several.
+
+## Handsets of one Android device (Workflow #437 AG-1, built in Runtime 0.12.135)
+
+The coordinator's rulings of 12-05. The members of a group bound to one Android serial keep their
+own entries everywhere (records, availability, holds, pauses, facts); what is per device is:
+
+- **Device state** ([runtime-config.md](runtime-config.md), "The `device_state` section"; row
+  14): a sample reads the device once, through its first member in id order (the device key's),
+  and hands the reading to every member; what a member's start gate or keepalive finds of the
+  device (thermal and
+  battery, the screen check's `locked`, the foreground's `in_use`, the gate passed, the last
+  interaction) is handed to every member too. Each member records its own `device_*` record and
+  has its availability decided again; the run's own member's entry is its run's failure, as
+  before. The foreground's "another application" is one no member of the device is assigned, so a
+  member left in front is no other application; a person playing one of the members' applications
+  by hand is not told apart (the in-use gate is off by default).
+- **The link** ([runtime-config.md](runtime-config.md), "The `device_link` section"): under
+  `kick_once` one `offline` episode of the device sends one reconnect, the first member's in id
+  order; each member still waits, records and is prepared again as its own handset.
+- **Adding a member** while the Runtime runs is not made: an instance added to a group that has a
+  member is `unsupported_change` ([runtime-interface.md](runtime-interface.md), "Changing one
+  instance while the Runtime runs"), so it takes the restart path; the first member, alone in its
+  group, is added as any instance.
+- Unchanged: a member still names `idle.action` `none`; two members' sessions never coexist (the
+  device's lock and lease, row 7); the application's start and stop, the foreground read and the
+  ladder are a member's as before. adb's raw text names the shared serial under the label of the
+  member bound last ([device-binding.md](device-binding.md), "Identity, label and fingerprint").
+- Not verified on a phone: a force-stop and a start through the startup package on its system, the
+  foreground's parse, the cost and reliability of opening and closing the input and capture
+  backends at every run, each startup package from a cold start, the watch's output for one serial
+  of several aliases, and heat and the keyguard across members' turns.
 
 ## The session close of a keyless observation (MAPP-1c, built in Runtime 0.12.60)
 
@@ -1458,6 +1493,11 @@ of a device group of several:
   stays the member's that met the failure (row 11), and an iOS handset has no device state (row
   14). Workflow #479 G3 (0.12.116) reads the member in front by `acib front` (step 1 of the switch).
   Every other group of several stays refused.
+- Workflow #437 AG-1 (0.12.135; the coordinator's rulings of 12-05) lets the load accept a group of
+  handsets bound to one Android device in the same build as its device state per device and its
+  one reconnect per device ("Handsets of one Android device"); the Lab still refuses
+  `--device-group` beside `--handset android` until its own slice. A group of emulators or of
+  unbound handsets stays refused.
 - **Before the load accepts a group of several**, besides the slices above (MAPP-2b, MAPP-2d,
   "order within one device" and "device-level actions by device"), these must be on main (found by
   MAPP-1d and its review, register §1.359; MAPP-1c's open findings 2, 4 and 5, register §1.350, are

@@ -174,8 +174,9 @@ impl DeferredInstanceRegistration for AddedDeferred {
 /// endpoint is pending, its emulator stopped). It goes to the daemon log only; each member
 /// records its own `runtime.instance_bound`. A group of one prints nothing, and until the slice
 /// "order within one device" the assembly refuses every group of several but one of handsets bound
-/// to one iOS device (Workflow #479 G7), whose line names no `device_label`: a handset's endpoint
-/// is a stand-in that names no device.
+/// to one device (Workflow #479 G7, Workflow #437 AG-1), whose line names no `device_label`: a
+/// handset's endpoint is a stand-in that names no device, and an Android one's serial is never
+/// shown.
 fn write_device_group_lines(
     registry: &ExecutionBackendRegistry,
     groups: &DeviceGroups,

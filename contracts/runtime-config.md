@@ -934,6 +934,9 @@ link change, restore or timer. The values are starting points the real-device ch
   waits for the next link change or a person's self-check.
 - `kick_once` sends one `adb -s <serial> reconnect` per `offline` episode (only that transport);
   `wait` sends nothing. No value makes the Runtime run `kill-server`, `reboot`, `usb` or `tcpip`.
+  Workflow #437 AG-1 (since 0.12.135): the members of a device group bound to one serial share
+  that one reconnect per episode; each still waits and is prepared again as its own handset
+  ([device-group.md](device-group.md), "Handsets of one Android device").
 
 The section is checked whole at start, in `check-config` and after every instruction; a broken
 rule is `config_value_invalid` (`section_check`) for the key it concerns: both lists are
@@ -973,6 +976,10 @@ model-398 §16 item 2).
   lifts only below `thermal_resume_below`, an in-use hold only at a sample after
   `in_use_backoff_ms`. No value makes the Runtime change a setting of the handset, press its
   power key or enter a credential.
+- Workflow #437 AG-1 (since 0.12.135): the members of a device group bound to one serial are read
+  once per sample, and what a sample or a member's run finds of the device holds or lifts every
+  member, each with its own record and availability; another member's application in front is no
+  other application ([device-group.md](device-group.md), "Handsets of one Android device").
 
 The section is checked whole at start, in `check-config` and after every instruction; a broken
 rule is `config_value_invalid` (`section_check`) for the key it concerns: `fact_ttl_ms` is at
