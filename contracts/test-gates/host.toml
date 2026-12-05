@@ -5830,3 +5830,12 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_479_ios_black::ios_black_h7_a_hops_arrival_wait_goes_on_across_black_pictures",
 ]
 incident = ["#479 IOS-BLACK"]
+
+# #503 CAPPED-CLOSED round 2, step 1 (0.12.136; the coordinator's brief of 12-05): PROBES, not assertions yet. Each fails on purpose with its record as the message, so CI's log holds what every evaluation decided; the next round replaces each panic with the formal assertions of the rules it fixes (this row stays, the tests' names may change through ci/retired-gates.toml). Through the host, the fixture instance alone on its device: a regenerating valued pool at its cap (capacity 120, trigger 100, stop 80, hard 44, the catalog's constants), eight judged consumers each due while the pool holds its consumption, by V/c: closed_c (25) and closed_b (20) closed by the instance's pack schedule with no end, small_9 (benefit_limited), windowed (25, due only while its own fact says so), small_21 (benefit_limited), small_12, small_36, the four small ones closed from 16:00 to 19:50, full (the whole capacity) closed with no end; an unmarked task that spends nothing, due while its own fact says so. Each step half a minute after the last: the reading and the two facts published, an evaluation, each dispatch admitted, completed and its lease ended, a consumer's run lowering the next reading; every task's decision recorded with its pool_line_hold, task_id, capped_round and gate_code, and the round the host keeps. Each script runs under an activity interval of 1 ms and of 90 s. Probe A from 19:00 (only windowed open); probe B from 10:14 (the four small ones open, windowed due from the fourth step).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_503_capped_closed::cc_probe_a_one_open_consumer_behind_closed_ones_at_the_cap",
+    "actingcommand-runtime-host::lib::tests::gate_503_capped_closed::cc_probe_b_small_open_consumers_behind_closed_ones_at_the_cap",
+]
+incident = ["#503 CAPPED-CLOSED"]

@@ -399,6 +399,11 @@ mod gate_503_wake;
 // again (a person's start through the Runtime) is awake: its wake queues no startup package.
 mod gate_503_idle_awake;
 
+// #503 CAPPED-CLOSED round 2, step 1 (0.12.136): two probes, not gates yet. A pool at its cap whose
+// leading consumers' packages are closed, laid out through the host; each fails on purpose with the
+// record of every evaluation's decisions, so CI's log holds the course.
+mod gate_503_capped_closed;
+
 // #455 RR4b-1 (0.12.104; register §1.557): the goal page's records with their positions, a table's
 // options and a ladder's positions, read in pages from the walk the needs take.
 mod gate_455_rr4b1;
