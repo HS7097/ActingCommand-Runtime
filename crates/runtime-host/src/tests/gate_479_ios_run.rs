@@ -1033,3 +1033,113 @@ fn ios_run_h11_a_probe_that_never_ends_holds_the_start_no_longer_than_its_bound(
     assert!(host.fatal_error().expect("runtime health").is_none());
     host.close().expect("close host");
 }
+
+// ---- Workflow #479 IOS-INPUT ----
+
+/// Workflow #479 IOS-INPUT: a tap's answer that the steps before its press did not end in the
+/// time before the press (`no_time_left`, no gesture): nothing pressed.
+fn no_time_left() -> Child {
+    Child::answering(
+        b"{\"command\":\"tap\",\"device\":3,\"stream\":{\"start_sent\":true,\"audio_started\":true,\"video_started\":true,\"stopped\":true},\"problem\":\"no_time_left\"}\n".to_vec(),
+        false,
+    )
+}
+
+/// Workflow #479 IOS-INPUT (the coordinator's rulings 1 and 4 of 12-05; the work order's check 2):
+/// a person's tap whose first `acib tap` answered `no_time_left` (nothing pressed) is asked again
+/// within the same input, after one wait of 200 ms, on the frame and the orientation the gate read
+/// once, and the second presses: the receipt is completed, the gate was asked once, the two taps
+/// are one command, and the ledger holds one input intent, one commit and no input failure, as for
+/// a tap of one ask. Fix round 1 (the coordinator's ruling 6 of 12-05): before the second ask the
+/// foreground is read once more, the same `acib front` as the gate's (the registration's
+/// application), which answers in front.
+#[test]
+fn ios_input_h1_a_persons_tap_whose_first_ask_pressed_nothing_is_one_input_committed_once() {
+    let root = TempDir::new().expect("tempdir");
+    let acib = ScriptedAcib::with(after_preparation(vec![
+        frame(),
+        in_front(),
+        no_time_left(),
+        in_front(),
+        touched(),
+    ]));
+    let host = host_of(
+        &root,
+        vec![ios_registration(ALIAS, instance_id(), Arc::clone(&acib))],
+    );
+    let ids = IdentifierIssuer::new().expect("identifier issuer");
+    let token = lease(&host, &ids, 4970);
+    let frame = observed_frame(&host, 4971);
+
+    let tapped = input(
+        &host,
+        &token,
+        InputAction::Tap { x: 1, y: 0 },
+        Some(frame),
+        4970,
+    );
+    assert_eq!(tapped.state(), RuntimeReceiptState::Completed, "{tapped:?}");
+    assert_eq!(
+        verbs(&acib),
+        ["screenshot", "screenshot", "front", "tap", "front", "tap"]
+    );
+    let of_verb = |verb: &str| {
+        acib.arguments
+            .lock()
+            .expect("arguments")
+            .iter()
+            .filter(|arguments| arguments.first().map(String::as_str) == Some(verb))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let fronts = of_verb("front");
+    assert_eq!(fronts.len(), 2);
+    assert_eq!(fronts[0], fronts[1], "the gate's read, asked again");
+    let taps = of_verb("tap");
+    assert_eq!(taps.len(), 2);
+    assert_eq!(taps[0], taps[1], "one command, on the gate's one reading");
+    assert_eq!(value_of(&taps[1], "--orientation"), Some("landscape_right"));
+    assert_eq!(
+        acib.pauses.lock().expect("pauses").clone(),
+        [Duration::from_millis(200)]
+    );
+    send(&host, RuntimeOperation::ReleaseLease { token }, 4970);
+    let events = events_of(&host);
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close host");
+    assert_eq!(count(&events, EventType::InputIntent), 1);
+    assert_eq!(count(&events, EventType::InputCommitted), 1);
+    assert_eq!(count(&events, EventType::InputFailed), 0);
+}
+
+/// Workflow #479 IOS-INPUT (the coordinator's ruling 3 of 12-05): the start's preparation of a
+/// bound iOS handset whose first `acib hid-probe` built its tunnel and found a service in it not
+/// answering (no problem, status 1, the stream's status with no answer) asks the probe again after
+/// 200 ms; the second finds the touchscreen, so the preparation passes.
+#[test]
+fn ios_input_h2_a_probe_whose_service_did_not_answer_is_asked_again_and_the_start_prepares() {
+    const UNANSWERED: &[u8] = b"{\"command\":\"hid_probe\",\"device\":3,\"wait_ms\":4000,\"media_support\":{\"outcome\":\"answered\"},\"stream_status\":{\"outcome\":\"no_answer\"},\"hid_surfaces\":{\"outcome\":\"answered\",\"surfaces\":[],\"touchscreen\":true}}\n";
+    let root = TempDir::new().expect("tempdir");
+    let instance = instance_id();
+    let acib = ScriptedAcib::scripted(
+        vec![Child::answering(UNANSWERED.to_vec(), false)],
+        prepared(),
+        Some(frame()),
+    );
+    let host = host_of(
+        &root,
+        vec![ios_registration(ALIAS, instance, Arc::clone(&acib))],
+    );
+    let events = events_of(&host);
+    assert_eq!(probes(&acib), 2, "the probe asked once more");
+    assert_eq!(
+        acib.pauses.lock().expect("pauses").clone(),
+        [Duration::from_millis(200)]
+    );
+    assert!(
+        prepared_at_start(&events, instance),
+        "the preparation passed"
+    );
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close host");
+}

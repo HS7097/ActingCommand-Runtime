@@ -833,6 +833,13 @@ preparation").
   (`stream_status:no_answer`, `media_support:failed:device_refused`); a word `acib` does not answer
   is not carried. It is a diagnosis only: the cause (`ios_touch_service_failed` for a tunnel built
   and a service that did not answer), the open's verdict and everything after it are unchanged.
+  Workflow #479 IOS-INPUT (0.12.136; the coordinator's rulings of 12-05): such a probe, and only
+  such a one (`ios_touch_service_failed` with no `acib_problem`), is asked again by a new child,
+  three asks in one open at most, 200 ms and then 400 ms apart, and not once the open has used more
+  than 3 s, so that the probe (at most 3.4 s and one more wait of 12 s) and the first frame (at most
+  13.4 s) stay within `CONNECTION_PREPARATION_WAIT_MS`; each ask again is one `input_ios_retried`
+  ("The input"). Every other failure of the probe ends the open at once; one that still fails ends
+  with the last ask's cause and part.
   Workflow #479 IOS-ENTRY (0.12.119): a preparation (the start's, a resume's, a
   self-check's) whose input open failed so writes that failure as its own `runtime.failed` record
   (stage `connection_preparation`) beside its `instance_preparation_finished`, whose outcome stays
@@ -934,6 +941,37 @@ preparation").
   end cannot be confirmed fences that instance alone. No
   hardware button (power and lock among them), keyboard, scroll, edge gesture or text is ever
   sent: `acib` has no command for one.
+- **An ask that pressed nothing is asked again** (Workflow #479 IOS-INPUT, since 0.12.136; the
+  coordinator's rulings of 12-05). A gesture's ask pressed nothing when its answer names a word of a
+  step before the press and its line names no `gesture` or one whose `pressed` is false: the
+  causes `ios_device_not_listed`, `ios_device_service_unreachable`, `ios_not_paired`,
+  `ios_tunnel_failed`, `ios_touch_service_failed`, `ios_touchscreen_not_listed`,
+  `ios_stream_start_failed`, `ios_hid_surfaces_failed`, `ios_clearing_failed` (the clearing lifts
+  and presses nothing), `ios_no_time_left`, `acib_deadline_passed` (`apps/acib/README.md`,
+  "Deadlines": of a touch, only before the stream) and `acib_call_refused`; or when the system could
+  not start its child (`acib_not_started`). Such an ask is asked again by a new child of the same
+  command, on the frame and orientation the gate read for that input (taken once), three asks in
+  one input at most, 200 ms and then 400 ms apart (constants of the build, not configuration), and
+  not once the input has used more than the wait of a gesture of no length (11 s). Fix round 1 (the
+  coordinator's rulings of 12-05): that reading was the gate's for that input, so after the wait and
+  before each ask again the foreground is read once more as the gate reads it, one `acib front` of
+  the same bundle and the same frame's shape, which leaves no reading for another input; only
+  `in_front` in that reading's orientation asks again. Any other answer (`not_in_front`, another
+  orientation, a read that tells nothing) or any mishap of that read ends the input with the last
+  ask's failure, its code and cause unchanged, and nothing more is written; a read whose child's end
+  cannot be confirmed leaves its resources unconfirmed beside that failure, and the instance is
+  fenced as for the gate's own read. The 11 s is judged before that read, whose time is the
+  input's: a tap with its asks again ends within 32.45 s (the 11 s, the 400 ms wait, the read's
+  10 s and the last ask's 11.05 s), and the release after a last ask whose press is not known adds
+  its own wait (11 s) as before. The kernel and the host see one input and one result (one intent,
+  one completion, the frames after it newer than its last ask). Each ask again is one warning line of
+  the daemon's log, `input_ios_retried` with `attempts` (the ask it starts) and the failed ask's
+  `ios_input_problem` (with its `acib_problem`), naming no device; nothing is recorded in the
+  ledger. An ask again that is done makes the input done; an input whose last ask fails ends as
+  above with that ask's cause. An ask whose press is not known to have ended or was made
+  (`ios_gesture_cut`, `ios_release_failed`, `ios_stream_stop_failed`, and every other way the
+  Runtime saw of a child) is never asked again, and its handling is unchanged; a refusal before
+  any child, and a reset, are not asked again.
 - **A run's frames** (`ledger` 12). A run captures through `acib` as the observations do, and each
   frame carries its geometry: the picture is its display, whole and untransformed, in the
   orientation the interface shows (a landscape application in front gives a landscape picture,
