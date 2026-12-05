@@ -5830,3 +5830,12 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_479_ios_black::ios_black_h7_a_hops_arrival_wait_goes_on_across_black_pictures",
 ]
 incident = ["#479 IOS-BLACK"]
+
+# Workflow #479 IOS-INPUT (0.12.136; the coordinator's rulings of 12-05; contracts/device-binding.md, "An iOS handset", "An ask that pressed nothing is asked again" and "The preparation"): on gate_479_ios_run's bound iOS handset with acib scripted behind the registry's own registration (its launcher's time moved by its pauses alone). A person's tap whose first acib tap answered no_time_left is asked again after 200 ms by the same command on the gate's one reading and the second presses: the receipt completed, one gate read, and the ledger holds one input intent, one commit and no input failure (h1). The start's probe that built its tunnel with a service not answering is asked again after 200 ms and the preparation passes (h2).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_479_ios_run::ios_input_h1_a_persons_tap_whose_first_ask_pressed_nothing_is_one_input_committed_once",
+    "actingcommand-runtime-host::lib::tests::gate_479_ios_run::ios_input_h2_a_probe_whose_service_did_not_answer_is_asked_again_and_the_start_prepares",
+]
+incident = ["#479 IOS-INPUT"]

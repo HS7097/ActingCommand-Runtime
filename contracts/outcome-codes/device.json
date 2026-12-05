@@ -870,6 +870,30 @@
       "description": "Workflow #503 IOS-SHOT-RETRY (contracts/device-binding.md \"An iOS handset\"): an acib screenshot child of an iOS handset's capture ended with its answer screenshot_failed (the phone's picture request failed), and the capture asks a new child, after 200 ms before its second ask and 400 ms before its third, three asks in all; attempts is the number of the ask it starts (2 or 3), acib_problem the word. It is one warning line of the daemon's log per ask again, with no device identifier, no acib error text, standard error, command line or salt; nothing is recorded in the ledger and nothing failed. A capture that has used more than 3 s asks no more. When an ask again gives the picture the frame is returned as usual; when the capture still takes no frame it ends with capture_ios_failed as before, its attempts beside the cause.",
       "common_causes": "The phone's screen capture service refused one picture request now and then while it otherwise answers.",
       "handling": "None for a line now and then. If capture_ios_failed with ios_screen_capture_failed and attempts 3 follows often, unplug and plug the phone in again, or restart it."
+    },
+    "input_ios_retried": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "device",
+      "layer": "device",
+      "uncertain": false,
+      "values": {
+        "attempts": "required",
+        "ios_input_problem": "required",
+        "acib_problem": "optional",
+        "acib_probe_part": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.136",
+      "description": "Workflow #479 IOS-INPUT (contracts/device-binding.md \"An iOS handset\", \"The input\" and \"The preparation\"; the coordinator's rulings of 12-05): an ask of an iOS handset's input failed before anything was pressed and the input asks a new acib child of the same command, on the same reading of its frame, after 200 ms before its second ask and 400 ms before its third, three asks in all. An ask pressed nothing when its answer names a word of a step before the press (the device, the tunnel, the display or HID service, the stream's start, the list of surfaces, the clearing, the time left, acib's deadline before the stream, a refused call) and no gesture or one whose pressed is false, or when the system could not start its child; of the open's acib hid-probe, only a tunnel built with a service in it not answering (ios_touch_service_failed with no acib_problem). attempts is the number of the ask it starts (2 or 3); ios_input_problem, acib_problem and acib_probe_part are the failed ask's. It is one warning line of the daemon's log per ask again, with no device identifier, no acib error text, standard error, command line or salt; nothing is recorded in the ledger and nothing failed. An input that has used more than 11 s (a probe: 3 s) asks no more. When an ask again is done the input is done; when the last ask still fails the input ends with input_ios_failed and that ask's cause, as before. A press not known to have ended is never asked again.",
+      "common_causes": "The phone was still busy right after an application was brought up, so the screen's stream did not start in time (ios_no_time_left, ios_stream_start_failed), or a service in the tunnel did not answer once.",
+      "handling": "None for a line now and then. If input_ios_failed with the same cause follows often, look at the phone and plug it in again, or restart it."
     }
   },
   "locations": {
