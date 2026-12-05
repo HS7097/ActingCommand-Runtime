@@ -19,7 +19,7 @@ pub(super) struct FakeState {
     physical_task_extent_after_input: std::sync::Mutex<Option<(u32, u32)>>,
     // Workflow #392 (`runtime-client` 22, item 19): the display's rotation the capture geometry of
     // `physical_task_geometry` records, `r0` when not set.
-    physical_task_rotation: std::sync::Mutex<Option<CaptureRotation>>,
+    physical_task_rotation: std::sync::Mutex<Option<actingcommand_contract::CaptureRotation>>,
     adb_recovery: std::sync::Mutex<Option<actingcommand_device::AdbTargetRecovery>>,
     input_selection: std::sync::Mutex<Option<actingcommand_device::InputSelectionContext>>,
     capture_selection: std::sync::Mutex<Option<actingcommand_device::CaptureSelectionContext>>,
