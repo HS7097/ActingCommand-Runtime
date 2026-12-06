@@ -20,8 +20,9 @@
 //! - 6 (H3): the rung of an instance no wake can bring back, its emulator running and the commit a
 //!   share short, passes by the commit its own Stop frees, says so, restarts, and while it is under
 //!   way no other start passes;
-//! - 7 (H3): the share not enough, another start holding the turn, the emulator read stopped or
-//!   unknown: the rung is held as before;
+//! - 7 (H3): the share not enough, the emulator read stopped or unknown: the rung is held as
+//!   before; another start holding the turn held short, the share not enough either (H8: the rung
+//!   is not behind it and is held by its own read, short);
 //! - 8 (H4): a person's control refused before its key leaves the watch's count; one granted clears
 //!   it;
 //! - 9 (H4): the watch's recognition of a running emulator whose self-check passes is told
@@ -30,6 +31,13 @@
 //!   end and the Stop through; 11 and 12 (H6), a pause that came since the Stop ends nothing and
 //!   the Stop fails `instance_held`, and without it the same Stop ends the process; 13 (H7), a rung
 //!   the credit lets through while the spacing holds is held behind another start, not short.
+//! - H8 (the coordinator's rulings of 12-07): with C's automatic start holding the turn, held short,
+//!   14, B's rung counting its own Stop goes ahead of C and restarts; 15, C is then held by the
+//!   rung's mark until B's Start returns and starts 30 s after it; 16, a pass only by the credit
+//!   names C (`commit_stop_credit_overtaken_alias`), none with no holder, and a read enough by
+//!   itself passes with no record; 17, C passed and about to start is not gone ahead of; 18, nor is
+//!   C held by where the emulator host program runs; 19, nor with B read stopped or unknown, or the
+//!   credit 0; 20 (H8-6), a claim that panics holding the turn gives it back to the next one.
 //!
 //! Tests 10 to 12 run the idle host on a step clock that, armed at the wait's bound, moves on by a
 //! read's time or holds the waiting worker there for the test.
@@ -39,8 +47,10 @@
 //! a startup package), discovery-bound to the scripted emulator with the process table of
 //! `gate_503_emu_unstop`, and Y, a direct-run instance; the scheduler's plan for X is a fixed input.
 //! The ladder hosts (6, 7) are `gate_503_mem3`'s, with `emulator_control.start_ramp_reserve_bytes`
-//! 6 GiB, reached by a person's device drill. Every wait returns as soon as what it waits for has
-//! happened; `GATE_WAIT` only bounds a broken run.
+//! 6 GiB, reached by a person's device drill. So are H8's (14 to 20), B with no idle action and C,
+//! the share 6 GiB unless a cell says otherwise; 18's provider also answers `gate_511_hostdesk2`'s
+//! scripted reads of where the emulator host program runs. Every wait returns as soon as what it
+//! waits for has happened; `GATE_WAIT` only bounds a broken run.
 
 use super::emulator_controller::{
     EmulatorCall, FAKE_EMULATOR_PORT, FakeEmulatorController, ScriptedControl, running_state,
@@ -53,11 +63,13 @@ use super::gate_503_emu_unstop::{
     virtual_machine, vm_shaped_device,
 };
 use super::gate_503_mem3::{
-    B, C, GIB, LATER_MS, LIMIT, NOW, RESERVE, SPACING_MS, assert_behind_a_start_under_way,
-    assert_commit_short, automatic_start_held, automatic_start_spaced_from_the_rung, commit_at,
-    drill, drill_ended, drill_sent, gate_count, gate_records, held_before_the_stop,
-    hold_rung_before, mem3_host, restarted,
+    B, C, Commit, GATE_READ_MS, GIB, LATER_MS, LIMIT, NOW, RESERVE, SPACING_MS,
+    assert_behind_a_start_under_way, assert_commit_short, automatic_start_held,
+    automatic_start_spaced_from_the_rung, await_started, commit_at, drill, drill_ended, drill_sent,
+    gate_count, gate_records, held_before_the_stop, hold_rung_before, mem3_host,
+    mem3_host_providing, reads, restarted, stamp,
 };
+use super::gate_511_hostdesk2::{answer, script, split, together};
 use super::gate_idle1p::{
     NOW_UNIX_MS, WAKE_UNIX_MS, X_ALIAS, emulator_starts, idle_records, kept_rows, stops,
     wake_records, x_plan_at, x_row, x_state,
@@ -69,8 +81,9 @@ use crate::idle_action::{FailedStopHold, IdleEnd, IdlePlan, IdlePlanner, IdleSte
 use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
-    EmulatorInstanceAction, EmulatorRunningState, InstanceStuckRecovery, RuntimeConfigManifest,
-    RuntimeLifecyclePhase, RuntimePayload, SchedulingPauseScope,
+    EmulatorHostPlace, EmulatorHostPlacement, EmulatorHostSide, EmulatorInstanceAction,
+    EmulatorRunningState, InstanceStuckRecovery, RuntimeConfigManifest, RuntimeLifecyclePhase,
+    RuntimePayload, SchedulingPauseScope,
 };
 use actingcommand_device::DeviceProcessPresence;
 use actingcommand_device::codes::DeviceStage;
@@ -915,9 +928,10 @@ fn emu_hang_6_a_rung_passed_by_its_own_stop_restarts_and_holds_every_other_start
 
 // 7 (H3): as before, B's rung is skipped before its Stop, stopping nothing and telling no credit:
 // the commit 8 GiB (short with the share too: recovery_emulator_start_commit_short with 8 GiB);
-// C's automatic start holding the turn (behind another); B's emulator stopped by a person, or its
-// reading unknown after a person's Stop that failed with no read after it (commit_short with
-// 12 GiB).
+// C's automatic start holding the turn, held short, the commit 8 GiB (H8: B's rung, its own Stop
+// counted, is not behind C and is held by its own read, commit_short with 8 GiB); B's emulator
+// stopped by a person, or its reading unknown after a person's Stop that failed with no read after
+// it (commit_short with 12 GiB).
 #[test]
 fn emu_hang_7_without_the_credits_help_the_rung_is_held_as_before() {
     let (b, c) = (instance_id(), instance_id());
@@ -954,8 +968,8 @@ fn emu_hang_7_without_the_credits_help_the_rung_is_held_as_before() {
     assert_commit_short(&held, 8 * GIB);
 
     let held = run(
-        "another start holds the turn",
-        SHORT_BY_A_SHARE,
+        "another start holds the turn, held short",
+        8 * GIB,
         &|host, _| {
             stop(host, C, 9_702);
             assert_eq!(host.enqueue_emulator_autostart().expect("enqueue"), 1);
@@ -964,7 +978,7 @@ fn emu_hang_7_without_the_credits_help_the_rung_is_held_as_before() {
             });
         },
     );
-    assert_behind_a_start_under_way(&held);
+    assert_commit_short(&held, 8 * GIB);
 
     let held = run("B read stopped", SHORT_BY_A_SHARE, &|host, _| {
         stop(host, B, 9_703);
@@ -1322,6 +1336,439 @@ fn emu_hang_13_a_rung_the_credit_lets_through_but_the_spacing_holds_is_behind_an
     );
     assert_eq!(gate_count(&host), 0, "no short episode");
     assert!(gate_records(&host, HostCode::RecoveryEmulatorStartStopCredited).is_empty());
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close host");
+}
+
+/// H8: the value of `recovery_emulator_start_stop_credited` that names the start it went ahead of.
+const OVERTAKEN: &str = "commit_stop_credit_overtaken_alias";
+
+/// H8: the `emulator_control` section of the ladder hosts, the share 6 GiB.
+fn credit_section() -> Value {
+    json!({"start_ramp_reserve_bytes": CREDIT})
+}
+
+/// H8: B (no idle action, so no wake can bring it back; its emulator running) and C on
+/// `gate_503_mem3`'s host, `section` added to `emulator_control` and the commit `available`. A
+/// person stopped C's emulator; C's configured start, enqueued, holds the turn and was held short
+/// at its first read, its `emulator_autostart_commit_short` told.
+struct ShortHolder {
+    host: RuntimeHost,
+    clock: Arc<ManualRuntimeClock>,
+    commit: Commit,
+    b: InstanceId,
+    b_state: Arc<FakeState>,
+    c_state: Arc<FakeState>,
+    _root: TempDir,
+}
+
+fn short_holder(available: u64, section: Value, connection: u64) -> ShortHolder {
+    short_holder_providing(available, section, connection, |provider| provider)
+}
+
+/// [`short_holder`]'s host, its fake provider adjusted by `provide`.
+fn short_holder_providing(
+    available: u64,
+    section: Value,
+    connection: u64,
+    provide: impl FnOnce(FakeProvider) -> FakeProvider,
+) -> ShortHolder {
+    let root = TempDir::new().expect("tempdir");
+    let (b, c) = (instance_id(), instance_id());
+    let (b_state, c_state) = (x_state(), x_state());
+    let clock = Arc::new(ManualRuntimeClock::new(NOW, 0));
+    let commit = commit_at(available);
+    let host = mem3_host_providing(
+        &root,
+        &clock,
+        &commit,
+        &[(B, b, &b_state, None), (C, c, &c_state, None)],
+        section,
+        |config| config,
+        provide,
+    );
+    clock.advance(LATER_MS);
+    stop(&host, C, connection);
+    assert_eq!(host.enqueue_emulator_autostart().expect("enqueue"), 1);
+    wait_until("C's short episode", || {
+        !gate_records(&host, HostCode::EmulatorAutostartCommitShort).is_empty()
+    });
+    ShortHolder {
+        host,
+        clock,
+        commit,
+        b,
+        b_state,
+        c_state,
+        _root: root,
+    }
+}
+
+/// H8: the next automatic start's claim, past the gate and its last checks with the turn in hand,
+/// waits just before its Start until the test lets it go: the first receiver says it got there,
+/// the sender lets it go.
+fn hold_before_the_start(host: &RuntimeHost) -> (mpsc::Receiver<()>, mpsc::Sender<()>) {
+    let (at_tx, at_rx) = mpsc::channel::<()>();
+    let (go_tx, go_rx) = mpsc::channel::<()>();
+    host.run_after_autostart_last_read_for_test(Box::new(move || {
+        let _ = at_tx.send(());
+        let _ = go_rx.recv_timeout(GATE_WAIT);
+    }))
+    .expect("the claim's hook");
+    (at_rx, go_tx)
+}
+
+// 14 (H8): C's automatic start holds the turn, held short at 12 GiB against the 16 GiB reserve; B's
+// emulator runs and its share is 6 GiB. B's drill: its rung, counting its own Stop, is not behind
+// C: it passes by that share (one recovery_emulator_start_stop_credited) and stops and starts B's
+// emulator. C, still short, has not started, and the one short episode is C's.
+#[test]
+fn emu_hang_14_a_rung_counting_its_own_stop_goes_ahead_of_a_start_held_short_and_restarts() {
+    let held = short_holder(SHORT_BY_A_SHARE, credit_section(), 9_141);
+
+    let events = drill(&held.host, B, 9_142);
+
+    assert!(restarted(&events), "B's rung went ahead of C and restarted");
+    assert_eq!(
+        (stops(&held.b_state), emulator_starts(&held.b_state)),
+        (1, 1),
+        "B's Stop and Start"
+    );
+    assert_eq!(
+        gate_records(&held.host, HostCode::RecoveryEmulatorStartStopCredited).len(),
+        1,
+        "passed by its own Stop"
+    );
+    assert_eq!(emulator_starts(&held.c_state), 0, "C, still short, waits");
+    assert_eq!(
+        gate_records(&held.host, HostCode::EmulatorAutostartCommitShort).len(),
+        1,
+        "C's short episode alone"
+    );
+    assert!(held.host.fatal_error().expect("runtime health").is_none());
+    held.host.close().expect("close host");
+}
+
+// 15 (H8): as in 14, B's rung went ahead of C, stopped B's emulator and is held just before its
+// Start (at 1 s). The commit is then 32 GiB and C's next read (at 6 s) finds it enough: the mark of
+// B's Start under way holds C, telling nothing. B's Start returns at 6 s; C is held by the spacing
+// at 29 999 ms after it (the commit enough with B's share too) and starts at 30 000 ms.
+#[test]
+fn emu_hang_15_the_start_gone_ahead_of_waits_for_the_rungs_start_and_then_the_spacing() {
+    let held = short_holder(SHORT_BY_A_SHARE, credit_section(), 9_151);
+    let (at, go) = hold_rung_before(&held.host, EmulatorInstanceAction::Start);
+    let ladder = drill_sent(&held.host, B, 9_152);
+    at.recv_timeout(GATE_WAIT)
+        .expect("B's rung went ahead of C, stopped and is about to start");
+    assert_eq!(
+        (stops(&held.b_state), emulator_starts(&held.b_state)),
+        (1, 0)
+    );
+
+    held.commit.available.store(32 * GIB, Ordering::Release);
+    let before = reads(&held.commit);
+    held.clock.advance(GATE_READ_MS);
+    wait_until("C's read at 6 s", || reads(&held.commit) > before);
+    assert_eq!(
+        emulator_starts(&held.c_state),
+        0,
+        "C held while B's Start has not returned"
+    );
+    assert!(
+        gate_records(&held.host, HostCode::EmulatorAutostartCommitReady).is_empty(),
+        "held as the spacing holds: nothing told"
+    );
+
+    go.send(()).expect("B's rung goes on");
+    let events = drill_ended(&held.host, B, ladder);
+    assert!(restarted(&events), "B's rung restarted");
+    let b_started = LATER_MS + GATE_READ_MS;
+    assert_eq!(
+        stamp(&held.host),
+        Some(b_started),
+        "B's Start returned at 6 s"
+    );
+    assert_eq!(emulator_starts(&held.c_state), 0, "C held by the spacing");
+    let before = reads(&held.commit);
+    held.clock.advance(SPACING_MS - 1);
+    wait_until("C's read at 29 999 ms after B's Start", || {
+        reads(&held.commit) > before
+    });
+    assert_eq!(emulator_starts(&held.c_state), 0, "held at 29 999 ms");
+    held.clock.advance(1);
+    await_started(&held.host, C);
+    assert_eq!(emulator_starts(&held.c_state), 1, "C's Start");
+    assert_eq!(
+        stamp(&held.host),
+        Some(b_started + SPACING_MS),
+        "30 s after B's Start returned"
+    );
+    assert!(held.host.fatal_error().expect("runtime health").is_none());
+    held.host.close().expect("close host");
+}
+
+// 16 (H8): B's rung passed by its own Stop's share ahead of C, held short at 12 GiB: its
+// recovery_emulator_start_stop_credited, under B, names C (commit_stop_credit_overtaken_alias)
+// beside the read, the reserve and the credit. With no start holding the turn the same pass names
+// none. With C held short at its read of 12 GiB and the commit 20 GiB at B's own read, enough by
+// itself, B's rung passes ahead of C and restarts with no such record.
+#[test]
+fn emu_hang_16_a_pass_only_by_the_credit_names_the_start_it_went_ahead_of_and_only_then() {
+    let held = short_holder(SHORT_BY_A_SHARE, credit_section(), 9_161);
+    drill(&held.host, B, 9_162);
+    let credited = gate_records(&held.host, HostCode::RecoveryEmulatorStartStopCredited);
+    let [record] = &credited[..] else {
+        panic!("one recovery_emulator_start_stop_credited");
+    };
+    assert_eq!(record.instance, Some(held.b));
+    for (key, expected) in [
+        ("alias", json!(B)),
+        ("commit_available_bytes", json!(SHORT_BY_A_SHARE)),
+        ("commit_reserve_bytes", json!(RESERVE)),
+        ("commit_stop_credit_bytes", json!(CREDIT)),
+        (OVERTAKEN, json!(C)),
+    ] {
+        assert_eq!(value(&record.outcome, key), Some(expected), "{key}");
+    }
+    held.host.close().expect("close host");
+
+    // No start holds the turn.
+    let root = TempDir::new().expect("tempdir");
+    let (b_state, c_state) = (x_state(), x_state());
+    let clock = Arc::new(ManualRuntimeClock::new(NOW, 0));
+    let commit = commit_at(SHORT_BY_A_SHARE);
+    let host = mem3_host(
+        &root,
+        &clock,
+        &commit,
+        &[
+            (B, instance_id(), &b_state, None),
+            (C, instance_id(), &c_state, None),
+        ],
+        credit_section(),
+        |config| config,
+    );
+    clock.advance(LATER_MS);
+    drill(&host, B, 9_163);
+    let credited = gate_records(&host, HostCode::RecoveryEmulatorStartStopCredited);
+    let [record] = &credited[..] else {
+        panic!("one recovery_emulator_start_stop_credited with no holder");
+    };
+    assert_eq!(value(&record.outcome, OVERTAKEN), None, "no start to name");
+    host.close().expect("close host");
+
+    // The read enough by itself.
+    let held = short_holder(SHORT_BY_A_SHARE, credit_section(), 9_164);
+    held.commit.available.store(20 * GIB, Ordering::Release);
+    let events = drill(&held.host, B, 9_165);
+    assert!(restarted(&events), "B's rung went ahead of C by its read");
+    assert_eq!(
+        (stops(&held.b_state), emulator_starts(&held.b_state)),
+        (1, 1)
+    );
+    assert!(
+        gate_records(&held.host, HostCode::RecoveryEmulatorStartStopCredited).is_empty(),
+        "no record of a credit"
+    );
+    assert!(held.host.fatal_error().expect("runtime health").is_none());
+    held.host.close().expect("close host");
+}
+
+// 17 (H8): C, held short at 12 GiB, reads 32 GiB at 6 s and passes the gate: with the turn in hand
+// it is held just before its Start. The commit is then 12 GiB again; B's drill: its rung, counting
+// its own Stop, is behind C, about to start (recovery_emulator_start_behind_another, no
+// retry_after_ms), reading nothing, stopping nothing and telling no credit. C then starts.
+#[test]
+fn emu_hang_17_a_start_that_passed_and_is_about_to_start_is_not_gone_ahead_of() {
+    let held = short_holder(SHORT_BY_A_SHARE, credit_section(), 9_171);
+    let (passed, go) = hold_before_the_start(&held.host);
+    held.commit.available.store(32 * GIB, Ordering::Release);
+    held.clock.advance(GATE_READ_MS);
+    passed
+        .recv_timeout(GATE_WAIT)
+        .expect("C passed the gate and is about to start");
+    held.commit
+        .available
+        .store(SHORT_BY_A_SHARE, Ordering::Release);
+
+    let before = reads(&held.commit);
+    let events = drill(&held.host, B, 9_172);
+
+    assert_eq!(reads(&held.commit), before, "the rung read nothing");
+    assert_eq!(stops(&held.b_state), 0, "nothing stopped");
+    assert_behind_a_start_under_way(&held_before_the_stop(&events));
+    assert!(gate_records(&held.host, HostCode::RecoveryEmulatorStartStopCredited).is_empty());
+    go.send(()).expect("C goes on");
+    await_started(&held.host, C);
+    assert_eq!(emulator_starts(&held.c_state), 1, "C's Start");
+    assert!(held.host.fatal_error().expect("runtime health").is_none());
+    held.host.close().expect("close host");
+}
+
+/// H8, 18: the one running emulator on `background` while the host program, beside which a new one
+/// would land, is on `Default`: misplaced (the read `gate_511_hostdesk2`'s person's restart meets).
+fn misplaced() -> EmulatorHostPlacement {
+    EmulatorHostPlacement {
+        host: EmulatorHostPlace::OnDesktop {
+            desktop: "Default".to_owned(),
+        },
+        emulators: vec![EmulatorHostSide {
+            desktop: "background".to_owned(),
+            instance_indices: vec![2],
+            unnumbered: 0,
+        }],
+        service_duplicated: false,
+        runtime_desktop: Some("Default".to_owned()),
+    }
+}
+
+// 18 (H8): the provider reads every emulator beside the host program. C, held short at 12 GiB,
+// reads at 6 s the emulators split and is held there (emulator_autostart_host_split), before the
+// gate; at 11 s it reads them misplaced and tells that change (emulator_autostart_host_misplaced).
+// That record comes on a later tick of C's than the one the split first held, after that tick's
+// end and after the 11 s read itself, so nothing of C's is under way when the test goes on. The
+// danger is then gone for any new read, C keeping its own until 5 s have passed; B's drill: its
+// rung, counting its own Stop, is behind C (recovery_emulator_start_behind_another, no
+// retry_after_ms), reading nothing, stopping nothing and telling no credit.
+#[test]
+fn emu_hang_18_a_start_held_by_where_the_host_program_runs_is_not_gone_ahead_of() {
+    let placements = script(vec![together()]);
+    let placement_reads = Arc::new(AtomicUsize::new(0));
+    let held = short_holder_providing(SHORT_BY_A_SHARE, credit_section(), 9_181, |provider| {
+        provider.with_emulator_host_script(Arc::clone(&placements), Arc::clone(&placement_reads))
+    });
+    answer(&placements, vec![split()]);
+    held.clock.advance(GATE_READ_MS);
+    wait_until("C held by the split", || {
+        !gate_records(&held.host, HostCode::EmulatorAutostartHostSplit).is_empty()
+    });
+    // The split's record is written before the tick that read it has ended; the change's record,
+    // on C's next tick, only once that tick's read is done.
+    answer(&placements, vec![misplaced()]);
+    held.clock.advance(GATE_READ_MS);
+    wait_until("C told the danger changed at 11 s", || {
+        !gate_records(&held.host, HostCode::EmulatorAutostartHostMisplaced).is_empty()
+    });
+    answer(&placements, vec![together()]);
+
+    let before = reads(&held.commit);
+    let events = drill(&held.host, B, 9_182);
+
+    assert_eq!(reads(&held.commit), before, "the rung read nothing");
+    assert_eq!(stops(&held.b_state), 0, "nothing stopped");
+    assert_behind_a_start_under_way(&held_before_the_stop(&events));
+    assert!(gate_records(&held.host, HostCode::RecoveryEmulatorStartStopCredited).is_empty());
+    assert_eq!(emulator_starts(&held.c_state), 0, "C held");
+    assert!(held.host.fatal_error().expect("runtime health").is_none());
+    held.host.close().expect("close host");
+}
+
+// 19 (H8): C's automatic start holds the turn, held short at 12 GiB, and B's rung counts nothing
+// for its own Stop: B's emulator stopped by a person, its reading unknown after a person's Stop
+// that failed, or start_ramp_reserve_bytes 0. Each: B's rung is behind C
+// (recovery_emulator_start_behind_another, no retry_after_ms), reading nothing, stopping nothing
+// and telling no credit.
+#[test]
+fn emu_hang_19_a_rung_whose_own_stop_counts_nothing_stays_behind_a_start_held_short() {
+    let run = |what: &str, section: Value, before_the_drill: &dyn Fn(&RuntimeHost, &FakeState)| {
+        let held = short_holder(SHORT_BY_A_SHARE, section, 9_191);
+        before_the_drill(&held.host, held.b_state.as_ref());
+        let (stops_before, reads_before) = (stops(&held.b_state), reads(&held.commit));
+
+        let events = drill(&held.host, B, 9_192);
+
+        assert_eq!(
+            reads(&held.commit),
+            reads_before,
+            "{what}: the rung read nothing"
+        );
+        assert_eq!(
+            stops(&held.b_state),
+            stops_before,
+            "{what}: nothing stopped"
+        );
+        assert!(
+            gate_records(&held.host, HostCode::RecoveryEmulatorStartStopCredited).is_empty(),
+            "{what}: no credit"
+        );
+        assert_behind_a_start_under_way(&held_before_the_stop(&events));
+        assert!(held.host.fatal_error().expect("runtime health").is_none());
+        held.host.close().expect("close host");
+    };
+
+    run("B read stopped", credit_section(), &|host, _| {
+        stop(host, B, 9_193);
+        assert!(matches!(
+            instance_status(host, B).emulator_state(),
+            EmulatorRunningState::Off { .. }
+        ));
+    });
+    run("B read unknown", credit_section(), &|host, b_state| {
+        b_state.emulator.script_control(
+            STOP,
+            ScriptedControl::Failed {
+                stage: DeviceStage::MumuManagerControlExit.location(),
+                exit_code: Some(1),
+                last_state: None,
+                device_process_present: Some(DeviceProcessPresence::Unknown),
+            },
+        );
+        let failed = control(host, B, STOP, 9_194);
+        assert_eq!(failed.state(), RuntimeReceiptState::Failed, "{failed:?}");
+        assert_eq!(
+            instance_status(host, B).emulator_state(),
+            EmulatorRunningState::Unknown
+        );
+    });
+    run("the credit 0", json!({}), &|_, _| {});
+}
+
+/// H8-6: the panic of an autostart claim with the start turn in hand (run by the hook just before
+/// its Start).
+fn panic_with_the_turn() {
+    panic!("an autostart claim panics with the start turn in hand");
+}
+
+// 20 (H8-6): B and C, in that order, have their emulators started by the Runtime, both stopped by a
+// person, the commit 32 GiB. Their configured starts are enqueued; B's claim takes the turn,
+// passes the gate and, just before its Start, panics. Its worker catches the panic (panic_caught
+// under B) and the turn is given back: C's claim takes it and starts C's emulator. B's is not
+// started.
+#[test]
+fn emu_hang_20_a_claim_that_panics_holding_the_turn_gives_it_back() {
+    let root = TempDir::new().expect("tempdir");
+    let (b, c) = (instance_id(), instance_id());
+    let (b_state, c_state) = (x_state(), x_state());
+    let clock = Arc::new(ManualRuntimeClock::new(NOW, 0));
+    let commit = commit_at(32 * GIB);
+    let host = mem3_host(
+        &root,
+        &clock,
+        &commit,
+        &[(B, b, &b_state, None), (C, c, &c_state, None)],
+        json!({}),
+        |config| config,
+    );
+    clock.advance(LATER_MS);
+    stop(&host, B, 9_201);
+    stop(&host, C, 9_202);
+    host.run_after_autostart_last_read_for_test(Box::new(panic_with_the_turn))
+        .expect("the claim's hook");
+
+    assert_eq!(host.enqueue_emulator_autostart().expect("enqueue"), 2);
+    await_started(&host, C);
+
+    assert_eq!(emulator_starts(&c_state), 1, "C's Start");
+    assert_eq!(
+        emulator_starts(&b_state),
+        0,
+        "B's claim ended before its Start"
+    );
+    wait_until("B's panic recorded", || {
+        failed_codes(&host, b, 0)
+            .iter()
+            .any(|code| code == "panic_caught")
+    });
     assert!(host.fatal_error().expect("runtime health").is_none());
     host.close().expect("close host");
 }

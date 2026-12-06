@@ -182,6 +182,21 @@
 //! (`recovery_emulator_start_behind_another`), not as short. A claim and the rung that asks after
 //! its Stop count none.
 //!
+//! EMU-HANG H8 (0.12.140; the coordinator's rulings of 12-07: the rung counting its own Stop was
+//! still held behind an automatic start that held the turn while it waited for the very commit the
+//! hung emulator held, and neither ever moved). The gate remembers whether the claim that holds
+//! the turn was held short at its latest ask (`StartGateMemory::holder_short`): set or cleared by
+//! each of its asks under the turn's lock (a pass clears it there), cleared when where the emulator
+//! host program runs holds it before the gate and when it leaves the turn. A rung whose own Stop
+//! is counted (asked before its Stop, its emulator read running, a credit above 0) is not held
+//! behind such a holder: it is decided as with no holder (another rung's Start under way, the
+//! read, the credit, the spacing), and a pass marks its Start under way as any pass does, so the
+//! holder it went ahead of is held by that mark until its Start returns and then by the spacing. A
+//! pass only the credit allowed names that holder (`commit_stop_credit_overtaken_alias`); a read
+//! enough by itself passes as any pass, telling nothing more. A holder not held short (passed and
+//! about to start, held by where the host program runs) holds the rung as before. H8-6: a claim's
+//! seat in the turn (`TurnSeat`) is left however the claim ends, a panic's unwinding included.
+//!
 //! #503 MEM-R (0.12.105; register §1.561): relief below the gate (`emulator_relief`) reads the
 //! commit with the gate's own read (`read_commit`) and keeps its memory with the gate's
 //! (`relief_memory`); the emulator it stops is started again only by an automatic start, which this
@@ -320,7 +335,11 @@ type RungControlHook = (
 /// the instance whose emulator-restart rung passed the gate while its Start has not returned (set
 /// at the pass, cleared by that Start's return or by `RungStartMark`'s drop). #503 MEM-4: and,
 /// for each emulator whose Start of any kind returned and that no Stop has returned stopped since,
-/// when its latest Start returned (on the Runtime's monotonic clock). Memory only.
+/// when its latest Start returned (on the Runtime's monotonic clock). EMU-HANG H8: and the instance
+/// of the claim that holds the turn while the gate held it short at its latest ask (`holder_short`:
+/// set or cleared at each of its asks under the turn's lock, a pass clearing it there; cleared
+/// when where the emulator host program runs holds it before the gate, and when it leaves the
+/// turn). Memory only.
 #[derive(Default)]
 struct StartGateMemory {
     last_start_returned_ms: Option<u64>,
@@ -328,6 +347,7 @@ struct StartGateMemory {
     reads_failing: bool,
     rung_starting: Option<InstanceId>,
     ramping: BTreeMap<InstanceId, u64>,
+    holder_short: Option<InstanceId>,
 }
 
 /// #503 MEM-4: the share the gate adds to its reserve for the emulators just started: how many it
@@ -389,12 +409,14 @@ enum GateVerdict {
     /// the Start may go on because the read plus the commit its own Stop frees (`credit_bytes`,
     /// `emulator_control.start_ramp_reserve_bytes`) reaches the reserve (and the share), which the
     /// read alone does not; nothing else holds it. The read, the reserve and the share as `Short`
-    /// carries them.
+    /// carries them. EMU-HANG H8: `overtaken`, the instance of the claim that holds the turn, held
+    /// short at its latest ask, which the rung went ahead of; none when no claim held the turn.
     Credited {
         sample: CommitSample,
         reserve_bytes: u64,
         ramp: Option<RampShare>,
         credit_bytes: u64,
+        overtaken: Option<InstanceId>,
     },
 }
 
@@ -464,6 +486,42 @@ impl Drop for RungStartMark<'_> {
             .unwrap_or_else(PoisonError::into_inner);
         if turn.gate.rung_starting == Some(self.instance_id) {
             turn.gate.rung_starting = None;
+        }
+    }
+}
+
+/// EMU-HANG H8-6 (the coordinator's rulings of 12-07): an autostart claim's seat in the start turn,
+/// taken on its worker before it enters the turn (`run_autostart_claim`). Where the claim returns,
+/// `leave` gives the turn back as before, its lock's failure answered. Should the claim unwind
+/// instead (a panic, which its worker catches), the drop gives it back, so no turn stays with a
+/// claim that is gone; before, it stayed until the instance's next autostart claim ran to its end,
+/// and every other automatic start and every rung waited behind it.
+struct TurnSeat<'a> {
+    shared: &'a HostShared,
+    /// The claim's place in the turn, until it has left.
+    position: Option<usize>,
+}
+
+impl TurnSeat<'_> {
+    /// The claim ended: it gives the turn back (`AutostartTurn::leave`).
+    fn leave(mut self) -> RuntimeHostResult<()> {
+        match self.position.take() {
+            Some(position) => self.shared.autostart_turn(|turn| turn.leave(position)),
+            None => Ok(()),
+        }
+    }
+}
+
+impl Drop for TurnSeat<'_> {
+    fn drop(&mut self) {
+        if let Some(position) = self.position.take() {
+            // As `RungStartMark`'s drop: a poisoned turn is reported by every other caller of the
+            // turn's lock, and the seat is left all the same.
+            self.shared
+                .emulator_autostart_turn
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .leave(position);
         }
     }
 }
@@ -560,6 +618,7 @@ impl StartGateMemory {
                     reserve_bytes: settings.commit_reserve_bytes,
                     ramp,
                     credit_bytes,
+                    overtaken: None,
                 },
                 note,
             );
@@ -665,8 +724,14 @@ impl AutostartTurn {
 
     /// #503 MEM-3: what holds the ladder's rung behind another start under way: an automatic start
     /// that holds the turn, or (fix round 1) another rung's Start under way; none when neither.
-    fn rung_behind(&self) -> Option<GateVerdict> {
-        if self.holder.is_some() {
+    /// EMU-HANG H8 (the coordinator's rulings of 12-07): a rung whose own Stop is counted
+    /// (`counts_own_stop`: it asks before its Stop, its emulator read running, with a credit above
+    /// 0) is not held behind a holder the gate held short at its latest ask
+    /// (`StartGateMemory::holder_short`): a restart stops before it starts, so it takes no commit
+    /// a start held for want of commit is waiting for. Another rung's Start under way still holds
+    /// it.
+    fn rung_behind(&self, counts_own_stop: bool) -> Option<GateVerdict> {
+        if self.holder.is_some() && !(counts_own_stop && self.gate.holder_short.is_some()) {
             Some(GateVerdict::Turn)
         } else if self.gate.rung_starting.is_some() {
             Some(GateVerdict::RungStarting)
@@ -689,10 +754,11 @@ impl AutostartTurn {
     }
 
     /// The claim at `position` released, handed off or yielded: it gives the turn back and
-    /// contends no longer.
+    /// contends no longer. EMU-HANG H8: whether the gate held it short goes with its turn.
     fn leave(&mut self, position: usize) {
         if self.holder == Some(position) {
             self.holder = None;
+            self.gate.holder_short = None;
         }
         self.contenders.remove(&position);
     }
@@ -1171,8 +1237,8 @@ impl HostShared {
     }
 
     /// W-2: a granted autostart claim on its instance's worker. It contends for the start turn
-    /// while it holds its key, and leaves it however it ends. Only a failure the Runtime does not
-    /// survive is returned.
+    /// while it holds its key, and leaves it however it ends (EMU-HANG H8-6: its `TurnSeat`, a
+    /// panic's unwinding included). Only a failure the Runtime does not survive is returned.
     pub(super) fn run_autostart_claim(
         &self,
         pending: &PendingAutostart,
@@ -1186,10 +1252,14 @@ impl HostShared {
         if pending.recognize {
             return self.hold_recognition_claim(pending, key);
         }
+        let seat = TurnSeat {
+            shared: self,
+            position: Some(pending.position),
+        };
         let held = self
             .autostart_turn(|turn| turn.enter(pending.position))
             .and_then(|()| self.hold_autostart_claim(pending, key));
-        let turn = self.autostart_turn(|turn| turn.leave(pending.position));
+        let turn = seat.leave();
         held.and(turn)
     }
 
@@ -2009,7 +2079,9 @@ impl HostShared {
     /// (`host_placement_holds`, with the claim's `placement` reads): a danger state holds the claim
     /// as the gate does, before the gate is asked. HOSTDESK-3: once both let the claim go on, the
     /// host program is placed on the setting's desktop (`place_emulator_host`), which holds
-    /// nothing; a recognition starts nothing and places nothing.
+    /// nothing; a recognition starts nothing and places nothing. EMU-HANG H8: held there, the claim
+    /// is no longer one the gate holds short (`StartGateMemory::holder_short` cleared), so a rung
+    /// stays behind it.
     fn start_gate_open(
         &self,
         pending: &PendingAutostart,
@@ -2020,6 +2092,7 @@ impl HostShared {
             .host_placement_holds(pending.instance_id, &pending.instance_alias, placement)?
             .is_some()
         {
+            self.autostart_turn(|turn| turn.gate.holder_short = None)?;
             return Ok(false);
         }
         let open = self
@@ -2047,7 +2120,12 @@ impl HostShared {
     /// commit seam consults no gate. EMU-HANG H3: an asker whose own Stop frees an emulator's commit
     /// (`GateAsker::own_stop`) is decided with `emulator_control.start_ramp_reserve_bytes` in
     /// effect as its credit (`StartGateMemory::decide`), and a pass by it (`Credited`) marks its
-    /// Start under way as any rung's pass does.
+    /// Start under way as any rung's pass does. EMU-HANG H8: the keys are read first, so that such
+    /// a rung with a credit above 0 is not held behind a holder of the turn the gate held short at
+    /// its latest ask (`AutostartTurn::rung_behind`), in either look; its pass only by the credit
+    /// then names that holder (`GateVerdict::Credited`'s `overtaken`). The holder's own ask sets or
+    /// clears `StartGateMemory::holder_short` by its verdict under the same lock as the verdict,
+    /// so a holder that passes is behind no rung's look from that moment.
     fn start_gate(
         &self,
         asker: GateAsker<'_>,
@@ -2059,10 +2137,18 @@ impl HostShared {
             return Ok((GateVerdict::Open, None));
         }
         let rung = turn == GateTurn::Rung;
-        if rung && let Some(behind) = self.autostart_turn(|held| held.rung_behind())? {
+        let settings = self.emulator_start_gate_settings()?;
+        let credit_bytes = if asker.own_stop {
+            settings.ramp_reserve_bytes
+        } else {
+            0
+        };
+        let counts_own_stop = credit_bytes > 0;
+        if rung
+            && let Some(behind) = self.autostart_turn(|held| held.rung_behind(counts_own_stop))?
+        {
             return Ok((behind, None));
         }
-        let settings = self.emulator_start_gate_settings()?;
         let now_ms = self.monotonic_ms()?;
         let mut fresh = false;
         if settings.commit_reserve_bytes == 0 {
@@ -2076,16 +2162,11 @@ impl HostShared {
             fresh = true;
         }
         let latest = reads.latest;
-        let credit_bytes = if asker.own_stop {
-            settings.ramp_reserve_bytes
-        } else {
-            0
-        };
         let (verdict, note) = self.autostart_turn(|held| {
-            if rung && let Some(behind) = held.rung_behind() {
+            if rung && let Some(behind) = held.rung_behind(counts_own_stop) {
                 return (behind, None);
             }
-            let (verdict, note) = held.gate.decide(
+            let (mut verdict, note) = held.gate.decide(
                 now_ms,
                 settings,
                 asker.instance_id,
@@ -2093,8 +2174,18 @@ impl HostShared {
                 fresh,
                 credit_bytes,
             );
-            if rung && verdict.passes() {
-                held.gate.rung_starting = Some(asker.instance_id);
+            if rung {
+                if verdict.passes() {
+                    held.gate.rung_starting = Some(asker.instance_id);
+                }
+                // EMU-HANG H8: past `rung_behind`, a holder of the turn is one held short.
+                if let GateVerdict::Credited { overtaken, .. } = &mut verdict {
+                    *overtaken = held.holder.and(held.gate.holder_short);
+                }
+            } else {
+                // EMU-HANG H8: the holder's verdict, under the verdict's own lock.
+                held.gate.holder_short =
+                    matches!(verdict, GateVerdict::Short { .. }).then_some(asker.instance_id);
             }
             (verdict, note)
         })?;
@@ -2129,7 +2220,12 @@ impl HostShared {
     /// its Stop with its emulator read running, so its Stop frees what its Start takes; a pass only
     /// that credit allowed (`Credited`) is a `Pass` all the same and records
     /// `recovery_emulator_start_stop_credited` (`record_rung_start_credited`). Held, the outcome is
-    /// what it is without the credit.
+    /// what it is without the credit. EMU-HANG H8 (the coordinator's rulings of 12-07): with a
+    /// credit above 0 the rung is not held behind a holder of the turn the gate held short at its
+    /// latest ask (`start_gate`); a pass only the credit allowed then names it on that record
+    /// (`commit_stop_credit_overtaken_alias`), a pass the read allowed by itself tells nothing
+    /// more, and a rung held there is held by what holds it (the read, the spacing, another
+    /// rung's Start under way).
     pub(super) fn rung_start_gate(
         &self,
         instance_id: InstanceId,
@@ -2161,19 +2257,28 @@ impl HostShared {
                 reserve_bytes,
                 ramp,
                 credit_bytes,
+                overtaken,
             } => {
-                self.record_rung_start_credited(
-                    instance_id,
-                    with_ramp_share(
-                        Outcome::new(HostCode::RecoveryEmulatorStartStopCredited)
-                            .alias(alias)
-                            .commit_available_bytes(sample.available_bytes)
-                            .commit_limit_bytes(sample.limit_bytes)
-                            .commit_reserve_bytes(reserve_bytes)
-                            .commit_stop_credit_bytes(credit_bytes),
-                        ramp,
-                    ),
-                )?;
+                let mut outcome = with_ramp_share(
+                    Outcome::new(HostCode::RecoveryEmulatorStartStopCredited)
+                        .alias(alias)
+                        .commit_available_bytes(sample.available_bytes)
+                        .commit_limit_bytes(sample.limit_bytes)
+                        .commit_reserve_bytes(reserve_bytes)
+                        .commit_stop_credit_bytes(credit_bytes),
+                    ramp,
+                );
+                if let Some(holder) = overtaken {
+                    // EMU-HANG H8: the holder of the turn this pass went ahead of, by its alias.
+                    let holder_alias =
+                        lock(&self.registered_instances, HostLocation::RunRecoveryLadder)?
+                            .get(&holder)
+                            .map(|instance| instance.instance_alias.clone());
+                    if let Some(holder_alias) = holder_alias {
+                        outcome = outcome.commit_stop_credit_overtaken_alias(holder_alias);
+                    }
+                }
+                self.record_rung_start_credited(instance_id, outcome)?;
                 self.place_emulator_host(instance_id, alias, true)?;
                 return Ok(RungGate::Pass(mark));
             }

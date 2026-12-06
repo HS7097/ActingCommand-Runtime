@@ -95,6 +95,8 @@ outcome_keys! {
     commit_ramp_count: integer,
     // EMU-HANG H3: the commit the ladder's emulator-restart rung counts its own Stop to free.
     commit_stop_credit_bytes: integer,
+    // EMU-HANG H8: the automatic start, held short, whose turn that rung went ahead of.
+    commit_stop_credit_overtaken_alias: name,
     // Workflow #511 HOSTDESK-2: where the emulator host program runs, as a start decision read it.
     desktop: name,
     landing_desktop: name,
