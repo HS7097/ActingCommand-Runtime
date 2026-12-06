@@ -16,15 +16,18 @@
 // - `v5b_t2_page_detection_and_a_plan_see_the_page_the_variant_shows`: on that frame
 //   `detect-page`, `current-page` and `observe` see the page that forbids the badge without the
 //   option and the page that requires it with `handset_a`, and `ensure --dry-run` to that page
-//   finds the instance already there.
+//   finds the instance already there; `layout probe`, which searches the whole frame, finds the
+//   badge's image best where the mark lies without the option (the package's own badge is the
+//   mark's picture) and where the badge lies with `handset_a`.
 // - `v5b_t3_each_offline_row_names_the_variants_only_when_given`: on a frame of the package's own
-//   images, each of the ten rows that take the option answers `template_variants` with it and has
-//   no such member without it, `recognize` otherwise the same; through `serve --stdio --front mcp`
-//   `recognize` takes the member `template_variants`.
-// - `v5b_t4_a_list_off_the_instance_keys_rule_is_refused`: a name with a capital on each of the ten
-//   rows is `validation_failed` naming the option `not_recognised`, before anything is read; five
-//   names are `out_of_range` (1 to 4), a name twice `repeated`, an empty name `not_recognised`,
-//   four names are taken; the `--capture` forms of the four verbs refuse it `conflicting`.
+//   images, each of the eleven rows that take the option answers `template_variants` with it and
+//   has no such member without it, `recognize` otherwise the same; through `serve --stdio --front
+//   mcp` `recognize` takes the member `template_variants`.
+// - `v5b_t4_a_list_off_the_instance_keys_rule_is_refused`: a name with a capital on each of the
+//   eleven rows is `validation_failed` naming the option `not_recognised`, before anything is read;
+//   five names are `out_of_range` (1 to 4), a name twice `repeated`, an empty name `not_recognised`,
+//   four names are taken; the `--capture` forms of the four verbs refuse it `conflicting` (`layout
+//   probe` has no capture form).
 // - `v5b_t5_package_check_answers_how_far_each_variant_covers_the_templates`: a package with two
 //   variants answers `template_variants` `{templates: 2, variants: [{handset_a, covers 1},
 //   {tablet_b, covers 2}]}`; the same package without them answers the members it answered
@@ -33,7 +36,9 @@
 //   the image's path.
 // The packages and frames are synthetic and neutral: 8 x 8 checkerboards of black and white, each
 // searched in exactly its own 8 x 8, so that a checkerboard and its inverse never match (a score of
-// 0) and an image matches itself (a score of 1). No Runtime, no device, no OCR model, no clock.
+// 0) and an image matches itself (a score of 1); the layout probe, which searches the whole frame,
+// meets an exact match only where the image itself lies. No Runtime, no device, no OCR model, no
+// clock.
 
 use super::*;
 use crate::cli_module::{self, serve};
@@ -481,9 +486,9 @@ impl Isolated {
     }
 }
 
-/// The ten rows that take the option, each by the words of a line that evaluates a frame of the
+/// The eleven rows that take the option, each by the words of a line that evaluates a frame of the
 /// package's own images and answers.
-const ROWS: [&[&str]; 10] = [
+const ROWS: [&[&str]; 11] = [
     &["observe"],
     &["--dry-run", "do", "ui/free"],
     &["--dry-run", "ensure", ENTRY_PAGE],
@@ -494,7 +499,19 @@ const ROWS: [&[&str]; 10] = [
     &["current-page"],
     &["--dry-run", "tap-target", "ui/free"],
     &["--dry-run", "navigate", "--to", ENTRY_PAGE],
+    &["layout", "probe"],
 ];
+
+/// The badge's mark on the entry page of a `layout probe` answer.
+fn probed_badge(answer: &Value) -> Value {
+    answer["pages"]
+        .as_array()
+        .and_then(|pages| pages.iter().find(|page| page["page"] == ENTRY_PAGE))
+        .and_then(|page| page["marks"].as_array())
+        .and_then(|marks| marks.iter().find(|mark| mark["id"] == BADGE))
+        .cloned()
+        .unwrap_or_else(|| panic!("no badge mark on the entry page: {answer}"))
+}
 
 #[test]
 fn v5b_t1_a_reader_reads_the_variant_image_in_the_order_given() {
@@ -585,6 +602,25 @@ fn v5b_t2_page_detection_and_a_plan_see_the_page_the_variant_shows() {
     );
     assert_eq!(plan["state"], json!("already_at_target"), "{plan}");
     assert_eq!(plan[TEMPLATE_VARIANTS_MEMBER], json!([HANDSET]), "{plan}");
+
+    // The layout probe searches the whole frame with the badge's image: the package's own, which
+    // is the mark's picture too, is best where the mark lies; `handset_a`'s is best where the badge
+    // lies.
+    let probe = ["layout", "probe", "--page", ENTRY_PAGE];
+    let own = context.answered(&scene, &package, &probe, None);
+    assert_eq!(probed_badge(&own)["best"]["x"], json!(MARK_AT), "{own}");
+    assert!(own.get(TEMPLATE_VARIANTS_MEMBER).is_none(), "{own}");
+    let handset = context.answered(&scene, &package, &probe, Some(HANDSET));
+    assert_eq!(
+        probed_badge(&handset)["best"]["x"],
+        json!(BADGE_AT),
+        "{handset}"
+    );
+    assert_eq!(
+        handset[TEMPLATE_VARIANTS_MEMBER],
+        json!([HANDSET]),
+        "{handset}"
+    );
 }
 
 #[test]

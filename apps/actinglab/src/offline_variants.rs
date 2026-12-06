@@ -8,9 +8,9 @@
 //! names them. The package is read as it is prepared for such an instance: each template from the
 //! first variant, in the order given, under which the package holds an image of it, else from its
 //! own path ([`package_for_variants`]). The readings that take it are the six readers
-//! (`recognize`, `detect-page`, `current-page`, `is-visible`, `tap-target`, `navigate`) and the
-//! `--scene` paths of `observe`, `do`, `ensure` and `wait`; their `--capture` paths refuse it
-//! (`conflicting`). Without the option every reading and every answer is as before.
+//! (`recognize`, `detect-page`, `current-page`, `is-visible`, `tap-target`, `navigate`), `layout
+//! probe` and the `--scene` paths of `observe`, `do`, `ensure` and `wait`; their `--capture` paths
+//! refuse it (`conflicting`). Without the option every reading and every answer is as before.
 
 use super::{CliError, CliOutcome, FlagArgs};
 use crate::flag_args::reads::ReadPart;
@@ -28,7 +28,8 @@ pub(super) const TEMPLATE_VARIANTS_FLAG: &str = "--template-variants";
 /// answer without the option has it.
 pub(super) const TEMPLATE_VARIANTS_MEMBER: &str = "template_variants";
 
-/// The part of the read lists of the six readers that reads [`TEMPLATE_VARIANTS_FLAG`].
+/// The part of the read lists of the six readers and `layout probe` that reads
+/// [`TEMPLATE_VARIANTS_FLAG`].
 pub(super) const TEMPLATE_VARIANTS_READS: ReadPart = ReadPart {
     options: &[TEMPLATE_VARIANTS_FLAG],
     switches: &[],

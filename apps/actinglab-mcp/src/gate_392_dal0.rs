@@ -7,10 +7,10 @@
 //! - `dal0_t8_the_layout_probe_is_offered_as_ac_layout_probe`: in the tools this build generates
 //!   from the operation table it embeds, `ac_layout_probe` is offered, its row served by a `serve`
 //!   child, listed with the authoring module, read-only and not destructive; its input schema lists
-//!   exactly `scene`, `package`, `zip`, `page`, `tolerance_px` and (#479 TPL-ALLOW)
-//!   `template_allowance_milli`, in that order, `scene` alone required, `tolerance_px` an integer
-//!   from 0 with the default 4, `template_allowance_milli` one from 0 with the default 0. No
-//!   Runtime, no clock.
+//!   exactly `scene`, `package`, `zip`, `page`, `tolerance_px`, (#479 TPL-ALLOW)
+//!   `template_allowance_milli` and (Workflow #392 V5b) `template_variants`, in that order, `scene`
+//!   alone required, `tolerance_px` an integer from 0 with the default 4,
+//!   `template_allowance_milli` one from 0 with the default 0. No Runtime, no clock.
 
 use crate::tools::{self, Catalog, Listing, Serving};
 use actingcommand_contract::outcome::Outcome;
@@ -50,7 +50,8 @@ fn dal0_t8_the_layout_probe_is_offered_as_ac_layout_probe() {
         .as_object()
         .map(|properties| properties.keys().cloned().collect::<Vec<_>>())
         .unwrap_or_default();
-    // #479 TPL-ALLOW: and the template allowance, after the tolerance.
+    // #479 TPL-ALLOW: and the template allowance, after the tolerance. Workflow #392 V5b: and the
+    // template variants, after the allowance.
     assert_eq!(
         names,
         [
@@ -59,7 +60,8 @@ fn dal0_t8_the_layout_probe_is_offered_as_ac_layout_probe() {
             "zip",
             "page",
             "tolerance_px",
-            "template_allowance_milli"
+            "template_allowance_milli",
+            "template_variants"
         ],
         "{schema}"
     );

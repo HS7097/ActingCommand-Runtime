@@ -2542,11 +2542,11 @@ side names them; the Runtime derives none from a device.
   instance whose frame it is, held to this key's rule (`validation_failed`: `out_of_range` with
   `range_min` and `range_max` for more than four names, `not_recognised` for a name off the rule,
   `repeated` for one written twice, `value_missing`): `recognize`, `detect-page`, `current-page`,
-  `is-visible`, `tap-target` and `navigate`, and the `--scene` paths of `observe`, `do`, `ensure`
-  and `wait` (a `--capture` path refuses it, `conflicting`). The package is read as it is prepared
-  for such an instance, each template by the same choice, and an answer given the option carries
-  `template_variants`, the names given; without it every answer is as before. `layout probe` does
-  not take it yet.
+  `is-visible`, `tap-target`, `navigate` and `layout probe`, and the `--scene` paths of `observe`,
+  `do`, `ensure` and `wait` (a `--capture` path refuses it, `conflicting`). The package is read as
+  it is prepared for such an instance, each template by the same choice (the layout probe searches
+  with the image so chosen), and an answer given the option carries `template_variants`, the names
+  given; without it every answer is as before.
 - **Records.** Nothing new is recorded: the instance's row in `config.parameters.instance` and the
   run's admitted content hash say which image each template was read from.
 - **Older Runtimes** refuse a file that names it (the entry's `execution` member denies unknown

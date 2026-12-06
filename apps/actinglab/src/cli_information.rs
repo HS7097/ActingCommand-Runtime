@@ -261,7 +261,8 @@ pub(super) fn help_data() -> Value {
         package,
         "--page <id> (one page of the package; without it every page)",
         "--tolerance-px <n> (how far a mark may lie from a place and still be at it; default 4)",
-        allowance
+        allowance,
+        variants
     ]);
     help
 }
