@@ -81,8 +81,9 @@ use crate::idle_action::{FailedStopHold, IdleEnd, IdlePlan, IdlePlanner, IdleSte
 use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
-    EmulatorInstanceAction, EmulatorRunningState, InstanceStuckRecovery, RuntimeConfigManifest,
-    RuntimeLifecyclePhase, RuntimePayload, SchedulingPauseScope,
+    EmulatorHostPlace, EmulatorHostPlacement, EmulatorHostSide, EmulatorInstanceAction,
+    EmulatorRunningState, InstanceStuckRecovery, RuntimeConfigManifest, RuntimeLifecyclePhase,
+    RuntimePayload, SchedulingPauseScope,
 };
 use actingcommand_device::DeviceProcessPresence;
 use actingcommand_device::codes::DeviceStage;
@@ -1604,10 +1605,30 @@ fn emu_hang_17_a_start_that_passed_and_is_about_to_start_is_not_gone_ahead_of() 
     held.host.close().expect("close host");
 }
 
+/// H8, 18: the one running emulator on `background` while the host program, beside which a new one
+/// would land, is on `Default`: misplaced (the read `gate_511_hostdesk2`'s person's restart meets).
+fn misplaced() -> EmulatorHostPlacement {
+    EmulatorHostPlacement {
+        host: EmulatorHostPlace::OnDesktop {
+            desktop: "Default".to_owned(),
+        },
+        emulators: vec![EmulatorHostSide {
+            desktop: "background".to_owned(),
+            instance_indices: vec![2],
+            unnumbered: 0,
+        }],
+        service_duplicated: false,
+        runtime_desktop: Some("Default".to_owned()),
+    }
+}
+
 // 18 (H8): the provider reads every emulator beside the host program. C, held short at 12 GiB,
 // reads at 6 s the emulators split and is held there (emulator_autostart_host_split), before the
-// gate. The split is then gone for any new read, C keeping its own until 5 s have passed; B's
-// drill: its rung, counting its own Stop, is behind C (recovery_emulator_start_behind_another, no
+// gate; at 11 s it reads them misplaced and tells that change (emulator_autostart_host_misplaced).
+// That record comes on a later tick of C's than the one the split first held, after that tick's
+// end and after the 11 s read itself, so nothing of C's is under way when the test goes on. The
+// danger is then gone for any new read, C keeping its own until 5 s have passed; B's drill: its
+// rung, counting its own Stop, is behind C (recovery_emulator_start_behind_another, no
 // retry_after_ms), reading nothing, stopping nothing and telling no credit.
 #[test]
 fn emu_hang_18_a_start_held_by_where_the_host_program_runs_is_not_gone_ahead_of() {
@@ -1620,6 +1641,13 @@ fn emu_hang_18_a_start_held_by_where_the_host_program_runs_is_not_gone_ahead_of(
     held.clock.advance(GATE_READ_MS);
     wait_until("C held by the split", || {
         !gate_records(&held.host, HostCode::EmulatorAutostartHostSplit).is_empty()
+    });
+    // The split's record is written before the tick that read it has ended; the change's record,
+    // on C's next tick, only once that tick's read is done.
+    answer(&placements, vec![misplaced()]);
+    held.clock.advance(GATE_READ_MS);
+    wait_until("C told the danger changed at 11 s", || {
+        !gate_records(&held.host, HostCode::EmulatorAutostartHostMisplaced).is_empty()
     });
     answer(&placements, vec![together()]);
 
