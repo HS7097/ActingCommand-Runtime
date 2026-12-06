@@ -70,6 +70,7 @@ use actingcommand_contract::SchedulingPauseReason;
 use actingcommand_contract::outcome::{CauseRelation, Outcome};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
+use std::path::Path;
 
 /// How one INST-2 step ended.
 pub(crate) enum StepEnd {
@@ -193,7 +194,8 @@ pub(crate) fn step(
         // Workflow #453 S9: the rescue module's `vision place`.
         StepKind::VisionFile => super::vision::file_step(operation, n),
         // Workflow #513 B1-2: the apply of the rescue module's `instance add` without a restart.
-        StepKind::ApplyChange => super::instance_change::apply_step(operation, n, loaded),
+        // Workflow #513 B1-3b: and of its `instance remove`, whose hand-back notes its failure.
+        StepKind::ApplyChange => super::instance_change::apply_step(operation, n, loaded, notes),
         // #503 INST-KEEP: the end of an update that succeeded.
         StepKind::Prune => super::keep::step(operation, n),
         _ => Err(state_invalid(
@@ -284,6 +286,14 @@ fn pause(
                 let refused = match super::config_swap::instructions_refusal(operation, loaded) {
                     Ok(refused) => refused,
                     Err(failure) => Some(failure),
+                };
+                // Workflow #513 B1-3b (the coordinator's ruling 90): `instance remove`, its target
+                // held, refuses a live file another hand changed since its candidate was composed,
+                // its pause handed back with nothing swapped.
+                let refused = if refused.is_some() {
+                    refused
+                } else {
+                    super::config_swap::base_moved(operation)
                 };
                 if let Some(refusal) = refused {
                     operation.progress(n, evidence)?;
@@ -1220,16 +1230,32 @@ pub(crate) fn hand_back_own(
     notes: &mut Vec<Outcome>,
     runtime_down: bool,
 ) -> Result<Map<String, Value>, Outcome> {
+    hand_back_own_at(operation, &loaded.state_root, notes, runtime_down, &[])
+}
+
+/// [`hand_back_own`] to the Runtime of `state_root`. Workflow #513 B1-3b: the instances `also`
+/// count as paused by the hold besides those its journals record (`instance remove`'s target, which
+/// its `op resume` may have held again and whose pause step's record its undo sets aside first,
+/// `super::instance_change`), so their pause with the hold's reason, and only such a pause, is
+/// handed back too; every other call passes none.
+pub(crate) fn hand_back_own_at(
+    operation: &Operation<'_>,
+    state_root: &Path,
+    notes: &mut Vec<Outcome>,
+    runtime_down: bool,
+    also: &[String],
+) -> Result<Map<String, Value>, Outcome> {
     let command = operation.journal().kind.location();
     let paths = operation.paths().clone();
     let Some(reason) = hold_of(operation.journal()) else {
         return Ok(hold_kept(&paths, None, runtime_down));
     };
-    let owned = owned_hold(operation.host(), &paths, &reason, Some(operation.journal()))?
+    let mut owned = owned_hold(operation.host(), &paths, &reason, Some(operation.journal()))?
         .unwrap_or_default();
+    owned.paused.extend(also.iter().cloned());
     match hold::release_own(
         operation.host().runtime(),
-        &loaded.state_root,
+        state_root,
         command,
         &reason,
         &owned,
@@ -1687,8 +1713,12 @@ pub(crate) fn finish(
             )));
         }
     };
+    // Workflow #513 B1-3b (the coordinator's ruling 93): the hold of `instance remove` went with the
+    // instance its apply removed (or that the next start of its file does not hold): none stays.
+    let hold_gone = super::instance_change::removes(&journal);
     if let Some(reason) = &reason
         && !released
+        && !hold_gone
         && matches!(
             journal.kind,
             OperationKind::Update

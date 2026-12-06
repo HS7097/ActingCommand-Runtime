@@ -24,7 +24,7 @@ use actingcommand_lab_ops::initiator::Initiator;
 use actingcommand_runtime_client::{ClientCode, RuntimeClient, SchedulingPauseAnswer};
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::OpenOptions;
 use std::path::Path;
 use std::time::Duration;
@@ -128,7 +128,9 @@ impl RuntimeSeen {
 /// each bound handset's link (`links`: the `device.link` instance fact's state by instance id,
 /// `contracts/runtime-fact-store.md`; an instance with none is not listed). Fix round 1: read from
 /// the snapshot's records by [`config_seen`], the key the contract's, which the runtime host writes
-/// by.
+/// by. Workflow #513 B1-3b (the coordinator's ruling 93): and the aliases the held pauses' fact
+/// (`host.scheduling_pause`, [`SCHEDULING_PAUSE_FACT_KEY`]) has an instance row of (`paused`), the
+/// pause table a removal's checks find no row of its alias in.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct ConfigSeen {
     pub(crate) instructions: Vec<(String, String)>,
@@ -137,7 +139,15 @@ pub(crate) struct ConfigSeen {
     pub(crate) instruction_rows: Vec<Value>,
     pub(crate) selection: Option<String>,
     pub(crate) links: BTreeMap<String, String>,
+    pub(crate) paused: BTreeSet<String>,
 }
+
+/// Workflow #513 B1-3b: the runtime fact of the held scheduling pauses (`contracts/scheduling-pause.md`,
+/// "Persistence, no expiry"; scope Runtime, a record list, one row per held pause, an instance's
+/// row naming it by `instance_alias`), as the runtime host writes it.
+const SCHEDULING_PAUSE_FACT_KEY: &str = "host.scheduling_pause";
+/// The member of a pause row that names its instance (absent on the global pause's row).
+const PAUSE_ROW_ALIAS: &str = "instance_alias";
 
 /// Workflow #513 B1-H2 fix round 1 (the coordinator's ruling 64 of 12-05): what the records of a
 /// runtime fact snapshot say of the configuration ([`ConfigSeen`]), with nothing else read: each
@@ -189,6 +199,12 @@ pub(crate) fn config_seen(records: &[RuntimeFactRecord]) -> Result<ConfigSeen, O
         {
             // Workflow #513 B1-2: the file the Runtime uses.
             seen.selection = scalar_text(row.get("config_sha256"));
+        } else if record.key == SCHEDULING_PAUSE_FACT_KEY {
+            // Workflow #513 B1-3b: each instance a held pause's row names.
+            seen.paused.extend(
+                rows.iter()
+                    .filter_map(|row| scalar_text(row.get(PAUSE_ROW_ALIAS))),
+            );
         }
     }
     seen.instructions.sort();

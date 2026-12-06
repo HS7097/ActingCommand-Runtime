@@ -36,10 +36,13 @@ pub(crate) mod host;
 // Workflow #421 INST-5 (first slice): the rescue module's `instance add`, its candidate.
 pub(crate) mod instance_add;
 // Workflow #513 B1-2: the rescue module's `instance add` applied by a running Runtime, without a
-// restart: its dry run, its step `apply_change` and the undo's refusal after it.
+// restart: its dry run, its step `apply_change` and the undo's refusal after it (Workflow #513
+// B1-3b: and its `instance remove`'s).
 pub(crate) mod instance_change;
 // Workflow #479 INST-H: the rescue module's `instance device`, its candidate.
 pub(crate) mod instance_device;
+// Workflow #513 B1-3b: the rescue module's `instance remove`, its candidate.
+pub(crate) mod instance_remove;
 pub(crate) mod journal;
 // #503 INST-KEEP: the `prune` step that ends an update that succeeded.
 pub(crate) mod keep;
@@ -250,6 +253,10 @@ mod gate_513_b1_2;
 // running Runtime with its binding file swapped in first, its ways back, `op resume` and `undo`.
 #[cfg(test)]
 mod gate_513_b1_h2;
+// Test-only: Workflow #513 B1-3b, the rescue module's `instance remove` applied by a running Runtime
+// without a restart: its refusals, its hold of one instance, `op resume` and `undo`.
+#[cfg(test)]
+mod gate_513_b1_3b;
 // Test-only: Workflow #437 AG-2, the rescue module's `instance add` and `instance device` of an
 // Android handset in a device group: the first member without a restart, every other on the
 // restart path, `op resume` and `undo` between its two swaps.

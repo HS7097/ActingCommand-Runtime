@@ -3626,3 +3626,26 @@ tests = [
     "actingcommand-actingd::bin:actingcommand-actingd::instance_change::tests::b1_3a_unit_a_removed_group_member_takes_the_restart_path",
 ]
 incident = ["#513 B1-3a"]
+
+# Workflow #513 B1-3b (0.12.139; the coordinator's work order and rulings 88 to 98 on board #513; contracts/install-cli.md, "Removing an instance"), the Lab's rescue module on fake roots whose Runtime manifest declares runtime-client [12, 21] and a fake Runtime that judges ApplyInstanceChange from the root's files: instance remove asks the dry run, pauses the target alone with instance.removing (no global pause, the other instance untouched), then asks the apply of the new file's hash and nothing else; the steps check_config, dry_run, pause, apply; one config_replace journal (pause, stage_file, swap_file, apply_change with remove true); the three checks pass (not registered, no pause row, the new file selected) and no hold stays; the file loses the entry and its row alone (t1). A dry run refused unsupported_change, not_single_instance or subsystems_changed (t2 to t4), one the Runtime does not know, a root whose Runtime declares 20 (interface_edge, nothing asked) and no Runtime running (t5) each refuse with the live file as it was, nothing paused or journalled, next naming config replace of the candidate (the file without the instance). An apply refused instance_not_quiet puts the file back and hands back the operation's own pause, another party's pause of the other instance kept (t6). An apply with no answer leaves the new file, the pause and the journal, next naming op resume (t7); op resume with the new file in use checks and ends sending nothing (t8), with the old file sends the apply again, holding the target again first when its pause was lifted (t9), and with no Runtime ends unchecked naming up alone, or, a refusal recorded, puts the file back and ends with it, the pause kept and release-hold named (t10). undo before the apply puts the file back and hands the pause back (t11); after the apply, unfinished or finished, it is refused change_applied with next naming instance add of the alias again and nothing moved, with the Runtime running (t12) and stopped (t13). A live file changed after the candidate was composed is config_base_changed in the pause step, the pause just set handed back (t14). An alias the configuration has not is instance_invalid, nothing written or asked (t15). A target another party paused is removed with no pause of the operation's own set or left, and a refused apply leaves that party's pause (t16). No device, no sleep.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-rescue::lib::install::gate_513_b1_3b::b13b_t1_the_removal_holds_its_target_alone_and_applies",
+    "actingcommand-lab-rescue::lib::install::gate_513_b1_3b::b13b_t2_a_dry_run_refused_unsupported_change_is_refused",
+    "actingcommand-lab-rescue::lib::install::gate_513_b1_3b::b13b_t3_a_dry_run_refused_not_single_instance_is_refused",
+    "actingcommand-lab-rescue::lib::install::gate_513_b1_3b::b13b_t4_a_dry_run_refused_subsystems_changed_is_refused",
+    "actingcommand-lab-rescue::lib::install::gate_513_b1_3b::b13b_t5_a_runtime_that_cannot_be_asked_is_refused",
+    "actingcommand-lab-rescue::lib::install::gate_513_b1_3b::b13b_t6_an_apply_refused_not_quiet_puts_the_file_back_and_releases_its_own_pause",
+    "actingcommand-lab-rescue::lib::install::gate_513_b1_3b::b13b_t7_an_apply_with_no_answer_leaves_the_file_and_the_pause",
+    "actingcommand-lab-rescue::lib::install::gate_513_b1_3b::b13b_t8_op_resume_with_the_new_file_in_use_checks_and_ends",
+    "actingcommand-lab-rescue::lib::install::gate_513_b1_3b::b13b_t9_op_resume_with_the_old_file_holds_the_target_and_applies",
+    "actingcommand-lab-rescue::lib::install::gate_513_b1_3b::b13b_t10_op_resume_with_no_runtime_ends_by_what_the_journal_holds",
+    "actingcommand-lab-rescue::lib::install::gate_513_b1_3b::b13b_t11_undo_before_the_apply_puts_the_file_back_and_releases_the_pause",
+    "actingcommand-lab-rescue::lib::install::gate_513_b1_3b::b13b_t12_undo_after_the_apply_is_refused_while_the_runtime_runs",
+    "actingcommand-lab-rescue::lib::install::gate_513_b1_3b::b13b_t13_undo_after_the_apply_is_refused_with_no_runtime",
+    "actingcommand-lab-rescue::lib::install::gate_513_b1_3b::b13b_t14_a_live_file_changed_since_the_candidate_refuses_and_releases_the_pause",
+    "actingcommand-lab-rescue::lib::install::gate_513_b1_3b::b13b_t15_an_alias_the_configuration_has_not_is_refused",
+    "actingcommand-lab-rescue::lib::install::gate_513_b1_3b::b13b_t16_a_target_paused_by_another_party_keeps_that_pause",
+]
+incident = ["#513 B1-3b"]

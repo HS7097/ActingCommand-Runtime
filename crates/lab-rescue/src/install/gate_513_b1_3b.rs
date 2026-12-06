@@ -1,0 +1,1242 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// Workflow #513 B1-3b (the coordinator's work order and rulings 88 to 98 on board #513;
+// contracts/install-cli.md, "Removing an instance"): the rescue module's `instance remove` on a fake
+// root whose Runtime manifest declares `runtime-client` [12, 21], with a fake Runtime that judges
+// `ApplyInstanceChange` from the root's own files (`FakeChange`; the one registered instance the
+// file has no entry of is the instance removed). The Runtime runs `neutral.a` and `neutral.b`; the
+// tests remove `neutral.a`.
+// - `b13b_t1_the_removal_holds_its_target_alone_and_applies`: the dry run, the pause of the target
+//   alone with `instance.removing`, the apply of the new file's hash, and nothing else asked; the
+//   steps `check_config`, `dry_run`, `pause`, `apply`; the three checks pass; the other instance
+//   and the global scope are not paused; the file loses the entry and its row alone; one journal
+//   (pause, stage, swap, apply) whose hold is gone with the instance;
+// - `b13b_t2_a_dry_run_refused_unsupported_change_is_refused`,
+//   `b13b_t3_a_dry_run_refused_not_single_instance_is_refused`,
+//   `b13b_t4_a_dry_run_refused_subsystems_changed_is_refused` (ruling 88): refused
+//   `config_refused_by_target` with the Runtime's refusal as its cause, the live file as it was,
+//   nothing paused or journalled, `next` naming `config replace` of the candidate;
+// - `b13b_t5_a_runtime_that_cannot_be_asked_is_refused` (ruling 88): a Runtime that does not know
+//   the request alike; one that declares 20 is not asked (`interface_edge`, the edge in `edges`);
+//   none running is `runtime_not_running`; each naming `config replace` of the candidate;
+// - `b13b_t6_an_apply_refused_not_quiet_puts_the_file_back_and_releases_its_own_pause` (ruling 91):
+//   the file put back, the operation's own pause handed back, another instance's pause of another
+//   party kept, the refusal its end;
+// - `b13b_t7_an_apply_with_no_answer_leaves_the_file_and_the_pause` (ruling 92): the file new, the
+//   target still held, the journal unfinished, `next` naming `op resume`;
+// - `b13b_t8_op_resume_with_the_new_file_in_use_checks_and_ends`,
+//   `b13b_t9_op_resume_with_the_old_file_holds_the_target_and_applies`,
+//   `b13b_t10_op_resume_with_no_runtime_ends_by_what_the_journal_holds` (ruling 94);
+// - `b13b_t11_undo_before_the_apply_puts_the_file_back_and_releases_the_pause`,
+//   `b13b_t12_undo_after_the_apply_is_refused_while_the_runtime_runs`,
+//   `b13b_t13_undo_after_the_apply_is_refused_with_no_runtime` (ruling 95);
+// - `b13b_t14_a_live_file_changed_since_the_candidate_refuses_and_releases_the_pause` (ruling 90);
+// - `b13b_t15_an_alias_the_configuration_has_not_is_refused`;
+// - `b13b_t16_a_target_paused_by_another_party_keeps_that_pause` (ruling 98): done, no row of the
+//   operation left; refused, the other party's pause not released.
+// The machine is the fake host of `fixture.rs` with its fake Runtime and fake clock: no device, no
+// emulator, no sleep; every root is a temporary folder with neutral files.
+
+use super::fixture::{
+    BuildSpec, C1, FakeChange, FakeHost, OnceHook, Skip, code, live_root, run, sha256_hex, tree,
+    word, write_json,
+};
+use super::host::RunningImage;
+use crate::agent_channel::Answer as Answered;
+use crate::rescue::{self, Context};
+use actingcommand_lab_ops::initiator::Initiator;
+use serde_json::{Map, Value, json};
+use std::fs;
+use std::path::{Path, PathBuf};
+use tempfile::TempDir;
+
+/// The initiator the tests run the module as.
+const WORD: Initiator = Initiator::LabRescue;
+const GAME: &str = "neutral-game";
+const SERVER: &str = "neutral-server";
+const HOST_ID: &str = "neutral.host";
+/// The instance the tests remove, and the other one.
+const TARGET: &str = "neutral.a";
+const OTHER: &str = "neutral.b";
+const ID_A: &str = "instance_0000000000000000000000000000000a";
+const ID_B: &str = "instance_0000000000000000000000000000000b";
+/// The removal's pause reason, and another party's.
+const REMOVING: &str = "instance.removing";
+const PERSON: &str = "neutral.person";
+/// The `runtime-client` range of a Runtime that applies a change, and of one before it.
+const APPLIES: [u64; 2] = [12, 21];
+const BEFORE: [u64; 2] = [12, 20];
+
+fn entry(alias: &str, instance_id: &str, index: u16) -> Value {
+    json!({
+        "alias": alias,
+        "instance_id": instance_id,
+        "instance_index": index,
+        "touch_backend": "neutral-touch",
+        "capture_backend": "neutral-capture",
+    })
+}
+
+fn row(alias: &str) -> Value {
+    json!({
+        "instance_id": alias,
+        "server_id": SERVER,
+        "game_id": GAME,
+        "host_id": HOST_ID,
+        "available": true,
+        "capability_operation_ids": ["operation.neutral"],
+        "preferred_task_ids": [],
+    })
+}
+
+/// The hash of the root's configuration file, as a request names it.
+fn file_hash(root: &Path) -> String {
+    let bytes = fs::read(root.join("actingd.config.json")).expect("the configuration");
+    format!("sha256:{}", sha256_hex(&bytes))
+}
+
+/// A root whose live build is C1 declaring `runtime-client` `client`, adopted, whose configuration
+/// has the emulator instances [`TARGET`] (index 0) and [`OTHER`] (index 1) in both places. The
+/// Runtime runs both, knows their ids, reads the root's files for `ApplyInstanceChange` and uses
+/// the live file (`config.selection`).
+fn running(base: &Path, name: &str, host: &FakeHost, client: [u64; 2]) -> PathBuf {
+    let mut build = BuildSpec::new(C1);
+    for half in [&mut build.runtime, &mut build.tools] {
+        half.speaks["runtime-client"] = json!(client);
+    }
+    let root = live_root(base, name, &build);
+    let config_path = root.join("actingd.config.json");
+    let mut config: Value =
+        serde_json::from_slice(&fs::read(&config_path).expect("the configuration")).expect("JSON");
+    config["instances"] = json!([entry(TARGET, ID_A, 0), entry(OTHER, ID_B, 1)]);
+    config["policy"] = json!({
+        "facts": {
+            "ledger_position": 0,
+            "fact_snapshot_id": "neutral",
+            "facts": [],
+            "outcomes": [],
+            "tasks": [],
+            "instances": [row(TARGET), row(OTHER)],
+        },
+        "resources": {
+            "pools": [],
+            "hosts": [{
+                "host_id": HOST_ID,
+                "cpu_available_milli": 1000,
+                "gpu_available_milli": 1000,
+                "io_available_milli": 1000,
+            }],
+        },
+    });
+    write_json(&config_path, &config);
+    let adopted = run(host, &["adopt", "--root", word(&root)]);
+    assert_eq!(code(&adopted), "install_command_done", "{adopted:?}");
+    host.runtime.boot(&[TARGET, OTHER]);
+    for (alias, id) in [(TARGET, ID_A), (OTHER, ID_B)] {
+        host.runtime
+            .instance_ids
+            .borrow_mut()
+            .insert(alias.to_owned(), id.to_owned());
+    }
+    *host.runtime.change_root.borrow_mut() = Some(root.clone());
+    *host.runtime.selection.borrow_mut() = Some(file_hash(&root));
+    root
+}
+
+/// The rescue row `name` with `params` on `root`, as [`WORD`]; its one line and exit code.
+fn rescue_line(host: &FakeHost, root: &Path, name: &str, params: Value) -> (Value, u8) {
+    let config = root.join("actingd.config.json");
+    let state_root = actingcommand_lab_ops::locate::configured_state_root(&config)
+        .expect("the configured state root");
+    let location = rescue::location_of(root, &config, &state_root);
+    let context = Context {
+        host,
+        location: &location,
+        initiator: WORD,
+    };
+    let params = match params {
+        Value::Object(params) => params,
+        _ => Map::new(),
+    };
+    match rescue::answer_with(&context, name, &params) {
+        Answered::Line(exit) => (exit.line.expect("an encoded line"), exit.code),
+        other => panic!("{name}: a line, not {other:?}"),
+    }
+}
+
+/// `instance remove` of `alias`.
+fn remove_alias(host: &FakeHost, root: &Path, alias: &str) -> (Value, u8) {
+    rescue_line(host, root, "instance remove", json!({"alias": alias}))
+}
+
+/// `instance remove` of [`TARGET`].
+fn remove(host: &FakeHost, root: &Path) -> (Value, u8) {
+    remove_alias(host, root, TARGET)
+}
+
+fn top_code(line: &Value) -> &str {
+    line["outcome"]["code"].as_str().unwrap_or_default()
+}
+
+fn top_value<'a>(line: &'a Value, key: &str) -> &'a Value {
+    &line["outcome"]["values"][key]
+}
+
+/// The outcome of `code` in `outcome` or in a link below it.
+fn link_of<'a>(outcome: &'a Value, code: &str) -> Option<&'a Value> {
+    if outcome["code"] == code {
+        return Some(outcome);
+    }
+    outcome["causes"]
+        .as_array()?
+        .iter()
+        .find_map(|link| link_of(link, code))
+}
+
+/// Every journal of the root, by operation id.
+fn journals(root: &Path) -> Vec<(String, Value)> {
+    let directory = root.join("install").join("operations");
+    let Ok(entries) = fs::read_dir(&directory) else {
+        return Vec::new();
+    };
+    let mut found = entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let id = name.strip_suffix(".json")?.to_owned();
+            id.starts_with("op-").then(|| {
+                let journal = serde_json::from_slice(&fs::read(entry.path()).expect("a journal"))
+                    .expect("journal JSON");
+                (id, journal)
+            })
+        })
+        .collect::<Vec<_>>();
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    found
+}
+
+/// The journals written since `before`.
+fn new_journals(root: &Path, before: &[(String, Value)]) -> Vec<(String, Value)> {
+    journals(root)
+        .into_iter()
+        .filter(|(id, _)| !before.iter().any(|(known, _)| known == id))
+        .collect()
+}
+
+/// The journal `id` of the root as it is now.
+fn journal_of(root: &Path, id: &str) -> Value {
+    journals(root)
+        .into_iter()
+        .find(|(known, _)| known == id)
+        .map(|(_, journal)| journal)
+        .unwrap_or_else(|| panic!("the journal {id}"))
+}
+
+/// Each step of a journal: its kind and its state, in order.
+fn step_kinds(journal: &Value) -> Vec<(&str, &str)> {
+    journal["steps"]
+        .as_array()
+        .expect("the steps")
+        .iter()
+        .map(|step| {
+            (
+                step["kind"].as_str().unwrap_or_default(),
+                step["state"].as_str().unwrap_or_default(),
+            )
+        })
+        .collect()
+}
+
+/// The step of `kind` of a journal.
+fn step_of<'a>(journal: &'a Value, kind: &str) -> &'a Value {
+    journal["steps"]
+        .as_array()
+        .expect("the steps")
+        .iter()
+        .find(|step| step["kind"] == kind)
+        .unwrap_or_else(|| panic!("a step {kind}: {journal}"))
+}
+
+/// What the fake Runtime was asked, in order.
+fn calls(host: &FakeHost) -> Vec<String> {
+    host.runtime.calls.borrow().clone()
+}
+
+/// The words of each request asked, its hash left out.
+fn request_words(host: &FakeHost) -> Vec<String> {
+    calls(host)
+        .iter()
+        .map(|call| {
+            call.rsplit_once(" sha256:")
+                .map_or(call.as_str(), |(words, _)| words)
+                .to_owned()
+        })
+        .collect()
+}
+
+/// The configuration file's document.
+fn config_of(root: &Path) -> Value {
+    serde_json::from_slice(&fs::read(root.join("actingd.config.json")).expect("the configuration"))
+        .expect("JSON")
+}
+
+/// `config` without the entry and the row of `alias`.
+fn without(config: &Value, alias: &str) -> Value {
+    let mut expected = config.clone();
+    for (pointer, member) in [
+        ("/instances", "alias"),
+        ("/policy/facts/instances", "instance_id"),
+    ] {
+        if let Some(Value::Array(items)) = expected.pointer_mut(pointer) {
+            items.retain(|item| item[member] != alias);
+        }
+    }
+    expected
+}
+
+/// The names of the steps of an answer, in order.
+fn step_names(line: &Value) -> Vec<&str> {
+    line["steps"]
+        .as_array()
+        .expect("the steps")
+        .iter()
+        .filter_map(|step| step["step"].as_str())
+        .collect()
+}
+
+/// The step `name` of an answer.
+fn step_named<'a>(line: &'a Value, name: &str) -> &'a Value {
+    line["steps"]
+        .as_array()
+        .expect("the steps")
+        .iter()
+        .find(|step| step["step"] == name)
+        .unwrap_or_else(|| panic!("a step {name}: {line}"))
+}
+
+/// Whether an operation is unfinished on the root.
+fn unfinished(root: &Path) -> bool {
+    root.join("install").join("current.json").exists()
+}
+
+/// Whether the fake Runtime registers `alias`.
+fn registered(host: &FakeHost, alias: &str) -> bool {
+    host.runtime
+        .instances
+        .borrow()
+        .iter()
+        .any(|instance| instance.alias == alias)
+}
+
+/// Whether any instance the fake Runtime registers shows the removal's pause.
+fn any_removing(host: &FakeHost) -> bool {
+    host.runtime.instances.borrow().iter().any(|instance| {
+        instance
+            .pause
+            .as_ref()
+            .is_some_and(|pause| pause.reason.as_str() == REMOVING)
+    })
+}
+
+/// Another hand's change of a file: one more line end.
+fn touch(path: &Path) {
+    let mut bytes = fs::read(path).expect("the file");
+    bytes.push(b'\n');
+    fs::write(path, bytes).expect("rewrite the file");
+}
+
+/// Ruling 88: a refusal before anything is held or swapped, `next` naming `config replace` of the
+/// candidate: a file beside the live one, the configuration without [`TARGET`].
+fn assert_way_out(line: &Value, root: &Path, old: &Value) {
+    let form = line["next"]["config_replace"]
+        .as_array()
+        .unwrap_or_else(|| panic!("next names config replace: {line}"));
+    assert_eq!(form.len(), 3, "{line}");
+    assert_eq!(form[..2], [json!("config"), json!("replace")], "{line}");
+    let file = PathBuf::from(form[2].as_str().expect("the candidate's path"));
+    assert_eq!(
+        fs::canonicalize(file.parent().expect("its folder")).expect("the folder"),
+        fs::canonicalize(root).expect("the root"),
+        "{line}"
+    );
+    let candidate: Value =
+        serde_json::from_slice(&fs::read(&file).expect("the candidate")).expect("its JSON");
+    assert_eq!(candidate, without(old, TARGET), "{line}");
+}
+
+/// Ruling 88: a dry run refused with `problem` refuses the command and changes nothing.
+fn assert_dry_run_refused(problem: &'static str) {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let root = running(temp.path(), "refused", &host, APPLIES);
+    let bytes = fs::read(root.join("actingd.config.json")).expect("the configuration");
+    let old = config_of(&root);
+    let before = journals(&root);
+    host.runtime
+        .changes
+        .borrow_mut()
+        .push_back(FakeChange::Refused(problem));
+    let (line, exit) = remove(&host, &root);
+    assert_eq!(exit, 1, "{problem}: {line}");
+    assert_eq!(top_code(&line), "install_command_refused", "{line}");
+    assert_eq!(
+        top_value(&line, "operation"),
+        "install_instance_remove",
+        "{line}"
+    );
+    assert_eq!(
+        top_value(&line, "install_refusal"),
+        "config_refused_by_target",
+        "{line}"
+    );
+    let refused = link_of(&line["outcome"], "instance_change_refused").expect("the refusal");
+    assert_eq!(
+        refused["values"]["instance_change_problem"], problem,
+        "{line}"
+    );
+    assert_eq!(step_names(&line), ["check_config", "dry_run"], "{line}");
+    assert_way_out(&line, &root, &old);
+    // The live file, the journals and the Runtime as they were; nothing paused.
+    assert_eq!(
+        fs::read(root.join("actingd.config.json")).expect("the configuration"),
+        bytes
+    );
+    assert!(new_journals(&root, &before).is_empty());
+    assert!(!unfinished(&root));
+    assert_eq!(request_words(&host), ["dry run"], "{problem}");
+    assert_eq!(host.runtime.pause_of(TARGET), None);
+    assert!(registered(&host, TARGET));
+}
+
+#[test]
+fn b13b_t1_the_removal_holds_its_target_alone_and_applies() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let root = running(temp.path(), "removed", &host, APPLIES);
+    let old = config_of(&root);
+    let old_bytes = fs::read(root.join("actingd.config.json")).expect("the configuration");
+    let before = journals(&root);
+
+    let (line, exit) = remove(&host, &root);
+    assert_eq!(exit, 0, "{line}");
+    assert_eq!(top_code(&line), "install_command_done", "{line}");
+    assert_eq!(
+        top_value(&line, "operation"),
+        "install_instance_remove",
+        "{line}"
+    );
+    assert_eq!(top_value(&line, "alias"), TARGET, "{line}");
+    assert_eq!(top_value(&line, "game"), GAME, "{line}");
+    assert_eq!(line["runtime_running"], json!(true), "{line}");
+    assert_eq!(
+        step_names(&line),
+        ["check_config", "dry_run", "pause", "apply"],
+        "{line}"
+    );
+    let dry_run = &step_named(&line, "dry_run")["result"];
+    assert_eq!(dry_run["kind"], "remove", "{line}");
+    assert_eq!(dry_run["instance_alias"], TARGET, "{line}");
+    assert_eq!(dry_run["instance_id"], ID_A, "{line}");
+    assert_eq!(
+        step_named(&line, "pause")["result"]["evidence"]["held"],
+        json!([TARGET]),
+        "{line}"
+    );
+    // Ruling 93: the hold went with the instance; nothing to hand back, no way out named.
+    assert!(line.get("hold").is_none(), "{line}");
+    assert!(line.get("next").is_none(), "{line}");
+
+    // The dry run, the pause of the target alone with its reason, then the apply of the new file's
+    // hash; no shutdown, no start, no other pause.
+    let new = file_hash(&root);
+    assert_eq!(
+        calls(&host),
+        [
+            format!("dry run {new}"),
+            format!("pause {TARGET} {REMOVING}"),
+            format!("apply {new}"),
+        ]
+    );
+    assert_eq!(*host.runtime.batches.borrow(), [vec![TARGET.to_owned()]]);
+    assert_eq!(host.runtime.pause_of(OTHER), None);
+    assert!(host.runtime.global_pause.borrow().is_none());
+    assert!(!registered(&host, TARGET));
+    assert!(registered(&host, OTHER));
+
+    // The file: without the entry and its row, every other member as it was; the replaced file
+    // kept byte for byte.
+    assert_eq!(config_of(&root), without(&old, TARGET));
+    let backup = line["backup"].as_str().expect("the kept file's path");
+    assert_eq!(fs::read(backup).expect("the kept file"), old_bytes);
+
+    // One journal: the hold of the target alone, then the files and the apply, each done; no
+    // close, no start.
+    let written = new_journals(&root, &before);
+    assert_eq!(written.len(), 1, "{written:?}");
+    let journal = &written[0].1;
+    assert_eq!(journal["kind"], "config_replace", "{journal}");
+    assert_eq!(journal["inputs"]["hold"], REMOVING, "{journal}");
+    assert_eq!(
+        journal["inputs"]["instance_remove"]["alias"], TARGET,
+        "{journal}"
+    );
+    assert_eq!(
+        journal["inputs"]["instance_remove"]["instance_id"], ID_A,
+        "{journal}"
+    );
+    assert_eq!(
+        step_kinds(journal),
+        [
+            ("pause", "done"),
+            ("stage_file", "done"),
+            ("swap_file", "done"),
+            ("apply_change", "done"),
+        ],
+        "{journal}"
+    );
+    assert_eq!(
+        step_of(journal, "pause")["intent"]["instances"],
+        json!([TARGET]),
+        "{journal}"
+    );
+    let applied = step_of(journal, "apply_change");
+    assert_eq!(applied["intent"]["remove"], json!(true), "{applied}");
+    assert_eq!(
+        applied["intent"]["config_sha256"],
+        new.as_str(),
+        "{applied}"
+    );
+    // Ruling 93: the three checks: not registered, no pause row, the new file in use.
+    let verified = &applied["evidence"]["verified"];
+    assert_eq!(verified["failed"], json!([]), "{applied}");
+    assert_eq!(verified["registered"], json!(false), "{applied}");
+    assert_eq!(verified["pause"], Value::Null, "{applied}");
+    assert_eq!(verified["pause_row"], json!(false), "{applied}");
+    assert_eq!(verified["selection"], new.as_str(), "{applied}");
+    assert!(!unfinished(&root));
+}
+
+#[test]
+fn b13b_t2_a_dry_run_refused_unsupported_change_is_refused() {
+    assert_dry_run_refused("unsupported_change");
+}
+
+#[test]
+fn b13b_t3_a_dry_run_refused_not_single_instance_is_refused() {
+    assert_dry_run_refused("not_single_instance");
+}
+
+#[test]
+fn b13b_t4_a_dry_run_refused_subsystems_changed_is_refused() {
+    assert_dry_run_refused("subsystems_changed");
+}
+
+#[test]
+fn b13b_t5_a_runtime_that_cannot_be_asked_is_refused() {
+    let temp = TempDir::new().expect("tempdir");
+    // A Runtime that does not know the request: the client's `runtime_operation_unsupported`.
+    let host = FakeHost::new(&temp.path().join("work-unknown"));
+    let root = running(temp.path(), "unknown", &host, APPLIES);
+    let bytes = fs::read(root.join("actingd.config.json")).expect("the configuration");
+    let old = config_of(&root);
+    host.runtime
+        .changes
+        .borrow_mut()
+        .push_back(FakeChange::Unsupported);
+    let (line, exit) = remove(&host, &root);
+    assert_eq!(exit, 1, "{line}");
+    assert_eq!(
+        top_value(&line, "install_refusal"),
+        "config_refused_by_target",
+        "{line}"
+    );
+    assert!(
+        link_of(&line["outcome"], "runtime_operation_unsupported").is_some(),
+        "{line}"
+    );
+    assert_way_out(&line, &root, &old);
+    assert_eq!(request_words(&host), ["dry run"]);
+    assert_eq!(
+        fs::read(root.join("actingd.config.json")).expect("the configuration"),
+        bytes
+    );
+    assert_eq!(host.runtime.pause_of(TARGET), None);
+    assert!(!unfinished(&root));
+
+    // A Runtime whose manifest declares 20 is not asked: the edge.
+    let host = FakeHost::new(&temp.path().join("work-before"));
+    let root = running(temp.path(), "before", &host, BEFORE);
+    let bytes = fs::read(root.join("actingd.config.json")).expect("the configuration");
+    let old = config_of(&root);
+    let (line, exit) = remove(&host, &root);
+    assert_eq!(exit, 1, "{line}");
+    assert_eq!(
+        top_value(&line, "install_refusal"),
+        "interface_edge",
+        "{line}"
+    );
+    assert_eq!(top_value(&line, "count"), &json!(1), "{line}");
+    let edge = &line["edges"][0];
+    assert_eq!(edge["interface"], "runtime-client", "{line}");
+    assert_eq!(edge["result"], "fail", "{line}");
+    assert_eq!(edge["parties"][0]["range"], json!(BEFORE), "{line}");
+    assert_way_out(&line, &root, &old);
+    assert!(calls(&host).is_empty(), "{:?}", calls(&host));
+    assert_eq!(
+        fs::read(root.join("actingd.config.json")).expect("the configuration"),
+        bytes
+    );
+    assert!(!unfinished(&root));
+
+    // No Runtime running: `runtime_not_running`, the same way out.
+    let host = FakeHost::new(&temp.path().join("work-stopped"));
+    let root = running(temp.path(), "stopped", &host, APPLIES);
+    let bytes = fs::read(root.join("actingd.config.json")).expect("the configuration");
+    let old = config_of(&root);
+    host.runtime.running.set(false);
+    let (line, exit) = remove(&host, &root);
+    assert_eq!(exit, 1, "{line}");
+    assert_eq!(
+        top_value(&line, "install_refusal"),
+        "runtime_not_running",
+        "{line}"
+    );
+    assert_way_out(&line, &root, &old);
+    assert!(calls(&host).is_empty(), "{:?}", calls(&host));
+    assert_eq!(
+        fs::read(root.join("actingd.config.json")).expect("the configuration"),
+        bytes
+    );
+    assert!(!unfinished(&root));
+}
+
+#[test]
+fn b13b_t6_an_apply_refused_not_quiet_puts_the_file_back_and_releases_its_own_pause() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let root = running(temp.path(), "not-quiet", &host, APPLIES);
+    let bytes = fs::read(root.join("actingd.config.json")).expect("the configuration");
+    let before = journals(&root);
+    // Another party's pause of the other instance, before the removal.
+    host.runtime.pause_as(OTHER, PERSON);
+    host.runtime.changes.borrow_mut().extend([
+        FakeChange::Judged(Skip::Nothing),
+        FakeChange::Refused("instance_not_quiet"),
+    ]);
+    let (line, exit) = remove(&host, &root);
+    assert_eq!(exit, 1, "{line}");
+    assert_eq!(top_code(&line), "install_command_refused", "{line}");
+    assert_eq!(
+        top_value(&line, "install_refusal"),
+        "config_refused_by_target",
+        "{line}"
+    );
+    let refused = link_of(&line["outcome"], "instance_change_refused").expect("the refusal");
+    assert_eq!(
+        refused["values"]["instance_change_problem"], "instance_not_quiet",
+        "{line}"
+    );
+    assert_eq!(
+        step_names(&line),
+        ["check_config", "dry_run", "pause", "apply"],
+        "{line}"
+    );
+    // The operation's own pause handed back; nothing else named.
+    assert_eq!(line["hold"]["reason"], REMOVING, "{line}");
+    assert_eq!(line["hold"]["kept"], json!(false), "{line}");
+    assert_eq!(
+        line["hold"]["release"]["resumed"],
+        json!([TARGET]),
+        "{line}"
+    );
+    assert!(line.get("next").is_none(), "{line}");
+
+    // The file back, the target registered and released, the other party's pause kept.
+    assert_eq!(
+        fs::read(root.join("actingd.config.json")).expect("the configuration"),
+        bytes
+    );
+    assert!(registered(&host, TARGET));
+    assert_eq!(host.runtime.pause_of(TARGET), None);
+    assert_eq!(host.runtime.pause_of(OTHER).as_deref(), Some(PERSON));
+    assert_eq!(
+        request_words(&host),
+        [
+            "dry run".to_owned(),
+            format!("pause {TARGET} {REMOVING}"),
+            "apply".to_owned(),
+            format!("resume {TARGET}"),
+        ]
+    );
+    let written = new_journals(&root, &before);
+    assert_eq!(written.len(), 1, "{written:?}");
+    let journal = &written[0].1;
+    assert_eq!(
+        step_kinds(journal),
+        [
+            ("pause", "done"),
+            ("stage_file", "done"),
+            ("swap_file", "undone"),
+            ("apply_change", "done"),
+        ],
+        "{journal}"
+    );
+    let evidence = &step_of(journal, "apply_change")["evidence"];
+    assert_eq!(evidence["put_back"], json!(true), "{journal}");
+    assert_eq!(
+        evidence["refused"]["values"]["instance_change_problem"], "instance_not_quiet",
+        "{journal}"
+    );
+    assert_eq!(
+        journal["result"]["code"], "install_command_refused",
+        "{journal}"
+    );
+    assert!(!unfinished(&root));
+}
+
+#[test]
+fn b13b_t7_an_apply_with_no_answer_leaves_the_file_and_the_pause() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let root = running(temp.path(), "lost", &host, APPLIES);
+    let old = config_of(&root);
+    let before = journals(&root);
+    host.runtime.changes.borrow_mut().extend([
+        FakeChange::Judged(Skip::Nothing),
+        FakeChange::Lost { applied: false },
+    ]);
+    let (line, exit) = remove(&host, &root);
+    assert_ne!(exit, 0, "{line}");
+    assert_eq!(top_code(&line), "install_operation_interrupted", "{line}");
+    let written = new_journals(&root, &before);
+    assert_eq!(written.len(), 1, "{written:?}");
+    let id = written[0].0.clone();
+    assert_eq!(
+        line["next"]["resume"],
+        json!(["op", "resume", id]),
+        "{line}"
+    );
+    assert_eq!(
+        step_names(&line),
+        ["check_config", "dry_run", "pause", "apply"],
+        "{line}"
+    );
+    // The file stays the new one, the target stays held, the journal unfinished.
+    assert_eq!(config_of(&root), without(&old, TARGET));
+    assert_eq!(host.runtime.pause_of(TARGET).as_deref(), Some(REMOVING));
+    assert!(unfinished(&root));
+    assert_eq!(
+        step_of(&written[0].1, "apply_change")["state"],
+        "started",
+        "{written:?}"
+    );
+    assert!(
+        !request_words(&host)
+            .iter()
+            .any(|call| call.starts_with("resume"))
+    );
+}
+
+#[test]
+fn b13b_t8_op_resume_with_the_new_file_in_use_checks_and_ends() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let root = running(temp.path(), "resume-new", &host, APPLIES);
+    let before = journals(&root);
+    host.runtime.changes.borrow_mut().extend([
+        FakeChange::Judged(Skip::Nothing),
+        FakeChange::Lost { applied: true },
+    ]);
+    let (line, exit) = remove(&host, &root);
+    assert_ne!(exit, 0, "{line}");
+    let written = new_journals(&root, &before);
+    assert_eq!(written.len(), 1, "{written:?}");
+    let id = written[0].0.clone();
+    assert!(!registered(&host, TARGET));
+
+    let (resumed, exit) = rescue_line(&host, &root, "op resume", json!({"op": id.clone()}));
+    assert_eq!(exit, 0, "{resumed}");
+    assert_eq!(top_code(&resumed), "install_command_done", "{resumed}");
+    assert!(!unfinished(&root));
+    // Nothing sent again: the new file in use, checked.
+    let applies = request_words(&host)
+        .iter()
+        .filter(|call| *call == "apply")
+        .count();
+    assert_eq!(applies, 1, "{:?}", calls(&host));
+    let journal = journal_of(&root, &id);
+    let step = step_of(&journal, "apply_change");
+    assert_eq!(step["state"], "done", "{journal}");
+    assert_eq!(
+        step["evidence"]["resumed"][0]["sent"],
+        json!(false),
+        "{journal}"
+    );
+    assert_eq!(
+        step["evidence"]["verified"]["failed"],
+        json!([]),
+        "{journal}"
+    );
+    assert_eq!(resumed["post_check"], step["evidence"], "{resumed}");
+    assert!(resumed.get("next").is_none(), "{resumed}");
+    assert!(resumed.get("hold").is_none(), "{resumed}");
+}
+
+#[test]
+fn b13b_t9_op_resume_with_the_old_file_holds_the_target_and_applies() {
+    let temp = TempDir::new().expect("tempdir");
+    // Still held by the operation's pause: the apply sent again alone; its pause lifted since (a
+    // person's resume): held again with the removal's reason first, then the apply.
+    for (case, lifted) in [("held", false), ("lifted", true)] {
+        let host = FakeHost::new(&temp.path().join(format!("work-{case}")));
+        let root = running(temp.path(), &format!("resume-old-{case}"), &host, APPLIES);
+        let before = journals(&root);
+        host.runtime.changes.borrow_mut().extend([
+            FakeChange::Judged(Skip::Nothing),
+            FakeChange::Lost { applied: false },
+        ]);
+        let (line, exit) = remove(&host, &root);
+        assert_ne!(exit, 0, "{case}: {line}");
+        let written = new_journals(&root, &before);
+        assert_eq!(written.len(), 1, "{case}: {written:?}");
+        let id = written[0].0.clone();
+        if lifted {
+            for instance in host.runtime.instances.borrow_mut().iter_mut() {
+                if instance.alias == TARGET {
+                    instance.pause = None;
+                }
+            }
+        }
+
+        let (resumed, exit) = rescue_line(&host, &root, "op resume", json!({"op": id.clone()}));
+        assert_eq!(exit, 0, "{case}: {resumed}");
+        assert_eq!(
+            top_code(&resumed),
+            "install_command_done",
+            "{case}: {resumed}"
+        );
+        assert!(!unfinished(&root), "{case}");
+        assert!(!registered(&host, TARGET), "{case}");
+        let pause = format!("pause {TARGET} {REMOVING}");
+        let mut expected = vec!["dry run".to_owned(), pause.clone(), "apply".to_owned()];
+        if lifted {
+            expected.push(pause);
+        }
+        expected.push("apply".to_owned());
+        assert_eq!(request_words(&host), expected, "{case}");
+        let journal = journal_of(&root, &id);
+        let step = step_of(&journal, "apply_change");
+        assert_eq!(step["state"], "done", "{case}: {journal}");
+        let runs = step["evidence"]["resumed"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        if lifted {
+            assert_eq!(runs.len(), 2, "{case}: {journal}");
+            assert_eq!(runs[0]["repaused"], json!(true), "{case}: {journal}");
+            assert_eq!(runs[1]["sent"], json!(true), "{case}: {journal}");
+        } else {
+            assert_eq!(runs.len(), 1, "{case}: {journal}");
+            assert_eq!(runs[0]["sent"], json!(true), "{case}: {journal}");
+        }
+        assert_eq!(
+            step["evidence"]["verified"]["failed"],
+            json!([]),
+            "{case}: {journal}"
+        );
+    }
+}
+
+#[test]
+fn b13b_t10_op_resume_with_no_runtime_ends_by_what_the_journal_holds() {
+    let temp = TempDir::new().expect("tempdir");
+    // No refusal recorded: the step done unchecked; the next start reads the new file, which holds
+    // no such instance; the answer names the start alone.
+    let host = FakeHost::new(&temp.path().join("work-unchecked"));
+    let root = running(temp.path(), "unchecked", &host, APPLIES);
+    let old = config_of(&root);
+    let before = journals(&root);
+    host.runtime.changes.borrow_mut().extend([
+        FakeChange::Judged(Skip::Nothing),
+        FakeChange::Lost { applied: false },
+    ]);
+    let (line, exit) = remove(&host, &root);
+    assert_ne!(exit, 0, "{line}");
+    let written = new_journals(&root, &before);
+    assert_eq!(written.len(), 1, "{written:?}");
+    let id = written[0].0.clone();
+    host.runtime.running.set(false);
+    let (resumed, exit) = rescue_line(&host, &root, "op resume", json!({"op": id.clone()}));
+    assert_eq!(exit, 0, "{resumed}");
+    assert_eq!(top_code(&resumed), "install_command_done", "{resumed}");
+    assert!(!unfinished(&root));
+    assert_eq!(config_of(&root), without(&old, TARGET));
+    let journal = journal_of(&root, &id);
+    let evidence = &step_of(&journal, "apply_change")["evidence"];
+    assert_eq!(
+        evidence["resumed"],
+        json!([{"sent": false, "runtime_running": false}]),
+        "{journal}"
+    );
+    assert!(evidence.get("verified").is_none(), "{journal}");
+    assert_eq!(resumed["post_check"], *evidence, "{resumed}");
+    assert_eq!(resumed["next"], json!({"up": ["up"]}), "{resumed}");
+    assert!(resumed.get("hold").is_none(), "{resumed}");
+
+    // A refusal recorded before the Runtime went away: the file put back and the operation ended
+    // with that refusal; the pause cannot be handed back with no Runtime: kept, `release-hold`
+    // named.
+    let host = FakeHost::new(&temp.path().join("work-refused"));
+    let root = running(temp.path(), "refused", &host, APPLIES);
+    let bytes = fs::read(root.join("actingd.config.json")).expect("the configuration");
+    let before = journals(&root);
+    host.runtime.changes.borrow_mut().extend([
+        FakeChange::Judged(Skip::Nothing),
+        FakeChange::RefusedThenGone("instance_not_quiet"),
+    ]);
+    // An actingd still under the root once the Runtime refused and went away: the stopped rule
+    // keeps the file from being put back, and the operation stops there.
+    host.processes.borrow_mut().push(RunningImage {
+        pid: 7_777,
+        path: format!("{}\\runtime\\actingcommand-actingd.exe", root.display()),
+        mcp_serve: false,
+        parent_pid: None,
+    });
+    let (line, exit) = remove(&host, &root);
+    assert_ne!(exit, 0, "{line}");
+    assert_eq!(top_code(&line), "install_operation_interrupted", "{line}");
+    let written = new_journals(&root, &before);
+    assert_eq!(written.len(), 1, "{written:?}");
+    let id = written[0].0.clone();
+    assert_eq!(
+        step_of(&written[0].1, "apply_change")["evidence"]["refused"]["values"]["instance_change_problem"],
+        "instance_not_quiet",
+        "{written:?}"
+    );
+    host.processes.borrow_mut().clear();
+    let (resumed, exit) = rescue_line(&host, &root, "op resume", json!({"op": id.clone()}));
+    assert_eq!(exit, 1, "{resumed}");
+    assert_eq!(top_code(&resumed), "install_command_refused", "{resumed}");
+    assert_eq!(
+        top_value(&resumed, "install_refusal"),
+        "config_refused_by_target",
+        "{resumed}"
+    );
+    let refused = link_of(&resumed["outcome"], "instance_change_refused").expect("the refusal");
+    assert_eq!(
+        refused["values"]["instance_change_problem"], "instance_not_quiet",
+        "{resumed}"
+    );
+    assert_eq!(
+        fs::read(root.join("actingd.config.json")).expect("the configuration"),
+        bytes
+    );
+    assert_eq!(resumed["hold"]["kept"], json!(true), "{resumed}");
+    assert_eq!(
+        resumed["next"]["release_hold"],
+        json!(["release-hold", REMOVING]),
+        "{resumed}"
+    );
+    assert!(!unfinished(&root));
+    let journal = journal_of(&root, &id);
+    assert_eq!(
+        step_kinds(&journal),
+        [
+            ("pause", "done"),
+            ("stage_file", "done"),
+            ("swap_file", "undone"),
+            ("apply_change", "done"),
+        ],
+        "{journal}"
+    );
+    // The apply never sent again.
+    assert_eq!(
+        request_words(&host),
+        [
+            "dry run".to_owned(),
+            format!("pause {TARGET} {REMOVING}"),
+            "apply".to_owned(),
+        ]
+    );
+}
+
+#[test]
+fn b13b_t11_undo_before_the_apply_puts_the_file_back_and_releases_the_pause() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let root = running(temp.path(), "undo-before", &host, APPLIES);
+    let bytes = fs::read(root.join("actingd.config.json")).expect("the configuration");
+    let before = journals(&root);
+    // Stopped once the swap (step 3) is done: the apply not sent.
+    host.crash_after.set(Some(3));
+    let (line, exit) = remove(&host, &root);
+    assert_ne!(exit, 0, "{line}");
+    assert_eq!(top_code(&line), "install_operation_interrupted", "{line}");
+    let written = new_journals(&root, &before);
+    assert_eq!(written.len(), 1, "{written:?}");
+    let id = written[0].0.clone();
+    assert_eq!(
+        step_of(&written[0].1, "apply_change")["state"],
+        "planned",
+        "{written:?}"
+    );
+    assert_eq!(host.runtime.pause_of(TARGET).as_deref(), Some(REMOVING));
+
+    let (undone, exit) = rescue_line(&host, &root, "undo", json!({"op": id}));
+    assert_eq!(exit, 0, "{undone}");
+    assert_eq!(top_code(&undone), "install_command_done", "{undone}");
+    assert_eq!(top_value(&undone, "operation"), "install_undo", "{undone}");
+    assert_eq!(
+        fs::read(root.join("actingd.config.json")).expect("the configuration"),
+        bytes
+    );
+    // Ruling 95: the operation's pause handed back once the file is.
+    assert_eq!(host.runtime.pause_of(TARGET), None);
+    assert!(registered(&host, TARGET));
+    assert_eq!(undone["hold"]["kept"], json!(false), "{undone}");
+    assert_eq!(
+        undone["hold"]["release"]["resumed"],
+        json!([TARGET]),
+        "{undone}"
+    );
+    assert_eq!(
+        request_words(&host),
+        [
+            "dry run".to_owned(),
+            format!("pause {TARGET} {REMOVING}"),
+            format!("resume {TARGET}"),
+        ]
+    );
+    assert!(!unfinished(&root));
+}
+
+/// Ruling 95: the undo of the removal `id` of `root` refused `change_applied`, naming `instance
+/// add` again, with nothing moved.
+fn assert_undo_refused(host: &FakeHost, root: &Path, id: &str) {
+    let halfway = tree(root);
+    let (refused, exit) = rescue_line(host, root, "undo", json!({"op": id}));
+    assert_eq!(exit, 1, "{refused}");
+    assert_eq!(top_code(&refused), "install_command_refused", "{refused}");
+    assert_eq!(
+        top_value(&refused, "operation"),
+        "install_undo",
+        "{refused}"
+    );
+    assert_eq!(
+        top_value(&refused, "install_refusal"),
+        "change_applied",
+        "{refused}"
+    );
+    assert_eq!(top_value(&refused, "alias"), TARGET, "{refused}");
+    assert_eq!(top_value(&refused, "install_operation_id"), id, "{refused}");
+    assert_eq!(
+        refused["next"]["instance_add"],
+        json!([
+            "instance",
+            "add",
+            TARGET,
+            "--game",
+            GAME,
+            "--server",
+            SERVER,
+            "--mumu-index",
+            "0",
+            "--touch-backend",
+            "neutral-touch",
+            "--capture-backend",
+            "neutral-capture"
+        ]),
+        "{refused}"
+    );
+    assert_eq!(tree(root), halfway);
+}
+
+/// A removal of [`TARGET`] whose apply was sent and got no answer (the operation unfinished), and
+/// one that finished, each on a root of its own below `base`; the roots and their operations.
+fn sent_removals(base: &Path, host: &FakeHost, other: &FakeHost) -> [(PathBuf, String); 2] {
+    let lost = running(base, "undo-lost", host, APPLIES);
+    let before = journals(&lost);
+    host.runtime.changes.borrow_mut().extend([
+        FakeChange::Judged(Skip::Nothing),
+        FakeChange::Lost { applied: false },
+    ]);
+    let (line, exit) = remove(host, &lost);
+    assert_ne!(exit, 0, "{line}");
+    let written = new_journals(&lost, &before);
+    assert_eq!(written.len(), 1, "{written:?}");
+    let lost_id = written[0].0.clone();
+    assert!(unfinished(&lost));
+
+    let done = running(base, "undo-done", other, APPLIES);
+    let before = journals(&done);
+    let (line, exit) = remove(other, &done);
+    assert_eq!(exit, 0, "{line}");
+    let written = new_journals(&done, &before);
+    assert_eq!(written.len(), 1, "{written:?}");
+    let done_id = written[0].0.clone();
+    [(lost, lost_id), (done, done_id)]
+}
+
+#[test]
+fn b13b_t12_undo_after_the_apply_is_refused_while_the_runtime_runs() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work-lost"));
+    let other = FakeHost::new(&temp.path().join("work-done"));
+    let [(lost, lost_id), (done, done_id)] = sent_removals(temp.path(), &host, &other);
+    assert_undo_refused(&host, &lost, &lost_id);
+    assert!(unfinished(&lost));
+    assert_eq!(host.runtime.pause_of(TARGET).as_deref(), Some(REMOVING));
+    assert_undo_refused(&other, &done, &done_id);
+    assert!(!unfinished(&done));
+}
+
+#[test]
+fn b13b_t13_undo_after_the_apply_is_refused_with_no_runtime() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work-lost"));
+    let other = FakeHost::new(&temp.path().join("work-done"));
+    let [(lost, lost_id), (done, done_id)] = sent_removals(temp.path(), &host, &other);
+    host.runtime.running.set(false);
+    other.runtime.running.set(false);
+    assert_undo_refused(&host, &lost, &lost_id);
+    assert!(unfinished(&lost));
+    assert_undo_refused(&other, &done, &done_id);
+    assert!(!unfinished(&done));
+}
+
+#[test]
+fn b13b_t14_a_live_file_changed_since_the_candidate_refuses_and_releases_the_pause() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let root = running(temp.path(), "base", &host, APPLIES);
+    let config = root.join("actingd.config.json");
+    let mut changed = fs::read(&config).expect("the configuration");
+    changed.push(b'\n');
+    let before = journals(&root);
+    // Another hand changes the live file once the candidate is composed (while check-config
+    // judges it).
+    let hook: OnceHook = {
+        let config = config.clone();
+        Box::new(move || touch(&config))
+    };
+    *host.programs.on_check_config.borrow_mut() = Some(hook);
+    let (line, exit) = remove(&host, &root);
+    assert_eq!(exit, 1, "{line}");
+    assert_eq!(top_code(&line), "install_command_refused", "{line}");
+    assert_eq!(
+        top_value(&line, "install_refusal"),
+        "config_base_changed",
+        "{line}"
+    );
+    assert_eq!(
+        step_names(&line),
+        ["check_config", "dry_run", "pause"],
+        "{line}"
+    );
+    // The pause just set handed back; the file as the other hand left it; nothing swapped.
+    assert_eq!(line["hold"]["kept"], json!(false), "{line}");
+    assert_eq!(
+        line["hold"]["release"]["resumed"],
+        json!([TARGET]),
+        "{line}"
+    );
+    assert_eq!(host.runtime.pause_of(TARGET), None);
+    assert!(registered(&host, TARGET));
+    assert_eq!(fs::read(&config).expect("the configuration"), changed);
+    assert_eq!(
+        request_words(&host),
+        [
+            "dry run".to_owned(),
+            format!("pause {TARGET} {REMOVING}"),
+            format!("resume {TARGET}"),
+        ]
+    );
+    let written = new_journals(&root, &before);
+    assert_eq!(written.len(), 1, "{written:?}");
+    assert_eq!(
+        step_kinds(&written[0].1),
+        [
+            ("pause", "started"),
+            ("stage_file", "planned"),
+            ("swap_file", "planned"),
+            ("apply_change", "planned"),
+        ],
+        "{written:?}"
+    );
+    assert!(!unfinished(&root));
+}
+
+#[test]
+fn b13b_t15_an_alias_the_configuration_has_not_is_refused() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let root = running(temp.path(), "missing", &host, APPLIES);
+    let before = tree(&root);
+    let (line, exit) = remove_alias(&host, &root, "neutral.missing");
+    assert_eq!(exit, 1, "{line}");
+    assert_eq!(top_code(&line), "install_command_refused", "{line}");
+    assert_eq!(
+        top_value(&line, "operation"),
+        "install_instance_remove",
+        "{line}"
+    );
+    assert_eq!(
+        top_value(&line, "install_refusal"),
+        "instance_invalid",
+        "{line}"
+    );
+    assert_eq!(top_value(&line, "alias"), "neutral.missing", "{line}");
+    // Nothing written, nothing asked.
+    assert_eq!(tree(&root), before);
+    assert!(calls(&host).is_empty(), "{:?}", calls(&host));
+}
+
+#[test]
+fn b13b_t16_a_target_paused_by_another_party_keeps_that_pause() {
+    let temp = TempDir::new().expect("tempdir");
+    // Done: no pause of the operation's own set, none left.
+    let host = FakeHost::new(&temp.path().join("work-done"));
+    let root = running(temp.path(), "paused-done", &host, APPLIES);
+    let before = journals(&root);
+    host.runtime.pause_as(TARGET, PERSON);
+    let (line, exit) = remove(&host, &root);
+    assert_eq!(exit, 0, "{line}");
+    assert_eq!(top_code(&line), "install_command_done", "{line}");
+    assert_eq!(request_words(&host), ["dry run", "apply"]);
+    assert!(!registered(&host, TARGET));
+    assert!(!any_removing(&host));
+    assert!(line.get("hold").is_none(), "{line}");
+    let written = new_journals(&root, &before);
+    assert_eq!(written.len(), 1, "{written:?}");
+    assert_eq!(
+        step_of(&written[0].1, "pause")["intent"]["instances"],
+        json!([]),
+        "{written:?}"
+    );
+
+    // Refused: the other party's pause stays, nothing resumed.
+    let host = FakeHost::new(&temp.path().join("work-refused"));
+    let root = running(temp.path(), "paused-refused", &host, APPLIES);
+    let bytes = fs::read(root.join("actingd.config.json")).expect("the configuration");
+    host.runtime.pause_as(TARGET, PERSON);
+    host.runtime.changes.borrow_mut().extend([
+        FakeChange::Judged(Skip::Nothing),
+        FakeChange::Refused("instance_not_quiet"),
+    ]);
+    let (line, exit) = remove(&host, &root);
+    assert_eq!(exit, 1, "{line}");
+    assert_eq!(
+        top_value(&line, "install_refusal"),
+        "config_refused_by_target",
+        "{line}"
+    );
+    assert_eq!(host.runtime.pause_of(TARGET).as_deref(), Some(PERSON));
+    assert!(!any_removing(&host));
+    assert_eq!(request_words(&host), ["dry run", "apply"]);
+    assert_eq!(line["hold"]["release"]["resumed"], json!([]), "{line}");
+    assert_eq!(
+        fs::read(root.join("actingd.config.json")).expect("the configuration"),
+        bytes
+    );
+    assert!(!unfinished(&root));
+}

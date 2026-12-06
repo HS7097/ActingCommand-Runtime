@@ -37,7 +37,7 @@ use crate::watchdog::decide::{Journal as OwnerJournal, OwnerLock};
 use crate::watchdog::observe;
 use actingcommand_contract::outcome::Outcome;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::path::Path;
 
 /// The command of every outcome here.
@@ -191,6 +191,11 @@ pub(crate) fn undo(words: &[&str], host: &dyn Host, face: super::Face) -> Result
     // while its apply was not sent: once sent, answered or not, only removing the instance takes it
     // back (`change_applied`). Fix round 1 (rulings 35 and 36): unless the apply took no effect
     // (refused), or no Runtime runs (judged by the stopped rule): then the swap is put back.
+    // Workflow #513 B1-3b (the coordinator's ruling 95): `instance remove`'s alike, but once its
+    // apply was sent it is refused whatever runs, naming `instance add` again; before, the pause
+    // its hold set on its target is handed back once the file is (`removal`: its Runtime's state
+    // root and the target).
+    let mut removal = None;
     let _hot_lock = if kind == OperationKind::ConfigReplace
         && super::instance_change::is_hot(operation.journal())
     {
@@ -198,7 +203,14 @@ pub(crate) fn undo(words: &[&str], host: &dyn Host, face: super::Face) -> Result
             super::config_swap::stopped_target(&paths, &operation, UNDO)?;
         let lock = WriterLock::take(&paths, lock_wait_ms, UNDO)?;
         operation = Operation::load(host, &paths, operation_id, UNDO)?;
-        super::instance_change::undo_allowed(&operation, &state_root)?;
+        if let Err(refusal) = super::instance_change::undo_allowed(&operation, &state_root) {
+            return match super::instance_change::way_back(&operation) {
+                Some(next) => Answer::new(refusal).with("next", next),
+                None => Err(refusal),
+            };
+        }
+        removal = super::instance_change::removal_target(operation.journal())
+            .map(|target| (state_root, target));
         Some(lock)
     } else {
         None
@@ -342,6 +354,20 @@ pub(crate) fn undo(words: &[&str], host: &dyn Host, face: super::Face) -> Result
             }
         }
     }
+    // Workflow #513 B1-3b (the coordinator's ruling 95): an `instance remove` undone before its apply
+    // was sent hands back the pause its hold set, the file back first; a hand-back the Runtime does
+    // not take keeps it (`hold` `kept: true`, its failure a note, `next` its `release-hold`).
+    let handed = match &removal {
+        Some((state_root, target)) => super::deploy::hand_back_own_at(
+            &operation,
+            state_root,
+            &mut notes,
+            false,
+            std::slice::from_ref(target),
+        )
+        .map_err(|cause| operation.interrupted(cause))?,
+        None => Map::new(),
+    };
     let operation_id = operation.id().to_owned();
     // Workflow #463 S3-18: and the warnings of what the undo of a placement changes of scheduling.
     if let Some(undone) = &scheduling {
@@ -354,9 +380,12 @@ pub(crate) fn undo(words: &[&str], host: &dyn Host, face: super::Face) -> Result
         &notes,
     );
     operation.finish_undo(&outcome)?;
-    let answer = Answer::new(outcome)
+    let mut answer = Answer::new(outcome)
         .with("operation_id", operation_id)?
         .with("kept", kept)?;
+    for (member, value) in handed {
+        answer = answer.with(&member, value)?;
+    }
     match &scheduling {
         Some(undone) => answer.with("schedule_changes", undone.value()),
         None => Ok(answer),
