@@ -183,8 +183,11 @@ of its shell was lost when that shell's own shutdown hung, and the instance stay
   the Runtime itself): while `emulator_control.end_unstoppable_instance` is true (the default;
   [runtime-config.md](runtime-config.md)), still running at that bound (and no shutdown
   requested) the restart first ends the instance's own emulator process ("An instance's own
-  processes" below), and only when it ended nothing does it fail as above. Ended, the key is
-  renewed to the bound again and the status read again the same way for at most the same bound;
+  processes" below), and only when it ended nothing does it fail as above. Ended, the status is
+  read again the same way for at most the same bound (EMU-HANG H5, since 0.12.139: the key is
+  renewed before each wait to its bound and the one status read it may start just before it,
+  10 s, and before the end, not after it, to the end's 5 s, the second wait and its read, so no
+  refused renewal follows an ended process);
   read stopped, the Start follows as after any expired Stop, and the Stop's failure
   (`emulator_control_wait_timeout`, an operator restart's `emulator_restart_stop_failed`, the
   rung's Stop record) carries `ended_process_count` 1. Still running then (its virtual machine,
@@ -193,9 +196,32 @@ of its shell was lost when that shell's own shutdown hung, and the instance stay
   waits, and dispatches no Start, so the new instance still never comes up beside the old one.
   Nothing ended, the failure says why in `instance_process_problem` (`unread`,
   `processes_unlisted`, `root_unknown`, `command_line_unreadable`, `created_unreadable`,
-  `not_found`, `several_found`, or `end_failed` with the system's `os_error`). Only here does the
-  Runtime end a process of an emulator: a single `stop`, any other Stop failure and a `start` end
-  nothing. With the key false nothing of this is read, recorded or ended, as before 0.12.128.
+  `not_found`, `several_found`, or `end_failed` with the system's `os_error`). Only here, and at an
+  automatic Stop (below), does the Runtime end a process of an emulator: a person's, an agent's or
+  the Lab's single `stop`, any other Stop failure and a `start` end nothing. With the key false
+  nothing of this is read, recorded or ended, as before 0.12.128.
+- EMU-HANG H1 (since 0.12.139; the coordinator's rulings of 12-06: an idle Stop of a hung emulator
+  failed at its readiness wait again and again, until a person's restart ended the instance's
+  emulator process). An automatic Stop, the idle action's `stop_emulator` (relief's stop goes
+  through it too), that ended in `mumu_manager_wait_timeout` waits for the old emulator to exit as a
+  restart's Stop does: its key renewed to the wait's bound first, the status read for at most
+  `emulator_control.restart_exit_wait_ms`, and still running at that bound, with the key true, the
+  end of the instance's one own emulator process and the same wait again. Once it reads stopped the
+  Stop counts as stopped and ends as a Stop that returned its emulator stopped: the start gate's
+  share of it ended, `emulator_stop_process_unverified` (no listing of the device's own ran), the
+  endpoint back to pending, the facts invalidated, `command.validated`; so the idle action is done
+  and the instance sleeps owing its wake, a cold start. Still running (nothing ended, several or
+  none found, a process that could not be read, the end refused, still running after the end, or
+  with the key false), the Stop fails as before with its `emulator_control_wait_timeout`, which
+  then carries `instance_process_problem` (`unread` with the key false) and `os_error`,
+  `ended_process_count` as above; the idle check then holds the instance's idle actions back for a
+  while ([runtime-config.md](runtime-config.md), "What wakes an idle instance", H2). Fix round 1
+  (H6): just before the end, an automatic Stop looks at the instance once more; held by a
+  scheduling pause (its own or the global one, whatever its reason) or with an operator's request
+  (a person's, an agent's, the Lab's) waiting for it, it ends nothing and fails the same way with
+  `instance_process_problem` `instance_held`: the Runtime ends no process of an instance a person
+  has taken over. A person's, an agent's and the Lab's `stop`, and both restarts (which do not ask
+  this), are as before.
 - A restart succeeds only when both phases are confirmed; it then ends exactly as a successful
   start does (connection preparation, startup package scheduling; #411 A50: the package is
   queued whether or not the preparation passed; #411 A71: also while a pause holds the
@@ -1092,7 +1118,24 @@ that fails lets a start go on.
   `recovery_rung_skipped_start_held` (info; caused by what held it, as above; no skip reason word
   is added to the ledger) and stops nothing: the stuck emulator keeps its commit, but nothing would
   bring it back once stopped. The climb goes on to its next rung as after any skipped rung. Passed,
-  its mark is held across the Stop and the Start.
+  its mark is held across the Stop and the Start. EMU-HANG H3 (since 0.12.139; the coordinator's
+  rulings of 12-06: a fenced instance's rung was skipped round after round with its read a little
+  below the reserve, while the hung emulator it would have stopped held that commit): here, while the instance's emulator reads running in the Runtime's registry (its latest reading
+  `on`; no vendor command is sent for it), the ask counts the commit the rung's own Stop frees, one
+  `emulator_control.start_ramp_reserve_bytes`, with the read: a restart stops before it starts. A
+  read that only this credit lets through, with no automatic start holding the turn, no other
+  rung's Start under way and the spacing passed, passes; the rung stops and starts as any passed
+  rung, its mark held from that pass, across the Stop, to its Start's return, so no automatic start
+  takes what the Stop frees; and one record says so: `recovery_emulator_start_stop_credited` (info;
+  `alias`, `commit_available_bytes`, `commit_limit_bytes`, `commit_reserve_bytes`,
+  `commit_stop_credit_bytes`, and the share of the emulators just started while it is not 0), a
+  `runtime.failed` record under the instance and its report line. That ask opens and ends no short
+  episode. Held even with the credit, held by an automatic start holding the turn, or with the
+  emulator read stopped or unknown, the rung is held as before, its outcome without the credit.
+  A read the credit lets through while the spacing has not passed (or another rung's Start is
+  under way) holds the rung as behind another start, `recovery_emulator_start_behind_another`
+  (`retry_after_ms` for the spacing), not as short, and opens no short episode (fix round 1, H7).
+  The rung that asks after its Stop counts none.
 
 With the gate open, no turn held and no other rung's Start under way the rung restarts as before,
 its pass holding the automatic starts and the other rungs until its Start has returned. The stretch
@@ -1873,7 +1916,9 @@ the configured starts; the watch ends with the host.
   0.12.34); once they are used up, `emulator_watch_restart_exhausted` (warning; `alias`, `attempts`,
   `limit_count`, `retry_after_ms`) is recorded once, and the instance is not started again until
   the oldest of those restarts leaves the window or a person's emulator control of the instance
-  (`actingctl emulator`, `ac_emulator`) clears the count. Nothing else starts it meanwhile: the
+  (`actingctl emulator`, `ac_emulator`) clears the count; since 0.12.139 (EMU-HANG H4) only one
+  granted its key, so a control refused before it (`lease_queue_expired`, a danger state of where
+  the emulator host runs) clears nothing. Nothing else starts it meanwhile: the
   stuck-recovery ladder's direction ① counts no record committed while an autostart claim holds
   the instance's key ("Stuck-recovery ladder", "Triggers"), so the watch's failed Starts never
   admit a ladder whose emulator-restart rung would start the emulator beyond the bound.
@@ -1896,14 +1941,17 @@ the configured starts; the watch ends with the host.
   package is queued and takes the key through the gate (behind a scheduling pause it waits
   queued as a gated entry), or waits behind the ladder a failed preparation admitted; an
   endpoint still pending queues none. It never sends a launch or a shutdown. Its report line is
-  `emulator_autostart_skipped` (`watch_kind` `recognize`) when the self-check passed, or
+  `emulator_autostart_recognized` (info; `alias`, `watch_kind` `recognize`; since 0.12.139,
+  EMU-HANG H4, the coordinator's rulings of 12-06: until then `emulator_autostart_skipped`, one
+  code with two meanings, which keeps only "not needed any more" and "held") when the self-check
+  passed, or
   `emulator_autostart_preparation_failed` (`watch_kind` `recognize`) when it did not, the failing
   step recorded on that instance only (an adb child the ADB wait left unconfirmed fences that
   instance only, #419). The bound is the restarts' (`emulator_control.restart_attempts` within
   `emulator_control.restart_window_ms`), counted apart from them: once used up,
   `emulator_watch_restart_exhausted` with `watch_kind` `recognize`, once, and no recognition
-  until the oldest leaves the window or a person's emulator control of the instance clears both
-  counts. A watch claim (R3) or an idle wake's claim whose read just before its Start finds the
+  until the oldest leaves the window or a person's emulator control of the instance granted its
+  key clears both counts. A watch claim (R3) or an idle wake's claim whose read just before its Start finds the
   emulator so (running, its endpoint pending or bound to another port) recognizes it the same way
   instead of ending as `emulator_autostart_skipped` without it; one that finds the process
   running without Android or a port still ends skipped, and the next poll recognizes it once it

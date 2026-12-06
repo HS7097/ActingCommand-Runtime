@@ -6,10 +6,24 @@
 //! no answer the Runtime reads is one cause ([`InputBridgeProblem`]); a child the Runtime ends
 //! whose end cannot be confirmed is [`InputBridgeChildProblem::NotEnded`], with the resources left
 //! unconfirmed beside it.
+//!
+//! Workflow #437 InputBridge S1a (the coordinator's rulings of 12-06, 24, 26 and 30): a session's
+//! first line that is its exit marker is a child that ended by itself before any hello
+//! ([`InputBridgeProblem::EndedWithoutHello`]: another party holds the phone's one session when
+//! its exit is not 0), and one in the place of an answer a session that ended before it
+//! ([`InputBridgeChildProblem::AnswerIncomplete`]), its end read as a close reads one. A gesture's
+//! bind and touches ([`InputBridgeSession::bind`],
+//! [`InputBridgeSession::touch`]) read a failing answer as an answer: the session is handed back
+//! running, and its close reads the end the module gives it after a failure (the exit marker 1,
+//! then the child's end) as part of that one answer, never as a child that died. Its waits between
+//! two requests are on the child's own clock ([`InputBridgeSession::hold_until`]), and every way
+//! it is given up says how long its child ran ([`InputBridgeRefused::elapsed`]).
 
 use super::answer::{
-    InputBridgeHello, InputBridgeReply, InputBridgeRequest, InputBridgeRequestId,
-    InputBridgeUnreadable, read_inputbridge_hello, read_inputbridge_reply, split_inputbridge_exit,
+    InputBridgeAnswer, InputBridgeBound, InputBridgeDispatch, InputBridgeHello, InputBridgeReply,
+    InputBridgeRequest, InputBridgeRequestId, InputBridgeUnreadable, read_inputbridge_bind_answer,
+    read_inputbridge_hello, read_inputbridge_reply, read_inputbridge_touch_answer,
+    split_inputbridge_exit,
 };
 use super::command::{InputBridgeCommand, InputBridgeWay};
 use super::frame::INPUTBRIDGE_FRAME_HEADER_BYTES;
@@ -58,6 +72,9 @@ pub enum InputBridgeProblem {
     Unreadable(InputBridgeUnreadable),
     /// The session's hello says that input is not available.
     InputUnavailable,
+    /// Workflow #437 InputBridge S1a: the session's child ended by itself before any hello, its
+    /// exit marker its first line, with this exit status (the coordinator's rulings of 12-06, 30).
+    EndedWithoutHello { exit: i32 },
 }
 
 /// A command of the set that gave nothing the Runtime reads: its one cause, and the end of the
@@ -67,6 +84,9 @@ pub enum InputBridgeProblem {
 pub struct InputBridgeRefused {
     pub problem: InputBridgeProblem,
     pub unconfirmed: Option<Box<DeviceError>>,
+    /// Workflow #437 InputBridge S1a: the child's own time when it was given up (zero when none
+    /// was started): what a gesture's ask spent.
+    pub elapsed: Duration,
 }
 
 impl InputBridgeRefused {
@@ -74,11 +94,17 @@ impl InputBridgeRefused {
         Self {
             problem,
             unconfirmed: None,
+            elapsed: Duration::ZERO,
         }
     }
 
     const fn child(problem: InputBridgeChildProblem) -> Self {
         Self::of(InputBridgeProblem::Child(problem))
+    }
+
+    /// The same, its child given up at `elapsed` of its own time.
+    fn after(self, elapsed: Duration) -> Self {
+        Self { elapsed, ..self }
     }
 }
 
@@ -247,6 +273,12 @@ impl Readers {
     }
 }
 
+/// Workflow #437 InputBridge S1a: whether a session's `line` is its exit marker alone: the shell
+/// says its command ended.
+fn is_exit_marker(line: &[u8]) -> bool {
+    split_inputbridge_exit(line).is_ok_and(|(before, _)| before.trim_ascii().is_empty())
+}
+
 /// The resource error of streams that did not end after their child did, or was ended.
 fn unconfirmed_readers() -> DeviceError {
     DeviceError::fatal("inputbridge output reader remains open at close deadline")
@@ -296,14 +328,14 @@ fn end_child(
     {
         refused.problem = InputBridgeProblem::Child(InputBridgeChildProblem::NotEnded);
         refused.unconfirmed = Some(Box::new(cleanup));
-        return refused;
+        return refused.after(process.elapsed());
     }
     let readers_ended = readers.is_none_or(|readers| readers.settle(INPUTBRIDGE_END_WAIT));
     let lines_ended = lines.is_none_or(|limit| lines_end(process, limit));
     if !(readers_ended && lines_ended) {
         refused.unconfirmed = Some(Box::new(unconfirmed_readers()));
     }
-    refused
+    refused.after(process.elapsed())
 }
 
 impl InputBridgeSource {
@@ -334,7 +366,9 @@ impl InputBridgeSource {
 
     /// Starts the session and reads its hello within the bounds' hello wait: a hello of the
     /// protocol `inputbridge/1` whose input is available. Anything else ends the child; nothing
-    /// was asked of it.
+    /// was asked of it. Workflow #437 InputBridge S1a: a first line that is the exit marker alone
+    /// is a child that ended by itself before any hello; its end is read as a close reads one
+    /// ([`InputBridgeProblem::EndedWithoutHello`] with its exit status, or what that read met).
     pub fn open_session(
         &self,
     ) -> Result<(InputBridgeSession, InputBridgeHello), InputBridgeRefused> {
@@ -379,6 +413,17 @@ impl InputBridgeSource {
             Ok(line) => line,
             Err(problem) => return Err(session.refuse(InputBridgeProblem::Child(problem))),
         };
+        if is_exit_marker(&line) {
+            let mut rest = line;
+            rest.push(b'\n');
+            return Err(match session.tail(rest) {
+                Ok((end, elapsed)) => {
+                    InputBridgeRefused::of(InputBridgeProblem::EndedWithoutHello { exit: end.exit })
+                        .after(elapsed)
+                }
+                Err(refused) => refused,
+            });
+        }
         let hello = match read_inputbridge_hello(&line) {
             Ok(hello) => hello,
             Err(unreadable) => {
@@ -448,27 +493,28 @@ fn run_one_shot(
             InputBridgeProblem::Child(seen),
         ));
     }
+    let elapsed = process.elapsed();
     if !readers.settle(INPUTBRIDGE_END_WAIT) {
         // The child ended, but a stream of it did not: its answer is cut short where it stands.
         let mut refused = InputBridgeRefused::child(InputBridgeChildProblem::AnswerIncomplete);
         refused.unconfirmed = Some(Box::new(unconfirmed_readers()));
-        return Err(refused);
+        return Err(refused.after(elapsed));
     }
     if let Some(problem) = readers.stream_problem() {
-        return Err(InputBridgeRefused::child(problem));
+        return Err(InputBridgeRefused::child(problem).after(elapsed));
     }
     let output = match readers.output.take() {
         Some(StreamRead::Ended { kept, .. }) => kept,
         _ => {
-            return Err(InputBridgeRefused::child(
-                InputBridgeChildProblem::AnswerUnreadable,
-            ));
+            return Err(
+                InputBridgeRefused::child(InputBridgeChildProblem::AnswerUnreadable).after(elapsed),
+            );
         }
     };
     let Some((errors, errors_cut)) = readers.take_errors() else {
-        return Err(InputBridgeRefused::child(
-            InputBridgeChildProblem::ErrorsUnreadable,
-        ));
+        return Err(
+            InputBridgeRefused::child(InputBridgeChildProblem::ErrorsUnreadable).after(elapsed),
+        );
     };
     Ok(InputBridgeOutput {
         output,
@@ -505,9 +551,47 @@ impl InputBridgeSession {
     /// within the bounds' answer wait, as the success the guide describes for that request. Any
     /// other end ends the child, its cause given.
     pub fn ask(
-        mut self,
+        self,
         request: &InputBridgeRequest,
     ) -> Result<(Self, InputBridgeReply), InputBridgeRefused> {
+        self.exchange(request, |answer, id| {
+            read_inputbridge_reply(answer, id, request)
+        })
+    }
+
+    /// Workflow #437 InputBridge S1a: binds the application `package` (the coordinator's rulings
+    /// of 12-06, 4 and 27): its answer read as the bound screen's size and rotation, or as the
+    /// failure it names. A failing answer hands the session back running, for its close to read
+    /// the end the module gives it; any other end ends the child, its cause given.
+    pub fn bind(
+        self,
+        package: &str,
+    ) -> Result<(Self, InputBridgeAnswer<InputBridgeBound>), InputBridgeRefused> {
+        let request = InputBridgeRequest::Bind {
+            package: package.to_owned(),
+        };
+        self.exchange(&request, |answer, id| {
+            read_inputbridge_bind_answer(answer, id, package)
+        })
+    }
+
+    /// S1a: sends a gesture's `down`, `move` or `up`: its answer read as the dispatch, or as the
+    /// failure it names, as [`Self::bind`] reads its own.
+    pub fn touch(
+        self,
+        request: &InputBridgeRequest,
+    ) -> Result<(Self, InputBridgeAnswer<InputBridgeDispatch>), InputBridgeRefused> {
+        self.exchange(request, read_inputbridge_touch_answer)
+    }
+
+    /// Sends `request` as one line under the session's next `id` and reads its one answer line
+    /// within the bounds' answer wait with `read`. A request not written, an answer that does not
+    /// come and one `read` refuses end the child, its cause given.
+    fn exchange<T>(
+        mut self,
+        request: &InputBridgeRequest,
+        read: impl FnOnce(&[u8], &InputBridgeRequestId) -> Result<T, InputBridgeUnreadable>,
+    ) -> Result<(Self, T), InputBridgeRefused> {
         self.asked += 1;
         let id = InputBridgeRequestId::numbered(self.asked);
         let mut line = request.line(&id).into_bytes();
@@ -525,22 +609,81 @@ impl InputBridgeSession {
             Ok(answer) => answer,
             Err(problem) => return Err(self.refuse(InputBridgeProblem::Child(problem))),
         };
-        match read_inputbridge_reply(&answer, &id, request) {
-            Ok(reply) => Ok((self, reply)),
+        if is_exit_marker(&answer) {
+            // S1a: the child ended before its answer, its exit marker in the answer's place: its
+            // end is read as a close reads one.
+            let mut rest = answer;
+            rest.push(b'\n');
+            return Err(match self.tail(rest) {
+                Ok((_, elapsed)) => {
+                    InputBridgeRefused::child(InputBridgeChildProblem::AnswerIncomplete)
+                        .after(elapsed)
+                }
+                Err(refused) => refused,
+            });
+        }
+        match read(&answer, &id) {
+            Ok(read) => Ok((self, read)),
             Err(unreadable) => Err(self.refuse(InputBridgeProblem::Unreadable(unreadable))),
+        }
+    }
+
+    /// S1a: the time since the session's child started, on its own clock.
+    pub fn elapsed(&self) -> Duration {
+        self.process.elapsed()
+    }
+
+    /// S1a: waits until `at` of the child's own time, looking at it every `poll`; a child that
+    /// ends meanwhile stops the wait (the next request finds the session ended). Whether it ended
+    /// that cannot be read ends it, its cause given.
+    pub fn hold_until(mut self, at: Duration) -> Result<Self, InputBridgeRefused> {
+        loop {
+            let left = at.saturating_sub(self.process.elapsed());
+            if left.is_zero() {
+                return Ok(self);
+            }
+            match self.process.ended() {
+                Ok(true) => return Ok(self),
+                Ok(false) => {}
+                Err(_) => {
+                    return Err(self.refuse(InputBridgeProblem::Child(
+                        InputBridgeChildProblem::StateUnreadable,
+                    )));
+                }
+            }
+            if self.process.pause(left.min(self.bounds.poll)).is_err() {
+                return Err(self.refuse(InputBridgeProblem::Child(
+                    InputBridgeChildProblem::StateUnreadable,
+                )));
+            }
         }
     }
 
     /// Closes the session's input, so the module ends it, and reads what follows within the
     /// bounds' close wait: the exit marker alone, then the child's end. Anything else beside the
     /// marker is unreadable.
-    pub fn close(mut self) -> Result<InputBridgeSessionEnd, InputBridgeRefused> {
+    pub fn close(self) -> Result<InputBridgeSessionEnd, InputBridgeRefused> {
+        self.close_timed().map(|(end, _)| end)
+    }
+
+    /// S1a: [`Self::close`], with the child's own time at its end. After a failing answer the
+    /// module ends the session by itself: its exit marker and its end are read here as they are
+    /// after any close.
+    pub fn close_timed(self) -> Result<(InputBridgeSessionEnd, Duration), InputBridgeRefused> {
+        self.tail(Vec::new())
+    }
+
+    /// Closes the session's input and reads what follows within the bounds' close wait, after
+    /// `rest`, what was already read of it: the exit marker alone, then the child's end.
+    fn tail(
+        mut self,
+        mut rest: Vec<u8>,
+    ) -> Result<(InputBridgeSessionEnd, Duration), InputBridgeRefused> {
         drop(self.input.take());
         let until = self
             .process
             .elapsed()
             .saturating_add(self.bounds.close_wait);
-        let mut rest = Vec::new();
         loop {
             let left = until.saturating_sub(self.process.elapsed());
             if left.is_zero() {
@@ -579,37 +722,43 @@ impl InputBridgeSession {
             };
             return Err(self.refuse(InputBridgeProblem::Child(seen)));
         }
+        let elapsed = self.process.elapsed();
         if !self.readers.settle(INPUTBRIDGE_END_WAIT) {
             let mut refused = InputBridgeRefused::child(InputBridgeChildProblem::AnswerIncomplete);
             refused.unconfirmed = Some(Box::new(unconfirmed_readers()));
-            return Err(refused);
+            return Err(refused.after(elapsed));
         }
         if let Some(problem) = self.readers.stream_problem() {
-            return Err(InputBridgeRefused::child(problem));
+            return Err(InputBridgeRefused::child(problem).after(elapsed));
         }
         let Some((errors, errors_cut)) = self.readers.take_errors() else {
-            return Err(InputBridgeRefused::child(
-                InputBridgeChildProblem::ErrorsUnreadable,
-            ));
+            return Err(
+                InputBridgeRefused::child(InputBridgeChildProblem::ErrorsUnreadable).after(elapsed),
+            );
         };
         let exit = match split_inputbridge_exit(&rest) {
             Ok((before, exit)) if before.trim_ascii().is_empty() => exit,
             Ok(_) => {
                 return Err(InputBridgeRefused::of(InputBridgeProblem::Unreadable(
                     InputBridgeUnreadable::OutputUnexpected,
-                )));
+                ))
+                .after(elapsed));
             }
             Err(unreadable) => {
-                return Err(InputBridgeRefused::of(InputBridgeProblem::Unreadable(
-                    unreadable,
-                )));
+                return Err(
+                    InputBridgeRefused::of(InputBridgeProblem::Unreadable(unreadable))
+                        .after(elapsed),
+                );
             }
         };
-        Ok(InputBridgeSessionEnd {
-            exit,
-            errors,
-            errors_cut,
-        })
+        Ok((
+            InputBridgeSessionEnd {
+                exit,
+                errors,
+                errors_cut,
+            },
+            elapsed,
+        ))
     }
 
     /// The next line of the session's output within `wait`. A child that ended gives the lines it

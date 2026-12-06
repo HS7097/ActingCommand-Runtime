@@ -113,6 +113,16 @@
 //!   - a `close_app` whose stop request failed (`application_control` or after it) may have
 //!     closed the application, so it is indeterminate: the instance owes its wake as after a
 //!     close that succeeded, and no `instance_idle_action` record says the action ran.
+//!   - EMU-HANG H1 (0.12.139; the coordinator's rulings of 12-06): a `stop_emulator` whose
+//!     readiness wait expired waits for the old emulator to exit as a restart's Stop does, the
+//!     instance's one own emulator process ended at the bound (`drive_idle_stop`); read stopped,
+//!     it is done. H2: one not performed holds the instance's idle actions, and relief's stop of
+//!     it, back for a hold counted from its end (`IdlePlanner::finished_at`: the larger of twice
+//!     the `stop_emulator` wake lead in effect and 10 minutes, doubled for each idle stop of the
+//!     instance that failed in a row before it, at most two hours; a stop done ends the streak).
+//!     The first check it holds back records `instance_idle_held_after_failed_stop` once
+//!     (`idle_action` the action held back, `attempts` the failed stops in a row,
+//!     `next_eligible_unix_ms` the hold's end); the instance stays usable meanwhile.
 //! - **Across a start** (IDLE-1P, #405; 10-27: a restart at 17:32 forgot a game closed since 14:35
 //!   and its 17:54 wake, and the 18:01 task met the closed game): every change of the closed
 //!   instances is recorded as the runtime fact `host.idle_state`, tagged so the next start loads
@@ -177,8 +187,8 @@ use super::startup_package::{HostPackageRun, PendingStartupPackage};
 use super::*;
 use crate::codes::{HostCode, HostLocation, IdleCode, IdleLocation, IdleWakeCause, ReliefCause};
 use crate::idle_action::{
-    IdleEnd, IdlePlan, IdlePlanner, IdleRequirement, IdleStep, IdleView, KeptIdle, KeptState,
-    REST_DECLARATION_MEMBER, REST_IDLE_ACTION, WakeWork, WithheldStop,
+    FailedStopHold, IdleEnd, IdlePlan, IdlePlanner, IdleRequirement, IdleStep, IdleView, KeptIdle,
+    KeptState, REST_DECLARATION_MEMBER, REST_IDLE_ACTION, WakeWork, WithheldStop,
 };
 use actingcommand_contract::codes::SanitizationCode;
 use actingcommand_contract::outcome::Outcome;
@@ -425,6 +435,19 @@ fn withheld_stop_outcome(
         Some(task_id) => outcome.task_id(task_id),
         None => outcome,
     }
+}
+
+/// EMU-HANG H2 (the coordinator's rulings of 12-06): `instance_idle_held_after_failed_stop` for
+/// `alias`, the record of the hold of a failed idle stop (`held`): the action the check held back
+/// (`idle_action`), the instance's idle stops that failed in a row (`attempts`) and when the hold
+/// ends (`next_eligible_unix_ms`).
+fn failed_stop_hold_outcome(alias: &str, held: FailedStopHold) -> Outcome {
+    Outcome::new(IdleCode::HeldAfterFailedStop)
+        .operation(IdleLocation::Check)
+        .alias(alias)
+        .idle_action(held.action)
+        .attempts(held.failures)
+        .next_eligible_unix_ms(held.next_eligible_unix_ms)
 }
 
 /// A failure of one instance's idle action, `code` at `operation`, with `detail` as its foreign
@@ -676,6 +699,16 @@ impl HostShared {
                         &withheld,
                         planner.hold_end(&alias),
                     ),
+                )
+            {
+                self.contain_idle_failure(instance_id, error, self.idle_links(instance_id)?)?;
+            }
+            // EMU-HANG H2: the one record of the hold of a failed idle stop, the first time the
+            // check held an action back for it. A record that fails is this instance's failure.
+            if let Some(held) = planner.take_failed_stop_hold(&alias, &config)
+                && let Err(error) = self.record_idle(
+                    self.idle_links(instance_id)?,
+                    failed_stop_hold_outcome(&alias, held),
                 )
             {
                 self.contain_idle_failure(instance_id, error, self.idle_links(instance_id)?)?;
@@ -1626,7 +1659,17 @@ impl HostShared {
             _ if stop_sent => IdleEnd::Indeterminate,
             _ => IdleEnd::NotPerformed,
         };
-        let kept = self.end_idle_action(|planner| planner.finished(alias, end));
+        // EMU-HANG H2: the end is reported with its time, from which a failed stop's hold counts.
+        // A clock that cannot be read still reports the end (with no hold) and is the end's
+        // failure.
+        let kept = match self.runtime_clock_sample() {
+            Ok(sample) => {
+                self.end_idle_action(|planner| planner.finished_at(alias, end, sample.unix_ms))
+            }
+            Err(error) => self
+                .end_idle_action(|planner| planner.finished(alias, end))
+                .and(Err(error)),
+        };
         // #484 IDLE-W2 fix round 1, tests: the planner knows the action's end and its claim still
         // holds the key, as an evaluation meets them in the action's own half second.
         #[cfg(test)]

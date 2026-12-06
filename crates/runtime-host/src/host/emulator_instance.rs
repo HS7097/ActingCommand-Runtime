@@ -98,8 +98,29 @@
 //! bound again and reads the status again for at most the same bound; it launches only once it
 //! reads stopped, its Stop's failure carrying `ended_process_count`. Nothing ended, or still
 //! running after the end, it fails `emulator_restart_previous_instance_running` as before, with
-//! `instance_process_problem`. The virtual machine is never ended; a single `stop`, any other Stop
-//! failure and a `start` end nothing. With the key false nothing of this is read or recorded.
+//! `instance_process_problem`. The virtual machine is never ended; a person's, an agent's or the
+//! Lab's single `stop`, any other Stop failure and a `start` end nothing. With the key false nothing
+//! of this is read or recorded.
+//!
+//! EMU-HANG H1 (0.12.139; the coordinator's rulings of 12-06: an idle Stop that could not stop a
+//! hung emulator was sent again and again and failed each time, until a person's restart ended the
+//! instance's emulator process). An automatic single Stop, the idle action's `stop_emulator`
+//! (relief's stop goes through it too, `drive_idle_stop`), whose readiness wait expired waits for
+//! the old emulator to exit as a restart's Stop does (`await_previous_instance_exit`, the key
+//! renewed to the wait's bound first, the end of the instance's one own emulator process at the
+//! bound while `emulator_control.end_unstoppable_instance` is true). Read stopped, the Stop counts
+//! as stopped and ends as one that returned the emulator stopped does (the start gate's share of it
+//! ended, `emulator_stop_process_unverified`, the endpoint back to pending, the facts invalidated,
+//! `command.validated`), so the idle action is done. Still running, it fails as before with its
+//! `emulator_control_wait_timeout`, which then carries why nothing let it stop
+//! (`instance_process_problem`: `unread` with the key false, and `os_error`,
+//! `ended_process_count`). Fix round 1: H5, before the wait the key is renewed to its bound and the
+//! last status read (`MuMuManager info`, 10 s), and before the end to the end, the second wait and
+//! its last read, never after the end (a restart's wait alike); H6, an automatic Stop ends nothing
+//! of an instance a scheduling pause or an operator's request has come to hold since it was sent
+//! (`instance_held`). EMU-HANG H4: a person's control forgets the emulator watch's restarts
+//! only once its key is granted, so a control refused before (`lease_queue_expired`, a hazard of
+//! the emulator host) leaves the watch's bound as it was.
 
 use super::emulator_autostart::{AutomaticStartHold, KeyedStart};
 use super::failure_scope::Contained;
@@ -136,6 +157,10 @@ const OPERATOR_STOP_BOUND_MS: u64 = 210_000;
 const OPERATOR_START_BOUND_MS: u64 = 220_000;
 /// Workflow #369 Q-5 (B1): an operator's hold renews to a step's bound plus this margin.
 const OPERATOR_HOLD_MARGIN_MS: u64 = 5_000;
+/// #503 EMU-UNSTOP: what the end of an instance's own emulator process is allowed (the provider's
+/// read afresh and the end, which waits at most 1 s); the client's receipt wait of a restart
+/// allows the same.
+const PROCESS_END_ALLOWANCE_MS: u64 = 5_000;
 
 /// A restart phase as a token of the catalog vocabulary `emulator_restart_phase` (ledger
 /// revision 3: the `restart_phase` value of a failed restart's outcome).
@@ -318,6 +343,11 @@ enum ControlMode<'key> {
         key: &'key mut HostKey,
         intent_recorded: bool,
     },
+    /// EMU-HANG H1: the idle action's `stop_emulator` (relief's stop among them) on its claim's
+    /// key, as an operator `stop` in every step, except that a Stop whose readiness wait expired
+    /// waits for the old emulator to exit as a restart's Stop does, and counts as stopped once it
+    /// reads stopped.
+    AutomaticStop(&'key mut HostKey),
 }
 
 impl ControlMode<'_> {
@@ -326,16 +356,18 @@ impl ControlMode<'_> {
             Self::Operator(key)
             | Self::RestartPhase(key)
             | Self::Ladder(key)
-            | Self::Configured { key, .. } => &key.token,
+            | Self::Configured { key, .. }
+            | Self::AutomaticStop(key) => &key.token,
         }
     }
 
     /// The operator's claim key; `None` on the ladder's rung.
     fn operator_key(&self) -> Option<&HostKey> {
         match self {
-            Self::Operator(key) | Self::RestartPhase(key) | Self::Configured { key, .. } => {
-                Some(&**key)
-            }
+            Self::Operator(key)
+            | Self::RestartPhase(key)
+            | Self::Configured { key, .. }
+            | Self::AutomaticStop(key) => Some(&**key),
             Self::Ladder(_) => None,
         }
     }
@@ -374,6 +406,17 @@ impl ControlMode<'_> {
         matches!(self, Self::RestartPhase(_) | Self::Ladder(_))
     }
 
+    /// EMU-HANG H1: an automatic single Stop (the idle action's `stop_emulator`).
+    fn automatic_stop(&self) -> bool {
+        matches!(self, Self::AutomaticStop(_))
+    }
+
+    /// #411 A50, EMU-HANG H1: a Stop whose readiness wait expired waits for the old emulator to
+    /// exit: a restart's, or an automatic single Stop.
+    fn awaits_exit(&self) -> bool {
+        self.restarts() || self.automatic_stop()
+    }
+
     /// Workflow #511 HOSTDESK-4: an automatic start's (an autostart claim's configured start, the
     /// ladder's rung), whose records of the emulator host program are also report lines, as its
     /// placement's.
@@ -394,7 +437,8 @@ impl ControlMode<'_> {
             Self::Operator(key)
             | Self::RestartPhase(key)
             | Self::Ladder(key)
-            | Self::Configured { key, .. } => {
+            | Self::Configured { key, .. }
+            | Self::AutomaticStop(key) => {
                 host.renew_host_key(key, bound_ms.saturating_add(OPERATOR_HOLD_MARGIN_MS))
             }
         }
@@ -404,7 +448,10 @@ impl ControlMode<'_> {
     /// may exceed what is left of its key; the ladder renews its own key.
     fn renew(&mut self, host: &HostShared, bound_ms: u64) -> Result<(), RequestFailure> {
         match self {
-            Self::Operator(key) | Self::RestartPhase(key) | Self::Configured { key, .. } => {
+            Self::Operator(key)
+            | Self::RestartPhase(key)
+            | Self::Configured { key, .. }
+            | Self::AutomaticStop(key) => {
                 host.renew_host_key(key, bound_ms.saturating_add(OPERATOR_HOLD_MARGIN_MS))
             }
             Self::Ladder(_) => Ok(()),
@@ -463,11 +510,23 @@ enum ProcessEndStep {
 }
 
 /// #503 EMU-UNSTOP: why a restart still running at its bound fails after its end step: the
-/// problem, the system's error and how many processes it ended.
+/// problem, the system's error and how many processes it ended. EMU-HANG H1: and why an automatic
+/// single Stop does.
 struct Unstopped {
     problem: InstanceProcessProblem,
     os_error: Option<u32>,
     ended: u32,
+}
+
+/// EMU-HANG H1: what the wait for the old emulator's exit found, for the Stop that waited
+/// (`await_previous_instance_exit`).
+enum PreviousExit {
+    /// The status read stopped: how many of the instance's own emulator processes were ended first
+    /// (0 or 1) and how long the wait took, the end included.
+    Exited { ended: u32, waited_ms: u64 },
+    /// An automatic single Stop's emulator still ran at the bound (a restart's fails there with
+    /// its own code instead): why nothing let it stop; none when a shutdown was requested.
+    Running(Option<Unstopped>),
 }
 
 /// A restart phase whose provider control failed with one of the two codes an operator
@@ -611,10 +670,6 @@ impl HostShared {
             action.event_action(),
             None,
         )?;
-        // emu-watch (R3): a person's emulator control of the instance clears the restarts the
-        // emulator watch made there, so a used-up bound holds the instance no longer.
-        self.forget_watch_restarts(resolved.instance_id())
-            .map_err(RequestFailure::poison_without_terminal)?;
         // Workflow #511 HOSTDESK-2 (the owner's ruling): a start or restart while where
         // the emulator host program runs is a danger state is refused before its claim, nothing
         // driven; a read that cannot tell, or a setting not met, refuses nothing. A stop never
@@ -640,12 +695,19 @@ impl HostShared {
                 .map_err(RequestFailure::poison_without_terminal)?;
         }
         let mut key = self.await_emulator_control_claim(original, instance_alias, connection_id)?;
+        // emu-watch (R3): a person's emulator control of the instance clears the restarts the
+        // emulator watch made there, so a used-up bound holds the instance no longer. EMU-HANG H4:
+        // only once its key is granted; a control refused before it did nothing.
+        if let Err(error) = self.forget_watch_restarts(resolved.instance_id()) {
+            let failure = RequestFailure::poison_without_terminal(error);
+            return Err(self.end_failed_emulator_control(request, key, failure.into()));
+        }
         // The binding is read again on the key: another control may have changed it meanwhile.
         let driven = match self.resolve_instance(instance_alias) {
             Ok(resolved) if action == EmulatorInstanceAction::Restart => {
                 self.drive_emulator_restart(&resolved, links, &mut key)
             }
-            Ok(resolved) => self.drive_emulator_control(&resolved, links, action, &mut key),
+            Ok(resolved) => self.drive_emulator_control(&resolved, links, action, &mut key, false),
             Err(failure) => Err(failure.into()),
         };
         let mut driven = match driven {
@@ -890,7 +952,10 @@ impl HostShared {
     /// before the provider step, the provider Stop, the endpoint back to pending, the facts'
     /// invalidation, `command.validated` or the failure pair), then the hold's end as an operator
     /// stop's: the instance's queued startup claims are cancelled and the key is released. The
-    /// error is the recorded failure, or one the Runtime does not survive.
+    /// error is the recorded failure, or one the Runtime does not survive. EMU-HANG H1: the Stop is
+    /// an automatic single Stop (`ControlMode::AutomaticStop`): its readiness wait expired, it
+    /// waits for the old emulator to exit as a restart's Stop does and counts as stopped once it
+    /// reads stopped.
     pub(super) fn drive_idle_stop(
         &self,
         request: &ValidatedRuntimeRequest<'_>,
@@ -907,7 +972,8 @@ impl HostShared {
             links.clone(),
             CommandPayloadDraft::received(action.event_action(), AuditInput::new()),
         )?;
-        let mut driven = match self.drive_emulator_control(resolved, links, action, &mut key) {
+        let mut driven = match self.drive_emulator_control(resolved, links, action, &mut key, true)
+        {
             Ok(driven) => driven,
             Err(failed) => return Err(self.end_failed_emulator_control(request, key, failed)),
         };
@@ -961,13 +1027,16 @@ impl HostShared {
     /// gated physical instance unavailable), ADB baseline, renewal, `command.validated` (or
     /// `command.rejected` + `runtime.failed`), `runtime.instance_bound`, `device.connected`,
     /// after `start` of a physical instance its connection preparation phase on the key
-    /// (Workflow #317 sc3), and the startup package's scheduling intent.
+    /// (Workflow #317 sc3), and the startup package's scheduling intent. EMU-HANG H1:
+    /// `automatic_stop`, the idle action's Stop (`drive_idle_stop`), drives it as
+    /// `ControlMode::AutomaticStop`.
     fn drive_emulator_control(
         &self,
         resolved: &RegisteredInstance,
         links: EventLinksDraft,
         action: EmulatorInstanceAction,
         key: &mut HostKey,
+        automatic_stop: bool,
     ) -> Result<EmulatorControlDriven, FailedControl> {
         let control_request_id = key.request.request_id();
         // Workflow #429 R-0b (register §1.238): the control shows while it drives, on its own
@@ -983,7 +1052,11 @@ impl HostShared {
             .map_err(RequestFailure::poison_without_terminal)?;
         let instance_guard = self.instance_guard(resolved.instance_id())?;
         let admission = lock(&instance_guard, HostLocation::LockInstanceAdmission)?;
-        let mut mode = ControlMode::Operator(key);
+        let mut mode = if automatic_stop {
+            ControlMode::AutomaticStop(key)
+        } else {
+            ControlMode::Operator(key)
+        };
         match self.drive_control_phase(
             resolved,
             links.clone(),
@@ -1569,12 +1642,16 @@ impl HostShared {
                     // once the old VM has exited; still running at the bound, it fails here.
                     // #503 EMU-UNSTOP: unless the end of the instance's own emulator process at
                     // the bound let it read stopped, which the Stop's failure then says.
+                    // EMU-HANG H1: an automatic single Stop waits the same way; read stopped, it
+                    // counts as stopped and goes on below as a Stop that returned its emulator
+                    // stopped; still running, its failure says why nothing let it stop.
                     let mut ended_processes = 0;
+                    let mut exited = None;
                     if action == EmulatorInstanceAction::Stop
-                        && mode.restarts()
+                        && mode.awaits_exit()
                         && error.code() == EMULATOR_CONTROL_WAIT_TIMEOUT
                     {
-                        ended_processes = self.await_previous_instance_exit(
+                        match self.await_previous_instance_exit(
                             resolved,
                             mode,
                             &links,
@@ -1583,35 +1660,55 @@ impl HostShared {
                             &error,
                             effect,
                             stop_sent_unix_ms,
-                        )?;
-                        if ended_processes > 0 {
-                            error = error.with_more_outcome_values(|outcome| {
-                                outcome.ended_process_count(ended_processes)
-                            });
+                        )? {
+                            PreviousExit::Exited { ended, waited_ms } => {
+                                ended_processes = ended;
+                                if mode.automatic_stop() {
+                                    exited = stopped_after_exit(resolved, &failure, waited_ms);
+                                }
+                                if exited.is_none() && ended > 0 {
+                                    error = error.with_more_outcome_values(|outcome| {
+                                        outcome.ended_process_count(ended)
+                                    });
+                                }
+                            }
+                            PreviousExit::Running(Some(unstopped)) => {
+                                ended_processes = unstopped.ended;
+                                error = error.with_more_outcome_values(|outcome| {
+                                    with_unstopped(outcome, &unstopped)
+                                });
+                            }
+                            PreviousExit::Running(None) => {}
                         }
                     }
-                    return Err(self.control_failed(
-                        mode,
-                        links,
-                        record_action,
-                        error,
-                        state,
-                        effect,
-                        Some(ProviderControlFailure {
-                            failure,
-                            observed,
-                            ended_processes,
-                        }),
-                    ));
+                    match exited {
+                        Some(stopped) => stopped,
+                        None => {
+                            return Err(self.control_failed(
+                                mode,
+                                links,
+                                record_action,
+                                error,
+                                state,
+                                effect,
+                                Some(ProviderControlFailure {
+                                    failure,
+                                    observed,
+                                    ended_processes,
+                                }),
+                            ));
+                        }
+                    }
                 }
             }
         };
         // #503 MEM-4 (the coordinator's ruling of 12-02): every Stop of any kind that did not fail
         // comes here, and one that returned its emulator stopped (no process in its outcome; a
-        // Stop the status read after its timeout settled as done included) ends the emulator's
-        // share of the start gate's reserve. A Stop that failed returned above and leaves the
-        // share to its window's end, since its emulator most likely still runs and still takes
-        // its commit.
+        // Stop the status read after its timeout settled as done included; EMU-HANG H1: and an
+        // automatic single Stop that read stopped after its wait for the old emulator) ends the
+        // emulator's share of the start gate's reserve. A Stop that failed returned above and
+        // leaves the share to its window's end, since its emulator most likely still runs and
+        // still takes its commit.
         if action == EmulatorInstanceAction::Stop && !outcome.process_started {
             self.note_emulator_stop_returned(instance_id)?;
         }
@@ -1819,8 +1916,21 @@ impl HostShared {
     /// `stop_sent_unix_ms`); ended, the key is renewed to the bound again and the status read
     /// again the same way for at most the same bound, and `Ok(1)` once it reads stopped. Nothing
     /// ended, or still running after the end, the failure carries `instance_process_problem` (and
-    /// `os_error`, `ended_process_count`), its `elapsed_ms` both waits and the end. `Ok(0)`: the old
-    /// VM exited without an end.
+    /// `os_error`, `ended_process_count`), its `elapsed_ms` both waits and the end. `Ok(Exited)`
+    /// with `ended` 0: the old VM exited without an end.
+    ///
+    /// EMU-HANG H1: an automatic single Stop (`ControlMode::AutomaticStop`) waits and ends the same
+    /// way; still running at the bound it records nothing here and answers `Ok(Running)` with why
+    /// nothing let it stop (with the key false, `unread`: nothing was read or ended), which its own
+    /// `emulator_control_wait_timeout` then carries.
+    ///
+    /// EMU-HANG H5 (the coordinator's rulings of 12-06, fix round 1): the key is renewed before the
+    /// wait to its bound and the one status read it may start just before that bound
+    /// (`exit_wait_cover_ms`), and, before the end, to the end's allowance, the second wait and its
+    /// last read; it is not renewed after the end, so a refused renewal never follows an ended
+    /// process. H6: before the end, an automatic Stop whose instance a scheduling pause or an
+    /// operator's request has come to hold (`held_for_operator`) ends nothing and answers
+    /// `Running` with `instance_held`; a restart does not ask.
     #[allow(clippy::too_many_arguments)]
     fn await_previous_instance_exit(
         &self,
@@ -1832,13 +1942,17 @@ impl HostShared {
         stop_failure: &RuntimeHostError,
         effect: EffectDisposition,
         stop_sent_unix_ms: Option<u64>,
-    ) -> Result<u32, ControlFailure> {
+    ) -> Result<PreviousExit, ControlFailure> {
         if first.is_some_and(|state| !state.process_started) {
-            return Ok(0);
+            return Ok(PreviousExit::Exited {
+                ended: 0,
+                waited_ms: 0,
+            });
         }
         let instance_id = resolved.instance_id();
         let bound_ms = self.restart_exit_wait_ms()?;
-        if let Err(refused) = mode.renew_for_exit_wait(self, bound_ms) {
+        // EMU-HANG H5: the key covers the wait and the last status read it may start at its bound.
+        if let Err(refused) = mode.renew_for_exit_wait(self, exit_wait_cover_ms(bound_ms)) {
             return Err(self.renewal_refused(
                 mode,
                 links.clone(),
@@ -1851,45 +1965,78 @@ impl HostShared {
         let started_ms = self.monotonic_ms()?;
         let mut last = first.cloned();
         if self.read_until_stopped(resolved, started_ms.saturating_add(bound_ms), &mut last)? {
-            return Ok(0);
+            return Ok(PreviousExit::Exited {
+                ended: 0,
+                waited_ms: self.monotonic_ms()?.saturating_sub(started_ms),
+            });
         }
         // #503 EMU-UNSTOP: the end of the instance's own emulator process, then the same wait.
         let mut unstopped = None;
-        if !self.fatal.is_shutdown_requested() && self.end_unstoppable_instance()? {
-            match self.end_unstoppable_process(resolved, stop_sent_unix_ms)? {
-                ProcessEndStep::Ended => {
-                    if let Err(refused) = mode.renew_for_exit_wait(self, bound_ms) {
-                        return Err(self.renewal_refused(
-                            mode,
-                            links.clone(),
-                            record_action,
-                            instance_id,
-                            refused,
-                            effect,
-                        ));
-                    }
-                    let again_ms = self.monotonic_ms()?;
-                    if self.read_until_stopped(
-                        resolved,
-                        again_ms.saturating_add(bound_ms),
-                        &mut last,
-                    )? {
-                        return Ok(1);
-                    }
-                    unstopped = Some(Unstopped {
-                        problem: InstanceProcessProblem::StillRunning,
+        if !self.fatal.is_shutdown_requested() {
+            if self.end_unstoppable_instance()? {
+                // EMU-HANG H6: an automatic Stop ends nothing of an instance a pause or an
+                // operator's request has come to hold since it was sent.
+                if mode.automatic_stop() && self.held_for_operator(resolved)? {
+                    return Ok(PreviousExit::Running(Some(Unstopped {
+                        problem: InstanceProcessProblem::InstanceHeld,
                         os_error: None,
-                        ended: 1,
-                    });
-                }
-                ProcessEndStep::Untouched { problem, os_error } => {
-                    unstopped = Some(Unstopped {
-                        problem,
-                        os_error,
                         ended: 0,
-                    });
+                    })));
                 }
+                // EMU-HANG H5: renewed before the end, to cover the end, the second wait and its
+                // last status read; nothing is renewed after the end, so no refused renewal can
+                // follow an ended process.
+                let after_end_ms =
+                    PROCESS_END_ALLOWANCE_MS.saturating_add(exit_wait_cover_ms(bound_ms));
+                if let Err(refused) = mode.renew_for_exit_wait(self, after_end_ms) {
+                    return Err(self.renewal_refused(
+                        mode,
+                        links.clone(),
+                        record_action,
+                        instance_id,
+                        refused,
+                        effect,
+                    ));
+                }
+                match self.end_unstoppable_process(resolved, stop_sent_unix_ms)? {
+                    ProcessEndStep::Ended => {
+                        let again_ms = self.monotonic_ms()?;
+                        if self.read_until_stopped(
+                            resolved,
+                            again_ms.saturating_add(bound_ms),
+                            &mut last,
+                        )? {
+                            return Ok(PreviousExit::Exited {
+                                ended: 1,
+                                waited_ms: self.monotonic_ms()?.saturating_sub(started_ms),
+                            });
+                        }
+                        unstopped = Some(Unstopped {
+                            problem: InstanceProcessProblem::StillRunning,
+                            os_error: None,
+                            ended: 1,
+                        });
+                    }
+                    ProcessEndStep::Untouched { problem, os_error } => {
+                        unstopped = Some(Unstopped {
+                            problem,
+                            os_error,
+                            ended: 0,
+                        });
+                    }
+                }
+            } else if mode.automatic_stop() {
+                // EMU-HANG H1: the key false reads and ends nothing; the automatic Stop's failure
+                // says so.
+                unstopped = Some(Unstopped {
+                    problem: InstanceProcessProblem::Unread,
+                    os_error: None,
+                    ended: 0,
+                });
             }
+        }
+        if mode.automatic_stop() {
+            return Ok(PreviousExit::Running(unstopped));
         }
         let waited_ms = self.monotonic_ms()?.saturating_sub(started_ms);
         let mut error = RuntimeHostError::request(
@@ -1911,18 +2058,9 @@ impl HostShared {
                 None => outcome,
             };
             // #503 EMU-UNSTOP: why nothing was ended, or why the end did not let it stop.
-            let Some(unstopped) = unstopped else {
-                return outcome;
-            };
-            let outcome = outcome.instance_process_problem(unstopped.problem);
-            let outcome = match unstopped.os_error {
-                Some(os_error) => outcome.os_error(os_error),
+            match &unstopped {
+                Some(unstopped) => with_unstopped(outcome, unstopped),
                 None => outcome,
-            };
-            if unstopped.ended > 0 {
-                outcome.ended_process_count(unstopped.ended)
-            } else {
-                outcome
             }
         })
         .with_caused_by(stop_failure.record_outcome());
@@ -1936,6 +2074,31 @@ impl HostShared {
             effect,
             None,
         ))
+    }
+
+    /// EMU-HANG H6 (the coordinator's rulings of 12-06, fix round 1): whether `resolved` is held
+    /// when an automatic Stop's end of its emulator process is due: a scheduling pause holds it
+    /// (its own or the global one, whatever its reason), or an operator's request (a person's, an
+    /// agent's, the Lab's: an operator claim) waits for it in its queue. Such an instance is a
+    /// person's now; the Runtime ends nothing of it.
+    fn held_for_operator(&self, resolved: &RegisteredInstance) -> RuntimeHostResult<bool> {
+        let instance_id = resolved.instance_id();
+        let paused = {
+            let pauses = lock(&self.scheduling_pause, HostLocation::ReadRoutineGate)?;
+            pauses.holds_global() || pauses.holds_instance(&resolved.instance_alias)
+        };
+        if paused {
+            return Ok(true);
+        }
+        let at = HostLocation::EmulatorInstanceProcesses;
+        Ok(lock(&self.scheduler, at)?
+            .queued_on(instance_id)
+            .map_err(|error| RuntimeHostError::scheduler(at, &error))?
+            .iter()
+            .any(|entry| {
+                entry.instance_id() == instance_id
+                    && entry.kind().class() == actingcommand_scheduler::ClaimClass::Operator
+            }))
     }
 
     /// #411 A50: reads the emulator status of `resolved` every `ADB_BASELINE_POLL_INTERVAL` on
@@ -2874,6 +3037,61 @@ fn timeout_settled(
         device_process_present: (action == EmulatorInstanceAction::Stop)
             .then_some(DeviceProcessPresence::Unknown),
     })
+}
+
+/// EMU-HANG H1: the outcome of an automatic single Stop whose readiness wait expired (`failure`)
+/// and whose emulator then read stopped, `waited_ms` later (the end of its own process included):
+/// stopped, with no port, its time the Stop's and the wait's. Its process check is unknown, since
+/// the device's own listing did not run (`emulator_stop_process_unverified` follows), as for a Stop
+/// a status read settled (#411 A38). `None` when the instance has no discovery binding to name its
+/// index.
+fn stopped_after_exit(
+    resolved: &RegisteredInstance,
+    failure: &EmulatorControlFailure,
+    waited_ms: u64,
+) -> Option<EmulatorControlOutcome> {
+    let instance_index = resolved
+        .adb_endpoint
+        .as_ref()
+        .and_then(ResolvedInstanceEndpoint::discovered_binding)?
+        .instance_index();
+    Some(EmulatorControlOutcome {
+        exit_code: failure.exit_code,
+        output_summary: failure.output_summary.clone(),
+        instance_index,
+        process_started: false,
+        running: false,
+        adb_port: None,
+        player_state: None,
+        elapsed_ms: failure.elapsed_ms.saturating_add(waited_ms),
+        device_process_present: Some(DeviceProcessPresence::Unknown),
+    })
+}
+
+/// EMU-HANG H5 (the coordinator's rulings of 12-06, fix round 1): the longest a wait for the old
+/// emulator of `bound_ms` takes: its bound, and the one status read (`MuMuManager info`, bounded by
+/// `MUMU_MANAGER_COMMAND_TIMEOUT`) it may start just before that bound.
+fn exit_wait_cover_ms(bound_ms: u64) -> u64 {
+    let last_read_ms =
+        u64::try_from(actingcommand_device::MUMU_MANAGER_COMMAND_TIMEOUT.as_millis())
+            .unwrap_or(u64::MAX);
+    bound_ms.saturating_add(last_read_ms)
+}
+
+/// #503 EMU-UNSTOP: `outcome` with why nothing let the old emulator stop (`unstopped`): the
+/// problem, the system's error when it refused the end, and how many processes were ended when one
+/// was. EMU-HANG H1: a restart's failure and an automatic single Stop's carry the same.
+fn with_unstopped(outcome: Outcome, unstopped: &Unstopped) -> Outcome {
+    let outcome = outcome.instance_process_problem(unstopped.problem);
+    let outcome = match unstopped.os_error {
+        Some(os_error) => outcome.os_error(os_error),
+        None => outcome,
+    };
+    if unstopped.ended > 0 {
+        outcome.ended_process_count(unstopped.ended)
+    } else {
+        outcome
+    }
 }
 
 /// The failure's text as the error's native detail (ledger revision 3, acceptance H-M1): once

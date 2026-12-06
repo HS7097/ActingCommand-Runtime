@@ -322,6 +322,10 @@ mod gate_503_mem4;
 // instance's one own emulator process and launches once the status reads stopped; every Stop
 // reads the instance's processes first.
 mod gate_503_emu_unstop;
+// EMU-HANG (0.12.139; the coordinator's rulings of 12-06): an idle Stop that cannot stop its
+// emulator ends the instance's own emulator process as a restart does, a failed one holds the
+// idle actions back, and the fenced ladder's emulator restart counts the commit its own Stop frees.
+mod gate_emu_hang;
 // #513 B1-0 (0.12.130): two starts of one state root with one configuration leave the same
 // instance state summary, the instance table's records included.
 mod gate_513_b1_0;
