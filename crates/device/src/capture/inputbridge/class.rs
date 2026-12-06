@@ -6,6 +6,26 @@
 //! ([`InputBridgeExit`], [`InputBridgeTouchWord`]); any other is an answer that cannot be read,
 //! which the caller classes by what it had sent. The host's accounting is unchanged: a handset's
 //! failed input is still recorded as of unknown effect (the coordinator's rulings of 12-06, 8).
+//!
+//! Workflow #437 InputBridge S1a (the coordinator's rulings of 12-06, 24): in a session the class
+//! follows how far the gesture's requests went ([`InputBridgeStep`]), and the exit status of a
+//! session that failed is always 1 (S0's [`InputBridgeExit`] is `inputbridge-ctl`'s and stays):
+//!
+//! - **Before the `down` request was written** (no hello in time, a hello that cannot be read or
+//!   says input is not available, a bind refused or unreadable, a frame of another size, the child
+//!   ended, an answer past its wait): pressed nothing.
+//! - **The `down` itself**: `REJECTED_L3` pressed nothing; `CANCELLED` pressed and lifted;
+//!   `REQUEST_FAILED`, another word, an answer unreadable or past its wait, the session ended: not
+//!   known.
+//! - **After the `down` was answered done** (its moves, its holds, its `up`): `CANCELLED` pressed
+//!   and lifted; anything else not known.
+//!
+//! Each failure is one closed cause ([`InputBridgeTouchProblem`]) beside the device's words when a
+//! failing answer gave them ([`InputBridgeFailure`]) and the runner's own cause when the runner gave
+//! it ([`InputBridgeProblem`]); no text of the device is in any of them.
+
+use super::answer::{InputBridgeFailure, InputBridgeFailureWord};
+use super::run::InputBridgeProblem;
 
 /// What the end of a gesture is known to have done.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -154,6 +174,172 @@ impl InputBridgeTouchWord {
                 InputBridgeTouchClass::Lifted
             }
             Self::QuarantinedL4 | Self::Euclean => InputBridgeTouchClass::Unknown,
+        }
+    }
+}
+
+/// Workflow #437 InputBridge S1a: how far a gesture's requests went in its session (the
+/// coordinator's rulings of 12-06, 24).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputBridgeStep {
+    /// Before the `down` request was written: the child's start, the hello, the bind and the
+    /// frame's size.
+    BeforeDown,
+    /// The `down` request, written and not answered done.
+    Down,
+    /// After the `down` was answered done: the moves, the holds and the `up`.
+    AfterDown,
+}
+
+impl InputBridgeStep {
+    /// The class of a gesture that failed at this step: `answered` is the word of a failing answer
+    /// the Runtime read there, `None` when it read none (another word, an answer unreadable or past
+    /// its wait, the session or the child ended).
+    pub const fn class(self, answered: Option<InputBridgeFailureWord>) -> InputBridgeTouchClass {
+        use InputBridgeFailureWord::{Cancelled, RejectedL3, RequestFailed};
+        match (self, answered) {
+            (Self::BeforeDown, _) | (Self::Down, Some(RejectedL3)) => {
+                InputBridgeTouchClass::PressedNothing
+            }
+            (Self::Down | Self::AfterDown, Some(Cancelled)) => InputBridgeTouchClass::Lifted,
+            (Self::Down, Some(RequestFailed) | None)
+            | (Self::AfterDown, Some(RequestFailed | RejectedL3) | None) => {
+                InputBridgeTouchClass::Unknown
+            }
+        }
+    }
+}
+
+/// S1a: why a gesture failed, one closed cause each (the coordinator's rulings of 12-06, 24, 25, 27
+/// and 30).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputBridgeTouchProblem {
+    /// adb could not be started as the session needs it (its readers, its input), nothing sent.
+    NotStarted,
+    /// No hello came within its wait; the child was ended. Another party may hold the session.
+    NoHelloInTime,
+    /// The child ended by itself with an exit status other than 0 before any hello: another party
+    /// holds the phone's one session.
+    TouchOwnerBusy,
+    /// The session's first line is not a hello the Runtime reads (another protocol among them).
+    HelloUnreadable,
+    /// The hello says that input is not available.
+    InputUnavailable,
+    /// The bind was refused by a failing answer, its words beside.
+    BindRefused,
+    /// The bound screen's width and height are not the frame's the input rests on: nothing sent.
+    FrameStale,
+    /// A point of the gesture lies outside the frame: no session started.
+    PointOutside,
+    /// The gesture's plan is not one press, its moves and holds, and one lift: no session started.
+    PlanUnusable,
+    /// `REJECTED_L3`: a touch's arguments were refused.
+    TouchRejected,
+    /// `REQUEST_FAILED`: a touch failed.
+    RequestFailed,
+    /// `CANCELLED`: the gesture was cancelled, its word beside when it is a known one.
+    GestureCancelled,
+    /// The `up` was answered done with a contact still down.
+    StillPressed,
+    /// An answer the Runtime cannot read: not of the samples' shape, another word, another `id`,
+    /// its output or the child's state unreadable.
+    AnswerUnreadable,
+    /// An answer did not come within its wait; the child was ended.
+    NoAnswerInTime,
+    /// The session ended, or its input took no request, before the answer came.
+    SessionEnded,
+    /// The child was ended and its end could not be confirmed: its resources are unconfirmed.
+    NotEnded,
+}
+
+impl InputBridgeTouchProblem {
+    /// Every cause, in declaration order.
+    pub const ALL: [Self; 17] = [
+        Self::NotStarted,
+        Self::NoHelloInTime,
+        Self::TouchOwnerBusy,
+        Self::HelloUnreadable,
+        Self::InputUnavailable,
+        Self::BindRefused,
+        Self::FrameStale,
+        Self::PointOutside,
+        Self::PlanUnusable,
+        Self::TouchRejected,
+        Self::RequestFailed,
+        Self::GestureCancelled,
+        Self::StillPressed,
+        Self::AnswerUnreadable,
+        Self::NoAnswerInTime,
+        Self::SessionEnded,
+        Self::NotEnded,
+    ];
+
+    /// Whether an ask that pressed nothing with this cause, after a hello the Runtime read, may be
+    /// asked again (the coordinator's rulings of 12-06, 25): not a frame of another size, not a
+    /// point outside it or a plan that is none (each the same again), not `REJECTED_L3`, not a
+    /// child whose end is not confirmed, and none of the causes that come without a hello.
+    pub const fn asks_again(self) -> bool {
+        match self {
+            Self::InputUnavailable
+            | Self::BindRefused
+            | Self::AnswerUnreadable
+            | Self::NoAnswerInTime
+            | Self::SessionEnded => true,
+            Self::NotStarted
+            | Self::NoHelloInTime
+            | Self::TouchOwnerBusy
+            | Self::HelloUnreadable
+            | Self::FrameStale
+            | Self::PointOutside
+            | Self::PlanUnusable
+            | Self::TouchRejected
+            | Self::RequestFailed
+            | Self::GestureCancelled
+            | Self::StillPressed
+            | Self::NotEnded => false,
+        }
+    }
+}
+
+/// S1a: one gesture's failure: its class, its cause, the words of the failing answer that gave
+/// it, and the runner's own cause when the runner gave it. No text of the device is in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InputBridgeTouchFailure {
+    pub class: InputBridgeTouchClass,
+    pub problem: InputBridgeTouchProblem,
+    pub answered: Option<InputBridgeFailure>,
+    pub runner: Option<InputBridgeProblem>,
+}
+
+impl InputBridgeTouchFailure {
+    /// A failure at `step` with no failing answer read: `problem`, and the runner's cause.
+    pub const fn at(
+        step: InputBridgeStep,
+        problem: InputBridgeTouchProblem,
+        runner: Option<InputBridgeProblem>,
+    ) -> Self {
+        Self {
+            class: step.class(None),
+            problem,
+            answered: None,
+            runner,
+        }
+    }
+
+    /// The failing answer `failure` read at `step`: before the `down` it can only be the bind's
+    /// (`BindRefused`); from the `down` on, its word names the cause.
+    pub const fn answered(step: InputBridgeStep, failure: InputBridgeFailure) -> Self {
+        let problem = match (step, failure.word) {
+            (InputBridgeStep::BeforeDown, _) => InputBridgeTouchProblem::BindRefused,
+            (_, InputBridgeFailureWord::RejectedL3) => InputBridgeTouchProblem::TouchRejected,
+            (_, InputBridgeFailureWord::RequestFailed) => InputBridgeTouchProblem::RequestFailed,
+            (_, InputBridgeFailureWord::Cancelled) => InputBridgeTouchProblem::GestureCancelled,
+        };
+        Self {
+            class: step.class(Some(failure.word)),
+            problem,
+            answered: Some(failure),
+            runner: None,
         }
     }
 }

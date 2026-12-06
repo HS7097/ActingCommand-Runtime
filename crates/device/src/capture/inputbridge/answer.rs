@@ -11,6 +11,19 @@
 //!
 //! A status command's answer is its output before the exit marker, one JSON object, from a command
 //! whose own exit status is 0. A session's hello and answers are one line each.
+//!
+//! Workflow #437 InputBridge S1a (the coordinator's rulings of 12-06, 10, 23, 27 and 29), from the
+//! samples of the phones: a failing answer is one line `{"ok":false,"level","code","error","id"}`,
+//! read by its `code` alone ([`InputBridgeFailure`]): `REQUEST_FAILED`, `REJECTED_L3` or
+//! `CANCELLED`, any other word unreadable; a cancellation keeps the word after `L1_CANCELLED: ` in
+//! its `error` when it is one the samples or the guide name. Neither the `error` text nor the
+//! `level` is kept anywhere. A bind's answer reads its `rotation` too ([`InputBridgeBound`]). The
+//! open's self-check reads the policy's, the controlled root's and the touch channel's answers with
+//! their `schema` pinned to the one name each phone answered ([`read_inputbridge_policy_check`],
+//! [`read_inputbridge_adb_root_check`], [`read_inputbridge_touch_check`]): another name is
+//! unreadable, so that a module upgraded on a phone keeps the open shut until these readers follow
+//! it. S0's readers ([`read_inputbridge_reply`] and the status readers without a pinned `schema`)
+//! read as they did; S1a's gesture and self-check read through the readers of S1a.
 
 use super::command::INPUTBRIDGE_EXIT_MARKER;
 use serde_json::{Map, Value, json};
@@ -19,6 +32,17 @@ use serde_json::{Map, Value, json};
 pub const INPUTBRIDGE_PROTOCOL: &str = "inputbridge/1";
 /// The status of a touch the module dispatched.
 const DISPATCH_FINISHED: &str = "NATIVE_DISPATCH_FINISHED";
+/// Workflow #437 InputBridge S1a: the `schema` of `inputbridge-policy status`, as every phone
+/// sampled answered it (the coordinator's rulings of 12-06, 29).
+pub const INPUTBRIDGE_POLICY_SCHEMA: &str = "s25-ordinary-policy-status/2";
+/// S1a: the `schema` of `inputbridge-ctl adb-root status`.
+pub const INPUTBRIDGE_ADB_ROOT_SCHEMA: &str = "inputbridge-adb-root-status/1";
+/// S1a: the `schema` of `inputbridge-ctl touch status`.
+pub const INPUTBRIDGE_TOUCH_SCHEMA: &str = "inputbridge-touch-status/2";
+/// S1a: what a cancelled answer's `error` holds before the word of its cancellation.
+const CANCELLED_PREFIX: &str = "L1_CANCELLED: ";
+/// S1a: the highest rotation a bind answers (0 to 3).
+const LAST_ROTATION: u8 = 3;
 
 /// Why an answer cannot be read as the guide describes it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,6 +71,9 @@ pub enum InputBridgeUnreadable {
     PackageMismatch,
     /// Output beside the answer that the guide does not describe.
     OutputUnexpected,
+    /// Workflow #437 InputBridge S1a: a status answer whose `schema` is not the one name these
+    /// readers read (the coordinator's rulings of 12-06, 29).
+    SchemaUnknown,
 }
 
 /// The output of a shell command of the set before its exit marker, and the device command's own
@@ -170,10 +197,34 @@ pub struct InputBridgePolicyStatus {
 pub fn read_inputbridge_policy_status(
     output: &[u8],
 ) -> Result<InputBridgePolicyStatus, InputBridgeUnreadable> {
+    policy_of(&status_object(output)?)
+}
+
+/// Workflow #437 InputBridge S1a: the policy status `output` answered, its `schema`
+/// [`INPUTBRIDGE_POLICY_SCHEMA`] (the open's self-check).
+pub fn read_inputbridge_policy_check(
+    output: &[u8],
+) -> Result<InputBridgePolicyStatus, InputBridgeUnreadable> {
     let object = status_object(output)?;
+    pinned(&object, INPUTBRIDGE_POLICY_SCHEMA)?;
+    policy_of(&object)
+}
+
+/// S1a: whether `object`'s `schema` is `schema`: a missing or another name is unreadable.
+fn pinned(object: &Map<String, Value>, schema: &str) -> Result<(), InputBridgeUnreadable> {
+    if text(object, "schema")? == schema {
+        Ok(())
+    } else {
+        Err(InputBridgeUnreadable::SchemaUnknown)
+    }
+}
+
+fn policy_of(
+    object: &Map<String, Value>,
+) -> Result<InputBridgePolicyStatus, InputBridgeUnreadable> {
     Ok(InputBridgePolicyStatus {
         state: word(
-            &object,
+            object,
             "state",
             &[
                 ("ACTIVE", InputBridgePolicyState::Active),
@@ -204,18 +255,33 @@ pub struct InputBridgeAdbRootStatus {
 pub fn read_inputbridge_adb_root_status(
     output: &[u8],
 ) -> Result<InputBridgeAdbRootStatus, InputBridgeUnreadable> {
+    adb_root_of(&status_object(output)?)
+}
+
+/// Workflow #437 InputBridge S1a: the adb-root status `output` answered, its `schema`
+/// [`INPUTBRIDGE_ADB_ROOT_SCHEMA`] (the open's self-check).
+pub fn read_inputbridge_adb_root_check(
+    output: &[u8],
+) -> Result<InputBridgeAdbRootStatus, InputBridgeUnreadable> {
     let object = status_object(output)?;
+    pinned(&object, INPUTBRIDGE_ADB_ROOT_SCHEMA)?;
+    adb_root_of(&object)
+}
+
+fn adb_root_of(
+    object: &Map<String, Value>,
+) -> Result<InputBridgeAdbRootStatus, InputBridgeUnreadable> {
     Ok(InputBridgeAdbRootStatus {
         status: word(
-            &object,
+            object,
             "status",
             &[
                 ("OFF", InputBridgeAdbRootState::Off),
                 ("ACTIVE", InputBridgeAdbRootState::Active),
             ],
         )?,
-        enabled: flag(&object, "enabled")?,
-        unscoped_shell_root_granted: flag(&object, "unscoped_shell_root_granted")?,
+        enabled: flag(object, "enabled")?,
+        unscoped_shell_root_granted: flag(object, "unscoped_shell_root_granted")?,
     })
 }
 
@@ -238,11 +304,39 @@ pub struct InputBridgeTouchStatus {
 pub fn read_inputbridge_touch_status(
     output: &[u8],
 ) -> Result<InputBridgeTouchStatus, InputBridgeUnreadable> {
-    let object = status_object(output)?;
+    touch_of(&status_object(output)?)
+}
+
+fn touch_of(object: &Map<String, Value>) -> Result<InputBridgeTouchStatus, InputBridgeUnreadable> {
     Ok(InputBridgeTouchStatus {
-        status: word(&object, "status", &[("OK", InputBridgeTouchState::Ok)])?,
-        l4_quarantined: flag(&object, "l4_quarantined")?,
-        display_calibrated: flag(&object, "display_calibrated")?,
+        status: word(object, "status", &[("OK", InputBridgeTouchState::Ok)])?,
+        l4_quarantined: flag(object, "l4_quarantined")?,
+        display_calibrated: flag(object, "display_calibrated")?,
+    })
+}
+
+/// Workflow #437 InputBridge S1a: `inputbridge-ctl touch status` as the open's self-check reads it
+/// (the coordinator's rulings of 12-06, 29): S0's members, and `broker_quarantined`, `bound` and
+/// `suspended`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InputBridgeTouchCheck {
+    pub status: InputBridgeTouchStatus,
+    pub broker_quarantined: bool,
+    pub bound: bool,
+    pub suspended: bool,
+}
+
+/// S1a: the touch status `output` answered, its `schema` [`INPUTBRIDGE_TOUCH_SCHEMA`].
+pub fn read_inputbridge_touch_check(
+    output: &[u8],
+) -> Result<InputBridgeTouchCheck, InputBridgeUnreadable> {
+    let object = status_object(output)?;
+    pinned(&object, INPUTBRIDGE_TOUCH_SCHEMA)?;
+    Ok(InputBridgeTouchCheck {
+        status: touch_of(&object)?,
+        broker_quarantined: flag(&object, "broker_quarantined")?,
+        bound: flag(&object, "bound")?,
+        suspended: flag(&object, "suspended")?,
     })
 }
 
@@ -335,6 +429,9 @@ pub struct InputBridgeSlot(u8);
 impl InputBridgeSlot {
     /// The highest slot.
     pub const LAST: u8 = 9;
+    /// Workflow #437 InputBridge S1a: slot 0, the one contact of every gesture the Runtime makes
+    /// (the coordinator's rulings of 12-06, 28).
+    pub const FIRST: Self = Self(0);
 
     pub const fn new(number: u8) -> Option<Self> {
         if number <= Self::LAST {
@@ -417,6 +514,11 @@ impl InputBridgePoints {
         });
         let fits = !points.is_empty() && points.len() <= Self::MOST && distinct;
         fits.then_some(Self(points))
+    }
+
+    /// Workflow #437 InputBridge S1a: the one contact `point`.
+    pub fn one(point: InputBridgePoint) -> Self {
+        Self(vec![point])
     }
 
     fn json(&self) -> Value {
@@ -503,11 +605,8 @@ pub fn read_inputbridge_reply(
     id: &InputBridgeRequestId,
     request: &InputBridgeRequest,
 ) -> Result<InputBridgeReply, InputBridgeUnreadable> {
-    let object = object_of(line)?;
-    if text(&object, "id")? != id.as_str() {
-        return Err(InputBridgeUnreadable::IdMismatch);
-    }
-    if !flag(&object, "ok")? {
+    let (object, ok) = answer_of(line, id)?;
+    if !ok {
         return Err(InputBridgeUnreadable::FailureShapeUnknown);
     }
     match request {
@@ -530,13 +629,200 @@ pub fn read_inputbridge_reply(
         InputBridgeRequest::Down { .. }
         | InputBridgeRequest::Move { .. }
         | InputBridgeRequest::Up { .. }
-        | InputBridgeRequest::Cancel { .. } => {
-            if text(&object, "status")? != DISPATCH_FINISHED {
-                return Err(InputBridgeUnreadable::WordUnknown { member: "status" });
-            }
-            Ok(InputBridgeReply::Dispatched {
-                active_pointer_count: whole_u32(&object, "active_pointer_count")?,
-            })
+        | InputBridgeRequest::Cancel { .. } => Ok(InputBridgeReply::Dispatched {
+            active_pointer_count: dispatched_of(&object)?.active_pointer_count,
+        }),
+    }
+}
+
+/// The JSON object of a session's answer `line` to the request sent under `id`, its `id` checked,
+/// and whether its `ok` is true.
+fn answer_of(
+    line: &[u8],
+    id: &InputBridgeRequestId,
+) -> Result<(Map<String, Value>, bool), InputBridgeUnreadable> {
+    let object = object_of(line)?;
+    if text(&object, "id")? != id.as_str() {
+        return Err(InputBridgeUnreadable::IdMismatch);
+    }
+    let ok = flag(&object, "ok")?;
+    Ok((object, ok))
+}
+
+/// A touch dispatched: its `status` `NATIVE_DISPATCH_FINISHED` and its `active_pointer_count`.
+fn dispatched_of(
+    object: &Map<String, Value>,
+) -> Result<InputBridgeDispatch, InputBridgeUnreadable> {
+    if text(object, "status")? != DISPATCH_FINISHED {
+        return Err(InputBridgeUnreadable::WordUnknown { member: "status" });
+    }
+    Ok(InputBridgeDispatch {
+        active_pointer_count: whole_u32(object, "active_pointer_count")?,
+    })
+}
+
+/// Workflow #437 InputBridge S1a: the word a failing answer's `code` holds (the coordinator's
+/// rulings of 12-06, 23); any other word is unreadable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputBridgeFailureWord {
+    /// `REQUEST_FAILED`: the request failed (a bind of a package not in front).
+    RequestFailed,
+    /// `REJECTED_L3`: the request's arguments were refused at the front (a point outside the
+    /// screen).
+    RejectedL3,
+    /// `CANCELLED`: the gesture was cancelled (its application lost its focus, the screen turned
+    /// or its touch mapper slept).
+    Cancelled,
+}
+
+impl InputBridgeFailureWord {
+    /// Every word, in declaration order.
+    pub const ALL: [Self; 3] = [Self::RequestFailed, Self::RejectedL3, Self::Cancelled];
+
+    /// The module's own spelling.
+    pub const fn spelling(self) -> &'static str {
+        match self {
+            Self::RequestFailed => "REQUEST_FAILED",
+            Self::RejectedL3 => "REJECTED_L3",
+            Self::Cancelled => "CANCELLED",
         }
+    }
+
+    /// The word spelled `spelled`, if it is one.
+    pub fn of(spelled: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|word| word.spelling() == spelled)
+    }
+}
+
+/// S1a: the word of a cancellation, after `L1_CANCELLED: ` in a cancelled answer's `error`: the
+/// samples' two and the one the guide names beside them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputBridgeCancelWord {
+    /// `FOCUS_CHANGED`: the application lost its focus.
+    FocusChanged,
+    /// `LAYOUT_CHANGED`: the screen turned.
+    LayoutChanged,
+    /// `TOUCH_MAPPER_DORMANT`: the phone's touch mapper sleeps (its screen is off).
+    TouchMapperDormant,
+}
+
+impl InputBridgeCancelWord {
+    /// Every word, in declaration order.
+    pub const ALL: [Self; 3] = [
+        Self::FocusChanged,
+        Self::LayoutChanged,
+        Self::TouchMapperDormant,
+    ];
+
+    /// The module's own spelling.
+    pub const fn spelling(self) -> &'static str {
+        match self {
+            Self::FocusChanged => "FOCUS_CHANGED",
+            Self::LayoutChanged => "LAYOUT_CHANGED",
+            Self::TouchMapperDormant => "TOUCH_MAPPER_DORMANT",
+        }
+    }
+
+    /// The word spelled `spelled`, if it is one.
+    pub fn of(spelled: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|word| word.spelling() == spelled)
+    }
+}
+
+/// S1a: a failing answer as read: the word of its `code` and, for a cancellation, the word of
+/// its cancellation when its `error` names one of them (`None` otherwise: only `CANCELLED` is
+/// kept). Nothing else of the answer is: not its `error` text, not its `level`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InputBridgeFailure {
+    pub word: InputBridgeFailureWord,
+    pub cancelled_by: Option<InputBridgeCancelWord>,
+}
+
+/// S1a: a touch the module dispatched, with the contacts it says are still down.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InputBridgeDispatch {
+    pub active_pointer_count: u32,
+}
+
+/// S1a: a bind's success: the bound application's screen in logical pixels, its width and height,
+/// and its rotation, 0 to 3 (the coordinator's rulings of 12-06, 27).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InputBridgeBound {
+    pub width: u32,
+    pub height: u32,
+    pub rotation: u8,
+}
+
+/// S1a: what a session's answer to one of a gesture's requests says: done as the samples show
+/// it, or failed with words the Runtime knows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputBridgeAnswer<T> {
+    Done(T),
+    Failed(InputBridgeFailure),
+}
+
+/// S1a: the failing answer `object` holds. One without a `code` that is text is not of the
+/// samples' shape ([`InputBridgeUnreadable::FailureShapeUnknown`]); a `code` of another word is
+/// unreadable.
+fn failure_of(object: &Map<String, Value>) -> Result<InputBridgeFailure, InputBridgeUnreadable> {
+    let Some(spelled) = object.get("code").and_then(Value::as_str) else {
+        return Err(InputBridgeUnreadable::FailureShapeUnknown);
+    };
+    let word = InputBridgeFailureWord::of(spelled)
+        .ok_or(InputBridgeUnreadable::WordUnknown { member: "code" })?;
+    let cancelled_by = match word {
+        InputBridgeFailureWord::Cancelled => object
+            .get("error")
+            .and_then(Value::as_str)
+            .and_then(|error| error.strip_prefix(CANCELLED_PREFIX))
+            .and_then(InputBridgeCancelWord::of),
+        InputBridgeFailureWord::RequestFailed | InputBridgeFailureWord::RejectedL3 => None,
+    };
+    Ok(InputBridgeFailure { word, cancelled_by })
+}
+
+/// S1a: the answer `line` to the bind of `package` sent under `id`: its `id`, then the failure it
+/// names or the success the samples show: `bound_package` the request's, a positive `width` and
+/// `height`, and `rotation` 0 to 3.
+pub fn read_inputbridge_bind_answer(
+    line: &[u8],
+    id: &InputBridgeRequestId,
+    package: &str,
+) -> Result<InputBridgeAnswer<InputBridgeBound>, InputBridgeUnreadable> {
+    let (object, ok) = answer_of(line, id)?;
+    if !ok {
+        return failure_of(&object).map(InputBridgeAnswer::Failed);
+    }
+    if text(&object, "bound_package")? != package {
+        return Err(InputBridgeUnreadable::PackageMismatch);
+    }
+    let width = dimension(&object, "width")?;
+    let height = dimension(&object, "height")?;
+    let rotation = u8::try_from(whole(&object, "rotation")?)
+        .ok()
+        .filter(|rotation| *rotation <= LAST_ROTATION)
+        .ok_or(InputBridgeUnreadable::MemberInvalid { member: "rotation" })?;
+    Ok(InputBridgeAnswer::Done(InputBridgeBound {
+        width,
+        height,
+        rotation,
+    }))
+}
+
+/// S1a: the answer `line` to a down, a move or an up sent under `id`: its `id`, then the failure
+/// it names or the dispatch the samples show.
+pub fn read_inputbridge_touch_answer(
+    line: &[u8],
+    id: &InputBridgeRequestId,
+) -> Result<InputBridgeAnswer<InputBridgeDispatch>, InputBridgeUnreadable> {
+    let (object, ok) = answer_of(line, id)?;
+    if ok {
+        dispatched_of(&object).map(InputBridgeAnswer::Done)
+    } else {
+        failure_of(&object).map(InputBridgeAnswer::Failed)
     }
 }
