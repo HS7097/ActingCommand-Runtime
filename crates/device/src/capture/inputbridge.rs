@@ -89,6 +89,9 @@ pub const INPUTBRIDGE_ASK_WAITS_MS: [u64; 2] = [200, 400];
 /// S1a (rulings of 12-06, 25): a gesture that has used more than this when an ask fails asks no
 /// more: the longest an ask that pressed nothing takes by the session's own waits (its hello, the
 /// bind's answer and its close), so that a first ask that pressed nothing is always asked again.
+/// This is the slice's own bound, as long as nothing calls the gesture (the coordinator's ruling on
+/// PR 2094): the slice that wires it in (S1b) has its caller pass the input's own time limit
+/// instead.
 pub const INPUTBRIDGE_ASK_AGAIN_WITHIN_MS: u64 =
     INPUTBRIDGE_HELLO_WAIT_MS + INPUTBRIDGE_ANSWER_WAIT_MS + INPUTBRIDGE_CLOSE_WAIT_MS;
 /// The longest line of a session read, in bytes, its line feed not counted.
@@ -111,7 +114,8 @@ const INPUTBRIDGE_BACKEND: &str = "inputbridge";
 ///
 /// Workflow #437 InputBridge S1a: and a gesture's asks again, the waits between them
 /// (`ask_waits`, slept between two sessions, when no child runs) and the time after which it
-/// asks no more (`ask_again_within`, measured on its children's own times and those waits).
+/// asks no more (`ask_again_within`, measured on its children's own times and those waits; this
+/// slice's own bound until S1b's caller passes the input's time limit in its place).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InputBridgeBounds {
     pub status_wait: Duration,

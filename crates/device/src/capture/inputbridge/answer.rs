@@ -19,10 +19,11 @@
 //! its `error` when it is one the samples or the guide name. Neither the `error` text nor the
 //! `level` is kept anywhere. A bind's answer reads its `rotation` too ([`InputBridgeBound`]). The
 //! open's self-check reads the policy's, the controlled root's and the touch channel's answers with
-//! their `schema` pinned to the one name each phone answered ([`read_inputbridge_policy_check`],
-//! [`read_inputbridge_adb_root_check`], [`read_inputbridge_touch_check`]): another name is
-//! unreadable, so that a module upgraded on a phone keeps the open shut until these readers follow
-//! it. S0's readers ([`read_inputbridge_reply`] and the status readers without a pinned `schema`)
+//! their `schema` pinned ([`read_inputbridge_policy_check`], [`read_inputbridge_adb_root_check`],
+//! [`read_inputbridge_touch_check`]): the controlled root's and the touch channel's to the one name
+//! each phone answered, the policy's to the ending of its name and its version (its prefix is the
+//! device module's own and is not read); another name is unreadable, so that a module upgraded on a
+//! phone keeps the open shut until these readers follow it. S0's readers ([`read_inputbridge_reply`] and the status readers without a pinned `schema`)
 //! read as they did; S1a's gesture and self-check read through the readers of S1a.
 
 use super::command::INPUTBRIDGE_EXIT_MARKER;
@@ -32,9 +33,11 @@ use serde_json::{Map, Value, json};
 pub const INPUTBRIDGE_PROTOCOL: &str = "inputbridge/1";
 /// The status of a touch the module dispatched.
 const DISPATCH_FINISHED: &str = "NATIVE_DISPATCH_FINISHED";
-/// Workflow #437 InputBridge S1a: the `schema` of `inputbridge-policy status`, as every phone
-/// sampled answered it (the coordinator's rulings of 12-06, 29).
-pub const INPUTBRIDGE_POLICY_SCHEMA: &str = "s25-ordinary-policy-status/2";
+/// Workflow #437 InputBridge S1a: how the `schema` of `inputbridge-policy status` ends (the
+/// coordinator's rulings of 12-06, 29, and his ruling on PR 2094). What comes before it is the
+/// device module's own prefix, which the Runtime neither reads nor pins; another ending (another
+/// name, another version) is unreadable.
+pub const INPUTBRIDGE_POLICY_SCHEMA_ENDING: &str = "ordinary-policy-status/2";
 /// S1a: the `schema` of `inputbridge-ctl adb-root status`.
 pub const INPUTBRIDGE_ADB_ROOT_SCHEMA: &str = "inputbridge-adb-root-status/1";
 /// S1a: the `schema` of `inputbridge-ctl touch status`.
@@ -200,13 +203,15 @@ pub fn read_inputbridge_policy_status(
     policy_of(&status_object(output)?)
 }
 
-/// Workflow #437 InputBridge S1a: the policy status `output` answered, its `schema`
-/// [`INPUTBRIDGE_POLICY_SCHEMA`] (the open's self-check).
+/// Workflow #437 InputBridge S1a: the policy status `output` answered, its `schema` ending with
+/// [`INPUTBRIDGE_POLICY_SCHEMA_ENDING`] (the open's self-check).
 pub fn read_inputbridge_policy_check(
     output: &[u8],
 ) -> Result<InputBridgePolicyStatus, InputBridgeUnreadable> {
     let object = status_object(output)?;
-    pinned(&object, INPUTBRIDGE_POLICY_SCHEMA)?;
+    if !text(&object, "schema")?.ends_with(INPUTBRIDGE_POLICY_SCHEMA_ENDING) {
+        return Err(InputBridgeUnreadable::SchemaUnknown);
+    }
     policy_of(&object)
 }
 

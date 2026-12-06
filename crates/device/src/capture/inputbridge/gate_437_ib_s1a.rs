@@ -17,7 +17,8 @@ use super::answer::{
     InputBridgeCancelWord, InputBridgeDispatch, InputBridgeFailure, InputBridgeFailureWord,
     InputBridgePolicyState, InputBridgePolicyStatus, InputBridgeRequestId, InputBridgeTouchCheck,
     InputBridgeTouchState, InputBridgeTouchStatus, InputBridgeUnreadable,
-    read_inputbridge_bind_answer, read_inputbridge_touch_answer,
+    read_inputbridge_adb_root_check, read_inputbridge_bind_answer, read_inputbridge_policy_check,
+    read_inputbridge_touch_answer, read_inputbridge_touch_check,
 };
 use super::check::{InputBridgeCheckProblem, InputBridgeReady, inputbridge_self_check};
 use super::class::{
@@ -2015,8 +2016,8 @@ fn ib_s1a_13_each_check_that_does_not_pass_has_its_own_cause() {
         ),
         (
             vec![output(policy.replace(
-                r"s25-ordinary-policy-status\/2",
-                r"s25-ordinary-policy-status\/3",
+                r"example-ordinary-policy-status\/2",
+                r"example-ordinary-policy-status\/3",
             ))],
             InputBridgeCheckProblem::Unanswered {
                 command: InputBridgeCommand::PolicyStatus,
@@ -2101,4 +2102,83 @@ fn ib_s1a_13_each_check_that_does_not_pass_has_its_own_cause() {
         assert!(refused.unconfirmed.is_none(), "case {index}");
         assert_eq!(launcher.launches(), commands, "case {index}");
     }
+}
+
+/// The coordinator's ruling on PR 2094: the policy's `schema` is pinned by its ending,
+/// `ordinary-policy-status/2`, its prefix the device module's own and never read: any prefix, or
+/// none, passes, and a whole self-check passes with one; another version, or another name before
+/// the version, is unreadable. The controlled root's and the touch channel's stay pinned whole.
+#[test]
+fn ib_s1a_14_the_policys_schema_is_pinned_by_its_ending_alone() {
+    let [policy, root, touch] = samples::HANDSETS[0];
+    let sampled = r#""schema":"example-ordinary-policy-status\/2""#;
+    assert!(policy.contains(sampled));
+    let with = |schema: &str| {
+        format!(
+            "{}{}",
+            policy.replace(sampled, &format!(r#""schema":"{schema}""#)),
+            marker(0)
+        )
+    };
+    let active = Ok(InputBridgePolicyStatus {
+        state: InputBridgePolicyState::Active,
+    });
+    for schema in [
+        r"example-ordinary-policy-status\/2",
+        r"neutral-ordinary-policy-status\/2",
+        "x1-ordinary-policy-status/2",
+        "ordinary-policy-status/2",
+    ] {
+        assert_eq!(
+            read_inputbridge_policy_check(with(schema).as_bytes()),
+            active,
+            "{schema}"
+        );
+    }
+    for schema in [
+        r"example-ordinary-policy-status\/3",
+        r"example-ordinary-policy-status\/20",
+        "example-ordinary-policy-status/2.0",
+        r"example-special-policy-status\/2",
+        r"example-ordinary-policy-state\/2",
+        "example-ordinary-policy-status",
+        "",
+    ] {
+        assert_eq!(
+            read_inputbridge_policy_check(with(schema).as_bytes()),
+            Err(InputBridgeUnreadable::SchemaUnknown),
+            "{schema}"
+        );
+    }
+
+    let output = |status: String| format!("{status}{}", marker(0));
+    assert_eq!(
+        read_inputbridge_adb_root_check(
+            output(root.replace(
+                "\"inputbridge-adb-root-status/1\"",
+                "\"example-inputbridge-adb-root-status/1\"",
+            ))
+            .as_bytes()
+        ),
+        Err(InputBridgeUnreadable::SchemaUnknown)
+    );
+    assert_eq!(
+        read_inputbridge_touch_check(
+            output(touch.replace(
+                "\"inputbridge-touch-status/2\"",
+                "\"example-inputbridge-touch-status/2\"",
+            ))
+            .as_bytes()
+        ),
+        Err(InputBridgeUnreadable::SchemaUnknown)
+    );
+
+    let launcher = ScriptedLauncher::with(vec![
+        Script::once(with(r"neutral-ordinary-policy-status\/2")),
+        Script::once(output(root.to_owned())),
+        Script::once(output(touch.to_owned())),
+    ]);
+    let ready = inputbridge_self_check(&source(&launcher)).expect("ready");
+    assert_eq!(ready.policy.state, InputBridgePolicyState::Active);
+    assert_eq!(launcher.launches(), 3);
 }
