@@ -46,6 +46,7 @@ pub(super) const RECOGNIZE_READS: FlagReads = FlagReads {
         },
         &READONLY_INPUT_READS,
         &TEMPLATE_ALLOWANCE_READS,
+        &super::offline_variants::TEMPLATE_VARIANTS_READS,
         &super::contained_resources::PACKAGE_LOCATOR_READS,
     ],
     positionals: &[],
@@ -64,6 +65,7 @@ pub(super) const DETECT_PAGE_READS: FlagReads = FlagReads {
         },
         &READONLY_INPUT_READS,
         &TEMPLATE_ALLOWANCE_READS,
+        &super::offline_variants::TEMPLATE_VARIANTS_READS,
         &super::contained_resources::PACKAGE_LOCATOR_READS,
     ],
     positionals: &[],
@@ -159,6 +161,7 @@ pub(super) const CURRENT_PAGE_READS: FlagReads = FlagReads {
         &super::commands::device_commands::LEGACY_ROUTING_READS,
         &READONLY_INPUT_READS,
         &TEMPLATE_ALLOWANCE_READS,
+        &super::offline_variants::TEMPLATE_VARIANTS_READS,
         &super::contained_resources::PACKAGE_LOCATOR_READS,
     ],
     positionals: &[],
@@ -177,6 +180,7 @@ pub(super) const IS_VISIBLE_READS: FlagReads = FlagReads {
         },
         &READONLY_INPUT_READS,
         &TEMPLATE_ALLOWANCE_READS,
+        &super::offline_variants::TEMPLATE_VARIANTS_READS,
         &super::contained_resources::PACKAGE_LOCATOR_READS,
     ],
     positionals: &["<target>"],
@@ -236,17 +240,22 @@ pub(super) fn run_recognize(global: &GlobalOptions, args: &[String]) -> CliOutco
     )?;
     let ocr_deadline_max = prepared.ocr_deadline_max;
     let template_allowance = prepared.template_allowance;
+    let template_variants = prepared.template_variants;
     let request = RecognizeRequest {
         input: prepared.input,
         target,
     };
-    // #479 TPL-OFFLINE: the allowance the reading judged under, when given.
-    with_template_allowance(
-        super::offline_ocr::with_ocr_deadline(
-            serialize_response(lab.recognize(request)?)?,
-            ocr_deadline_max,
+    // #479 TPL-OFFLINE: the allowance the reading judged under, when given. Workflow #392 V5b: and
+    // the template variants it read the package for.
+    super::offline_variants::answer_with_variants(
+        with_template_allowance(
+            super::offline_ocr::with_ocr_deadline(
+                serialize_response(lab.recognize(request)?)?,
+                ocr_deadline_max,
+            )?,
+            template_allowance,
         )?,
-        template_allowance,
+        template_variants.as_deref(),
     )
 }
 
@@ -269,18 +278,23 @@ pub(super) fn run_detect_page(global: &GlobalOptions, args: &[String]) -> CliOut
         )?;
         let ocr_deadline_max = prepared.ocr_deadline_max;
         let template_allowance = prepared.template_allowance;
+        let template_variants = prepared.template_variants;
         let request = DetectPageRequest {
             input: prepared.input,
             check_pages,
         };
         let output = lab.detect_page(request)?;
-        // #479 TPL-OFFLINE: the allowance the detection judged under, when given.
-        with_template_allowance(
-            super::offline_ocr::with_ocr_deadline(
-                record_detect_page_output(&mut ledger, output)?,
-                ocr_deadline_max,
+        // #479 TPL-OFFLINE: the allowance the detection judged under, when given. Workflow #392
+        // V5b: and the template variants it read the package for.
+        super::offline_variants::answer_with_variants(
+            with_template_allowance(
+                super::offline_ocr::with_ocr_deadline(
+                    record_detect_page_output(&mut ledger, output)?,
+                    ocr_deadline_max,
+                )?,
+                template_allowance,
             )?,
-            template_allowance,
+            template_variants.as_deref(),
         )
     })();
     finish_semantic_result_with_ledger(global, ledger, result)
@@ -297,16 +311,21 @@ pub(super) fn run_current_page(global: &GlobalOptions, args: &[String]) -> CliOu
     )?;
     let ocr_deadline_max = prepared.ocr_deadline_max;
     let template_allowance = prepared.template_allowance;
+    let template_variants = prepared.template_variants;
     let request = CurrentPageRequest {
         input: prepared.input,
     };
-    // #479 TPL-OFFLINE: the allowance the detection judged under, when given.
-    with_template_allowance(
-        super::offline_ocr::with_ocr_deadline(
-            serialize_response(lab.current_page(request)?)?,
-            ocr_deadline_max,
+    // #479 TPL-OFFLINE: the allowance the detection judged under, when given. Workflow #392 V5b:
+    // and the template variants it read the package for.
+    super::offline_variants::answer_with_variants(
+        with_template_allowance(
+            super::offline_ocr::with_ocr_deadline(
+                serialize_response(lab.current_page(request)?)?,
+                ocr_deadline_max,
+            )?,
+            template_allowance,
         )?,
-        template_allowance,
+        template_variants.as_deref(),
     )
 }
 
@@ -322,17 +341,22 @@ pub(super) fn run_is_visible(global: &GlobalOptions, args: &[String]) -> CliOutc
     )?;
     let ocr_deadline_max = prepared.ocr_deadline_max;
     let template_allowance = prepared.template_allowance;
+    let template_variants = prepared.template_variants;
     let request = IsVisibleRequest {
         input: prepared.input,
         target,
     };
-    // #479 TPL-OFFLINE: the allowance the reading judged under, when given.
-    with_template_allowance(
-        super::offline_ocr::with_ocr_deadline(
-            serialize_response(lab.is_visible(request)?)?,
-            ocr_deadline_max,
+    // #479 TPL-OFFLINE: the allowance the reading judged under, when given. Workflow #392 V5b: and
+    // the template variants it read the package for.
+    super::offline_variants::answer_with_variants(
+        with_template_allowance(
+            super::offline_ocr::with_ocr_deadline(
+                serialize_response(lab.is_visible(request)?)?,
+                ocr_deadline_max,
+            )?,
+            template_allowance,
         )?,
-        template_allowance,
+        template_variants.as_deref(),
     )
 }
 
@@ -351,6 +375,9 @@ struct PreparedReadonlyInput {
     /// #479 TPL-OFFLINE: the template allowance `--template-allowance-milli` gave, which `input`
     /// judges under; its answer then names it. `None` without the option.
     template_allowance: Option<actingcommand_recognition_pack::TemplateAllowance>,
+    /// Workflow #392 V5b: the template variants `--template-variants` gave, in order, which the
+    /// package of `input` is read for; its answer then names them. `None` without the option.
+    template_variants: Option<Vec<String>>,
 }
 
 /// Workflow #396 LAB-3: an OCR target (or a composite with an OCR member) is refused with
@@ -529,25 +556,32 @@ pub(super) fn read_scene_frames(paths: &[PathBuf]) -> CliOutcome<Vec<(Vec<u8>, S
     Ok(frames)
 }
 
+/// The input of `tap-target` and `navigate` and what their answers name of it
+/// ([`recognition_input_with_config`]).
+pub(super) type DriveRecognitionInput = (
+    ReadonlyRecognitionInput,
+    bool,
+    Option<actingcommand_recognition_pack::TemplateAllowance>,
+    Option<Vec<String>>,
+);
+
 /// The input of `tap-target` and `navigate`, and (Workflow #428 LAB-OCR-DL) whether
 /// `--ocr-deadline-max` raised the OCR inference deadline of its evaluation, and (#479
 /// TPL-OFFLINE) the template allowance `--template-allowance-milli` gave, which the input judges
-/// under.
+/// under, and (Workflow #392 V5b) the template variants `--template-variants` gave, which its
+/// package is read for.
 pub(super) fn recognition_input_with_config(
     global: &GlobalOptions,
     flags: &FlagArgs,
     require_pages: bool,
     config: &super::UserConfig,
-) -> CliOutcome<(
-    ReadonlyRecognitionInput,
-    bool,
-    Option<actingcommand_recognition_pack::TemplateAllowance>,
-)> {
+) -> CliOutcome<DriveRecognitionInput> {
     let prepared = prepare_recognition_input_with_config(global, flags, require_pages, config)?;
     Ok((
         prepared.input,
         prepared.ocr_deadline_max,
         prepared.template_allowance,
+        prepared.template_variants,
     ))
 }
 
@@ -565,12 +599,18 @@ fn prepare_recognition_input_with_config(
     // #479 TPL-OFFLINE: the template allowance of the six readers, each of whose read lists holds
     // it, refused outside its range before the package is loaded or the scene read.
     let template_allowance = template_allowance_option(flags)?;
+    // Workflow #392 V5b: and their template variants, refused off the instance key's rule before
+    // the package is loaded or the scene read.
+    let template_variants = super::offline_variants::template_variants_option(flags)?;
     // Workflow #428 LAB-OCR-DL: the switch only where the frame is a saved scene, refused before
     // the package is loaded or the scene read.
     let ocr_deadline_max =
         super::offline_ocr::ocr_deadline_max(flags, flags.optional_path("--scene").is_some())?;
     let resources =
         super::contained_resources::load_with_ocr_deadline(flags, "readonly", ocr_deadline_max)?;
+    // Workflow #392 V5b: the package read as it is prepared for an instance of those variants.
+    let resources =
+        super::offline_variants::package_for_variants(resources, template_variants.as_deref())?;
     if require_pages {
         super::contained_resources::recognition_pipeline(&resources)?;
     }
@@ -603,6 +643,7 @@ fn prepare_recognition_input_with_config(
         capture_instance_alias,
         ocr_deadline_max,
         template_allowance,
+        template_variants,
     })
 }
 

@@ -203,6 +203,9 @@ mod list_check_cli;
 mod maa_task_graph;
 mod monitor_stream;
 mod offline_ocr;
+// Workflow #392 V5b: the template variants an offline reading of a saved frame reads its package
+// for.
+mod offline_variants;
 mod package_build;
 mod package_cli;
 mod package_tool;

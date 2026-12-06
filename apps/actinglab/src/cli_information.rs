@@ -232,16 +232,29 @@ pub(super) fn help_data() -> Value {
     let allowance = format!(
         "--template-allowance-milli <n> (the template allowance of the instance whose frame it is, in thousandths, {least} to {most}; default 0; the answer names it as template_allowance_milli when given)"
     );
-    help["command_options"]["recognize"] = json!(["--target <id>", scene, package, allowance]);
+    // Workflow #392 V5b: the template variants an offline reading reads its package for, named in
+    // the answer when given.
+    let variants = format!(
+        "--template-variants <name>[,<name>...] (the template variants of the instance whose frame it is, 1 to {} in order; each template is read from the first that holds its image, else its own; the answer names them as template_variants when given)",
+        actingcommand_contract::MAX_INSTANCE_TEMPLATE_VARIANTS
+    );
+    help["command_options"]["recognize"] =
+        json!(["--target <id>", scene, package, allowance, variants]);
     help["command_options"]["detect-page"] = json!([
         scene,
         package,
         "--check-pages (checks the page set and evaluates nothing)",
-        allowance
+        allowance,
+        variants
     ]);
-    help["command_options"]["current-page"] = json!([scene, package, allowance]);
-    help["command_options"]["is-visible"] =
-        json!(["<target> | --target <id>", scene, package, allowance]);
+    help["command_options"]["current-page"] = json!([scene, package, allowance, variants]);
+    help["command_options"]["is-visible"] = json!([
+        "<target> | --target <id>",
+        scene,
+        package,
+        allowance,
+        variants
+    ]);
     // Workflow #392 DA-L0: one saved frame of the base's ratio or wider, read offline.
     help["command_options"]["layout probe"] = json!([
         "--scene <png> (one saved frame of the base's orientation, at least its height, of its ratio or wider)",

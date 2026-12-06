@@ -10,12 +10,109 @@
 //! variant's images then pass the template admission that reads pixels, as the templates did: a
 //! refusal there keeps that rule's own code, its developer text naming the variant. A package
 //! without the directory reads nothing more.
+//!
+//! Workflow #392 V5b (the coordinator's rulings of 12-06, item 9): what the Lab reads of an
+//! admitted package's variants, which changes no admission: how far they cover its templates
+//! ([`LoadedBundle::template_variant_coverage`], which `package check` answers), and the package
+//! read for an instance that names some ([`LoadedBundle::with_template_variants`], which the Lab's
+//! offline readings of a saved frame take).
 
 use super::*;
 use crate::codes::TemplateVariantProblem;
 use actingcommand_contract::outcome::{KeyKind, key_text_fits};
-use actingcommand_contract::{TEMPLATE_VARIANTS_DIRECTORY, template_variant_name};
+use actingcommand_contract::{
+    TEMPLATE_VARIANTS_DIRECTORY, template_variant_name, template_variant_path,
+};
 use actingcommand_recognition_pack::{RecognitionPackError, RecognitionTarget};
+
+/// Workflow #392 V5b: how far an admitted package's template variants cover its templates.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TemplateVariantCoverage {
+    /// How many templates the package's recognition pack reads: the distinct `template_path`s of
+    /// its template targets.
+    pub templates: usize,
+    /// Each variant the package carries, in name order.
+    pub variants: Vec<TemplateVariantCover>,
+}
+
+/// Workflow #392 V5b: one variant of a package and how many of its templates it holds an image of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TemplateVariantCover {
+    pub name: String,
+    pub covers: usize,
+}
+
+impl LoadedBundle {
+    /// Workflow #392 V5b (`contracts/package-reference.md`, "Template variants"): each variant the
+    /// package carries, a directory below its resource root's `template_variants/`, with how many
+    /// of the templates its recognition pack reads it holds an image of, beside how many those
+    /// are; `None` for a package with no file below `template_variants/`, so that nothing is said
+    /// of a package without variants. Admission has checked every such file already; this only
+    /// counts.
+    pub fn template_variant_coverage(&self) -> Option<TemplateVariantCoverage> {
+        let prefix = prefixed_path(
+            &self.resource_root,
+            &format!("{TEMPLATE_VARIANTS_DIRECTORY}/"),
+        );
+        let names = self
+            .entries
+            .keys()
+            .filter_map(|path| path.strip_prefix(prefix.as_str()))
+            .filter_map(|below| below.split_once('/').map(|(name, _)| name))
+            .collect::<BTreeSet<_>>();
+        if names.is_empty() {
+            return None;
+        }
+        let templates = self
+            .evaluator
+            .as_ref()
+            .map(template_paths)
+            .unwrap_or_default();
+        let variants = names
+            .into_iter()
+            .map(|name| TemplateVariantCover {
+                name: name.to_owned(),
+                covers: templates
+                    .iter()
+                    .filter(|template| {
+                        self.entries.contains_key(&prefixed_path(
+                            &self.resource_root,
+                            &template_variant_path(name, template),
+                        ))
+                    })
+                    .count(),
+            })
+            .collect();
+        Some(TemplateVariantCoverage {
+            templates: templates.len(),
+            variants,
+        })
+    }
+
+    /// Workflow #392 V5b: the same package read for an instance that names `variants`, in order:
+    /// its evaluator reads each template from the first of them under which the package holds an
+    /// image of it, else from its own path (`RecognitionEvaluator::with_template_variants`, the
+    /// one choice a run of that instance makes). With no names it reads as admitted, byte for byte.
+    pub fn with_template_variants(mut self, variants: &[String]) -> Self {
+        self.evaluator = self
+            .evaluator
+            .map(|evaluator| evaluator.with_template_variants(variants));
+        self
+    }
+}
+
+/// The distinct `template_path`s of the template targets of `evaluator`'s pack.
+fn template_paths(evaluator: &RecognitionEvaluator) -> BTreeSet<&str> {
+    evaluator
+        .pack()
+        .targets
+        .iter()
+        .filter_map(|target| match target {
+            RecognitionTarget::Template(template) => Some(template.template_path.as_str()),
+            _ => None,
+        })
+        .collect()
+}
 
 /// The template variants of the package whose entries are `entries`, admitted against its
 /// recognition pack `pack` (its path and its admitted evaluator; `None` for a package without

@@ -3626,3 +3626,15 @@ tests = [
     "actingcommand-actingd::bin:actingcommand-actingd::instance_change::tests::b1_3a_unit_a_removed_group_member_takes_the_restart_path",
 ]
 incident = ["#513 B1-3a"]
+
+# Workflow #392 V5b (0.12.139; the coordinator's rulings of 12-06, item 9; contracts/runtime-config.md, "Template variants", "Offline"; contracts/package-reference.md, "Template variants"; contracts/lab-operations.json, the parameter template_variants and package check's output), actinglab on synthetic neutral packages and saved frames, no Runtime: every offline reading of a saved frame that judges templates takes --template-variants (MCP template_variants), an instance's template variants, and reads the package as it is prepared for such an instance. 8 x 8 checkerboards each searched in exactly its own 8 x 8: on a frame whose badge only handset_a holds, recognize and is-visible miss it without the option and see it with handset_a, with handset_a,tablet_b and with absent_c,handset_a, not with tablet_b,handset_a (the first name that holds an image decides); the mark handset_a does not hold is read from its own image; detect-page, current-page and observe see the page that forbids the badge without it and the page that requires it with handset_a, and ensure --dry-run finds the instance there. The ten rows (observe, do, ensure, wait on their --scene paths, recognize, is-visible, detect-page, current-page, tap-target, navigate) answer template_variants only when given, recognize otherwise the same, and the MCP face takes the member; a capital on each row is validation_failed not_recognised, five names out_of_range (1 to 4), a name twice repeated, an empty name not_recognised, four names taken, the --capture forms refuse it conflicting. package check answers template_variants {templates 2, handset_a covers 1, tablet_b covers 2} for a package with two variants, the members it answered before and no template_variants without them, and a variant image of another size is package_invalid naming package_template_variant_invalid, size_differs and the image's path.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actinglab::bin:actinglab::tests::gate_392_v5b::v5b_t1_a_reader_reads_the_variant_image_in_the_order_given",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_392_v5b::v5b_t2_page_detection_and_a_plan_see_the_page_the_variant_shows",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_392_v5b::v5b_t3_each_offline_row_names_the_variants_only_when_given",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_392_v5b::v5b_t4_a_list_off_the_instance_keys_rule_is_refused",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_392_v5b::v5b_t5_package_check_answers_how_far_each_variant_covers_the_templates",
+]
+incident = ["#392 V5b"]
