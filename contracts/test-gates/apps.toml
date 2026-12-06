@@ -3649,3 +3649,19 @@ tests = [
     "actingcommand-lab-rescue::lib::install::gate_513_b1_3b::b13b_t16_a_target_paused_by_another_party_keeps_that_pause",
 ]
 incident = ["#513 B1-3b"]
+
+# Workflow #392 V5a and the display rule of the Lab's client forms (0.12.139; the coordinator's rulings of 12-05, items 5 and 6, and of 12-06, item 9; contracts/runtime-config.md, "Template variants", "Live"; contracts/display-adapter.md section 11, "The rule in effect"; contracts/lab-operations.json, the rows do, ensure, wait and recover), actinglab against a Runtime host in the test over one fake instance: do --capture --dry-run, ensure --capture planned and pressed, wait --capture --page and --stable and recover --capture fail on a frame whose badge the package's template does not find, pass once an instruction names the variant whose image is the frame's badge (planned, pressed once, arrived, stable, planned) and fail again with the same codes and texts once it is cleared; on an instance that names none the package carrying the variant answers as the same package without it; the reading takes no row (a Runtime that does not know the key) as none, the row's names in order, and refuses a fact that does not read back and a value the key does not take (wrong_type, out_of_range, duplicate_id). From a made-up installation whose Runtime manifest declares runtime-client 22 the three client forms judge each frame set by DisplayRuleView: the identity (1280x720) and a pure scale of the game root's layout by height (1920x1080) evaluated as before, a translation of the game root's layout with no instance rule (1334x750) refused translation_unsupported with both sizes, a frame the gate refuses (1560x720, layout_undeclared) refused with the answer's outcome, nothing pressed on a refusal; one that declares 21, and no installation, ask nothing and evaluate 1334x750 as a pure scale as before; the revision is the highest runtime-client one of a declaration by the parse rules, any other manifest unreadable
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actinglab::bin:actinglab::tests::gate_392_lab_live_v::lab_live_v1_each_form_reads_the_instances_variant_and_follows_the_instruction",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_392_lab_live_v::lab_live_v2_an_instance_without_variants_answers_as_before",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_392_lab_live_v::lab_live_v3_the_variants_are_read_as_the_runtime_holds_them",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_392_lab_live_rule::lab_live_r1_the_identity_is_evaluated_as_before",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_392_lab_live_rule::lab_live_r2_a_pure_scale_of_the_game_roots_layout_is_evaluated_on_the_base",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_392_lab_live_rule::lab_live_r3_a_translation_of_the_game_roots_layout_is_refused",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_392_lab_live_rule::lab_live_r4_a_frame_the_gate_refuses_is_refused_with_the_answers_outcome",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_392_lab_live_rule::lab_live_r5_a_runtime_of_21_is_not_asked_and_answers_as_now",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_392_lab_live_rule::lab_live_r6_the_revision_is_read_from_the_runtime_manifest_by_the_parse_rules",
+]
+incident = ["#392 V5a"]
