@@ -23,8 +23,11 @@
 //! - 7 (H3): the share not enough, another start holding the turn, the emulator read stopped or
 //!   unknown: the rung is held as before;
 //! - 8 (H4): a person's control refused before its key leaves the watch's count; one granted clears
-//!   it.
+//!   it;
+//! - 9 (H4): the watch's recognition of a running emulator whose self-check passes is told
+//!   `emulator_autostart_recognized`, and no `emulator_autostart_skipped` is on that path.
 //!
+//! Test 9's host is `gate_emu_bind`'s: one instance the Runtime holds pending, its emulator running.
 //! The idle hosts (1 to 5, 8) are `gate_idle1_host`'s two instances on the Runtime's manual clock,
 //! whose waits move it: X, whose idle action is `stop_emulator` (its configured emulator start and
 //! a startup package), discovery-bound to the scripted emulator with the process table of
@@ -33,7 +36,10 @@
 //! 6 GiB, reached by a person's device drill. Every wait returns as soon as what it waits for has
 //! happened; `GATE_WAIT` only bounds a broken run.
 
-use super::emulator_controller::{EmulatorCall, ScriptedControl, stopped_state};
+use super::emulator_controller::{
+    EmulatorCall, FAKE_EMULATOR_PORT, FakeEmulatorController, ScriptedControl, running_state,
+    stopped_state,
+};
 use super::gate_369_s6c::{GATE_WAIT, connectivity, control, head, instance_status, stop};
 use super::gate_403::status_fence;
 use super::gate_503_emu_unstop::{
@@ -930,4 +936,72 @@ fn emu_hang_8_a_refused_persons_control_leaves_the_watch_count() {
     );
     let Hang { host, .. } = hang;
     host.close().expect("close the host");
+}
+
+// 9 (H4): an instance the Runtime holds pending (its emulator was stopped at the start) whose
+// emulator runs, started outside the Runtime. The watch's first poll reads it running, the claim's
+// read on its key and the recognition's own read too: the recognition binds the reported port and
+// its self-check passes. Its report line is emulator_autostart_recognized (alias, watch_kind
+// recognize); no emulator_autostart_skipped line is reported.
+#[test]
+fn emu_hang_9_a_recognition_that_passes_is_told_recognized_and_not_skipped() {
+    const ALIAS: &str = "emu_hang.instance.pending";
+    let root = TempDir::new().expect("tempdir");
+    let state = Arc::new(FakeState {
+        emulator: FakeEmulatorController::pending(),
+        ..FakeState::default()
+    });
+    state.emulator_control.store(true, Ordering::Release);
+    state.refuse_pending_opens.store(true, Ordering::Release);
+    state.physical_task_geometry.store(true, Ordering::Release);
+    state
+        .transition_capture_after_input
+        .store(true, Ordering::Release);
+    state.observed_open.store(true, Ordering::Release);
+    let clock = Arc::new(ManualRuntimeClock::new(1_000, 0));
+    let host = RuntimeHost::start(
+        config(&root).with_runtime_clock(clock.clone()),
+        Arc::new(FakeProvider::one(ALIAS, instance_id(), Arc::clone(&state))),
+    )
+    .expect("runtime host started before its emulator");
+    for _ in 0..3 {
+        state
+            .emulator
+            .script_read(running_state(FAKE_EMULATOR_PORT));
+    }
+
+    host.start_emulator_watch().expect("the watch starts");
+    clock.advance(MINUTE);
+    host.await_emulator_watch_polls_for_test(1, GATE_WAIT)
+        .expect("the first poll");
+    let lines = host
+        .emulator_autostart_reports()
+        .await_lines_for_test(
+            |lines| {
+                lines
+                    .iter()
+                    .any(|line| line.is(HostCode::EmulatorAutostartRecognized))
+            },
+            GATE_WAIT,
+        )
+        .expect("the recognition's report line");
+
+    let recognized = lines
+        .iter()
+        .filter(|line| line.is(HostCode::EmulatorAutostartRecognized))
+        .collect::<Vec<_>>();
+    let [line] = &recognized[..] else {
+        panic!("one recognition: {lines:?}");
+    };
+    assert_eq!(value(line, "alias"), Some(json!(ALIAS)));
+    assert_eq!(value(line, "watch_kind"), Some(json!("recognize")));
+    assert!(
+        !lines
+            .iter()
+            .any(|line| line.is(HostCode::EmulatorAutostartSkipped)),
+        "no skipped line on the recognition's path: {lines:?}"
+    );
+    assert_eq!(state.emulator.bound_port(), Some(FAKE_EMULATOR_PORT));
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close host");
 }

@@ -1930,7 +1930,10 @@ the configured starts; the watch ends with the host.
   package is queued and takes the key through the gate (behind a scheduling pause it waits
   queued as a gated entry), or waits behind the ladder a failed preparation admitted; an
   endpoint still pending queues none. It never sends a launch or a shutdown. Its report line is
-  `emulator_autostart_skipped` (`watch_kind` `recognize`) when the self-check passed, or
+  `emulator_autostart_recognized` (info; `alias`, `watch_kind` `recognize`; since 0.12.139,
+  EMU-HANG H4, the coordinator's rulings of 12-06: until then `emulator_autostart_skipped`, one
+  code with two meanings, which keeps only "not needed any more" and "held") when the self-check
+  passed, or
   `emulator_autostart_preparation_failed` (`watch_kind` `recognize`) when it did not, the failing
   step recorded on that instance only (an adb child the ADB wait left unconfirmed fences that
   instance only, #419). The bound is the restarts' (`emulator_control.restart_attempts` within

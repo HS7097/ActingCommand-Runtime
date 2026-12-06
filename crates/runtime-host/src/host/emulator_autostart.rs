@@ -49,6 +49,9 @@
 //! `emulator_autostart_skipped` (`watch_kind` `recognize` with the read's values, also a
 //! `device_state_observed` record) without closing, preparing or queueing anything when no
 //! recognition is needed any more; every end of a recognition carries `watch_kind` `recognize`.
+//! EMU-HANG H4 (0.12.139; the coordinator's rulings of 12-06): a recognition that ran and whose
+//! self-check passed ends as `emulator_autostart_recognized`, no longer as
+//! `emulator_autostart_skipped`, which keeps "not needed any more" and "held".
 //!
 //! Once granted, the claim runs on its instance's worker and holds the key throughout. It reads
 //! the operating system's connectivity status (`actingcommand_host_metrics`, P3; the Runtime
@@ -1856,7 +1859,8 @@ impl HostShared {
     /// EMU-BIND (0.12.28): the recognition of a running emulator on the claim's own `key`, which
     /// never launches or stops it: the key renewed to the hold's TTL (a refusal ends the hold as
     /// a recognition's), then `recognize_on_key`, then one report line:
-    /// `emulator_autostart_skipped` (`watch_kind` `recognize`) when the self-check passed,
+    /// `emulator_autostart_recognized` (`watch_kind` `recognize`; EMU-HANG H4, since 0.12.139,
+    /// `emulator_autostart_skipped` before) when the self-check passed,
     /// `emulator_autostart_preparation_failed` (`watch_kind` `recognize`) when it did not (the
     /// preparation recorded the failing step on this instance; a ladder it admitted holds the
     /// key), or `emulator_autostart_failed` (`watch_kind` `recognize`, since 0.12.28) with the
@@ -1898,8 +1902,9 @@ impl HostShared {
             Ok(KeyedStart::Held { key, hold }) => {
                 return self.end_autostart_hold(requested, &key, HoldEnd::Held(hold));
             }
+            // EMU-HANG H4: a recognition that ran and passed has a code of its own.
             Ok(KeyedStart::Driven) if self.backend_selfcheck_passed(pending.instance_id)? => {
-                Outcome::new(HostCode::EmulatorAutostartSkipped)
+                Outcome::new(HostCode::EmulatorAutostartRecognized)
                     .alias(alias)
                     .watch_kind(WatchKind::Recognize)
             }

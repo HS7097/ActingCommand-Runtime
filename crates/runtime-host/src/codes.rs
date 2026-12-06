@@ -344,6 +344,12 @@ actingcommand_contract::outcome_codes! {
         /// claim so ended; with `watch_kind`, also a watch restart or recognition claim requested
         /// before the pause so ended.
         EmulatorAutostartSkipped => "emulator_autostart_skipped": info / none,
+        /// Info (EMU-HANG H4, since 0.12.139; the coordinator's rulings of 12-06). An autostart
+        /// claim's recognition of a running emulator (EMU-BIND: `watch_kind` `recognize`) ran on its
+        /// key and the self-check after it passed: the reported port is bound and the instance
+        /// prepared (keys `alias`, `watch_kind`). A report line. Until 0.12.139 this was
+        /// `emulator_autostart_skipped`, which now keeps only "not needed any more" and "held".
+        EmulatorAutostartRecognized => "emulator_autostart_recognized": info / none,
         /// Info. A drain or a shutdown ended the autostart claim before its Start; it releases
         /// its key (Workflow #369 S6c; keys `alias`). A report line.
         EmulatorAutostartInterrupted => "emulator_autostart_interrupted": info / none,
