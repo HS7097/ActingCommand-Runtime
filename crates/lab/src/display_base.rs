@@ -35,7 +35,8 @@ use actingcommand_contract::{
 };
 use actingcommand_device::{CaptureBackendName, Frame, PixelFormat};
 use actingcommand_display_adapter::{
-    DisplayLocation, DisplayMap, DisplayMapUnresolved, DisplayObservation, DisplayProblem,
+    DisplayCode, DisplayLocation, DisplayMap, DisplayMapUnresolved, DisplayObservation,
+    DisplayProblem,
 };
 use actingcommand_execution_kernel::{
     ContainedTaskError, lab_display_map_under, lab_scene_on_base,
@@ -130,6 +131,24 @@ pub fn client_frame_under_rule(
         base: map.base(),
     }
     .outcome())
+}
+
+/// Workflow #392 (the coordinator's rulings of 12-05, item 5, and of 12-06;
+/// `contracts/display-adapter.md` section 11, "The rule in effect"): the refusal of a client form
+/// of the Lab that evaluates a Runtime frame itself, for a frame of `frame` size (width, height)
+/// that the Runtime answers (`DisplayRuleView`) is mapped onto the package's base `base` by a
+/// translation: `display_map_unresolved` (`translation_unsupported`) at `display_map_build` with
+/// the frame's and the base's sizes, the outcome [`client_frame_under_rule`] gives a translation
+/// under the instance's own rule. The form neither places regions nor sends input as a run does
+/// there.
+pub fn client_translation_refused(base: (u32, u32), frame: (u32, u32)) -> Outcome {
+    Outcome::new(DisplayCode::MapUnresolved)
+        .display_problem(DisplayProblem::TranslationUnsupported)
+        .stage(DisplayLocation::MapBuild)
+        .frame_width(frame.0)
+        .frame_height(frame.1)
+        .base_width(base.0)
+        .base_height(base.1)
 }
 
 /// The PNG of a reduced scene, the frame an answer about it writes or previews.

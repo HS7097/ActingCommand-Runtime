@@ -199,14 +199,22 @@ pub(crate) fn run_session_recover(global: &GlobalOptions, args: &[String]) -> Cl
     // `load_scene_from_flags` takes them) are judged under the instance's template allowance in
     // effect, as its runs judge them, and the answer names it when it is above 0; one that cannot
     // be read refuses the recovery before anything is captured. A saved scene is judged as before.
-    let live_allowance = if flags.optional_path("--scene").is_none() && flags.bool("--capture") {
-        crate::session_backend::instance_template_allowance(&crate::resolve_instance_id(
-            global, &config,
-        )?)?
+    // Workflow #392 (`contracts/runtime-config.md`, "Template variants", "Live"): and each template
+    // is read for the instance's template variants in effect, read with the allowance; none for a
+    // saved scene.
+    let (live_allowance, live_variants) = if flags.optional_path("--scene").is_none()
+        && flags.bool("--capture")
+    {
+        crate::session_backend::instance_templates(&crate::resolve_instance_id(global, &config)?)?
     } else {
-        actingcommand_recognition_pack::TemplateAllowance::NONE
+        (
+            actingcommand_recognition_pack::TemplateAllowance::NONE,
+            Vec::new(),
+        )
     };
-    let evaluator = evaluator.with_template_allowance(live_allowance);
+    let evaluator = evaluator
+        .with_template_allowance(live_allowance)
+        .with_template_variants(&live_variants);
     let answer = (|| -> CliOutcome<Value> {
         let scene = load_scene_from_flags(global, &flags)?;
         let start = detect_current_page(&evaluator, &detector, &scene)?;

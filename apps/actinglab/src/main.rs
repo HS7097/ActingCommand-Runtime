@@ -221,6 +221,8 @@ mod runtime_capture_backend;
 mod runtime_debug;
 mod runtime_endpoint;
 mod runtime_input_backend;
+// Workflow #392: the `runtime-client` revisions the installation's Runtime manifest declares.
+mod runtime_revision;
 mod runtime_session_adapter;
 mod runtime_slice_cli;
 mod runtime_stream_adapter;
