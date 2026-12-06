@@ -1707,7 +1707,10 @@ configuration does not carry it (a host started without actingd's manifest).
 - **Order.** The claims holding their keys take a start turn one at a time, the first in
   configuration order first, so their Starts follow one another in that order; a claim that
   waits queued takes part once it is granted. The turn holds no key and no queue position, and
-  a claim waiting for it keeps renewing its key.
+  a claim waiting for it keeps renewing its key. The turn knows a claim by its instance (EMU-HANG
+  F6, 0.12.141): the place is the configuration order at the claim's request and only orders the
+  claims (one place, then by instance), so after an instance is removed while the Runtime runs,
+  two claims whose places came out the same still start one after the other.
 - **Commit headroom and spacing (#503 MEM, since 0.12.102; [v012-register.md](v012-register.md)
   §1.556).** Each emulator the Runtime starts commits several gibibytes, and a host whose commit
   reaches its limit fails allocations in every program on it, the Runtime included. So, with the
