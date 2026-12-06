@@ -55,6 +55,13 @@
 //!   (`crate::install::instance_change`), no hold and no pause of another instance. Workflow #513
 //!   B1-H2: and an Android handset with its binding row, the binding file swapped in before the
 //!   configuration on that path alone ([`hot`]); an iOS handset takes the restart.
+//! - **`instance remove <alias>`** (Workflow #513 B1-3b; the coordinator's rulings 88 to 96 on
+//!   board #513): an instance taken out of the root's configuration while the Runtime runs, without
+//!   a restart only ([`instance_remove`]): its candidate (`crate::install::instance_remove`), the
+//!   dry run, the hold of that one instance (`instance.removing`), the swap, the apply and one read
+//!   of the Runtime's status (`crate::install::instance_change`). What the Runtime takes only with a
+//!   restart, and a Runtime stopped or one that does not serve the request, is refused with
+//!   nothing held or swapped, `next` naming `config replace` of the candidate.
 //! - **The binding** (Workflow #434 LAB-6S2-B1; §2.4, §4.3). A request the module sends to a
 //!   running Runtime keeps the CLI envelope `actingctl install`'s requests carry
 //!   (`crate::install::runtime`), and its connection binds the Lab channel with the module's word,
@@ -92,7 +99,7 @@ use crate::install::deploy::{self, HoldStart};
 use crate::install::files;
 use crate::install::hold::{self, HoldInputs, OwnedHold};
 use crate::install::host::{Host, SystemHost};
-use crate::install::journal::{self, Operation, StepKind};
+use crate::install::journal::{self, Operation, StepKind, StepState};
 use crate::install::lock::WriterLock;
 use crate::install::manifest::Half;
 use crate::install::plan::{self, Loaded};
@@ -100,15 +107,16 @@ use crate::install::programs::{self, Deadline};
 use crate::install::runtime::{Drained, PauseFailed, Resumed};
 use crate::install::state::{KindLocation, Paths};
 use crate::install::{
-    self, Answer, Face, config_swap, instance_add, instance_change, instance_device, place,
+    self, Answer, Face, config_swap, instance_add, instance_change, instance_device,
+    instance_remove, place,
 };
 use crate::rescue_reads;
 use crate::runtime_start::{self, Mode};
-use actingcommand_contract::SchedulingPauseReason;
 use actingcommand_contract::codes::ContractCode;
 use actingcommand_contract::outcome::{
     Category, CauseRelation, IoOp, Outcome, OutcomeEnvelope, RawSource,
 };
+use actingcommand_contract::{InstanceChangeKind, SchedulingPauseReason};
 use actingcommand_lab_ops::core_reads::{
     Handed, Params, Part, ROOT_FLAG, STATE_ROOT_FLAG, Written,
 };
@@ -131,8 +139,9 @@ const USAGE: &str = "usage: actinglab [--json] <rescue operation> [<positionals>
 /// The rows of module `rescue` this slice serves, by the table's name (Workflow #421 INST-5: and
 /// `instance add`; Workflow #434 LAB-5G5b: and the three MCP rows; Workflow #453 S10: and
 /// `emulators`; Workflow #453 S7: and `vision manifest` and `vision check`; Workflow #453 S4: and
-/// `new`; Workflow #453 S9: and `vision place`; Workflow #453 S12: and `state-root claim`).
-pub const SERVED: [&str; 40] = [
+/// `new`; Workflow #453 S9: and `vision place`; Workflow #453 S12: and `state-root claim`; Workflow
+/// #513 B1-3b: and `instance remove`).
+pub const SERVED: [&str; 41] = [
     "up",
     "restart",
     "down",
@@ -153,6 +162,7 @@ pub const SERVED: [&str; 40] = [
     "config restore",
     "instance add",
     "instance device",
+    "instance remove",
     "place",
     "unlock",
     "state-root claim",
@@ -284,6 +294,7 @@ pub(crate) fn answer_with(
         "config restore" => config_swap(context, params, true),
         "instance add" => instance_add(context, params),
         "instance device" => instance_device(context, params),
+        "instance remove" => instance_remove(context, params),
         "place" => place(context, params),
         "unlock" => unlock(context),
         "state-root claim" => state_root_claim(context, params),
@@ -1724,6 +1735,7 @@ fn commit(
             &candidate,
             &adding.part,
             &adding.record,
+            InstanceChangeKind::Add,
             command,
         )? {
             instance_change::DryRun::Applies(change) => {
@@ -2193,6 +2205,284 @@ fn instance_device(context: &Context<'_>, params: Params<'_>) -> Exit {
         )
     };
     run().unwrap_or_else(|outcome| cli_line::failure(&outcome, None))
+}
+
+/// `instance remove <alias>` (Workflow #513 B1-3b; the coordinator's rulings 88 to 96 on board
+/// #513; `contracts/install-cli.md`, "Removing an instance"): the instance taken out of the root's
+/// configuration while the Runtime runs, without a restart. The candidate first
+/// (`instance_remove::compose`: an alias the file has not is `instance_invalid`, nothing written),
+/// then one read of the Runtime's status (ruling 90; one that cannot be read is
+/// `processes_unreadable`); the candidate is staged beside the live file and every refusal after it
+/// names `config replace` of it (`next.config_replace`, the restart path; ruling 88): no Runtime
+/// answering is `runtime_not_running`, and one whose root's Runtime manifest declares less than
+/// `runtime-client` 21 is not asked, `interface_edge` with that edge (`edges`). Fix round 1 (ruling
+/// 101): the way out is named only while the live file is still the one the candidate was composed
+/// from, else `config_base_changed` ([`refused_with_way_out`]). Then [`remove_commit`].
+fn instance_remove(context: &Context<'_>, params: Params<'_>) -> Exit {
+    const REMOVE: InstallLocation = instance_remove::REMOVE;
+    let run = || -> Result<Exit, Outcome> {
+        let asked = instance_remove::Asked::of(params)?;
+        let paths = context.paths(REMOVE)?;
+        journal::refuse_unfinished(REMOVE, &paths)?;
+        let loaded = plan::load(&paths, REMOVE)?;
+        let composed = instance_remove::compose(&paths, &loaded, &asked)?;
+        let live = running(context, &loaded, REMOVE)?;
+        let part = instance_add::stage(context.host, &paths, &composed.bytes)?;
+        let file = paths.root.join(&part);
+        if !live {
+            let refusal = install::refusal(REMOVE, InstallRefusal::RuntimeNotRunning)
+                .path(&loaded.state_root);
+            return Ok(refused_with_way_out(
+                context,
+                &paths,
+                &loaded,
+                &file,
+                Vec::new(),
+                refusal,
+                Map::new(),
+            ));
+        }
+        if !instance_change::applies(&paths) {
+            let mut members = Map::new();
+            members.insert(
+                "edges".to_owned(),
+                json!([instance_change::apply_edge(&paths)]),
+            );
+            let refusal = install::refusal(REMOVE, InstallRefusal::InterfaceEdge).count(1_u32);
+            return Ok(refused_with_way_out(
+                context,
+                &paths,
+                &loaded,
+                &file,
+                Vec::new(),
+                refusal,
+                members,
+            ));
+        }
+        remove_commit(context, &paths, &loaded, &composed, &part, &file)
+    };
+    run().unwrap_or_else(|outcome| cli_line::failure(&outcome, None))
+}
+
+/// Workflow #513 B1-3b (rulings 88 and 101): the end of an `instance remove` refused before
+/// anything is held or swapped: `refusal` with `members` and the steps so far, `next` naming
+/// `config replace` of the candidate `file` while the live file is still the one it was composed
+/// from (`instance_remove::way_out`); else `config_base_changed` naming the live file, `refusal`
+/// its related link, and no way out.
+fn refused_with_way_out(
+    context: &Context<'_>,
+    paths: &Paths,
+    loaded: &Loaded,
+    file: &Path,
+    steps: Vec<Value>,
+    refusal: Outcome,
+    mut members: Map<String, Value>,
+) -> Exit {
+    match instance_remove::way_out(paths, loaded, file) {
+        Ok(way_out) => {
+            members.extend(way_out);
+            composite_exit(context, steps, refusal, members)
+        }
+        Err(moved) => composite_exit(
+            context,
+            steps,
+            moved.joined(CauseRelation::Related, refusal),
+            members,
+        ),
+    }
+}
+
+/// Workflow #513 B1-3b (rulings 88 to 96): the commit of `instance remove`'s candidate `file` (the
+/// part `part` beside the live file) to a running Runtime that serves `ApplyInstanceChange`. The
+/// live build's check-config judges it (`config_swap::candidate`), then the dry run of the removal
+/// (`instance_change::dry_run`): a refusal whose problem the restart path answers, or a Runtime
+/// that does not know the request, is `config_refused_by_target` (its answer the cause) naming
+/// `config replace` of the candidate; another is that refusal; neither holds or swaps anything.
+/// Under the writer lock, the hold of the target alone (ruling 90: `place`'s hold of some
+/// instances, `instance.removing`, no global pause; another party's pause of it is kept and none is
+/// set), then one `config_replace` operation: its pause step (which refuses a live file changed
+/// since the candidate was composed, `config_base_changed`, and hands its pause back), the swap,
+/// and the step `apply_change` (`instance_change`: the apply, its refusal and its checks). Its
+/// answer has the steps `check_config`, `dry_run`, `pause` and `apply` ([`removal_steps`]); an
+/// apply with no answer leaves the file and the pause, `next` naming `op resume` (ruling 92).
+fn remove_commit(
+    context: &Context<'_>,
+    paths: &Paths,
+    loaded: &Loaded,
+    composed: &instance_remove::Composed,
+    part: &str,
+    file: &Path,
+) -> Result<Exit, Outcome> {
+    const REMOVE: InstallLocation = instance_remove::REMOVE;
+    let removed = &composed.removed;
+    let record = removed.value();
+    let candidate = config_swap::candidate(context.host, paths, loaded, REMOVE, file, None, None)?;
+    let mut steps = vec![step(
+        "check_config",
+        &install::done(InstallLocation::CheckConfig),
+        json!({"file": files::plain(&candidate.path), "sha256": candidate.sha256}),
+    )];
+    match instance_change::dry_run(
+        context.host,
+        loaded,
+        &candidate,
+        part,
+        &record,
+        InstanceChangeKind::Remove,
+        REMOVE,
+    ) {
+        Ok(instance_change::DryRun::Applies(change)) => {
+            steps.push(step("dry_run", &install::done(REMOVE), json!(change)));
+        }
+        Ok(instance_change::DryRun::Restart(refused)) => {
+            steps.push(step("dry_run", &refused, Value::Null));
+            let refusal = install::refusal(REMOVE, InstallRefusal::ConfigRefusedByTarget)
+                .path(&candidate.path)
+                .joined(CauseRelation::CausedBy, refused);
+            return Ok(refused_with_way_out(
+                context,
+                paths,
+                loaded,
+                file,
+                steps,
+                refusal,
+                Map::new(),
+            ));
+        }
+        Err(refusal) => return Ok(composite_exit(context, steps, refusal, Map::new())),
+    }
+    let _lock = WriterLock::take(paths, loaded.settings.lock_wait_ms, REMOVE)?;
+    journal::refuse_unfinished(REMOVE, paths)?;
+    let hold = HoldInputs {
+        reason: instance_remove::pause_reason()?,
+        known: BTreeMap::new(),
+        only: Some(vec![removed.alias.clone()]),
+        global: false,
+    };
+    let begun = match deploy::hold_start(
+        context.host,
+        paths,
+        loaded,
+        REMOVE,
+        &hold,
+        false,
+        &[],
+        context.face(),
+    )? {
+        Ok(begun) => begun,
+        Err(answer) => return Ok(stopped(context, steps, answer)),
+    };
+    let staged = config_swap::Staged {
+        part: part.to_owned(),
+        input: config_swap::REMOVED_INPUT,
+        added: record,
+        bindings: None,
+        apply: true,
+    };
+    let operation = config_swap::open(
+        context.host,
+        paths,
+        loaded,
+        &candidate,
+        Some(&begun),
+        Some(context.initiator),
+        Some(&staged),
+    )?;
+    let operation_id = operation.id().to_owned();
+    let applied = match crate::install::update::run(operation, loaded) {
+        Ok(applied) => applied,
+        // Ruling 92: no answer settles the apply: the file and the pause stay, the journal is
+        // unfinished, for `op resume`.
+        Err(failure) => {
+            removal_steps(context, paths, &operation_id, &failure, None, &mut steps);
+            let mut members = Map::new();
+            add_next(
+                &mut members,
+                "resume",
+                json!(["op", "resume", operation_id]),
+            );
+            return Ok(composite_exit(context, steps, failure, members));
+        }
+    };
+    removal_steps(
+        context,
+        paths,
+        &operation_id,
+        &applied.outcome,
+        Some(&applied),
+        &mut steps,
+    );
+    if stops(&applied) {
+        return Ok(stopped(context, steps, applied));
+    }
+    let done = install::done(REMOVE)
+        .install_operation_id(operation_id)
+        .installation_changed(true)
+        .alias(removed.alias.clone())
+        .game(removed.game.clone())
+        .link(CauseRelation::Related, applied.outcome.clone());
+    let mut members = Map::new();
+    members.insert(
+        "backup".to_owned(),
+        applied
+            .members
+            .get("backup")
+            .cloned()
+            .unwrap_or(Value::Null),
+    );
+    members.insert("runtime_running".to_owned(), Value::Bool(true));
+    Ok(composite_exit(context, steps, done, members))
+}
+
+/// Workflow #513 B1-3b (ruling 96): the steps of `instance remove`'s operation `operation_id` its
+/// answer lists after `check_config` and `dry_run`, in `instance add`'s shape: `pause` once the
+/// hold's pause step began (done, or `outcome` where the operation ended in it; its state and what
+/// it recorded: the instance held, its drain, its own pause), then `apply` once the step
+/// `apply_change` began (the operation's answer `answered`, in the module's words, or its failure
+/// `outcome`, with what that step recorded as `evidence`). A journal that cannot be read adds none.
+fn removal_steps(
+    context: &Context<'_>,
+    paths: &Paths,
+    operation_id: &str,
+    outcome: &Outcome,
+    answered: Option<&Answer>,
+    steps: &mut Vec<Value>,
+) {
+    let Ok(operation) = Operation::load(context.host, paths, operation_id, InstallLocation::Status)
+    else {
+        return;
+    };
+    let journal = operation.journal();
+    let began = |kind: StepKind| {
+        journal
+            .steps
+            .iter()
+            .find(|found| found.kind == kind && found.state != StepState::Planned)
+    };
+    if let Some(paused) = began(StepKind::Pause) {
+        let ended = if paused.state == StepState::Done {
+            install::done(instance_remove::REMOVE)
+        } else {
+            outcome.clone()
+        };
+        steps.push(step(
+            "pause",
+            &ended,
+            json!({"state": paused.state, "evidence": paused.evidence}),
+        ));
+    }
+    if let Some(applied) = began(StepKind::ApplyChange) {
+        let evidence = applied.evidence.clone().unwrap_or(Value::Null);
+        steps.push(match answered {
+            Some(answered) => {
+                let translated = module_answer(context, answered.clone());
+                let mut result = translated.members;
+                result.insert("evidence".to_owned(), evidence);
+                step("apply", &translated.outcome, Value::Object(result))
+            }
+            None => step("apply", outcome, json!({"evidence": evidence})),
+        });
+    }
 }
 
 /// Workflow #421 INST-5: what the pause of the added instance did: its step's outcome and result,

@@ -504,11 +504,12 @@ Alice's answer 4. From LAB-3, in the rescue module:
   "The Lab's rescue module"): the module is `crates/lab-rescue`, which actingctl answers
   `install`, `start`, `restart`, `mcp-entry` and `agent-channel` from, unchanged, until LAB-7;
   actinglab runs from `<root>\tools\` until LAB-7 moves it, and the default location takes both;
-  a row whose source command is not built yet (`config file …`, `instance remove`, `pack remove`
-  and `restore`) is not offered until the
+  a row whose source command is not built yet (`config file …`, `pack remove` and `restore`) is
+  not offered until the
   slice that builds the source (Workflow #421 INST-5 opened `instance add` with the module's own
   command first, [install-cli.md](install-cli.md), "Configuration, instances, packs and a fresh
-  root", and Workflow #453 S4 `new` the same way, "Fresh root"); until LAB-6S2 the module's
+  root", Workflow #453 S4 `new` the same way, "Fresh root", and Workflow #513 B1-3b `instance
+  remove`, "Removing an instance", 0.12.139); until LAB-6S2 the module's
   requests to a running Runtime go on the CLI channel, as `actingctl install`'s do: the Runtime refused a pause, a resume and a shutdown from a Lab
   envelope until LAB-6S1b deleted those origin gates (§2.4), and LAB-6S2 moves the module to the
   Lab channel with its word.
