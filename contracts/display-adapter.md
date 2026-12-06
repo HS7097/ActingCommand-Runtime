@@ -908,7 +908,9 @@ translation", below).
   names `observe --capture` and `do --capture` with an element id, which the Runtime evaluates
   under the rule. A rule that measures on the safe area is refused the same way
   (`safe_area_unavailable`): the client reads no insets. A rule that does not read back refuses the
-  form with the reading's code (`invalid_fact_snapshot_record`, `config_value_invalid`).
+  form with the reading's code (`invalid_fact_snapshot_record`, `config_value_invalid`). Workflow
+  #392 (0.12.139): of a Runtime that declares `runtime-client` 22 or later the form judges each
+  frame set by the Runtime's own answer instead ("The rule in effect", below).
 - **The projection's frame.** On a mapped display the projection's frame identity is the device
   frame's artifact hash at the size of the projection frame, the map's scale frame (the base under
   a pure scale; on a translation the scale frame, `Wc × Hc`), and the observation's `frame` (the
@@ -1026,13 +1028,26 @@ translation", below).
   9), and answers as the gate judges that frame, or the declaration's refusal; unstated (or
   `not_provided_by_source`), a rule on the safe area there is answered `rotation_unknown`, which
   does not say a run would be refused, while `observe --capture`, whose frame records no rotation,
-  is still refused `safe_area_unavailable`. The three client forms do not ask it in
-  this slice: they still read their instance's rule alone, so a game root that declares its own
-  layout while its instance declares no rule is still evaluated as with no rule, and where both
-  declare one it is judged by the instance's. A later slice has them ask it of a Runtime whose
-  manifest declares `runtime-client` 22 or later (the identity and a pure scale evaluated as now, a
-  translation refused `translation_unsupported`, a refusal refused with the answer's code) and read
-  the instance's three keys as now of one that declares less.
+  is still refused `safe_area_unavailable`. Workflow #392 (0.12.139; the coordinator's rulings of
+  12-05, items 5 and 6, and of 12-06): the three client forms (`do --capture --dry-run`, `ensure
+  --capture`, `wait --capture`) ask it of a Runtime whose manifest declares `runtime-client` 22 or
+  later, for each frame set they capture, naming the instance, the game their package's control
+  names, the frame's size and the package's base, and no rotation (the Runtime capture they read
+  records none). They judge by the answer: under the identity and a pure scale they evaluate on the
+  Lab's side as before; a translation is refused `display_map_unresolved`
+  (`translation_unsupported`) at `display_map_build` with both sizes; a refusal is refused with the
+  answer's outcome itself, its code and values unchanged (so an instance that declares a device
+  model under a rule on the safe area is refused `rotation_unknown`); nothing is decided or sent on
+  a refused set. A game root's own layout thus decides for them as for the forms the Runtime
+  evaluates. The manifest is the Runtime manifest of the installation actinglab runs from
+  (`runtime\BUILD-MANIFEST.json` of its root, of the selected slot's program root when the root has
+  a selection), read by the parse rules of [component-interfaces.md](component-interfaces.md), as
+  the rescue module reads a running Runtime's ([install-cli.md](install-cli.md), "Without a
+  restart"). Of a Runtime that declares less, from no installation, or where the place, the manifest
+  or its declaration cannot be read (the developer line then says what), they send no such request
+  and read the instance's three keys as before, byte for byte. A package whose control names no game
+  is refused `package_invalid` there. `recover --capture` reads no display layout rule and is
+  unchanged.
 
 ## 12 The Lab's offline scenes and the recording's size (DA-5cd)
 
