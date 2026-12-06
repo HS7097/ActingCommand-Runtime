@@ -310,7 +310,11 @@ pub struct Scene {
 /// in the scene, each the same part of the whole gray plane smoothed ([`smoothing`]). Clones of a
 /// scene share them, as they share its pixels.
 #[derive(Clone, Default)]
-struct SmoothedRegions(Arc<Mutex<Vec<((u32, u32, u32, u32), GrayImage)>>>);
+struct SmoothedRegions(Arc<Mutex<Vec<SmoothedRegion>>>);
+
+/// Workflow #392 RM-1: one smoothed region of a scene: its bounds (left, top, width, height) and
+/// its pixels.
+type SmoothedRegion = ((u32, u32, u32, u32), GrayImage);
 
 impl fmt::Debug for SmoothedRegions {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
