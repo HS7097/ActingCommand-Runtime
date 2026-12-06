@@ -33,6 +33,7 @@ pub(super) const TAP_TARGET_READS: FlagReads = FlagReads {
         &super::lab_draw::SEED_READS,
         &super::readonly_cli::READONLY_INPUT_READS,
         &super::readonly_cli::TEMPLATE_ALLOWANCE_READS,
+        &super::offline_variants::TEMPLATE_VARIANTS_READS,
         &super::contained_resources::PACKAGE_LOCATOR_READS,
     ],
     positionals: &["<target>"],
@@ -53,6 +54,7 @@ pub(super) const NAVIGATE_READS: FlagReads = FlagReads {
         &super::lab_draw::SEED_READS,
         &super::readonly_cli::READONLY_INPUT_READS,
         &super::readonly_cli::TEMPLATE_ALLOWANCE_READS,
+        &super::offline_variants::TEMPLATE_VARIANTS_READS,
         &super::contained_resources::PACKAGE_LOCATOR_READS,
     ],
     positionals: &[],
@@ -74,8 +76,9 @@ pub(super) fn run_tap_target(global: &GlobalOptions, args: &[String]) -> CliOutc
             .then(|| resolve_instance_id(global, &config))
             .transpose()?;
         // Workflow #428 LAB-OCR-DL: and whether its switch raised the OCR inference deadline. #479
-        // TPL-OFFLINE: and the template allowance the input judges under, when given.
-        let (input, ocr_deadline_max, template_allowance) =
+        // TPL-OFFLINE: and the template allowance the input judges under, when given. Workflow
+        // #392 V5b: and the template variants its package is read for, when given.
+        let (input, ocr_deadline_max, template_allowance, template_variants) =
             super::readonly_cli::recognition_input_with_config(global, &flags, false, &config)?;
         let mut lab =
             super::env_detection::build_drive_lab(config, instance_alias.as_deref(), !dry_run)?;
@@ -87,12 +90,15 @@ pub(super) fn run_tap_target(global: &GlobalOptions, args: &[String]) -> CliOutc
             capture_requested,
             draw: super::lab_draw::press_draw(seed)?,
         };
-        super::readonly_cli::with_template_allowance(
-            super::offline_ocr::with_ocr_deadline(
-                serialize_response(lab.tap_target(request, &mut ledger)?)?,
-                ocr_deadline_max,
+        super::offline_variants::answer_with_variants(
+            super::readonly_cli::with_template_allowance(
+                super::offline_ocr::with_ocr_deadline(
+                    serialize_response(lab.tap_target(request, &mut ledger)?)?,
+                    ocr_deadline_max,
+                )?,
+                template_allowance,
             )?,
-            template_allowance,
+            template_variants.as_deref(),
         )
     })();
     finish_semantic_result_with_ledger(global, ledger, result)
@@ -121,8 +127,9 @@ pub(super) fn run_navigate(global: &GlobalOptions, args: &[String]) -> CliOutcom
             .then(|| resolve_instance_id(global, &config))
             .transpose()?;
         // Workflow #428 LAB-OCR-DL: and whether its switch raised the OCR inference deadline. #479
-        // TPL-OFFLINE: and the template allowance the input judges under, when given.
-        let (input, ocr_deadline_max, template_allowance) =
+        // TPL-OFFLINE: and the template allowance the input judges under, when given. Workflow
+        // #392 V5b: and the template variants its package is read for, when given.
+        let (input, ocr_deadline_max, template_allowance, template_variants) =
             super::readonly_cli::recognition_input_with_config(global, &flags, true, &config)?;
         let mut lab =
             super::env_detection::build_drive_lab(config, instance_alias.as_deref(), !dry_run)?;
@@ -137,12 +144,15 @@ pub(super) fn run_navigate(global: &GlobalOptions, args: &[String]) -> CliOutcom
             poll: (!dry_run).then(|| parse_optional_duration_ms(&flags, "--poll-ms", 500)),
             draw: super::lab_draw::press_draw(seed)?,
         };
-        super::readonly_cli::with_template_allowance(
-            super::offline_ocr::with_ocr_deadline(
-                serialize_response(lab.navigate(request, &mut ledger)?)?,
-                ocr_deadline_max,
+        super::offline_variants::answer_with_variants(
+            super::readonly_cli::with_template_allowance(
+                super::offline_ocr::with_ocr_deadline(
+                    serialize_response(lab.navigate(request, &mut ledger)?)?,
+                    ocr_deadline_max,
+                )?,
+                template_allowance,
             )?,
-            template_allowance,
+            template_variants.as_deref(),
         )
     })();
     finish_semantic_result_with_ledger(global, ledger, result)

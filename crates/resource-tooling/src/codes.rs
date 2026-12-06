@@ -231,6 +231,12 @@ actingcommand_contract::outcome_codes! {
         /// the reader's refusal as its cause), so every warning is answered whole in `warnings`
         /// and `other_packages_warnings` is absent. Nothing is refused.
         AdoptWarningsNotSplit => "adopt_warnings_not_split": warning / none,
+        /// Warning (Workflow #392 V5b): `--replace` replaces a pack directory that carries template
+        /// variants (`resources/template_variants/`) with a package that carries none, so the
+        /// variant images are no longer in the pack (keys `package_id`, `entry` that tree relative
+        /// to `--repo`, `count` the variants it held, or the reading's refusal as its cause).
+        /// Nothing is refused and nothing else of the adoption changes.
+        AdoptTemplateVariantsDropped => "adopt_template_variants_dropped": warning / none,
         // Workflow #463 S3-15a: the refusals of `actinglab standard-pack status --installation`
         // (contracts/standard-pack-schedule.md, "Where a pack stands"), each before the game
         // root, a journal or the suspension report is read.

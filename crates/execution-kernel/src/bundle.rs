@@ -174,6 +174,17 @@ impl ExternallyVerifiedBundle {
         &self.bundle
     }
 
+    /// Workflow #392 V5b (`contracts/package-reference.md`, "Template variants"): the same package
+    /// read for an instance that names `variants`, in order: each template from the first of them
+    /// under which the package holds an image of it, else from its own path
+    /// (`LoadedBundle::with_template_variants`). The Lab's offline readings of a saved frame read
+    /// it so when given an instance's variants; with no names it reads as admitted.
+    pub fn with_template_variants(self, variants: &[String]) -> Self {
+        Self {
+            bundle: self.bundle.with_template_variants(variants),
+        }
+    }
+
     pub fn into_loaded_bundle(self) -> LoadedBundle {
         self.bundle
     }
