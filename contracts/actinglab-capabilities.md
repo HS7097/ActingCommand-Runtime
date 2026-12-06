@@ -75,7 +75,12 @@ the client forms that judge templates on Runtime captures themselves, `do --capt
 instance's template allowance in effect, read from the Runtime (`Status`, `RuntimeFactSnapshot`)
 before anything is captured, as its runs are judged; an answer judged under one above 0 carries
 `template_allowance_milli`. One that cannot be read refuses the form (`instance_not_found`,
-`invalid_fact_snapshot_record`, `config_value_invalid`), never judging without it.
+`invalid_fact_snapshot_record`, `config_value_invalid`), never judging without it. Workflow #392
+(0.12.139): they read each template for the instance's template variants in effect, read with the
+allowance and refused as it is ([runtime-config.md](runtime-config.md), "Template variants",
+"Live"); and the first three judge each frame set by the Runtime's own answer (`DisplayRuleView`)
+when its manifest declares `runtime-client` 22 or later ([display-adapter.md](display-adapter.md)
+section 11, "The rule in effect").
 
 Workflow #392 DA-L0 (0.12.83; [display-adapter.md](display-adapter.md) section 14): `layout probe
 --scene <png> (--package <path> | --zip <file>) [--page <id>] [--tolerance-px <n>]
