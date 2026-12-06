@@ -500,6 +500,19 @@ lazily (section Task schema `0.9` value tests); the match is the one a full eval
 | Check | `checks[]` | `all_of`: every member passes; `any_of`: at least one member passes. Every member is evaluated with its own threshold (`selection-graph.md`, section Checks) |
 | Value test | `checks[]` with `value_test` (task schema `0.9`) | both sides read, and the left value compared with the right one holds; `parses` needs only the left side to read (section Task schema `0.9` value tests) |
 
+Workflow #392 RM-1 (0.12.141): on a frame the display adapter resampled to the package's base (a
+device larger than the base), a template or template-with-color target of a package whose
+`defaults.match_metric` is `ccoeff_normed`, none of whose candidates reaches its threshold in gray,
+is compared once more with the frame's region and the template both smoothed, at the same
+threshold, and passes when that comparison reaches it; a `forbidden` target found so counts as
+present, and a color condition is still read on the frame's own pixels; a candidate that reached
+the threshold in gray and failed its color, floor or `unique` is not compared again
+([display-adapter.md](display-adapter.md), section 8, "A second comparison on a resampled frame").
+A package that compares by `ccorr_normed`, the default when it declares no metric, is judged as
+before on every frame. A `repeated_anchor` anchor's instances and a candidate layout's features
+read at an offset and its pool are compared once, as before. Nothing in a package declares it, and
+a frame of the base's size is judged as before.
+
 ### Pack schema `0.7` declarations
 
 Task schemas `0.6` through `0.9` accept the following declarations without a schema change.

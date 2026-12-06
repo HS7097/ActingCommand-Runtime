@@ -745,7 +745,10 @@ impl ScaleFrame<'_> {
 
     /// The scene recognition runs on: the scale frame's. Workflow #392 DA-2b-A: under a
     /// translation it carries the frame's map, which places every base region recognition reads
-    /// on it.
+    /// on it. Workflow #392 RM-1 (`contracts/display-adapter.md` section 8): a scale frame the
+    /// gate resampled (a pure scale, F-3b and a translation) is marked with the delivered frame's
+    /// size (`Scene::with_resampled_from`), its pixels unchanged; the identity's is not. Every
+    /// entry of a run, the read-only observation and the Lab's frames take their scenes here.
     pub(super) fn scene(&self) -> Result<Scene, ContainedTaskError> {
         let scene = match &self.resampled {
             None => scene_from_pixels(
@@ -762,6 +765,7 @@ impl ScaleFrame<'_> {
                     pixels,
                     self.frame.pixel_format,
                 )?
+                .with_resampled_from((self.frame.width, self.frame.height))
             }
         };
         Ok(if self.map.kind() == DisplayMapKind::Translate {

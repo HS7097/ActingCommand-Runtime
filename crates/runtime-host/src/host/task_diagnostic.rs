@@ -136,6 +136,9 @@ fn target_payload(
             // Ledger revision 12 (#479 TPL-ALLOW): present only on the frame of an instance whose
             // template allowance is above 0.
             allowance: value.allowance,
+            // Ledger revision 13 (Workflow #392 RM-1): present only for a match found by the
+            // second comparison on a resampled frame, both sides smoothed.
+            smoothed: value.smoothed,
         }),
         color: target.color.map(|value| TaskDiagnosticColorData {
             distance: value.distance,
@@ -1635,6 +1638,7 @@ mod tests {
                 scale_milli: None,
                 luma: None,
                 allowance: None,
+                smoothed: None,
             }),
             color: None,
             ocr: None,
@@ -1706,6 +1710,7 @@ mod tests {
             scale_milli: None,
             luma: None,
             allowance,
+            smoothed: None,
         };
         let target = |template: TemplateEvaluation, passed: bool| TargetEvaluation {
             id: "icon/mark".to_owned(),
@@ -1776,6 +1781,91 @@ mod tests {
         assert_eq!(round_trip(&plain), plain);
         let bytes = serde_json::to_string(&plain).expect("serialize the row");
         assert!(!bytes.contains("allowance"), "{bytes}");
+    }
+
+    // Workflow #392 RM-1 (ledger revision 13; the coordinator's rulings of 12-06, test 12): a
+    // template row a Runtime of revision 12 wrote, which carries no `smoothed` member, reads back
+    // as a row without one and writes the same bytes again; a row of a match the second comparison
+    // on a resampled frame found carries the member and round-trips, and a row of any other match
+    // carries none, its bytes those of a row made before revision 13.
+    #[test]
+    fn rm1_t12_a_template_row_written_before_revision_13_reads_back_and_a_smoothed_row_round_trips()
+    {
+        let earlier = r#"{"x":41,"y":8,"width":10,"height":10,"raw_score":0.5,"score":0.5,"threshold":0.75,"allowance":{"allowance_milli":30,"reached":"neither"}}"#;
+        let read: TaskDiagnosticTemplateData =
+            serde_json::from_str(earlier).expect("a revision-12 template row reads");
+        assert_eq!(read.smoothed, None);
+        assert_eq!(
+            serde_json::to_string(&read).expect("serialize the template row"),
+            earlier
+        );
+
+        let template = |smoothed| TemplateEvaluation {
+            x: 41,
+            y: 8,
+            width: 10,
+            height: 10,
+            raw_score: 0.875,
+            score: 0.875,
+            threshold: 0.75,
+            scale_milli: None,
+            luma: None,
+            allowance: None,
+            smoothed,
+        };
+        let target = |template: TemplateEvaluation| TargetEvaluation {
+            id: "icon/fixed".to_owned(),
+            kind: TargetKind::Template,
+            passed: true,
+            template: Some(template),
+            color: None,
+            ocr: None,
+            nn: None,
+            color_digest: None,
+            composite: None,
+            failure: None,
+            value_test: None,
+            uniqueness: None,
+            message: "template passed".to_owned(),
+            sampling: None,
+            sample_evaluations: Vec::new(),
+        };
+        let page = || TaskDiagnosticTargetSource::Page {
+            role: "required".to_owned(),
+            group_index: None,
+            target_index: 0,
+            target_id: "icon/fixed".to_owned(),
+            passed: true,
+        };
+        let found = actingcommand_contract::TemplateSmoothingEvidence {
+            sigma_milli: 1000,
+            scale_milli: 1000,
+            dx: 1,
+            dy: 0,
+        };
+        let row = record(
+            1,
+            None,
+            Payload::Target(Box::new(target_payload(
+                &target(template(Some(found))),
+                page(),
+            ))),
+        );
+        assert_eq!(round_trip(&row), row);
+        let bytes = serde_json::to_string(&row).expect("serialize the row");
+        assert!(
+            bytes.contains(r#""smoothed":{"sigma_milli":1000,"scale_milli":1000,"dx":1,"dy":0}"#),
+            "{bytes}"
+        );
+
+        let plain = record(
+            1,
+            None,
+            Payload::Target(Box::new(target_payload(&target(template(None)), page()))),
+        );
+        assert_eq!(round_trip(&plain), plain);
+        let bytes = serde_json::to_string(&plain).expect("serialize the row");
+        assert!(!bytes.contains("smoothed"), "{bytes}");
     }
 
     // Workflow #396 REC-6: a value test's guard row carries its sides, comparison and result, a

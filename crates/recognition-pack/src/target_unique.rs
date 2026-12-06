@@ -105,7 +105,9 @@ impl RecognitionEvaluator {
     /// one map per factor. Its best match and its pass decision follow the ordinary rules on these
     /// exact scores over every map; a target that declares `unique` and passes is then checked
     /// for a second place on every map. Workflow #411 B13: `luma`, the check of a declared
-    /// `luma_floor`, joins the joint acceptance.
+    /// `luma_floor`, joins the joint acceptance. Workflow #392 RM-1: on a resampled scene, a
+    /// template whose first maps took no match at its bar is searched once more on maps of both
+    /// sides smoothed ([`recognition::Scene::smoothed_exact_score_maps`]).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn evaluate_exact_template(
         &self,
@@ -127,31 +129,80 @@ impl RecognitionEvaluator {
             .color_check
             .as_ref()
             .is_some_and(|check| matches!(check.region, PackRegion::TemplateRelative(_)));
+        let timing = if relative || target.luma_floor.is_some() {
+            TemplateMatchTimingStage::JointTemplateColor
+        } else {
+            TemplateMatchTimingStage::Exact
+        };
+        let factors = crate::template_scales::searched_factors(target);
         let maps = scene
             .exact_score_maps(
                 template_png,
                 region,
                 self.default_match_metric(),
-                if relative || target.luma_floor.is_some() {
-                    TemplateMatchTimingStage::JointTemplateColor
-                } else {
-                    TemplateMatchTimingStage::Exact
-                },
+                timing,
                 mask,
-                &crate::template_scales::searched_factors(target),
+                &factors,
                 &mut context.spectra.borrow_mut(),
                 &self.search_clock,
             )
             .map_err(|error| search_error(&target.id, stage, error))?;
+        let (evaluation, _) = self.judge_exact_maps(scene, target, unique, luma, &maps, stage)?;
+        // Workflow #392 RM-1: on a resampled scene, a template no position of whose maps reached
+        // the bar in gray is searched once more by the same maps, both sides smoothed; a match
+        // they take at the bar is the template's, under the same rules (its joint acceptance, its
+        // second place). Fix round 1 (the coordinator's ruling of 12-06, item 13): one whose gray
+        // reached the bar and whose colour, floor or second place then refused it is judged as it
+        // was, with no second comparison.
+        if self.retries_smoothed(scene) && !self.reached_in_gray(&evaluation) {
+            let smoothed = {
+                let mut spectra = context.spectra.borrow_mut();
+                scene.smoothed_exact_score_maps(
+                    template_png,
+                    region,
+                    self.default_match_metric(),
+                    timing,
+                    mask,
+                    &factors,
+                    &mut spectra,
+                    &self.search_clock,
+                )
+            }
+            .map_err(|error| search_error(&target.id, stage, error))?;
+            let (mut retried, found) =
+                self.judge_exact_maps(scene, target, unique, luma, &smoothed, stage)?;
+            if let Some(found) = found {
+                if let Some(template) = retried.template.as_mut() {
+                    template.smoothed = Some(crate::smoothed_evidence(found, region));
+                }
+                return Ok(retried);
+            }
+        }
+        Ok(evaluation)
+    }
+
+    /// The evaluation of `target` on its exact score `maps` (see
+    /// [`Self::evaluate_exact_template`]), and the match that reached the bar: the candidate its
+    /// joint acceptance took, or the best position when its score reached the bar; `None` when
+    /// none did. The second place of a target that declares `unique` is checked after.
+    fn judge_exact_maps(
+        &self,
+        scene: &recognition::Scene,
+        target: &TemplateTarget,
+        unique: Option<TargetUnique>,
+        luma: Option<&crate::template_luma::LumaCheck>,
+        maps: &recognition::ScaledScoreMaps,
+        stage: RecognitionPackLocation,
+    ) -> RecognitionPackResult<(TargetEvaluation, Option<recognition::TemplateMatch>)> {
+        let relative = target
+            .color_check
+            .as_ref()
+            .is_some_and(|check| matches!(check.region, PackRegion::TemplateRelative(_)));
         // Workflow #411 B13: a declared floor joins the joint acceptance, here and for a second
         // place.
         if relative || target.luma_floor.is_some() {
-            let (mut evaluation, accepted) = self.joint_color_evaluation(
-                scene,
-                target,
-                luma,
-                JointSearch::Map { maps: &maps, stage },
-            )?;
+            let (mut evaluation, accepted) =
+                self.joint_color_evaluation(scene, target, luma, JointSearch::Map { maps, stage })?;
             if let (Some(unique), Some(accepted)) = (unique, accepted)
                 && evaluation.passed
             {
@@ -181,7 +232,7 @@ impl RecognitionEvaluator {
                     }),
                 );
             }
-            return Ok(evaluation);
+            return Ok((evaluation, accepted.map(|accepted| accepted.matched)));
         }
 
         let found = maps
@@ -215,6 +266,7 @@ impl RecognitionEvaluator {
                 scale_milli: target.scales.as_ref().map(|_| found.scale_milli),
                 luma: None,
                 allowance: self.template_allowance.evidence(best.score, threshold),
+                smoothed: None,
             }),
             color,
             ocr: None,
@@ -246,7 +298,7 @@ impl RecognitionEvaluator {
                 }),
             );
         }
-        Ok(evaluation)
+        Ok((evaluation, template_ok.then_some(best)))
     }
 }
 

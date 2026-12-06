@@ -6,7 +6,9 @@ use actingcommand_contract::{
 };
 // #479 TPL-ALLOW: an instance's template score allowance, the one rule of every template
 // comparison of its frames, and its evidence.
-pub use actingcommand_contract::{TemplateAllowance, TemplateAllowanceEvidence, TemplateReach};
+pub use actingcommand_contract::{
+    TemplateAllowance, TemplateAllowanceEvidence, TemplateReach, TemplateSmoothingEvidence,
+};
 use actingcommand_recognition as recognition;
 use recognition::color_digest::{
     self, ColorDigest, ColorDigestAlgorithm, ColorDigestError, ColorDigestGrid,
@@ -690,6 +692,12 @@ pub struct RecognitionEvaluator {
     /// [`Self::with_template_variants`] chose it for the instance whose frames this evaluator
     /// judges; empty by default, when every template is read at its own path.
     template_variants: std::collections::BTreeMap<String, String>,
+    /// Workflow #392 RM-1: whether a template that did not reach its bar on a scene the frame gate
+    /// resampled is compared once more, both sides smoothed ([`Self::with_smoothed_retry`]); on by
+    /// default, which the Lab's offline readings keep. The Runtime sets it from its configuration's
+    /// switch, off unless the configuration turns it on (fix round 1, the coordinator's ruling of
+    /// 12-06, item 20).
+    smoothed_retry: bool,
     /// Workflow #392 DA-2b-A: the layout this evaluator's regions were placed for
     /// ([`Self::on_scene`]); `None` for the package's own evaluator, whose regions are the base's.
     placed_for: Option<SceneLayoutKey>,
@@ -1199,6 +1207,50 @@ pub struct TemplateEvaluation {
     /// `threshold` stays the declared one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub allowance: Option<TemplateAllowanceEvidence>,
+    /// Workflow #392 RM-1 (ledger revision 13): how the match was found when it reached its bar
+    /// only on the second comparison on a resampled scene, both sides smoothed
+    /// ([`RecognitionEvaluator::with_smoothed_retry`]); the box and the scores are then that
+    /// comparison's. Absent for a match that reached its bar the first time and for one that
+    /// reached it neither time, whose box and scores are the first comparison's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub smoothed: Option<TemplateSmoothingEvidence>,
+}
+
+/// Workflow #392 RM-1: the evidence of a match `found` by a second comparison, both sides smoothed,
+/// of a template searched in `region` (the whole scene when `None`), as declared or placed for the
+/// scene: the kernel's σ, the factor the scene was read at (as the frame gate resampled it) and how
+/// far the box lies outside `region` along each axis ([`TemplateSmoothingEvidence`]).
+pub(crate) fn smoothed_evidence(
+    found: recognition::TemplateMatch,
+    region: Option<recognition::Rect>,
+) -> TemplateSmoothingEvidence {
+    let outside = |start: i32, length: i32, region_start: i32, region_length: i32| {
+        let (start, end) = (i64::from(start), i64::from(start) + i64::from(length));
+        let (from, to) = (
+            i64::from(region_start),
+            i64::from(region_start) + i64::from(region_length),
+        );
+        let past = if start < from {
+            start - from
+        } else if end > to {
+            end - to
+        } else {
+            0
+        };
+        i32::try_from(past).unwrap_or(if past < 0 { i32::MIN } else { i32::MAX })
+    };
+    let (dx, dy) = region.map_or((0, 0), |region| {
+        (
+            outside(found.x, found.width, region.x, region.width),
+            outside(found.y, found.height, region.y, region.height),
+        )
+    });
+    TemplateSmoothingEvidence {
+        sigma_milli: recognition::smoothing::SIGMA_MILLI,
+        scale_milli: recognition::resample::SCALE_IDENTITY_MILLI,
+        dx,
+        dy,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -1425,6 +1477,9 @@ pub(crate) enum JointSearch<'a> {
     Filter {
         template_png: &'a [u8],
         region: Option<recognition::Rect>,
+        /// Workflow #392 RM-1: the second comparison on a resampled scene, both sides smoothed
+        /// (`Scene::smoothed_match_template_with_filter`); `false` for every first one.
+        smoothed: bool,
     },
     Map {
         maps: &'a recognition::ScaledScoreMaps,
@@ -1868,6 +1923,7 @@ impl RecognitionEvaluator {
             search_clock: recognition::SearchClock::system(),
             template_allowance: TemplateAllowance::NONE,
             template_variants: std::collections::BTreeMap::new(),
+            smoothed_retry: true,
             placed_for: None,
             placed: PlacedEvaluators::default(),
         })
@@ -2008,6 +2064,52 @@ impl RecognitionEvaluator {
     /// #479 TPL-ALLOW: the template allowance this evaluator judges under.
     pub fn template_allowance(&self) -> TemplateAllowance {
         self.template_allowance
+    }
+
+    /// Workflow #392 RM-1 (`contracts/display-adapter.md` section 8; `contracts/runtime-config.md`,
+    /// "A second comparison on a resampled frame"): the same evaluator with the second comparison
+    /// on (`true`, the default) or off. On, a template target of a `ccoeff_normed` pack that did
+    /// not reach its bar on a scene the frame gate resampled ([`Scene::resampled_from`]), no
+    /// candidate of its first search reaching the bar in gray, is compared once more by the same
+    /// search, both sides smoothed, on its target's evaluation (a page's targets, a check's
+    /// members, a guard's, an anchor's): the default search, the joint search of a luma floor or a
+    /// relative colour, and the exact search of `unique`, `mask` or `scales`. A `repeated_anchor`
+    /// anchor's enumeration and a template's region batch (a layout's features read at an offset
+    /// and its pool) are not. Off, every evaluation is as before this switch, byte for byte; on a
+    /// scene of a frame's own pixels nothing changes either way. Copies placed before are dropped.
+    pub fn with_smoothed_retry(mut self, enabled: bool) -> Self {
+        self.smoothed_retry = enabled;
+        self.placed = PlacedEvaluators::default();
+        self
+    }
+
+    /// Workflow #392 RM-1: whether the second comparison is on ([`Self::with_smoothed_retry`]).
+    pub fn smoothed_retry(&self) -> bool {
+        self.smoothed_retry
+    }
+
+    /// Workflow #392 RM-1: whether a template that did not reach its bar on `scene` is compared
+    /// once more: the frame gate resampled the scene, the switch is on, and (fix round 1, the
+    /// coordinator's ruling of 12-06, item 11) the pack compares by `ccoeff_normed`. Under
+    /// `ccorr_normed` (a pack that declares no metric) a flat window scores the template's
+    /// flat-field score, which smoothing raises past the floor admission held the template to, so
+    /// such a pack is judged as before on every frame.
+    pub(crate) fn retries_smoothed(&self, scene: &Scene) -> bool {
+        scene.resampled_from().is_some()
+            && self.smoothed_retry
+            && self.default_match_metric() == MatchMetric::CorrelationCoefficientNormalized
+    }
+
+    /// Workflow #392 RM-1 fix round 1 (the coordinator's ruling of 12-06, item 13): whether the
+    /// first comparison of a template target's evaluation reached its bar in gray: its recorded
+    /// match, the accepted candidate or else the best one of its search, scores at least its
+    /// threshold less the allowance, whatever its colour, its floor or its second place then
+    /// decided. Only an evaluation that did not is compared a second time.
+    pub(crate) fn reached_in_gray(&self, evaluation: &TargetEvaluation) -> bool {
+        evaluation.template.is_some_and(|template| {
+            self.template_allowance
+                .admits(template.score, template.threshold)
+        })
     }
 
     pub fn pack(&self) -> &RecognitionPack {
@@ -2517,22 +2619,60 @@ impl RecognitionEvaluator {
                 .as_ref()
                 .is_some_and(|check| matches!(check.region, PackRegion::TemplateRelative(_)))
         {
-            return self
-                .joint_color_evaluation(
+            let (evaluation, _) = self.joint_color_evaluation(
+                scene,
+                target,
+                luma.as_ref(),
+                JointSearch::Filter {
+                    template_png: &template_png,
+                    region,
+                    smoothed: false,
+                },
+            )?;
+            // Workflow #392 RM-1: on a resampled scene, a search none of whose candidates reached
+            // the bar in gray is made once more, both sides smoothed, with the same acceptance on
+            // the scene's own pixels; a candidate it accepts is the match. Fix round 1 (the
+            // coordinator's ruling of 12-06, item 13): one whose gray reached the bar and whose
+            // colour or floor then refused it is judged as it was, with no second comparison.
+            if self.retries_smoothed(scene) && !self.reached_in_gray(&evaluation) {
+                let (mut retried, found) = self.joint_color_evaluation(
                     scene,
                     target,
                     luma.as_ref(),
                     JointSearch::Filter {
                         template_png: &template_png,
                         region,
+                        smoothed: true,
                     },
-                )
-                .map(|(evaluation, _)| evaluation);
+                )?;
+                if let Some(found) = found {
+                    if let Some(template) = retried.template.as_mut() {
+                        template.smoothed = Some(smoothed_evidence(found.matched, region));
+                    }
+                    return Ok(retried);
+                }
+            }
+            return Ok(evaluation);
         }
-        let matched = scene
-            .match_template_with_metric(&template_png, region, self.default_match_metric())
-            .map_err(|err| primitive_error(&target.id, err))?;
+        let metric = self.default_match_metric();
         let threshold = self.pack.template_threshold(target);
+        let mut matched = scene
+            .match_template_with_metric(&template_png, region, metric)
+            .map_err(|err| primitive_error(&target.id, err))?;
+        let mut smoothed = None;
+        // Workflow #392 RM-1: on a resampled scene, a template short of its bar is compared once
+        // more by the same search, both sides smoothed; its match counts when it reaches the same
+        // bar, and the first comparison's stands otherwise.
+        if self.retries_smoothed(scene) && !self.template_allowance.admits(matched.score, threshold)
+        {
+            let retried = scene
+                .smoothed_match_template_with_metric(&template_png, region, metric)
+                .map_err(|err| primitive_error(&target.id, err))?;
+            if self.template_allowance.admits(retried.score, threshold) {
+                smoothed = Some(smoothed_evidence(retried, region));
+                matched = retried;
+            }
+        }
         let template = TemplateEvaluation {
             x: matched.x,
             y: matched.y,
@@ -2544,6 +2684,7 @@ impl RecognitionEvaluator {
             scale_milli: None,
             luma: None,
             allowance: self.template_allowance.evidence(matched.score, threshold),
+            smoothed,
         };
         // #479 TPL-ALLOW: the instance's allowance lowers the bar.
         let template_ok = self
@@ -2592,6 +2733,7 @@ impl RecognitionEvaluator {
             JointSearch::Filter {
                 template_png,
                 region: search_region,
+                smoothed: false,
             },
         )
         .map(|(evaluation, _)| evaluation)
@@ -2749,16 +2891,30 @@ impl RecognitionEvaluator {
             JointSearch::Filter {
                 template_png,
                 region,
+                smoothed,
             } => {
-                let selection = scene
-                    .match_template_with_filter(
+                let accept = |candidate: recognition::TemplateMatch| {
+                    accept(candidate, recognition::resample::SCALE_IDENTITY_MILLI)
+                };
+                let selection = if smoothed {
+                    // Workflow #392 RM-1: the second comparison on a resampled scene.
+                    scene.smoothed_match_template_with_filter(
                         template_png,
                         region,
                         self.default_match_metric(),
                         bar,
-                        |candidate| accept(candidate, recognition::resample::SCALE_IDENTITY_MILLI),
+                        accept,
                     )
-                    .map_err(|err| primitive_error(&target.id, err))?;
+                } else {
+                    scene.match_template_with_filter(
+                        template_png,
+                        region,
+                        self.default_match_metric(),
+                        bar,
+                        accept,
+                    )
+                }
+                .map_err(|err| primitive_error(&target.id, err))?;
                 recognition::ScaledSelection {
                     best: as_declared(selection.best_template),
                     accepted: selection.accepted.map(as_declared),
@@ -2805,6 +2961,7 @@ impl RecognitionEvaluator {
                     scale_milli: target.scales.as_ref().map(|_| chosen.scale_milli),
                     luma: luma_evidence,
                     allowance: self.template_allowance.evidence(matched.score, threshold),
+                    smoothed: None,
                 }),
                 color,
                 ocr: None,

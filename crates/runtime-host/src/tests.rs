@@ -743,6 +743,9 @@ mod gate_392_rev22;
 // Workflow #392 DA-V: the same package reads each instance's own template variants, and an
 // instruction takes effect at the next preparation.
 mod gate_392_da_v;
+// Workflow #392 RM-1: a run on a resampled frame follows the switch of the second comparison, and
+// an instruction takes effect at the next preparation.
+mod gate_392_rm1;
 mod gate_398_rd1a;
 mod gate_398_rd1b;
 // Workflow #398 RD-2: a handset's wired device link through the host.

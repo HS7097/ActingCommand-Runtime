@@ -421,6 +421,10 @@ mod gate_392_da2b_a;
 // tracking area and readable band placed by the dispatched frame's map.
 #[cfg(test)]
 mod gate_392_da2b_s;
+// Workflow #392 RM-1: on a resampled frame a template short of its bar is compared once more, both
+// sides smoothed; every other frame and comparison is judged as before.
+#[cfg(test)]
+mod gate_392_rm1;
 // #402 HS-5d (register §1.279): the arrival wait goes on across a display's change.
 #[cfg(test)]
 mod gate_hs5d;
@@ -5437,6 +5441,22 @@ impl PreparedContainedTask {
     /// read from; `None` for one read at its own path.
     pub fn template_variant(&self, target_id: &str) -> Option<&str> {
         self.evaluator.template_variant(target_id)
+    }
+
+    /// Workflow #392 RM-1 (`contracts/runtime-config.md`, "A second comparison on a resampled
+    /// frame"): the same task with the second comparison on a frame the gate resampled on
+    /// (`true`, the evaluator's default) or off, through its one evaluator
+    /// (`RecognitionEvaluator::with_smoothed_retry`). The runtime that prepares the task sets it
+    /// from the configuration in effect, before the task runs; off, it judges as before, byte for
+    /// byte.
+    pub fn with_smoothed_retry(mut self, enabled: bool) -> Self {
+        self.evaluator = self.evaluator.with_smoothed_retry(enabled);
+        self
+    }
+
+    /// Workflow #392 RM-1: whether this task compares a second time on a resampled frame.
+    pub fn smoothed_retry(&self) -> bool {
+        self.evaluator.smoothed_retry()
     }
 
     pub fn run<R: ContainedTaskRuntime>(
@@ -19112,6 +19132,7 @@ mod retry_wiring_tests {
                 scale_milli: None,
                 luma: None,
                 allowance: None,
+                smoothed: None,
             }),
             color: None,
             ocr: None,
@@ -19262,6 +19283,7 @@ mod retry_wiring_tests {
                 scale_milli: None,
                 luma: None,
                 allowance: None,
+                smoothed: None,
             }),
             color: None,
             ocr: None,

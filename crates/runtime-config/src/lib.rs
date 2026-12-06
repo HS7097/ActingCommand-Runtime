@@ -142,7 +142,7 @@ pub use emulator_control::{
 pub use emulator_host::{EmulatorHostConfig, EmulatorHostFile};
 pub use execution::{
     CaptureCadenceConfig, ExecutionCaptureFile, ExecutionFile, InstanceExecutionCaptureFile,
-    InstanceExecutionFile, LoadingFile, LoadingModeConfig,
+    InstanceExecutionFile, LoadingFile, LoadingModeConfig, SmoothedRetryFile,
 };
 pub use host::{HostFile, HostProcessConfig, ProcessPriorityLevel};
 pub use host_claims::{HostClaimsFile, RENEWAL_SLACK_MS, RUN_END_GRACE_MS};
@@ -275,6 +275,10 @@ mod gate_392_da2b_b;
 // Workflow #392 DA-V: an instance's template variants, per instance only, none by default.
 #[cfg(test)]
 mod gate_392_da_v;
+
+// Workflow #392 RM-1: the switch of the second comparison on a resampled frame, on by default.
+#[cfg(test)]
+mod gate_392_rm1;
 
 // ACT-1, ACT-2 (Workflow #407, register §1.250): the `execution.action_gap` keys.
 #[cfg(test)]

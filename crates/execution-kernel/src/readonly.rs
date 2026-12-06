@@ -444,6 +444,7 @@ pub fn target_evaluation_response(evaluation: &TargetEvaluation) -> TargetEvalua
                 raw_score: template.raw_score,
                 threshold: template.threshold,
                 allowance: template.allowance,
+                smoothed: template.smoothed,
             }),
         color: evaluation.color.map(|color| ColorEvaluationResponse {
             distance: color.distance,
@@ -813,6 +814,11 @@ pub struct TemplateEvaluationResponse {
     /// the allowance alone) or neither; absent without one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub allowance: Option<actingcommand_contract::TemplateAllowanceEvidence>,
+    /// Workflow #392 RM-1: how the match was found when it reached its bar only on the second
+    /// comparison on a resampled frame, both sides smoothed (`sigma_milli`, `scale_milli`, `dx`,
+    /// `dy`); absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub smoothed: Option<actingcommand_contract::TemplateSmoothingEvidence>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]

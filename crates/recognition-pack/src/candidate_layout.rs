@@ -1672,6 +1672,8 @@ impl SceneEvaluation<'_> {
                         scale_milli: target.scales.as_ref().map(|_| found.scale_milli),
                         luma: None,
                         allowance: allowance.evidence(found.matched.score, threshold),
+                        // Workflow #392 RM-1: an enumeration is not compared a second time.
+                        smoothed: None,
                     })
                     .collect(),
             ),
@@ -1873,6 +1875,8 @@ impl SceneEvaluation<'_> {
                 scale_milli: None,
                 luma: None,
                 allowance: allowance.evidence(row.normalized_score, row.threshold),
+                // Workflow #392 RM-1: a region batch is not compared a second time.
+                smoothed: None,
             }),
             color: row.color,
             ocr: None,

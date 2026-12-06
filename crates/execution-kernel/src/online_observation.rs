@@ -139,6 +139,10 @@ pub struct PreparedPageObservation {
     /// Workflow #392 DA-V: the template variants of the instance whose frames the observation
     /// reads, in order ([`Self::with_template_variants`]); none by default.
     template_variants: Vec<String>,
+    /// Workflow #392 RM-1: whether a template that did not reach its bar on a frame the gate
+    /// resampled is compared once more, both sides smoothed ([`Self::with_smoothed_retry`]); on by
+    /// default, as the admitted evaluator is.
+    smoothed_retry: bool,
     /// Workflow #392 DA-2b-C1: the game the package's control names, whose standard-pack root a
     /// run's preparation reads its display declaration from.
     game: String,
@@ -480,6 +484,7 @@ impl PreparedPageObservation {
             series_plan,
             template_allowance: TemplateAllowance::NONE,
             template_variants: Vec::new(),
+            smoothed_retry: true,
             game,
             display_layout: None,
             safe_insets: None,
@@ -497,6 +502,13 @@ impl PreparedPageObservation {
     /// whose frames it reads, which names `variants` in order, as that instance's runs read them.
     pub fn with_template_variants(mut self, variants: &[String]) -> Self {
         self.template_variants = variants.to_vec();
+        self
+    }
+
+    /// Workflow #392 RM-1: the same observation with the second comparison on a frame the gate
+    /// resampled on or off, from the configuration in effect, as the instance's runs judge.
+    pub fn with_smoothed_retry(mut self, enabled: bool) -> Self {
+        self.smoothed_retry = enabled;
         self
     }
 
@@ -535,19 +547,24 @@ impl PreparedPageObservation {
     /// #479 TPL-ALLOW: the package's evaluator under the observation's allowance: the admitted
     /// one itself without an allowance, otherwise a copy that judges under it. Workflow #392
     /// DA-V: and reading its templates for the observation's template variants; without either the
-    /// admitted one itself.
+    /// admitted one itself. Workflow #392 RM-1: and with the observation's second comparison on a
+    /// resampled frame, the admitted one's unless it differs.
     fn allowed_evaluator<'e>(
         &self,
         admitted: &'e RecognitionEvaluator,
     ) -> std::borrow::Cow<'e, RecognitionEvaluator> {
-        if self.template_allowance.is_none() && self.template_variants.is_empty() {
+        if self.template_allowance.is_none()
+            && self.template_variants.is_empty()
+            && self.smoothed_retry == admitted.smoothed_retry()
+        {
             std::borrow::Cow::Borrowed(admitted)
         } else {
             std::borrow::Cow::Owned(
                 admitted
                     .clone()
                     .with_template_allowance(self.template_allowance)
-                    .with_template_variants(&self.template_variants),
+                    .with_template_variants(&self.template_variants)
+                    .with_smoothed_retry(self.smoothed_retry),
             )
         }
     }

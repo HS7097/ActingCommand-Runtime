@@ -2290,10 +2290,14 @@ fn under_instance_settings(
     live_rule::FrameRule,
 )> {
     let settings = super::session_backend::instance_live_settings(instance)?;
+    // Workflow #392 RM-1 (`contracts/runtime-config.md`, "A second comparison on a resampled
+    // frame", "Live"): and, from the same reads, the Runtime's switch of the second comparison on a
+    // resampled frame, which the evaluator takes by its own `with_smoothed_retry`.
     Ok((
         evaluator
             .with_template_allowance(settings.allowance)
-            .with_template_variants(&settings.variants),
+            .with_template_variants(&settings.variants)
+            .with_smoothed_retry(settings.smoothed_retry),
         (settings.allowance.milli() > 0).then_some(settings.allowance),
         live_rule::FrameRule::new(settings.rule, instance, resources),
     ))
