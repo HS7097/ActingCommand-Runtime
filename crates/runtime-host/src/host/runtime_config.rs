@@ -1785,9 +1785,13 @@ impl HostShared {
             .map(actingcommand_recognition_pack::TemplateAllowance::from_milli)
             .map_err(refused)?;
         let variants = config.template_variants(id).map_err(refused)?;
+        // Workflow #392 RM-1: the host-wide switch of the second comparison on a resampled frame,
+        // read at the same moment.
+        let smoothed_retry = config.smoothed_retry_enabled().map_err(refused)?;
         Ok(InstanceTemplates {
             allowance,
             variants,
+            smoothed_retry,
         })
     }
 
@@ -2196,20 +2200,26 @@ pub(super) fn ladder_profile(
 /// package or an observation for it, in one read ([`HostShared::instance_templates`]): its
 /// template allowance (#479 TPL-ALLOW) and its template variants, in order. Every place that
 /// prepares a package for an instance hands both on through [`Self::task`] or
-/// [`Self::observation`]; an instance with neither prepares as before, byte for byte.
+/// [`Self::observation`]; an instance with neither prepares as before, byte for byte. Workflow #392
+/// RM-1: with them, read at the same moment, the host-wide switch of the second comparison on a
+/// resampled frame (`execution.smoothed_retry.enabled`), so an instruction that changes it takes
+/// effect at the next preparation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct InstanceTemplates {
     pub(super) allowance: actingcommand_recognition_pack::TemplateAllowance,
     pub(super) variants: Vec<String>,
+    pub(super) smoothed_retry: bool,
 }
 
 impl InstanceTemplates {
     /// `prepared`, a package prepared for the instance, judging every template comparison under
-    /// its allowance and reading its templates for its variants.
+    /// its allowance, reading its templates for its variants and comparing a second time on a
+    /// resampled frame by the switch.
     pub(super) fn task(&self, prepared: PreparedContainedTask) -> PreparedContainedTask {
         prepared
             .with_template_allowance(self.allowance)
             .with_template_variants(&self.variants)
+            .with_smoothed_retry(self.smoothed_retry)
     }
 
     /// `observer`, an observation prepared for the instance, likewise.
@@ -2220,6 +2230,7 @@ impl InstanceTemplates {
         observer
             .with_template_allowance(self.allowance)
             .with_template_variants(&self.variants)
+            .with_smoothed_retry(self.smoothed_retry)
     }
 }
 

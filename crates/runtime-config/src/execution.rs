@@ -38,6 +38,13 @@
 //!   is cleared, has none. Settable: the host reads it when it prepares a package for the
 //!   instance, as the allowance.
 //!
+//! - `smoothed_retry.enabled` (Workflow #392 RM-1, `contracts/runtime-config.md`, "A second
+//!   comparison on a resampled frame"; `actingd-config` revision 48): whether a template that did
+//!   not reach its bar on a frame the display adapter's frame gate resampled is compared once more,
+//!   both sides smoothed; boolean, default `true` from the defaults file, settable, no per-instance
+//!   form. The host reads it whenever it prepares a package or an observation, so an instruction
+//!   takes effect at the next one; `false` judges every frame as before.
+//!
 //! Host-wide but for those per-instance keys. The host hands every key to the kernel with each
 //! step's pacing, so an instruction may change each while the Runtime runs: the ceiling takes
 //! effect at the next run, the back-off, the still limit and the loading mode at the next step.
@@ -81,6 +88,9 @@ pub const TEMPLATE_ALLOWANCE_RANGE: KeyRange = KeyRange::Integer { min: 0, max: 
 /// `execution.template_variants` (`instance.<instance id>.execution.template_variants`). Per
 /// instance only: no section key holds them for every instance.
 pub const TEMPLATE_VARIANTS: &str = "execution.template_variants";
+/// Workflow #392 RM-1: whether a template that did not reach its bar on a frame the frame gate
+/// resampled is compared once more, both sides smoothed. Host-wide only.
+pub const SMOOTHED_RETRY_ENABLED: &str = "execution.smoothed_retry.enabled";
 
 /// The bounds of `capture.max_interval_ms`. Schema: at least the 5 000 ms every package was held
 /// to before PERF-B1, so no configuration refuses a package that was admitted before; at most the
@@ -129,6 +139,20 @@ pub struct ExecutionFile {
     // LOAD-3 (register §1.260): within `actingd-config` revision 24, no second step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     loading: Option<LoadingFile>,
+    // Workflow #392 RM-1. Interface anchor `actingd-config` revision 48
+    // (contracts/component-interfaces.md): a Runtime before it refuses a file that names the
+    // member, because the section denies unknown members; a file that does not name it keeps its
+    // revision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    smoothed_retry: Option<SmoothedRetryFile>,
+}
+
+/// Workflow #392 RM-1: the `execution.smoothed_retry` member of the section.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SmoothedRetryFile {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    enabled: Option<Value>,
 }
 
 /// LOAD-3: the `execution.loading` member of the section and of an instance's `execution` member.
@@ -249,7 +273,33 @@ pub(crate) static ROWS: &[KeyRow] = &[
         reader: "LOAD-3",
         since: "0.12.37",
     },
+    // Workflow #392 RM-1: read whenever the host prepares a package or an observation, so an
+    // instruction takes effect at the next one.
+    KeyRow {
+        name: KeyName::Exact(SMOOTHED_RETRY_ENABLED),
+        file_path: FilePath::Key,
+        value_type: ValueType::Boolean,
+        range: KeyRange::Any,
+        default: DefaultSource::File,
+        settable: Settable::Yes,
+        reader: "#392 RM-1",
+        since: "0.12.140",
+    },
 ];
+
+/// Workflow #392 RM-1: `smoothed_retry.enabled` in effect; `config_value_invalid` (`wrong_type`)
+/// when it is no boolean.
+pub(crate) fn smoothed_retry_enabled(
+    value: &dyn Fn(&str) -> Option<FactScalar>,
+) -> Result<bool, ConfigFailure> {
+    match value(SMOOTHED_RETRY_ENABLED) {
+        Some(FactScalar::Boolean(enabled)) => Ok(enabled),
+        _ => Err(ConfigFailure::invalid_value(
+            SMOOTHED_RETRY_ENABLED,
+            ConfigValueProblem::WrongType,
+        )),
+    }
+}
 
 /// LOAD-3: the instance's own loading mode, named as the section-level key it overrides. No
 /// default: an instance that names none reads the section's and reports no row of its own.

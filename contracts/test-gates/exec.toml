@@ -5311,3 +5311,25 @@ tests = [
     "actingcommand-resource-tooling::lib::gate_464_p1::v5b_replace_warns_when_the_replaced_directory_carries_variants_the_package_does_not",
 ]
 incident = ["#392 V5b"]
+
+# Workflow #392 RM-1 (0.12.140; the coordinator's rulings of 12-06, items 1 to 10, tests 1 to 12; contracts/display-adapter.md, section 8, "A second comparison on a resampled frame"; contracts/runtime-config.md, "A second comparison on a resampled frame"; contracts/component-interfaces.md, the actingd-config row of revision 48 and the ledger row of revision 13): the frame gate marks a scale frame it resampled, and on such a scene a template short of its bar is compared once more, both sides smoothed by one fixed Gaussian (σ 1, radius 3, 16.16 fixed point), a template at a fixed place in its region widened by a pixel. The kernel's golden bytes: a template alone, a part of a frame read past its edges, a flat image, a point and a 64 x 48 frame (t11). On synthetic 64 x 32 frames, the resampled ones drawn at twice the size and brought back exactly by the gate: a frame of the base's size judged and serialized as before with the switch on or off (t1); a template that reaches its bar on a resampled frame judged as before, no member recorded (t2); a softened texture short of 0.75 as it is reaches it smoothed, its evidence σ 1000, factor 1000, inside its region, the Lab's scene of the same frame read back from its picture judged with the same score and box and its answer carrying the member (t3); another texture short both times judged and recorded as before at the first score (t4); a forbidden mark that reaches its bar smoothed is present and its page does not match, absent on the base and with the switch off (t5); a template at a fixed place found one pixel off with dx 1 and not two pixels off (t6); two states of one gray template told apart by their relative colour on the frame's own pixels (t7); unique, masked and scaled templates searched the second time by their own exact search, unique with its second place checked and scaled with its factor (t8); a region batch and a repeated_anchor enumeration on a resampled frame answer as before (t9); the switch off judges a resampled frame as before and on again the next evaluation follows (t10); the key execution.smoothed_retry.enabled is on from the defaults file, a file turns it off, no boolean is refused, an instruction turns it off and on again (t10); a template row a revision-12 Runtime wrote reads back and writes the same bytes, a smoothed row round-trips (t12).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-recognition::lib::smoothing::tests::rm1_t11_a_template_smoothed_alone_keeps_its_golden_bytes",
+    "actingcommand-recognition::lib::smoothing::tests::rm1_t11_a_part_of_a_frame_reads_past_its_edges_and_keeps_its_golden_bytes",
+    "actingcommand-recognition::lib::smoothing::tests::rm1_t11_a_flat_image_a_point_and_a_64x48_frame_keep_their_golden_bytes",
+    "actingcommand-execution-kernel::lib::contained_task::gate_392_rm1::rm1_t1_a_frame_of_the_base_size_is_judged_as_before_with_the_switch_on_or_off",
+    "actingcommand-execution-kernel::lib::contained_task::gate_392_rm1::rm1_t2_a_template_that_reaches_its_bar_on_a_resampled_frame_is_judged_as_before",
+    "actingcommand-execution-kernel::lib::contained_task::gate_392_rm1::rm1_t3_a_template_short_of_its_bar_reaches_it_smoothed_and_the_lab_reads_the_same",
+    "actingcommand-execution-kernel::lib::contained_task::gate_392_rm1::rm1_t4_a_template_short_of_its_bar_both_times_is_judged_and_recorded_as_before",
+    "actingcommand-execution-kernel::lib::contained_task::gate_392_rm1::rm1_t5_a_forbidden_mark_that_reaches_its_bar_smoothed_is_present",
+    "actingcommand-execution-kernel::lib::contained_task::gate_392_rm1::rm1_t6_a_template_at_a_fixed_place_is_found_one_pixel_off_and_not_two",
+    "actingcommand-execution-kernel::lib::contained_task::gate_392_rm1::rm1_t7_two_states_that_both_reach_the_bar_smoothed_are_told_apart_by_their_colour",
+    "actingcommand-execution-kernel::lib::contained_task::gate_392_rm1::rm1_t8_unique_masked_and_scaled_templates_take_their_own_search_the_second_time",
+    "actingcommand-execution-kernel::lib::contained_task::gate_392_rm1::rm1_t9_a_region_batch_and_an_enumeration_on_a_resampled_frame_answer_as_before",
+    "actingcommand-execution-kernel::lib::contained_task::gate_392_rm1::rm1_t10_the_switch_off_judges_a_resampled_frame_as_before_and_on_again_it_follows",
+    "actingcommand-runtime-config::lib::gate_392_rm1::rm1_t10_the_switch_defaults_on_from_the_defaults_file_and_an_instruction_turns_it",
+    "actingcommand-runtime-host::lib::host::task_diagnostic::tests::rm1_t12_a_template_row_written_before_revision_13_reads_back_and_a_smoothed_row_round_trips",
+]
+incident = ["#392 RM-1"]

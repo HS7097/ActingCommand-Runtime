@@ -564,6 +564,7 @@ fn bt_lr_t1_every_revision_4_shape_reads_back_as_registered() {
             contrast_ratio_milli: 1_100,
         }),
         allowance: None,
+        smoothed: None,
     };
     row_reads_back(
         "LR-2 luma",

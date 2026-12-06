@@ -411,6 +411,42 @@ DA-3.
   A declaration that measures on the safe area on a frame without insets (a handset that declares
   no device model) ends the run with `contained_task_geometry_unavailable` (`display_problem`
   `safe_area_unavailable`) before any input.
+- **A second comparison on a resampled frame** (Workflow #392 RM-1, 0.12.140; the coordinator's
+  rulings of 12-06). The scene of a scale frame the gate resampled (a pure scale, F-3b and a
+  translation alike) is marked with the delivered frame's size (`Scene::with_resampled_from`); the
+  identity's is not. Its pixels are not changed: the scale frame's bytes, and every hash and file
+  made of them, are as before. Every entry of a run, the read-only observation and the Lab's live
+  and offline readings take their scenes from that one place (`ScaleFrame::scene`), so all are
+  marked alike; the two that resample by themselves, the layout probe (section 14) and the
+  conversion of a recording's end frames (section 12), are not. On a marked scene a template
+  target's evaluation (a page's `required`, `any_of`, `optional` and `forbidden` targets, a check's
+  members, a guard, an `expect_after` target, a relative OCR region's anchor) first compares as
+  before; when it reaches its bar (its threshold less the instance's allowance) nothing more is
+  computed. When it does not, the same search is made once more on both sides smoothed: the
+  region's gray plane, smoothed with its neighbours in the scene past the region's edges (the
+  scene's edges replicated), and the template alone (its edges replicated), by one Gaussian of σ one
+  scale-frame pixel cut at radius 3, in 16.16 fixed point (weights 291, 3539, 15862, 26152, 15862,
+  3539, 291, one rounding half up at the end, the same bytes on every host); the same metric,
+  region, factors and mask (the same pixels, selected by the template's gray values before it was
+  smoothed), the same joint acceptance (a relative colour and a luma floor, read on the scene's own
+  pixels) and the same second place (`unique`). A template as large as its region along either axis
+  (one compared at a fixed place) is searched, this time only, in its region widened by a pixel on
+  each side, within the scene. A match of the second comparison that reaches the same bar counts:
+  the evaluation's score and box are its; a `forbidden` mark found so is present. A template that
+  reaches its bar neither time is judged as before, at the first comparison's score and box. A
+  candidate layout's region batch (its features read at an offset and its pool) and a
+  `repeated_anchor` anchor's enumeration are not compared a second time yet: on a resampled frame
+  they compare once, as before. A match the second comparison found carries `smoothed`
+  `{sigma_milli, scale_milli, dx, dy}` on its template evaluation (`ledger` revision 13; the task
+  diagnostics' template row, the Lab's answers): σ 1000, the factor 1000 (the scene as resampled,
+  this release's only one), and how far its box lies outside its region along each axis (0 inside,
+  a negative number of pixels before it, a positive one past it; only a fixed place's box lies
+  outside, by a pixel at most). Every other evaluation records nothing new. The switch
+  `execution.smoothed_retry.enabled` ([runtime-config.md](runtime-config.md), "A second comparison
+  on a resampled frame") turns it off; off, a resampled frame is judged as before, byte for byte.
+  Each search keeps its own 5 s limit; a smoothed region (14 multiply-adds a pixel) is kept with
+  its scene for the next template in the same region, and its transforms apart from the region's
+  own.
 
 ## 9 The declared safe area (DA-4b-D)
 
@@ -1048,6 +1084,16 @@ translation", below).
   and read the instance's three keys as before, byte for byte. A package whose control names no game
   is refused `package_invalid` there. `recover --capture` reads no display layout rule and is
   unchanged.
+- **A second comparison on a resampled frame** (Workflow #392 RM-1, 0.12.140; section 8). The Lab's
+  scenes of a frame larger than its package's base come from the gate's one place
+  (`lab_scene_on_base`, `lab_scene_under`), marked as a run's are, so `observe --capture`, `do
+  --capture`, the client forms and the offline readings of a saved frame judge a template short of
+  its bar by the same second comparison and find the same score and box as a run on the same frame.
+  The client forms (`do --capture --dry-run`, `ensure --capture`, `wait --capture`, `recover
+  --capture`) take the Runtime's switch in effect with the instance's allowance
+  ([runtime-config.md](runtime-config.md), "A second comparison on a resampled frame", "Live"); the
+  offline readings take its default, on. An answer's template evaluation found so carries
+  `smoothed`.
 
 ## 12 The Lab's offline scenes and the recording's size (DA-5cd)
 

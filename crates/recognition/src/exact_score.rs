@@ -89,10 +89,13 @@ fn smooth_size(minimum: usize) -> usize {
 
 /// The forward transforms of the search regions of one frame. Every template searched in the
 /// same region of the same frame shares the region's transform; the holder drops it with the
-/// frame.
+/// frame. Workflow #392 RM-1: the transforms of the smoothed regions the second comparisons on a
+/// resampled frame search are kept apart, so that no search of a region's own pixels reads a
+/// smoothed region's transform, nor the other way round.
 #[derive(Debug, Default)]
 pub struct RegionSpectra {
     entries: Vec<RegionSpectrum>,
+    smoothed: Option<Box<RegionSpectra>>,
 }
 
 #[derive(Debug)]
@@ -112,6 +115,11 @@ enum Plane {
 }
 
 impl RegionSpectra {
+    /// Workflow #392 RM-1: the transforms of the smoothed regions, apart from these.
+    pub(crate) fn smoothed(&mut self) -> &mut RegionSpectra {
+        self.smoothed.get_or_insert_default()
+    }
+
     fn index_or_insert(
         &mut self,
         bounds: (u32, u32, u32, u32),
@@ -304,10 +312,13 @@ pub(crate) struct MaskedSums {
     pub(crate) squared: Vec<f64>,
 }
 
-/// The masked sums of every valid position, summed directly in integers.
+/// The masked sums of every valid position, summed directly in integers. Workflow #392 RM-1: the
+/// mask selects by the values of `selection` (the template itself, or the template before a
+/// second comparison smoothed it), the same size as `template`.
 fn direct_masked_sums(
     search: &GrayImage,
     template: &GrayImage,
+    selection: &GrayImage,
     mask: TemplateMask,
     positions: (usize, usize),
     deadline: &TemplateMatchDeadline,
@@ -319,9 +330,14 @@ fn direct_masked_sums(
     let template_width = template.width() as usize;
     // Each selected template pixel: its offset inside a window of the search, and its value.
     let mut selected = Vec::new();
-    for (ty, template_row) in template.as_raw().chunks_exact(template_width).enumerate() {
-        for (tx, value) in template_row.iter().enumerate() {
-            if mask.selects(*value) {
+    for (ty, (template_row, selection_row)) in template
+        .as_raw()
+        .chunks_exact(template_width)
+        .zip(selection.as_raw().chunks_exact(template_width))
+        .enumerate()
+    {
+        for (tx, (value, by)) in template_row.iter().zip(selection_row).enumerate() {
+            if mask.selects(*by) {
                 selected.push((ty * search_width + tx, u64::from(*value)));
             }
         }
@@ -358,16 +374,32 @@ pub(crate) struct ScoreSearch<'a> {
     pub(crate) metric: MatchMetric,
     /// Workflow #396 REC-7: the template pixels scored; all when `None`.
     pub(crate) mask: Option<TemplateMask>,
+    /// Workflow #392 RM-1: the image of the template's size whose gray values `mask` selects the
+    /// scored pixels by: the template before a second comparison smoothed it, so that the mask
+    /// scores the same pixels in both comparisons; `None`, the template itself.
+    pub(crate) mask_source: Option<&'a GrayImage>,
     pub(crate) offset_x: u32,
     pub(crate) offset_y: u32,
 }
 
-impl ScoreSearch<'_> {
+impl<'a> ScoreSearch<'a> {
     fn positions(&self) -> (usize, usize) {
         (
             (self.search.width() - self.template.width() + 1) as usize,
             (self.search.height() - self.template.height() + 1) as usize,
         )
+    }
+
+    /// Workflow #392 RM-1: the image the mask selects by ([`Self::mask_source`]), refused when it
+    /// is not of the template's size.
+    fn selection(&self) -> RecognitionResult<&'a GrayImage> {
+        let selection = self.mask_source.unwrap_or(self.template);
+        if selection.dimensions() != self.template.dimensions() {
+            return Err(RecognitionError::fatal(
+                "a template mask's selection is not of the template's size",
+            ));
+        }
+        Ok(selection)
     }
 }
 
@@ -424,10 +456,12 @@ pub(crate) fn masked_sums(
     stage: TemplateMatchTimingStage,
 ) -> RecognitionResult<MaskedSums> {
     let positions = search.positions();
+    let selection = search.selection()?;
     match engine {
         DotEngine::Direct => direct_masked_sums(
             search.search,
             search.template,
+            selection,
             mask,
             positions,
             deadline,
@@ -444,11 +478,12 @@ pub(crate) fn masked_sums(
             let masked =
                 GrayImage::from_fn(search.template.width(), search.template.height(), |x, y| {
                     let value = search.template.get_pixel(x, y)[0];
-                    Luma([if mask.selects(value) { value } else { 0 }])
+                    let selected = mask.selects(selection.get_pixel(x, y)[0]);
+                    Luma([if selected { value } else { 0 }])
                 });
             let selected =
                 GrayImage::from_fn(search.template.width(), search.template.height(), |x, y| {
-                    Luma([u8::from(mask.selects(search.template.get_pixel(x, y)[0]))])
+                    Luma([u8::from(mask.selects(selection.get_pixel(x, y)[0]))])
                 });
             let mut owned = RegionSpectra::default();
             let cache = spectra.unwrap_or(&mut owned);
@@ -789,7 +824,12 @@ impl ExactScoreMap {
         let stats = match search.mask {
             // Workflow #396 REC-7: the window sums are those of the selected pixels too.
             Some(mask) => {
-                let stats = TemplateStats::masked(search.template, mask, search.metric)?;
+                let stats = TemplateStats::masked(
+                    search.template,
+                    search.selection()?,
+                    mask,
+                    search.metric,
+                )?;
                 let sums = masked_sums(&search, mask, engine, spectra, &deadline, stage)?;
                 for ((products, images), squares) in sums
                     .products

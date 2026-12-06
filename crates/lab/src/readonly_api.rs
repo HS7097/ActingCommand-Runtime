@@ -147,6 +147,40 @@ pub fn instance_display_rule(
     .map_err(|failure| failure.outcome())
 }
 
+/// Workflow #392 RM-1 (`contracts/runtime-config.md`, "A second comparison on a resampled frame",
+/// "Live"): whether the Runtime compares a template that did not reach its bar on a frame its frame
+/// gate resampled once more, both sides smoothed, as `facts`, a snapshot of the Runtime's facts,
+/// holds it: the row of `execution.smoothed_retry.enabled` in `config.parameters.execution`, the
+/// configuration in effect, which the Runtime records at its start and again at each instruction,
+/// read by the configuration's own reading (`EffectiveConfig::smoothed_retry_enabled`, the one the
+/// Runtime prepares every package and observation with), as [`instance_template_allowance`] reads
+/// the allowance. Off where the fact holds no such row: a Runtime that does not know the key (one
+/// before `actingd-config` 48 renders no row of it) compares once. Refused, never read as off: a
+/// `config.parameters.execution` that is no record list, or a row of the key that does not read back
+/// as a parameter row, is `invalid_fact_snapshot_record`; a value that is no boolean is
+/// `config_value_invalid` naming the key.
+pub fn runtime_smoothed_retry(
+    facts: &actingcommand_contract::RuntimeFactSnapshot,
+) -> Result<bool, actingcommand_contract::outcome::Outcome> {
+    let key = actingcommand_runtime_config::execution::SMOOTHED_RETRY_ENABLED.to_owned();
+    let parameters = section_parameters(
+        facts,
+        actingcommand_runtime_config::execution::SECTION,
+        std::slice::from_ref(&key),
+    )?;
+    if parameters.is_empty() {
+        return Ok(false);
+    }
+    actingcommand_runtime_config::EffectiveConfig::from_manifest(
+        &actingcommand_contract::RuntimeConfigManifest {
+            subsystems: Vec::new(),
+            parameters,
+        },
+    )
+    .and_then(|config| config.smoothed_retry_enabled())
+    .map_err(|failure| failure.outcome())
+}
+
 /// The parameter rows of `keys` in `facts`' `config.parameters.instance`, the configuration in
 /// effect the Runtime records at its start and again at each instruction; none where the fact holds
 /// none. A fact that is no record list, or a row of one of the keys that does not read back as a
@@ -156,14 +190,25 @@ fn instance_parameters(
     keys: &[String],
 ) -> Result<Vec<actingcommand_contract::ConfigParameter>, actingcommand_contract::outcome::Outcome>
 {
+    section_parameters(facts, actingcommand_runtime_config::INSTANCE_SECTION, keys)
+}
+
+/// The parameter rows of `keys` in `facts`' `config.parameters.<section>` (Workflow #392 RM-1: the
+/// one reading of [`instance_parameters`], for any section); none where the fact holds none. A fact
+/// that is no record list, or a row of one of the keys that does not read back as a parameter row,
+/// is `invalid_fact_snapshot_record`.
+fn section_parameters(
+    facts: &actingcommand_contract::RuntimeFactSnapshot,
+    section: &str,
+    keys: &[String],
+) -> Result<Vec<actingcommand_contract::ConfigParameter>, actingcommand_contract::outcome::Outcome>
+{
     fn unreadable() -> actingcommand_contract::outcome::Outcome {
         actingcommand_contract::outcome::Outcome::new(
             actingcommand_contract::codes::SanitizationCode::InvalidFactSnapshotRecord,
         )
     }
-    let section = actingcommand_contract::config_parameters_fact_key(
-        actingcommand_runtime_config::INSTANCE_SECTION,
-    );
+    let section = actingcommand_contract::config_parameters_fact_key(section);
     let mut parameters = Vec::new();
     if let Some(record) = facts.records.iter().find(|record| {
         record.scope == actingcommand_contract::RuntimeFactScope::Runtime && record.key == section

@@ -107,6 +107,7 @@ fn masked_scores_are_the_masked_formulas_at_every_position_on_both_engines() {
                         template: &template,
                         metric,
                         mask: Some(mask),
+                        mask_source: None,
                         offset_x: 0,
                         offset_y: 0,
                     },

@@ -666,6 +666,15 @@ impl EffectiveConfig {
         execution::section_loading_mode(&|key: &str| self.value_or_shipped(key))
     }
 
+    /// Workflow #392 RM-1 (`contracts/runtime-config.md`, "A second comparison on a resampled
+    /// frame"): `execution.smoothed_retry.enabled` in effect, whether a template that did not reach
+    /// its bar on a frame the frame gate resampled is compared once more, both sides smoothed. The
+    /// host reads it whenever it prepares a package or an observation, as it reads an instance's
+    /// template allowance.
+    pub fn smoothed_retry_enabled(&self) -> Result<bool, ConfigFailure> {
+        execution::smoothed_retry_enabled(&|key: &str| self.value_or_shipped(key))
+    }
+
     /// STILL-1: `execution.capture.still_limit_ms` in effect for the instance whose registry id is
     /// `instance_id`, its own when the configuration carries one, otherwise the section's; 0 is
     /// off. The host hands it to the kernel with each step's pacing.
@@ -1185,6 +1194,8 @@ impl EffectiveConfig {
                 &|key: &str| self.value_or_shipped(key),
                 execution::CAPTURE_STILL_LIMIT_MS,
             )?;
+            // Workflow #392 RM-1: the second comparison's switch is a boolean.
+            self.smoothed_retry_enabled()?;
         }
         if sections.contains(crate::artifact_store::SECTION) {
             self.stream_admit_chunk_bytes()?;

@@ -266,11 +266,13 @@ pub(super) fn instance_templates(
 ) -> CliOutcome<(
     actingcommand_recognition_pack::TemplateAllowance,
     Vec<String>,
+    bool,
 )> {
     let (_, instance_id, facts) = instance_configuration(alias)?;
     Ok((
         template_allowance_of(alias, &facts, &instance_id)?,
         template_variants_of(alias, &facts, &instance_id)?,
+        smoothed_retry_of(alias, &facts)?,
     ))
 }
 
@@ -282,6 +284,10 @@ pub(super) struct LiveSettings {
     /// Workflow #392: its template variants in effect, in order; none for an instance that names
     /// none, and on a Runtime that does not know the key.
     pub(super) variants: Vec<String>,
+    /// Workflow #392 RM-1: whether the Runtime compares a template a second time on a resampled
+    /// frame (`execution.smoothed_retry.enabled` in effect); off on a Runtime that does not know
+    /// the key.
+    pub(super) smoothed_retry: bool,
     /// Where each frame set's display layout rule is learnt from.
     pub(super) rule: LiveRule,
 }
@@ -315,6 +321,7 @@ pub(super) fn instance_live_settings(alias: &str) -> CliOutcome<LiveSettings> {
     let (client, instance_id, facts) = instance_configuration(alias)?;
     let allowance = template_allowance_of(alias, &facts, &instance_id)?;
     let variants = template_variants_of(alias, &facts, &instance_id)?;
+    let smoothed_retry = smoothed_retry_of(alias, &facts)?;
     let rule = if crate::runtime_revision::serves_display_rule_view() {
         LiveRule::Runtime(client)
     } else {
@@ -336,7 +343,32 @@ pub(super) fn instance_live_settings(alias: &str) -> CliOutcome<LiveSettings> {
     Ok(LiveSettings {
         allowance,
         variants,
+        smoothed_retry,
         rule,
+    })
+}
+
+/// Workflow #392 RM-1 (`contracts/runtime-config.md`, "A second comparison on a resampled frame",
+/// "Live"): whether the Runtime compares a template a second time on a resampled frame, as `facts`
+/// holds its switch (`actingcommand_lab::runtime_smoothed_retry`), or the reading's refusal, as
+/// [`template_allowance_of`] refuses an allowance that cannot be read; `alias` names the instance
+/// whose form is refused.
+fn smoothed_retry_of(
+    alias: &str,
+    facts: &actingcommand_contract::RuntimeFactSnapshot,
+) -> CliOutcome<bool> {
+    actingcommand_lab::runtime_smoothed_retry(facts).map_err(|refused| {
+        CliError::new(
+            ErrorKind::DeviceInstance,
+            refused.code().as_str(),
+            format!(
+                "the switch of the second comparison on a resampled frame in effect for {alias} \
+                 does not read back from the Runtime's configuration; nothing was captured or \
+                 judged"
+            ),
+            &["instance"],
+        )
+        .with_details(Value::Object(refused.values().clone()))
     })
 }
 

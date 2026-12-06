@@ -55,6 +55,7 @@ fn search<'a>(
         template,
         metric,
         mask: None,
+        mask_source: None,
         offset_x: 0,
         offset_y: 0,
     }

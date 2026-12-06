@@ -6,7 +6,7 @@ use imageproc::template_matching::{
 };
 use std::error::Error;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 mod codes;
@@ -20,6 +20,8 @@ mod gate_e1;
 pub mod preprocess;
 // Workflow #396 REC-5: the resampling primitive (Workflow #392 reuses it).
 pub mod resample;
+// Workflow #392 RM-1: the fixed Gaussian of a template's second comparison on a resampled scene.
+pub mod smoothing;
 // Workflow #411 B13: a matched window's brightness and contrast relative to its template.
 mod window_luma;
 
@@ -38,6 +40,10 @@ pub type RecognitionResult<T> = Result<T, RecognitionError>;
 
 /// The limit of one template search; past it the search fails, never succeeds partially.
 pub const TEMPLATE_MATCH_TIMEOUT: Duration = Duration::from_secs(5);
+/// Workflow #392 RM-1: how far, in pixels of the scene, a second comparison on a resampled scene
+/// widens each side of the region of a template compared at a fixed place (a region as large as
+/// its template along either axis). This release's constant.
+pub const SMOOTHED_WIDEN_PX: u32 = 1;
 const FULL_FRAME_FAST_PATH_WORK_THRESHOLD: u64 = 50_000_000;
 const FULL_FRAME_COARSE_WORK_TARGET: u64 = 5_000_000;
 const FULL_FRAME_MAX_DOWNSAMPLE: u32 = 8;
@@ -291,6 +297,25 @@ pub struct Scene {
     /// adapter brought it from a translated frame; `None` for a scene whose pixels are the base's
     /// (every scene built from pixels).
     layout: Option<Arc<dyn SceneLayout>>,
+    /// Workflow #392 RM-1: the size (width, height) of the frame the display adapter's frame gate
+    /// resampled this scene from (a pure scale, F-3b and a translation alike); `None` for a scene
+    /// whose pixels are a frame's own (every scene built from pixels, and the gate's identity).
+    resampled_from: Option<(u32, u32)>,
+    /// Workflow #392 RM-1: the smoothed gray regions the second comparisons on this scene searched,
+    /// kept for the next one in the same region; the scene's own planes are never changed.
+    smoothed: SmoothedRegions,
+}
+
+/// Workflow #392 RM-1: a scene's smoothed gray regions, by their bounds (left, top, width, height)
+/// in the scene, each the same part of the whole gray plane smoothed ([`smoothing`]). Clones of a
+/// scene share them, as they share its pixels.
+#[derive(Clone, Default)]
+struct SmoothedRegions(Arc<Mutex<Vec<((u32, u32, u32, u32), GrayImage)>>>);
+
+impl fmt::Debug for SmoothedRegions {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("SmoothedRegions")
+    }
 }
 
 /// Workflow #392 DA-2b-A (`contracts/display-adapter.md` sections 4 and 8): what a scene the
@@ -341,6 +366,8 @@ impl Scene {
             rgb: image.to_rgb8(),
             gray: image.to_luma8(),
             layout: None,
+            resampled_from: None,
+            smoothed: SmoothedRegions::default(),
         })
     }
 
@@ -365,6 +392,8 @@ impl Scene {
             rgb,
             gray,
             layout: None,
+            resampled_from: None,
+            smoothed: SmoothedRegions::default(),
         })
     }
 
@@ -378,6 +407,8 @@ impl Scene {
             rgb: image.to_rgb8(),
             gray: image.to_luma8(),
             layout: None,
+            resampled_from: None,
+            smoothed: SmoothedRegions::default(),
         })
     }
 
@@ -392,6 +423,22 @@ impl Scene {
     /// pixels are the base's.
     pub fn layout(&self) -> Option<&dyn SceneLayout> {
         self.layout.as_deref()
+    }
+
+    /// Workflow #392 RM-1 (`contracts/display-adapter.md` section 8): this scene, which the display
+    /// adapter's frame gate resampled from a frame of `size` (width, height). Its pixels are not
+    /// changed; a template evaluation may compare a template that did not reach its bar on it once
+    /// more, both sides smoothed ([`Self::smoothed_match_template_with_metric`] and the two beside
+    /// it).
+    pub fn with_resampled_from(mut self, size: (u32, u32)) -> Self {
+        self.resampled_from = Some(size);
+        self
+    }
+
+    /// Workflow #392 RM-1: the size of the frame the frame gate resampled this scene from; `None`
+    /// for a scene whose pixels are a frame's own.
+    pub fn resampled_from(&self) -> Option<(u32, u32)> {
+        self.resampled_from
     }
 
     pub fn width(&self) -> u32 {
@@ -426,62 +473,25 @@ impl Scene {
     ) -> RecognitionResult<TemplateMatch> {
         let (search, template, offset_x, offset_y) =
             self.prepare_template_match(template_png, region)?;
-        let use_fast_path = should_use_fast_path(&search, &template);
-        let deadline = TemplateMatchDeadline::new(TEMPLATE_MATCH_TIMEOUT);
+        best_template_match(&search, &template, metric, offset_x, offset_y)
+    }
 
-        match metric {
-            MatchMetric::CrossCorrelationNormalized => {
-                if use_fast_path {
-                    full_frame_pyramid_match(&search, &template, metric, offset_x, offset_y)
-                } else {
-                    // The bounded ccorr path preserves the existing imageproc semantics.
-                    let response = match_template_map(
-                        &search,
-                        &template,
-                        MatchTemplateMethod::CrossCorrelationNormalized,
-                    );
-                    deadline.check(
-                        "ccorr_normed template match",
-                        TemplateMatchTimingStage::ImageprocReturned,
-                    )?;
-                    let extremes = find_extremes(&response);
-                    template_match_from_candidate(
-                        MatchCandidate {
-                            x: extremes.max_value_location.0,
-                            y: extremes.max_value_location.1,
-                            raw_score: extremes.max_value,
-                        },
-                        &template,
-                        offset_x,
-                        offset_y,
-                    )
-                }
-            }
-            MatchMetric::CorrelationCoefficientNormalized => {
-                if use_fast_path {
-                    full_frame_pyramid_match(&search, &template, metric, offset_x, offset_y)
-                } else {
-                    // Workflow #396 REC-2: the exact score map gives the direct scorer's
-                    // scores bit for bit.
-                    let engine = exact_score::choose_engine(&search, &template);
-                    ExactScoreMap::compute(
-                        exact_score::ScoreSearch {
-                            search: &search,
-                            template: &template,
-                            metric,
-                            mask: None,
-                            offset_x,
-                            offset_y,
-                        },
-                        engine,
-                        None,
-                        deadline,
-                        TemplateMatchTimingStage::Exact,
-                    )?
-                    .best()
-                }
-            }
-        }
+    /// Workflow #392 RM-1 (`contracts/display-adapter.md` section 8): the second comparison of
+    /// [`Self::match_template_with_metric`] on a resampled scene, by the same search over the same
+    /// region, both sides smoothed by the one kernel ([`smoothing`]): the region's gray plane,
+    /// smoothed where its pixels reach past it into the scene, and the template alone. A template
+    /// as large as its region along either axis (one compared at a fixed place) is searched in the
+    /// region widened by a pixel on each side, within the scene. The scene's own planes do not
+    /// change, and the smoothed region is kept with the scene for the next one.
+    pub fn smoothed_match_template_with_metric(
+        &self,
+        template_png: &[u8],
+        region: Option<Rect>,
+        metric: MatchMetric,
+    ) -> RecognitionResult<TemplateMatch> {
+        let (search, template, offset_x, offset_y) =
+            self.prepare_smoothed_match(template_png, region)?;
+        best_template_match(&search, &template, metric, offset_x, offset_y)
     }
 
     /// Select the highest scoring candidate that also satisfies the same-frame predicate.
@@ -492,7 +502,7 @@ impl Scene {
         region: Option<Rect>,
         metric: MatchMetric,
         threshold: f32,
-        mut accept: impl FnMut(TemplateMatch) -> RecognitionResult<bool>,
+        accept: impl FnMut(TemplateMatch) -> RecognitionResult<bool>,
     ) -> RecognitionResult<TemplateMatchSelection> {
         if !threshold.is_finite() || !(0.0..=1.0).contains(&threshold) {
             return Err(RecognitionError::fatal(
@@ -501,27 +511,33 @@ impl Scene {
         }
         let (search, template, offset_x, offset_y) =
             self.prepare_template_match(template_png, region)?;
-        let deadline = TemplateMatchDeadline::new(TEMPLATE_MATCH_TIMEOUT);
-        // Evaluate the full declared ROI within the existing deadline. A grayscale
-        // shortlist cannot exclude a lower scoring candidate whose color is valid.
-        // Workflow #396 REC-2: the exact score map gives the direct scorer's scores bit for
-        // bit, and the selection visits the positions in the same order.
-        let engine = exact_score::choose_engine(&search, &template);
-        ExactScoreMap::compute(
-            exact_score::ScoreSearch {
-                search: &search,
-                template: &template,
-                metric,
-                mask: None,
-                offset_x,
-                offset_y,
-            },
-            engine,
-            None,
-            deadline,
-            TemplateMatchTimingStage::JointTemplateColor,
-        )?
-        .select(threshold, &mut accept)
+        select_template_match(
+            &search, &template, metric, offset_x, offset_y, threshold, accept,
+        )
+    }
+
+    /// Workflow #392 RM-1: the second comparison of [`Self::match_template_with_filter`] on a
+    /// resampled scene, both sides smoothed and the region widened as
+    /// [`Self::smoothed_match_template_with_metric`] smooths and widens them; `accept` reads what it
+    /// reads of the scene (its colour, its brightness) on the scene's own pixels.
+    pub fn smoothed_match_template_with_filter(
+        &self,
+        template_png: &[u8],
+        region: Option<Rect>,
+        metric: MatchMetric,
+        threshold: f32,
+        accept: impl FnMut(TemplateMatch) -> RecognitionResult<bool>,
+    ) -> RecognitionResult<TemplateMatchSelection> {
+        if !threshold.is_finite() || !(0.0..=1.0).contains(&threshold) {
+            return Err(RecognitionError::fatal(
+                "template threshold must be in 0..=1",
+            ));
+        }
+        let (search, template, offset_x, offset_y) =
+            self.prepare_smoothed_match(template_png, region)?;
+        select_template_match(
+            &search, &template, metric, offset_x, offset_y, threshold, accept,
+        )
     }
 
     /// Workflow #396 REC-2: the exact score of every position of `template_png` in `region`
@@ -551,6 +567,7 @@ impl Scene {
                 template: &template,
                 metric,
                 mask,
+                mask_source: None,
                 offset_x,
                 offset_y,
             },
@@ -709,6 +726,7 @@ impl Scene {
                         template: &template,
                         metric,
                         mask,
+                        mask_source: None,
                         offset_x,
                         offset_y,
                     },
@@ -723,6 +741,68 @@ impl Scene {
         ScaledScoreMaps::new(maps)
     }
 
+    /// Workflow #392 RM-1 (`contracts/display-adapter.md` section 8): the second comparison of
+    /// [`Self::exact_score_maps`] on a resampled scene, by the same maps over the same region, both
+    /// sides smoothed by the one kernel ([`smoothing`]): the region's gray plane (smoothed where its
+    /// pixels reach past it into the scene) and each resampled template alone, resampled first.
+    /// A mask scores the pixels it selects of each resampled template before it was smoothed, so it
+    /// scores the same pixels as the first comparison. When the region is as large as the largest
+    /// resampled template along either axis (a template compared at a fixed place) it is widened by
+    /// a pixel on each side, within the scene. The smoothed region's transforms are kept in
+    /// `spectra` apart from the region's own ([`RegionSpectra`]).
+    #[allow(clippy::too_many_arguments)]
+    pub fn smoothed_exact_score_maps(
+        &self,
+        template_png: &[u8],
+        region: Option<Rect>,
+        metric: MatchMetric,
+        stage: TemplateMatchTimingStage,
+        mask: Option<TemplateMask>,
+        factors_milli: &[u32],
+        spectra: &mut RegionSpectra,
+        clock: &SearchClock,
+    ) -> RecognitionResult<ScaledScoreMaps> {
+        let declared = decode_template(template_png)?;
+        let templates = factors_milli
+            .iter()
+            .map(|factor| scaled_template(&declared, *factor).map(|template| (*factor, template)))
+            .collect::<RecognitionResult<Vec<_>>>()?;
+        let largest = templates
+            .iter()
+            .fold((0, 0), |(width, height), (_, template)| {
+                (width.max(template.width()), height.max(template.height()))
+            });
+        let bounds = self.smoothed_bounds(region, largest)?;
+        let search = self.smoothed_region(bounds)?;
+        let spectra = spectra.smoothed();
+        let deadline = TemplateMatchDeadline::with_clock(TEMPLATE_MATCH_TIMEOUT, clock.clone());
+        let mut maps = Vec::with_capacity(templates.len());
+        for (factor, template) in &templates {
+            let smoothed = smoothing::smooth_gray(template)?;
+            ensure_template_fits(&smoothed, &search)?;
+            let engine = exact_score::choose_engine(&search, &smoothed);
+            maps.push(
+                ExactScoreMap::compute(
+                    exact_score::ScoreSearch {
+                        search: &search,
+                        template: &smoothed,
+                        metric,
+                        mask,
+                        mask_source: Some(template),
+                        offset_x: bounds.x,
+                        offset_y: bounds.y,
+                    },
+                    engine,
+                    Some(&mut *spectra),
+                    deadline.clone(),
+                    stage,
+                )?
+                .with_scale(*factor),
+            );
+        }
+        ScaledScoreMaps::new(maps)
+    }
+
     fn prepare_template_match(
         &self,
         template_png: &[u8],
@@ -732,6 +812,81 @@ impl Scene {
         let (search, offset_x, offset_y) = self.search_region(region)?;
         ensure_template_fits(&template, &search)?;
         Ok((search, template, offset_x, offset_y))
+    }
+
+    /// Workflow #392 RM-1: [`Self::prepare_template_match`] of a second comparison: the smoothed
+    /// gray image of `region`, widened for a template that fills it along either axis
+    /// ([`Self::smoothed_bounds`]), the template smoothed alone, and the searched part's place.
+    fn prepare_smoothed_match(
+        &self,
+        template_png: &[u8],
+        region: Option<Rect>,
+    ) -> RecognitionResult<(GrayImage, GrayImage, u32, u32)> {
+        let template = decode_template(template_png)?;
+        let bounds = self.smoothed_bounds(region, template.dimensions())?;
+        let search = self.smoothed_region(bounds)?;
+        let template = smoothing::smooth_gray(&template)?;
+        ensure_template_fits(&template, &search)?;
+        Ok((search, template, bounds.x, bounds.y))
+    }
+
+    /// Workflow #392 RM-1: the part of the scene a second comparison searches: `region` (the whole
+    /// scene when `None`), refused as a first comparison refuses it; when it is as large as
+    /// `template` (width, height) along either axis, a template compared at a fixed place, it is
+    /// widened by [`SMOOTHED_WIDEN_PX`] on each side, cut at the scene's edges.
+    fn smoothed_bounds(
+        &self,
+        region: Option<Rect>,
+        template: (u32, u32),
+    ) -> RecognitionResult<Bounds> {
+        let bounds = match region {
+            Some(rect) => validate_rect(rect, self.width(), self.height())?,
+            None => Bounds {
+                x: 0,
+                y: 0,
+                width: self.width(),
+                height: self.height(),
+            },
+        };
+        if bounds.width != template.0 && bounds.height != template.1 {
+            return Ok(bounds);
+        }
+        let left = bounds.x.saturating_sub(SMOOTHED_WIDEN_PX);
+        let top = bounds.y.saturating_sub(SMOOTHED_WIDEN_PX);
+        let right = bounds
+            .x
+            .saturating_add(bounds.width)
+            .saturating_add(SMOOTHED_WIDEN_PX)
+            .min(self.width());
+        let bottom = bounds
+            .y
+            .saturating_add(bounds.height)
+            .saturating_add(SMOOTHED_WIDEN_PX)
+            .min(self.height());
+        Ok(Bounds {
+            x: left,
+            y: top,
+            width: right - left,
+            height: bottom - top,
+        })
+    }
+
+    /// Workflow #392 RM-1: the gray plane's part `bounds` smoothed ([`smoothing::smooth_region`]),
+    /// from the scene's regions smoothed before when one has these bounds; otherwise smoothed now
+    /// and kept.
+    fn smoothed_region(&self, bounds: Bounds) -> RecognitionResult<GrayImage> {
+        let key = (bounds.x, bounds.y, bounds.width, bounds.height);
+        let mut regions = self
+            .smoothed
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, smoothed)) = regions.iter().find(|(known, _)| *known == key) {
+            return Ok(smoothed.clone());
+        }
+        let smoothed = smoothing::smooth_region(&self.gray, key)?;
+        regions.push((key, smoothed.clone()));
+        Ok(smoothed)
     }
 
     /// The gray image of `region` (the whole frame when `None`) and its place in the frame.
@@ -773,6 +928,111 @@ impl Scene {
 
         Ok(ColorMatch { distance, mean })
     }
+}
+
+/// The best match of `template` in `search`, whose top-left corner lies at (`offset_x`,
+/// `offset_y`) in the frame, under `metric`: a small `ccorr_normed` search by imageproc, a small
+/// `ccoeff_normed` one by the exact score map, a large one of either through the pyramid.
+fn best_template_match(
+    search: &GrayImage,
+    template: &GrayImage,
+    metric: MatchMetric,
+    offset_x: u32,
+    offset_y: u32,
+) -> RecognitionResult<TemplateMatch> {
+    let use_fast_path = should_use_fast_path(search, template);
+    let deadline = TemplateMatchDeadline::new(TEMPLATE_MATCH_TIMEOUT);
+
+    match metric {
+        MatchMetric::CrossCorrelationNormalized => {
+            if use_fast_path {
+                full_frame_pyramid_match(search, template, metric, offset_x, offset_y)
+            } else {
+                // The bounded ccorr path preserves the existing imageproc semantics.
+                let response = match_template_map(
+                    search,
+                    template,
+                    MatchTemplateMethod::CrossCorrelationNormalized,
+                );
+                deadline.check(
+                    "ccorr_normed template match",
+                    TemplateMatchTimingStage::ImageprocReturned,
+                )?;
+                let extremes = find_extremes(&response);
+                template_match_from_candidate(
+                    MatchCandidate {
+                        x: extremes.max_value_location.0,
+                        y: extremes.max_value_location.1,
+                        raw_score: extremes.max_value,
+                    },
+                    template,
+                    offset_x,
+                    offset_y,
+                )
+            }
+        }
+        MatchMetric::CorrelationCoefficientNormalized => {
+            if use_fast_path {
+                full_frame_pyramid_match(search, template, metric, offset_x, offset_y)
+            } else {
+                // Workflow #396 REC-2: the exact score map gives the direct scorer's
+                // scores bit for bit.
+                let engine = exact_score::choose_engine(search, template);
+                ExactScoreMap::compute(
+                    exact_score::ScoreSearch {
+                        search,
+                        template,
+                        metric,
+                        mask: None,
+                        mask_source: None,
+                        offset_x,
+                        offset_y,
+                    },
+                    engine,
+                    None,
+                    deadline,
+                    TemplateMatchTimingStage::Exact,
+                )?
+                .best()
+            }
+        }
+    }
+}
+
+/// The highest scoring candidate of `template` in `search` (at `offset_x`, `offset_y` in the
+/// frame) that reaches `threshold` and that `accept` admits, and the best overall, on the exact
+/// score map of the whole search. Ties retain the first (y, x) position.
+fn select_template_match(
+    search: &GrayImage,
+    template: &GrayImage,
+    metric: MatchMetric,
+    offset_x: u32,
+    offset_y: u32,
+    threshold: f32,
+    accept: impl FnMut(TemplateMatch) -> RecognitionResult<bool>,
+) -> RecognitionResult<TemplateMatchSelection> {
+    let deadline = TemplateMatchDeadline::new(TEMPLATE_MATCH_TIMEOUT);
+    // Evaluate the full declared ROI within the existing deadline. A grayscale
+    // shortlist cannot exclude a lower scoring candidate whose color is valid.
+    // Workflow #396 REC-2: the exact score map gives the direct scorer's scores bit for
+    // bit, and the selection visits the positions in the same order.
+    let engine = exact_score::choose_engine(search, template);
+    ExactScoreMap::compute(
+        exact_score::ScoreSearch {
+            search,
+            template,
+            metric,
+            mask: None,
+            mask_source: None,
+            offset_x,
+            offset_y,
+        },
+        engine,
+        None,
+        deadline,
+        TemplateMatchTimingStage::JointTemplateColor,
+    )?
+    .select(threshold, accept)
 }
 
 /// A template no larger than the search area it is searched in.
@@ -1210,24 +1470,28 @@ impl TemplateStats {
     }
 
     /// Workflow #396 REC-7: the statistics over the pixels `mask` selects; `values` holds 0 for
-    /// every other pixel.
+    /// every other pixel. Workflow #392 RM-1: the mask selects by the values of `selection`, of the
+    /// template's size (the template itself, or the template before a second comparison smoothed
+    /// it).
     fn masked(
         template: &GrayImage,
+        selection: &GrayImage,
         mask: TemplateMask,
         metric: MatchMetric,
     ) -> RecognitionResult<Self> {
         let values = template
             .as_raw()
             .iter()
-            .map(|value| {
-                if mask.selects(*value) {
+            .zip(selection.as_raw())
+            .map(|(value, by)| {
+                if mask.selects(*by) {
                     f64::from(*value)
                 } else {
                     0.0
                 }
             })
             .collect::<Vec<_>>();
-        let selected = template
+        let selected = selection
             .as_raw()
             .iter()
             .filter(|value| mask.selects(**value))

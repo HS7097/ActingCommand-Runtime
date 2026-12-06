@@ -1295,6 +1295,7 @@ fn found_at(id: &str, (x, y, width, height): (i32, i32, i32, i32)) -> TargetEval
             scale_milli: None,
             luma: None,
             allowance: None,
+            smoothed: None,
         }),
         color: None,
         ocr: None,

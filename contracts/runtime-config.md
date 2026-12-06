@@ -1225,6 +1225,7 @@ keeps its revision.
 | `execution.capture.backoff_enabled` | boolean, whether a step's wait for a page lengthens its pause over unchanged frames | `true` | yes |
 | `execution.capture.idle_ceiling_ms` | milliseconds `50..=60000`, the longest pause the back-off reaches unless the declared interval is longer | `5000` | yes |
 | `execution.capture.still_limit_ms` (STILL-1, since 0.12.37) | milliseconds, `0` or `30000..=1800000`: how long a wait may see unchanged frames it does not accept before it ends; `0` is off | `0` | yes |
+| `execution.smoothed_retry.enabled` (Workflow #392 RM-1, since 0.12.140) | boolean, whether a template that did not reach its bar on a frame the frame gate resampled is compared once more, both sides smoothed ("A second comparison on a resampled frame" below) | `true` | yes |
 
 A value outside its range is `config_value_invalid` (`out_of_range`, with `range_min` and
 `range_max`) at start, in `check-config` and in `ConfigureSettings`; a value of another type is
@@ -2560,6 +2561,45 @@ side names them; the Runtime derives none from a device.
   `config_value_invalid` with the key and its problem), before anything is captured.
 - **Older Runtimes** refuse a file that names it (the entry's `execution` member denies unknown
   members): remove the member before going back below 0.12.138.
+
+## A second comparison on a resampled frame (Workflow #392 RM-1, since 0.12.140)
+
+`execution.smoothed_retry.enabled`, in the file the `execution` section's member
+`smoothed_retry.enabled` (`actingd-config` revision 48,
+[component-interfaces.md](component-interfaces.md)): whether a template that did not reach its bar
+on a frame the display adapter's frame gate resampled is compared once more, both sides smoothed
+([display-adapter.md](display-adapter.md), section 8, "A second comparison on a resampled frame";
+the coordinator's rulings of 12-06).
+
+```json
+{"execution": {"smoothed_retry": {"enabled": false}}}
+```
+
+- **The key** is a row of the key table (`execution::ROWS`, `SMOOTHED_RETRY_ENABLED`): boolean,
+  default `true` from the defaults file, settable, host-wide only (no per-instance form), console
+  tier `hidden`. Another type is `config_value_invalid` (`wrong_type`) at a start, in check-config
+  and in an instruction. `config.parameters.execution` records its row.
+- **What it changes.** The host reads it with an instance's template allowance and variants,
+  whenever it prepares a package or an observation (the places "Template allowance" lists), so an
+  instruction takes effect at the next preparation. On, a template target that did not reach its
+  bar on a resampled frame is compared once more; off, every frame is judged as before 0.12.140,
+  byte for byte. A frame of the base's size is judged as before either way. No package, threshold
+  or allowance changes.
+- **Records.** A match found by the second comparison carries `smoothed`
+  `{sigma_milli, scale_milli, dx, dy}` on its template evaluation (the task diagnostics' template
+  row, `ledger` revision 13, [task-diagnostic-stream.md](task-diagnostic-stream.md); a Lab answer's
+  template evaluation); no other record changes.
+- **Live.** The Lab's forms of "Template allowance", "Live" read the switch in effect from the same
+  `RuntimeFactSnapshot`, its row in `config.parameters.execution`, by the configuration's own
+  reading, and judge by it as the instance's runs do. A Runtime before 0.12.140 renders no row, and
+  the switch is then off, as that Runtime compares once. A row that does not read back refuses the
+  form as an allowance that cannot be read does (`invalid_fact_snapshot_record`,
+  `config_value_invalid` with the key and its problem), before anything is captured. The offline
+  readings of a saved frame larger than the base take the key's default, on.
+- **Why a switch.** `ledger` 13 is one way; the switch turns the second comparison off without
+  going back.
+- **Older Runtimes** refuse a file that names it (the section denies unknown members): remove the
+  member before going back below 0.12.140.
 
 ## Facts
 

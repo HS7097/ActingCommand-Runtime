@@ -1263,14 +1263,16 @@ fn factr_j_a_fact_that_lists_runtime_failed_is_dropped_by_the_warning_and_counte
 // IOS-RUN (adapted and renamed, the requirement moving the declared range, its retirement in
 // ci/retired-gates.toml): the Runtime's declaration says `ledger` [3, 12], which the row of
 // revision 12 states, revision 11's reading still within it. #479 TPL-ALLOW (the same release)
-// shares revision 12 and its row.
+// shares revision 12 and its row. Workflow #392 RM-1 (0.12.140; renamed again, the declared range
+// moving to [3, 13], its retirement in ci/retired-gates.toml): the declaration says [3, 13], which
+// the row of revision 13 states; the rows of revisions 11 and 12 still state theirs.
 #[test]
-fn factr_k_the_ledger_row_11_says_3_to_11_and_the_declaration_reads_it_within_3_to_12() {
+fn factr_k_the_ledger_row_11_says_3_to_11_and_the_declaration_reads_it_within_3_to_13() {
     let declaration: serde_json::Value = serde_json::from_str(include_str!(
         "../../../../distribution/windows/component-interfaces.json"
     ))
     .expect("the declaration is JSON");
-    assert_eq!(declaration["speaks"]["ledger"], serde_json::json!([3, 12]));
+    assert_eq!(declaration["speaks"]["ledger"], serde_json::json!([3, 13]));
     let rows = include_str!("../../../../contracts/component-interfaces.md")
         .lines()
         .skip_while(|line| !line.starts_with("| `ledger` |"))
@@ -1284,6 +1286,7 @@ fn factr_k_the_ledger_row_11_says_3_to_11_and_the_declaration_reads_it_within_3_
     };
     assert!(row("11").contains("declares [3, 11]"), "{}", row("11"));
     assert!(row("12").contains("declares [3, 12]"), "{}", row("12"));
+    assert!(row("13").contains("declares [3, 13]"), "{}", row("13"));
 }
 
 // Test 12 (fix round 1, review F3): a plan that holds at the publication's time and not at its
