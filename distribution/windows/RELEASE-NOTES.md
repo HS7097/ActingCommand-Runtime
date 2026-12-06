@@ -9,6 +9,42 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.139
+
+本版是 v0.12.138 之后的 5 张 PR：#392 Lab 在线 #2090，#392 Lab 离线 #2091，#513 B1-3b #2092，模拟器挂住以后自己救 #2093，#437 InputBridge S1a #2095。
+接口：`actingd-config` [5, 47]、`ledger` [3, 12]、`runtime-client` [12, 22]、`package` [3, 41] 都不变。
+新的码和词：新码 `adopt_template_variants_dropped`（警告）、`instance_idle_held_after_failed_stop`（警告）、`recovery_emulator_start_stop_credited`、`emulator_autostart_recognized`；`instance_process_problem` 多一个词 `instance_held`；新值键 `commit_stop_credit_bytes`；`emulator_control_wait_timeout` 多两个可选的值 `instance_process_problem`、`os_error`。
+**使用中的安装会碰到的**：
+- **空闲时自动关模拟器，关不掉的现在会结束这一台的模拟器进程。** 以前厂商的关机超时以后 Runtime 什么都不做，过一会儿再关一次，可以一直转下去。现在照重启的做法：再等一段，还在跑就结束本台那一个模拟器进程（原有的防线都在，受 `emulator_control.end_unstoppable_instance` 管），读到停了这次关机就算做完，下次唤醒是一次冷启动。人、代理、Lab 发的单个 `stop` 不变，不结束进程。
+- **看日志的人注意一个码换了**：看守把一台已经在跑的模拟器认领成功，以前记的也是 `emulator_autostart_skipped`，现在记 `emulator_autostart_recognized`；`emulator_autostart_skipped` 只剩「不需要了」「被扣住」两种意思。
+- **Lab 多了一条会改配置的命令 `instance remove <别名>`**，只在 Runtime 跑着、声明到 `runtime-client` 21 时走不重启的路；别的情形一律拒，不动文件。
+- 别的都不改行为：没有新配置键，不设什么也不用退什么。
+
+- **模拟器挂住以后 Runtime 自己救回来（#2093）**
+  - **为什么**：一台模拟器挂住（厂商的关机不生效）以后，生产上出过两种救不回来的情形。一种是空闲动作反复发关机、每次超时，占着这台的控制钥匙，人发的重启都排不进去；另一种是恢复阶梯已经走到「重启模拟器」那一档，但当时可用内存比启动闸留的余量差一点，这一档被整个跳过，之后只能等人。
+  - **自动的关机停不下来就结束本台进程**：见上。关机发出以后这台要是被挂了暂停、或者有人的请求排了进来，就不结束（原因词 `instance_held`），这次关机照没停下来记。等待期间钥匙续到盖得住最后一次状态读，结束进程之前再续一次。
+  - **自动的关机失败以后隔一段再发**：时长用空闲那一套现成的算法（两倍唤醒提前量和 10 分钟里较大的，这台每连着失败一次翻倍，最多两小时），做成一次清零；第一次压住时记 `instance_idle_held_after_failed_stop`。压住的只是再起空闲动作，有任务到期照常唤醒。
+  - **「重启模拟器」那一档问启动闸时，把它自己这次关机会腾出来的那一份算进去**：只在唤醒带不回来的实例（被围住的）那一支、模拟器读着在跑时才加，加的是 `emulator_control.start_ramp_reserve_bytes`。靠这一份才过的记 `recovery_emulator_start_stop_credited`；从放行到它的启动回来一直占着启动的顺位，别的自动启动拿不走它腾出来的内存。别的自动启动占着顺位、或者间隔没到时，照旧排在后面（记成排在别人后面，不记成内存不够）。
+  - **顺带**：被拒的人的控制不再把看守的重启计数清零。
+  - **没做的**：别的自动启动正占着顺位等内存时，这一档仍会被排在后面；运行中发现挂住就直接起重启的新触发。
+
+- **Lab 不重启删一台实例 `instance remove`（#2092，#513 B1-3b）**
+  - **怎么走**：读状态、组候选配置（现配置去掉这一台和它的策略行，别处的值和成员先后不变，文件整份重写）、试算、只暂停这一台、核现配置没被人改过、换文件、应用、核对三样（这台不在登记里、暂停表里没有它的行、在用的是新文件）。
+  - **拒的**：Runtime 没在跑、声明不到 21、试算说要重启才行（手机、设备组的成员等）：都在动文件和挂暂停之前拒，回答里点名可以拿候选去 `config replace`；点名之前会再核一次现配置没变，变了就答 `config_base_changed`、不给出路。候选只对组它时的现配置成立，要当场用。
+  - **中途出事**：应用被明确拒绝，换回文件、放掉本操作挂的暂停；结果不明，文件和暂停都留着，用 `op resume`；应用发出去以后 `op undo` 一律拒 `change_applied`（没做完的指向 `op resume`，做完的指向再 `instance add`）；Runtime 已经按新文件起来的，撤销同样拒。Runtime 停着时撤销，暂停留给之后的 `release-hold` 放。
+  - **不变的**：`instance add` 的行为和回答；四个接口。
+
+- **Lab 读实例的素材变体，并照 Runtime 的规则判帧（#2090、#2091，#392）**
+  - **在线**（#2090）：`do --capture --dry-run`、`ensure --capture`、`wait --capture`、`recover --capture` 读这台实例在用的变体，和它读模板余量是同一次读；前三种在装着的 Runtime 声明到 `runtime-client` 22 时，每一帧先问 Runtime 这一帧怎么判（`DisplayRuleView`），照它的回答来：恒等和纯缩放照旧评估，平移拒 `translation_unsupported`，闸拒的照它的码拒。声明不到 22 或读不到声明时和以前一样。
+  - **离线**（#2091）：读存帧的 11 个操作（`recognize`、`detect-page`、`current-page`、`is-visible`、`tap-target`、`navigate`、`layout probe`，以及 `observe`、`do`、`ensure`、`wait` 的存帧形式）多一个 `--template-variants <名>[,<名>...]`，照那台实例的变体读包；不给时和以前逐字节相同。
+  - **`package check`** 的回答多一个 `template_variants`：包里每个变体盖住几张模板、一共几张。放置带变体的包之前先看它，目录放错、漏了图都看得出来。
+  - **`standard-pack adopt --replace`** 换掉的包目录里带变体、而新包不带时，多一条警告 `adopt_template_variants_dropped`（不拒）。
+  - **合同里写清了变体放在哪**：`<template_path>` 是模板在 `resources/` 底下的整条路径；源包的变体放在 `resources/template_variants/<名>/operations/<操作>/<规则里写的路径>`，带了一个例子。
+
+- **安卓手机经设备端触控桥做手势的设备层（#2095，#437 S1a）**
+  - 只在设备层：失败回答的读法、按「发到哪一步」的归类、一个手势在会话里怎么走（点按、长按、滑动、分段拖动）、再问、时限，以及打开时三条只读自检的执行和判法。
+  - **没有接进任何后端，不加配置取值，Runtime 的行为不变。**接线是下一片。
+
 ## v0.12.138
 
 本版是 v0.12.137 之后的 1 张 PR：#392 DA-V #2087。
