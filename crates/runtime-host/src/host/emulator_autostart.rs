@@ -49,6 +49,9 @@
 //! `emulator_autostart_skipped` (`watch_kind` `recognize` with the read's values, also a
 //! `device_state_observed` record) without closing, preparing or queueing anything when no
 //! recognition is needed any more; every end of a recognition carries `watch_kind` `recognize`.
+//! EMU-HANG H4 (0.12.139; the coordinator's rulings of 12-06): a recognition that ran and whose
+//! self-check passed ends as `emulator_autostart_recognized`, no longer as
+//! `emulator_autostart_skipped`, which keeps "not needed any more" and "held".
 //!
 //! Once granted, the claim runs on its instance's worker and holds the key throughout. It reads
 //! the operating system's connectivity status (`actingcommand_host_metrics`, P3; the Runtime
@@ -162,6 +165,22 @@
 //! emulators counted (`commit_ramp_count`), as does the ready line of the start that passes, while
 //! the share is not 0; with no share they are what they were. Relief's line and the spacing are
 //! unchanged, and a person's, an agent's or the Lab's control still never asks.
+//!
+//! EMU-HANG H3 (0.12.139; the coordinator's rulings of 12-06: a fenced instance's ladder skipped
+//! its emulator restart, its read a little below the reserve, round after round, while the
+//! emulator it would have stopped held that commit). The rung that asks before its Stop (an
+//! instance its idle wake cannot bring back) counts what that Stop frees when its emulator reads
+//! running in the registry (`emulator_reads_running`, no vendor command): one
+//! `emulator_control.start_ramp_reserve_bytes` added to the read. Passed only by it, the rung goes
+//! on as on any pass, its mark of its Start under way kept from the pass to its Start's return, so
+//! no automatic start takes the commit its Stop frees, and `recovery_emulator_start_stop_credited`
+//! says so (the read, the reserve, the credit); the short episode is neither opened nor ended by
+//! that ask. Held with the credit too, or with its emulator read stopped or unknown, the rung is
+//! held as before, with no credit; another automatic start holding the turn holds it as before.
+//! Fix round 1 (H7): a read the credit lets through while the spacing has not passed, or another
+//! rung's Start is under way, holds the rung as behind another start
+//! (`recovery_emulator_start_behind_another`), not as short. A claim and the rung that asks after
+//! its Stop count none.
 //!
 //! #503 MEM-R (0.12.105; register §1.561): relief below the gate (`emulator_relief`) reads the
 //! commit with the gate's own read (`read_commit`) and keeps its memory with the gate's
@@ -366,15 +385,36 @@ enum GateVerdict {
     /// (`StartGateMemory::rung_starting`). It holds an automatic start as the spacing holds one,
     /// and another rung as the turn holds it.
     RungStarting,
+    /// EMU-HANG H3: the ladder's rung only, asking before its Stop with its emulator read running:
+    /// the Start may go on because the read plus the commit its own Stop frees (`credit_bytes`,
+    /// `emulator_control.start_ramp_reserve_bytes`) reaches the reserve (and the share), which the
+    /// read alone does not; nothing else holds it. The read, the reserve and the share as `Short`
+    /// carries them.
+    Credited {
+        sample: CommitSample,
+        reserve_bytes: u64,
+        ramp: Option<RampShare>,
+        credit_bytes: u64,
+    },
+}
+
+impl GateVerdict {
+    /// Whether the Start may go on: open, or (EMU-HANG H3) open by the rung's own Stop.
+    const fn passes(self) -> bool {
+        matches!(self, Self::Open | Self::Credited { .. })
+    }
 }
 
 /// #503 MEM-3: who asks the start gate, as its records name it: the instance and its alias, and
-/// whether the asker is an idle wake's claim (its short record names `stop_emulator`).
+/// whether the asker is an idle wake's claim (its short record names `stop_emulator`). EMU-HANG
+/// H3: and whether its own Stop frees an emulator's commit before its Start (`own_stop`: the
+/// ladder's rung asking before its Stop with its emulator read running).
 #[derive(Clone, Copy)]
 struct GateAsker<'a> {
     instance_id: InstanceId,
     alias: &'a str,
     idle_wake: bool,
+    own_stop: bool,
 }
 
 impl<'a> GateAsker<'a> {
@@ -384,6 +424,7 @@ impl<'a> GateAsker<'a> {
             instance_id: pending.instance_id,
             alias: pending.instance_alias.as_str(),
             idle_wake: pending.idle_wake,
+            own_stop: false,
         }
     }
 }
@@ -463,7 +504,14 @@ impl StartGateMemory {
     /// read is a sample below the reserve; a failed read holds nothing. The spacing holds until
     /// `spacing_ms` after the latest Start returned. #503 MEM-4: the reserve the headroom holds
     /// below is the reserve plus the share of the emulators just started at `now_ms`, of instances
-    /// other than the asker's (`ramp_share`).
+    /// other than the asker's (`ramp_share`). EMU-HANG H3: `credit_bytes`, the commit the asker's
+    /// own Stop frees before its Start (0 for every asker but the ladder's rung asking before its
+    /// Stop with its emulator read running): a short read that the credit alone lets through, with
+    /// no rung's Start under way and the spacing passed, is `Credited`; the short episode is left
+    /// as it is (neither opened nor ended) and nothing is told here. Fix round 1 (H7): a read the
+    /// credit lets through while a rung's Start is under way or the spacing has not passed is held
+    /// as those hold (`RungStarting`, `Spacing`), not as short, the episode again left as it is.
+    /// Otherwise the credit changes nothing.
     fn decide(
         &mut self,
         now_ms: u64,
@@ -471,6 +519,7 @@ impl StartGateMemory {
         asker: InstanceId,
         read: Option<CommitRead>,
         fresh: bool,
+        credit_bytes: u64,
     ) -> (GateVerdict, Option<GateNote>) {
         let mut note = None;
         if fresh {
@@ -493,6 +542,28 @@ impl StartGateMemory {
             }
             _ => None,
         };
+        // EMU-HANG H3: the rung's own Stop frees what its Start takes. Fix round 1 (H7): with it
+        // the commit suffices, so what still holds the rung is another start, told as such.
+        if let Some(sample) = short
+            && credit_bytes > 0
+            && sample.available_bytes.saturating_add(credit_bytes) >= required_bytes
+        {
+            if self.rung_starting.is_some() {
+                return (GateVerdict::RungStarting, note);
+            }
+            if let Some(retry_after_ms) = self.spacing_left(now_ms, settings) {
+                return (GateVerdict::Spacing { retry_after_ms }, note);
+            }
+            return (
+                GateVerdict::Credited {
+                    sample,
+                    reserve_bytes: settings.commit_reserve_bytes,
+                    ramp,
+                    credit_bytes,
+                },
+                note,
+            );
+        }
         if let Some(sample) = short
             && self.short_since_ms.is_none()
         {
@@ -514,18 +585,8 @@ impl StartGateMemory {
         if self.rung_starting.is_some() {
             return (GateVerdict::RungStarting, note);
         }
-        if settings.spacing_ms > 0
-            && let Some(returned) = self.last_start_returned_ms
-        {
-            let spaced_from_ms = returned.saturating_add(settings.spacing_ms);
-            if now_ms < spaced_from_ms {
-                return (
-                    GateVerdict::Spacing {
-                        retry_after_ms: spaced_from_ms.saturating_sub(now_ms),
-                    },
-                    note,
-                );
-            }
+        if let Some(retry_after_ms) = self.spacing_left(now_ms, settings) {
+            return (GateVerdict::Spacing { retry_after_ms }, note);
         }
         // The start passes: the episode ends, told with the read that passed (a failed read or a
         // reserve turned to 0 ends it without one).
@@ -539,6 +600,19 @@ impl StartGateMemory {
             });
         }
         (GateVerdict::Open, note)
+    }
+
+    /// #503 MEM: what is left at `now_ms` of `spacing_ms` since the latest emulator Start returned;
+    /// none once it has passed, with no Start returned yet, or with the spacing 0.
+    fn spacing_left(&self, now_ms: u64, settings: EmulatorStartGateConfig) -> Option<u64> {
+        if settings.spacing_ms == 0 {
+            return None;
+        }
+        let left_ms = self
+            .last_start_returned_ms?
+            .saturating_add(settings.spacing_ms)
+            .saturating_sub(now_ms);
+        (left_ms > 0).then_some(left_ms)
     }
 
     /// #503 MEM-4: the share the gate adds to its reserve at `now_ms`: `start_ramp_reserve_bytes`
@@ -1795,7 +1869,8 @@ impl HostShared {
     /// EMU-BIND (0.12.28): the recognition of a running emulator on the claim's own `key`, which
     /// never launches or stops it: the key renewed to the hold's TTL (a refusal ends the hold as
     /// a recognition's), then `recognize_on_key`, then one report line:
-    /// `emulator_autostart_skipped` (`watch_kind` `recognize`) when the self-check passed,
+    /// `emulator_autostart_recognized` (`watch_kind` `recognize`; EMU-HANG H4, since 0.12.139,
+    /// `emulator_autostart_skipped` before) when the self-check passed,
     /// `emulator_autostart_preparation_failed` (`watch_kind` `recognize`) when it did not (the
     /// preparation recorded the failing step on this instance; a ladder it admitted holds the
     /// key), or `emulator_autostart_failed` (`watch_kind` `recognize`, since 0.12.28) with the
@@ -1837,8 +1912,9 @@ impl HostShared {
             Ok(KeyedStart::Held { key, hold }) => {
                 return self.end_autostart_hold(requested, &key, HoldEnd::Held(hold));
             }
+            // EMU-HANG H4: a recognition that ran and passed has a code of its own.
             Ok(KeyedStart::Driven) if self.backend_selfcheck_passed(pending.instance_id)? => {
-                Outcome::new(HostCode::EmulatorAutostartSkipped)
+                Outcome::new(HostCode::EmulatorAutostartRecognized)
                     .alias(alias)
                     .watch_kind(WatchKind::Recognize)
             }
@@ -1968,7 +2044,10 @@ impl HostShared {
     /// that lock and answers it with its guard (`RungStartMark`), made before anything else can
     /// fail; the pass stamps nothing (the rung's Start stamps the spacing where it returns, as every
     /// Start does). The mark is the second member, for a rung's pass only. A test build without the
-    /// commit seam consults no gate.
+    /// commit seam consults no gate. EMU-HANG H3: an asker whose own Stop frees an emulator's commit
+    /// (`GateAsker::own_stop`) is decided with `emulator_control.start_ramp_reserve_bytes` in
+    /// effect as its credit (`StartGateMemory::decide`), and a pass by it (`Credited`) marks its
+    /// Start under way as any rung's pass does.
     fn start_gate(
         &self,
         asker: GateAsker<'_>,
@@ -1997,21 +2076,31 @@ impl HostShared {
             fresh = true;
         }
         let latest = reads.latest;
+        let credit_bytes = if asker.own_stop {
+            settings.ramp_reserve_bytes
+        } else {
+            0
+        };
         let (verdict, note) = self.autostart_turn(|held| {
             if rung && let Some(behind) = held.rung_behind() {
                 return (behind, None);
             }
-            let (verdict, note) =
-                held.gate
-                    .decide(now_ms, settings, asker.instance_id, latest, fresh);
-            if rung && verdict == GateVerdict::Open {
+            let (verdict, note) = held.gate.decide(
+                now_ms,
+                settings,
+                asker.instance_id,
+                latest,
+                fresh,
+                credit_bytes,
+            );
+            if rung && verdict.passes() {
                 held.gate.rung_starting = Some(asker.instance_id);
             }
             (verdict, note)
         })?;
         // #503 MEM-3 fix round 1: the mark set at the pass has its guard at once, so every way out
         // from here on clears it.
-        let mark = if rung && verdict == GateVerdict::Open {
+        let mark = if rung && verdict.passes() {
             Some(RungStartMark {
                 shared: self,
                 instance_id: asker.instance_id,
@@ -2036,11 +2125,16 @@ impl HostShared {
     /// spacing has not passed (`retry_after_ms`). Workflow #511 HOSTDESK-2: first, where the
     /// emulator host program runs (`host_placement_holds`, a read of its own): a danger state holds
     /// the rung with its outcome (`emulator_autostart_host_split` or `_misplaced`), before the gate
-    /// is asked.
+    /// is asked. EMU-HANG H3 (the coordinator's rulings of 12-06): `own_stop`, the rung asks before
+    /// its Stop with its emulator read running, so its Stop frees what its Start takes; a pass only
+    /// that credit allowed (`Credited`) is a `Pass` all the same and records
+    /// `recovery_emulator_start_stop_credited` (`record_rung_start_credited`). Held, the outcome is
+    /// what it is without the credit.
     pub(super) fn rung_start_gate(
         &self,
         instance_id: InstanceId,
         alias: &str,
+        own_stop: bool,
     ) -> RuntimeHostResult<RungGate<'_>> {
         if let Some(held) =
             self.host_placement_holds(instance_id, alias, &mut PlacementReads::default())?
@@ -2051,6 +2145,7 @@ impl HostShared {
             instance_id,
             alias,
             idle_wake: false,
+            own_stop,
         };
         let (verdict, mark) =
             self.start_gate(asker, GateTurn::Rung, &mut CommitReads::default())?;
@@ -2058,6 +2153,27 @@ impl HostShared {
             GateVerdict::Open => {
                 // Workflow #511 HOSTDESK-3: the pass places the host program on the setting's
                 // desktop, which holds nothing (an emulator still running leaves it untouched).
+                self.place_emulator_host(instance_id, alias, true)?;
+                return Ok(RungGate::Pass(mark));
+            }
+            GateVerdict::Credited {
+                sample,
+                reserve_bytes,
+                ramp,
+                credit_bytes,
+            } => {
+                self.record_rung_start_credited(
+                    instance_id,
+                    with_ramp_share(
+                        Outcome::new(HostCode::RecoveryEmulatorStartStopCredited)
+                            .alias(alias)
+                            .commit_available_bytes(sample.available_bytes)
+                            .commit_limit_bytes(sample.limit_bytes)
+                            .commit_reserve_bytes(reserve_bytes)
+                            .commit_stop_credit_bytes(credit_bytes),
+                        ramp,
+                    ),
+                )?;
                 self.place_emulator_host(instance_id, alias, true)?;
                 return Ok(RungGate::Pass(mark));
             }
@@ -2081,6 +2197,56 @@ impl HostShared {
             }
         };
         Ok(RungGate::Held(held))
+    }
+
+    /// EMU-HANG H3: `recovery_emulator_start_stop_credited` (`outcome`), the rung's pass that only
+    /// the commit its own Stop frees allowed: a `runtime.failed` record at info under the instance
+    /// (fresh system links, as the gate's own records: no record of the ladder's request) and the
+    /// same report line.
+    fn record_rung_start_credited(
+        &self,
+        instance_id: InstanceId,
+        outcome: Outcome,
+    ) -> RuntimeHostResult<()> {
+        let at = HostLocation::RunRecoveryLadder;
+        let links = self
+            .events
+            .system_links()?
+            .with_instance_id(self.events.issuer().issue_registered_instance(instance_id));
+        self.append_event_raw(
+            EventSeverity::Info,
+            EventSource::Runtime,
+            OriginModule::Runtime,
+            EventActor::Runtime,
+            links,
+            RuntimePayloadDraft::failed(
+                DiagnosticCode::RuntimeDiagnostic,
+                EffectDisposition::NotPerformed,
+                outcome.clone(),
+                DiagnosticDetailDraft::new("recovery_ladder", at, "runtime_host", at.as_str()),
+                AuditInput::new(),
+            ),
+        )?;
+        self.report_emulator_autostart(outcome)
+    }
+
+    /// EMU-HANG H3: whether the emulator of `instance_id` reads running as the Runtime's registry
+    /// holds its latest reading (`on`); `false` when it reads stopped or unknown, or the instance is
+    /// not registered. Nothing is asked of the vendor.
+    pub(super) fn emulator_reads_running(
+        &self,
+        instance_id: InstanceId,
+    ) -> RuntimeHostResult<bool> {
+        Ok(
+            lock(&self.registered_instances, HostLocation::RunRecoveryLadder)?
+                .get(&instance_id)
+                .is_some_and(|record| {
+                    matches!(
+                        record.emulator_state,
+                        actingcommand_contract::EmulatorRunningState::On { .. }
+                    )
+                }),
+        )
     }
 
     /// #503 MEM: what the start gate tells a person, as a `runtime.failed` record under the
@@ -2255,7 +2421,7 @@ impl RuntimeHost {
             .resolve_instance(alias)
             .map_err(|failure| *failure.error)?
             .instance_id();
-        Ok(match shared.rung_start_gate(instance_id, alias)? {
+        Ok(match shared.rung_start_gate(instance_id, alias, false)? {
             RungGate::Pass(_) => None,
             RungGate::Held(held) => Some(held),
         })

@@ -1066,7 +1066,7 @@ a file that does not name it keeps its revision.
 | `emulator_control.relief_confirm_ms` (#503 MEM-R, since 0.12.105) | milliseconds `0..=600000`, how long the available commit stays below the relief line at every sample before relief acts, on the Runtime clock; `0` acts at the first sample below it | `30000` | yes |
 | `emulator_control.start_ramp_ms` (#503 MEM-4, since 0.12.120) | milliseconds `0..=3600000`, how long after an emulator's Start of any kind returned the start gate still counts its share, on the Runtime clock; `0` counts none | `300000` | yes |
 | `emulator_control.start_ramp_reserve_bytes` (#503 MEM-4, since 0.12.120) | integer `0..=1099511627776`, the share, in bytes, the start gate adds to `start_commit_reserve_bytes` for each emulator of another instance than the asker's whose Start returned within `start_ramp_ms` and that no Stop has returned stopped since; `0` adds none | `6442450944` | yes |
-| `emulator_control.end_unstoppable_instance` (#503 EMU-UNSTOP, since 0.12.128) | boolean: whether a restart whose old emulator still runs at `restart_exit_wait_ms` ends the instance's one own emulator process and waits again, and every Stop reads the instance's processes first; `false` leaves both out | `true` | yes |
+| `emulator_control.end_unstoppable_instance` (#503 EMU-UNSTOP, since 0.12.128) | boolean: whether a restart whose old emulator still runs at `restart_exit_wait_ms` ends the instance's one own emulator process and waits again (since 0.12.139, EMU-HANG H1, so does an automatic Stop: the idle action's `stop_emulator`), and every Stop reads the instance's processes first; `false` leaves both out | `true` | yes |
 
 A value outside its range is `config_value_invalid` (`out_of_range`, with `range_min` and
 `range_max`) at start, in `check-config` and in `ConfigureSettings`; a value that is no integer is
@@ -1142,9 +1142,14 @@ processes").** `end_unstoppable_instance` true (the default): a restart (an oper
 recovery ladder's emulator-restart rung) whose old emulator still runs at `restart_exit_wait_ms`
 ends the instance's one own emulator process, never its virtual machine, and reads the status
 again for at most the same bound before it fails; every Stop of any kind first reads the instance's
-own processes, ending nothing, and records what it found. `false`: nothing is read, recorded or
-ended, as before 0.12.128. Settable, read at every Stop and at every such restart, so an
-instruction applies at the next one without a restart; no per-instance form; a value that is no
+own processes, ending nothing, and records what it found. EMU-HANG H1 (since 0.12.139; the
+coordinator's rulings of 12-06): an automatic Stop (the idle action's `stop_emulator`, relief's
+among them) whose readiness wait expired waits and ends the same way, and counts as stopped once
+the status reads stopped; with `false` it still waits, ends nothing, and fails with
+`instance_process_problem` `unread`. A person's, an agent's or the Lab's single `stop` ends
+nothing. `false`: nothing is read, recorded or ended, as before 0.12.128. Settable, read at every
+Stop and at every such restart or automatic Stop, so an instruction applies at the next one without
+a restart; no per-instance form; a value that is no
 boolean is `config_value_invalid` (`wrong_type`); `hidden` in the console's tiers. A file that
 does not name it keeps its revision, and the defaults file's value applies.
 
@@ -1874,6 +1879,26 @@ the first policy cycle or lease sweep. A failed close or stop is recorded and go
 decision point (`contain_failure`, #419), so it fails only that instance's action: the instance is
 left as it is, no wake follows, its next due task goes through the normal path, and only a failure
 that is the Runtime's as a whole latches it.
+
+A stop that cannot stop the emulator (EMU-HANG, since 0.12.139; the coordinator's rulings of 12-06:
+an idle stop of a hung emulator failed at the vendor's readiness wait, the instance was used again
+and the stop sent again, round after round, until a person's restart ended the emulator's
+process). H1: a `stop_emulator` (relief's stop among them) whose readiness wait expired waits for
+the old emulator to exit as a restart's Stop does, ending the instance's one own emulator process
+at `emulator_control.restart_exit_wait_ms` while `emulator_control.end_unstoppable_instance` is true
+([emulator-control.md](emulator-control.md), "Restart"); once it reads stopped, the stop is done
+(`instance_idle_action`, the instance asleep owing its wake, which is a cold start). It ends nothing
+of an instance a scheduling pause or an operator's request has come to hold since the stop was sent
+(fix round 1, H6: the stop fails with `instance_process_problem` `instance_held`). H2: a
+`stop_emulator` not performed holds every idle action of the instance back, and relief's stop of
+it, for a hold counted from the end of that stop: the larger of twice
+`idle.stop_emulator_wake_lead_ms` and 10 minutes, doubled for each idle stop of the instance that
+failed in a row before it, at most two hours (with the factory lead 10, 20, 40, 80, then 120
+minutes; the same rule as the withheld action's hold above, no key). Strictly after the hold's end
+the check takes its action as before. The first check the hold holds back records
+`instance_idle_held_after_failed_stop` once (`idle_action` the action held back, `attempts` the
+idle stops that failed in a row, `next_eligible_unix_ms` the hold's end); the instance stays usable
+meanwhile, and only no Stop is sent. An idle stop done ends the streak; a Runtime start forgets it.
 
 Across a start (#405 IDLE-1P; on 10-27 a restart at 17:32 forgot a game closed since 14:35 and its
 17:54 wake, and its 18:01 task met the closed game): every change of the instances the action

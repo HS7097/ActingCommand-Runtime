@@ -900,3 +900,49 @@ impl HostShared {
         }
     }
 }
+
+#[cfg(test)]
+impl RuntimeHost {
+    /// EMU-HANG H4, tests: `restarts` restarts and `recognitions` recognitions of the watch counted
+    /// for `alias` in its window now, as its polls count the requests they make.
+    pub(crate) fn count_watch_requests_for_test(
+        &self,
+        alias: &str,
+        restarts: usize,
+        recognitions: usize,
+    ) -> RuntimeHostResult<()> {
+        let shared = self.shared_ref(EmulatorWatchLocation::Watch)?;
+        let instance_id = shared
+            .resolve_instance(alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        let now_ms = shared.monotonic_ms()?;
+        let mut watch = lock(&shared.emulator_watch, EmulatorWatchLocation::Watch)?;
+        watch
+            .restarts
+            .entry(instance_id)
+            .or_default()
+            .extend(std::iter::repeat_n(now_ms, restarts));
+        watch
+            .recognitions
+            .entry(instance_id)
+            .or_default()
+            .extend(std::iter::repeat_n(now_ms, recognitions));
+        Ok(())
+    }
+
+    /// EMU-HANG H4, tests: the restarts and the recognitions the watch counts for `alias` in its
+    /// window, as a person's emulator control clears them.
+    pub(crate) fn watch_requests_for_test(&self, alias: &str) -> RuntimeHostResult<(usize, usize)> {
+        let shared = self.shared_ref(EmulatorWatchLocation::Watch)?;
+        let instance_id = shared
+            .resolve_instance(alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        let watch = lock(&shared.emulator_watch, EmulatorWatchLocation::Watch)?;
+        let count = |requests: &BTreeMap<InstanceId, VecDeque<u64>>| {
+            requests.get(&instance_id).map_or(0, VecDeque::len)
+        };
+        Ok((count(&watch.restarts), count(&watch.recognitions)))
+    }
+}

@@ -239,7 +239,7 @@ fn emu_bind_t1_a_start_whose_readiness_read_failed_is_bound_at_the_next_poll() {
     host.await_emulator_watch_polls_for_test(1, GATE_WAIT)
         .expect("the first poll");
     let lines = await_reports(&host, |lines| {
-        !recognized(lines, "emulator_autostart_skipped").is_empty()
+        !recognized(lines, "emulator_autostart_recognized").is_empty()
     });
 
     assert_eq!(control_starts(&state), 1, "the Start was sent exactly once");
@@ -306,11 +306,11 @@ fn emu_bind_t2_an_emulator_started_outside_the_runtime_is_recognized_and_bound()
     host.await_emulator_watch_polls_for_test(1, GATE_WAIT)
         .expect("the first poll");
     let lines = await_reports(&host, |lines| {
-        !recognized(lines, "emulator_autostart_skipped").is_empty()
+        !recognized(lines, "emulator_autostart_recognized").is_empty()
     });
 
     assert_eq!(
-        recognized(&lines, "emulator_autostart_skipped")[0].value("alias"),
+        recognized(&lines, "emulator_autostart_recognized")[0].value("alias"),
         Some(&serde_json::json!(FIRST))
     );
     assert!(
@@ -365,11 +365,11 @@ fn emu_bind_t3_two_instances_are_recognized_independently() {
     host.await_emulator_watch_polls_for_test(1, GATE_WAIT)
         .expect("the first poll");
     let lines = await_reports(&host, |lines| {
-        !recognized(lines, "emulator_autostart_skipped").is_empty()
+        !recognized(lines, "emulator_autostart_recognized").is_empty()
             && !recognized(lines, "emulator_autostart_preparation_failed").is_empty()
     });
 
-    let passed = recognized(&lines, "emulator_autostart_skipped");
+    let passed = recognized(&lines, "emulator_autostart_recognized");
     let failed = recognized(&lines, "emulator_autostart_preparation_failed");
     assert_eq!(passed.len(), 1, "{lines:?}");
     assert_eq!(failed.len(), 1, "{lines:?}");
@@ -535,11 +535,11 @@ fn emu_bind_t5_a_watch_claim_that_finds_the_emulator_running_while_pending_recog
     host.await_emulator_watch_polls_for_test(1, GATE_WAIT)
         .expect("the first poll");
     let lines = await_reports(&host, |lines| {
-        reported(lines, "emulator_autostart_skipped") == 1
+        reported(lines, "emulator_autostart_recognized") == 1
     });
 
     assert_eq!(
-        recognized(&lines, "emulator_autostart_skipped").len(),
+        recognized(&lines, "emulator_autostart_recognized").len(),
         1,
         "the skipped claim recognized the emulator: {lines:?}"
     );
@@ -623,12 +623,12 @@ fn emu_bind_m1_a_start_that_bound_and_failed_at_its_adb_baseline_is_recognized_a
     host.await_emulator_watch_polls_for_test(1, GATE_WAIT)
         .expect("the first poll");
     let lines = await_reports(&host, |lines| {
-        !recognized(lines, "emulator_autostart_skipped").is_empty()
+        !recognized(lines, "emulator_autostart_recognized").is_empty()
     });
 
     assert_eq!(control_starts(&state), 1, "the Start was sent once");
     assert_eq!(reported(&lines, "emulator_autostart_preparation_failed"), 0);
-    let passed = recognized(&lines, "emulator_autostart_skipped");
+    let passed = recognized(&lines, "emulator_autostart_recognized");
     let [passed] = &passed[..] else {
         panic!("one recognition: {lines:?}");
     };
@@ -700,7 +700,7 @@ fn emu_bind_t2b_a_shifted_port_is_rebound_and_capture_opens_through_the_port_che
     host.await_emulator_watch_polls_for_test(1, GATE_WAIT)
         .expect("the first poll");
     let lines = await_reports(&host, |lines| {
-        !recognized(lines, "emulator_autostart_skipped").is_empty()
+        !recognized(lines, "emulator_autostart_recognized").is_empty()
     });
 
     assert_eq!(reported(&lines, "emulator_autostart_preparation_failed"), 0);
@@ -804,7 +804,7 @@ fn emu_bind_t5b_an_idle_wake_claim_that_finds_the_emulator_running_while_pending
     host.check_idle_instances_for_test(&no_plan())
         .expect("the check at the wake");
     let lines = await_reports(&host, |lines| {
-        !recognized(lines, "emulator_autostart_skipped").is_empty()
+        !recognized(lines, "emulator_autostart_recognized").is_empty()
     });
 
     assert_eq!(control_starts(&state), 0, "no Start");
