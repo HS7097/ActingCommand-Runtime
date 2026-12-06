@@ -248,18 +248,57 @@ are parsed together; references to missing resources fail before any input.
 Workflow #392 DA-V (since 0.12.138; the coordinator's rulings of 12-06): a package may carry
 another image of any of its templates for the instances that name a variant
 ([runtime-config.md](runtime-config.md), "Template variants"), at
-`resources/template_variants/<name>/<template_path>`, `<template_path>` the template's path as its
-rules write it below `resources/`. `<name>` is 1 to 32 bytes of `[a-z0-9_-]`, not starting with
-`-`. No rule changes, and a template without a variant image is read at its own path. Admission
-checks the directory whichever instance the package is prepared for, file by file in path order,
-and refuses the package at the first file that breaks a rule, `package_template_variant_invalid`
-with `template_variant_problem`: `name_invalid` (the directory is no variant name),
-`shadows_nothing` (the path below it is no template of the package, or the template's own file is
-not there) or `size_differs` (not the template's width and height). Each variant's images then
-pass the template admission that reads pixels (a mask, the `ccorr_normed` flat-field floor,
-scales; [resource-declarations.md](resource-declarations.md)) as the templates do, refused with
-that rule's code (`resource_declaration_invalid`, its text naming the variant); an image that does
-not decode is refused as a template that cannot be read. A variant image is cut with its
+`resources/template_variants/<name>/<template_path>`. `<name>` is 1 to 32 bytes of `[a-z0-9_-]`,
+not starting with `-`. No rule changes, and a template without a variant image is read at its own
+path.
+
+Workflow #392 V5b (0.12.139): **`<template_path>` is the template's whole path below
+`resources/`**, the path its image has in the package with `resources/` taken off, which is not
+always the path a rule writes:
+
+- A source package's rules write a template's path relative to the directory of the operation
+  that declares it (`anchors[].template`, `verify_templates[].template` and
+  `operations[].verify_template` of `resources/operations/<operation>/task.json`). Its variant is
+  `resources/template_variants/<name>/operations/<operation>/<the path as the rule writes it>`.
+- A recognition pack's `template_path` (an assembled package's `.pack.json`) is already the whole
+  path below `resources/`, and is written after `<name>/` as it is.
+
+For example, with made-up names, a source package whose operation `sample_task` declares a
+verify template `"template": "assets/confirm.png"` and an anchor `"template": "assets/title.png"`,
+with a variant `handset_a` of the first and a variant `tablet_b` of both:
+
+```text
+resources/
+  operations/sample_task/task.json
+  operations/sample_task/assets/confirm.png
+  operations/sample_task/assets/title.png
+  template_variants/handset_a/operations/sample_task/assets/confirm.png
+  template_variants/tablet_b/operations/sample_task/assets/confirm.png
+  template_variants/tablet_b/operations/sample_task/assets/title.png
+```
+
+`template_variants/handset_a/assets/confirm.png`, the path as the rule writes it without its
+operation's directory, stands for no template and refuses the package (`shadows_nothing`). Before
+placing a package with variants, run `actinglab package check --package <package>`: its answer's
+`template_variants` names each variant with how many of the package's templates it covers
+(`covers`) beside how many there are (`templates`), so that a misspelt directory or an image left
+out shows before any instance reads it. The Lab's offline readings of a saved frame read the
+package for the variants `--template-variants` names ([runtime-config.md](runtime-config.md),
+"Template variants", "Offline"). `actinglab standard-pack adopt --replace` and a new recording
+replace the whole pack directory: variants they do not bring are put back by hand (adopt warns
+`adopt_template_variants_dropped`, [standard-pack-authoring.md](standard-pack-authoring.md)).
+
+Admission checks the directory whichever instance the package is prepared for, file by file in
+path order, and refuses the package at the first file that breaks a rule,
+`package_template_variant_invalid` with `template_variant_problem`: `name_invalid` (the directory
+is no variant name), `shadows_nothing` (the path below it is no template of the package, or the
+template's own file is not there) or `size_differs` (not the template's width and height); the
+refusal names the file's `path` inside the package, and `package check` answers both in
+`details.outcome.values`. Each variant's images then pass the template admission that reads pixels
+(a mask, the `ccorr_normed` flat-field floor, scales;
+[resource-declarations.md](resource-declarations.md)) as the templates do, refused with that
+rule's code (`resource_declaration_invalid`, its text naming the variant); an image that does not
+decode is refused as a template that cannot be read. A variant image is cut with its
 template's own box from a frame brought to the package's base (the Lab's frames are), never from
 the device's own frame; its box cannot be checked, only its size. Variant images are part of the
 package's content hash, and each package carries its own: a template shared by several packages

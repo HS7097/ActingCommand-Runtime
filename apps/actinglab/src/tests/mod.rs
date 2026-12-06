@@ -409,6 +409,11 @@ mod gate_479_app_sys;
 // is as before.
 #[path = "gate_479_tpl_offline.rs"]
 mod gate_479_tpl_offline;
+// Workflow #392 V5b: every offline reading of a saved frame takes an instance's template variants,
+// reads each template from the first of them that holds its image as a run does and names them in
+// its answer; `package check` says how far a package's variants cover its templates.
+#[path = "gate_392_v5b.rs"]
+mod gate_392_v5b;
 // #479 TPL-LIVE: the forms that judge templates on the Runtime's frames themselves judge under the
 // instance's template allowance in effect, read from the Runtime, and name it above 0.
 #[path = "gate_479_tpl_live.rs"]

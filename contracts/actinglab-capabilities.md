@@ -69,6 +69,19 @@ and `display_map_unresolved` for a Runtime capture. A frame of the base's size a
 Every `--record` form judges the recording and the frame it took before anything is sent or
 written ([lab-recording.md](lab-recording.md), "A recording's size").
 
+Workflow #392 V5b (0.12.139; [runtime-config.md](runtime-config.md), "Template variants",
+"Offline"; [package-reference.md](package-reference.md), "Template variants"): the readings of a
+saved frame, `recognize`, `detect-page`, `current-page`, `is-visible`, `layout probe`, the dry
+runs of `tap-target` and `navigate` and the `--scene` paths of the four verbs, take
+`--template-variants <name>[,<name>...]` (MCP `template_variants`), the template variants of the
+instance whose frame it is, and read the package as it is prepared for such an instance: each
+template from the first variant given that holds an image of it at
+`resources/template_variants/<name>/<template_path>` (the template's whole path below
+`resources/`), else from its own path; the layout probe searches with the image so chosen. An
+answer given the option names them (`template_variants`); without it every answer is as before.
+`package check` answers, for a package that carries variants, `template_variants` `{templates,
+variants [{name, covers}]}`.
+
 #479 TPL-LIVE (0.12.121; [runtime-config.md](runtime-config.md), "Template allowance", "Live"):
 the client forms that judge templates on Runtime captures themselves, `do --capture --dry-run`,
 `ensure --capture` (planned or pressed), `wait --capture` and `recover --capture`, judge under the
@@ -88,7 +101,8 @@ Workflow #392 DA-L0 (0.12.83; [display-adapter.md](display-adapter.md) section 1
 takes too, is an instance's template allowance, [runtime-config.md](runtime-config.md), "Template
 allowance"; a mark found by it alone carries `allowance` `reached` `allowance`; #479 TPL-OFFLINE,
 0.12.120: every offline reading of a saved frame takes it, within the key's range, and its answer
-then carries `template_allowance_milli`) (MCP
+then carries `template_allowance_milli`; Workflow #392 V5b, 0.12.139: and `[--template-variants
+<name>[,<name>...]]`, above) (MCP
 `ac_layout_probe`), a row of the authoring module, needs `offline` and `read_only`, is
 `available` and declares `no_effect`. It reads its package and its scene as `recognize` does and
 takes a frame of the base's orientation, at least its height and of its ratio or wider, brought to

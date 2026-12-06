@@ -922,21 +922,30 @@ impl Search<'_> {
 
     /// The template mark `target` searched over the whole scale frame (see the module header).
     fn template(&mut self, target: &TemplateTarget, places: &Places) -> LabResult<MarkProbe> {
+        // Workflow #392 V5b: the image the evaluator reads the template from, its variant's when
+        // the package was read for an instance's template variants and one of them holds it
+        // (`RecognitionEvaluator::template_variant`), else its own.
+        let path = match self.evaluator.template_variant(&target.id) {
+            Some(name) => {
+                actingcommand_contract::template_variant_path(name, &target.template_path)
+            }
+            None => target.template_path.clone(),
+        };
         let png = self
             .input
             .resources
             .loaded_bundle()
-            .resource_entry(&target.template_path)
+            .resource_entry(&path)
             .map_err(|error| {
                 LabError::package_invalid(format!(
-                    "the template {} of the mark {} does not read: {error}",
-                    target.template_path, target.id
+                    "the template {path} of the mark {} does not read: {error}",
+                    target.id
                 ))
             })?;
         let own = Scene::from_png(png).map_err(|error| {
             LabError::package_invalid(format!(
-                "the template {} of the mark {} does not decode: {error}",
-                target.template_path, target.id
+                "the template {path} of the mark {} does not decode: {error}",
+                target.id
             ))
         })?;
         let template = (own.width(), own.height());
