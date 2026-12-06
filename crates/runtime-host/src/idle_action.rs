@@ -175,6 +175,18 @@
 //! wake the start owes keeps its own branch (ASLEEP-3 above); so does an instance a start restored
 //! whose emulator no check has found stopped since (one started outside the Runtime while it was
 //! down shows running to the start), and an instance asleep after `close_app` is as before.
+//!
+//! EMU-HANG H2 (0.12.139; the coordinator's rulings of 12-06: an idle stop of a hung emulator
+//! failed, the instance was used again, and the stop was sent again, round after round).
+//! A `stop_emulator` the host reports not performed ([`IdlePlanner::finished_at`]; relief's stop
+//! among them) holds every idle action of the instance back, and relief's stop of it, for a hold
+//! counted from that failure: [`unanswered_hold_ms`] of `stop_emulator` under the idle keys in
+//! effect, its streak the instance's idle stops that failed in a row before it (with a lead of 5
+//! minutes or less: 10, 20, 40, 80, then 120 minutes); strictly after the hold's end the check
+//! takes the action as before. The instance stays usable meanwhile (its failed phase ends with
+//! work on it as before); only no Stop is sent. A stop done ends the streak, and a Runtime start
+//! forgets it. The first check the hold holds back makes its one record due
+//! ([`IdlePlanner::take_failed_stop_hold`]), once per failure.
 
 use crate::codes::IdleWakeCause;
 use actingcommand_runtime_config::{AutoGaps, IdleAction, IdleConfig};
@@ -612,6 +624,8 @@ struct InstanceIdle {
     /// check found the emulator not running. Each way into a sleep sets it anew; a start that
     /// restores the instance does not know it.
     stopped_seen: bool,
+    /// EMU-HANG H2: the instance's idle stops that failed in a row, while none is done since.
+    failed_stops: Option<FailedStops>,
 }
 
 impl InstanceIdle {
@@ -625,8 +639,56 @@ impl InstanceIdle {
             unanswered: None,
             readings_apart: false,
             stopped_seen: false,
+            failed_stops: None,
         }
     }
+
+    /// EMU-HANG H2: whether the hold of a failed idle stop holds the instance's idle actions back
+    /// at `now_unix_ms` under `config`.
+    fn stop_failure_holds(&self, config: &IdleConfig, now_unix_ms: u64) -> bool {
+        self.failed_stops
+            .is_some_and(|failed| now_unix_ms <= failed.hold_end(config))
+    }
+}
+
+/// EMU-HANG H2 (the coordinator's rulings of 12-06): the idle stops of an instance that failed in a
+/// row (`stop_emulator` reported not performed), until one is done.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FailedStops {
+    /// How many failed in a row, 1 or more.
+    count: u32,
+    /// When the latest one failed, as the host reported its end ([`IdlePlanner::finished_at`]).
+    failed_at_unix_ms: u64,
+    /// The one record of the latest failure's hold.
+    warning: StopWarning,
+    /// The action the first check the hold held back would have taken (its record's
+    /// `idle_action`); none before.
+    withheld: Option<&'static str>,
+}
+
+impl FailedStops {
+    /// When the hold ends under `config`: from the latest failure, [`unanswered_hold_ms`] of
+    /// `stop_emulator`, its streak the failures in a row before it.
+    fn hold_end(&self, config: &IdleConfig) -> u64 {
+        self.failed_at_unix_ms.saturating_add(unanswered_hold_ms(
+            config,
+            IdleAction::StopEmulator,
+            self.count.saturating_sub(1),
+        ))
+    }
+}
+
+/// EMU-HANG H2: what the one record of a failed idle stop's hold says
+/// ([`IdlePlanner::take_failed_stop_hold`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FailedStopHold {
+    /// The action the check held back (`stop_emulator`, or under `auto` the tier it would have
+    /// taken).
+    pub(crate) action: &'static str,
+    /// The instance's idle stops that failed in a row.
+    pub(crate) failures: u32,
+    /// When the hold ends: a check strictly after it takes the action again.
+    pub(crate) next_eligible_unix_ms: u64,
 }
 
 /// #486 ASLEEP-1 (register §1.497, ruling 6; `contracts/runtime-config.md`, "What wakes an idle
@@ -964,8 +1026,21 @@ impl IdlePlanner {
 
     /// The host's report of the end of the action it was asked for: one done, or sent with its
     /// result unknown, leaves the instance idle and owing its planned wake; one not performed
-    /// leaves it as it is.
+    /// leaves it as it is. EMU-HANG H2: a `stop_emulator` done ends the streak of failed idle
+    /// stops; a report with no time ([`Self::finished_at`] has one) counts no failure.
     pub(crate) fn finished(&mut self, alias: &str, end: IdleEnd) {
+        self.end_reported(alias, end, None);
+    }
+
+    /// EMU-HANG H2: [`Self::finished`], reported by the host that carried the action out at
+    /// `now_unix_ms`: a `stop_emulator` not performed is one more failed idle stop of the instance,
+    /// whose hold counts from `now_unix_ms` and holds its idle actions back.
+    pub(crate) fn finished_at(&mut self, alias: &str, end: IdleEnd, now_unix_ms: u64) {
+        self.end_reported(alias, end, Some(now_unix_ms));
+    }
+
+    /// [`Self::finished`] and [`Self::finished_at`].
+    fn end_reported(&mut self, alias: &str, end: IdleEnd, now_unix_ms: Option<u64>) {
         let Some(entry) = self.instances.get_mut(alias) else {
             return;
         };
@@ -984,6 +1059,24 @@ impl IdlePlanner {
                 };
                 // #503 IDLE-AWAKE: a stop done left the emulator stopped, its endpoint pending.
                 entry.stopped_seen = action == IdleAction::StopEmulator && end == IdleEnd::Done;
+                // EMU-HANG H2: a stop done ends the streak; one not performed is one more in it.
+                if action == IdleAction::StopEmulator {
+                    match (end, now_unix_ms) {
+                        (IdleEnd::Done, _) => entry.failed_stops = None,
+                        (IdleEnd::NotPerformed, Some(failed_at_unix_ms)) => {
+                            let count = entry
+                                .failed_stops
+                                .map_or(1, |failed| failed.count.saturating_add(1));
+                            entry.failed_stops = Some(FailedStops {
+                                count,
+                                failed_at_unix_ms,
+                                warning: StopWarning::Unsaid,
+                                withheld: None,
+                            });
+                        }
+                        _ => {}
+                    }
+                }
             }
             // IDLE-2: a rest, whatever its end, is the stretch's one rest; it owes no wake and is
             // not tried again before work holds the instance.
@@ -1158,6 +1251,26 @@ impl IdlePlanner {
         Some((wake.action, wake.withheld.clone()))
     }
 
+    /// EMU-HANG H2: the one record of the hold of the latest failed idle stop of `alias` under
+    /// `config`, once a check held an action back for it; none otherwise, and none again for the
+    /// same failure. The host records it (`instance_idle_held_after_failed_stop`).
+    pub(crate) fn take_failed_stop_hold(
+        &mut self,
+        alias: &str,
+        config: &IdleConfig,
+    ) -> Option<FailedStopHold> {
+        let failed = self.instances.get_mut(alias)?.failed_stops.as_mut()?;
+        if failed.warning != StopWarning::Due {
+            return None;
+        }
+        failed.warning = StopWarning::Said;
+        Some(FailedStopHold {
+            action: failed.withheld?,
+            failures: failed.count,
+            next_eligible_unix_ms: failed.hold_end(config),
+        })
+    }
+
     /// [`Self::take_withheld`] without the action, tests only (#486 ASLEEP-1's gates).
     #[cfg(test)]
     pub(crate) fn take_withheld_stop(&mut self, alias: &str) -> Option<WithheldStop> {
@@ -1226,7 +1339,8 @@ impl IdlePlanner {
     /// the end of every run the policy dispatched on it and was made after the last check that
     /// found it in use, and no unanswered wake withholds the stop of its emulator. An instance no
     /// check has seen is active, as the check takes it. The gap to its next work is not asked:
-    /// that is what relief overrides.
+    /// that is what relief overrides. EMU-HANG H2: nor while the hold of a failed idle stop of it
+    /// lasts (relief's stop is that stop).
     pub(crate) fn may_relieve(
         &self,
         alias: &str,
@@ -1240,7 +1354,8 @@ impl IdlePlanner {
         }
         let unseen = InstanceIdle::new(Phase::Active, false);
         let entry = self.instances.get(alias).unwrap_or(&unseen);
-        settled(entry, view, plan, now_unix_ms).is_some_and(|free| !free.stop_withheld)
+        !entry.stop_failure_holds(config, now_unix_ms)
+            && settled(entry, view, plan, now_unix_ms).is_some_and(|free| !free.stop_withheld)
     }
 
     /// #503 MEM-R: relief takes the idle plan's stop on `alias`, which [`Self::may_relieve`]
@@ -1529,6 +1644,12 @@ fn decide(
             }
             match tier {
                 Tier::Rest if rested => return None,
+                // EMU-HANG H2: no rest either while a failed idle stop's hold lasts.
+                Tier::Rest
+                    if failed_stop_withholds(entry, config, now_unix_ms, REST_IDLE_ACTION) =>
+                {
+                    return None;
+                }
                 Tier::Rest => {
                     entry.phase = Phase::Resting;
                     return Some(IdleStep::Rest {
@@ -1560,6 +1681,10 @@ fn decide(
             action
         }
     };
+    // EMU-HANG H2: no action while the hold of a failed idle stop of the instance lasts.
+    if failed_stop_withholds(entry, config, now_unix_ms, action.as_str()) {
+        return None;
+    }
     // IDLE-1P: the wake is planned for the next task alone; a reading never sets it.
     let next_due_unix_ms = plan.next_wake_unix_ms;
     let wake_at_unix_ms =
@@ -1635,6 +1760,27 @@ fn withhold_stop(entry: &mut InstanceIdle, stop_withheld: bool, now_unix_ms: u64
         wake.withhold(now_unix_ms);
     }
     stop_withheld
+}
+
+/// EMU-HANG H2: whether the check at `now_unix_ms` under `config` holds back `action` (the idle
+/// action it would take, or `return_home` for a rest) because the hold of a failed idle stop of
+/// `entry` lasts; the first time for that failure, its one record is due, naming `action`.
+fn failed_stop_withholds(
+    entry: &mut InstanceIdle,
+    config: &IdleConfig,
+    now_unix_ms: u64,
+    action: &'static str,
+) -> bool {
+    if !entry.stop_failure_holds(config, now_unix_ms) {
+        return false;
+    }
+    if let Some(failed) = entry.failed_stops.as_mut()
+        && failed.warning == StopWarning::Unsaid
+    {
+        failed.warning = StopWarning::Due;
+        failed.withheld = Some(action);
+    }
+    true
 }
 
 /// #486 ASLEEP-2 (register §1.506, ruling 3): whether the check at `now_unix_ms` withholds the close

@@ -237,6 +237,16 @@ actingcommand_contract::outcome_codes! {
         /// the stopped instance, so the rung starts the emulator all the same (keys `alias`;
         /// `caused_by` what held the Start). A `runtime.failed` record under the instance.
         RecoveryEmulatorStartHandOffRefused => "recovery_emulator_start_hand_off_refused": warning / none,
+        /// Info (EMU-HANG H3, since 0.12.139; the coordinator's rulings of 12-06). The start gate
+        /// let the recovery ladder's emulator-restart rung of an instance its idle wake cannot
+        /// bring back go on before its Stop only because it counted the commit that Stop frees:
+        /// the emulator read running, and the available commit plus
+        /// `emulator_control.start_ramp_reserve_bytes` reached the reserve (keys `alias`,
+        /// `commit_available_bytes`, `commit_limit_bytes`, `commit_reserve_bytes`,
+        /// `commit_stop_credit_bytes`; the share of the emulators just started,
+        /// `commit_ramp_reserve_bytes` and `commit_ramp_count`, while it is not 0). A
+        /// `runtime.failed` record under the instance and its report line.
+        RecoveryEmulatorStartStopCredited => "recovery_emulator_start_stop_credited": info / none,
         // #503 MEM-3 end
         // Workflow #511 HOSTDESK-2 begin: where the emulator host program runs, read at a start
         // decision (`contracts/emulator-control.md`, "Where the emulator host runs").
@@ -3739,6 +3749,16 @@ actingcommand_contract::outcome_codes! {
         /// ASLEEP-3 (since 0.12.79; register §1.512): `next_eligible_unix_ms`, when the wake's hold
         /// ends and the check takes the action again.
         StopWithheld => "instance_idle_stop_withheld": warning / none,
+        /// Warning (EMU-HANG H2, since 0.12.139; the coordinator's rulings of 12-06). The
+        /// instance's idle `stop_emulator` failed (relief's among them), so the idle check holds
+        /// its idle actions back, and relief's stop of it, until the hold's end: the larger of
+        /// twice the `stop_emulator` wake lead in effect and 10 minutes, doubled for each idle stop
+        /// of the instance that failed in a row before it, at most two hours, from that failure.
+        /// Once per failure, the first time the check held an action back for it (`operation`
+        /// `check_idle_instances`). Keys `alias`, `idle_action` (the action held back), `attempts`
+        /// (the idle stops that failed in a row), `next_eligible_unix_ms` (the hold's end). A
+        /// `device_state_observed` record under the instance and the same report line.
+        HeldAfterFailedStop => "instance_idle_held_after_failed_stop": warning / none,
     }
 }
 

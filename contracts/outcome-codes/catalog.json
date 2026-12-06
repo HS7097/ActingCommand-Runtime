@@ -326,6 +326,10 @@
       "type": "integer",
       "description": "How many emulators the start gate counted as just started: each one of another instance than the asker's whose Start of any kind returned within emulator_control.start_ramp_ms and that no Stop has returned stopped since (a failed Stop leaves it counted), an emulator started again counted once from its latest Start (#503 MEM-4)."
     },
+    "commit_stop_credit_bytes": {
+      "type": "integer",
+      "description": "The commit, in bytes, the recovery ladder's emulator_restart rung counted its own Stop to free when it asked the start gate before that Stop with its emulator read running: one emulator_control.start_ramp_reserve_bytes, added to commit_available_bytes (EMU-HANG H3, since 0.12.139)."
+    },
     "desktop": {
       "type": "name",
       "description": "A desktop of the Runtime's window station, by its name: where a running emulator's window is (a record of emulators), or the desktop a read of where the emulator host program runs could not open (Workflow #511 HOSTDESK-2, since 0.12.114); on a placement of the emulator host program, the desktop the setting names (Workflow #511 HOSTDESK-3)."
@@ -12063,7 +12067,7 @@
       }
     },
     "instance_process_problem": {
-      "description": "Why a restart whose old emulator still ran at emulator_control.restart_exit_wait_ms ended no process of the instance, or why it still failed after ending its one emulator process, the value instance_process_problem of emulator_restart_previous_instance_running; and why the read just before a Stop would end none, on emulator_instance_processes_read (#503 EMU-UNSTOP, contracts/emulator-control.md \"Restart\", since 0.12.128). An instance's own emulator process is one of the emulator's image whose command line names the instance's number and no other, whose program lies under the installation's root and that was created before the Stop was sent; only exactly one, with nothing in doubt, is ended.",
+      "description": "Why a restart whose old emulator still ran at emulator_control.restart_exit_wait_ms ended no process of the instance, or why it still failed after ending its one emulator process, the value instance_process_problem of emulator_restart_previous_instance_running; and why the read just before a Stop would end none, on emulator_instance_processes_read (#503 EMU-UNSTOP, contracts/emulator-control.md \"Restart\", since 0.12.128). Since 0.12.139 (EMU-HANG H1) also why an automatic Stop (the idle action's stop_emulator) whose old emulator still ran at that bound failed, on its emulator_control_wait_timeout; unread there also when emulator_control.end_unstoppable_instance was false at the bound. An instance's own emulator process is one of the emulator's image whose command line names the instance's number and no other, whose program lies under the installation's root and that was created before the Stop was sent; only exactly one, with nothing in doubt, is ended.",
       "review": "pending",
       "source": {
         "file": "crates/runtime-host/src/codes.rs",

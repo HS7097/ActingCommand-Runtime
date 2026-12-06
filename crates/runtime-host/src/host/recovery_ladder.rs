@@ -4458,6 +4458,14 @@ impl HostShared {
     /// and no other rung passes. With the gate open, no turn held and no other rung starting, the
     /// rung restarts as before. The stretch of entry blocks is marked once the Stop is dispatched
     /// (`note_entry_emulator_restart`, ruling 6).
+    ///
+    /// EMU-HANG H3 (the coordinator's rulings of 12-06): where the wake could not bring the
+    /// instance back (a fence's ladder is such a rung), the ask before the Stop counts the commit
+    /// that Stop frees while the emulator reads running in the registry
+    /// (`emulator_reads_running`): a restart stops before it starts, so it takes no more than it
+    /// frees. Passed only by it, the rung goes on as on any pass and keeps its mark from that pass
+    /// to its Start's return (`recovery_emulator_start_stop_credited` says so); held all the same,
+    /// it is skipped as before.
     fn recovery_emulator_restart(
         &self,
         pending: &PendingRecoveryLadder,
@@ -4491,7 +4499,14 @@ impl HostShared {
                 sleeps =
                     self.rung_wake_brings_back(pending.instance_id, &pending.instance_alias)?;
                 if !sleeps {
-                    match self.rung_start_gate(pending.instance_id, &pending.instance_alias)? {
+                    // EMU-HANG H3: asked before the Stop, the gate counts what that Stop frees
+                    // while the emulator reads running.
+                    let own_stop = self.emulator_reads_running(pending.instance_id)?;
+                    match self.rung_start_gate(
+                        pending.instance_id,
+                        &pending.instance_alias,
+                        own_stop,
+                    )? {
                         RungGate::Pass(mark) => under_way = mark,
                         RungGate::Held(held) => {
                             return Ok(RungAttempt::GateSkipped {
@@ -4502,7 +4517,7 @@ impl HostShared {
                     }
                 }
             } else if sleeps {
-                match self.rung_start_gate(pending.instance_id, &pending.instance_alias)? {
+                match self.rung_start_gate(pending.instance_id, &pending.instance_alias, false)? {
                     RungGate::Pass(mark) => under_way = mark,
                     RungGate::Held(held) => {
                         if self.sleep_after_rung(pending.instance_id, &pending.instance_alias)? {

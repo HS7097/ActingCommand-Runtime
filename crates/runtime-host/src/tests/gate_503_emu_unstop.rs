@@ -60,7 +60,7 @@ const RESTART: EmulatorInstanceAction = EmulatorInstanceAction::Restart;
 /// The configured `restart_exit_wait_ms` of these hosts, not the default 60 000.
 const BOUND_MS: u64 = 5_000;
 /// The installation's root and its vendor command line, which the instance's binding names.
-const ROOT: &str = r"C:\vendor\emulator";
+pub(super) const ROOT: &str = r"C:\vendor\emulator";
 const MANAGER: &str = r"C:\vendor\emulator\nx_main\MuMuManager.exe";
 /// Another installation of the vendor beside it.
 const OTHER_ROOT: &str = r"C:\vendor\emulator-two";
@@ -68,7 +68,7 @@ const OTHER_ROOT: &str = r"C:\vendor\emulator-two";
 const HYPERVISOR: &str = r"C:\vendor\hypervisor";
 /// A creation time before every Stop of these hosts (1970-01-01, in 100 ns since 1601), and one
 /// a day after it, after every Stop (the test clock starts at 1 s and moves seconds).
-const CREATED_BEFORE: u64 = 116_444_736_000_000_000;
+pub(super) const CREATED_BEFORE: u64 = 116_444_736_000_000_000;
 const CREATED_AFTER: u64 = CREATED_BEFORE + 864_000_000_000;
 /// The host program, its helper and the hypervisor service.
 const HOST_PROGRAM: u32 = 4_000;
@@ -125,7 +125,7 @@ fn device_program(root: &str, version: &str) -> String {
 /// An emulator process of `root` in the `--vm` shape for `index`: its command line the unquoted
 /// program with one doubled separator; its image path readable when `image_readable`, else the
 /// command line's program is the one the read goes by.
-fn vm_shaped_device(
+pub(super) fn vm_shaped_device(
     process_id: u32,
     root: &str,
     index: u16,
@@ -158,7 +158,7 @@ fn v_shaped_device(process_id: u32, index: u16) -> FakeProcess {
 }
 
 /// The virtual machine of `index`, in the vendor's hypervisor directory.
-fn virtual_machine(process_id: u32, version: &str, index: u16) -> FakeProcess {
+pub(super) fn virtual_machine(process_id: u32, version: &str, index: u16) -> FakeProcess {
     let program = format!(r"{HYPERVISOR}\MuMuVMMHeadless.exe");
     process(
         process_id,
@@ -205,7 +205,7 @@ fn shared_processes() -> Vec<FakeProcess> {
 }
 
 /// The table of the instance `instance_index`: the shared processes and `own`.
-fn table(
+pub(super) fn table(
     instance_index: u16,
     own: Vec<FakeProcess>,
     end_stops_emulator: bool,
@@ -224,7 +224,7 @@ fn table(
 
 /// Instance 0's table of test 1: its emulator process (4100) and virtual machine (4200), and
 /// instance 10's (4110, 4210).
-fn instance_zero(end_stops_emulator: bool) -> Arc<FakeInstanceProcesses> {
+pub(super) fn instance_zero(end_stops_emulator: bool) -> Arc<FakeInstanceProcesses> {
     table(
         0,
         vec![
@@ -293,7 +293,7 @@ fn emulator_host(
 /// The Stop's readiness wait expired while the old emulator still ran, and the bounded read after
 /// it reads it running; no other read is scripted, so every later read fails (no observation)
 /// until an end stops the emulator.
-fn stop_wait_expired(state: &FakeState) {
+pub(super) fn stop_wait_expired(state: &FakeState) {
     state.emulator.script_control(
         STOP,
         ScriptedControl::Failed {
@@ -325,7 +325,7 @@ fn control(host: &RuntimeHost, action: EmulatorInstanceAction, connection: u64) 
 }
 
 /// The `runtime.failed` records of `code`: their severity and outcome, in ledger order.
-fn records(host: &RuntimeHost, code: HostCode) -> Vec<(EventSeverity, Outcome)> {
+pub(super) fn records(host: &RuntimeHost, code: HostCode) -> Vec<(EventSeverity, Outcome)> {
     all_events(host)
         .iter()
         .filter_map(|event| match event.payload() {
@@ -338,7 +338,7 @@ fn records(host: &RuntimeHost, code: HostCode) -> Vec<(EventSeverity, Outcome)> 
 }
 
 /// The one `runtime.failed` record of `code`.
-fn one_record(host: &RuntimeHost, code: HostCode) -> (EventSeverity, Outcome) {
+pub(super) fn one_record(host: &RuntimeHost, code: HostCode) -> (EventSeverity, Outcome) {
     let found = records(host, code);
     let [record] = &found[..] else {
         panic!("one {} record: {found:?}", code.as_str());

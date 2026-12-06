@@ -602,7 +602,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "A Stop was confirmed by MuMuManager info alone: the process listing that checks that no vendor device process of the instance is left failed or passed its bound, so device_process_present is unknown. Recorded once per Stop under the request's links (a stuck-recovery ladder's on its emulator-restart rung), before command.validated.",
+      "description": "A Stop was confirmed by MuMuManager info alone: the process listing that checks that no vendor device process of the instance is left failed or passed its bound, so device_process_present is unknown. Recorded once per Stop under the request's links (a stuck-recovery ladder's on its emulator-restart rung), before command.validated. EMU-HANG H1 (since 0.12.139): also an automatic Stop (the idle action's stop_emulator) whose readiness wait expired and whose status read stopped after its wait for the old emulator (and the end of its own emulator process, emulator_instance_process_ended, when one was ended): no listing ran, and stop_elapsed_ms covers the Stop and the wait.",
       "common_causes": "The process listing (PowerShell) did not answer within its bound under host load, or could not start.",
       "handling": "The Stop counts as done. Whether a device process of the instance is left over is not known; if the instance's next start misbehaves, look for one on the host."
     },
@@ -6793,6 +6793,8 @@
         "exit_code": "optional",
         "process_started": "optional",
         "ended_process_count": "optional",
+        "instance_process_problem": "optional",
+        "os_error": "optional",
         "operation": "optional",
         "runtime_code": "optional",
         "host_halted": "optional",
@@ -6802,7 +6804,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports emulator control wait timeout. #503 EMU-UNSTOP (since 0.12.128): a restart's Stop (an operator's restart or the stuck-recovery ladder's emulator-restart rung) whose old emulator still ran at emulator_control.restart_exit_wait_ms, whose one own emulator process the Runtime then ended (emulator_instance_process_ended) and whose status then read stopped, carries ended_process_count.",
+      "description": "The Runtime host reports emulator control wait timeout. #503 EMU-UNSTOP (since 0.12.128): a restart's Stop (an operator's restart or the stuck-recovery ladder's emulator-restart rung) whose old emulator still ran at emulator_control.restart_exit_wait_ms, whose one own emulator process the Runtime then ended (emulator_instance_process_ended) and whose status then read stopped, carries ended_process_count. EMU-HANG H1 (since 0.12.139; the coordinator's rulings of 12-06): an automatic Stop (the idle action's stop_emulator, relief's stop among them) whose readiness wait expired waits and ends the same way and is no failure once its status reads stopped; still running at the bound it fails with this code, carrying instance_process_problem (unread with emulator_control.end_unstoppable_instance false; processes_unlisted, root_unknown, command_line_unreadable, created_unreadable, not_found, several_found, end_failed with os_error, or still_running with ended_process_count), absent only when a shutdown cut the wait short.",
       "common_causes": "TBD",
       "handling": "TBD"
     },
@@ -23825,6 +23827,33 @@
       "common_causes": "A person changed the instance's start_emulator or idle configuration, or a fence was set on it, while its ladder's emulator restart was stopping the emulator with memory short or another start under way.",
       "handling": "The operation: nothing is needed for the climb, which goes on. If memory is short, free memory on the host or stop an idle emulator; check that the instance's start_emulator and idle keys say what is intended."
     },
+    "recovery_emulator_start_stop_credited": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "commit_available_bytes": "required",
+        "commit_limit_bytes": "required",
+        "commit_reserve_bytes": "required",
+        "commit_stop_credit_bytes": "required",
+        "commit_ramp_reserve_bytes": "optional",
+        "commit_ramp_count": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.139",
+      "description": "EMU-HANG H3 (the coordinator's rulings of 12-06): the recovery ladder's emulator_restart rung of an instance its idle wake cannot bring back (a resource fence's ladder is such a rung) asked the start gate before its Stop while the instance's emulator read running in the Runtime's registry, and the gate let it go on only because it counted the commit that Stop frees: the available commit (commit_available_bytes, of the commit limit commit_limit_bytes) is below the reserve (commit_reserve_bytes, emulator_control.start_commit_reserve_bytes, plus commit_ramp_reserve_bytes for the commit_ramp_count emulators just started while that share is not 0), and with commit_stop_credit_bytes (emulator_control.start_ramp_reserve_bytes, one emulator's share) added it reaches it; no automatic start held the turn, no other rung's Start was under way and the spacing had passed. The rung stops and starts its emulator as any rung that passed, its mark of a Start under way kept from this pass, across its Stop, until its Start has returned, so no automatic start or other rung takes the commit its Stop frees meanwhile. The short episode of emulator_autostart_commit_short is neither opened nor ended by this ask. A runtime.failed record at info under the instance's links (fresh system links, not the ladder's request) and its report line. Without the credit's help, held all the same, held by another start or the spacing, or with the emulator read stopped or unknown, the rung is held as before 0.12.139 (recovery_rung_skipped_start_held).",
+      "common_causes": "Memory is short while a stuck instance's ladder, its emulator running, climbs to its emulator restart.",
+      "handling": "The operation: nothing to do. If it repeats, free memory on the host or run fewer emulators; the credit is emulator_control.start_ramp_reserve_bytes (0 counts none)."
+    },
     "emulator_autostart_started": {
       "category": "info",
       "ladder_class": "none",
@@ -24522,9 +24551,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.128",
-      "description": "A restart of the emulator instance alias (an operator's, or the stuck-recovery ladder's emulator-restart rung) whose Stop's readiness wait expired still read the old emulator running at emulator_control.restart_exit_wait_ms, so the Runtime ended the instance's own emulator process pid (count 1), by its id and creation time (#503 EMU-UNSTOP; contracts/emulator-control.md, \"Restart\"): the one process of the emulator's image whose command line names the instance's number and no other, whose program lies under the installation's root and that was created before the Stop was sent. Its virtual machine, the host program, the services and every other instance's processes are never ended. The restart then reads the status again, for at most the same bound, and launches only once it reads stopped. A runtime.failed record under the instance and a daemon line.",
+      "description": "A restart of the emulator instance alias (an operator's, or the stuck-recovery ladder's emulator-restart rung) whose Stop's readiness wait expired still read the old emulator running at emulator_control.restart_exit_wait_ms, so the Runtime ended the instance's own emulator process pid (count 1), by its id and creation time (#503 EMU-UNSTOP; contracts/emulator-control.md, \"Restart\"): the one process of the emulator's image whose command line names the instance's number and no other, whose program lies under the installation's root and that was created before the Stop was sent. Its virtual machine, the host program, the services and every other instance's processes are never ended. The restart then reads the status again, for at most the same bound, and launches only once it reads stopped. A runtime.failed record under the instance and a daemon line. EMU-HANG H1 (since 0.12.139; the coordinator's rulings of 12-06): so does an automatic Stop (the idle action's stop_emulator, relief's stop among them) whose readiness wait expired; once its status then reads stopped the Stop counts as stopped, the idle action is done and the instance sleeps owing its wake.",
       "common_causes": "The vendor's stop did not stop the instance's emulator: it stopped answering (a hung guest, a display that no longer moves) and its process stayed.",
-      "handling": "Nothing to do when the restart that follows succeeds. When it fails emulator_restart_previous_instance_running with still_running, end the instance's virtual machine by hand. emulator_control.end_unstoppable_instance false turns the end off."
+      "handling": "Nothing to do when the restart, or the idle stop, that follows succeeds. When a restart fails emulator_restart_previous_instance_running, or an idle stop emulator_control_wait_timeout, with still_running, end the instance's virtual machine by hand. emulator_control.end_unstoppable_instance false turns the end off."
     },
     "emulator_watch_state_changed": {
       "category": "info",
@@ -24650,6 +24679,30 @@
       "description": "#486 ASLEEP-1 (register 1.497, ruling 6; contracts/runtime-config.md \"What wakes an idle instance\"): an idle wake started the instance's emulator (after stop_emulator, its configured start in effect; #486 ASLEEP-2, register 1.506, ruling 3: or its application, after close_app, its startup package having run to its end) and no scheduled task's run has been admitted on the instance since (a run admitted and then refused or failed counts; since 0.12.79 a fact refresh reading's admission does not), so the idle check that would have stopped that emulator, or closed that application, again does not: after stop_emulator, under auto it takes close_app at most, the lighter tiers as they are, and under stop_emulator it takes nothing; after close_app, under auto it takes the rest at home at most, and under close_app it takes nothing. Recorded once per such wake, the first time the check withholds the action (operation check_idle_instances): alias, idle_action (stop_emulator or close_app: the action the wake brought the instance back from, not taken again), idle_wake_cause (why the wake came), task_id (the task it named, with task_due) and at_unix_ms (when the wake was queued). A device_state_observed record under the instance and the same report line. The planner keeps the wake in memory only; a scheduled task's run admitted on the instance after it, a Runtime start and another idle configuration of the instance end it, and the action may be taken again (a catalog's activation ended it too until 0.12.79). #486 ASLEEP-3 (register 1.512, rulings 1 and 2, since 0.12.79): the action is withheld for the wake's hold alone, counted from this first check: the larger of twice the wake lead in effect of the action the wake brought the instance back from (idle.stop_emulator_wake_lead_ms or idle.close_app_wake_lead_ms) and 10 minutes, doubled for each consecutive unanswered wake of the instance before it, at most two hours (10 minutes, then 20, 40, 80 and 120 with the factory lead of 5 minutes or a lead of 0); next_eligible_unix_ms is its end, after which the check takes the action again as if no wake had been, its record an ordinary instance_idle_action. An answer of the wake ends the streak of unanswered wakes; a Runtime start forgets it.",
       "common_causes": "A task the instance was woken for could not be dispatched once the instance was prepared again: a gate that came between the wake and the end of its startup package, or (a known bound, register 1.497) a task whose trigger had not come when the plan set the wake and whose budget is still spent at the trigger's time, which wakes the instance at that time for nothing.",
       "handling": "Read the instance's schedule explanation for the named task: its why says what holds it. The emulator (after close_app, the application) keeps running until a scheduled run is admitted there or the hold ends at next_eligible_unix_ms; a person may stop it, or set idle.action, to end the wait at once."
+    },
+    "instance_idle_held_after_failed_stop": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "idle_action": "required",
+        "attempts": "required",
+        "next_eligible_unix_ms": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.139",
+      "description": "EMU-HANG H2 (the coordinator's rulings of 12-06; contracts/runtime-config.md \"What wakes an idle instance\"): the instance's idle stop_emulator failed (its own failure pair says why; relief's stop is that stop too), and the idle check holds every idle action of the instance back, and relief's stop of it, for a hold counted from the end of that failed stop: the larger of twice idle.stop_emulator_wake_lead_ms in effect and 10 minutes, doubled for each idle stop of the instance that failed in a row before it, at most two hours (10 minutes, then 20, 40, 80 and 120 with the factory lead of 5 minutes or a lead of 0). Recorded once per failed stop, the first time the check held an action back for it (operation check_idle_instances): alias, idle_action (the action the check would have taken: stop_emulator, or under auto the tier, close_app or return_home), attempts (the idle stops of the instance that failed in a row) and next_eligible_unix_ms (the hold's end, after which the check takes its action as before). The instance stays usable meanwhile: its failed stop leaves it as it is until work holds it, and only no Stop is sent. An idle stop done ends the streak; a Runtime start forgets it. A device_state_observed record under the instance and the same report line.",
+      "common_causes": "The instance's emulator stopped answering its vendor's stop (a hung guest) and its own emulator process could not be ended: several or none found, a process that could not be read, emulator_control.end_unstoppable_instance false, or the system refused the end; or another failure of the stop (a busy fence, a refused renewal).",
+      "handling": "Read the failed stop's emulator_control_wait_timeout (its instance_process_problem) or other failure under the instance. A person may restart the instance's emulator (actingctl emulator restart, which ends a hung emulator's own process), or set idle.action to keep it running; the check stops it again after next_eligible_unix_ms."
     },
     "run_duration_key_reserved": {
       "category": "error",

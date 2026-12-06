@@ -66,9 +66,13 @@
 //! - `end_unstoppable_instance` (default `true`): a restart whose old emulator still runs at
 //!   `restart_exit_wait_ms` ends the instance's one own emulator process and waits again, and every
 //!   Stop reads the instance's own processes first; `false` leaves both out, as before 0.12.128.
+//!   EMU-HANG H1 (0.12.139; the coordinator's rulings of 12-06): an automatic single Stop (the idle
+//!   action's `stop_emulator`, relief's among them) whose readiness wait expired waits and ends the
+//!   same way; with `false` it still waits, ends nothing, and fails with `unread`. A person's, an
+//!   agent's or the Lab's single `stop` never ends a process.
 //!
-//! Read at every Stop and at every such restart, so an instruction changes it while the Runtime
-//! runs. No per-instance form.
+//! Read at every Stop and at every such restart or automatic Stop, so an instruction changes it
+//! while the Runtime runs. No per-instance form.
 
 use crate::codes::ConfigValueProblem;
 use crate::effective::ConfigFailure;
@@ -110,6 +114,8 @@ pub const START_RAMP_MS: &str = "emulator_control.start_ramp_ms";
 pub const START_RAMP_RESERVE_BYTES: &str = "emulator_control.start_ramp_reserve_bytes";
 /// #503 EMU-UNSTOP: whether a restart whose old emulator still runs at `restart_exit_wait_ms` ends
 /// the instance's one own emulator process, and every Stop reads the instance's processes first.
+/// EMU-HANG H1: also an automatic single Stop (the idle action's `stop_emulator`) whose readiness
+/// wait expired.
 pub const END_UNSTOPPABLE_INSTANCE: &str = "emulator_control.end_unstoppable_instance";
 
 /// The smallest `restart_exit_wait_ms`: one second.

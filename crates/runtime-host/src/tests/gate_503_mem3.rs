@@ -54,23 +54,23 @@ use actingcommand_scheduler::ClaimKind;
 use serde_json::{Value, json};
 
 const A: &str = "mem3.instance.a";
-const B: &str = "mem3.instance.b";
-const C: &str = "mem3.instance.c";
-const GIB: u64 = 1 << 30;
+pub(super) const B: &str = "mem3.instance.b";
+pub(super) const C: &str = "mem3.instance.c";
+pub(super) const GIB: u64 = 1 << 30;
 /// The scripted commit limit.
-const LIMIT: u64 = 100 * GIB;
+pub(super) const LIMIT: u64 = 100 * GIB;
 /// `emulator_control.start_commit_reserve_bytes`'s default.
-const RESERVE: u64 = 17_179_869_184;
+pub(super) const RESERVE: u64 = 17_179_869_184;
 /// `emulator_control.start_spacing_ms`'s default.
-const SPACING_MS: u64 = 30_000;
+pub(super) const SPACING_MS: u64 = 30_000;
 /// How often the start gate reads the commit while it holds a claim (#503 MEM).
 const GATE_READ_MS: u64 = 5_000;
 /// The manual clock's Unix reading at the start.
-const NOW: u64 = 1_000_000;
+pub(super) const NOW: u64 = 1_000_000;
 const MINUTE_MS: u64 = 60_000;
 /// How far the manual clock moves before a drill, as a real host's clock moves between a start's
 /// records and a Stop's.
-const LATER_MS: u64 = 1_000;
+pub(super) const LATER_MS: u64 = 1_000;
 /// The idle actions of the instances here.
 const STOP: &str = "stop_emulator";
 const CLOSE: &str = "close_app";
@@ -84,13 +84,13 @@ const GATE_CODES: [HostCode; 3] = [
 /// The commit seam: the first reads answer `script` in order (`Some` an available commit of
 /// `LIMIT`, `None` a failed read, `performance_memory_status_failed`), every later one `available`
 /// of `LIMIT`; each read is counted in `reads`.
-struct Commit {
-    available: Arc<AtomicU64>,
-    reads: Arc<AtomicUsize>,
-    seam: CommitSampleForTest,
+pub(super) struct Commit {
+    pub(super) available: Arc<AtomicU64>,
+    pub(super) reads: Arc<AtomicUsize>,
+    pub(super) seam: CommitSampleForTest,
 }
 
-fn commit_at(bytes: u64) -> Commit {
+pub(super) fn commit_at(bytes: u64) -> Commit {
     commit_scripted(Vec::new(), bytes)
 }
 
@@ -121,7 +121,7 @@ fn commit_scripted(script: Vec<Option<u64>>, then: u64) -> Commit {
     }
 }
 
-fn reads(commit: &Commit) -> usize {
+pub(super) fn reads(commit: &Commit) -> usize {
     commit.reads.load(Ordering::Acquire)
 }
 
@@ -180,7 +180,7 @@ fn mem3_manifest(entries: &[(InstanceId, &str)], section: Value) -> RuntimeConfi
 /// started by the Runtime; one with an idle action names it and `start_emulator` in the
 /// configuration and has a startup package, one without names neither and has none. `section`
 /// adds to the `emulator_control` section and `adjust` to the host's configuration.
-fn mem3_host(
+pub(super) fn mem3_host(
     root: &TempDir,
     clock: &Arc<ManualRuntimeClock>,
     commit: &Commit,
@@ -227,14 +227,14 @@ fn mem3_host(
 
 /// A person's device drill of `alias`'s ladder, waited out as the drill gates wait for one: its
 /// `recovery_ladder_finished` recorded and its key released. The ladder's own records.
-fn drill(host: &RuntimeHost, alias: &str, connection: u64) -> Vec<PersistedEvent> {
+pub(super) fn drill(host: &RuntimeHost, alias: &str, connection: u64) -> Vec<PersistedEvent> {
     let ladder = drill_sent(host, alias, connection);
     drill_ended(host, alias, ladder)
 }
 
 /// A person's device drill of `alias`'s ladder, sent: its receipt, completed once the drill is
 /// admitted and its claim queued, names the ladder's request.
-fn drill_sent(host: &RuntimeHost, alias: &str, connection: u64) -> RequestId {
+pub(super) fn drill_sent(host: &RuntimeHost, alias: &str, connection: u64) -> RequestId {
     let receipt = send(
         host,
         RuntimeOperation::DrillRecoveryLadder {
@@ -256,7 +256,11 @@ fn drill_sent(host: &RuntimeHost, alias: &str, connection: u64) -> RequestId {
 
 /// The drill `ladder` of `alias`, waited out: its `recovery_ladder_finished` recorded and the
 /// instance's key released. The ladder's own records.
-fn drill_ended(host: &RuntimeHost, alias: &str, ladder: RequestId) -> Vec<PersistedEvent> {
+pub(super) fn drill_ended(
+    host: &RuntimeHost,
+    alias: &str,
+    ladder: RequestId,
+) -> Vec<PersistedEvent> {
     wait_until("the drill's end and its release", || {
         ladder_finished(&of_request(host, ladder)).is_some()
             && host
@@ -271,7 +275,7 @@ fn drill_ended(host: &RuntimeHost, alias: &str, ladder: RequestId) -> Vec<Persis
 /// The next emulator control `action` of any emulator-restart rung waits, just before it is driven
 /// (on the ladder's worker, which holds the instance's key and admission guard), until the test
 /// lets it go: the first receiver says it got there, the sender lets it go.
-fn hold_rung_before(
+pub(super) fn hold_rung_before(
     host: &RuntimeHost,
     action: EmulatorInstanceAction,
 ) -> (mpsc::Receiver<()>, mpsc::Sender<()>) {
@@ -323,7 +327,7 @@ fn configure_key(host: &RuntimeHost, key: &str, value: Value, connection: u64) {
 }
 
 /// The emulator rung's `recovery_rung_finished` among `events`: its result and its outcome.
-fn emulator_rung(events: &[PersistedEvent]) -> (RecoveryRungOutcome, Option<Outcome>) {
+pub(super) fn emulator_rung(events: &[PersistedEvent]) -> (RecoveryRungOutcome, Option<Outcome>) {
     phases(events)
         .into_iter()
         .find_map(|(_, phase)| match phase {
@@ -362,7 +366,7 @@ fn held_after_the_stop(events: &[PersistedEvent]) -> Outcome {
 
 /// The emulator rung's outcome among `events`, skipped with `recovery_rung_skipped_start_held`:
 /// what held its Start.
-fn held_before_the_stop(events: &[PersistedEvent]) -> Outcome {
+pub(super) fn held_before_the_stop(events: &[PersistedEvent]) -> Outcome {
     let (result, outcome) = emulator_rung(events);
     assert_eq!(result, RecoveryRungOutcome::Skipped, "{outcome:?}");
     let outcome = outcome.expect("the rung's outcome");
@@ -375,7 +379,7 @@ fn held_before_the_stop(events: &[PersistedEvent]) -> Outcome {
 
 /// Whether the emulator rung among `events` restarted the emulator as before this slice: neither
 /// skipped nor ended by the gate.
-fn restarted(events: &[PersistedEvent]) -> bool {
+pub(super) fn restarted(events: &[PersistedEvent]) -> bool {
     let (result, outcome) = emulator_rung(events);
     let gate = |outcome: &Outcome| {
         outcome.is(HostCode::RecoveryRungSkippedStartHeld)
@@ -385,7 +389,7 @@ fn restarted(events: &[PersistedEvent]) -> bool {
 }
 
 /// `outcome` is `recovery_emulator_start_commit_short` with the read `available` and the reserve.
-fn assert_commit_short(outcome: &Outcome, available: u64) {
+pub(super) fn assert_commit_short(outcome: &Outcome, available: u64) {
     assert!(
         outcome.is(HostCode::RecoveryEmulatorStartCommitShort),
         "{outcome:?}"
@@ -399,7 +403,11 @@ fn assert_commit_short(outcome: &Outcome, available: u64) {
 }
 
 /// The ladder's end among `events`: exhausted, at `severity`, with `code` as its outcome.
-fn assert_ladder_end(events: &[PersistedEvent], severity: EventSeverity, code: HostCode) {
+pub(super) fn assert_ladder_end(
+    events: &[PersistedEvent],
+    severity: EventSeverity,
+    code: HostCode,
+) {
     let (finished, result, _) = ladder_finished(events).expect("the ladder's end");
     assert_eq!(result, RecoveryLadderOutcome::Exhausted);
     assert_eq!(finished.severity(), severity);
@@ -407,13 +415,13 @@ fn assert_ladder_end(events: &[PersistedEvent], severity: EventSeverity, code: H
 }
 
 /// One `runtime.failed` record of the start gate.
-struct GateRecord {
-    instance: Option<InstanceId>,
-    outcome: Outcome,
+pub(super) struct GateRecord {
+    pub(super) instance: Option<InstanceId>,
+    pub(super) outcome: Outcome,
 }
 
 /// The start gate's `runtime.failed` records of `code`, in ledger order.
-fn gate_records(host: &RuntimeHost, code: HostCode) -> Vec<GateRecord> {
+pub(super) fn gate_records(host: &RuntimeHost, code: HostCode) -> Vec<GateRecord> {
     host.query_persisted_events_for_test(EventQuery::default())
         .expect("ledger events")
         .iter()
@@ -430,7 +438,7 @@ fn gate_records(host: &RuntimeHost, code: HostCode) -> Vec<GateRecord> {
 }
 
 /// How many records of the start gate's three codes the ledger holds.
-fn gate_count(host: &RuntimeHost) -> usize {
+pub(super) fn gate_count(host: &RuntimeHost) -> usize {
     GATE_CODES
         .iter()
         .map(|code| gate_records(host, *code).len())
@@ -474,7 +482,7 @@ fn await_started(host: &RuntimeHost, alias: &str) -> Vec<Outcome> {
 
 /// When the latest emulator Start returned, as the spacing reads it (a pass of the rung's ask
 /// stamps it too).
-fn stamp(host: &RuntimeHost) -> Option<u64> {
+pub(super) fn stamp(host: &RuntimeHost) -> Option<u64> {
     host.emulator_start_returned_for_test()
         .expect("the start gate's memory")
 }
@@ -969,7 +977,7 @@ fn mem3_7_an_instance_asleep_after_close_app_is_skipped_before_its_stop_and_rest
 
 /// `held`, what held a rung, is `recovery_emulator_start_behind_another` without `retry_after_ms`:
 /// held as behind another start under way, not by the spacing.
-fn assert_behind_a_start_under_way(held: &Outcome) {
+pub(super) fn assert_behind_a_start_under_way(held: &Outcome) {
     assert!(
         held.is(HostCode::RecoveryEmulatorStartBehindAnother),
         "{held:?}"
@@ -980,7 +988,12 @@ fn assert_behind_a_start_under_way(held: &Outcome) {
 
 /// With A's or B's rung held just before its Start and C's emulator stopped by a person: C's
 /// automatic start, its turn taken, reads the commit and is held, telling nothing.
-fn automatic_start_held(host: &RuntimeHost, commit: &Commit, c_state: &FakeState, connection: u64) {
+pub(super) fn automatic_start_held(
+    host: &RuntimeHost,
+    commit: &Commit,
+    c_state: &FakeState,
+    connection: u64,
+) {
     stop(host, C, connection);
     let before = reads(commit);
     host.enqueue_emulator_autostart().expect("enqueue");
@@ -999,7 +1012,7 @@ fn automatic_start_held(host: &RuntimeHost, commit: &Commit, c_state: &FakeState
 
 /// The rung's Start returned at 1 s and stamped the spacing: C's automatic start is held at
 /// 29 999 ms after it and starts at 30 000 ms.
-fn automatic_start_spaced_from_the_rung(
+pub(super) fn automatic_start_spaced_from_the_rung(
     host: &RuntimeHost,
     clock: &ManualRuntimeClock,
     commit: &Commit,
