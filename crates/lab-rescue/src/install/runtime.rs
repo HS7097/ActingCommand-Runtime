@@ -130,7 +130,9 @@ impl RuntimeSeen {
 /// the snapshot's records by [`config_seen`], the key the contract's, which the runtime host writes
 /// by. Workflow #513 B1-3b (the coordinator's ruling 93): and the aliases the held pauses' fact
 /// (`host.scheduling_pause`, [`SCHEDULING_PAUSE_FACT_KEY`]) has an instance row of (`paused`), the
-/// pause table a removal's checks find no row of its alias in.
+/// pause table a removal's checks find no row of its alias in; fix round 1 (ruling 102): `None`
+/// when the snapshot holds no such fact or one whose shape does not read ([`pause_rows`]), which
+/// fails that check as unread.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct ConfigSeen {
     pub(crate) instructions: Vec<(String, String)>,
@@ -139,15 +141,38 @@ pub(crate) struct ConfigSeen {
     pub(crate) instruction_rows: Vec<Value>,
     pub(crate) selection: Option<String>,
     pub(crate) links: BTreeMap<String, String>,
-    pub(crate) paused: BTreeSet<String>,
+    pub(crate) paused: Option<BTreeSet<String>>,
 }
 
 /// Workflow #513 B1-3b: the runtime fact of the held scheduling pauses (`contracts/scheduling-pause.md`,
 /// "Persistence, no expiry"; scope Runtime, a record list, one row per held pause, an instance's
 /// row naming it by `instance_alias`), as the runtime host writes it.
-const SCHEDULING_PAUSE_FACT_KEY: &str = "host.scheduling_pause";
-/// The member of a pause row that names its instance (absent on the global pause's row).
+pub(crate) const SCHEDULING_PAUSE_FACT_KEY: &str = "host.scheduling_pause";
+/// The members of a pause row that say its scope (`instance` or `global`) and name its instance
+/// (absent on the global pause's row).
+const PAUSE_ROW_SCOPE: &str = "scope";
 const PAUSE_ROW_ALIAS: &str = "instance_alias";
+
+/// Workflow #513 B1-3b fix round 1 (the coordinator's ruling 102): the aliases the held pauses'
+/// fact's value `value` has an instance row of; `None` when its shape does not read: a value that
+/// is no record list, a row whose `scope` is neither `instance` nor `global`, an instance row
+/// without its alias as text.
+pub(crate) fn pause_rows(value: &FactValue) -> Option<BTreeSet<String>> {
+    let FactValue::RecordList(rows) = value else {
+        return None;
+    };
+    let mut paused = BTreeSet::new();
+    for row in rows {
+        match scalar_text(row.get(PAUSE_ROW_SCOPE)).as_deref() {
+            Some("instance") => {
+                paused.insert(scalar_text(row.get(PAUSE_ROW_ALIAS))?);
+            }
+            Some("global") => {}
+            _ => return None,
+        }
+    }
+    Some(paused)
+}
 
 /// Workflow #513 B1-H2 fix round 1 (the coordinator's ruling 64 of 12-05): what the records of a
 /// runtime fact snapshot say of the configuration ([`ConfigSeen`]), with nothing else read: each
@@ -163,6 +188,11 @@ pub(crate) fn config_seen(records: &[RuntimeFactRecord]) -> Result<ConfigSeen, O
             && let Ok(Value::String(id)) = serde_json::to_value(instance_id)
         {
             seen.links.insert(id, state.clone());
+            continue;
+        }
+        // Workflow #513 B1-3b fix round 1 (ruling 102): the held pauses, read whole or not at all.
+        if record.key == SCHEDULING_PAUSE_FACT_KEY {
+            seen.paused = pause_rows(&record.value);
             continue;
         }
         let FactValue::RecordList(rows) = &record.value else {
@@ -199,12 +229,6 @@ pub(crate) fn config_seen(records: &[RuntimeFactRecord]) -> Result<ConfigSeen, O
         {
             // Workflow #513 B1-2: the file the Runtime uses.
             seen.selection = scalar_text(row.get("config_sha256"));
-        } else if record.key == SCHEDULING_PAUSE_FACT_KEY {
-            // Workflow #513 B1-3b: each instance a held pause's row names.
-            seen.paused.extend(
-                rows.iter()
-                    .filter_map(|row| scalar_text(row.get(PAUSE_ROW_ALIAS))),
-            );
         }
     }
     seen.instructions.sort();

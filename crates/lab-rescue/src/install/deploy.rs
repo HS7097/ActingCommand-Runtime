@@ -1211,6 +1211,13 @@ pub(crate) fn owned_hold(
             if global.is_some() {
                 found.global = global;
             }
+            // Workflow #513 B1-3b (the coordinator's ruling 103): and the target an `instance
+            // remove`'s `op resume` held again with the reason, which its step `apply_change`
+            // records (`super::instance_change::repaused_target`).
+            if let Some(target) = super::instance_change::repaused_target(journal) {
+                found.intended.insert(target.clone());
+                found.paused.insert(target);
+            }
         }
     }
     Ok(owned)
@@ -1230,29 +1237,24 @@ pub(crate) fn hand_back_own(
     notes: &mut Vec<Outcome>,
     runtime_down: bool,
 ) -> Result<Map<String, Value>, Outcome> {
-    hand_back_own_at(operation, &loaded.state_root, notes, runtime_down, &[])
+    hand_back_own_at(operation, &loaded.state_root, notes, runtime_down)
 }
 
-/// [`hand_back_own`] to the Runtime of `state_root`. Workflow #513 B1-3b: the instances `also`
-/// count as paused by the hold besides those its journals record (`instance remove`'s target, which
-/// its `op resume` may have held again and whose pause step's record its undo sets aside first,
-/// `super::instance_change`), so their pause with the hold's reason, and only such a pause, is
-/// handed back too; every other call passes none.
+/// [`hand_back_own`] to the Runtime of `state_root` (Workflow #513 B1-3b: `instance remove`'s
+/// refused apply and its undo, which hold no loaded root of their own there).
 pub(crate) fn hand_back_own_at(
     operation: &Operation<'_>,
     state_root: &Path,
     notes: &mut Vec<Outcome>,
     runtime_down: bool,
-    also: &[String],
 ) -> Result<Map<String, Value>, Outcome> {
     let command = operation.journal().kind.location();
     let paths = operation.paths().clone();
     let Some(reason) = hold_of(operation.journal()) else {
         return Ok(hold_kept(&paths, None, runtime_down));
     };
-    let mut owned = owned_hold(operation.host(), &paths, &reason, Some(operation.journal()))?
+    let owned = owned_hold(operation.host(), &paths, &reason, Some(operation.journal()))?
         .unwrap_or_default();
-    owned.paused.extend(also.iter().cloned());
     match hold::release_own(
         operation.host().runtime(),
         state_root,
@@ -1282,6 +1284,17 @@ pub(crate) fn hand_back_own_at(
             Ok(hold_kept(&paths, Some(&reason), runtime_down))
         }
     }
+}
+
+/// Workflow #513 B1-3b (the coordinator's ruling 100): whether the answer's members a hand-back gave
+/// ([`hand_back_own_at`]) say the hold was handed back (`hold.kept` false); a hand-back the Runtime
+/// did not take keeps it.
+pub(crate) fn handed_back(members: &Map<String, Value>) -> bool {
+    members
+        .get("hold")
+        .and_then(|hold| hold.get("kept"))
+        .and_then(Value::as_bool)
+        == Some(false)
 }
 
 fn release_hold(

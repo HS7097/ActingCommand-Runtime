@@ -5,7 +5,8 @@
 //! one instance taken out of the root's configuration in one candidate, which the module then
 //! commits to a running Runtime without a restart (`crate::rescue`, `super::instance_change`). No
 //! restart path is this command's: what the Runtime does not take without a restart is refused,
-//! naming `config replace` of the candidate ([`way_out`]).
+//! naming `config replace` of the candidate ([`way_out`]) while the live file is still the one it
+//! was composed from (fix round 1, ruling 101).
 //!
 //! - **What is asked** ([`Asked`]): the alias, required, of the alias's form (`unusable`
 //!   otherwise).
@@ -14,8 +15,9 @@
 //!   id or without its row of `policy.facts.instances`, which gives its game and server (`alias`,
 //!   `config_key`); a configuration without either list (`config_key`).
 //! - **The candidate** ([`compose`]): the live file's document without the instance's entry and its
-//!   row, every other member as it was, in its order, with the live file's line ends (ruling 89:
-//!   nothing else of the file is changed; a rule that still names the alias is the dry run's to
+//!   row, every other member as it was, in its order, with the live file's line ends (ruling 89, as
+//!   ruling 106 reads it: every other value and the members' order unchanged; the file is written
+//!   whole, as `instance add` writes its own; a rule that still names the alias is the dry run's to
 //!   refuse).
 //! - **Its record** ([`Removed::value`]): the alias, the instance id, the game and the server by its
 //!   row, those members of its entry `instance add` takes again (its index, its two backends, its
@@ -180,12 +182,27 @@ pub(crate) fn compose(paths: &Paths, loaded: &Loaded, asked: &Asked) -> Result<C
 
 /// Ruling 88: the way out a refusal of the removal names, beside the answer's other members: `config
 /// replace` of `candidate`, the configuration without the instance, which takes the restart path
-/// (`next.config_replace`, the rescue row's words).
-pub(crate) fn way_out(candidate: &Path) -> Map<String, Value> {
+/// (`next.config_replace`, the rescue row's words). Fix round 1 (the coordinator's ruling 101): the
+/// candidate holds only for the live file it was composed from (as `loaded` read it), so the way out
+/// is named only while the live file is still that one; else `config_base_changed` naming it, and
+/// no way out.
+pub(crate) fn way_out(
+    paths: &Paths,
+    loaded: &Loaded,
+    candidate: &Path,
+) -> Result<Map<String, Value>, Outcome> {
+    let live = paths.config();
+    let base = loaded
+        .config_sha256
+        .strip_prefix("sha256:")
+        .unwrap_or(&loaded.config_sha256);
+    if !files::sha256_file(&live).is_ok_and(|(sha256, _)| sha256 == base) {
+        return Err(super::refusal(REMOVE, InstallRefusal::ConfigBaseChanged).path(&live));
+    }
     let mut members = Map::new();
     members.insert(
         "next".to_owned(),
         json!({"config_replace": ["config", "replace", files::plain(candidate)]}),
     );
-    members
+    Ok(members)
 }

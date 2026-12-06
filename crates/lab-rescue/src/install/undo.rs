@@ -191,10 +191,10 @@ pub(crate) fn undo(words: &[&str], host: &dyn Host, face: super::Face) -> Result
     // while its apply was not sent: once sent, answered or not, only removing the instance takes it
     // back (`change_applied`). Fix round 1 (rulings 35 and 36): unless the apply took no effect
     // (refused), or no Runtime runs (judged by the stopped rule): then the swap is put back.
-    // Workflow #513 B1-3b (the coordinator's ruling 95): `instance remove`'s alike, but once its
-    // apply was sent it is refused whatever runs, naming `instance add` again; before, the pause
-    // its hold set on its target is handed back once the file is (`removal`: its Runtime's state
-    // root and the target).
+    // Workflow #513 B1-3b (the coordinator's rulings 95, 104 and 105): `instance remove`'s alike,
+    // but once its apply was sent, or while a Runtime runs on its new file already, it is refused
+    // whatever runs, its `next` the way on (`instance_change::way_back`); before, the pause its hold
+    // set on its target is handed back once the file is (`removal`: its Runtime's state root).
     let mut removal = None;
     let _hot_lock = if kind == OperationKind::ConfigReplace
         && super::instance_change::is_hot(operation.journal())
@@ -204,13 +204,14 @@ pub(crate) fn undo(words: &[&str], host: &dyn Host, face: super::Face) -> Result
         let lock = WriterLock::take(&paths, lock_wait_ms, UNDO)?;
         operation = Operation::load(host, &paths, operation_id, UNDO)?;
         if let Err(refusal) = super::instance_change::undo_allowed(&operation, &state_root) {
-            return match super::instance_change::way_back(&operation) {
+            return match super::instance_change::way_back(&operation, &refusal) {
                 Some(next) => Answer::new(refusal).with("next", next),
                 None => Err(refusal),
             };
         }
-        removal = super::instance_change::removal_target(operation.journal())
-            .map(|target| (state_root, target));
+        if super::instance_change::removes(operation.journal()) {
+            removal = Some(state_root);
+        }
         Some(lock)
     } else {
         None
@@ -330,7 +331,14 @@ pub(crate) fn undo(words: &[&str], host: &dyn Host, face: super::Face) -> Result
     let mut kept = Vec::new();
     let steps = operation.journal().steps.clone();
     let previous = operation.journal().previous.clone();
+    // Workflow #513 B1-3b (the coordinator's ruling 100): a removal's pause step is left as it is
+    // here, its record whole; it is recorded undone only once its pause is handed back (below).
+    let mut held_step = None;
     for step in reversed_steps(&steps) {
+        if removal.is_some() && step.kind == StepKind::Pause {
+            held_step = Some(step.n);
+            continue;
+        }
         let evidence = reverse_step(&operation, step, &previous, ms2)
             .map_err(|cause| operation.interrupted(cause))?;
         kept.extend(evidence.iter().cloned());
@@ -354,18 +362,33 @@ pub(crate) fn undo(words: &[&str], host: &dyn Host, face: super::Face) -> Result
             }
         }
     }
-    // Workflow #513 B1-3b (the coordinator's ruling 95): an `instance remove` undone before its apply
-    // was sent hands back the pause its hold set, the file back first; a hand-back the Runtime does
-    // not take keeps it (`hold` `kept: true`, its failure a note, `next` its `release-hold`).
+    // Workflow #513 B1-3b (the coordinator's rulings 95 and 100): an `instance remove` undone before
+    // its apply was sent hands back the pause its hold set once the file is back, then records its
+    // pause step undone (its record kept, `kept` beside it). A hand-back the Runtime does not take
+    // (none answers) leaves the step done and its record whole, so that `release-hold` of the
+    // reason still finds the pause as the module's own: the answer says it stays (`hold` `kept:
+    // true`, its failure a note, `next` its `release-hold`).
     let handed = match &removal {
-        Some((state_root, target)) => super::deploy::hand_back_own_at(
-            &operation,
-            state_root,
-            &mut notes,
-            false,
-            std::slice::from_ref(target),
-        )
-        .map_err(|cause| operation.interrupted(cause))?,
+        Some(state_root) => {
+            let handed = super::deploy::hand_back_own_at(&operation, state_root, &mut notes, false)
+                .map_err(|cause| operation.interrupted(cause))?;
+            if let Some(n) = held_step
+                && super::deploy::handed_back(&handed)
+            {
+                let mut evidence = steps[n - 1]
+                    .evidence
+                    .clone()
+                    .filter(Value::is_object)
+                    .unwrap_or_else(|| json!({}));
+                evidence["kept"] = json!([]);
+                operation
+                    .undone(n, Some(evidence))
+                    .map_err(|cause| operation.interrupted(cause))?;
+                host.after_undone(operation.id(), n)
+                    .map_err(|cause| operation.interrupted(cause))?;
+            }
+            handed
+        }
         None => Map::new(),
     };
     let operation_id = operation.id().to_owned();

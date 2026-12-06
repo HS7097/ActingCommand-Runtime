@@ -29,11 +29,21 @@
 //   `b13b_t10_op_resume_with_no_runtime_ends_by_what_the_journal_holds` (ruling 94);
 // - `b13b_t11_undo_before_the_apply_puts_the_file_back_and_releases_the_pause`,
 //   `b13b_t12_undo_after_the_apply_is_refused_while_the_runtime_runs`,
-//   `b13b_t13_undo_after_the_apply_is_refused_with_no_runtime` (ruling 95);
+//   `b13b_t13_undo_after_the_apply_is_refused_with_no_runtime` (ruling 95; fix round 1, ruling
+//   105: the refusal names `op resume` of an unfinished operation, `instance add` of an ended one);
 // - `b13b_t14_a_live_file_changed_since_the_candidate_refuses_and_releases_the_pause` (ruling 90);
 // - `b13b_t15_an_alias_the_configuration_has_not_is_refused`;
 // - `b13b_t16_a_target_paused_by_another_party_keeps_that_pause` (ruling 98): done, no row of the
 //   operation left; refused, the other party's pause not released.
+// Fix round 1 (the coordinator's rulings 100 to 105):
+// - `b13b_t17_an_undo_with_no_runtime_keeps_the_pause_for_release_hold` (ruling 100): the undo with
+//   no Runtime puts the file back and keeps the pause step whole; a Runtime started again holds the
+//   target, `release-hold` hands it back, and a new removal is not refused;
+// - `b13b_t18_a_way_out_is_named_only_for_the_live_file_it_was_composed_from` (ruling 101);
+// - `b13b_t19_the_held_pauses_fact_is_read_whole_or_reported_unread` (ruling 102): a row, no row,
+//   an empty table, the fact absent, and shapes that do not read;
+// - `b13b_t20_a_pause_op_resume_set_again_is_handed_back_by_release_hold` (ruling 103);
+// - `b13b_t21_undo_is_refused_once_the_runtime_runs_on_the_new_file` (rulings 104 and 105).
 // The machine is the fake host of `fixture.rs` with its fake Runtime and fake clock: no device, no
 // emulator, no sleep; every root is a temporary folder with neutral files.
 
@@ -42,10 +52,15 @@ use super::fixture::{
     word, write_json,
 };
 use super::host::RunningImage;
+use super::runtime::config_seen;
 use crate::agent_channel::Answer as Answered;
 use crate::rescue::{self, Context};
+use actingcommand_contract::{
+    FactScalar, FactValue, OriginModule, RuntimeFactRecord, RuntimeFactScope,
+};
 use actingcommand_lab_ops::initiator::Initiator;
 use serde_json::{Map, Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
@@ -1010,9 +1025,10 @@ fn b13b_t11_undo_before_the_apply_puts_the_file_back_and_releases_the_pause() {
     assert!(!unfinished(&root));
 }
 
-/// Ruling 95: the undo of the removal `id` of `root` refused `change_applied`, naming `instance
-/// add` again, with nothing moved.
-fn assert_undo_refused(host: &FakeHost, root: &Path, id: &str) {
+/// Ruling 95: the undo of the removal `id` of `root` refused `change_applied`, with nothing moved.
+/// Fix round 1 (ruling 105): naming `op resume` of the operation while it is unfinished, and
+/// `instance add` again once it `ended`.
+fn assert_undo_refused(host: &FakeHost, root: &Path, id: &str, ended: bool) {
     let halfway = tree(root);
     let (refused, exit) = rescue_line(host, root, "undo", json!({"op": id}));
     assert_eq!(exit, 1, "{refused}");
@@ -1029,25 +1045,34 @@ fn assert_undo_refused(host: &FakeHost, root: &Path, id: &str) {
     );
     assert_eq!(top_value(&refused, "alias"), TARGET, "{refused}");
     assert_eq!(top_value(&refused, "install_operation_id"), id, "{refused}");
-    assert_eq!(
-        refused["next"]["instance_add"],
-        json!([
-            "instance",
-            "add",
-            TARGET,
-            "--game",
-            GAME,
-            "--server",
-            SERVER,
-            "--mumu-index",
-            "0",
-            "--touch-backend",
-            "neutral-touch",
-            "--capture-backend",
-            "neutral-capture"
-        ]),
-        "{refused}"
-    );
+    if ended {
+        assert_eq!(
+            refused["next"]["instance_add"],
+            json!([
+                "instance",
+                "add",
+                TARGET,
+                "--game",
+                GAME,
+                "--server",
+                SERVER,
+                "--mumu-index",
+                "0",
+                "--touch-backend",
+                "neutral-touch",
+                "--capture-backend",
+                "neutral-capture"
+            ]),
+            "{refused}"
+        );
+    } else {
+        assert_eq!(
+            refused["next"]["resume"],
+            json!(["op", "resume", id]),
+            "{refused}"
+        );
+        assert!(refused["next"].get("instance_add").is_none(), "{refused}");
+    }
     assert_eq!(tree(root), halfway);
 }
 
@@ -1083,10 +1108,10 @@ fn b13b_t12_undo_after_the_apply_is_refused_while_the_runtime_runs() {
     let host = FakeHost::new(&temp.path().join("work-lost"));
     let other = FakeHost::new(&temp.path().join("work-done"));
     let [(lost, lost_id), (done, done_id)] = sent_removals(temp.path(), &host, &other);
-    assert_undo_refused(&host, &lost, &lost_id);
+    assert_undo_refused(&host, &lost, &lost_id, false);
     assert!(unfinished(&lost));
     assert_eq!(host.runtime.pause_of(TARGET).as_deref(), Some(REMOVING));
-    assert_undo_refused(&other, &done, &done_id);
+    assert_undo_refused(&other, &done, &done_id, true);
     assert!(!unfinished(&done));
 }
 
@@ -1098,9 +1123,9 @@ fn b13b_t13_undo_after_the_apply_is_refused_with_no_runtime() {
     let [(lost, lost_id), (done, done_id)] = sent_removals(temp.path(), &host, &other);
     host.runtime.running.set(false);
     other.runtime.running.set(false);
-    assert_undo_refused(&host, &lost, &lost_id);
+    assert_undo_refused(&host, &lost, &lost_id, false);
     assert!(unfinished(&lost));
-    assert_undo_refused(&other, &done, &done_id);
+    assert_undo_refused(&other, &done, &done_id, true);
     assert!(!unfinished(&done));
 }
 
@@ -1239,4 +1264,312 @@ fn b13b_t16_a_target_paused_by_another_party_keeps_that_pause() {
         bytes
     );
     assert!(!unfinished(&root));
+}
+
+/// Lifts another party's pause of `alias` in the fake Runtime (its owner resumed it).
+fn lift(host: &FakeHost, alias: &str) {
+    for instance in host.runtime.instances.borrow_mut().iter_mut() {
+        if instance.alias == alias {
+            instance.pause = None;
+        }
+    }
+}
+
+#[test]
+fn b13b_t17_an_undo_with_no_runtime_keeps_the_pause_for_release_hold() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let root = running(temp.path(), "undo-stopped", &host, APPLIES);
+    let bytes = fs::read(root.join("actingd.config.json")).expect("the configuration");
+    let before = journals(&root);
+    // Stopped once the swap (step 3) is done, the apply not sent; then the Runtime stops too.
+    host.crash_after.set(Some(3));
+    let (line, exit) = remove(&host, &root);
+    assert_ne!(exit, 0, "{line}");
+    let written = new_journals(&root, &before);
+    assert_eq!(written.len(), 1, "{written:?}");
+    let id = written[0].0.clone();
+    host.runtime.running.set(false);
+
+    // Ruling 100: the file back; no Runtime takes the hand-back, so the hold stays and the pause
+    // step keeps its record, not undone.
+    let (undone, exit) = rescue_line(&host, &root, "undo", json!({"op": id.clone()}));
+    assert_eq!(exit, 0, "{undone}");
+    assert_eq!(top_code(&undone), "install_command_done", "{undone}");
+    assert_eq!(top_value(&undone, "operation"), "install_undo", "{undone}");
+    assert_eq!(
+        fs::read(root.join("actingd.config.json")).expect("the configuration"),
+        bytes
+    );
+    assert_eq!(undone["hold"]["reason"], REMOVING, "{undone}");
+    assert_eq!(undone["hold"]["kept"], json!(true), "{undone}");
+    assert_eq!(
+        undone["next"]["release_hold"],
+        json!(["release-hold", REMOVING]),
+        "{undone}"
+    );
+    assert!(!unfinished(&root));
+    let journal = journal_of(&root, &id);
+    let pause = step_of(&journal, "pause");
+    assert_eq!(pause["state"], "done", "{journal}");
+    assert_eq!(
+        pause["evidence"]["drained"][0]["alias"], TARGET,
+        "{journal}"
+    );
+    assert_eq!(
+        step_of(&journal, "swap_file")["state"],
+        "undone",
+        "{journal}"
+    );
+
+    // A Runtime started again on the old file holds the target with the removal's reason;
+    // `release-hold` of it hands it back as the module's own.
+    host.runtime.restart_restored();
+    assert_eq!(host.runtime.pause_of(TARGET).as_deref(), Some(REMOVING));
+    let (released, exit) = rescue_line(&host, &root, "release-hold", json!({"reason": REMOVING}));
+    assert_eq!(exit, 0, "{released}");
+    assert_eq!(top_code(&released), "install_command_done", "{released}");
+    assert_eq!(host.runtime.pause_of(TARGET), None);
+    assert!(registered(&host, TARGET));
+
+    // A new removal is not refused `hold_not_owned`.
+    let (again, exit) = remove(&host, &root);
+    assert_eq!(exit, 0, "{again}");
+    assert_eq!(top_code(&again), "install_command_done", "{again}");
+    assert!(!registered(&host, TARGET));
+}
+
+#[test]
+fn b13b_t18_a_way_out_is_named_only_for_the_live_file_it_was_composed_from() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let root = running(temp.path(), "moved", &host, APPLIES);
+    let config = root.join("actingd.config.json");
+    let mut changed = fs::read(&config).expect("the configuration");
+    changed.push(b'\n');
+    let before = journals(&root);
+    // Another hand changes the live file once the candidate is composed; the dry run is then
+    // refused with a problem the restart path answers.
+    let hook: OnceHook = {
+        let config = config.clone();
+        Box::new(move || touch(&config))
+    };
+    *host.programs.on_check_config.borrow_mut() = Some(hook);
+    host.runtime
+        .changes
+        .borrow_mut()
+        .push_back(FakeChange::Refused("not_single_instance"));
+    let (line, exit) = remove(&host, &root);
+    assert_eq!(exit, 1, "{line}");
+    assert_eq!(top_code(&line), "install_command_refused", "{line}");
+    assert_eq!(
+        top_value(&line, "operation"),
+        "install_instance_remove",
+        "{line}"
+    );
+    assert_eq!(
+        top_value(&line, "install_refusal"),
+        "config_base_changed",
+        "{line}"
+    );
+    let refused = link_of(&line["outcome"], "instance_change_refused").expect("the refusal");
+    assert_eq!(
+        refused["values"]["instance_change_problem"], "not_single_instance",
+        "{line}"
+    );
+    // Ruling 101: no way out named; nothing held, swapped or journalled.
+    assert!(line.get("next").is_none(), "{line}");
+    assert_eq!(step_names(&line), ["check_config", "dry_run"], "{line}");
+    assert_eq!(fs::read(&config).expect("the configuration"), changed);
+    assert!(new_journals(&root, &before).is_empty());
+    assert!(!unfinished(&root));
+    assert_eq!(request_words(&host), ["dry run"]);
+    assert_eq!(host.runtime.pause_of(TARGET), None);
+}
+
+#[test]
+fn b13b_t19_the_held_pauses_fact_is_read_whole_or_reported_unread() {
+    // A row of the held pauses as the Runtime writes it: its scope, its reason and, for an
+    // instance, its alias.
+    let row = |scope: &str, alias: Option<&str>| {
+        let mut row = BTreeMap::from([
+            ("scope".to_owned(), FactScalar::String(scope.to_owned())),
+            (
+                "pause_reason".to_owned(),
+                FactScalar::String(REMOVING.to_owned()),
+            ),
+        ]);
+        if let Some(alias) = alias {
+            row.insert(
+                "instance_alias".to_owned(),
+                FactScalar::String(alias.to_owned()),
+            );
+        }
+        row
+    };
+    // The fact, its key spelled as the Runtime writes it.
+    let record = |value: FactValue| RuntimeFactRecord {
+        scope: RuntimeFactScope::Runtime,
+        key: "host.scheduling_pause".to_owned(),
+        value,
+        observed_at_unix_ms: 1_800_000_000_000,
+        source: OriginModule::Runtime,
+        ttl_ms: None,
+    };
+    let paused = |records: &[RuntimeFactRecord]| {
+        config_seen(records)
+            .expect("the configuration facts")
+            .paused
+    };
+    // A row of the target, beside the global pause's row.
+    assert_eq!(
+        paused(&[record(FactValue::RecordList(vec![
+            row("global", None),
+            row("instance", Some(TARGET)),
+        ]))]),
+        Some(BTreeSet::from([TARGET.to_owned()]))
+    );
+    // No row of it: another instance's row, or none at all.
+    let other = paused(&[record(FactValue::RecordList(vec![row(
+        "instance",
+        Some(OTHER),
+    )]))]);
+    assert_eq!(
+        other.as_ref().map(|rows| rows.contains(TARGET)),
+        Some(false)
+    );
+    assert_eq!(
+        paused(&[record(FactValue::RecordList(Vec::new()))]),
+        Some(BTreeSet::new())
+    );
+    // The fact absent: not read.
+    assert_eq!(paused(&[]), None);
+    // Shapes that do not read: no record list, an instance row without its alias, a row of an
+    // unknown scope.
+    for value in [
+        FactValue::String("held".to_owned()),
+        FactValue::RecordList(vec![row("instance", None)]),
+        FactValue::RecordList(vec![row("device", Some(TARGET))]),
+    ] {
+        let shown = format!("{value:?}");
+        assert_eq!(paused(&[record(value)]), None, "{shown}");
+    }
+}
+
+#[test]
+fn b13b_t20_a_pause_op_resume_set_again_is_handed_back_by_release_hold() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let root = running(temp.path(), "repaused", &host, APPLIES);
+    let bytes = fs::read(root.join("actingd.config.json")).expect("the configuration");
+    let before = journals(&root);
+    // Another party holds the target, so the hold sets no pause of its own; the apply gets no
+    // answer.
+    host.runtime.pause_as(TARGET, PERSON);
+    host.runtime.changes.borrow_mut().extend([
+        FakeChange::Judged(Skip::Nothing),
+        FakeChange::Lost { applied: false },
+        FakeChange::RefusedThenGone("instance_not_quiet"),
+    ]);
+    let (line, exit) = remove(&host, &root);
+    assert_ne!(exit, 0, "{line}");
+    let written = new_journals(&root, &before);
+    assert_eq!(written.len(), 1, "{written:?}");
+    let id = written[0].0.clone();
+    assert_eq!(
+        step_of(&written[0].1, "pause")["intent"]["instances"],
+        json!([]),
+        "{written:?}"
+    );
+    // That party lifts its pause; `op resume` holds the target again with the removal's reason,
+    // then the apply is refused and the Runtime goes away: the pause cannot be handed back.
+    lift(&host, TARGET);
+    let (resumed, exit) = rescue_line(&host, &root, "op resume", json!({"op": id.clone()}));
+    assert_eq!(exit, 1, "{resumed}");
+    assert_eq!(
+        top_value(&resumed, "install_refusal"),
+        "config_refused_by_target",
+        "{resumed}"
+    );
+    assert_eq!(resumed["hold"]["kept"], json!(true), "{resumed}");
+    assert_eq!(
+        fs::read(root.join("actingd.config.json")).expect("the configuration"),
+        bytes
+    );
+    let journal = journal_of(&root, &id);
+    assert_eq!(
+        step_of(&journal, "apply_change")["evidence"]["resumed"][0]["repaused"],
+        json!(true),
+        "{journal}"
+    );
+
+    // Ruling 103: a Runtime started again holds the target with the removal's reason, and
+    // `release-hold` of it hands it back as the module's own.
+    host.runtime.restart_restored();
+    assert_eq!(host.runtime.pause_of(TARGET).as_deref(), Some(REMOVING));
+    let (released, exit) = rescue_line(&host, &root, "release-hold", json!({"reason": REMOVING}));
+    assert_eq!(exit, 0, "{released}");
+    assert_eq!(top_code(&released), "install_command_done", "{released}");
+    assert_eq!(
+        released["release"]["resumed"],
+        json!([TARGET]),
+        "{released}"
+    );
+    assert_eq!(host.runtime.pause_of(TARGET), None);
+}
+
+#[test]
+fn b13b_t21_undo_is_refused_once_the_runtime_runs_on_the_new_file() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let root = running(temp.path(), "undo-new", &host, APPLIES);
+    let before = journals(&root);
+    // Stopped once the swap (step 3) is done, the apply not sent.
+    host.crash_after.set(Some(3));
+    let (line, exit) = remove(&host, &root);
+    assert_ne!(exit, 0, "{line}");
+    let written = new_journals(&root, &before);
+    assert_eq!(written.len(), 1, "{written:?}");
+    let id = written[0].0.clone();
+    // The Runtime started again on the new file: the instance is not registered, the new file is
+    // its selection.
+    host.runtime.restart_restored();
+    host.runtime
+        .instances
+        .borrow_mut()
+        .retain(|instance| instance.alias != TARGET);
+    *host.runtime.selection.borrow_mut() = Some(file_hash(&root));
+
+    // Ruling 104: the change took effect: the undo is refused, naming `op resume` (ruling 105).
+    let halfway = tree(&root);
+    let (refused, exit) = rescue_line(&host, &root, "undo", json!({"op": id.clone()}));
+    assert_eq!(exit, 1, "{refused}");
+    assert_eq!(
+        top_value(&refused, "install_refusal"),
+        "change_applied",
+        "{refused}"
+    );
+    assert_eq!(top_value(&refused, "alias"), TARGET, "{refused}");
+    assert_eq!(
+        refused["next"],
+        json!({"resume": ["op", "resume", id.clone()]}),
+        "{refused}"
+    );
+    assert_eq!(tree(&root), halfway);
+    assert!(unfinished(&root));
+
+    // `op resume` checks the new file in use and ends.
+    let (resumed, exit) = rescue_line(&host, &root, "op resume", json!({"op": id.clone()}));
+    assert_eq!(exit, 0, "{resumed}");
+    assert_eq!(top_code(&resumed), "install_command_done", "{resumed}");
+    assert!(!unfinished(&root));
+    assert!(!registered(&host, TARGET));
+    let journal = journal_of(&root, &id);
+    let step = step_of(&journal, "apply_change");
+    assert_eq!(step["state"], "done", "{journal}");
+    assert_eq!(
+        step["evidence"]["verified"]["failed"],
+        json!([]),
+        "{journal}"
+    );
 }

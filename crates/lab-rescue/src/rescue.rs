@@ -2215,8 +2215,9 @@ fn instance_device(context: &Context<'_>, params: Params<'_>) -> Exit {
 /// `processes_unreadable`); the candidate is staged beside the live file and every refusal after it
 /// names `config replace` of it (`next.config_replace`, the restart path; ruling 88): no Runtime
 /// answering is `runtime_not_running`, and one whose root's Runtime manifest declares less than
-/// `runtime-client` 21 is not asked, `interface_edge` with that edge (`edges`). Then
-/// [`remove_commit`].
+/// `runtime-client` 21 is not asked, `interface_edge` with that edge (`edges`). Fix round 1 (ruling
+/// 101): the way out is named only while the live file is still the one the candidate was composed
+/// from, else `config_base_changed` ([`refused_with_way_out`]). Then [`remove_commit`].
 fn instance_remove(context: &Context<'_>, params: Params<'_>) -> Exit {
     const REMOVE: InstallLocation = instance_remove::REMOVE;
     let run = || -> Result<Exit, Outcome> {
@@ -2231,25 +2232,64 @@ fn instance_remove(context: &Context<'_>, params: Params<'_>) -> Exit {
         if !live {
             let refusal = install::refusal(REMOVE, InstallRefusal::RuntimeNotRunning)
                 .path(&loaded.state_root);
-            return Ok(composite_exit(
+            return Ok(refused_with_way_out(
                 context,
+                &paths,
+                &loaded,
+                &file,
                 Vec::new(),
                 refusal,
-                instance_remove::way_out(&file),
+                Map::new(),
             ));
         }
         if !instance_change::applies(&paths) {
-            let mut members = instance_remove::way_out(&file);
+            let mut members = Map::new();
             members.insert(
                 "edges".to_owned(),
                 json!([instance_change::apply_edge(&paths)]),
             );
             let refusal = install::refusal(REMOVE, InstallRefusal::InterfaceEdge).count(1_u32);
-            return Ok(composite_exit(context, Vec::new(), refusal, members));
+            return Ok(refused_with_way_out(
+                context,
+                &paths,
+                &loaded,
+                &file,
+                Vec::new(),
+                refusal,
+                members,
+            ));
         }
         remove_commit(context, &paths, &loaded, &composed, &part, &file)
     };
     run().unwrap_or_else(|outcome| cli_line::failure(&outcome, None))
+}
+
+/// Workflow #513 B1-3b (rulings 88 and 101): the end of an `instance remove` refused before
+/// anything is held or swapped: `refusal` with `members` and the steps so far, `next` naming
+/// `config replace` of the candidate `file` while the live file is still the one it was composed
+/// from (`instance_remove::way_out`); else `config_base_changed` naming the live file, `refusal`
+/// its related link, and no way out.
+fn refused_with_way_out(
+    context: &Context<'_>,
+    paths: &Paths,
+    loaded: &Loaded,
+    file: &Path,
+    steps: Vec<Value>,
+    refusal: Outcome,
+    mut members: Map<String, Value>,
+) -> Exit {
+    match instance_remove::way_out(paths, loaded, file) {
+        Ok(way_out) => {
+            members.extend(way_out);
+            composite_exit(context, steps, refusal, members)
+        }
+        Err(moved) => composite_exit(
+            context,
+            steps,
+            moved.joined(CauseRelation::Related, refusal),
+            members,
+        ),
+    }
 }
 
 /// Workflow #513 B1-3b (rulings 88 to 96): the commit of `instance remove`'s candidate `file` (the
@@ -2299,11 +2339,14 @@ fn remove_commit(
             let refusal = install::refusal(REMOVE, InstallRefusal::ConfigRefusedByTarget)
                 .path(&candidate.path)
                 .joined(CauseRelation::CausedBy, refused);
-            return Ok(composite_exit(
+            return Ok(refused_with_way_out(
                 context,
+                paths,
+                loaded,
+                file,
                 steps,
                 refusal,
-                instance_remove::way_out(file),
+                Map::new(),
             ));
         }
         Err(refusal) => return Ok(composite_exit(context, steps, refusal, Map::new())),

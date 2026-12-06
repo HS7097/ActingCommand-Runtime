@@ -1605,7 +1605,7 @@ impl RuntimeLink for FakeRuntime {
             instruction_rows,
             selection: self.selection.borrow().clone(),
             links: self.links.borrow().clone(),
-            paused,
+            paused: Some(paused),
         })
     }
 
