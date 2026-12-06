@@ -64,7 +64,7 @@ pub(super) const RESERVE: u64 = 17_179_869_184;
 /// `emulator_control.start_spacing_ms`'s default.
 pub(super) const SPACING_MS: u64 = 30_000;
 /// How often the start gate reads the commit while it holds a claim (#503 MEM).
-const GATE_READ_MS: u64 = 5_000;
+pub(super) const GATE_READ_MS: u64 = 5_000;
 /// The manual clock's Unix reading at the start.
 pub(super) const NOW: u64 = 1_000_000;
 const MINUTE_MS: u64 = 60_000;
@@ -188,6 +188,28 @@ pub(super) fn mem3_host(
     section: Value,
     adjust: impl FnOnce(RuntimeHostConfig) -> RuntimeHostConfig,
 ) -> RuntimeHost {
+    mem3_host_providing(
+        root,
+        clock,
+        commit,
+        instances,
+        section,
+        adjust,
+        |provider| provider,
+    )
+}
+
+/// [`mem3_host`]'s host, its fake provider first adjusted by `provide` (EMU-HANG H8: a scripted
+/// read of where the emulator host program runs).
+pub(super) fn mem3_host_providing(
+    root: &TempDir,
+    clock: &Arc<ManualRuntimeClock>,
+    commit: &Commit,
+    instances: &[(&str, InstanceId, &Arc<FakeState>, Option<&str>)],
+    section: Value,
+    adjust: impl FnOnce(RuntimeHostConfig) -> RuntimeHostConfig,
+    provide: impl FnOnce(FakeProvider) -> FakeProvider,
+) -> RuntimeHost {
     let package_path = root.path().join("mem3-startup-package.zip");
     fs::write(&package_path, neutral_contained_task_package(true)).expect("write startup package");
     let startup = ContainedTaskRequest::new(package_path.to_string_lossy().into_owned())
@@ -220,7 +242,7 @@ pub(super) fn mem3_host(
         .collect::<Vec<_>>();
     RuntimeHost::start(
         adjust(host_config),
-        Arc::new(FakeProvider::from_entries(provided)),
+        Arc::new(provide(FakeProvider::from_entries(provided))),
     )
     .expect("runtime host")
 }
@@ -472,7 +494,7 @@ fn of_alias(line: &Outcome, code: HostCode, alias: &str) -> bool {
 }
 
 /// The report lines once the automatic start of `alias` was reported started.
-fn await_started(host: &RuntimeHost, alias: &str) -> Vec<Outcome> {
+pub(super) fn await_started(host: &RuntimeHost, alias: &str) -> Vec<Outcome> {
     await_lines(host, &format!("{alias} started"), |lines| {
         lines
             .iter()

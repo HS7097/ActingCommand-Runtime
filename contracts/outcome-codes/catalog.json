@@ -330,6 +330,10 @@
       "type": "integer",
       "description": "The commit, in bytes, the recovery ladder's emulator_restart rung counted its own Stop to free when it asked the start gate before that Stop with its emulator read running: one emulator_control.start_ramp_reserve_bytes, added to commit_available_bytes (EMU-HANG H3, since 0.12.139)."
     },
+    "commit_stop_credit_overtaken_alias": {
+      "type": "name",
+      "description": "The alias of the instance whose automatic emulator start held the start turn, held short by the start gate at its latest ask, when the recovery ladder's emulator_restart rung, counting its own Stop, went ahead of it and passed only by that credit (EMU-HANG H8, since 0.12.140); absent when no automatic start held the turn."
+    },
     "desktop": {
       "type": "name",
       "description": "A desktop of the Runtime's window station, by its name: where a running emulator's window is (a record of emulators), or the desktop a read of where the emulator host program runs could not open (Workflow #511 HOSTDESK-2, since 0.12.114); on a placement of the emulator host program, the desktop the setting names (Workflow #511 HOSTDESK-3)."

@@ -76,7 +76,7 @@ fn read(
 }
 
 /// The emulators split: instance 0 on `Default`, 1 and 3 on `background`, the host program there.
-fn split() -> EmulatorHostPlacement {
+pub(super) fn split() -> EmulatorHostPlacement {
     read(
         on(BACKGROUND),
         vec![side(DEFAULT, &[0]), side(BACKGROUND, &[1, 3])],
@@ -85,7 +85,7 @@ fn split() -> EmulatorHostPlacement {
 }
 
 /// Every emulator beside the host program on `Default`: no danger.
-fn together() -> EmulatorHostPlacement {
+pub(super) fn together() -> EmulatorHostPlacement {
     read(on(DEFAULT), vec![side(DEFAULT, &[0])], false)
 }
 
@@ -95,12 +95,12 @@ fn service_twice() -> EmulatorHostPlacement {
 }
 
 /// The script answering `reads` in order, the last one kept.
-fn script(reads: Vec<EmulatorHostPlacement>) -> FakeEmulatorHostScript {
+pub(super) fn script(reads: Vec<EmulatorHostPlacement>) -> FakeEmulatorHostScript {
     Arc::new(std::sync::Mutex::new(VecDeque::from(reads)))
 }
 
 /// `script` answers `reads` from now on.
-fn answer(script: &FakeEmulatorHostScript, reads: Vec<EmulatorHostPlacement>) {
+pub(super) fn answer(script: &FakeEmulatorHostScript, reads: Vec<EmulatorHostPlacement>) {
     *script.lock().expect("the emulator host script") = VecDeque::from(reads);
 }
 

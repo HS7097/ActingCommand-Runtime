@@ -1116,26 +1116,44 @@ that fails lets a start go on.
   woken after `close_app`, its idle action failed, an action or a rest of its own under way). The
   gate is asked at the holding check before the Stop; held, the rung is recorded `skipped` with
   `recovery_rung_skipped_start_held` (info; caused by what held it, as above; no skip reason word
-  is added to the ledger) and stops nothing: the stuck emulator keeps its commit, but nothing would
-  bring it back once stopped. The climb goes on to its next rung as after any skipped rung. Passed,
-  its mark is held across the Stop and the Start. EMU-HANG H3 (since 0.12.139; the coordinator's
-  rulings of 12-06: a fenced instance's rung was skipped round after round with its read a little
+  is added to the ledger) and stops nothing: the stuck emulator keeps its commit, and once stopped
+  no idle wake would bring it back. Only the emulator watch would ("Emulator watch" below: an
+  instance whose `start_emulator` is on and that no pause holds, while the watch is on and its
+  bound of restarts is not used up), a fenced instance among them, since the watch's restart does
+  not look at a resource fence and the preparation after its Start, its self-check passing, lifts
+  the fence; with any of those missing nothing would (stated so since EMU-HANG H8, the
+  coordinator's rulings of 12-07). The climb goes on to its next rung as after any skipped rung.
+  Passed, its mark is held across the Stop and the Start. EMU-HANG H3 (since 0.12.139; the
+  coordinator's rulings of 12-06: a fenced instance's rung was skipped round after round with its read a little
   below the reserve, while the hung emulator it would have stopped held that commit): here, while the instance's emulator reads running in the Runtime's registry (its latest reading
   `on`; no vendor command is sent for it), the ask counts the commit the rung's own Stop frees, one
   `emulator_control.start_ramp_reserve_bytes`, with the read: a restart stops before it starts. A
-  read that only this credit lets through, with no automatic start holding the turn, no other
-  rung's Start under way and the spacing passed, passes; the rung stops and starts as any passed
-  rung, its mark held from that pass, across the Stop, to its Start's return, so no automatic start
+  read that only this credit lets through, with no automatic start holding the turn (or, H8 below,
+  one held short), no other rung's Start under way and the spacing passed, passes; the rung stops
+  and starts as any passed rung, its mark held from that pass, across the Stop, to its Start's return, so no automatic start
   takes what the Stop frees; and one record says so: `recovery_emulator_start_stop_credited` (info;
   `alias`, `commit_available_bytes`, `commit_limit_bytes`, `commit_reserve_bytes`,
   `commit_stop_credit_bytes`, and the share of the emulators just started while it is not 0), a
   `runtime.failed` record under the instance and its report line. That ask opens and ends no short
-  episode. Held even with the credit, held by an automatic start holding the turn, or with the
-  emulator read stopped or unknown, the rung is held as before, its outcome without the credit.
+  episode. Held even with the credit, held by an automatic start holding the turn that the gate
+  did not hold short at its latest ask (below), with the emulator read stopped or unknown, or with
+  `start_ramp_reserve_bytes` `0`, the rung is held as before, its outcome without the credit.
   A read the credit lets through while the spacing has not passed (or another rung's Start is
   under way) holds the rung as behind another start, `recovery_emulator_start_behind_another`
   (`retry_after_ms` for the spacing), not as short, and opens no short episode (fix round 1, H7).
   The rung that asks after its Stop counts none.
+
+  EMU-HANG H8 (0.12.140; the coordinator's rulings of 12-07: with memory short an automatic start
+  often holds the turn waiting for the very commit the hung emulator holds). Such a rung, its own
+  Stop counted (asked before the Stop, the emulator read running, a credit above `0`), is not held
+  behind an automatic start holding the turn that the gate held short at its latest ask (each ask
+  of the holder sets or clears this by its verdict, a pass clearing it at once; where the host
+  program runs holding the holder, or the holder leaving the turn, clears it too): a restart stops
+  before it starts. It is decided as with no holder, and its pass marks its Start under way, so
+  the start it went ahead of is held by that mark until the rung's Start returns, then by the
+  spacing. A pass only the credit allowed names that start (`commit_stop_credit_overtaken_alias`
+  on `recovery_emulator_start_stop_credited`); a read enough by itself tells nothing more. An
+  autostart claim gives the turn back however it ends, a panic of its worker included.
 
 With the gate open, no turn held and no other rung's Start under way the rung restarts as before,
 its pass holding the automatic starts and the other rungs until its Start has returned. The stretch
@@ -1725,13 +1743,15 @@ configuration does not carry it (a host started without actingd's manifest).
   the spacing counts from, so a person's start delays the next automatic one. Since 0.12.108 (#503
   MEM-3, [v012-register.md](v012-register.md) §1.573) the ladder's emulator-restart rung asks this
   gate too, through the same function, once before its Start ("Rungs" above): it is held while an
-  automatic start holds the turn or another rung's Start is under way, and its pass marks its Start
-  as under way until that Start returns (or the rung ends otherwise). While a rung's Start is under
+  automatic start holds the turn (since EMU-HANG H8, not one the gate held short at its latest
+  ask where the rung counts its own Stop) or another rung's Start is under way, and its pass marks
+  its Start as under way until that Start returns (or the rung ends otherwise). While a rung's Start is under
   way the claim whose turn has come is held after the headroom check, where the spacing holds it,
   and nothing is told for it; the rung's Start stamps the spacing where it returns, as every Start
   does, and the pass stamps nothing. The gate's three records are written under whichever asker the
   episode or the streak meets first. The gate's memory (the latest Start's time, the open episode,
-  the failing streak, the rung's Start under way) is the Runtime's memory only; a restart begins
+  the failing streak, the rung's Start under way, and since EMU-HANG H8 whether the start holding
+  the turn was held short at its latest ask) is the Runtime's memory only; a restart begins
   with none. The network wait, the pauses, the claims and their order are unchanged, and with no
   rung under way so is everything a claim reads and records.
 - **The share of the emulators just started (#503 MEM-4, since 0.12.120).** An emulator takes its
