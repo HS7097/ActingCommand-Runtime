@@ -500,7 +500,7 @@ lazily (section Task schema `0.9` value tests); the match is the one a full eval
 | Check | `checks[]` | `all_of`: every member passes; `any_of`: at least one member passes. Every member is evaluated with its own threshold (`selection-graph.md`, section Checks) |
 | Value test | `checks[]` with `value_test` (task schema `0.9`) | both sides read, and the left value compared with the right one holds; `parses` needs only the left side to read (section Task schema `0.9` value tests) |
 
-Workflow #392 RM-1 (0.12.140): on a frame the display adapter resampled to the package's base (a
+Workflow #392 RM-1 (0.12.141): on a frame the display adapter resampled to the package's base (a
 device larger than the base), a template or template-with-color target of a package whose
 `defaults.match_metric` is `ccoeff_normed`, none of whose candidates reaches its threshold in gray,
 is compared once more with the frame's region and the template both smoothed, at the same

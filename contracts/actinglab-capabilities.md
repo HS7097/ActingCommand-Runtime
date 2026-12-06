@@ -93,7 +93,7 @@ before anything is captured, as its runs are judged; an answer judged under one 
 allowance and refused as it is ([runtime-config.md](runtime-config.md), "Template variants",
 "Live"); and the first three judge each frame set by the Runtime's own answer (`DisplayRuleView`)
 when its manifest declares `runtime-client` 22 or later ([display-adapter.md](display-adapter.md)
-section 11, "The rule in effect"). Workflow #392 RM-1 (0.12.140): with them they read the
+section 11, "The rule in effect"). Workflow #392 RM-1 (0.12.141): with them they read the
 Runtime's switch of the second comparison on a resampled frame (`execution.smoothed_retry.enabled`,
 off by default and on a Runtime that renders no row of it), refused alike, and judge by it as its
 runs do ([runtime-config.md](runtime-config.md), "A second comparison on a resampled frame",

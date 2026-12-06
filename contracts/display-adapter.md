@@ -411,7 +411,7 @@ DA-3.
   A declaration that measures on the safe area on a frame without insets (a handset that declares
   no device model) ends the run with `contained_task_geometry_unavailable` (`display_problem`
   `safe_area_unavailable`) before any input.
-- **A second comparison on a resampled frame** (Workflow #392 RM-1, 0.12.140; the coordinator's
+- **A second comparison on a resampled frame** (Workflow #392 RM-1, 0.12.141; the coordinator's
   rulings of 12-06). The scene of a scale frame the gate resampled (a pure scale, F-3b and a
   translation alike) is marked with the delivered frame's size (`Scene::with_resampled_from`); the
   identity's is not. Its pixels are not changed: the scale frame's bytes, and every hash and file
@@ -1103,7 +1103,7 @@ translation", below).
   and read the instance's three keys as before, byte for byte. A package whose control names no game
   is refused `package_invalid` there. `recover --capture` reads no display layout rule and is
   unchanged.
-- **A second comparison on a resampled frame** (Workflow #392 RM-1, 0.12.140; section 8). The Lab's
+- **A second comparison on a resampled frame** (Workflow #392 RM-1, 0.12.141; section 8). The Lab's
   scenes of a frame larger than its package's base come from the gate's one place
   (`lab_scene_on_base`, `lab_scene_under`), marked as a run's are, so `observe --capture`, `do
   --capture`, the client forms and the offline readings of a saved frame judge a template short of

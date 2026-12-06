@@ -286,7 +286,7 @@ pub(crate) static ROWS: &[KeyRow] = &[
         default: DefaultSource::File,
         settable: Settable::Yes,
         reader: "#392 RM-1",
-        since: "0.12.140",
+        since: "0.12.141",
     },
 ];
 

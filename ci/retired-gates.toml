@@ -2173,6 +2173,6 @@ covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_bu
 [[retired]]
 fragment = "host"
 test = "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_k_the_ledger_row_11_says_3_to_11_and_the_declaration_reads_it_within_3_to_12"
-ruling = "Workflow #392 RM-1 (Runtime 0.12.140; the coordinator's rulings of 12-06, item 7; contracts/component-interfaces.md, the ledger row of revision 13: the optional member smoothed of a template row, declared [3, 13])"
+ruling = "Workflow #392 RM-1 (Runtime 0.12.141; the coordinator's rulings of 12-06, item 7; contracts/component-interfaces.md, the ledger row of revision 13: the optional member smoothed of a template row, declared [3, 13])"
 reason = "Renamed: the name gave the range [3, 12] the build declared at #479 IOS-RUN and #479 TPL-ALLOW, while the test asserts the declaration [3, 13] since Workflow #392 RM-1 (ledger max 13), so the name said a range the build no longer declares."
 covered_by = "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_k_the_ledger_row_11_says_3_to_11_and_the_declaration_reads_it_within_3_to_13, in the same host.toml row (#503 FACT-R): the declaration speaks ledger [3, 13], the row of revision 11 still says [3, 11], the row of revision 12 [3, 12] and the row of revision 13 [3, 13]."

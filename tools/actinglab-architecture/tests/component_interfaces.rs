@@ -126,7 +126,7 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   a file that names it is refused; a file of revisions 5 to 45 that does not name it is still
 ///   read, so [5, 46]. Workflow #392 DA-V (0.12.138) raises it to 47: an instance entry's
 ///   `execution.template_variants`; revisions 5 to 46 are still read, so [5, 47]. Workflow #392
-///   RM-1 (0.12.140) raises it to 48: the member `smoothed_retry` (`enabled`) of the `execution`
+///   RM-1 (0.12.141) raises it to 48: the member `smoothed_retry` (`enabled`) of the `execution`
 ///   section; revisions 5 to 47 are still read, so [5, 48].
 /// - `install-control` was [0, 1] (model-378 §16 A-7). Workflow #434 LAB-6S4a (0.12.63, register
 ///   §1.287, "Slice LAB-6S4a") lowers it to [0, 0]: the request kind `InstallTransition` and
@@ -163,7 +163,7 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   check passed; #479 TPL-ALLOW (the same release) shares the revision: the optional member
 ///   `allowance` of a template row and of an OCR anchor's evidence, written only under a template
 ///   allowance above 0; revision-3 to revision-11 ledgers are still read, so [3, 12], one way.
-///   Workflow #392 RM-1 (0.12.140) raises `max` to 13: the optional member `smoothed` of a template
+///   Workflow #392 RM-1 (0.12.141) raises `max` to 13: the optional member `smoothed` of a template
 ///   row, written only for a match found by the second comparison on a resampled frame;
 ///   revision-3 to revision-12 ledgers are still read, so [3, 13], one way.
 /// - `package` 3: the one `package` bump of v0.12.0 (register §6); only bundle index v4 is read.

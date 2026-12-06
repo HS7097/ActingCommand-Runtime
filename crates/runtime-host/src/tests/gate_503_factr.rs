@@ -1263,7 +1263,7 @@ fn factr_j_a_fact_that_lists_runtime_failed_is_dropped_by_the_warning_and_counte
 // IOS-RUN (adapted and renamed, the requirement moving the declared range, its retirement in
 // ci/retired-gates.toml): the Runtime's declaration says `ledger` [3, 12], which the row of
 // revision 12 states, revision 11's reading still within it. #479 TPL-ALLOW (the same release)
-// shares revision 12 and its row. Workflow #392 RM-1 (0.12.140; renamed again, the declared range
+// shares revision 12 and its row. Workflow #392 RM-1 (0.12.141; renamed again, the declared range
 // moving to [3, 13], its retirement in ci/retired-gates.toml): the declaration says [3, 13], which
 // the row of revision 13 states; the rows of revisions 11 and 12 still state theirs.
 #[test]

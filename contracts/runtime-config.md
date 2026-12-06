@@ -1230,7 +1230,7 @@ keeps its revision.
 | `execution.capture.backoff_enabled` | boolean, whether a step's wait for a page lengthens its pause over unchanged frames | `true` | yes |
 | `execution.capture.idle_ceiling_ms` | milliseconds `50..=60000`, the longest pause the back-off reaches unless the declared interval is longer | `5000` | yes |
 | `execution.capture.still_limit_ms` (STILL-1, since 0.12.37) | milliseconds, `0` or `30000..=1800000`: how long a wait may see unchanged frames it does not accept before it ends; `0` is off | `0` | yes |
-| `execution.smoothed_retry.enabled` (Workflow #392 RM-1, since 0.12.140) | boolean, whether a template of a `ccoeff_normed` package that did not reach its bar on a frame the frame gate resampled is compared once more, both sides smoothed ("A second comparison on a resampled frame" below) | `false` | yes |
+| `execution.smoothed_retry.enabled` (Workflow #392 RM-1, since 0.12.141) | boolean, whether a template of a `ccoeff_normed` package that did not reach its bar on a frame the frame gate resampled is compared once more, both sides smoothed ("A second comparison on a resampled frame" below) | `false` | yes |
 
 A value outside its range is `config_value_invalid` (`out_of_range`, with `range_min` and
 `range_max`) at start, in `check-config` and in `ConfigureSettings`; a value of another type is
@@ -2587,7 +2587,7 @@ side names them; the Runtime derives none from a device.
 - **Older Runtimes** refuse a file that names it (the entry's `execution` member denies unknown
   members): remove the member before going back below 0.12.138.
 
-## A second comparison on a resampled frame (Workflow #392 RM-1, since 0.12.140)
+## A second comparison on a resampled frame (Workflow #392 RM-1, since 0.12.141)
 
 `execution.smoothed_retry.enabled`, in the file the `execution` section's member
 `smoothed_retry.enabled` (`actingd-config` revision 48,
@@ -2604,7 +2604,7 @@ the coordinator's rulings of 12-06).
   default `false` from the defaults file (fix round 1, the coordinator's ruling of 12-06, item
   20), settable, host-wide only (no per-instance form), console tier `hidden`. Another type is
   `config_value_invalid` (`wrong_type`) at a start, in check-config and in an instruction.
-  `config.parameters.execution` records its row. So a Runtime of 0.12.140 judges every frame as
+  `config.parameters.execution` records its row. So a Runtime of 0.12.141 judges every frame as
   before until the key is set `true`, by the file or by an instruction while it runs.
 - **Why two defaults.** The second comparison lifts every score near its bar, a similar template
   that differs from the shown one only in a detail too, so the Runtime compares once until the
@@ -2615,7 +2615,7 @@ the coordinator's rulings of 12-06).
   whenever it prepares a package or an observation (the places "Template allowance" lists), so an
   instruction takes effect at the next preparation. On, a template target of a package that
   compares by `ccoeff_normed` none of whose candidates reached its bar in gray on a resampled frame
-  is compared once more; off, every frame is judged as before 0.12.140, byte for byte. A package
+  is compared once more; off, every frame is judged as before 0.12.141, byte for byte. A package
   that compares by `ccorr_normed` (one that declares no metric) and a frame of the base's size are
   judged as before either way (fix round 1, the coordinator's ruling of 12-06, item 11). No
   package, threshold or allowance changes.
@@ -2625,7 +2625,7 @@ the coordinator's rulings of 12-06).
   template evaluation); no other record changes.
 - **Live.** The Lab's forms of "Template allowance", "Live" read the switch in effect from the same
   `RuntimeFactSnapshot`, its row in `config.parameters.execution`, by the configuration's own
-  reading, and judge by it as the instance's runs do. A Runtime before 0.12.140 renders no row, and
+  reading, and judge by it as the instance's runs do. A Runtime before 0.12.141 renders no row, and
   the switch is then off, as that Runtime compares once. A row that does not read back refuses the
   form as an allowance that cannot be read does (`invalid_fact_snapshot_record`,
   `config_value_invalid` with the key and its problem), before anything is captured. The offline
@@ -2634,7 +2634,7 @@ the coordinator's rulings of 12-06).
 - **Why a switch.** `ledger` 13 is one way; the switch turns the second comparison off without
   going back.
 - **Older Runtimes** refuse a file that names it (the section denies unknown members): remove the
-  member before going back below 0.12.140.
+  member before going back below 0.12.141.
 
 ## Facts
 

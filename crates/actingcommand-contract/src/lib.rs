@@ -76,7 +76,7 @@ pub mod task_schema;
 pub mod taskflow;
 // #479 TPL-ALLOW (since 0.12.116): an instance's template score allowance and its one rule.
 pub mod template_allowance;
-// Workflow #392 RM-1 (since 0.12.140): the evidence of a match found by a template's second
+// Workflow #392 RM-1 (since 0.12.141): the evidence of a match found by a template's second
 // comparison on a resampled frame, both sides smoothed.
 pub mod template_smoothing;
 // Workflow #392 DA-V (since 0.12.138): an instance's template variants, their names and places.
