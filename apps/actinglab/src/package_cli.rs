@@ -77,6 +77,27 @@ struct PackageCheckResponse {
     /// loading copy, `{pages, max_ms}`; absent for a package without one.
     #[serde(skip_serializing_if = "Option::is_none")]
     loading: Option<actingcommand_lab::PackageLoadingSet>,
+    /// Workflow #392 V5b (`contracts/package-reference.md`, "Template variants"): how far the
+    /// package's template variants cover its templates; absent for a package without variants.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    template_variants: Option<PackageTemplateVariants>,
+}
+
+/// Workflow #392 V5b: `templates`, how many templates the package's recognition pack reads (the
+/// distinct `template_path`s of its template targets), and each variant it carries, in name order,
+/// with how many of them it holds an image of (`covers`), so that a misspelt directory and an
+/// image left out are seen before the package is placed.
+#[derive(Debug, Serialize)]
+struct PackageTemplateVariants {
+    templates: usize,
+    variants: Vec<PackageTemplateVariant>,
+}
+
+/// Workflow #392 V5b: one variant of [`PackageTemplateVariants`].
+#[derive(Debug, Serialize)]
+struct PackageTemplateVariant {
+    name: String,
+    covers: usize,
 }
 
 /// Workflow #411 A5 (M-PKG §3.2, S5-T4: "`package check` 只做结构准入"): `package check
@@ -107,7 +128,7 @@ pub(super) fn run_check(flags: &FlagArgs) -> CliOutcome<Value> {
     let deadline = Instant::now()
         .checked_add(CHECK_BUDGET)
         .ok_or_else(|| CliError::package_invalid("package admission deadline overflow"))?;
-    let (descriptor, single_point_clicks, loading, scan_steps) =
+    let (descriptor, single_point_clicks, loading, scan_steps, template_variants) =
         actingcommand_lab::PreparedContainedTask::describe_path_with_single_point_clicks(
             CHECK_LABEL,
             &package,
@@ -171,6 +192,18 @@ pub(super) fn run_check(flags: &FlagArgs) -> CliOutcome<Value> {
         entry_task_id: descriptor.entry_task_id().to_owned(),
         warnings,
         loading,
+        // Workflow #392 V5b: only for a package that carries template variants.
+        template_variants: template_variants.map(|coverage| PackageTemplateVariants {
+            templates: coverage.templates,
+            variants: coverage
+                .variants
+                .into_iter()
+                .map(|variant| PackageTemplateVariant {
+                    name: variant.name,
+                    covers: variant.covers,
+                })
+                .collect(),
+        }),
     })
 }
 

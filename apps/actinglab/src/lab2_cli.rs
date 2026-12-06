@@ -180,10 +180,16 @@ pub(crate) fn run_observe(global: &GlobalOptions, args: &[String]) -> CliOutcome
     // #479 TPL-OFFLINE: the template allowance of the instance whose saved frame this is, refused
     // outside its range before anything is loaded or read.
     let template_allowance = super::readonly_cli::template_allowance_option(&flags)?;
+    // Workflow #392 V5b: and its template variants, refused off the instance key's rule there.
+    let template_variants = super::offline_variants::template_variants_option(&flags)?;
     let ids = Lab2Ids::new();
     let instance = lab2_instance(global, &flags);
     let resources =
         super::contained_resources::load_with_ocr_deadline(&flags, "observe", ocr_deadline_max)?;
+    // Workflow #392 V5b: the package read as it is prepared for an instance of those variants, for
+    // the page detection and every target alike.
+    let resources =
+        super::offline_variants::package_for_variants(resources, template_variants.as_deref())?;
     let (evaluator, _) = super::contained_resources::recognition_pipeline(&resources)?;
     let evaluator = judged_under(evaluator, template_allowance);
     super::offline_ocr::require_pages(&resources)?;
@@ -243,9 +249,13 @@ pub(crate) fn run_observe(global: &GlobalOptions, args: &[String]) -> CliOutcome
     });
     // Workflow #428 LAB-OCR-DL: the deadline the switch raised the OCR inference to, when given.
     // #479 TPL-OFFLINE: and the template allowance the observation judged under, when given.
-    let mut payload = super::readonly_cli::with_template_allowance(
-        super::offline_ocr::with_ocr_deadline(payload, ocr_deadline_max)?,
-        template_allowance,
+    // Workflow #392 V5b: and the template variants it read the package for, when given.
+    let mut payload = super::offline_variants::answer_with_variants(
+        super::readonly_cli::with_template_allowance(
+            super::offline_ocr::with_ocr_deadline(payload, ocr_deadline_max)?,
+            template_allowance,
+        )?,
+        template_variants.as_deref(),
     )?;
     // Workflow #396 LAB-3: actions whose OCR target was not evaluated without an OCR model are
     // named with the unavailable OCR state; observe does not fail for them.
@@ -1902,7 +1912,7 @@ impl UnreadFlag {
 /// Workflow #428 LAB-OCR-DL: each `--scene` path of the four verbs reads the switch that raises the
 /// OCR inference deadline of its evaluation; no `--capture` path does. #479 TPL-OFFLINE: so with
 /// the template allowance of the instance whose saved frame it reads; a `--capture` path refuses
-/// it (`conflicting`).
+/// it (`conflicting`). Workflow #392 V5b: and so with that instance's template variants.
 const OBSERVE_SCENE: Lab2Path = Lab2Path {
     name: "observe --scene",
     reads: &[
@@ -1916,6 +1926,7 @@ const OBSERVE_SCENE: Lab2Path = Lab2Path {
         "--test-capture-delay-ms",
         super::offline_ocr::OCR_DEADLINE_MAX_FLAG,
         super::readonly_cli::TEMPLATE_ALLOWANCE_FLAG,
+        super::offline_variants::TEMPLATE_VARIANTS_FLAG,
     ],
     repeats: &["--scene"],
 };
@@ -1953,6 +1964,7 @@ const DO_SCENE: Lab2Path = Lab2Path {
         "--seed",
         super::offline_ocr::OCR_DEADLINE_MAX_FLAG,
         super::readonly_cli::TEMPLATE_ALLOWANCE_FLAG,
+        super::offline_variants::TEMPLATE_VARIANTS_FLAG,
     ],
     repeats: &["--scene"],
 };
@@ -2034,6 +2046,7 @@ const ENSURE_SCENE: Lab2Path = Lab2Path {
         "--test-capture-delay-ms",
         super::offline_ocr::OCR_DEADLINE_MAX_FLAG,
         super::readonly_cli::TEMPLATE_ALLOWANCE_FLAG,
+        super::offline_variants::TEMPLATE_VARIANTS_FLAG,
     ],
     repeats: &["--scene"],
 };
@@ -2083,6 +2096,7 @@ const WAIT_SCENE: Lab2Path = Lab2Path {
         "--test-capture-delay-ms",
         super::offline_ocr::OCR_DEADLINE_MAX_FLAG,
         super::readonly_cli::TEMPLATE_ALLOWANCE_FLAG,
+        super::offline_variants::TEMPLATE_VARIANTS_FLAG,
     ],
     repeats: &["--scene"],
 };
@@ -2395,9 +2409,14 @@ pub(crate) fn run_do(global: &GlobalOptions, args: &[String]) -> CliOutcome<Valu
     // #479 TPL-OFFLINE: the template allowance of the instance whose saved frame this is, refused
     // outside its range before anything is loaded or read.
     let template_allowance = super::readonly_cli::template_allowance_option(&flags)?;
+    // Workflow #392 V5b: and its template variants, refused off the instance key's rule there.
+    let template_variants = super::offline_variants::template_variants_option(&flags)?;
     let result = (|| -> CliOutcome<Value> {
         let resources =
             super::contained_resources::load_with_ocr_deadline(&flags, "do", ocr_deadline_max)?;
+        // Workflow #392 V5b: the package read as it is prepared for an instance of those variants.
+        let resources =
+            super::offline_variants::package_for_variants(resources, template_variants.as_deref())?;
         let (evaluator, detector) = super::contained_resources::recognition_pipeline(&resources)?;
         let evaluator = judged_under(evaluator, template_allowance);
         let env_resolved = Vec::<env_detection::ResolvedEnvValue>::new();
@@ -2497,10 +2516,14 @@ pub(crate) fn run_do(global: &GlobalOptions, args: &[String]) -> CliOutcome<Valu
         attach_draw(&mut payload, draw.as_ref(), sampling);
         attach_env_resolved(&mut payload, &env_resolved);
         // Workflow #428 LAB-OCR-DL: the deadline the switch raised the OCR inference to. #479
-        // TPL-OFFLINE: and the template allowance the plan judged under, when given.
-        super::readonly_cli::with_template_allowance(
-            super::offline_ocr::with_ocr_deadline(payload, ocr_deadline_max)?,
-            template_allowance,
+        // TPL-OFFLINE: and the template allowance the plan judged under, when given. Workflow
+        // #392 V5b: and the template variants it read the package for, when given.
+        super::offline_variants::answer_with_variants(
+            super::readonly_cli::with_template_allowance(
+                super::offline_ocr::with_ocr_deadline(payload, ocr_deadline_max)?,
+                template_allowance,
+            )?,
+            template_variants.as_deref(),
         )
     })();
     result.and_then(|payload| project_lab2_payload(&payload, &flags))
@@ -2534,9 +2557,14 @@ pub(crate) fn run_ensure(global: &GlobalOptions, args: &[String]) -> CliOutcome<
     // #479 TPL-OFFLINE: the template allowance of the instance whose saved frame this is, refused
     // outside its range before anything is loaded or read.
     let template_allowance = super::readonly_cli::template_allowance_option(&flags)?;
+    // Workflow #392 V5b: and its template variants, refused off the instance key's rule there.
+    let template_variants = super::offline_variants::template_variants_option(&flags)?;
     let result = (|| -> CliOutcome<Value> {
         let resources =
             super::contained_resources::load_with_ocr_deadline(&flags, "ensure", ocr_deadline_max)?;
+        // Workflow #392 V5b: the package read as it is prepared for an instance of those variants.
+        let resources =
+            super::offline_variants::package_for_variants(resources, template_variants.as_deref())?;
         let (evaluator, detector) = super::contained_resources::recognition_pipeline(&resources)?;
         let evaluator = judged_under(evaluator, template_allowance);
         let env_resolved = Vec::<env_detection::ResolvedEnvValue>::new();
@@ -2560,10 +2588,14 @@ pub(crate) fn run_ensure(global: &GlobalOptions, args: &[String]) -> CliOutcome<
             attach_reduced_coordinates(&mut payload, &scene);
             attach_env_resolved(&mut payload, &env_resolved);
             // Workflow #428 LAB-OCR-DL: the deadline the switch raised the OCR inference to. #479
-            // TPL-OFFLINE: and the template allowance the plan judged under, when given.
-            return super::readonly_cli::with_template_allowance(
-                super::offline_ocr::with_ocr_deadline(payload, ocr_deadline_max)?,
-                template_allowance,
+            // TPL-OFFLINE: and the template allowance the plan judged under, when given. Workflow
+            // #392 V5b: and the template variants it read the package for, when given.
+            return super::offline_variants::answer_with_variants(
+                super::readonly_cli::with_template_allowance(
+                    super::offline_ocr::with_ocr_deadline(payload, ocr_deadline_max)?,
+                    template_allowance,
+                )?,
+                template_variants.as_deref(),
             );
         }
         if !start.matched {
@@ -2609,9 +2641,12 @@ pub(crate) fn run_ensure(global: &GlobalOptions, args: &[String]) -> CliOutcome<
         });
         attach_reduced_coordinates(&mut payload, &scene);
         attach_env_resolved(&mut payload, &env_resolved);
-        super::readonly_cli::with_template_allowance(
-            super::offline_ocr::with_ocr_deadline(payload, ocr_deadline_max)?,
-            template_allowance,
+        super::offline_variants::answer_with_variants(
+            super::readonly_cli::with_template_allowance(
+                super::offline_ocr::with_ocr_deadline(payload, ocr_deadline_max)?,
+                template_allowance,
+            )?,
+            template_variants.as_deref(),
         )
     })();
     result.and_then(|payload| project_lab2_payload(&payload, &flags))
@@ -2638,12 +2673,17 @@ pub(crate) fn run_wait(global: &GlobalOptions, args: &[String]) -> CliOutcome<Va
     // #479 TPL-OFFLINE: the template allowance of the instance whose saved frame this is, refused
     // outside its range before anything is loaded or read.
     let template_allowance = super::readonly_cli::template_allowance_option(&flags)?;
+    // Workflow #392 V5b: and its template variants, refused off the instance key's rule there.
+    let template_variants = super::offline_variants::template_variants_option(&flags)?;
     let ids = Lab2Ids::new();
     let wf_id = ids.issue(IdKind::Wf);
     let instance = lab2_instance(global, &flags);
     let result = (|| -> CliOutcome<Value> {
         let resources =
             super::contained_resources::load_with_ocr_deadline(&flags, "wait", ocr_deadline_max)?;
+        // Workflow #392 V5b: the package read as it is prepared for an instance of those variants.
+        let resources =
+            super::offline_variants::package_for_variants(resources, template_variants.as_deref())?;
         let (evaluator, detector) = super::contained_resources::recognition_pipeline(&resources)?;
         let evaluator = judged_under(evaluator, template_allowance);
         let env_resolved = Vec::<env_detection::ResolvedEnvValue>::new();
@@ -2670,10 +2710,14 @@ pub(crate) fn run_wait(global: &GlobalOptions, args: &[String]) -> CliOutcome<Va
         payload["arbitration"] = isolated_offline_projection();
         attach_env_resolved(&mut payload, &env_resolved);
         // Workflow #428 LAB-OCR-DL: the deadline the switch raised the OCR inference to. #479
-        // TPL-OFFLINE: and the template allowance the wait judged under, when given.
-        super::readonly_cli::with_template_allowance(
-            super::offline_ocr::with_ocr_deadline(payload, ocr_deadline_max)?,
-            template_allowance,
+        // TPL-OFFLINE: and the template allowance the wait judged under, when given. Workflow
+        // #392 V5b: and the template variants it read the package for, when given.
+        super::offline_variants::answer_with_variants(
+            super::readonly_cli::with_template_allowance(
+                super::offline_ocr::with_ocr_deadline(payload, ocr_deadline_max)?,
+                template_allowance,
+            )?,
+            template_variants.as_deref(),
         )
     })();
     result.and_then(|payload| project_lab2_payload(&payload, &flags))
@@ -2820,13 +2864,14 @@ fn lab2_projection_request(flags: &FlagArgs, evidence_id: Option<String>) -> Pro
             ProjectionVerbosity::Min
         },
         // Workflow #428 LAB-OCR-DL: Min never drops the raised deadline's member either. #479
-        // TPL-OFFLINE: nor the template allowance's.
+        // TPL-OFFLINE: nor the template allowance's. Workflow #392 V5b: nor the template variants'.
         fields: fields_from_flags(flags)
             .into_iter()
             .chain(FRAME_MEMBERS.map(str::to_string))
             .chain([
                 super::offline_ocr::OCR_DEADLINE_MEMBER.to_string(),
                 super::readonly_cli::TEMPLATE_ALLOWANCE_MEMBER.to_string(),
+                super::offline_variants::TEMPLATE_VARIANTS_MEMBER.to_string(),
             ])
             .collect(),
         evidence_id,

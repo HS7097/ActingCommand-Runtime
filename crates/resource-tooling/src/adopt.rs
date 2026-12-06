@@ -1657,6 +1657,27 @@ fn adopt_in_stages(
             .paths(cases_left.iter()),
         );
     }
+    // Workflow #392 V5b (the coordinator's rulings of 12-06, item 11): the directory `--replace`
+    // replaces carries template variants and the package adopted carries none, so they leave the
+    // pack with it; said, never refused, and the adoption is the same with it or without it.
+    if request.replace
+        && pack_exists
+        && !carries_template_variants(&package.files)
+        && let Some(carried) = template_variants_carried(&pack_dir)
+    {
+        let warning = named_package(
+            Outcome::new(ResourceToolingCode::AdoptTemplateVariantsDropped),
+            &package_id,
+        )
+        .entry(format!("{pack_relative}/{}", template_variants_tree()));
+        warnings.push(match carried {
+            Ok(count) => warning.count(count),
+            Err(error) => warning.caused_by(
+                Outcome::from_io_error(&error, IoOp::Inspect)
+                    .path(pack_dir.join(template_variants_tree())),
+            ),
+        });
+    }
     // Workflow #463 AD-1: each warning with the pack of the check tree's game root it names, by
     // the one rule a readiness row's warnings are read by; those that name another package are
     // counted by code, every other one is answered whole. Fix round 1: a root that cannot be read
@@ -6512,6 +6533,36 @@ fn text_value<'a>(outcome: &'a Outcome, key: &str) -> Option<&'a str> {
 
 fn adopt(problem: AdoptProblem) -> Outcome {
     Outcome::new(ResourceToolingCode::AdoptRefused).adopt_problem(problem)
+}
+
+/// Workflow #392 V5b: where a pack directory keeps its template variants, relative to it
+/// (`contracts/package-reference.md`, "Template variants").
+fn template_variants_tree() -> String {
+    format!(
+        "resources/{}",
+        actingcommand_contract::TEMPLATE_VARIANTS_DIRECTORY
+    )
+}
+
+/// Workflow #392 V5b: whether the package's files (`control.json` and `resources/**`) carry a
+/// template variant, a file below [`template_variants_tree`].
+fn carries_template_variants(files: &BTreeMap<String, Vec<u8>>) -> bool {
+    let prefix = format!("{}/", template_variants_tree());
+    files.keys().any(|path| path.starts_with(&prefix))
+}
+
+/// Workflow #392 V5b: the template variants the pack directory `pack_dir` carries, the entries of
+/// its [`template_variants_tree`]: how many, or why they could not be listed; `None` when it has no
+/// such directory, or an empty one.
+fn template_variants_carried(pack_dir: &Path) -> Option<io::Result<usize>> {
+    match fs::read_dir(pack_dir.join(template_variants_tree())) {
+        Ok(entries) => {
+            let count = entries.count();
+            (count > 0).then_some(Ok(count))
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => Some(Err(error)),
+    }
 }
 
 /// `outcome` with `package_id` where the key table's bound takes it.

@@ -5324,3 +5324,11 @@ tests = [
     "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::ib_s1a_14_the_policys_schema_is_pinned_by_its_ending_alone",
 ]
 incident = ["#437 IB-S1a"]
+
+# Workflow #392 V5b (0.12.139; the coordinator's rulings of 12-06, item 11; contracts/standard-pack-authoring.md, "Repeating (--replace)"): standard-pack adopt --replace over a pack directory without template variants warns nothing of them; over one where two variants were placed since, by a package that carries none, it warns adopt_template_variants_dropped once with package_id, entry packs/<package_id>/resources/template_variants and count 2, writes the package's files and keeps the old directory whole, variants included (resource-tooling).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-resource-tooling::lib::gate_464_p1::v5b_replace_warns_when_the_replaced_directory_carries_variants_the_package_does_not",
+]
+incident = ["#392 V5b"]
