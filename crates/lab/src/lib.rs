@@ -255,8 +255,8 @@ pub use codes::{
 };
 pub use context::*;
 pub use display_base::{
-    RECORDING_BASE_SIZE, client_frame_under_rule, frames_in_base, is_base_size, package_base,
-    record_display_not_base, scene_in_base, scene_png,
+    RECORDING_BASE_SIZE, client_frame_under_rule, client_translation_refused, frames_in_base,
+    is_base_size, package_base, record_display_not_base, scene_in_base, scene_png,
 };
 pub use drive::*;
 pub use drive_api::*;

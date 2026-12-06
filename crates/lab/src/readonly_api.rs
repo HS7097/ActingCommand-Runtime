@@ -83,6 +83,37 @@ pub fn instance_template_allowance(
     .map_err(|failure| failure.outcome())
 }
 
+/// Workflow #392 (`contracts/runtime-config.md`, "Template variants", "Live"; the coordinator's
+/// rulings of 12-06): the template variants in effect for the Runtime instance whose registry id
+/// is `instance_id`, in order, as `facts`, a snapshot of the Runtime's facts, holds them: the row
+/// of `instance.<instance id>.execution.template_variants` in `config.parameters.instance`, read by
+/// the configuration's own reading (`EffectiveConfig::template_variants`, the one the Runtime
+/// prepares the instance's runs and observations with), as [`instance_template_allowance`] reads
+/// the allowance. None (empty) where the fact holds no such row: the instance names none, or the
+/// Runtime does not know the key (one before `actingd-config` 47 renders no row of it). Refused,
+/// never read as none, as the allowance is: a `config.parameters.instance` that is no record list,
+/// or a row of the key that does not read back as a parameter row, is
+/// `invalid_fact_snapshot_record`; a value the key does not take is `config_value_invalid` naming
+/// the key, with its problem.
+pub fn instance_template_variants(
+    facts: &actingcommand_contract::RuntimeFactSnapshot,
+    instance_id: &str,
+) -> Result<Vec<String>, actingcommand_contract::outcome::Outcome> {
+    let key = actingcommand_runtime_config::instance_key(
+        instance_id,
+        actingcommand_runtime_config::execution::TEMPLATE_VARIANTS,
+    );
+    let parameters = instance_parameters(facts, std::slice::from_ref(&key))?;
+    actingcommand_runtime_config::EffectiveConfig::from_manifest(
+        &actingcommand_contract::RuntimeConfigManifest {
+            subsystems: Vec::new(),
+            parameters,
+        },
+    )
+    .and_then(|config| config.template_variants(instance_id))
+    .map_err(|failure| failure.outcome())
+}
+
 /// Workflow #392 DA-2b-C1b (`contracts/display-adapter.md` section 11; `contracts/runtime-config.md`,
 /// "An instance's display layout"): the display layout rule the Runtime instance whose registry id
 /// is `instance_id` declares in effect, as `facts`, a snapshot of the Runtime's facts, holds it: the

@@ -2549,6 +2549,15 @@ side names them; the Runtime derives none from a device.
   given; without it every answer is as before.
 - **Records.** Nothing new is recorded: the instance's row in `config.parameters.instance` and the
   run's admitted content hash say which image each template was read from.
+- **Live.** Workflow #392 (0.12.139; the coordinator's rulings of 12-06, item 9): the Lab's forms of
+  "Template allowance", "Live" (`do --capture --dry-run`, `ensure --capture`, `wait --capture`,
+  `recover --capture`, and their MCP tools) read the instance's variants in effect from the same
+  reads as its allowance (its row of this key in `config.parameters.instance`, by the
+  configuration's own reading) and read each template for them as the host does (a loose pack of
+  `recover` below its `--pack-root`). Without the row (an instance that names none, or a Runtime
+  before 0.12.138, which renders none) every answer is as before; a row that does not read back
+  refuses the form as an allowance that cannot be read does (`invalid_fact_snapshot_record`,
+  `config_value_invalid` with the key and its problem), before anything is captured.
 - **Older Runtimes** refuse a file that names it (the entry's `execution` member denies unknown
   members): remove the member before going back below 0.12.138.
 

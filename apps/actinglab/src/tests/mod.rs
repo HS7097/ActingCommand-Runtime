@@ -423,6 +423,14 @@ mod gate_479_tpl_live;
 // themselves are refused under the instance's rule and answer as before without it.
 #[path = "gate_392_da2b_c1b.rs"]
 mod gate_392_da2b_c1b;
+// Workflow #392: the forms that judge the Runtime's frames themselves read each template for the
+// instance's template variants in effect, read from the Runtime with its template allowance.
+#[path = "gate_392_lab_live_v.rs"]
+mod gate_392_lab_live_v;
+// Workflow #392: of a Runtime that declares `runtime-client` 22 those forms judge each frame set
+// by the Runtime's answer (`DisplayRuleView`); of one that declares less as before.
+#[path = "gate_392_lab_live_rule.rs"]
+mod gate_392_lab_live_rule;
 use actingcommand_contract::{IdentifierIssuer, InstanceId};
 use actingcommand_device::{CaptureBackend, DeviceError, DeviceResult, InputBackend};
 use actingcommand_runtime_host::{
