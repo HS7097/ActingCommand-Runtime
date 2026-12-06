@@ -694,7 +694,9 @@ pub struct RecognitionEvaluator {
     template_variants: std::collections::BTreeMap<String, String>,
     /// Workflow #392 RM-1: whether a template that did not reach its bar on a scene the frame gate
     /// resampled is compared once more, both sides smoothed ([`Self::with_smoothed_retry`]); on by
-    /// default, as the configuration's switch is.
+    /// default, which the Lab's offline readings keep. The Runtime sets it from its configuration's
+    /// switch, off unless the configuration turns it on (fix round 1, the coordinator's ruling of
+    /// 12-06, item 20).
     smoothed_retry: bool,
     /// Workflow #392 DA-2b-A: the layout this evaluator's regions were placed for
     /// ([`Self::on_scene`]); `None` for the package's own evaluator, whose regions are the base's.
@@ -2066,8 +2068,9 @@ impl RecognitionEvaluator {
 
     /// Workflow #392 RM-1 (`contracts/display-adapter.md` section 8; `contracts/runtime-config.md`,
     /// "A second comparison on a resampled frame"): the same evaluator with the second comparison
-    /// on (`true`, the default) or off. On, a template target that did not reach its bar on a
-    /// scene the frame gate resampled ([`Scene::resampled_from`]) is compared once more by the same
+    /// on (`true`, the default) or off. On, a template target of a `ccoeff_normed` pack that did
+    /// not reach its bar on a scene the frame gate resampled ([`Scene::resampled_from`]), no
+    /// candidate of its first search reaching the bar in gray, is compared once more by the same
     /// search, both sides smoothed, on its target's evaluation (a page's targets, a check's
     /// members, a guard's, an anchor's): the default search, the joint search of a luma floor or a
     /// relative colour, and the exact search of `unique`, `mask` or `scales`. A `repeated_anchor`
@@ -2086,9 +2089,27 @@ impl RecognitionEvaluator {
     }
 
     /// Workflow #392 RM-1: whether a template that did not reach its bar on `scene` is compared
-    /// once more: the switch is on and the frame gate resampled the scene.
+    /// once more: the frame gate resampled the scene, the switch is on, and (fix round 1, the
+    /// coordinator's ruling of 12-06, item 11) the pack compares by `ccoeff_normed`. Under
+    /// `ccorr_normed` (a pack that declares no metric) a flat window scores the template's
+    /// flat-field score, which smoothing raises past the floor admission held the template to, so
+    /// such a pack is judged as before on every frame.
     pub(crate) fn retries_smoothed(&self, scene: &Scene) -> bool {
-        self.smoothed_retry && scene.resampled_from().is_some()
+        scene.resampled_from().is_some()
+            && self.smoothed_retry
+            && self.default_match_metric() == MatchMetric::CorrelationCoefficientNormalized
+    }
+
+    /// Workflow #392 RM-1 fix round 1 (the coordinator's ruling of 12-06, item 13): whether the
+    /// first comparison of a template target's evaluation reached its bar in gray: its recorded
+    /// match, the accepted candidate or else the best one of its search, scores at least its
+    /// threshold less the allowance, whatever its colour, its floor or its second place then
+    /// decided. Only an evaluation that did not is compared a second time.
+    pub(crate) fn reached_in_gray(&self, evaluation: &TargetEvaluation) -> bool {
+        evaluation.template.is_some_and(|template| {
+            self.template_allowance
+                .admits(template.score, template.threshold)
+        })
     }
 
     pub fn pack(&self) -> &RecognitionPack {
@@ -2598,7 +2619,7 @@ impl RecognitionEvaluator {
                 .as_ref()
                 .is_some_and(|check| matches!(check.region, PackRegion::TemplateRelative(_)))
         {
-            let (evaluation, accepted) = self.joint_color_evaluation(
+            let (evaluation, _) = self.joint_color_evaluation(
                 scene,
                 target,
                 luma.as_ref(),
@@ -2608,10 +2629,12 @@ impl RecognitionEvaluator {
                     smoothed: false,
                 },
             )?;
-            // Workflow #392 RM-1: on a resampled scene, a search that accepted no candidate at
-            // the bar is made once more, both sides smoothed, with the same acceptance on the
-            // scene's own pixels; a candidate it accepts is the match.
-            if accepted.is_none() && self.retries_smoothed(scene) {
+            // Workflow #392 RM-1: on a resampled scene, a search none of whose candidates reached
+            // the bar in gray is made once more, both sides smoothed, with the same acceptance on
+            // the scene's own pixels; a candidate it accepts is the match. Fix round 1 (the
+            // coordinator's ruling of 12-06, item 13): one whose gray reached the bar and whose
+            // colour or floor then refused it is judged as it was, with no second comparison.
+            if self.retries_smoothed(scene) && !self.reached_in_gray(&evaluation) {
                 let (mut retried, found) = self.joint_color_evaluation(
                     scene,
                     target,
@@ -2640,7 +2663,7 @@ impl RecognitionEvaluator {
         // Workflow #392 RM-1: on a resampled scene, a template short of its bar is compared once
         // more by the same search, both sides smoothed; its match counts when it reaches the same
         // bar, and the first comparison's stands otherwise.
-        if !self.template_allowance.admits(matched.score, threshold) && self.retries_smoothed(scene)
+        if self.retries_smoothed(scene) && !self.template_allowance.admits(matched.score, threshold)
         {
             let retried = scene
                 .smoothed_match_template_with_metric(&template_png, region, metric)

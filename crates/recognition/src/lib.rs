@@ -302,8 +302,11 @@ pub struct Scene {
     /// whose pixels are a frame's own (every scene built from pixels, and the gate's identity).
     resampled_from: Option<(u32, u32)>,
     /// Workflow #392 RM-1: the smoothed gray regions the second comparisons on this scene searched,
-    /// kept for the next one in the same region; the scene's own planes are never changed.
-    smoothed: SmoothedRegions,
+    /// kept for the next one in the same region; the scene's own planes are never changed. Fix
+    /// round 1 (the coordinator's ruling of 12-06, item 12): only a scene the frame gate resampled
+    /// keeps them ([`Scene::with_resampled_from`] makes the store); every other scene has none and
+    /// allocates nothing.
+    smoothed: Option<SmoothedRegions>,
 }
 
 /// Workflow #392 RM-1: a scene's smoothed gray regions, by their bounds (left, top, width, height)
@@ -371,7 +374,7 @@ impl Scene {
             gray: image.to_luma8(),
             layout: None,
             resampled_from: None,
-            smoothed: SmoothedRegions::default(),
+            smoothed: None,
         })
     }
 
@@ -397,7 +400,7 @@ impl Scene {
             gray,
             layout: None,
             resampled_from: None,
-            smoothed: SmoothedRegions::default(),
+            smoothed: None,
         })
     }
 
@@ -412,7 +415,7 @@ impl Scene {
             gray: image.to_luma8(),
             layout: None,
             resampled_from: None,
-            smoothed: SmoothedRegions::default(),
+            smoothed: None,
         })
     }
 
@@ -433,9 +436,11 @@ impl Scene {
     /// adapter's frame gate resampled from a frame of `size` (width, height). Its pixels are not
     /// changed; a template evaluation may compare a template that did not reach its bar on it once
     /// more, both sides smoothed ([`Self::smoothed_match_template_with_metric`] and the two beside
-    /// it).
+    /// it). The scene keeps the smoothed regions those comparisons search from here on; a scene
+    /// that is not marked keeps none.
     pub fn with_resampled_from(mut self, size: (u32, u32)) -> Self {
         self.resampled_from = Some(size);
+        self.smoothed.get_or_insert_default();
         self
     }
 
@@ -877,14 +882,14 @@ impl Scene {
 
     /// Workflow #392 RM-1: the gray plane's part `bounds` smoothed ([`smoothing::smooth_region`]),
     /// from the scene's regions smoothed before when one has these bounds; otherwise smoothed now
-    /// and kept.
+    /// and, on a scene the frame gate resampled, kept (fix round 1: a scene that is not marked
+    /// keeps nothing).
     fn smoothed_region(&self, bounds: Bounds) -> RecognitionResult<GrayImage> {
         let key = (bounds.x, bounds.y, bounds.width, bounds.height);
-        let mut regions = self
-            .smoothed
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let Some(store) = &self.smoothed else {
+            return smoothing::smooth_region(&self.gray, key);
+        };
+        let mut regions = store.0.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some((_, smoothed)) = regions.iter().find(|(known, _)| *known == key) {
             return Ok(smoothed.clone());
         }

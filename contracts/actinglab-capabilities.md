@@ -95,11 +95,12 @@ allowance and refused as it is ([runtime-config.md](runtime-config.md), "Templat
 when its manifest declares `runtime-client` 22 or later ([display-adapter.md](display-adapter.md)
 section 11, "The rule in effect"). Workflow #392 RM-1 (0.12.140): with them they read the
 Runtime's switch of the second comparison on a resampled frame (`execution.smoothed_retry.enabled`,
-off on a Runtime that renders no row of it), refused alike, and judge by it as its runs do
-([runtime-config.md](runtime-config.md), "A second comparison on a resampled frame", "Live"); a
-template evaluation of any answer that reached its bar only on that comparison carries `smoothed`
-`{sigma_milli, scale_milli, dx, dy}`. The offline readings of a saved frame larger than the base
-compare a second time as the switch's default does.
+off by default and on a Runtime that renders no row of it), refused alike, and judge by it as its
+runs do ([runtime-config.md](runtime-config.md), "A second comparison on a resampled frame",
+"Live"); a template evaluation of any answer that reached its bar only on that comparison carries
+`smoothed` `{sigma_milli, scale_milli, dx, dy}`. The offline readings of a saved frame larger than
+the base compare a second time, the evaluator's own default, whatever the Runtime's switch says:
+they are how saved frames are checked before the switch is turned on.
 
 Workflow #392 DA-L0 (0.12.83; [display-adapter.md](display-adapter.md) section 14): `layout probe
 --scene <png> (--package <path> | --zip <file>) [--page <id>] [--tolerance-px <n>]

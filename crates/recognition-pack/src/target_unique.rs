@@ -147,12 +147,14 @@ impl RecognitionEvaluator {
                 &self.search_clock,
             )
             .map_err(|error| search_error(&target.id, stage, error))?;
-        let (evaluation, reached) =
-            self.judge_exact_maps(scene, target, unique, luma, &maps, stage)?;
-        // Workflow #392 RM-1: on a resampled scene, a template whose maps took no match at the bar
-        // is searched once more by the same maps, both sides smoothed; a match they take at the
-        // bar is the template's, under the same rules (its joint acceptance, its second place).
-        if reached.is_none() && self.retries_smoothed(scene) {
+        let (evaluation, _) = self.judge_exact_maps(scene, target, unique, luma, &maps, stage)?;
+        // Workflow #392 RM-1: on a resampled scene, a template no position of whose maps reached
+        // the bar in gray is searched once more by the same maps, both sides smoothed; a match
+        // they take at the bar is the template's, under the same rules (its joint acceptance, its
+        // second place). Fix round 1 (the coordinator's ruling of 12-06, item 13): one whose gray
+        // reached the bar and whose colour, floor or second place then refused it is judged as it
+        // was, with no second comparison.
+        if self.retries_smoothed(scene) && !self.reached_in_gray(&evaluation) {
             let smoothed = {
                 let mut spectra = context.spectra.borrow_mut();
                 scene.smoothed_exact_score_maps(

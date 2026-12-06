@@ -118,13 +118,13 @@ fn instance_text(instance: InstanceId) -> String {
     }
 }
 
-/// The configuration manifest actingd assembles over the defaults file for the one instance, with
-/// the switch `enabled`; the instance runs no recovery ladder.
-fn manifest(instance: InstanceId, enabled: bool) -> RuntimeConfigManifest {
+/// The configuration manifest actingd assembles over the defaults file for the one instance; the
+/// file names no switch, so it has the defaults file's (off), and the instance runs no recovery
+/// ladder.
+fn manifest(instance: InstanceId) -> RuntimeConfigManifest {
     let id = instance_text(instance);
     let file = json!({
         "device_state": {"sample_interval_ms": QUIET_MS, "fact_ttl_ms": QUIET_MS},
-        "execution": {"smoothed_retry": {"enabled": enabled}},
         "instances": [{"instance_id": id, "stuck_recovery": false}],
     });
     let (_, defaults) = DefaultsFile::shipped().expect("the defaults file parses");
@@ -267,18 +267,18 @@ fn configure(host: &RuntimeHost, enabled: bool) {
     );
 }
 
-/// A run on a resampled frame with the switch off in the configuration file: the softened texture
-/// does not reach 0.75 as it is, so the guard refuses (`contained_task_guard_refused`) with no
-/// input. An instruction turns the switch on while the Runtime runs, and the next run, prepared
-/// after it, finds the texture by the second comparison: its guard passes, its one tap lands and
-/// the run completes.
+/// A run on a resampled frame with the switch off, as a configuration file that does not name it
+/// has it (fix round 1, item 20): the softened texture does not reach 0.75 as it is, so the guard
+/// refuses (`contained_task_guard_refused`) with no input. An instruction turns the switch on while
+/// the Runtime runs, and the next run, prepared after it, finds the texture by the second
+/// comparison: its guard passes, its one tap lands and the run completes.
 #[test]
 fn rm1_t10_a_run_on_a_resampled_frame_follows_the_switch_an_instruction_sets_while_it_runs() {
     let temp = TempDir::new().expect("tempdir");
     let state = device_state();
     let instance = instance_id();
     let host = RuntimeHost::start(
-        config(&temp).with_config_manifest(manifest(instance, false)),
+        config(&temp).with_config_manifest(manifest(instance)),
         Arc::new(FakeProvider::from_entries([(
             ALIAS.to_owned(),
             instance,

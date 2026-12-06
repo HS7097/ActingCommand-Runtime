@@ -4,9 +4,10 @@
 // `actingd-config` revision 48; the coordinator's rulings of 12-06, item 8 and test 10): whether a
 // template that did not reach its bar on a frame the frame gate resampled is compared once more,
 // both sides smoothed, is one boolean key of the `execution` section. A file that names it not has
-// the defaults file's `true` (source `default`, settable), and the configuration in effect reads
-// it; a value that is no boolean is `config_value_invalid` (`wrong_type`) in the file and in an
-// instruction; an instruction sets it to `false` and back while the Runtime runs.
+// the defaults file's `false` (fix round 1, the coordinator's ruling of 12-06, item 20; source
+// `default`, settable), and the configuration in effect reads it; a value that is no boolean is
+// `config_value_invalid` (`wrong_type`) in the file and in an instruction; an instruction sets it
+// to `true` and back while the Runtime runs.
 
 use super::*;
 use crate::execution::SMOOTHED_RETRY_ENABLED;
@@ -77,34 +78,35 @@ fn assert_wrong_type(refused: &ConfigFailure, case: &str) {
     );
 }
 
-// Test 10 (the configuration's side): the switch is on from the defaults file, a file may turn it
-// off, no boolean is refused, and an instruction turns it off and on again while the Runtime runs.
+// Test 10 (the configuration's side; fix round 1, item 20): the switch is off from the defaults
+// file, a file may turn it on, no boolean is refused, and an instruction turns it on and off again
+// while the Runtime runs.
 #[test]
-fn rm1_t10_the_switch_defaults_on_from_the_defaults_file_and_an_instruction_turns_it() {
-    // A file that does not name it: the defaults file's true, source default, settable; the
+fn rm1_t10_the_switch_defaults_off_from_the_defaults_file_and_an_instruction_turns_it() {
+    // A file that does not name it: the defaults file's false, source default, settable; the
     // configuration in effect reads it, as the configuration without a file does.
     let parameters = render(json!({})).expect("the defaults resolve");
     let parameter = parameters
         .iter()
         .find(|parameter| parameter.key == SMOOTHED_RETRY_ENABLED)
         .expect("the switch is a parameter");
-    assert_eq!(parameter.value, FactScalar::Boolean(true));
+    assert_eq!(parameter.value, FactScalar::Boolean(false));
     assert_eq!(parameter.source, ConfigParameterSource::Default);
     assert!(parameter.settable);
     let defaults = from_file(json!({}));
     defaults
         .check(&context())
         .expect("the defaults pass the check");
-    assert_eq!(defaults.smoothed_retry_enabled(), Ok(true));
+    assert_eq!(defaults.smoothed_retry_enabled(), Ok(false));
     assert_eq!(
         EffectiveConfig::default().smoothed_retry_enabled(),
-        Ok(true)
+        Ok(false)
     );
 
-    // The file names it false: read so, and the section passes its check.
-    let off = from_file(json!({"smoothed_retry": {"enabled": false}}));
-    off.check(&context()).expect("false passes the check");
-    assert_eq!(off.smoothed_retry_enabled(), Ok(false));
+    // The file names it true: read so, and the section passes its check.
+    let on = from_file(json!({"smoothed_retry": {"enabled": true}}));
+    on.check(&context()).expect("true passes the check");
+    assert_eq!(on.smoothed_retry_enabled(), Ok(true));
 
     // No boolean in the file is refused.
     for (value, case) in [(json!("true"), "a string"), (json!(1), "a number")] {
@@ -113,17 +115,17 @@ fn rm1_t10_the_switch_defaults_on_from_the_defaults_file_and_an_instruction_turn
         assert_wrong_type(&refused, case);
     }
 
-    // Through an instruction over the defaults: off, then on again; no boolean refused.
+    // Through an instruction over the defaults: on, then off again; no boolean refused.
     let applied = defaults
-        .apply(&[change(json!(false))], &stamp(), &context())
+        .apply(&[change(json!(true))], &stamp(), &context())
         .expect("the switch is settable");
     assert!(applied.sections.contains("execution"));
-    assert_eq!(applied.config.smoothed_retry_enabled(), Ok(false));
+    assert_eq!(applied.config.smoothed_retry_enabled(), Ok(true));
     let again = applied
         .config
-        .apply(&[change(json!(true))], &stamp(), &context())
+        .apply(&[change(json!(false))], &stamp(), &context())
         .expect("the switch is settable again");
-    assert_eq!(again.config.smoothed_retry_enabled(), Ok(true));
+    assert_eq!(again.config.smoothed_retry_enabled(), Ok(false));
     let refused = defaults
         .apply(&[change(json!("off"))], &stamp(), &context())
         .expect_err("no boolean");

@@ -418,11 +418,19 @@ DA-3.
   made of them, are as before. Every entry of a run, the read-only observation and the Lab's live
   and offline readings take their scenes from that one place (`ScaleFrame::scene`), so all are
   marked alike; the two that resample by themselves, the layout probe (section 14) and the
-  conversion of a recording's end frames (section 12), are not. On a marked scene a template
-  target's evaluation (a page's `required`, `any_of`, `optional` and `forbidden` targets, a check's
-  members, a guard, an `expect_after` target, a relative OCR region's anchor) first compares as
-  before; when it reaches its bar (its threshold less the instance's allowance) nothing more is
-  computed. When it does not, the same search is made once more on both sides smoothed: the
+  conversion of a recording's end frames (section 12), are not; a scene that is not marked keeps
+  nothing for it. On a marked scene a template target's evaluation (a page's `required`, `any_of`,
+  `optional` and `forbidden` targets, a check's members, a guard, an `expect_after` target, a
+  relative OCR region's anchor) of a pack that compares by `ccoeff_normed` first compares as
+  before; when a candidate of that search reaches its bar in gray (its threshold less the
+  instance's allowance) nothing more is computed, whether the target then passed or its relative
+  colour, its luma floor or its second place (`unique`) refused it (fix round 1, the coordinator's
+  ruling of 12-06, item 13: such a refusal tells another state of the same element, which a wider
+  smoothed peak must not move the colour's sample onto). A pack that compares by `ccorr_normed`,
+  as one that declares no metric does, is judged as before on every frame (fix round 1, item 11:
+  there a flat window scores the template's flat-field score, which smoothing raises past the
+  floor admission held the template to). When no candidate reached it, the same search is made
+  once more on both sides smoothed: the
   region's gray plane, smoothed with its neighbours in the scene past the region's edges (the
   scene's edges replicated), and the template alone (its edges replicated), by one Gaussian of σ one
   scale-frame pixel cut at radius 3, in 16.16 fixed point (weights 291, 3539, 15862, 26152, 15862,
@@ -441,9 +449,20 @@ DA-3.
   diagnostics' template row, the Lab's answers): σ 1000, the factor 1000 (the scene as resampled,
   this release's only one), and how far its box lies outside its region along each axis (0 inside,
   a negative number of pixels before it, a positive one past it; only a fixed place's box lies
-  outside, by a pixel at most). Every other evaluation records nothing new. The switch
+  outside, by a pixel at most). Every other evaluation records nothing new; an OCR region whose
+  anchor reached its bar so names the anchor's score and box in its evidence (`anchor_match`) but
+  not how it was found (the anchor's own template row says it). A region a candidate layout places
+  from an anchor found so moves with the anchor's box, by a pixel at most for an anchor compared at
+  a fixed place, so a region batch placed against the frame's edge may then leave the frame and
+  fail as any region outside it does; only an anchor its first comparison did not find takes the
+  second, so only a page not recognised before meets it. The switch
   `execution.smoothed_retry.enabled` ([runtime-config.md](runtime-config.md), "A second comparison
-  on a resampled frame") turns it off; off, a resampled frame is judged as before, byte for byte.
+  on a resampled frame") turns it on and off; it is off unless the configuration turns it on (fix
+  round 1, item 20), and off, a resampled frame is judged as before, byte for byte. The
+  evaluator's own default is on, which the Lab's offline readings of saved frames keep: the second
+  comparison lifts a similar template that differs only in a detail as well, so the Runtime
+  compares once until saved frames read offline, each match found so marked `smoothed`, show that
+  only the right marks pass.
   Each search keeps its own 5 s limit; a smoothed region (14 multiply-adds a pixel) is kept with
   its scene for the next template in the same region, and its transforms apart from the region's
   own.
@@ -1088,12 +1107,14 @@ translation", below).
   scenes of a frame larger than its package's base come from the gate's one place
   (`lab_scene_on_base`, `lab_scene_under`), marked as a run's are, so `observe --capture`, `do
   --capture`, the client forms and the offline readings of a saved frame judge a template short of
-  its bar by the same second comparison and find the same score and box as a run on the same frame.
-  The client forms (`do --capture --dry-run`, `ensure --capture`, `wait --capture`, `recover
-  --capture`) take the Runtime's switch in effect with the instance's allowance
-  ([runtime-config.md](runtime-config.md), "A second comparison on a resampled frame", "Live"); the
-  offline readings take its default, on. An answer's template evaluation found so carries
-  `smoothed`.
+  its bar by the same second comparison, when it is on, and find the same score and box as a run on
+  the same frame. `observe --capture`, `do --capture` and the client forms (`do --capture
+  --dry-run`, `ensure --capture`, `wait --capture`, `recover --capture`) take the Runtime's switch
+  in effect, off unless its configuration turns it on (the client forms read it with the
+  instance's allowance, [runtime-config.md](runtime-config.md), "A second comparison on a resampled
+  frame", "Live"); the offline readings compare a second time, the evaluator's own default, to
+  check saved frames before the switch is turned on. An answer's template evaluation found so
+  carries `smoothed`.
 
 ## 12 The Lab's offline scenes and the recording's size (DA-5cd)
 

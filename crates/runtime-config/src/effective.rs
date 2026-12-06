@@ -668,9 +668,10 @@ impl EffectiveConfig {
 
     /// Workflow #392 RM-1 (`contracts/runtime-config.md`, "A second comparison on a resampled
     /// frame"): `execution.smoothed_retry.enabled` in effect, whether a template that did not reach
-    /// its bar on a frame the frame gate resampled is compared once more, both sides smoothed. The
-    /// host reads it whenever it prepares a package or an observation, as it reads an instance's
-    /// template allowance.
+    /// its bar on a frame the frame gate resampled is compared once more, both sides smoothed;
+    /// `false` unless the configuration turns it on (the defaults file's value). The host reads it
+    /// whenever it prepares a package or an observation, as it reads an instance's template
+    /// allowance.
     pub fn smoothed_retry_enabled(&self) -> Result<bool, ConfigFailure> {
         execution::smoothed_retry_enabled(&|key: &str| self.value_or_shipped(key))
     }

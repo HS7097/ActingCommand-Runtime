@@ -1230,7 +1230,7 @@ keeps its revision.
 | `execution.capture.backoff_enabled` | boolean, whether a step's wait for a page lengthens its pause over unchanged frames | `true` | yes |
 | `execution.capture.idle_ceiling_ms` | milliseconds `50..=60000`, the longest pause the back-off reaches unless the declared interval is longer | `5000` | yes |
 | `execution.capture.still_limit_ms` (STILL-1, since 0.12.37) | milliseconds, `0` or `30000..=1800000`: how long a wait may see unchanged frames it does not accept before it ends; `0` is off | `0` | yes |
-| `execution.smoothed_retry.enabled` (Workflow #392 RM-1, since 0.12.140) | boolean, whether a template that did not reach its bar on a frame the frame gate resampled is compared once more, both sides smoothed ("A second comparison on a resampled frame" below) | `true` | yes |
+| `execution.smoothed_retry.enabled` (Workflow #392 RM-1, since 0.12.140) | boolean, whether a template of a `ccoeff_normed` package that did not reach its bar on a frame the frame gate resampled is compared once more, both sides smoothed ("A second comparison on a resampled frame" below) | `false` | yes |
 
 A value outside its range is `config_value_invalid` (`out_of_range`, with `range_min` and
 `range_max`) at start, in `check-config` and in `ConfigureSettings`; a value of another type is
@@ -2597,19 +2597,28 @@ on a frame the display adapter's frame gate resampled is compared once more, bot
 the coordinator's rulings of 12-06).
 
 ```json
-{"execution": {"smoothed_retry": {"enabled": false}}}
+{"execution": {"smoothed_retry": {"enabled": true}}}
 ```
 
 - **The key** is a row of the key table (`execution::ROWS`, `SMOOTHED_RETRY_ENABLED`): boolean,
-  default `true` from the defaults file, settable, host-wide only (no per-instance form), console
-  tier `hidden`. Another type is `config_value_invalid` (`wrong_type`) at a start, in check-config
-  and in an instruction. `config.parameters.execution` records its row.
+  default `false` from the defaults file (fix round 1, the coordinator's ruling of 12-06, item
+  20), settable, host-wide only (no per-instance form), console tier `hidden`. Another type is
+  `config_value_invalid` (`wrong_type`) at a start, in check-config and in an instruction.
+  `config.parameters.execution` records its row. So a Runtime of 0.12.140 judges every frame as
+  before until the key is set `true`, by the file or by an instruction while it runs.
+- **Why two defaults.** The second comparison lifts every score near its bar, a similar template
+  that differs from the shown one only in a detail too, so the Runtime compares once until the
+  frames it is meant for have been checked: the Lab's offline readings of saved frames, whose
+  evaluator compares a second time by default, are that check (each match found so carries
+  `smoothed`), and the key is turned on once they show only the right marks.
 - **What it changes.** The host reads it with an instance's template allowance and variants,
   whenever it prepares a package or an observation (the places "Template allowance" lists), so an
-  instruction takes effect at the next preparation. On, a template target that did not reach its
-  bar on a resampled frame is compared once more; off, every frame is judged as before 0.12.140,
-  byte for byte. A frame of the base's size is judged as before either way. No package, threshold
-  or allowance changes.
+  instruction takes effect at the next preparation. On, a template target of a package that
+  compares by `ccoeff_normed` none of whose candidates reached its bar in gray on a resampled frame
+  is compared once more; off, every frame is judged as before 0.12.140, byte for byte. A package
+  that compares by `ccorr_normed` (one that declares no metric) and a frame of the base's size are
+  judged as before either way (fix round 1, the coordinator's ruling of 12-06, item 11). No
+  package, threshold or allowance changes.
 - **Records.** A match found by the second comparison carries `smoothed`
   `{sigma_milli, scale_milli, dx, dy}` on its template evaluation (the task diagnostics' template
   row, `ledger` revision 13, [task-diagnostic-stream.md](task-diagnostic-stream.md); a Lab answer's
@@ -2620,7 +2629,8 @@ the coordinator's rulings of 12-06).
   the switch is then off, as that Runtime compares once. A row that does not read back refuses the
   form as an allowance that cannot be read does (`invalid_fact_snapshot_record`,
   `config_value_invalid` with the key and its problem), before anything is captured. The offline
-  readings of a saved frame larger than the base take the key's default, on.
+  readings of a saved frame larger than the base compare a second time, the evaluator's own
+  default, whatever the key says ("Why two defaults" above).
 - **Why a switch.** `ledger` 13 is one way; the switch turns the second comparison off without
   going back.
 - **Older Runtimes** refuse a file that names it (the section denies unknown members): remove the

@@ -39,11 +39,14 @@
 //!   instance, as the allowance.
 //!
 //! - `smoothed_retry.enabled` (Workflow #392 RM-1, `contracts/runtime-config.md`, "A second
-//!   comparison on a resampled frame"; `actingd-config` revision 48): whether a template that did
-//!   not reach its bar on a frame the display adapter's frame gate resampled is compared once more,
-//!   both sides smoothed; boolean, default `true` from the defaults file, settable, no per-instance
-//!   form. The host reads it whenever it prepares a package or an observation, so an instruction
-//!   takes effect at the next one; `false` judges every frame as before.
+//!   comparison on a resampled frame"; `actingd-config` revision 48): whether a template of a
+//!   `ccoeff_normed` package that did not reach its bar on a frame the display adapter's frame gate
+//!   resampled is compared once more, both sides smoothed; boolean, default `false` from the
+//!   defaults file (fix round 1, the coordinator's ruling of 12-06, item 20: the second comparison
+//!   also lifts templates that differ only in a detail, so it is turned on once saved frames have
+//!   been checked offline), settable, no per-instance form. The host reads it whenever it prepares
+//!   a package or an observation, so an instruction takes effect at the next one; `false` judges
+//!   every frame as before.
 //!
 //! Host-wide but for those per-instance keys. The host hands every key to the kernel with each
 //! step's pacing, so an instruction may change each while the Runtime runs: the ceiling takes

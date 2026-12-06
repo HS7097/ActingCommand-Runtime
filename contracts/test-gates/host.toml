@@ -5927,7 +5927,7 @@ tests = [
 ]
 incident = ["EMU-HANG"]
 
-# Workflow #392 RM-1 (0.12.140; the coordinator's rulings of 12-06, item 8 and test 10; contracts/runtime-config.md, "A second comparison on a resampled frame"; contracts/display-adapter.md, section 8): every place the host prepares a package reads the switch execution.smoothed_retry.enabled in effect with the instance's template allowance. On 320x180 frames of a 160x90 package (a pure scale, each base pixel a 2x2 block) whose guard's template, a softened texture, reaches its 0.75 only smoothed: with the switch off in the file the guard refuses with no input; an instruction turns it on while the Runtime runs, and the next run finds the texture by the second comparison, taps once and completes.
+# Workflow #392 RM-1 (0.12.140; the coordinator's rulings of 12-06, item 8 and test 10; contracts/runtime-config.md, "A second comparison on a resampled frame"; contracts/display-adapter.md, section 8): every place the host prepares a package reads the switch execution.smoothed_retry.enabled in effect with the instance's template allowance. On 320x180 frames of a 160x90 package (a pure scale, each base pixel a 2x2 block) whose guard's template, a softened texture, reaches its 0.75 only smoothed: with the switch off, as a file that does not name it has it (fix round 1, item 20: off by default), the guard refuses with no input; an instruction turns it on while the Runtime runs, and the next run finds the texture by the second comparison, taps once and completes.
 [[gate]]
 coverage = "Y"
 tests = [

@@ -18,6 +18,19 @@
 // 20 x 18 under `ccoeff_normed`, the other texture 0.30 and 0.39; the texture one pixel right of
 // the fixed region (40, 8) 10 x 10 scores 0 there and 0.93 smoothed one pixel right, two pixels
 // right 0.14 and 0.73. The thresholds lie between: 0.75 and, for the fixed place, 0.83.
+//
+// Fix round 1 (the coordinator's rulings of 12-06, items 11, 13 and 17; tests 13 and 14), also
+// worked out off the repository: the smoothed texture's next places, smoothed, are (12, 11) 0.79 and
+// (13, 10) 0.76, as it is 0.40 and 0.31, so at 0.55 only (12, 10) reaches the bar the first time
+// (`dot/off`, whose one-pixel colour column 18 below the match a blue column one pixel right turns
+// only for (13, 10)). Two copies of it, at (12, 10) and (30, 10) in (8, 6) 40 x 18, score 0.61 each
+// as they are and 0.90 each smoothed. The mask 150 to 255 selects 39 pixels of the template as it
+// is and 9 of it smoothed: selected as it is the second comparison scores 0.89, selected as
+// smoothed 0.62 (0.46 the first time). The factor 900 scores 0.65 as it is and 0.88 smoothed, the
+// factor 1000 0.61 and 0.90. Under `ccorr_normed` the template scores 0.950 as it is and 0.997
+// smoothed, and on a flat window its flat-field score, 0.928 as it is and 0.991 smoothed: over a
+// threshold of 0.99 (0.05 above the flat-field score) less an allowance of 30, 0.96, the second
+// comparison would pass both.
 
 use super::*;
 use actingcommand_device::CaptureBackendName;
@@ -46,7 +59,7 @@ const REGION: PackRect = PackRect {
 /// The top left corner of `fixed`'s region, as large as its template.
 const FIXED_AT: (u32, u32) = (40, 8);
 /// Every target of the pack.
-const TARGETS: [&str; 8] = [
+const TARGETS: [&str; 10] = [
     "page/mark",
     "plain",
     "state/on",
@@ -55,7 +68,18 @@ const TARGETS: [&str; 8] = [
     "unique",
     "masked",
     "scaled",
+    "dot/off",
+    "dot/off_exact",
 ];
+/// The search region of `unique`, wide enough for a second place apart from the first.
+const UNIQUE_REGION: PackRect = PackRect {
+    x: 8,
+    y: 6,
+    width: 40,
+    height: 18,
+};
+/// The blue of `dot/off` and of the column one pixel right of the red patch's first (test 14).
+const BLUE_COLUMN_X: u32 = 13;
 /// The evidence of a match the second comparison found inside its region.
 const INSIDE: TemplateSmoothingEvidence = TemplateSmoothingEvidence {
     sigma_milli: 1000,
@@ -164,17 +188,22 @@ impl AssetResolver for TextureAsset {
     }
 }
 
+/// `region` as a pack's rectangle.
+fn region_json(region: PackRect) -> serde_json::Value {
+    json!({"x": region.x, "y": region.y, "width": region.width, "height": region.height})
+}
+
 /// The pack, `ccoeff_normed`: the page mark; the texture as `plain`, as the two states `state/on`
 /// and `state/off` (one template, told apart by a relative colour 18 pixels below the match, red
-/// or blue), as `unique` (margin 50), `masked` (gray 60 to 255) and `scaled` (factor 1000 alone),
-/// each searched in `REGION` at 0.75; and as `fixed`, searched in a region as large as itself at
-/// (40, 8), at 0.83.
+/// or blue), as `masked` (gray 150 to 255) and `scaled` (factors 900 and 1000), each searched in
+/// `REGION` at 0.75; as `unique` (margin 50), searched in `UNIQUE_REGION` at 0.75; as `fixed`,
+/// searched in a region as large as itself at (40, 8), at 0.83; and as `dot/off` and
+/// `dot/off_exact` (the same with the factor 1000 alone, so searched on exact maps), searched in
+/// `REGION` at 0.55, whose relative colour is a one-pixel column 18 below the match, blue.
 fn evaluator() -> RecognitionEvaluator {
-    let region =
-        json!({"x": REGION.x, "y": REGION.y, "width": REGION.width, "height": REGION.height});
     let template = |id: &str| {
-        json!({"type": "template", "id": id, "template_path": "texture.png", "region": region,
-               "threshold": 0.75})
+        json!({"type": "template", "id": id, "template_path": "texture.png",
+               "region": region_json(REGION), "threshold": 0.75})
     };
     let state = |id: &str, expected: [u8; 3]| {
         let mut target = template(id);
@@ -185,12 +214,25 @@ fn evaluator() -> RecognitionEvaluator {
         });
         target
     };
+    let dot = |id: &str| {
+        let mut target = template(id);
+        target["threshold"] = json!(0.55);
+        target["color_check"] = json!({
+            "region": {"mode": "template_relative", "anchor_target_id": id,
+                       "offset": {"x": 0, "y": 18}, "width": 1, "height": 4},
+            "expected": BLUE, "max_distance": 20.0
+        });
+        target
+    };
     let mut unique = template("unique");
+    unique["region"] = region_json(UNIQUE_REGION);
     unique["unique"] = json!({"margin_milli": 50});
     let mut masked = template("masked");
-    masked["mask"] = json!({"type": "range", "lower": 60, "upper": 255});
+    masked["mask"] = json!({"type": "range", "lower": 150, "upper": 255});
     let mut scaled = template("scaled");
-    scaled["scales"] = json!({"factors_milli": [1000]});
+    scaled["scales"] = json!({"factors_milli": [900, 1000]});
+    let mut dot_exact = dot("dot/off_exact");
+    dot_exact["scales"] = json!({"factors_milli": [1000]});
     let pack = load_pack_from_json_str(
         &json!({
             "schema_version": "0.7",
@@ -209,7 +251,9 @@ fn evaluator() -> RecognitionEvaluator {
                  "threshold": 0.83},
                 unique,
                 masked,
-                scaled
+                scaled,
+                dot("dot/off"),
+                dot_exact
             ]
         })
         .to_string(),
@@ -218,6 +262,52 @@ fn evaluator() -> RecognitionEvaluator {
     RecognitionEvaluator::with_asset_resolver(pack, Arc::new(TextureAsset(texture_png())))
         .expect("recognition evaluator")
 }
+
+/// The pack of test 13: no metric declared, so `ccorr_normed`; the texture as `plain`, as
+/// `state/on` (the red relative colour) and as `scaled` (the factor 1000 alone) in `REGION`, and as
+/// `flat` in the flat region (40, 8) 20 x 18, each at 0.99, judged under an allowance of 30.
+fn ccorr_evaluator() -> RecognitionEvaluator {
+    let template = |id: &str, region: PackRect| {
+        json!({"type": "template", "id": id, "template_path": "texture.png",
+               "region": region_json(region), "threshold": 0.99})
+    };
+    let mut state = template("state/on", REGION);
+    state["color_check"] = json!({
+        "region": {"mode": "template_relative", "anchor_target_id": "state/on",
+                   "offset": {"x": 0, "y": 18}, "width": 4, "height": 4},
+        "expected": RED, "max_distance": 20.0
+    });
+    let mut scaled = template("scaled", REGION);
+    scaled["scales"] = json!({"factors_milli": [1000]});
+    let pack = load_pack_from_json_str(
+        &json!({
+            "schema_version": "0.7",
+            "game": "neutral",
+            "server": "test",
+            "coordinate_space": {"width": BASE.0, "height": BASE.1},
+            "defaults": {"color_max_distance": 0.0},
+            "targets": [
+                template("plain", REGION),
+                state,
+                scaled,
+                template("flat", FLAT_REGION)
+            ]
+        })
+        .to_string(),
+    )
+    .expect("recognition pack");
+    RecognitionEvaluator::with_asset_resolver(pack, Arc::new(TextureAsset(texture_png())))
+        .expect("recognition evaluator")
+        .with_template_allowance(TemplateAllowance::from_milli(30))
+}
+
+/// The flat region of test 13: mid gray only.
+const FLAT_REGION: PackRect = PackRect {
+    x: 40,
+    y: 8,
+    width: 20,
+    height: 18,
+};
 
 fn evaluate(evaluator: &RecognitionEvaluator, scene: &Scene, target: &str) -> TargetEvaluation {
     evaluator
@@ -239,11 +329,15 @@ fn template_of(
 }
 
 fn scene_region() -> SceneRect {
+    scene_rect(REGION)
+}
+
+fn scene_rect(region: PackRect) -> SceneRect {
     SceneRect {
-        x: REGION.x,
-        y: REGION.y,
-        width: REGION.width,
-        height: REGION.height,
+        x: region.x,
+        y: region.y,
+        width: region.width,
+        height: region.height,
     }
 }
 
@@ -493,40 +587,78 @@ fn rm1_t7_two_states_that_both_reach_the_bar_smoothed_are_told_apart_by_their_co
     assert_eq!(template_of(&off).smoothed, None);
 }
 
-// Test 8: a template that declares `unique`, one that declares a mask and one that declares
-// scales take their exact search the second time too: each reaches 0.75 only smoothed on the
-// resampled frame and passes with the evidence, `unique` with its second place checked (none
-// within its margin), `scaled` with its factor; on the base's pixels each fails.
+// Test 8 (fix round 1, item 17): a template that declares `unique`, one that declares a mask and
+// one that declares scales take their exact search the second time too.
+// - `unique`: two copies of the softened texture apart in its region score 0.61 each the first
+//   time and 0.90 each smoothed: the second comparison finds the first copy, and its second place
+//   is the other copy on the smoothed maps, within the margin, so the target fails not unique with
+//   the second comparison's evidence and both scores the smoothed ones.
+// - `masked` (150 to 255): its pixels are selected by the template as it is, as the first time,
+//   so the second comparison reaches 0.89 and passes; selected as smoothed it would reach 0.62.
+// - `scaled` (900 and 1000): the first time the factor 900 is best (0.65) and neither reaches the
+//   bar; the second time both factors are searched again and 1000 is best (0.90) and passes.
+// On the base's pixels each fails, with no second comparison.
 #[test]
 fn rm1_t8_unique_masked_and_scaled_templates_take_their_own_search_the_second_time() {
-    let shown = base_pixels(&[(AT, softened().as_slice())]);
-    let resampled = run_scene(2, &shown);
-    let base = run_scene(1, &shown);
     let evaluator = evaluator();
-    for target in ["unique", "masked", "scaled"] {
-        let judged = evaluate(&evaluator, &resampled, target);
-        assert!(judged.passed, "{target}: {judged:?}");
-        let template = template_of(&judged);
-        assert_eq!((template.x, template.y), AT_I32, "{target}");
-        assert_eq!(template.smoothed, Some(INSIDE), "{target}");
-        let first = evaluate(&evaluator, &base, target);
-        assert!(!first.passed, "{target}: {first:?}");
-        assert_eq!(template_of(&first).smoothed, None, "{target}");
-    }
-    let unique = evaluate(&evaluator, &resampled, "unique");
+    let soft = softened();
+
+    let twice = base_pixels(&[(AT, soft.as_slice()), ((30, 10), soft.as_slice())]);
+    let unique = evaluate(&evaluator, &run_scene(2, &twice), "unique");
+    assert!(!unique.passed, "{unique:?}");
+    assert_eq!(unique.message, "target match not unique");
+    let template = template_of(&unique);
+    assert_eq!((template.x, template.y), AT_I32);
+    assert!(template.score > 0.85, "{template:?}");
+    assert_eq!(template.smoothed, Some(INSIDE));
+    let best = actingcommand_recognition::score_milli(template.score);
     assert_eq!(
         unique.uniqueness,
         Some(TargetUniquenessEvidence {
-            score_milli: actingcommand_recognition::score_milli(template_of(&unique).score),
-            second_score_milli: None,
+            score_milli: best,
+            second_score_milli: Some(best),
             margin_milli: 50,
-            second_rect: None,
+            second_rect: Some(PackRect {
+                x: 30,
+                y: 10,
+                width: 10,
+                height: 10,
+            }),
         })
     );
+    let first = evaluate(&evaluator, &run_scene(1, &twice), "unique");
+    assert!(!first.passed, "{first:?}");
+    assert!(template_of(&first).score < 0.7, "{first:?}");
+    assert_eq!(first.uniqueness, None);
+
+    let shown = base_pixels(&[(AT, soft.as_slice())]);
+    let resampled = run_scene(2, &shown);
+    let base = run_scene(1, &shown);
+    let masked = evaluate(&evaluator, &resampled, "masked");
+    assert!(masked.passed, "{masked:?}");
+    let template = template_of(&masked);
+    assert_eq!((template.x, template.y), AT_I32);
+    assert!(template.score > 0.85, "{template:?}");
+    assert_eq!(template.smoothed, Some(INSIDE));
+    let first = evaluate(&evaluator, &base, "masked");
+    assert!(!first.passed, "{first:?}");
+    assert!(template_of(&first).score < 0.6, "{first:?}");
+
+    let scaled = evaluate(&evaluator, &resampled, "scaled");
+    assert!(scaled.passed, "{scaled:?}");
+    let template = template_of(&scaled);
     assert_eq!(
-        template_of(&evaluate(&evaluator, &resampled, "scaled")).scale_milli,
-        Some(1000)
+        (template.x, template.y, template.width, template.height),
+        (12, 10, 10, 10)
     );
+    assert_eq!(template.scale_milli, Some(1000));
+    assert_eq!(template.smoothed, Some(INSIDE));
+    let first = evaluate(&evaluator, &base, "scaled");
+    assert!(!first.passed, "{first:?}");
+    let first = template_of(&first);
+    assert_eq!(first.scale_milli, Some(900));
+    assert_eq!((first.width, first.height), (9, 9));
+    assert_eq!(first.smoothed, None);
 }
 
 /// `AT` as a match's top left corner.
@@ -588,4 +720,109 @@ fn rm1_t10_the_switch_off_judges_a_resampled_frame_as_before_and_on_again_it_fol
     let judged = evaluate(&on, &resampled, "plain");
     assert!(judged.passed, "{judged:?}");
     assert_eq!(template_of(&judged).smoothed, Some(INSIDE));
+}
+
+// Test 13 (fix round 1, item 11): a pack that declares no metric compares by `ccorr_normed`, under
+// which a flat window scores the template's flat-field score. On the resampled frame its texture
+// (0.950 as it is) and its flat region (0.928) both fall short of 0.96, a threshold of 0.99 less
+// an allowance of 30, and both would reach it smoothed (0.997, 0.991); yet each target, the plain
+// one, the one with a relative colour, the one with a factor and the one in the flat region, is
+// judged and serialized as with the switch off and as on the base's pixels, with no second
+// comparison.
+#[test]
+fn rm1_t13_a_ccorr_pack_on_a_resampled_frame_is_judged_as_before() {
+    let shown = base_pixels(&[(AT, softened().as_slice())]);
+    let resampled = run_scene(2, &shown);
+    let base = run_scene(1, &shown);
+    let png = texture_png();
+    let metric = MatchMetric::CrossCorrelationNormalized;
+    for (target, region) in [("plain", REGION), ("flat", FLAT_REGION)] {
+        let first = resampled
+            .match_template_with_metric(&png, Some(scene_rect(region)), metric)
+            .expect("the first comparison");
+        let second = resampled
+            .smoothed_match_template_with_metric(&png, Some(scene_rect(region)), metric)
+            .expect("the second comparison");
+        assert!(
+            first.score < 0.955 && second.score > 0.965,
+            "{target}: {first:?} {second:?}"
+        );
+    }
+    let on = ccorr_evaluator();
+    let off = ccorr_evaluator().with_smoothed_retry(false);
+    assert_eq!(on.default_match_metric(), metric);
+    for target in ["plain", "state/on", "scaled", "flat"] {
+        let judged = evaluate(&on, &resampled, target);
+        assert!(!judged.passed, "{target}: {judged:?}");
+        let switched_off = evaluate(&off, &resampled, target);
+        let before = evaluate(&on, &base, target);
+        assert_eq!(judged, switched_off, "{target}");
+        assert_eq!(judged, before, "{target}");
+        assert_eq!(bytes(&judged), bytes(&switched_off), "{target}");
+        assert!(!bytes(&judged).contains("smoothed"), "{target}");
+    }
+}
+
+/// Test 14's frame: the softened texture at `AT`, and the red patch's second column blue, so that
+/// `dot/off`'s colour column is red below (12, 10) and blue below (13, 10).
+fn dot_frame() -> Vec<[u8; 3]> {
+    let mut shown = base_pixels(&[(AT, softened().as_slice())]);
+    for y in 28..32 {
+        shown[(y * BASE.0 + BLUE_COLUMN_X) as usize] = BLUE;
+    }
+    shown
+}
+
+/// Test 14 for `target`: the first search reaches 0.55 in gray at (12, 10) alone, whose colour is
+/// red, so it is refused; the smoothed search would reach 0.55 at (13, 10) too, whose colour is
+/// blue. On the resampled frame the target is judged as on the base's pixels, byte for byte: not
+/// found, at the first search's place and score, its colour the red one, and no second comparison.
+fn assert_a_refused_gray_match_is_not_compared_again(target: &str) {
+    let shown = dot_frame();
+    let resampled = run_scene(2, &shown);
+    let base = run_scene(1, &shown);
+    let png = texture_png();
+    let metric = MatchMetric::CorrelationCoefficientNormalized;
+    let first = resampled
+        .match_template_with_metric(&png, Some(scene_region()), metric)
+        .expect("the first comparison");
+    assert_eq!((first.x, first.y), AT_I32);
+    assert!(first.score > 0.58 && first.score < 0.7, "{first:?}");
+    let beside = resampled
+        .smoothed_match_template_with_filter(&png, Some(scene_region()), metric, 0.55, |found| {
+            Ok((found.x, found.y) == (13, 10))
+        })
+        .expect("the smoothed search")
+        .accepted
+        .expect("(13, 10) reaches 0.55 smoothed");
+    assert!(beside.score > 0.6, "{beside:?}");
+
+    let evaluator = evaluator();
+    let judged = evaluate(&evaluator, &resampled, target);
+    let before = evaluate(&evaluator, &base, target);
+    assert!(!judged.passed, "{target}: {judged:?}");
+    assert_eq!(judged, before, "{target}");
+    assert_eq!(bytes(&judged), bytes(&before), "{target}");
+    let template = template_of(&judged);
+    assert_eq!((template.x, template.y), AT_I32, "{target}");
+    assert_eq!(template.score.to_bits(), first.score.to_bits(), "{target}");
+    assert_eq!(template.smoothed, None, "{target}");
+    assert_eq!(
+        judged.color.map(|colour| colour.mean),
+        Some(RED),
+        "{target}"
+    );
+}
+
+// Test 14 (fix round 1, item 13), the joint search: a candidate whose gray reached the bar and
+// whose colour refused it is not compared again.
+#[test]
+fn rm1_t14_a_joint_candidate_refused_by_its_colour_is_not_compared_again() {
+    assert_a_refused_gray_match_is_not_compared_again("dot/off");
+}
+
+// Test 14 (fix round 1, item 13), the exact search (the same target with the factor 1000 alone).
+#[test]
+fn rm1_t14_an_exact_candidate_refused_by_its_colour_is_not_compared_again() {
+    assert_a_refused_gray_match_is_not_compared_again("dot/off_exact");
 }
