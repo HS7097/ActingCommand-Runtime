@@ -26,17 +26,38 @@
 //! The phone's serial reaches adb's command line alone: every `Debug` here shows its label.
 //! Nothing here makes a gesture look human (no jitter, no made-up path): points and times are
 //! sent as given.
+//!
+//! Workflow #437 InputBridge S1a (the coordinator's rulings of 12-06, 3 to 7, 9, 10, 19, 21 to
+//! 32 and 36), still wired into no backend and changing nothing the Runtime does; the slice that
+//! wires it in (S1b) takes this module's allowance for unused code away:
+//!
+//! - **The readers** read a failing answer of the samples' shape (its `code` and, for a
+//!   cancellation, its known word; never its text), a bind's rotation, and the three status
+//!   answers of the open's self-check with their `schema` pinned ([`answer`]).
+//! - **The classes** of a gesture's failure follow how far its requests went, each failure one
+//!   closed cause ([`class`]).
+//! - **One gesture** is one session: hello, bind, the frame's size checked, then its plan's
+//!   down, moves and up at their times on the child's own clock, then the close; an ask known
+//!   to have pressed nothing after a hello is asked again by a new session ([`gesture`]).
+//! - **The open's self-check** runs the policy's, the controlled root's and the touch channel's
+//!   status and judges them ([`check`]).
 
 pub mod answer;
+pub mod check;
 pub mod class;
 pub mod command;
 pub mod frame;
+pub mod gesture;
 pub mod run;
 
 // Workflow #437 InputBridge S0: the device crate's gate of this slice (exec gate map row "#437
 // IB-S0").
 #[cfg(test)]
 mod gate_437_ib_s0;
+// Workflow #437 InputBridge S1a: the device crate's gate of this slice (exec gate map row "#437
+// IB-S1a").
+#[cfg(test)]
+mod gate_437_ib_s1a;
 
 use crate::{DeviceResourceCloseOutcome, DeviceResult, DeviceSerial};
 use command::InputBridgeCommand;
@@ -51,12 +72,28 @@ use std::time::{Duration, Instant};
 pub const INPUTBRIDGE_STATUS_WAIT_MS: u64 = 10_000;
 /// How long the one-frame command may take before its child is ended.
 pub const INPUTBRIDGE_FRAME_WAIT_MS: u64 = 10_000;
-/// How long a session's hello may take, from its child's start.
-pub const INPUTBRIDGE_HELLO_WAIT_MS: u64 = 10_000;
-/// How long one answer of a session may take, from its request.
-pub const INPUTBRIDGE_ANSWER_WAIT_MS: u64 = 5_000;
-/// How long a session may take to end once its input is closed.
-pub const INPUTBRIDGE_CLOSE_WAIT_MS: u64 = 2_000;
+/// How long a session's hello may take, from its child's start. Workflow #437 InputBridge S1a
+/// (the coordinator's rulings of 12-06, 26): 3 s; the phones' hello came in about 0.7 s, and a
+/// phone whose session another party holds sends none, so a short wait tells it.
+pub const INPUTBRIDGE_HELLO_WAIT_MS: u64 = 3_000;
+/// How long one answer of a session may take, from its request. S1a (rulings of 12-06, 26): 2 s;
+/// the phones answered in some ten milliseconds.
+pub const INPUTBRIDGE_ANSWER_WAIT_MS: u64 = 2_000;
+/// How long a session may take to end once its input is closed. S1a (rulings of 12-06, 26): 3 s;
+/// the phones ended theirs in about 0.9 s.
+pub const INPUTBRIDGE_CLOSE_WAIT_MS: u64 = 3_000;
+/// Workflow #437 InputBridge S1a (the coordinator's rulings of 12-06, 25, after the iOS
+/// handset's): the waits before the second and the third ask of a gesture whose ask pressed
+/// nothing. Three asks at most.
+pub const INPUTBRIDGE_ASK_WAITS_MS: [u64; 2] = [200, 400];
+/// S1a (rulings of 12-06, 25): a gesture that has used more than this when an ask fails asks no
+/// more: the longest an ask that pressed nothing takes by the session's own waits (its hello, the
+/// bind's answer and its close), so that a first ask that pressed nothing is always asked again.
+/// This is the slice's own bound, as long as nothing calls the gesture (the coordinator's ruling on
+/// PR 2094): the slice that wires it in (S1b) has its caller pass the input's own time limit
+/// instead.
+pub const INPUTBRIDGE_ASK_AGAIN_WITHIN_MS: u64 =
+    INPUTBRIDGE_HELLO_WAIT_MS + INPUTBRIDGE_ANSWER_WAIT_MS + INPUTBRIDGE_CLOSE_WAIT_MS;
 /// The longest line of a session read, in bytes, its line feed not counted.
 pub const INPUTBRIDGE_LINE_LIMIT_BYTES: usize = 4 * 1024;
 /// The longest output of a status command read, in bytes.
@@ -74,6 +111,11 @@ const INPUTBRIDGE_BACKEND: &str = "inputbridge";
 
 /// The bounds of the children: each wait, each cap and the time between two looks. Constants of
 /// this build, not configuration; the samples of the phones may move them.
+///
+/// Workflow #437 InputBridge S1a: and a gesture's asks again, the waits between them
+/// (`ask_waits`, slept between two sessions, when no child runs) and the time after which it
+/// asks no more (`ask_again_within`, measured on its children's own times and those waits; this
+/// slice's own bound until S1b's caller passes the input's time limit in its place).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InputBridgeBounds {
     pub status_wait: Duration,
@@ -86,6 +128,8 @@ pub struct InputBridgeBounds {
     pub errors_limit: usize,
     pub picture_limit: usize,
     pub poll: Duration,
+    pub ask_waits: [Duration; 2],
+    pub ask_again_within: Duration,
 }
 
 impl InputBridgeBounds {
@@ -102,6 +146,11 @@ impl InputBridgeBounds {
             errors_limit: INPUTBRIDGE_ERRORS_LIMIT_BYTES,
             picture_limit: INPUTBRIDGE_PICTURE_LIMIT_BYTES,
             poll: INPUTBRIDGE_POLL,
+            ask_waits: [
+                Duration::from_millis(INPUTBRIDGE_ASK_WAITS_MS[0]),
+                Duration::from_millis(INPUTBRIDGE_ASK_WAITS_MS[1]),
+            ],
+            ask_again_within: Duration::from_millis(INPUTBRIDGE_ASK_AGAIN_WITHIN_MS),
         }
     }
 }
