@@ -21,7 +21,7 @@ use actingcommand_runtime_client::ClientCode;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::Write;
@@ -1189,10 +1189,17 @@ pub(super) struct FakeRuntime {
     /// `unwatched` (a handset whose watch could not start; unset by default).
     pub(super) links: RefCell<BTreeMap<String, String>>,
     pub(super) unwatches_added: Cell<bool>,
+    /// Workflow #513 B1-3b: the instance id of each alias, which a removal's answer names (none by
+    /// default: the answer names no id), and the aliases whose pause row the fact snapshot's held
+    /// pauses keep though no registered instance shows it (a removal that left its row; none by
+    /// default).
+    pub(super) instance_ids: RefCell<BTreeMap<String, String>>,
+    pub(super) kept_pause_rows: RefCell<Vec<String>>,
 }
 
 /// Workflow #513 B1-2: what an apply judged as the Runtime judges it leaves undone, for the checks
-/// after it.
+/// after it. Workflow #513 B1-3b: of a removal, `Registration` leaves the instance registered (and
+/// held), `Hold` takes it out but leaves its pause row in the held pauses' fact.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Skip {
     Nothing,
@@ -1295,6 +1302,8 @@ impl FakeRuntime {
             selection: RefCell::new(None),
             links: RefCell::new(BTreeMap::new()),
             unwatches_added: Cell::new(false),
+            instance_ids: RefCell::new(BTreeMap::new()),
+            kept_pause_rows: RefCell::new(Vec::new()),
         }
     }
 
@@ -1382,6 +1391,44 @@ impl FakeRuntime {
         }
         if let Some(pause) = self.global_pause.borrow_mut().as_mut() {
             pause.revision = 1;
+        }
+    }
+
+    /// Workflow #513 B1-3b: `alias` removed by an `ApplyInstanceChange` of the file whose hash is
+    /// `config_sha256`, as the Runtime judges it: a dry run changes nothing; an apply takes the
+    /// instance out (its pause with it) and records the file as `config.selection`, but what `skip`
+    /// names ([`Skip`]). The answer names the instance's id when `instance_ids` holds it.
+    fn removal(
+        &self,
+        alias: &str,
+        config_sha256: &str,
+        dry_run: bool,
+        skip: Skip,
+    ) -> InstanceChange {
+        if !dry_run {
+            if skip != Skip::Registration {
+                self.instances
+                    .borrow_mut()
+                    .retain(|instance| instance.alias != alias);
+                if skip == Skip::Hold {
+                    self.kept_pause_rows.borrow_mut().push(alias.to_owned());
+                }
+            }
+            if skip != Skip::Selection {
+                *self.selection.borrow_mut() = Some(config_sha256.to_owned());
+            }
+        }
+        InstanceChange {
+            dry_run,
+            config_sha256: config_sha256.to_owned(),
+            kind: InstanceChangeKind::Remove,
+            instance_alias: Some(alias.to_owned()),
+            instance_id: self
+                .instance_ids
+                .borrow()
+                .get(alias)
+                .and_then(|id| serde_json::from_value(json!(id)).ok()),
+            changed_members: Vec::new(),
         }
     }
 
@@ -1542,6 +1589,15 @@ impl RuntimeLink for FakeRuntime {
                 })
             })
             .collect();
+        // Workflow #513 B1-3b: the held pauses' rows, each paused instance's and each one kept.
+        let mut paused = self
+            .instances
+            .borrow()
+            .iter()
+            .filter(|instance| instance.pause.is_some())
+            .map(|instance| instance.alias.clone())
+            .collect::<BTreeSet<_>>();
+        paused.extend(self.kept_pause_rows.borrow().iter().cloned());
         Ok(ConfigSeen {
             instructions: self.instructions.borrow().clone(),
             sources: self.sources.borrow().clone(),
@@ -1549,6 +1605,7 @@ impl RuntimeLink for FakeRuntime {
             instruction_rows,
             selection: self.selection.borrow().clone(),
             links: self.links.borrow().clone(),
+            paused: Some(paused),
         })
     }
 
@@ -1844,7 +1901,26 @@ impl RuntimeLink for FakeRuntime {
                 .iter()
                 .any(|instance| instance.alias == alias)
             {
-                return Err(ChangeFailed::Refused(change_refused("unsupported_change")));
+                // Workflow #513 B1-3b: the one registered instance the file has no entry of is the
+                // instance removed; none, or more than one, is no change it applies.
+                let named = config["instances"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|entry| entry["alias"].as_str())
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>();
+                let gone = self
+                    .instances
+                    .borrow()
+                    .iter()
+                    .map(|instance| instance.alias.clone())
+                    .filter(|registered| !named.contains(registered))
+                    .collect::<Vec<_>>();
+                let [gone] = gone.as_slice() else {
+                    return Err(ChangeFailed::Refused(change_refused("unsupported_change")));
+                };
+                return Ok(self.removal(gone, config_sha256, dry_run, skip));
             }
             if !dry_run {
                 if skip != Skip::Registration {

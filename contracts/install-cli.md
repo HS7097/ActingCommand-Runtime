@@ -809,8 +809,8 @@ actingctl install config lab-options   --root <root> [--authoring true|false] [-
 actingctl install config commit plan|apply --root <root> [--plan <id>] [--while-running]
 actingctl install config discard       --root <root>
 actingctl install config restore       --root <root> --prev <actingd.config.json.prev-<ms>>
-actingctl install instance add    --root <root> --alias <a> --game <g> --server <s> (--mumu-index <n> | --mumu-name <x>) (--like <alias> | --touch-backend <b> --capture-backend <b>) [--application-id <id>] [--start-emulator true|false] [--bind-maintenance] [--commit-plan]
-actingctl install instance remove --root <root> --alias <a> [--commit-plan]
+actinglab instance add <alias> --game <g> --server <s> (--mumu-index <n> --touch-backend <b> --capture-backend <b> | --handset ios|android …) [--like <alias>] [--application-id <id>]
+actinglab instance remove <alias>
 actingctl install pack plan    --root <root> --zip <bundle.zip> --sums <SHA256SUMS> [--facts <file>] [--hot]
 actingctl install pack place   --root <root> --zip … --sums … [--facts …] --plan <id> [--hot [--known-pause …]] [--accept-restart-needed] [--ack-guard <id>]...
 actingctl install pack remove  plan|apply --root <root> --game <game> [--plan <id>] [--hot]
@@ -818,7 +818,10 @@ actingctl install pack restore --root <root> --operation <id>
 actinglab new <new_root> --build <kept build dir or verified release dir> [--new-state-root <dir>] [--mumu-root <dir>] [--lab-authoring true|false] [--watchdog]
 ```
 
-(The last line is the Lab's rescue row, Workflow #453 S4: `actingctl install` has no `new`.)
+(The last line is the Lab's rescue row, Workflow #453 S4: `actingctl install` has no `new`. So
+are the two `instance` lines: `actingctl install` has no `instance`; INST-5's planned
+`actingctl install instance add|remove --root <root> --alias <a> … [--commit-plan]` is not built,
+and the Lab's rescue module composes and commits each change in one call, below.)
 
 - **Configuration** (INST-3). Every write goes to the candidate; the first write copies the live
   file and records its SHA-256 in `base.json` (refused `config_base_changed` once the live file
@@ -830,9 +833,12 @@ actinglab new <new_root> --build <kept build dir or verified release dir> [--new
   `.prev-<ms>`, part → live, read back (done; with the Runtime running only with
   `--while-running`, which adds the caveat `restart_required`). `restore` commits a
   kept `.prev-<ms>` the same way. Installer commands never set run-time instructions.
-- **Instances** (INST-5, on INST-R). `add` and `remove` write the candidate only; a commit
-  follows. A minted `instance_id` is never reused; there is no default backend; no device serial
-  is read or written (done, or the refusal `instance_invalid`).
+- **Instances** (INST-5, on INST-R, as planned and not built: `add` and `remove` writing the
+  candidate only, a commit following). What is built is the rescue module's: `instance add`
+  (since 0.12.52), `instance device` (since 0.12.117) and `instance remove` (since 0.12.139), each
+  composing its candidate and committing it in one call, below. A minted `instance_id` is never
+  reused; there is no default backend; no device serial is read or written; an instance the
+  configuration does not have as asked is refused `instance_invalid`.
 - **Instances, the first slice** (Workflow #421 INST-5, since 0.12.52; register §1.300; the
   coordinator's work order of 11-11). Only the Lab's rescue module serves it, as `instance add
   <alias> --game <g> --server <s> --mumu-index <n> --touch-backend <b> --capture-backend <b>
@@ -1014,8 +1020,8 @@ actinglab new <new_root> --build <kept build dir or verified release dir> [--new
     as a `pauses` failure (the hold's pause on it is not restored): it ends `post_check_failed`
     with its hold kept, the previous configuration running, and `release-hold <its reason>` hands
     the hold back. `bindings` judges the restored file (Workflow #454, 0.12.59; before, the file
-    from before the restore, and the removed instance failed it too). `instance remove` (a later
-    slice) is the clean way.
+    from before the restore, and the removed instance failed it too). `instance remove` (since
+    0.12.139, "Removing an instance", below) is the clean way while the Runtime runs.
   - **A handset** (Workflow #479 INST-H, since 0.12.117; the work order
     `rd-1123/brief-479-inst-handset.md` and the coordinator's ruling on it, not the owner's
     words). `instance add <alias> --game <g> --server <s> --handset ios --device-key <key>
@@ -1200,6 +1206,49 @@ actinglab new <new_root> --build <kept build dir or verified release dir> [--new
     included, which changes its time) still take effect at the next start; until then every dry
     run is refused `unsupported_change`, so the next `instance add`, an emulator's too, takes the
     restart path, which applies that binding as well.
+  - **Removing an instance** (Workflow #513 B1-3b, since 0.12.139; the coordinator's rulings of
+    12-04 to 12-06, not the owner's words). `instance remove <alias>` takes an instance out while
+    the Runtime runs, without a restart only; it has no restart path of its own. Its candidate is
+    the live file without the instance's entry and its `policy.facts.instances` row, written whole
+    as `instance add` writes its own: every other value, the members' order, members the Lab does
+    not know and `null`s as they were, the layout of the text not kept (an alias the file has not:
+    `instance_invalid`, nothing written), staged beside the live file and judged by check-config.
+    Refused with nothing held, swapped or journalled, each answer's `next` naming `config replace`
+    of that candidate (`config_replace`, the restart path): no Runtime answering
+    (`runtime_not_running`); a root whose Runtime manifest declares `runtime-client` below 21
+    (`interface_edge`, the edge in `edges`, nothing asked); a dry run refused `not_single_instance`,
+    `subsystems_changed` or `unsupported_change` (a handset, a device group's member, an installed
+    Runtime, an instance the Runtime does not hold) or one the Runtime does not know
+    (`config_refused_by_target`, its answer the cause). The candidate holds only for the live file
+    it was composed from and is to be used at once: a live file changed since is
+    `config_base_changed` (the other refusal its related link) and no way out is named. Otherwise, under
+    the writer lock, one `config_replace` journal (input `instance_remove`): the hold of that
+    instance alone (`instance.removing`, drained to `released`; no global pause; another party's
+    pause of it is kept and none set), in whose step a live file changed since the candidate was
+    composed is `config_base_changed`, the pause handed back; then `stage_file`, `swap_file` and
+    `apply_change` (`remove: true`), checked by one read of the status and of the fact snapshot:
+    the alias not registered (`bindings`), no pause row of it (`pauses`: none in the status and
+    none among the rows of `host.scheduling_pause`; that fact missing or not read fails it,
+    `pause_rows_unread`), `config.selection` the new file's hash (`config`); a failure is
+    `post_check_failed`, the file kept. Done, no hold
+    stays: the pause went with the instance. The steps `check_config`, `dry_run`, `pause`,
+    `apply`. A refused apply (`instance_not_quiet` among them) is recorded first, then the file
+    put back (unless the Runtime uses the new file: then checked), then the operation's own pause
+    handed back, never another party's; it ends with the refusal, no retry. An apply with no
+    answer leaves the file and the pause (`next` names `op resume`): the new file in use is
+    checked; the old one has the target held again when nothing holds it (recorded in the step
+    before the pause is asked, so `release-hold instance.removing` hands it back as the module's
+    own), then the apply sent;
+    with no Runtime, a recorded refusal puts the file back (the pause kept, `release-hold` named),
+    else the step is done unchecked (`next` names `up`). `undo` before the apply is sent puts the
+    file back, then hands the pause back, then records the pause step undone; with no Runtime to
+    take the hand-back the pause step stays as it was, the answer says the hold stays (`hold`
+    `kept: true`, `next` its `release-hold`), and `release-hold instance.removing` once a Runtime
+    runs hands it back. It is refused `change_applied` once the apply was sent, answered or not,
+    whether a Runtime runs or not, and before it while an answering Runtime uses the new file
+    (its `config.selection`); `next` names `op resume` of an unfinished operation, and `instance
+    add` of the alias again of an ended one: a new instance, what the fact store keeps by the
+    alias still there.
   - **What device drives an instance** (Workflow #479 INST-H, since 0.12.117). `instance device
     <alias> (--handset ios --device-key <key> [--device-group <name>] [--key-salt-env <NAME>] |
     --mumu-index <n> --touch-backend <b> --capture-backend <b>) [--application-id <id>]` changes

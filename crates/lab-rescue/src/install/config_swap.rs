@@ -18,6 +18,12 @@
 //! way, as one `config_replace` operation ([`Staged`]): the candidate, written beside the live file
 //! as `actingd.config.json.new-<ms>.part`, is the swap's own part (so no copy of it stays), and the
 //! journal's inputs record what was added (`instance_add`).
+//!
+//! Workflow #513 B1-3b (the coordinator's rulings 88 to 96 on board #513): `instance remove`
+//! commits its candidate as one `config_replace` operation too, with the hold of its one instance
+//! and no close or start: the pause step, the files, then the apply ([`REMOVED_INPUT`]); once its
+//! target is held, the live file must still be the one the candidate was composed from
+//! ([`base_moved`]).
 
 use super::deploy::HoldStart;
 use super::files;
@@ -121,7 +127,9 @@ pub(crate) fn candidate(
 /// binding file the command staged beside the live one, swapped in by the same operation. Workflow
 /// #513 B1-2: `apply`, the running Runtime is asked to apply the added instance after the swap (the
 /// step `apply_change`, `super::instance_change`), with no hold. Workflow #513 B1-H2: an Android
-/// handset's apply comes after both swaps, the binding file's first ([`BindingsSwap`]).
+/// handset's apply comes after both swaps, the binding file's first ([`BindingsSwap`]). Workflow
+/// #513 B1-3b: `instance remove`'s, its input [`REMOVED_INPUT`] and `added` the removed instance's
+/// record, applied after the pause step of its hold (no close, no start).
 pub(crate) struct Staged {
     pub(crate) part: String,
     pub(crate) input: &'static str,
@@ -184,6 +192,28 @@ pub(crate) fn base_unchanged(
     } else {
         Err(super::refusal(command, InstallRefusal::ConfigBaseChanged).path(&live))
     }
+}
+
+/// Workflow #513 B1-3b (the coordinator's ruling 90): the pause step of `instance remove`'s
+/// operation `operation` (its input [`REMOVED_INPUT`]), once its target is held and before any file
+/// moves: the live configuration must still be the file the candidate was composed from (the
+/// input `replaced_sha256`, as the command read it when it loaded the root); another hand's change
+/// since is `config_base_changed` of the operation's command naming the file, and the step's caller
+/// hands the pause back. `None` for any other operation, and while the file is that one.
+pub(crate) fn base_moved(operation: &Operation<'_>) -> Option<Outcome> {
+    let journal = operation.journal();
+    if journal.kind != OperationKind::ConfigReplace || journal.inputs.get(REMOVED_INPUT).is_none() {
+        return None;
+    }
+    let replaced = journal
+        .inputs
+        .get("replaced_sha256")
+        .and_then(Value::as_str)?;
+    let replaced = replaced.strip_prefix("sha256:").unwrap_or(replaced);
+    let live = operation.paths().config();
+    (!file_is(&live, Some(replaced))).then(|| {
+        super::refusal(journal.kind.location(), InstallRefusal::ConfigBaseChanged).path(&live)
+    })
 }
 
 /// Whether the file at `path` holds `sha256` (lowercase hex), or is not there when that is none.
@@ -370,6 +400,9 @@ pub(crate) const ADDED_INPUT: &str = "instance_add";
 /// Workflow #479 INST-H: the input of a `config_replace` journal that records the instance whose
 /// device `instance device` changed.
 pub(crate) const DEVICE_INPUT: &str = "instance_device";
+/// Workflow #513 B1-3b: the input of a `config_replace` journal that records the instance
+/// `instance remove` removed (`super::instance_remove::Removed::value`).
+pub(crate) const REMOVED_INPUT: &str = "instance_remove";
 
 /// Workflow #479 INST-H: the binding file's two steps as the journal plans them: the file and its
 /// part in their ordinary spelling, their SHA-256 (none for a file that is not there), and the
@@ -490,7 +523,9 @@ pub(crate) fn stopped_target(
 /// The steps: with a hold, the pause and the close first, and after the swap the start, its
 /// checks and the release; the swap alone otherwise. The part is `staged`'s when given (INST-5).
 /// Workflow #479 INST-H: with `bindings`, the binding file's part staged after the configuration's,
-/// and its swap before or after the configuration's by the plan's order.
+/// and its swap before or after the configuration's by the plan's order. Workflow #513 B1-3b: an
+/// apply with a hold (`instance remove`'s, [`REMOVED_INPUT`]) has the pause step first, then the
+/// files and the apply, and no close, start or checks after a start.
 fn steps(
     candidate: &Candidate,
     commit: Option<&str>,
@@ -504,6 +539,7 @@ fn steps(
         |staged| staged.part.clone(),
     );
     let kept = format!("{CONFIG_FILE}.prev-{ms}");
+    let removes = staged.is_some_and(|staged| staged.apply && staged.input == REMOVED_INPUT);
     let mut steps: Vec<PlannedStep> = Vec::new();
     if let Some((begun, loaded)) = hold {
         steps.push((
@@ -515,11 +551,13 @@ fn steps(
                 loaded.settings.stop_drain_timeout_ms,
             ),
         ));
-        steps.push((
-            StepKind::Close,
-            "runtime".to_owned(),
-            json!({"shutdown_wait_ms": loaded.settings.stop_shutdown_wait_ms}),
-        ));
+        if !removes {
+            steps.push((
+                StepKind::Close,
+                "runtime".to_owned(),
+                json!({"shutdown_wait_ms": loaded.settings.stop_shutdown_wait_ms}),
+            ));
+        }
     }
     steps.push((
         StepKind::StageFile,
@@ -574,10 +612,12 @@ fn steps(
             &staged.added,
             swap,
             bindings_swap,
+            removes,
         ));
     }
-    // The hold stays after the checks: the module reads `alive` first, then releases it.
-    if hold.is_some() {
+    // The hold stays after the checks: the module reads `alive` first, then releases it. Workflow
+    // #513 B1-3b: a removal's hold goes with the instance its apply removes.
+    if hold.is_some() && !removes {
         let commit = json!({"commit": commit});
         steps.push((StepKind::Start, "runtime".to_owned(), commit.clone()));
         steps.push((StepKind::PostCheck, "runtime".to_owned(), commit));
