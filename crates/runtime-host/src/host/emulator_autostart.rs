@@ -197,6 +197,16 @@
 //! about to start, held by where the host program runs) holds the rung as before. H8-6: a claim's
 //! seat in the turn (`TurnSeat`) is left however the claim ends, a panic's unwinding included.
 //!
+//! EMU-HANG F6 (0.12.141; the coordinator's rulings of 12-07): the start turn knows a claim by its
+//! instance, not by its place. The holder is an instance; the contenders are ordered by their
+//! place in the configuration at their request and then by instance; a claim gives back (`leave`,
+//! `withdraw`, its `TurnSeat`) its own instance's turn alone. Two claims of different instances
+//! whose places came out the same (an instance removed while the Runtime runs moves every
+//! candidate after it one place up, and a claim keeps the place it was requested at) never both
+//! hold the turn, and only the one that holds it writes `StartGateMemory::holder_short`. The place
+//! is not computed again: after several changes with one claim alive throughout, the order may
+//! differ from the file's; the starts still go one at a time.
+//!
 //! #503 MEM-R (0.12.105; register §1.561): relief below the gate (`emulator_relief`) reads the
 //! commit with the gate's own read (`read_commit`) and keeps its memory with the gate's
 //! (`relief_memory`); the emulator it stops is started again only by an automatic start, which this
@@ -303,11 +313,12 @@ impl EmulatorAutostartReports {
 /// and it goes to the contender first in configuration order, so the Starts follow one another
 /// in that order as #643's did. A claim that queues instead (behind a pause, an operator, a
 /// takeover cooldown) is no contender until it is granted. The turn holds no key and no queue
-/// position.
+/// position. EMU-HANG F6: the turn knows a claim by its instance; its place in the configuration
+/// at its request only orders it (the same place, then by instance).
 #[derive(Default)]
 pub(super) struct AutostartTurn {
-    holder: Option<usize>,
-    contenders: BTreeSet<usize>,
+    holder: Option<InstanceId>,
+    contenders: BTreeSet<(usize, InstanceId)>,
     /// #503 MEM: the start gate's memory, which the turn's holders share.
     gate: StartGateMemory,
     /// #503 MEM-R: the memory of the relief below the gate (`emulator_relief`), kept with the
@@ -495,33 +506,35 @@ impl Drop for RungStartMark<'_> {
 /// `leave` gives the turn back as before, its lock's failure answered. Should the claim unwind
 /// instead (a panic, which its worker catches), the drop gives it back, so no turn stays with a
 /// claim that is gone; before, it stayed until the instance's next autostart claim ran to its end,
-/// and every other automatic start and every rung waited behind it.
+/// and every other automatic start and every rung waited behind it. EMU-HANG F6: the seat is the
+/// claim's instance's, so leaving it gives back that instance's turn alone.
 struct TurnSeat<'a> {
-    shared: &'a HostShared,
-    /// The claim's place in the turn, until it has left.
-    position: Option<usize>,
+    /// The host's start turn (`HostShared::emulator_autostart_turn`).
+    turn: &'a Mutex<AutostartTurn>,
+    /// The claim's instance, until it has left.
+    instance_id: Option<InstanceId>,
 }
 
 impl TurnSeat<'_> {
-    /// The claim ended: it gives the turn back (`AutostartTurn::leave`).
+    /// The claim ended: it gives the turn back (`AutostartTurn::leave`), as
+    /// `HostShared::autostart_turn` does.
     fn leave(mut self) -> RuntimeHostResult<()> {
-        match self.position.take() {
-            Some(position) => self.shared.autostart_turn(|turn| turn.leave(position)),
-            None => Ok(()),
+        if let Some(instance_id) = self.instance_id.take() {
+            lock(self.turn, HostLocation::RunEmulatorAutostart)?.leave(instance_id);
         }
+        Ok(())
     }
 }
 
 impl Drop for TurnSeat<'_> {
     fn drop(&mut self) {
-        if let Some(position) = self.position.take() {
+        if let Some(instance_id) = self.instance_id.take() {
             // As `RungStartMark`'s drop: a poisoned turn is reported by every other caller of the
             // turn's lock, and the seat is left all the same.
-            self.shared
-                .emulator_autostart_turn
+            self.turn
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .leave(position);
+                .leave(instance_id);
         }
     }
 }
@@ -717,9 +730,10 @@ impl StartGateMemory {
 }
 
 impl AutostartTurn {
-    /// The claim at `position` holds its key and contends for the turn.
-    fn enter(&mut self, position: usize) {
-        self.contenders.insert(position);
+    /// The claim of `instance_id`, at `position` (its place in the configuration at its request),
+    /// holds its key and contends for the turn.
+    fn enter(&mut self, position: usize, instance_id: InstanceId) {
+        self.contenders.insert((position, instance_id));
     }
 
     /// #503 MEM-3: what holds the ladder's rung behind another start under way: an automatic start
@@ -740,35 +754,45 @@ impl AutostartTurn {
         }
     }
 
-    /// The claim at `position`, which holds its key, asks for the turn; `true` once it holds it.
-    fn take(&mut self, position: usize) -> bool {
-        if self.holder == Some(position) {
+    /// The claim of `instance_id` at `position`, which holds its key, asks for the turn; `true`
+    /// once it holds it. EMU-HANG F6: the holder is an instance, so a claim of another instance at
+    /// the same place waits behind it.
+    fn take(&mut self, position: usize, instance_id: InstanceId) -> bool {
+        if self.holder == Some(instance_id) {
             return true;
         }
-        self.contenders.insert(position);
-        if self.holder.is_none() && self.contenders.first() == Some(&position) {
-            self.holder = Some(position);
+        self.contenders.insert((position, instance_id));
+        if self.holder.is_none()
+            && self
+                .contenders
+                .first()
+                .is_some_and(|(_, first)| *first == instance_id)
+        {
+            self.holder = Some(instance_id);
             return true;
         }
         false
     }
 
-    /// The claim at `position` released, handed off or yielded: it gives the turn back and
+    /// The claim of `instance_id` released, handed off or yielded: it gives its turn back and
     /// contends no longer. EMU-HANG H8: whether the gate held it short goes with its turn.
-    fn leave(&mut self, position: usize) {
-        if self.holder == Some(position) {
+    /// EMU-HANG F6: the turn of another instance, at whatever place, stays as it is.
+    fn leave(&mut self, instance_id: InstanceId) {
+        if self.holder == Some(instance_id) {
             self.holder = None;
             self.gate.holder_short = None;
         }
-        self.contenders.remove(&position);
+        self.contenders
+            .retain(|(_, contender)| *contender != instance_id);
     }
 
-    /// The claim at `position` was queued at its enqueue instead of granted: it contends no
+    /// The claim of `instance_id` was queued at its enqueue instead of granted: it contends no
     /// longer until its worker enters again once it is granted (a grant that came meanwhile
     /// keeps the turn it took).
-    fn withdraw(&mut self, position: usize) {
-        if self.holder != Some(position) {
-            self.contenders.remove(&position);
+    fn withdraw(&mut self, instance_id: InstanceId) {
+        if self.holder != Some(instance_id) {
+            self.contenders
+                .retain(|(_, contender)| *contender != instance_id);
         }
     }
 }
@@ -779,7 +803,8 @@ impl AutostartTurn {
 pub(super) struct PendingAutostart {
     pub(super) instance_id: InstanceId,
     pub(super) instance_alias: String,
-    /// The instance's place in the configuration, its place in the start turn.
+    /// The instance's place in the configuration at the claim's request, which orders it in the
+    /// start turn (EMU-HANG F6: the turn knows the claim by its instance).
     position: usize,
     /// emu-watch: the emulator watch requested the claim for an emulator it found stopped; the
     /// claim reads the emulator status just before its Start instead of asking whether the
@@ -974,15 +999,15 @@ impl HostShared {
             }
         }
         for claim in &pending {
-            self.autostart_turn(|turn| turn.enter(claim.position))?;
+            self.autostart_turn(|turn| turn.enter(claim.position, claim.instance_id))?;
             match self.request_autostart_claim(claim) {
                 Ok(true) => {}
-                Ok(false) => self.autostart_turn(|turn| turn.withdraw(claim.position))?,
+                Ok(false) => self.autostart_turn(|turn| turn.withdraw(claim.instance_id))?,
                 Err(failure) if failure.poison_runtime || failure.error.is_fatal() => {
                     return Err(*failure.error);
                 }
                 Err(failure) => {
-                    self.autostart_turn(|turn| turn.withdraw(claim.position))?;
+                    self.autostart_turn(|turn| turn.withdraw(claim.instance_id))?;
                     self.report_emulator_autostart(
                         Outcome::new(HostCode::EmulatorAutostartFailed)
                             .alias(claim.instance_alias.as_str())
@@ -1103,15 +1128,15 @@ impl HostShared {
             idle_wake,
             recognize: false,
         };
-        self.autostart_turn(|turn| turn.enter(claim.position))?;
+        self.autostart_turn(|turn| turn.enter(claim.position, claim.instance_id))?;
         match self.request_autostart_claim(&claim) {
             Ok(true) => Ok(()),
-            Ok(false) => self.autostart_turn(|turn| turn.withdraw(claim.position)),
+            Ok(false) => self.autostart_turn(|turn| turn.withdraw(claim.instance_id)),
             Err(failure) if failure.poison_runtime || failure.error.is_fatal() => {
                 Err(*failure.error)
             }
             Err(failure) => {
-                self.autostart_turn(|turn| turn.withdraw(claim.position))?;
+                self.autostart_turn(|turn| turn.withdraw(claim.instance_id))?;
                 self.report_emulator_autostart(
                     Outcome::new(HostCode::EmulatorAutostartFailed)
                         .alias(instance_alias)
@@ -1253,11 +1278,11 @@ impl HostShared {
             return self.hold_recognition_claim(pending, key);
         }
         let seat = TurnSeat {
-            shared: self,
-            position: Some(pending.position),
+            turn: &self.emulator_autostart_turn,
+            instance_id: Some(pending.instance_id),
         };
         let held = self
-            .autostart_turn(|turn| turn.enter(pending.position))
+            .autostart_turn(|turn| turn.enter(pending.position, pending.instance_id))
             .and_then(|()| self.hold_autostart_claim(pending, key));
         let turn = seat.leave();
         held.and(turn)
@@ -1322,7 +1347,7 @@ impl HostShared {
                 && self
                     .blackout_covering(pending.instance_id, &pending.instance_alias)?
                     .is_none()
-                && self.autostart_turn(|turn| turn.take(pending.position))?
+                && self.autostart_turn(|turn| turn.take(pending.position, pending.instance_id))?
                 && self.start_gate_open(pending, &mut commit_reads, &mut placement_reads)?
             {
                 // The final checks just before the Start; emu-watch: the watch's claim reads the
@@ -2542,5 +2567,172 @@ impl RuntimeHost {
     ) -> RuntimeHostResult<()> {
         let shared = self.shared_ref(HostLocation::RunRecoveryLadder)?;
         shared.autostart_turn(|turn| turn.rung_control_hook = Some((action, hook)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // EMU-HANG F6 (the coordinator's rulings of 12-07): the start turn on its own. Two claims of
+    // different instances at the same place, as after an instance was removed while the Runtime
+    // ran (the claim requested before keeps its place; the next instance's new claim computes the
+    // same one), are two contenders: one holds the turn, the other waits behind it, and each gives
+    // back its own instance's turn alone.
+
+    use super::*;
+    use actingcommand_contract::IdentifierIssuer;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    /// Two instances, the lower first (the turn orders one place by instance).
+    fn two_instances() -> (InstanceId, InstanceId) {
+        let issuer = IdentifierIssuer::new().expect("identifier issuer");
+        let mint = || *issuer.mint_instance_id().expect("instance id").transport();
+        let (one, two) = (mint(), mint());
+        if one < two { (one, two) } else { (two, one) }
+    }
+
+    /// The claim of `instance_id` at place 2 enters the turn and asks for it, as its worker does.
+    fn ask(turn: &Mutex<AutostartTurn>, instance_id: InstanceId) -> bool {
+        let mut held = turn.lock().expect("the turn");
+        held.enter(2, instance_id);
+        held.take(2, instance_id)
+    }
+
+    /// A claim's worker unwinding (a panic, which the worker catches).
+    fn unwind_claim() {
+        panic!("an autostart claim unwinds");
+    }
+
+    // 1: the claim that took the turn alone at place 2 holds it; the next instance's new claim at
+    // the same place, lower or higher by instance, is answered no at every ask while it is held,
+    // and takes the turn once the holder has left. Both contending before either asks, the same
+    // place goes to the lower instance; a lower place goes first whatever the instances, as
+    // before.
+    #[test]
+    fn f6_1_two_claims_at_the_same_place_never_both_hold_the_turn() {
+        let (low, high) = two_instances();
+        for (old, new) in [(low, high), (high, low)] {
+            let mut turn = AutostartTurn::default();
+            turn.enter(2, old);
+            assert!(turn.take(2, old), "the old claim takes the turn alone");
+            turn.enter(2, new);
+            for _ in 0..3 {
+                assert!(!turn.take(2, new), "the new claim waits behind the holder");
+                assert!(turn.take(2, old), "the holder holds the turn still");
+            }
+            assert_eq!(turn.holder, Some(old));
+            turn.leave(old);
+            assert!(
+                turn.take(2, new),
+                "the new claim takes the turn once the old one left"
+            );
+            assert_eq!(turn.holder, Some(new));
+        }
+
+        let mut turn = AutostartTurn::default();
+        turn.enter(2, high);
+        turn.enter(2, low);
+        assert!(
+            !turn.take(2, high),
+            "the same place goes to the lower instance"
+        );
+        assert!(turn.take(2, low));
+
+        let mut turn = AutostartTurn::default();
+        turn.enter(3, low);
+        turn.enter(1, high);
+        assert!(!turn.take(3, low), "a lower place goes first");
+        assert!(turn.take(1, high));
+    }
+
+    // 2: the claim at the same place that does not hold the turn withdraws, or leaves: the holder
+    // keeps the turn and the gate's note that it was held short. The holder leaves: the turn and
+    // the note are given back, and the other claim stays the one contender and takes the turn.
+    #[test]
+    fn f6_2_a_claim_giving_back_gives_back_its_own_turn_alone() {
+        let (low, high) = two_instances();
+        for (holder, other) in [(low, high), (high, low)] {
+            let mut turn = AutostartTurn::default();
+            turn.enter(2, holder);
+            assert!(turn.take(2, holder));
+            turn.gate.holder_short = Some(holder);
+
+            turn.enter(2, other);
+            turn.withdraw(other);
+            assert_eq!(
+                turn.holder,
+                Some(holder),
+                "a withdrawal leaves the holder's turn"
+            );
+            assert_eq!(turn.gate.holder_short, Some(holder));
+            assert_eq!(turn.contenders, BTreeSet::from([(2, holder)]));
+
+            turn.enter(2, other);
+            assert!(!turn.take(2, other));
+            turn.leave(other);
+            assert_eq!(
+                turn.holder,
+                Some(holder),
+                "a leaving leaves the holder's turn"
+            );
+            assert_eq!(turn.gate.holder_short, Some(holder));
+            assert_eq!(turn.contenders, BTreeSet::from([(2, holder)]));
+            assert!(turn.take(2, holder), "the holder holds the turn still");
+
+            turn.enter(2, other);
+            turn.leave(holder);
+            assert_eq!(turn.holder, None);
+            assert_eq!(turn.gate.holder_short, None);
+            assert_eq!(turn.contenders, BTreeSet::from([(2, other)]));
+            assert!(turn.take(2, other), "the other claim takes the turn");
+        }
+    }
+
+    // 3: the seat of a claim whose worker unwinds is left by its drop for its own instance alone.
+    // The claim waiting at the same place unwinds: the holder keeps the turn and the gate's note
+    // that it was held short. The holder unwinds: the turn and the note are given back, and the
+    // claim waiting at the same place takes the turn next.
+    #[test]
+    fn f6_3_a_seat_left_by_unwinding_gives_back_its_own_turn_alone() {
+        let (low, high) = two_instances();
+        for (holder, other) in [(low, high), (high, low)] {
+            let turn = Mutex::new(AutostartTurn::default());
+            assert!(ask(&turn, holder));
+            assert!(!ask(&turn, other));
+            turn.lock().expect("the turn").gate.holder_short = Some(holder);
+            let unwound = catch_unwind(AssertUnwindSafe(|| {
+                let _seat = TurnSeat {
+                    turn: &turn,
+                    instance_id: Some(other),
+                };
+                unwind_claim();
+            }));
+            assert!(unwound.is_err(), "the waiting claim unwound");
+            {
+                let held = turn.lock().expect("the turn");
+                assert_eq!(held.holder, Some(holder), "the holder keeps the turn");
+                assert_eq!(held.gate.holder_short, Some(holder));
+                assert_eq!(held.contenders, BTreeSet::from([(2, holder)]));
+            }
+
+            let turn = Mutex::new(AutostartTurn::default());
+            assert!(ask(&turn, holder));
+            assert!(!ask(&turn, other));
+            turn.lock().expect("the turn").gate.holder_short = Some(holder);
+            let unwound = catch_unwind(AssertUnwindSafe(|| {
+                let _seat = TurnSeat {
+                    turn: &turn,
+                    instance_id: Some(holder),
+                };
+                unwind_claim();
+            }));
+            assert!(unwound.is_err(), "the holding claim unwound");
+            {
+                let held = turn.lock().expect("the turn");
+                assert_eq!(held.holder, None, "the holder's turn is given back");
+                assert_eq!(held.gate.holder_short, None);
+                assert_eq!(held.contenders, BTreeSet::from([(2, other)]));
+            }
+            assert!(ask(&turn, other), "the waiting claim takes the turn next");
+        }
     }
 }

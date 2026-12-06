@@ -5948,3 +5948,13 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_392_rm1::rm1_t10_a_run_on_a_resampled_frame_follows_the_switch_an_instruction_sets_while_it_runs",
 ]
 incident = ["#392 RM-1"]
+
+# EMU-HANG F6 (0.12.141; the coordinator's rulings of 12-07; contracts/emulator-control.md, "Configured start at daemon start", Order; no key, no code, no record, no interface revision): the start turn knows an autostart claim by its instance; the place in the configuration at the claim's request only orders the contenders (one place, then by instance), and is not computed again. The turn on its own, with two claims of different instances at the same place (as after an instance removed while the Runtime runs): the one that took the turn holds it while the other is answered no at every ask, whichever is lower by instance, and the other takes it once the holder left; both contending before either asks, the lower instance takes it; a lower place goes first whatever the instances (1). The other's withdrawal or leaving keeps the holder's turn, the gate's note that it was held short and the holder as the one contender; the holder's leaving gives back the turn and the note and keeps the other as the one contender, which takes the turn (2). A claim's seat left by its worker's unwinding (a caught panic): the waiting claim's keeps the holder's turn and note; the holder's gives them back and the waiting claim takes the turn next (3). The host-level case (an instance removed while a claim waits, then the next instance's claim) is not a gate: the removal is applied only through a reassembled configuration file (gate_513_b1_1b's fixtures), and the commit seam with configured starts is mem3_host's; no fixture has both.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::host::emulator_autostart::tests::f6_1_two_claims_at_the_same_place_never_both_hold_the_turn",
+    "actingcommand-runtime-host::lib::host::emulator_autostart::tests::f6_2_a_claim_giving_back_gives_back_its_own_turn_alone",
+    "actingcommand-runtime-host::lib::host::emulator_autostart::tests::f6_3_a_seat_left_by_unwinding_gives_back_its_own_turn_alone",
+]
+incident = ["EMU-HANG F6"]
