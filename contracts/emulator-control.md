@@ -183,8 +183,11 @@ of its shell was lost when that shell's own shutdown hung, and the instance stay
   the Runtime itself): while `emulator_control.end_unstoppable_instance` is true (the default;
   [runtime-config.md](runtime-config.md)), still running at that bound (and no shutdown
   requested) the restart first ends the instance's own emulator process ("An instance's own
-  processes" below), and only when it ended nothing does it fail as above. Ended, the key is
-  renewed to the bound again and the status read again the same way for at most the same bound;
+  processes" below), and only when it ended nothing does it fail as above. Ended, the status is
+  read again the same way for at most the same bound (EMU-HANG H5, since 0.12.139: the key is
+  renewed before each wait to its bound and the one status read it may start just before it,
+  10 s, and before the end, not after it, to the end's 5 s, the second wait and its read, so no
+  refused renewal follows an ended process);
   read stopped, the Start follows as after any expired Stop, and the Stop's failure
   (`emulator_control_wait_timeout`, an operator restart's `emulator_restart_stop_failed`, the
   rung's Stop record) carries `ended_process_count` 1. Still running then (its virtual machine,
@@ -212,8 +215,13 @@ of its shell was lost when that shell's own shutdown hung, and the instance stay
   with the key false), the Stop fails as before with its `emulator_control_wait_timeout`, which
   then carries `instance_process_problem` (`unread` with the key false) and `os_error`,
   `ended_process_count` as above; the idle check then holds the instance's idle actions back for a
-  while ([runtime-config.md](runtime-config.md), "What wakes an idle instance", H2). A person's,
-  an agent's and the Lab's `stop`, and both restarts, are as before.
+  while ([runtime-config.md](runtime-config.md), "What wakes an idle instance", H2). Fix round 1
+  (H6): just before the end, an automatic Stop looks at the instance once more; held by a
+  scheduling pause (its own or the global one, whatever its reason) or with an operator's request
+  (a person's, an agent's, the Lab's) waiting for it, it ends nothing and fails the same way with
+  `instance_process_problem` `instance_held`: the Runtime ends no process of an instance a person
+  has taken over. A person's, an agent's and the Lab's `stop`, and both restarts (which do not ask
+  this), are as before.
 - A restart succeeds only when both phases are confirmed; it then ends exactly as a successful
   start does (connection preparation, startup package scheduling; #411 A50: the package is
   queued whether or not the preparation passed; #411 A71: also while a pause holds the
@@ -1122,9 +1130,12 @@ that fails lets a start go on.
   `alias`, `commit_available_bytes`, `commit_limit_bytes`, `commit_reserve_bytes`,
   `commit_stop_credit_bytes`, and the share of the emulators just started while it is not 0), a
   `runtime.failed` record under the instance and its report line. That ask opens and ends no short
-  episode. Held even with the credit, held by another start or the spacing, or with the emulator
-  read stopped or unknown, the rung is held as before, its outcome without the credit. The rung
-  that asks after its Stop counts none.
+  episode. Held even with the credit, held by an automatic start holding the turn, or with the
+  emulator read stopped or unknown, the rung is held as before, its outcome without the credit.
+  A read the credit lets through while the spacing has not passed (or another rung's Start is
+  under way) holds the rung as behind another start, `recovery_emulator_start_behind_another`
+  (`retry_after_ms` for the spacing), not as short, and opens no short episode (fix round 1, H7).
+  The rung that asks after its Stop counts none.
 
 With the gate open, no turn held and no other rung's Start under way the rung restarts as before,
 its pass holding the automatic starts and the other rungs until its Start has returned. The stretch

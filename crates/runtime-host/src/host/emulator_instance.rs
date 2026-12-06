@@ -114,7 +114,11 @@
 //! `command.validated`), so the idle action is done. Still running, it fails as before with its
 //! `emulator_control_wait_timeout`, which then carries why nothing let it stop
 //! (`instance_process_problem`: `unread` with the key false, and `os_error`,
-//! `ended_process_count`). EMU-HANG H4: a person's control forgets the emulator watch's restarts
+//! `ended_process_count`). Fix round 1: H5, before the wait the key is renewed to its bound and the
+//! last status read (`MuMuManager info`, 10 s), and before the end to the end, the second wait and
+//! its last read, never after the end (a restart's wait alike); H6, an automatic Stop ends nothing
+//! of an instance a scheduling pause or an operator's request has come to hold since it was sent
+//! (`instance_held`). EMU-HANG H4: a person's control forgets the emulator watch's restarts
 //! only once its key is granted, so a control refused before (`lease_queue_expired`, a hazard of
 //! the emulator host) leaves the watch's bound as it was.
 
@@ -153,6 +157,10 @@ const OPERATOR_STOP_BOUND_MS: u64 = 210_000;
 const OPERATOR_START_BOUND_MS: u64 = 220_000;
 /// Workflow #369 Q-5 (B1): an operator's hold renews to a step's bound plus this margin.
 const OPERATOR_HOLD_MARGIN_MS: u64 = 5_000;
+/// #503 EMU-UNSTOP: what the end of an instance's own emulator process is allowed (the provider's
+/// read afresh and the end, which waits at most 1 s); the client's receipt wait of a restart
+/// allows the same.
+const PROCESS_END_ALLOWANCE_MS: u64 = 5_000;
 
 /// A restart phase as a token of the catalog vocabulary `emulator_restart_phase` (ledger
 /// revision 3: the `restart_phase` value of a failed restart's outcome).
@@ -1915,6 +1923,14 @@ impl HostShared {
     /// way; still running at the bound it records nothing here and answers `Ok(Running)` with why
     /// nothing let it stop (with the key false, `unread`: nothing was read or ended), which its own
     /// `emulator_control_wait_timeout` then carries.
+    ///
+    /// EMU-HANG H5 (the coordinator's rulings of 12-06, fix round 1): the key is renewed before the
+    /// wait to its bound and the one status read it may start just before that bound
+    /// (`exit_wait_cover_ms`), and, before the end, to the end's allowance, the second wait and its
+    /// last read; it is not renewed after the end, so a refused renewal never follows an ended
+    /// process. H6: before the end, an automatic Stop whose instance a scheduling pause or an
+    /// operator's request has come to hold (`held_for_operator`) ends nothing and answers
+    /// `Running` with `instance_held`; a restart does not ask.
     #[allow(clippy::too_many_arguments)]
     fn await_previous_instance_exit(
         &self,
@@ -1935,7 +1951,8 @@ impl HostShared {
         }
         let instance_id = resolved.instance_id();
         let bound_ms = self.restart_exit_wait_ms()?;
-        if let Err(refused) = mode.renew_for_exit_wait(self, bound_ms) {
+        // EMU-HANG H5: the key covers the wait and the last status read it may start at its bound.
+        if let Err(refused) = mode.renew_for_exit_wait(self, exit_wait_cover_ms(bound_ms)) {
             return Err(self.renewal_refused(
                 mode,
                 links.clone(),
@@ -1957,18 +1974,32 @@ impl HostShared {
         let mut unstopped = None;
         if !self.fatal.is_shutdown_requested() {
             if self.end_unstoppable_instance()? {
+                // EMU-HANG H6: an automatic Stop ends nothing of an instance a pause or an
+                // operator's request has come to hold since it was sent.
+                if mode.automatic_stop() && self.held_for_operator(resolved)? {
+                    return Ok(PreviousExit::Running(Some(Unstopped {
+                        problem: InstanceProcessProblem::InstanceHeld,
+                        os_error: None,
+                        ended: 0,
+                    })));
+                }
+                // EMU-HANG H5: renewed before the end, to cover the end, the second wait and its
+                // last status read; nothing is renewed after the end, so no refused renewal can
+                // follow an ended process.
+                let after_end_ms =
+                    PROCESS_END_ALLOWANCE_MS.saturating_add(exit_wait_cover_ms(bound_ms));
+                if let Err(refused) = mode.renew_for_exit_wait(self, after_end_ms) {
+                    return Err(self.renewal_refused(
+                        mode,
+                        links.clone(),
+                        record_action,
+                        instance_id,
+                        refused,
+                        effect,
+                    ));
+                }
                 match self.end_unstoppable_process(resolved, stop_sent_unix_ms)? {
                     ProcessEndStep::Ended => {
-                        if let Err(refused) = mode.renew_for_exit_wait(self, bound_ms) {
-                            return Err(self.renewal_refused(
-                                mode,
-                                links.clone(),
-                                record_action,
-                                instance_id,
-                                refused,
-                                effect,
-                            ));
-                        }
                         let again_ms = self.monotonic_ms()?;
                         if self.read_until_stopped(
                             resolved,
@@ -2043,6 +2074,31 @@ impl HostShared {
             effect,
             None,
         ))
+    }
+
+    /// EMU-HANG H6 (the coordinator's rulings of 12-06, fix round 1): whether `resolved` is held
+    /// when an automatic Stop's end of its emulator process is due: a scheduling pause holds it
+    /// (its own or the global one, whatever its reason), or an operator's request (a person's, an
+    /// agent's, the Lab's: an operator claim) waits for it in its queue. Such an instance is a
+    /// person's now; the Runtime ends nothing of it.
+    fn held_for_operator(&self, resolved: &RegisteredInstance) -> RuntimeHostResult<bool> {
+        let instance_id = resolved.instance_id();
+        let paused = {
+            let pauses = lock(&self.scheduling_pause, HostLocation::ReadRoutineGate)?;
+            pauses.holds_global() || pauses.holds_instance(&resolved.instance_alias)
+        };
+        if paused {
+            return Ok(true);
+        }
+        let at = HostLocation::EmulatorInstanceProcesses;
+        Ok(lock(&self.scheduler, at)?
+            .queued_on(instance_id)
+            .map_err(|error| RuntimeHostError::scheduler(at, &error))?
+            .iter()
+            .any(|entry| {
+                entry.instance_id() == instance_id
+                    && entry.kind().class() == actingcommand_scheduler::ClaimClass::Operator
+            }))
     }
 
     /// #411 A50: reads the emulator status of `resolved` every `ADB_BASELINE_POLL_INTERVAL` on
@@ -3010,6 +3066,16 @@ fn stopped_after_exit(
         elapsed_ms: failure.elapsed_ms.saturating_add(waited_ms),
         device_process_present: Some(DeviceProcessPresence::Unknown),
     })
+}
+
+/// EMU-HANG H5 (the coordinator's rulings of 12-06, fix round 1): the longest a wait for the old
+/// emulator of `bound_ms` takes: its bound, and the one status read (`MuMuManager info`, bounded by
+/// `MUMU_MANAGER_COMMAND_TIMEOUT`) it may start just before that bound.
+fn exit_wait_cover_ms(bound_ms: u64) -> u64 {
+    let last_read_ms =
+        u64::try_from(actingcommand_device::MUMU_MANAGER_COMMAND_TIMEOUT.as_millis())
+            .unwrap_or(u64::MAX);
+    bound_ms.saturating_add(last_read_ms)
 }
 
 /// #503 EMU-UNSTOP: `outcome` with why nothing let the old emulator stop (`unstopped`): the

@@ -12100,6 +12100,9 @@
         },
         "still_running": {
           "description": "The one process was ended (ended_process_count), and the emulator status still read the instance running at emulator_control.restart_exit_wait_ms after it: its virtual machine, which is never ended, may hold it."
+        },
+        "instance_held": {
+          "description": "EMU-HANG H6 (since 0.12.139): an automatic Stop's end was due (its old emulator still ran at emulator_control.restart_exit_wait_ms) while the instance was held: a scheduling pause (the instance's own or the global one, whatever its reason) held it, or an operator's request (a person's, an agent's, the Lab's) waited for it in its queue. Nothing was ended: the Runtime ends no process of an instance a person has taken over. Restarts never carry it."
         }
       }
     },

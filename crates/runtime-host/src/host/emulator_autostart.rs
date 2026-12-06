@@ -175,9 +175,12 @@
 //! on as on any pass, its mark of its Start under way kept from the pass to its Start's return, so
 //! no automatic start takes the commit its Stop frees, and `recovery_emulator_start_stop_credited`
 //! says so (the read, the reserve, the credit); the short episode is neither opened nor ended by
-//! that ask. Held with the credit too, or held by another start or the spacing, or with its
-//! emulator read stopped or unknown, the rung is held as before, with no credit. A claim and the
-//! rung that asks after its Stop count none.
+//! that ask. Held with the credit too, or with its emulator read stopped or unknown, the rung is
+//! held as before, with no credit; another automatic start holding the turn holds it as before.
+//! Fix round 1 (H7): a read the credit lets through while the spacing has not passed, or another
+//! rung's Start is under way, holds the rung as behind another start
+//! (`recovery_emulator_start_behind_another`), not as short. A claim and the rung that asks after
+//! its Stop count none.
 //!
 //! #503 MEM-R (0.12.105; register §1.561): relief below the gate (`emulator_relief`) reads the
 //! commit with the gate's own read (`read_commit`) and keeps its memory with the gate's
@@ -505,8 +508,10 @@ impl StartGateMemory {
     /// own Stop frees before its Start (0 for every asker but the ladder's rung asking before its
     /// Stop with its emulator read running): a short read that the credit alone lets through, with
     /// no rung's Start under way and the spacing passed, is `Credited`; the short episode is left
-    /// as it is (neither opened nor ended) and nothing is told here. Otherwise the credit changes
-    /// nothing.
+    /// as it is (neither opened nor ended) and nothing is told here. Fix round 1 (H7): a read the
+    /// credit lets through while a rung's Start is under way or the spacing has not passed is held
+    /// as those hold (`RungStarting`, `Spacing`), not as short, the episode again left as it is.
+    /// Otherwise the credit changes nothing.
     fn decide(
         &mut self,
         now_ms: u64,
@@ -537,13 +542,18 @@ impl StartGateMemory {
             }
             _ => None,
         };
-        // EMU-HANG H3: the rung's own Stop frees what its Start takes.
+        // EMU-HANG H3: the rung's own Stop frees what its Start takes. Fix round 1 (H7): with it
+        // the commit suffices, so what still holds the rung is another start, told as such.
         if let Some(sample) = short
             && credit_bytes > 0
             && sample.available_bytes.saturating_add(credit_bytes) >= required_bytes
-            && self.rung_starting.is_none()
-            && self.spacing_left(now_ms, settings).is_none()
         {
+            if self.rung_starting.is_some() {
+                return (GateVerdict::RungStarting, note);
+            }
+            if let Some(retry_after_ms) = self.spacing_left(now_ms, settings) {
+                return (GateVerdict::Spacing { retry_after_ms }, note);
+            }
             return (
                 GateVerdict::Credited {
                     sample,

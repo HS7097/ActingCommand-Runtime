@@ -1887,7 +1887,9 @@ process). H1: a `stop_emulator` (relief's stop among them) whose readiness wait 
 the old emulator to exit as a restart's Stop does, ending the instance's one own emulator process
 at `emulator_control.restart_exit_wait_ms` while `emulator_control.end_unstoppable_instance` is true
 ([emulator-control.md](emulator-control.md), "Restart"); once it reads stopped, the stop is done
-(`instance_idle_action`, the instance asleep owing its wake, which is a cold start). H2: a
+(`instance_idle_action`, the instance asleep owing its wake, which is a cold start). It ends nothing
+of an instance a scheduling pause or an operator's request has come to hold since the stop was sent
+(fix round 1, H6: the stop fails with `instance_process_problem` `instance_held`). H2: a
 `stop_emulator` not performed holds every idle action of the instance back, and relief's stop of
 it, for a hold counted from the end of that stop: the larger of twice
 `idle.stop_emulator_wake_lead_ms` and 10 minutes, doubled for each idle stop of the instance that

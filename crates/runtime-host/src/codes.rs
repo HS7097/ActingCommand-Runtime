@@ -4386,6 +4386,12 @@ actingcommand_contract::outcome_vocabulary! {
         EndFailed => "end_failed",
         /// The one process was ended, and the emulator status still read it running at the bound.
         StillRunning => "still_running",
+        /// EMU-HANG H6 (since 0.12.139; the coordinator's rulings of 12-06): an automatic Stop's
+        /// end was due while the instance was held: a scheduling pause (its own or the global one,
+        /// whatever its reason) held it, or an operator's request (a person's, an agent's, the
+        /// Lab's) waited for it. Nothing was ended: the Runtime ends no process of an instance a
+        /// person has taken over.
+        InstanceHeld => "instance_held",
     }
 }
 // ---- #503 EMU-UNSTOP: end ----

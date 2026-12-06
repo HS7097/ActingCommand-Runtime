@@ -25,8 +25,14 @@
 //! - 8 (H4): a person's control refused before its key leaves the watch's count; one granted clears
 //!   it;
 //! - 9 (H4): the watch's recognition of a running emulator whose self-check passes is told
-//!   `emulator_autostart_recognized`, and no `emulator_autostart_skipped` is on that path.
+//!   `emulator_autostart_recognized`, and no `emulator_autostart_skipped` is on that path;
+//! - fix round 1: 10 (H5), a last status read at the wait's bound that takes 9.9 s still lets the
+//!   end and the Stop through; 11 and 12 (H6), a pause that came since the Stop ends nothing and
+//!   the Stop fails `instance_held`, and without it the same Stop ends the process; 13 (H7), a rung
+//!   the credit lets through while the spacing holds is held behind another start, not short.
 //!
+//! Tests 10 to 12 run the idle host on a step clock that, armed at the wait's bound, moves on by a
+//! read's time or holds the waiting worker there for the test.
 //! Test 9's host is `gate_emu_bind`'s: one instance the Runtime holds pending, its emulator running.
 //! The idle hosts (1 to 5, 8) are `gate_idle1_host`'s two instances on the Runtime's manual clock,
 //! whose waits move it: X, whose idle action is `stop_emulator` (its configured emulator start and
@@ -40,17 +46,17 @@ use super::emulator_controller::{
     EmulatorCall, FAKE_EMULATOR_PORT, FakeEmulatorController, ScriptedControl, running_state,
     stopped_state,
 };
-use super::gate_369_s6c::{GATE_WAIT, connectivity, control, head, instance_status, stop};
+use super::gate_369_s6c::{GATE_WAIT, connectivity, control, head, instance_status, pause, stop};
 use super::gate_403::status_fence;
 use super::gate_503_emu_unstop::{
     CREATED_BEFORE, ROOT, instance_zero, one_record, records, stop_wait_expired, table,
     virtual_machine, vm_shaped_device,
 };
 use super::gate_503_mem3::{
-    B, C, GIB, LATER_MS, LIMIT, NOW, RESERVE, assert_behind_a_start_under_way, assert_commit_short,
-    automatic_start_held, automatic_start_spaced_from_the_rung, commit_at, drill, drill_ended,
-    drill_sent, gate_count, gate_records, held_before_the_stop, hold_rung_before, mem3_host,
-    restarted,
+    B, C, GIB, LATER_MS, LIMIT, NOW, RESERVE, SPACING_MS, assert_behind_a_start_under_way,
+    assert_commit_short, automatic_start_held, automatic_start_spaced_from_the_rung, commit_at,
+    drill, drill_ended, drill_sent, gate_count, gate_records, held_before_the_stop,
+    hold_rung_before, mem3_host, restarted,
 };
 use super::gate_idle1p::{
     NOW_UNIX_MS, WAKE_UNIX_MS, X_ALIAS, emulator_starts, idle_records, kept_rows, stops,
@@ -64,7 +70,7 @@ use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
     EmulatorInstanceAction, EmulatorRunningState, InstanceStuckRecovery, RuntimeConfigManifest,
-    RuntimeLifecyclePhase, RuntimePayload,
+    RuntimeLifecyclePhase, RuntimePayload, SchedulingPauseScope,
 };
 use actingcommand_device::DeviceProcessPresence;
 use actingcommand_device::codes::DeviceStage;
@@ -85,6 +91,11 @@ const FIRST_HOLD_MS: u64 = 10 * MINUTE;
 const CREDIT: u64 = 6 * GIB;
 /// The ladder hosts' available commit: below the 16 GiB reserve, at it with the credit.
 const SHORT_BY_A_SHARE: u64 = 12 * GIB;
+/// Tests 10 to 12: `emulator_control.restart_exit_wait_ms`, the bound of the wait for the old
+/// emulator.
+const EXIT_WAIT_MS: u64 = 5_000;
+/// Test 10: how long the last status read at that bound takes, short of its own 10 s bound.
+const SLOW_LAST_READ_MS: u64 = 9_900;
 
 fn id_text(instance: InstanceId) -> String {
     match serde_json::to_value(instance).expect("instance id encodes") {
@@ -136,6 +147,33 @@ struct Hang {
 /// X (its process table `processes`; none: the provider reads none) and Y, on the manual clock,
 /// X's stuck recovery off so no ladder acts on it, `section` added to `emulator_control`.
 fn hang_host(processes: Option<Arc<FakeInstanceProcesses>>, section: Value) -> Hang {
+    let clock = Arc::new(ManualRuntimeClock::new(NOW_UNIX_MS, 0));
+    let started = start_hang(processes, section, clock.clone());
+    Hang {
+        host: started.host,
+        x: started.x,
+        x_state: started.x_state,
+        y_package: started.y_package,
+        clock,
+        _root: started.root,
+    }
+}
+
+/// A started host of [`hang_host`]'s instances, on any Runtime clock.
+struct Started {
+    host: RuntimeHost,
+    x: InstanceId,
+    x_state: Arc<FakeState>,
+    y_package: String,
+    root: TempDir,
+}
+
+/// [`hang_host`]'s host on `clock`.
+fn start_hang(
+    processes: Option<Arc<FakeInstanceProcesses>>,
+    section: Value,
+    clock: Arc<dyn RuntimeClock>,
+) -> Started {
     let root = TempDir::new().expect("tempdir");
     let x_state = x_state();
     *x_state
@@ -151,10 +189,9 @@ fn hang_host(processes: Option<Arc<FakeInstanceProcesses>>, section: Value) -> H
         .expect("startup package request");
     let x = instance_id();
     let (read, _reads) = connectivity(Vec::new(), NetworkConnectivity::Internet);
-    let clock = Arc::new(ManualRuntimeClock::new(NOW_UNIX_MS, 0));
     let host = RuntimeHost::start(
         config(&root)
-            .with_runtime_clock(clock.clone())
+            .with_runtime_clock(clock)
             .with_stuck_recovery(BTreeMap::from([(
                 X_ALIAS.to_owned(),
                 InstanceStuckRecovery {
@@ -172,13 +209,79 @@ fn hang_host(processes: Option<Arc<FakeInstanceProcesses>>, section: Value) -> H
         ])),
     )
     .expect("runtime host");
-    Hang {
+    Started {
         host,
         x,
         x_state,
         y_package,
-        clock,
-        _root: root,
+        root,
+    }
+}
+
+/// The Runtime clock of tests 10 to 12: as the manual clock (a wait moves it on by the wait and
+/// returns at once), and, once armed, the wait that brings its monotonic reading to the armed time
+/// or past it also moves it on by the armed step and then runs the armed hook: a last status read
+/// at the bound that took that long, or what happens meanwhile.
+struct StepClock {
+    unix_ms: AtomicU64,
+    monotonic_ms: AtomicU64,
+    at_ms: AtomicU64,
+    step_ms: AtomicU64,
+    hook: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
+}
+
+impl StepClock {
+    fn new() -> Self {
+        Self {
+            unix_ms: AtomicU64::new(NOW_UNIX_MS),
+            monotonic_ms: AtomicU64::new(0),
+            at_ms: AtomicU64::new(u64::MAX),
+            step_ms: AtomicU64::new(0),
+            hook: std::sync::Mutex::new(None),
+        }
+    }
+
+    /// Arms the step `after_ms` from now on the monotonic clock: `step_ms` more, then `hook`.
+    fn arm(&self, after_ms: u64, step_ms: u64, hook: Option<Box<dyn FnOnce() + Send>>) {
+        *self.hook.lock().expect("the step's hook") = hook;
+        self.step_ms.store(step_ms, Ordering::SeqCst);
+        let now = self.monotonic_ms.load(Ordering::SeqCst);
+        self.at_ms
+            .store(now.saturating_add(after_ms), Ordering::SeqCst);
+    }
+
+    /// Whether the armed step was taken.
+    fn stepped(&self) -> bool {
+        self.at_ms.load(Ordering::SeqCst) == u64::MAX
+    }
+}
+
+impl RuntimeClock for StepClock {
+    fn sample(&self) -> RuntimeHostResult<RuntimeClockSample> {
+        Ok(RuntimeClockSample {
+            unix_ms: self.unix_ms.load(Ordering::SeqCst),
+            monotonic_ms: self.monotonic_ms.load(Ordering::SeqCst),
+        })
+    }
+
+    fn pause(&self, duration: Duration) {
+        let duration_ms = u64::try_from(duration.as_millis()).unwrap_or(u64::MAX);
+        self.unix_ms.fetch_add(duration_ms, Ordering::SeqCst);
+        let now = self
+            .monotonic_ms
+            .fetch_add(duration_ms, Ordering::SeqCst)
+            .saturating_add(duration_ms);
+        if now >= self.at_ms.load(Ordering::SeqCst)
+            && self.at_ms.swap(u64::MAX, Ordering::SeqCst) != u64::MAX
+        {
+            let step_ms = self.step_ms.load(Ordering::SeqCst);
+            self.unix_ms.fetch_add(step_ms, Ordering::SeqCst);
+            self.monotonic_ms.fetch_add(step_ms, Ordering::SeqCst);
+            let hook = self.hook.lock().expect("the step's hook").take();
+            if let Some(hook) = hook {
+                hook();
+            }
+        }
     }
 }
 
@@ -1002,6 +1105,223 @@ fn emu_hang_9_a_recognition_that_passes_is_told_recognized_and_not_skipped() {
         "no skipped line on the recognition's path: {lines:?}"
     );
     assert_eq!(state.emulator.bound_port(), Some(FAKE_EMULATOR_PORT));
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close host");
+}
+
+/// X's idle Stop on `clock`, its wait for the old emulator `EXIT_WAIT_MS`, the step armed at that
+/// bound: started, then the Stop's wait expired with the emulator running and its process table
+/// `processes`.
+fn stepped_stop(clock: &Arc<StepClock>, processes: &Arc<FakeInstanceProcesses>) -> Started {
+    let started = start_hang(
+        Some(Arc::clone(processes)),
+        json!({"restart_exit_wait_ms": EXIT_WAIT_MS}),
+        clock.clone(),
+    );
+    stop_wait_expired(&started.x_state);
+    started
+}
+
+/// The step's hook, held at the bound of the wait for the old emulator until the test lets it go:
+/// the first receiver says it got there, the sender lets it go.
+fn hold_at_the_bound(clock: &StepClock) -> (mpsc::Receiver<()>, mpsc::Sender<()>) {
+    let (at_tx, at_rx) = mpsc::channel::<()>();
+    let (go_tx, go_rx) = mpsc::channel::<()>();
+    clock.arm(
+        EXIT_WAIT_MS,
+        0,
+        Some(Box::new(move || {
+            let _ = at_tx.send(());
+            let _ = go_rx.recv_timeout(GATE_WAIT);
+        })),
+    );
+    (at_rx, go_tx)
+}
+
+/// X's idle check now, which asks for X's Stop.
+fn stop_now(started: &Started) {
+    started
+        .host
+        .check_idle_instances_for_test(&x_plan_at(NOW_UNIX_MS))
+        .expect("the idle check");
+}
+
+// 10 (H5): X's idle Stop waits for its old emulator 5 s, and the last status read at that bound
+// takes 9.9 s (a slow `info` on a loaded host): the key was renewed to cover the bound and that
+// read, and again before the end, so no lapsed key stops it. 4100 is ended, the status reads
+// stopped, the Stop is done: no failure, no refusal, the action done, the endpoint pending.
+#[test]
+fn emu_hang_10_a_last_status_read_near_its_bound_still_ends_the_process_and_the_stop_is_done() {
+    let clock = Arc::new(StepClock::new());
+    let processes = instance_zero(true);
+    let started = stepped_stop(&clock, &processes);
+    let before = head(&started.host);
+    clock.arm(EXIT_WAIT_MS, SLOW_LAST_READ_MS, None);
+
+    stop_now(&started);
+    assert_eq!(
+        started.host.await_idle_action_ends_for_test(1, GATE_WAIT),
+        Some(1),
+        "X's idle action ended"
+    );
+
+    assert!(clock.stepped(), "the last read at the bound took 9.9 s");
+    assert_eq!(processes.ended(), vec![4_100]);
+    assert!(
+        failed_codes(&started.host, started.x, before)
+            .iter()
+            .all(|code| code != HostCode::EmulatorControlWaitTimeout.as_str()),
+        "the Stop did not fail"
+    );
+    assert_eq!(
+        under_x(&started.host, started.x, before, EventType::CommandRejected),
+        0,
+        "no refusal"
+    );
+    assert_eq!(
+        idle_records(&started.host, started.x, before),
+        action_done()
+    );
+    assert_eq!(started.x_state.emulator.bound_port(), None);
+    assert!(
+        started
+            .host
+            .fatal_error()
+            .expect("runtime health")
+            .is_none()
+    );
+    started.host.close().expect("close the host");
+}
+
+// 11 (H6): X's idle Stop waits for its old emulator; at the bound, before the end, a scheduling
+// pause (the global one) has come to hold X. Nothing is ended: the Stop fails
+// emulator_control_wait_timeout with instance_process_problem instance_held, no
+// emulator_instance_process_ended, the action not done.
+#[test]
+fn emu_hang_11_a_pause_since_the_stop_ends_nothing_and_the_stop_fails_held() {
+    let clock = Arc::new(StepClock::new());
+    let processes = instance_zero(true);
+    let started = stepped_stop(&clock, &processes);
+    let before = head(&started.host);
+    let (at, go) = hold_at_the_bound(&clock);
+
+    stop_now(&started);
+    at.recv_timeout(GATE_WAIT)
+        .expect("X's Stop waits for its old emulator, at its bound");
+    let paused = pause(&started.host, SchedulingPauseScope::Global, 9_111);
+    assert_eq!(paused.state(), RuntimeReceiptState::Completed, "{paused:?}");
+    go.send(()).expect("the wait goes on");
+    assert_eq!(
+        started.host.await_idle_action_ends_for_test(1, GATE_WAIT),
+        Some(1),
+        "X's idle action ended"
+    );
+
+    assert!(processes.ended().is_empty(), "nothing ended");
+    assert!(records(&started.host, HostCode::EmulatorInstanceProcessEnded).is_empty());
+    let failures = records(&started.host, HostCode::EmulatorControlWaitTimeout);
+    let [(_, failure)] = &failures[..] else {
+        panic!("one failed Stop: {failures:?}");
+    };
+    assert_eq!(
+        value(failure, "instance_process_problem"),
+        Some(json!(InstanceProcessProblem::InstanceHeld.as_str()))
+    );
+    assert_eq!(value(failure, "ended_process_count"), None);
+    assert!(
+        idle_records(&started.host, started.x, before).is_empty(),
+        "not done"
+    );
+    assert!(
+        started
+            .host
+            .fatal_error()
+            .expect("runtime health")
+            .is_none()
+    );
+    started.host.close().expect("close the host");
+}
+
+// 12 (H6): the same Stop and the same moment at the bound with no pause and no request: 4100 is
+// ended, the status reads stopped and the Stop is done, as before.
+#[test]
+fn emu_hang_12_with_no_pause_the_same_stop_still_ends_the_process() {
+    let clock = Arc::new(StepClock::new());
+    let processes = instance_zero(true);
+    let started = stepped_stop(&clock, &processes);
+    let before = head(&started.host);
+    let (at, go) = hold_at_the_bound(&clock);
+
+    stop_now(&started);
+    at.recv_timeout(GATE_WAIT)
+        .expect("X's Stop waits for its old emulator, at its bound");
+    go.send(()).expect("the wait goes on");
+    assert_eq!(
+        started.host.await_idle_action_ends_for_test(1, GATE_WAIT),
+        Some(1),
+        "X's idle action ended"
+    );
+
+    assert_eq!(processes.ended(), vec![4_100]);
+    assert!(records(&started.host, HostCode::EmulatorControlWaitTimeout).is_empty());
+    assert_eq!(
+        idle_records(&started.host, started.x, before),
+        action_done()
+    );
+    assert!(
+        started
+            .host
+            .fatal_error()
+            .expect("runtime health")
+            .is_none()
+    );
+    started.host.close().expect("close the host");
+}
+
+// 13 (H7): a person started C 10 s ago (the spacing, 30 s, has 20 s left; C counts one share of
+// 6 GiB). The commit is 18 GiB: below the reserve and C's share, 22 GiB, and above it with B's own
+// Stop's share. B's drill: its rung is skipped before its Stop as behind another start
+// (recovery_emulator_start_behind_another, retry_after_ms 20 000), not as short, and no short
+// episode is opened; nothing is stopped and no credit told.
+#[test]
+fn emu_hang_13_a_rung_the_credit_lets_through_but_the_spacing_holds_is_behind_another() {
+    let root = TempDir::new().expect("tempdir");
+    let (b, c) = (instance_id(), instance_id());
+    let (b_state, c_state) = (x_state(), x_state());
+    let clock = Arc::new(ManualRuntimeClock::new(NOW, 0));
+    let commit = commit_at(18 * GIB);
+    let host = mem3_host(
+        &root,
+        &clock,
+        &commit,
+        &[(B, b, &b_state, None), (C, c, &c_state, None)],
+        json!({"start_ramp_reserve_bytes": CREDIT}),
+        |config| config,
+    );
+    clock.advance(LATER_MS);
+    stop(&host, C, 9_131);
+    let started_by_hand = control(&host, C, EmulatorInstanceAction::Start, 9_132);
+    assert_eq!(
+        started_by_hand.state(),
+        RuntimeReceiptState::Completed,
+        "{started_by_hand:?}"
+    );
+    clock.advance(10_000);
+
+    let events = drill(&host, B, 9_133);
+
+    assert_eq!(stops(&b_state), 0, "nothing stopped");
+    let held = held_before_the_stop(&events);
+    assert!(
+        held.is(HostCode::RecoveryEmulatorStartBehindAnother),
+        "{held:?}"
+    );
+    assert_eq!(
+        value(&held, "retry_after_ms"),
+        Some(json!(SPACING_MS - 10_000))
+    );
+    assert_eq!(gate_count(&host), 0, "no short episode");
+    assert!(gate_records(&host, HostCode::RecoveryEmulatorStartStopCredited).is_empty());
     assert!(host.fatal_error().expect("runtime health").is_none());
     host.close().expect("close host");
 }
