@@ -2560,6 +2560,16 @@ side names them; the Runtime derives none from a device.
   it, and otherwise from its own path; a template no variant holds is read as before. Its rules,
   thresholds, regions and clicks are the package's, unchanged. An instance without the key reads
   every template as before, byte for byte.
+- **Offline** (Workflow #392 V5b, 0.12.139). The Lab's readings of a saved frame take
+  `--template-variants <name>[,<name>...]` (MCP member `template_variants`), the variants of the
+  instance whose frame it is, held to this key's rule (`validation_failed`: `out_of_range` with
+  `range_min` and `range_max` for more than four names, `not_recognised` for a name off the rule,
+  `repeated` for one written twice, `value_missing`): `recognize`, `detect-page`, `current-page`,
+  `is-visible`, `tap-target`, `navigate` and `layout probe`, and the `--scene` paths of `observe`,
+  `do`, `ensure` and `wait` (a `--capture` path refuses it, `conflicting`). The package is read as
+  it is prepared for such an instance, each template by the same choice (the layout probe searches
+  with the image so chosen), and an answer given the option carries `template_variants`, the names
+  given; without it every answer is as before.
 - **Records.** Nothing new is recorded: the instance's row in `config.parameters.instance` and the
   run's admitted content hash say which image each template was read from.
 - **Live.** Workflow #392 (0.12.139; the coordinator's rulings of 12-06, item 9): the Lab's forms of

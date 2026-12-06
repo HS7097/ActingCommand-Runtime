@@ -532,6 +532,15 @@ with the written and the derived value, and never written. Workflow #463 AC-1: w
 takes cases, the cases an earlier adoption of the package took from a recording are replaced as a
 set ("The cases").
 
+Workflow #392 V5b (0.12.139): the whole pack directory is replaced, its template variants
+(`resources/template_variants/`, [package-reference.md](package-reference.md), "Template
+variants") with it. When the replaced directory carries variants and the package adopted carries
+none, the answer's `warnings` carry `adopt_template_variants_dropped` (resource-tooling, a warning,
+exit 0: `package_id`, `entry` that directory's `resources/template_variants` relative to `--repo`,
+`count` the variants it held, or the reading's refusal as its cause). Nothing is refused and
+nothing else changes: put the variants back from the kept copy, then run `actinglab package
+check` on the pack directory.
+
 ## On a switched root
 
 Workflow #477 CV-2b (Runtime 0.12.80; [v012-register.md](v012-register.md) §1.515; the

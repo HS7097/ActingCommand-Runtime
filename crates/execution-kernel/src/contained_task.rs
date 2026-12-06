@@ -3550,12 +3550,15 @@ pub struct ScanStepBeyondOverlap {
 
 /// What `package check` reads of an admitted package
 /// ([`PreparedContainedTask::describe_path_with_single_point_clicks`]): its description, the clicks
-/// of one point, the loading set and (Workflow #482 SC) the scans whose step exceeds its window.
+/// of one point, the loading set, (Workflow #482 SC) the scans whose step exceeds its window and
+/// (Workflow #392 V5b) how far its template variants cover its templates, `None` for a package
+/// without variants.
 pub type PackageCheckReading = (
     crate::TaskPackageDescriptor,
     Vec<SinglePointClick>,
     Option<crate::PackageLoadingSet>,
     Vec<ScanStepBeyondOverlap>,
+    Option<actingcommand_pack_containment::TemplateVariantCoverage>,
 );
 
 pub struct PreparedContainedTask {
@@ -3638,7 +3641,9 @@ impl PreparedContainedTask {
     /// declared box is one point ([`Self::single_point_clicks`]), which `package check` warns
     /// on, (Workflow #407 LOAD-2) the loading set it answers ([`Self::loading_set`]) and
     /// (Workflow #482 SC) the scans whose step exceeds its window
-    /// ([`Self::scan_steps_beyond_overlap`]), which it warns on too. The verdict is
+    /// ([`Self::scan_steps_beyond_overlap`]), which it warns on too. Workflow #392 V5b: and how far
+    /// the package's template variants cover its templates
+    /// (`LoadedBundle::template_variant_coverage`), which it answers. The verdict is
     /// `describe_path`'s.
     pub fn describe_path_with_single_point_clicks(
         instance_label: &str,
@@ -3648,12 +3653,14 @@ impl PreparedContainedTask {
         let bundle =
             ExternallyVerifiedBundle::load_metadata_path(instance_label, locator, deadline)
                 .map_err(contained_task_admission_error)?;
+        let template_variants = bundle.loaded_bundle().template_variant_coverage();
         let prepared = Self::from_bundle(bundle)?;
         Ok((
             prepared.package_descriptor(),
             prepared.single_point_clicks(),
             prepared.loading_set(),
             prepared.scan_steps_beyond_overlap(),
+            template_variants,
         ))
     }
 

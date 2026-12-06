@@ -17,7 +17,8 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 /// The flags `layout probe` reads: the saved frame, the page and the tolerance, (#479 TPL-ALLOW)
-/// the template allowance, and the package by its path; it takes no positional word.
+/// the template allowance, (Workflow #392 V5b) the template variants, and the package by its path;
+/// it takes no positional word.
 pub(super) const LAYOUT_PROBE_READS: FlagReads = FlagReads {
     row: "layout probe",
     parts: &[
@@ -27,6 +28,7 @@ pub(super) const LAYOUT_PROBE_READS: FlagReads = FlagReads {
             refused: &[],
         },
         &super::readonly_cli::TEMPLATE_ALLOWANCE_READS,
+        &super::offline_variants::TEMPLATE_VARIANTS_READS,
         &super::contained_resources::PACKAGE_LOCATOR_READS,
     ],
     positionals: &[],
@@ -46,7 +48,9 @@ pub(super) fn run_layout(subcommand: &str, args: &[String]) -> CliOutcome<Value>
 /// <n>] [--template-allowance-milli <n>]`: every option given once, the scene required, the
 /// tolerance a whole number of pixels (`LAYOUT_PROBE_DEFAULT_TOLERANCE_PX` without it), the
 /// allowance a whole number of thousandths (none without it; #479 TPL-OFFLINE: within an
-/// instance's range, and named in the answer when given).
+/// instance's range, and named in the answer when given). Workflow #392 V5b: `[--template-variants
+/// <name>[,<name>...]]`, an instance's template variants, the package read for them and the
+/// answer naming them when given.
 fn run_probe(args: &[String]) -> CliOutcome<Value> {
     let flags = FlagArgs::parse_reading(args, &LAYOUT_PROBE_READS)?;
     refuse_repeated_options(&flags, "layout probe", &[])?;
@@ -72,7 +76,12 @@ fn run_probe(args: &[String]) -> CliOutcome<Value> {
     };
     // #479 TPL-ALLOW: the allowance every mark's comparison takes.
     let template_allowance = super::readonly_cli::template_allowance_option(&flags)?;
+    // Workflow #392 V5b: the template variants each mark's image is read for, refused off the
+    // instance key's rule before the package is loaded or the scene read.
+    let template_variants = super::offline_variants::template_variants_option(&flags)?;
     let resources = super::contained_resources::load(&flags, "layout-probe")?;
+    let resources =
+        super::offline_variants::package_for_variants(resources, template_variants.as_deref())?;
     let mut lab = super::env_detection::build_readonly_lab()?;
     let response = lab.layout_probe(LayoutProbeRequest {
         input: ReadonlyRecognitionInput {
@@ -94,6 +103,10 @@ fn run_probe(args: &[String]) -> CliOutcome<Value> {
             "failed to serialize the layout probe's answer: {error}"
         ))
     })?;
-    // #479 TPL-OFFLINE: the allowance the probe judged under, when given.
-    super::readonly_cli::with_template_allowance(answer, template_allowance)
+    // #479 TPL-OFFLINE: the allowance the probe judged under, when given. Workflow #392 V5b: and
+    // the template variants it read the package for.
+    super::offline_variants::answer_with_variants(
+        super::readonly_cli::with_template_allowance(answer, template_allowance)?,
+        template_variants.as_deref(),
+    )
 }

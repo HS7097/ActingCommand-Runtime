@@ -37,6 +37,9 @@ mod template_variants;
 pub use codes::{ExpectedShape, PackContainmentCode, TemplateVariantProblem};
 pub use container::{CONTENT_JSON_V1, ContentContainer, expand_content_container};
 
+// Workflow #392 V5b: what the Lab reads of an admitted package's template variants.
+pub use template_variants::{TemplateVariantCover, TemplateVariantCoverage};
+
 pub type ContainmentResult<T> = Result<T, ContainmentError>;
 
 /// A source or package admission failure carrying only its stable code.

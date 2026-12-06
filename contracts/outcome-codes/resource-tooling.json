@@ -1594,6 +1594,24 @@
       "common_causes": "Another program changed or removed a root file of the check tree between the check and that reading (the check tree lies under the state directory, kept until the next call on the checkout).",
       "handling": "Nothing of the adoption is to be repeated: what it wrote is what it writes without this warning. To have the warnings told by package, run the same adoption again under --dry-run (a dry run lays the check tree out anew and writes nothing in the checkout) once nothing else writes under the state directory's adopt-check/; once it was written, commit what it wrote first and give --replace, since --replace on a pack directory with changes not committed is refused adopt_refused pack_dirty."
     },
+    "adopt_template_variants_dropped": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "resource-tooling",
+      "layer": "process",
+      "uncertain": false,
+      "values": {
+        "package_id": "required",
+        "entry": "required",
+        "count": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.139",
+      "description": "Workflow #392 V5b (contracts/standard-pack-authoring.md, \"Repeating (--replace)\"; contracts/package-reference.md, \"Template variants\"): actinglab standard-pack adopt --replace replaces the pack directory of package_id, which carries template variants (entry, its resources/template_variants/ relative to --repo), with a package that carries none, so the variant images leave the pack with the replaced directory (kept whole under the state directory's adopt/, as every replaced directory is). count is how many variants the directory held; absent when its variant directory could not be listed, the reading's refusal then its cause. Nothing is refused and nothing else of the adoption changes; it rides in the answer's warnings.",
+      "common_causes": "A package recorded or repaired again on the emulator and adopted over the pack whose variants the resource side had cut and placed by hand: a recording writes no variants, and adopt writes the package it is given.",
+      "handling": "Put the variant images back below packs/<package_id>/resources/template_variants/<name>/ of the checkout, each at its template's whole path below resources/ (they are in the kept copy the answer names), run actinglab package check --package <checkout>/packs/<package_id> to see each variant cover its templates, then commit; the content hash changes, so the pack is tried again."
+    },
     "package_status_root_not_installed": {
       "category": "error",
       "ladder_class": "none",

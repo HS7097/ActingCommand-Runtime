@@ -3168,3 +3168,108 @@ fn s34_held_texts_outside_their_limits_are_refused_alike_by_the_flags_and_by_a_d
         );
     }
 }
+
+// Workflow #392 V5b (the coordinator's rulings of 12-06, item 11; contracts/standard-pack-authoring.md,
+// "Repeating (`--replace`)"): `--replace` over a pack directory without template variants warns
+// nothing of them; over one where two variants were placed since, by a package that carries none,
+// the answer warns `adopt_template_variants_dropped` once, naming the package, the directory's
+// `resources/template_variants` relative to the checkout and the two variants, and the adoption is
+// the one it is without the warning: the new directory written as the package's files, the old one
+// kept whole under the state directory.
+#[test]
+fn v5b_replace_warns_when_the_replaced_directory_carries_variants_the_package_does_not() {
+    let fixture = Fixture::new();
+    let first = package_files(ADOPTED, SERVER, "First recording", &provenance("passed"));
+    let decision = decide(&fixture, "decision", &business(&fixed(9_000)));
+    standard_pack_adopt(
+        request(
+            &fixture,
+            package_dir(&fixture, "first", &first),
+            Some(decision),
+            false,
+            FIRST,
+        ),
+        &Committed,
+    )
+    .unwrap_or_else(|error| panic!("the first adoption: {error}"));
+    let dropped = |answer: &StandardPackAdoptResponse| {
+        answer
+            .warnings
+            .iter()
+            .filter(|warning| warning.is(ResourceToolingCode::AdoptTemplateVariantsDropped))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+
+    // A directory without variants, replaced: no such warning.
+    let second = package_files(ADOPTED, SERVER, "Second recording", &provenance("passed"));
+    let answer = standard_pack_adopt(
+        request(
+            &fixture,
+            package_dir(&fixture, "second", &second),
+            None,
+            true,
+            SECOND,
+        ),
+        &Committed,
+    )
+    .unwrap_or_else(|error| panic!("the second adoption: {error}"));
+    assert!(dropped(&answer).is_empty(), "{:?}", answer.warnings);
+
+    // Two variants placed in the adopted directory since (every change committed).
+    let variants = fixture
+        .repo()
+        .join(ADOPTED_DIRECTORY)
+        .join("resources")
+        .join("template_variants");
+    for name in ["handset_a", "tablet_b"] {
+        let image = variants
+            .join(name)
+            .join("operations")
+            .join("task")
+            .join("assets")
+            .join("sample.png");
+        fs::create_dir_all(image.parent().expect("a parent")).expect("the variant's directory");
+        fs::write(&image, b"a variant image").expect("the variant image");
+    }
+    let old = tree(&fixture.repo().join(ADOPTED_DIRECTORY));
+    let third = package_files(ADOPTED, SERVER, "Third recording", &provenance("passed"));
+    let answer = standard_pack_adopt(
+        request(
+            &fixture,
+            package_dir(&fixture, "third", &third),
+            None,
+            true,
+            THIRD,
+        ),
+        &Committed,
+    )
+    .unwrap_or_else(|error| panic!("the third adoption: {error}"));
+    let warnings = dropped(&answer);
+    assert_eq!(warnings.len(), 1, "{:?}", answer.warnings);
+    let warning = &warnings[0];
+    assert_eq!(
+        warning.value("package_id"),
+        Some(&json!(ADOPTED)),
+        "{warning:?}"
+    );
+    assert_eq!(
+        warning.value("entry"),
+        Some(&json!(format!(
+            "{ADOPTED_DIRECTORY}/resources/template_variants"
+        ))),
+        "{warning:?}"
+    );
+    assert_eq!(warning.value("count"), Some(&json!(2)), "{warning:?}");
+    assert!(answer.replaced);
+    assert_eq!(
+        tree(&fixture.repo().join(ADOPTED_DIRECTORY)),
+        canonical_files(&third),
+        "the package's files, without the variants"
+    );
+    let kept = fixture
+        .state()
+        .join("adopt")
+        .join(format!("{ADOPTED}.old-{THIRD}"));
+    assert_eq!(tree(&kept), old, "the old directory, its variants with it");
+}
