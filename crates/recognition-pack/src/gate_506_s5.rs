@@ -775,3 +775,33 @@ fn s5_r8_a_layout_refuses_a_check_named_twice_and_one_that_reads_the_integers_ow
         "{refused}"
     );
 }
+
+// PASSED-CONF test 6 (contracts/selection-graph.md, "Feature values"), on this file's shelf: only a
+// template that did not pass carries 1000 less its score. An OCR check carries its read's
+// confidence whatever its verdict: card 0's stamp, shown at 0.875, passed at 875, and card 1's,
+// which reads `OFF` at 0.9375, did not pass and still carries 937.
+#[test]
+fn passed_conf_t6_an_ocr_check_that_did_not_pass_keeps_its_reads_confidence() {
+    let pack = shelf_pack(vec![
+        check("stamp"),
+        check("veil"),
+        left(integer(json!({}))),
+    ]);
+    let projection = project(&pack, shown(&[(stamp(0), STAMP, 0.875)]));
+    let stamp_of = |slot: usize| projection.candidates()[slot].features["stamp"].clone();
+
+    assert_eq!(
+        stamp_of(0),
+        CandidateFeature::Boolean {
+            value: true,
+            confidence: Some(875),
+        }
+    );
+    assert_eq!(
+        stamp_of(1),
+        CandidateFeature::Boolean {
+            value: false,
+            confidence: Some(937),
+        }
+    );
+}

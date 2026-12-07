@@ -124,6 +124,9 @@ mod gate_503_list_c;
 // Workflow #503 LIST-D: a list reading over a layout that declares its own evaluation budget.
 #[cfg(test)]
 mod gate_503_list_d;
+// PASSED-CONF: a list whose column is a template's `passed` feature that did not pass.
+#[cfg(test)]
+mod gate_passed_conf;
 // Workflow #500 SEEK: a select step's paged scan seeks its page by a variable.
 #[cfg(test)]
 mod gate_500_seek;

@@ -201,6 +201,9 @@ layout is refused (`InvalidValue`). It belongs to `package` revision 6. Bounds s
 `0 <= min <= max <= 2^53-1`; confidence is 1..=1000. The result is a real integer, not a milli
 quantity. Missing/low confidence and failed parsing produce typed Unknown. `passed` and
 `measure_milli` retain their existing meanings, including OCR confidence for `measure_milli`.
+A `passed` feature whose template did not pass carries the confidence 1000 less the template's
+score (the score held to 0..=1000 first), how sure its "no" is; one whose template passed, and
+every other kind's, carries the evaluation's own as before.
 Workflow #506 S5 (`package` revision 35, since 0.12.108): `integer` may also declare
 `dictionary`, the number's dictionary of a reading mark's value, `words` included
 ([ocr-fields.md](ocr-fields.md), the paragraph of Workflow #506 S5), applied after the trim and
