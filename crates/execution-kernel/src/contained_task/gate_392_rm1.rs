@@ -826,3 +826,232 @@ fn rm1_t14_a_joint_candidate_refused_by_its_colour_is_not_compared_again() {
 fn rm1_t14_an_exact_candidate_refused_by_its_colour_is_not_compared_again() {
     assert_a_refused_gray_match_is_not_compared_again("dot/off_exact");
 }
+
+// Workflow #392 RM-1b: a template the evaluator reads from one of the instance's template variants,
+// an image already cut for its display, is compared once on a resampled frame, its region not
+// widened; a template it reads at its own path is compared a second time as above. Every image of
+// these tests is the template's texture itself, so the scores worked out above hold: only whether a
+// variant holds a target's image tells the targets apart.
+
+/// The variant that holds an image of `texture.png`.
+const NARROW: &str = "narrow";
+/// The variant that holds an image of `own.png` alone.
+const WIDE: &str = "wide";
+
+/// RM-1b's images, each the template's texture: `texture.png`, `own.png`, `narrow`'s image of
+/// `texture.png` and `wide`'s of `own.png`.
+#[derive(Debug)]
+struct VariantAssets(Vec<u8>);
+
+impl AssetResolver for VariantAssets {
+    fn read_asset(&self, path: &str) -> RecognitionPackResult<Vec<u8>> {
+        match path {
+            "texture.png"
+            | "own.png"
+            | "template_variants/narrow/texture.png"
+            | "template_variants/wide/own.png" => Ok(self.0.clone()),
+            _ => Err(RecognitionPackError::fatal("no such fixture asset")),
+        }
+    }
+}
+
+/// RM-1b's pack, `ccoeff_normed`, read for an instance that names `variants`: `texture.png` as
+/// `plain`, as `state/on` (the red relative colour) and as `scaled` (factors 900 and 1000), each
+/// searched in `REGION` at 0.75, and as `fixed`, searched in a region as large as itself at (40, 8)
+/// at 0.83; `own.png` as `own`, searched in `REGION` at 0.75.
+fn variant_evaluator(variants: &[&str]) -> RecognitionEvaluator {
+    let template = |id: &str, path: &str| {
+        json!({"type": "template", "id": id, "template_path": path,
+               "region": region_json(REGION), "threshold": 0.75})
+    };
+    let mut state = template("state/on", "texture.png");
+    state["color_check"] = json!({
+        "region": {"mode": "template_relative", "anchor_target_id": "state/on",
+                   "offset": {"x": 0, "y": 18}, "width": 4, "height": 4},
+        "expected": RED, "max_distance": 20.0
+    });
+    let mut scaled = template("scaled", "texture.png");
+    scaled["scales"] = json!({"factors_milli": [900, 1000]});
+    let pack = load_pack_from_json_str(
+        &json!({
+            "schema_version": "0.7",
+            "game": "neutral",
+            "server": "test",
+            "coordinate_space": {"width": BASE.0, "height": BASE.1},
+            "defaults": {"match_metric": "ccoeff_normed", "color_max_distance": 0.0},
+            "targets": [
+                template("plain", "texture.png"),
+                state,
+                scaled,
+                {"type": "template", "id": "fixed", "template_path": "texture.png",
+                 "region": {"x": FIXED_AT.0, "y": FIXED_AT.1, "width": SIDE, "height": SIDE},
+                 "threshold": 0.83},
+                template("own", "own.png")
+            ]
+        })
+        .to_string(),
+    )
+    .expect("recognition pack");
+    let variants: Vec<String> = variants.iter().map(|name| (*name).to_owned()).collect();
+    RecognitionEvaluator::with_asset_resolver(pack, Arc::new(VariantAssets(texture_png())))
+        .expect("recognition evaluator")
+        .with_template_variants(&variants)
+}
+
+/// The targets of RM-1b's tests 1 and 2: the default search, the joint one and the exact one.
+const SEARCHES: [&str; 3] = ["plain", "state/on", "scaled"];
+
+// RM-1b test 1: on a resampled frame, the switch on and the pack `ccoeff_normed`, `plain`,
+// `state/on` and `scaled` read `texture.png` from `narrow`. The softened texture falls short of 0.75
+// as it is and reaches it smoothed (tests 3, 7 and 8), yet each is not found, judged and serialized
+// as with the switch off and as on the base's pixels, with no `smoothed`; `plain`'s score is the
+// first comparison's.
+#[test]
+fn rm1b_t1_a_template_read_from_a_variant_is_not_compared_again() {
+    let shown = base_pixels(&[(AT, softened().as_slice())]);
+    let resampled = run_scene(2, &shown);
+    let base = run_scene(1, &shown);
+    let png = texture_png();
+    let metric = MatchMetric::CorrelationCoefficientNormalized;
+    let first = resampled
+        .match_template_with_metric(&png, Some(scene_region()), metric)
+        .expect("the first comparison");
+    let second = resampled
+        .smoothed_match_template_with_metric(&png, Some(scene_region()), metric)
+        .expect("the second comparison");
+    assert!(
+        first.score < 0.75 && second.score >= 0.75,
+        "{first:?} {second:?}"
+    );
+
+    let narrow = variant_evaluator(&[NARROW]);
+    assert!(narrow.smoothed_retry());
+    let off = variant_evaluator(&[NARROW]).with_smoothed_retry(false);
+    for target in SEARCHES {
+        assert_eq!(narrow.template_variant(target), Some(NARROW), "{target}");
+        let judged = evaluate(&narrow, &resampled, target);
+        assert!(!judged.passed, "{target}: {judged:?}");
+        assert_eq!(template_of(&judged).smoothed, None, "{target}");
+        assert!(!bytes(&judged).contains("smoothed"), "{target}");
+        let switched_off = evaluate(&off, &resampled, target);
+        assert_eq!(judged, switched_off, "{target}");
+        assert_eq!(bytes(&judged), bytes(&switched_off), "{target}");
+        assert_eq!(judged, evaluate(&narrow, &base, target), "{target}");
+    }
+    let plain = evaluate(&narrow, &resampled, "plain");
+    assert_eq!(template_of(&plain).score.to_bits(), first.score.to_bits());
+}
+
+// RM-1b test 2: the same pack read for an instance that names no variant: on the same frame the
+// same targets read `texture.png` at its own path and reach their bar by the second comparison,
+// carrying `smoothed`; what test 1 holds back is the variant alone.
+#[test]
+fn rm1b_t2_without_the_variant_the_same_templates_are_compared_again() {
+    let shown = base_pixels(&[(AT, softened().as_slice())]);
+    let resampled = run_scene(2, &shown);
+    let own_path = variant_evaluator(&[]);
+    for target in SEARCHES {
+        assert_eq!(own_path.template_variant(target), None, "{target}");
+        let judged = evaluate(&own_path, &resampled, target);
+        assert!(judged.passed, "{target}: {judged:?}");
+        let template = template_of(&judged);
+        assert_eq!((template.x, template.y), AT_I32, "{target}");
+        assert_eq!(template.smoothed, Some(INSIDE), "{target}");
+    }
+}
+
+// RM-1b test 3: one evaluator read for `narrow` judges two targets of the same texture on the same
+// resampled frame: `plain`, whose `texture.png` the variant holds, is compared once and not found;
+// `own`, whose `own.png` it does not hold, is read at its own path and found by the second
+// comparison, as the evaluator read for no variant finds it.
+#[test]
+fn rm1b_t3_in_one_evaluator_only_the_template_read_from_a_variant_is_compared_once() {
+    let shown = base_pixels(&[(AT, softened().as_slice())]);
+    let resampled = run_scene(2, &shown);
+    let narrow = variant_evaluator(&[NARROW]);
+    assert_eq!(narrow.template_variant("plain"), Some(NARROW));
+    assert_eq!(narrow.template_variant("own"), None);
+
+    let held = evaluate(&narrow, &resampled, "plain");
+    assert!(!held.passed, "{held:?}");
+    assert_eq!(template_of(&held).smoothed, None);
+
+    let own = evaluate(&narrow, &resampled, "own");
+    assert!(own.passed, "{own:?}");
+    let template = template_of(&own);
+    assert_eq!(
+        (template.x, template.y, template.width, template.height),
+        (12, 10, 10, 10)
+    );
+    assert_eq!(template.smoothed, Some(INSIDE));
+    let without = evaluate(&variant_evaluator(&[]), &resampled, "own");
+    assert_eq!(own, without);
+    assert_eq!(bytes(&own), bytes(&without));
+}
+
+// RM-1b test 4: read for `wide`, which holds an image of `own.png` alone, or for `absent`, which
+// holds none, `plain` has no image in the variant named: it is read at `texture.png` and found by
+// the second comparison, judged and serialized as by the evaluator read for no variant.
+#[test]
+fn rm1b_t4_a_variant_named_without_an_image_of_the_template_leaves_it_compared_again() {
+    let shown = base_pixels(&[(AT, softened().as_slice())]);
+    let resampled = run_scene(2, &shown);
+    let reference = evaluate(&variant_evaluator(&[]), &resampled, "plain");
+    assert!(reference.passed, "{reference:?}");
+    let wide = variant_evaluator(&[WIDE]);
+    assert_eq!(wide.template_variant("own"), Some(WIDE));
+    for named in [WIDE, "absent"] {
+        let evaluator = variant_evaluator(&[named]);
+        assert_eq!(evaluator.template_variant("plain"), None, "{named}");
+        let judged = evaluate(&evaluator, &resampled, "plain");
+        assert!(judged.passed, "{named}: {judged:?}");
+        assert_eq!(template_of(&judged).smoothed, Some(INSIDE), "{named}");
+        assert_eq!(judged, reference, "{named}");
+        assert_eq!(bytes(&judged), bytes(&reference), "{named}");
+    }
+}
+
+// RM-1b test 5: `fixed`'s region is as large as its template and the texture lies one pixel right
+// of it, which the second comparison finds in the region widened by a pixel (test 6). Read from
+// `narrow`, `fixed` is compared once in its own region: not found, at the first comparison's place
+// and score, judged and serialized as with the switch off and as on the base's pixels. Read for no
+// variant, the same frame finds it one pixel right.
+#[test]
+fn rm1b_t5_a_template_at_a_fixed_place_read_from_a_variant_is_not_widened() {
+    let pattern = picture(texture);
+    let shown = base_pixels(&[((FIXED_AT.0 + 1, FIXED_AT.1), pattern.as_slice())]);
+    let resampled = run_scene(2, &shown);
+    let narrow = variant_evaluator(&[NARROW]);
+    assert_eq!(narrow.template_variant("fixed"), Some(NARROW));
+    let judged = evaluate(&narrow, &resampled, "fixed");
+    assert!(!judged.passed, "{judged:?}");
+    let template = template_of(&judged);
+    assert_eq!((template.x, template.y), (40, 8));
+    assert_eq!(template.smoothed, None);
+    let own_region = SceneRect {
+        x: FIXED_AT.0 as i32,
+        y: FIXED_AT.1 as i32,
+        width: SIDE as i32,
+        height: SIDE as i32,
+    };
+    let first = resampled
+        .match_template_with_metric(
+            &texture_png(),
+            Some(own_region),
+            MatchMetric::CorrelationCoefficientNormalized,
+        )
+        .expect("the first comparison");
+    assert_eq!(template.score.to_bits(), first.score.to_bits());
+    let off = variant_evaluator(&[NARROW]).with_smoothed_retry(false);
+    let switched_off = evaluate(&off, &resampled, "fixed");
+    assert_eq!(judged, switched_off);
+    assert_eq!(bytes(&judged), bytes(&switched_off));
+    assert_eq!(judged, evaluate(&narrow, &run_scene(1, &shown), "fixed"));
+
+    let widened = evaluate(&variant_evaluator(&[]), &resampled, "fixed");
+    assert!(widened.passed, "{widened:?}");
+    assert_eq!(
+        template_of(&widened).smoothed,
+        Some(TemplateSmoothingEvidence { dx: 1, ..INSIDE })
+    );
+}

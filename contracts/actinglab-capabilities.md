@@ -100,7 +100,9 @@ runs do ([runtime-config.md](runtime-config.md), "A second comparison on a resam
 "Live"); a template evaluation of any answer that reached its bar only on that comparison carries
 `smoothed` `{sigma_milli, scale_milli, dx, dy}`. The offline readings of a saved frame larger than
 the base compare a second time, the evaluator's own default, whatever the Runtime's switch says:
-they are how saved frames are checked before the switch is turned on.
+they are how saved frames are checked before the switch is turned on. Workflow #392 RM-1b: a
+template read from one of the instance's variants is compared once, live and offline alike, as
+the instance's runs compare it.
 
 Workflow #392 DA-L0 (0.12.83; [display-adapter.md](display-adapter.md) section 14): `layout probe
 --scene <png> (--package <path> | --zip <file>) [--page <id>] [--tolerance-px <n>]

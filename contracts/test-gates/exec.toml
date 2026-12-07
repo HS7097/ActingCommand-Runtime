@@ -5357,3 +5357,15 @@ tests = [
     "actingcommand-runtime-host::lib::host::task_diagnostic::tests::rm1_t12_a_template_row_written_before_revision_13_reads_back_and_a_smoothed_row_round_trips",
 ]
 incident = ["#392 RM-1"]
+
+# Workflow #392 RM-1b (contracts/display-adapter.md, section 8, "A second comparison on a resampled frame"; contracts/runtime-config.md, "A second comparison on a resampled frame"): a template the evaluator reads from one of the instance's template variants is compared once on a resampled frame, its region not widened; one it reads at its own path is compared a second time. On RM-1's synthetic frames, every image the texture itself: read from a variant, the default, joint and exact searches whose softened texture reaches 0.75 only smoothed are not found, judged and serialized as with the switch off and as on the base, at the first score and with no smoothed member (t1); the same pack read for no variant finds each by the second comparison with smoothed (t2); one evaluator compares once the target whose template its variant holds and a second time the target whose template it does not (t3); a variant named that holds no image of the template, holding another template's or none, leaves it compared a second time, byte for byte as with no variant (t4); a template at a fixed place read from a variant is not searched in its widened region and is not found one pixel off, which it is read for no variant (t5).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-execution-kernel::lib::contained_task::gate_392_rm1::rm1b_t1_a_template_read_from_a_variant_is_not_compared_again",
+    "actingcommand-execution-kernel::lib::contained_task::gate_392_rm1::rm1b_t2_without_the_variant_the_same_templates_are_compared_again",
+    "actingcommand-execution-kernel::lib::contained_task::gate_392_rm1::rm1b_t3_in_one_evaluator_only_the_template_read_from_a_variant_is_compared_once",
+    "actingcommand-execution-kernel::lib::contained_task::gate_392_rm1::rm1b_t4_a_variant_named_without_an_image_of_the_template_leaves_it_compared_again",
+    "actingcommand-execution-kernel::lib::contained_task::gate_392_rm1::rm1b_t5_a_template_at_a_fixed_place_read_from_a_variant_is_not_widened",
+]
+incident = ["#392 RM-1b"]
